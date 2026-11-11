@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { PixieTasks, taskCompletionPrompt, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/main/pixie-tasks.js";
 import { PixieRuntime, pixieWorkspace } from "../src/main/pixie-runtime.js";
 import { canvasCommand } from "../src/shared/canvas.js";
@@ -433,8 +432,7 @@ test("Pixie stays free between dispatch and completion; a later turn restores in
   `);
   t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), {
     PI_CODING_AGENT_DIR: join(dir, "agent"), PI_OFFLINE: "1",
-  }, ["--extension", fileURLToPath(new URL("../src/main/pixie-extension.js", import.meta.url)),
-    "--extension", extension, "--no-skills", "--no-prompt-templates"]));
+  }, { extensions: [extension], noSkills: true, noPromptTemplates: true }));
   await runtime.send({ text: source.text }, async () => ({ context: "canvas-1", project, session: { path: target.session } }));
   const task = runtime.tasks.list()[0]!;
   assert.equal(task.state, "running");
@@ -611,8 +609,7 @@ test("task follow-ups use only the live extension after new, switch, reload and 
     t.mock.method(runtime as any, "startMonitoring", () => {});
     t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), {
       PI_CODING_AGENT_DIR: join(dir, "agent"), PI_OFFLINE: "1",
-    }, ["--extension", fileURLToPath(new URL("../src/main/pixie-extension.js", import.meta.url)),
-      "--extension", extension, "--no-skills", "--no-prompt-templates"]));
+    }, { extensions: [extension], noSkills: true, noPromptTemplates: true }));
     runtime.registerTaskHost({
       available: () => true, snapshot: async () => current,
       control: async (_target, input) => {

@@ -42,7 +42,7 @@ import type {
   SessionSnapshot,
   SessionSummary,
 } from "../shared/types.js";
-import type { CreateAgentSessionServicesOptions, InlineExtension, SessionManager } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeFactory, CreateAgentSessionServicesOptions, InlineExtension, ProjectTrustContext, SessionManager } from "@earendil-works/pi-coding-agent";
 // Re-exported for graph-runtime so the SDK boundary stays in this adapter.
 export type { SessionManager };
 import { NODE_FOOTER_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../shared/types.js";
@@ -164,9 +164,62 @@ export async function piSettingsSdk(): Promise<PiSettingsSdk> {
   return import(moduleUrl.href);
 }
 
-/** Absolute path of the pi CLI entry, for subprocess modes (Pixie RPC). */
-export function piCliEntry(): string {
-  return join(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "cli.js");
+/** Shared SDK services for canvas sessions and the isolated Pixie worker. */
+function sessionServicesOptions(pi: any, cwd: string, agentDir: string, openExternal: (url: string) => Promise<void>, projectTrusted = true): CreateAgentSessionServicesOptions {
+  // Pi's bash tool otherwise only finds Git Bash under Program Files or
+  // directly on PATH; derive it from git.exe so custom install roots
+  // (e.g. D:\software\Git) get a POSIX shell without user setup. The
+  // powershell tool joins the active default set the same way — PiX's own
+  // or a migrated pi CLI config — on Windows only; Pi resolves the
+  // executable itself when the tool runs.
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const settingsManager = withDefaultPowershellTool(
+    withDetectedBashShell(
+      pi.SettingsManager.create(cwd, agentDir, { projectTrusted }),
+      detectBash(),
+    ),
+  );
+  // One loader pass resolves skills before the append-system prompt, so
+  // this holder already holds the opted-in list when the output style
+  // injection reads it. Fresh per services instance, so session and
+  // session-less services never share stale skills.
+  const outputStyleSkills: OutputStyleSkill[] = [];
+  return {
+    cwd,
+    agentDir,
+    settingsManager,
+    resourceLoaderOptions: {
+      extensionFactories: [
+        { name: "codemode", builtin: true, factory: pi.createCodemodeExtension() },
+        { name: "mcp", builtin: true, factory: pi.createMcpExtension({
+          openUrl: (url: string) => { void openExternal(url).catch(error => debugLog("mcp: open sign-in URL", error)); },
+        }) },
+        { name: "tool-search", builtin: true, factory: pi.createToolSearchExtension() },
+      ] as InlineExtension[],
+      additionalExtensionPaths: [],
+      // Built-in skills load as plain markdown via the same layout
+      // resolution (extraResources skills/ beside the app or server);
+      // pi ranks them below user skills, so same-named user copies win.
+      additionalSkillPaths: resolveBuiltinSkills(moduleDir),
+      // The manual-only overrides for those read-only files are applied
+      // here. Re-read on every invocation: reload() and new loaders call
+      // this closure again, so a toggled built-in takes effect without
+      // recreating services.
+      skillsOverride: (base) => {
+        const resolved = applyBuiltinSkillOverrides(moduleDir, base);
+        outputStyleSkills.length = 0;
+        outputStyleSkills.push(
+          ...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))),
+        );
+        return resolved;
+      },
+      // File links are an app convention shared by every output style.
+      // Reload re-runs both closures, so a saved style switch takes effect
+      // like the other pi settings.
+      appendSystemPromptOverride: (base: string[]) =>
+        appendOutputStyle(base, outputStyleSkills, settingsManager),
+    },
+  };
 }
 
 /**
@@ -642,84 +695,30 @@ export class PiRuntime {
    * session-less services behave the same.
    */
   private sessionServicesOptions(pi: any, cwd: string): CreateAgentSessionServicesOptions {
-    const agentDir = this.agentDir();
-    // Pi's bash tool otherwise only finds Git Bash under Program Files or
-    // directly on PATH; derive it from git.exe so custom install roots
-    // (e.g. D:\software\Git) get a POSIX shell without user setup. The
-    // powershell tool joins the active default set the same way — PiX's own
-    // or a migrated pi CLI config — on Windows only; Pi resolves the
-    // executable itself when the tool runs.
-    const moduleDir = dirname(fileURLToPath(import.meta.url));
-    const settingsManager = withDefaultPowershellTool(
-      withDetectedBashShell(
-        pi.SettingsManager.create(cwd, agentDir),
-        detectBash(),
-      ),
+    const options = sessionServicesOptions(pi, cwd, this.agentDir(), this.openExternal);
+    // Execution packages belong to canvas agents; Pixie exposes coordination tools.
+    options.resourceLoaderOptions!.additionalExtensionPaths = resolveBuiltinPackages(
+      dirname(fileURLToPath(import.meta.url)), options.settingsManager,
     );
-    // One loader pass resolves skills before the append-system prompt, so
-    // this holder already holds the opted-in list when the output style
-    // injection reads it. Fresh per services instance, so session and
-    // session-less services never share stale skills.
-    const outputStyleSkills: OutputStyleSkill[] = [];
-    return {
-      cwd,
-      agentDir,
-      settingsManager,
-      // Bundled pi packages (computer-use) load alongside user extensions;
-      // resolveBuiltinPackages skips any package the user installed
-      // themselves. Paths are relative to this module's location so the
-      // same resolution works for dev runs, the packaged app (extraResources
-      // pi-builtin/), and remote server hosts (server npm dependencies).
-      resourceLoaderOptions: {
-        extensionFactories: [
-          { name: "codemode", builtin: true, factory: pi.createCodemodeExtension() },
-          { name: "mcp", builtin: true, factory: pi.createMcpExtension({
-            openUrl: (url: string) => { void this.openExternal(url).catch(error => debugLog("mcp: open sign-in URL", error)); },
-          }) },
-          { name: "tool-search", builtin: true, factory: pi.createToolSearchExtension() },
-          pixFileChangesExtension(() => this.runtime?.session.sessionManager.getSessionFile()),
-          pixGitBranchExtension,
-          pixPromptOverrideExtension(() => this.getPromptCustomization()),
-          { name: "pix-input-queue", factory: extension => {
-            extension.on("turn_end", (_event, context) => inputQueueOwners.get(context.sessionManager)?.deliverQueuedMessages("steer"));
-            extension.on("agent_before_settle", async (_event, context) => {
-              const owner = inputQueueOwners.get(context.sessionManager);
-              await owner?.deliverQueuedMessages("steer");
-              await owner?.deliverQueuedMessages("followUp");
-              // Follow-up input handlers may await while the user adds or
-              // promotes a Steer. Admit it before the SDK chooses its next turn.
-              await owner?.deliverQueuedMessages("steer");
-            });
-          } },
-        ] as InlineExtension[],
-        additionalExtensionPaths: resolveBuiltinPackages(
-          moduleDir,
-          settingsManager,
-        ),
-        // Built-in skills load as plain markdown via the same layout
-        // resolution (extraResources skills/ beside the app or server);
-        // pi ranks them below user skills, so same-named user copies win.
-        additionalSkillPaths: resolveBuiltinSkills(moduleDir),
-        // The manual-only overrides for those read-only files are applied
-        // here. Re-read on every invocation: reload() and new loaders call
-        // this closure again, so a toggled built-in takes effect without
-        // recreating services.
-        skillsOverride: (base) => {
-          const resolved = applyBuiltinSkillOverrides(moduleDir, base);
-          outputStyleSkills.length = 0;
-          outputStyleSkills.push(
-            ...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))),
-          );
-          return resolved;
-        },
-        // File links are an app convention shared by every output style.
-        // Reload re-runs both closures, so a saved style switch takes effect
-        // like the other pi settings.
-        appendSystemPromptOverride: (base: string[]) =>
-          appendOutputStyle(base, outputStyleSkills, settingsManager),
-      },
-    };
+    options.resourceLoaderOptions!.extensionFactories!.push(
+      pixFileChangesExtension(() => this.runtime?.session.sessionManager.getSessionFile()),
+      pixGitBranchExtension,
+      pixPromptOverrideExtension(() => this.getPromptCustomization()),
+      { name: "pix-input-queue", factory: extension => {
+        extension.on("turn_end", (_event, context) => inputQueueOwners.get(context.sessionManager)?.deliverQueuedMessages("steer"));
+        extension.on("agent_before_settle", async (_event, context) => {
+          const owner = inputQueueOwners.get(context.sessionManager);
+          await owner?.deliverQueuedMessages("steer");
+          await owner?.deliverQueuedMessages("followUp");
+          // Follow-up input handlers may await while the user adds or
+          // promotes a Steer. Admit it before the SDK chooses its next turn.
+          await owner?.deliverQueuedMessages("steer");
+        });
+      } },
+    );
+    return options;
   }
+
   factory(pi: any) {
     return async ({ cwd, sessionManager, sessionStartEvent }: any) => {
       const services = await pi.createAgentSessionServices(
@@ -1730,5 +1729,104 @@ export class PiRuntime {
     this.extensionStartup = Promise.resolve();
     this.extensionSession = undefined;
     this.runtime = undefined;
+  }
+}
+
+/** SDK-owned Pixie session, with the same services as canvas agents. RPC is only its transport. */
+export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerOptions, openExternal: (url: string) => Promise<void>): Promise<never> {
+  const pi = await import("@earendil-works/pi-coding-agent");
+  const { default: pixieExtension } = await import("./pixie-extension.js");
+  const cwd = process.cwd();
+  const agentDir = process.env.PI_CODING_AGENT_DIR ?? pixAgentDir();
+  // Reuse CLI trust policy (including global extension decisions), not the SDK's
+  // default-trusted settings. These helpers are not exported by the SDK entry.
+  const sdkUrl = import.meta.resolve("@earendil-works/pi-coding-agent");
+  const { resolveProjectTrusted } = await import(new URL("./core/project-trust.js", sdkUrl).href);
+  const { collectSettingsDiagnostics } = await import(new URL("./core/settings-diagnostics.js", sdkUrl).href);
+  const trustStore = new pi.ProjectTrustStore(agentDir);
+  const projectTrustByCwd = new Map<string, boolean>();
+  const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionManager, sessionStartEvent, projectTrustContext }) => {
+    const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
+    const cachedTrust = projectTrustByCwd.get(cwd);
+    const needsTrust = cachedTrust === undefined && pi.hasTrustRequiringProjectResources(cwd);
+    const config = sessionServicesOptions(pi, cwd, agentDir, openExternal,
+      needsTrust ? false : (cachedTrust ?? trustStore.get(cwd) ?? true));
+    if (needsTrust) {
+      const context: ProjectTrustContext = projectTrustContext ?? {
+        cwd, mode: "rpc", hasUI: false,
+        ui: {
+          select: async () => undefined,
+          confirm: async () => false,
+          input: async () => undefined,
+          notify: (message, type = "info") => console.error(`${type}: ${message}`),
+        },
+      };
+      config.resourceLoaderReloadOptions = {
+        resolveProjectTrust: async ({ extensionsResult }) => {
+          const trusted: boolean = await resolveProjectTrusted({
+            cwd, trustStore, extensionsResult, projectTrustContext: context,
+            defaultProjectTrust: config.settingsManager!.getDefaultProjectTrust(),
+            onExtensionError: (message: string) => diagnostics.push({ type: "warning", message }),
+          });
+          projectTrustByCwd.set(cwd, trusted);
+          return trusted;
+        },
+      };
+    }
+    const resources = config.resourceLoaderOptions!;
+    resources.extensionFactories!.push({ name: "pixie", factory: pixieExtension });
+    resources.additionalExtensionPaths!.push(...(options.extensions ?? []));
+    resources.systemPrompt = options.systemPrompt;
+    resources.noSkills = options.noSkills;
+    resources.noPromptTemplates = options.noPromptTemplates;
+    const services = await pi.createAgentSessionServices(config);
+    const { settingsManager, modelRuntime, resourceLoader } = services;
+    const extensions = resourceLoader.getExtensions();
+    diagnostics.push(...services.diagnostics, ...collectSettingsDiagnostics(settingsManager),
+      ...extensions.errors.map(({ path, error }) => ({
+        type: "error" as const, message: `Failed to load extension "${path}": ${error}`,
+      })),
+      ...(extensions.warnings ?? []).map(({ path, warning }) => ({
+        type: "warning" as const, message: `Extension package "${path}": ${warning}`,
+      })));
+    // Fail before creating an incomplete session or admitting any RPC commands.
+    for (const diagnostic of diagnostics.filter(item => item.type === "warning"))
+      console.error(`Warning: ${diagnostic.message}`);
+    const errors = diagnostics.filter(item => item.type === "error");
+    if (errors.length) throw new Error(errors.map(item => item.message).join("\n"));
+
+    const patterns = settingsManager.getEnabledModels();
+    const scope = patterns?.length
+      ? await pi.resolveModelScopeWithDiagnostics(patterns, modelRuntime, { signal: AbortSignal.timeout(15_000) })
+      : { scopedModels: [], diagnostics: [] };
+    diagnostics.push(...scope.diagnostics);
+    for (const diagnostic of scope.diagnostics) console.error(`Warning: ${diagnostic.message}`);
+    // CLI preserves the saved default when in scope; otherwise a new session
+    // starts at the first match. Resumed history keeps its own model/thinking.
+    const selected = sessionManager.buildSessionContext().messages.length === 0
+      ? scope.scopedModels.find(({ model }) => model.provider === settingsManager.getDefaultProvider()
+        && model.id === settingsManager.getDefaultModel()) ?? scope.scopedModels[0]
+      : undefined;
+    const created = await pi.createAgentSessionFromServices({
+      services, sessionManager, sessionStartEvent,
+      model: selected?.model, thinkingLevel: selected?.thinkingLevel, scopedModels: scope.scopedModels,
+    });
+    return { ...created, services, diagnostics };
+  };
+  const runtime = await pi.createAgentSessionRuntime(async target => {
+    try {
+      return await createRuntime(target);
+    } catch (error) {
+      // The SDK disposes the old session before calling this factory. Letting
+      // RPC catch a replacement failure would keep serving a stale session.
+      // Exit the isolated worker so host waiters reject and ensure() can reboot.
+      console.error(error);
+      process.exit(1);
+    }
+  }, { cwd, agentDir, sessionManager: pi.SessionManager.create(cwd) });
+  try {
+    return await pi.runRpcMode(runtime);
+  } finally {
+    await runtime.dispose();
   }
 }

@@ -190,3 +190,14 @@ test("a server without a desktop system stack can connect directly", async t => 
   assert.equal(await (await fetch(url)).text(), "direct");
   assert.equal(await (await fetch("data:text/plain,data-url")).text(), "data-url");
 });
+
+test("aborting fetch does not wait for proxy settings over host IPC", async t => {
+  const originalFetch = globalThis.fetch;
+  const close = installHttpProxy(() => new Promise<string>(() => {}), undefined, {});
+  t.after(async () => { await close(); globalThis.fetch = originalFetch; });
+  const controller = new AbortController();
+  const request = fetch("https://auth.openai.com/oauth/token", { signal: controller.signal });
+  const reason = new Error("cancelled while reading proxy configuration");
+  controller.abort(reason);
+  await assert.rejects(request, error => error === reason);
+});

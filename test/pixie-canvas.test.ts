@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { PixieRpc } from "../src/main/pixie-rpc.js";
 import { PixieRuntime } from "../src/main/pixie-runtime.js";
@@ -127,10 +126,8 @@ test("the real Pi subprocess loads skills on demand, preserves core tools and re
     if (previousHome === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previousHome;
     rmSync(home, { recursive: true, force: true });
   });
-  await rpc.start(home, { PI_CODING_AGENT_DIR: agentDir, PIX_HOME: home, PI_OFFLINE: "1" }, [
-    "--extension", fileURLToPath(new URL("../src/main/pixie-extension.js", import.meta.url)),
-    "--extension", extension, "--provider", "faux", "--model", "canvas-test", "--no-skills", "--no-prompt-templates",
-  ]);
+  await rpc.start(home, { PI_CODING_AGENT_DIR: agentDir, PIX_HOME: home, PI_OFFLINE: "1" }, { extensions: [extension], noSkills: true, noPromptTemplates: true });
+  await rpc.request({ type: "set_model", provider: "faux", modelId: "canvas-test" });
   const events: any[] = [];
   const settled = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`Pixie did not settle: ${JSON.stringify(events)}`)), 40_000);

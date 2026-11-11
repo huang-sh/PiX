@@ -1,7 +1,21 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { debugLog } from "./debug-log.js";
-import { piCliEntry } from "./pi-runtime.js";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { canvasCommand, type CanvasCommand } from "../shared/canvas.js";
+
+export interface PixieWorkerOptions {
+  systemPrompt?: string;
+  extensions?: string[];
+  noSkills?: boolean;
+  noPromptTemplates?: boolean;
+}
+
+export interface PixiePlatform {
+  readProxy?(): string | undefined;
+  resolveProxy?(url: string): Promise<string>;
+  openExternal?(url: string): Promise<void>;
+}
 
 export interface RpcLine {
   type: string;
@@ -9,16 +23,11 @@ export interface RpcLine {
 }
 
 /**
- * Minimal client for pi's RPC protocol: JSONL commands in on stdin, responses
- * and agent events out on stdout (pinned by PiX's package dependency).
- *
- * The package's own RpcClient spawns a PATH `node` binary, which a packaged
- * PiX cannot rely on; this client runs the CLI under PiX's own Electron
- * binary as Node (ELECTRON_RUN_AS_NODE), which works identically in dev and
- * packaged builds with no external runtime requirement.
+ * Client for the isolated SDK worker; pi's RPC mode supplies the session protocol.
+ * The worker uses PiX's own executable as Node, with no external runtime required.
  */
 export class PixieRpc {
-  constructor(private readonly canvas?: (command: CanvasCommand) => Promise<unknown>) {}
+  constructor(private readonly canvas?: (command: CanvasCommand) => Promise<unknown>, private readonly platform: PixiePlatform = {}) {}
   private child?: ChildProcess;
   private pending = new Map<string, { resolve: (data: unknown) => void; reject: (error: Error) => void }>();
   private listeners = new Set<(event: RpcLine) => void>();
@@ -42,9 +51,11 @@ export class PixieRpc {
     return () => this.exitListeners.delete(listener);
   }
 
-  async start(cwd: string, env: Record<string, string>, args: string[] = []): Promise<void> {
+  async start(cwd: string, env: Record<string, string>, options: PixieWorkerOptions = {}): Promise<void> {
     if (this.running) return;
-    const child = spawn(process.execPath, [piCliEntry(), "--mode", "rpc", ...args], {
+    const adjacent = new URL("./pixie-worker.js", import.meta.url);
+    const entry = existsSync(adjacent) ? adjacent : new URL("../pixie-worker.js", import.meta.url);
+    const child = spawn(process.execPath, [fileURLToPath(entry), JSON.stringify(options)], {
       cwd,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...env },
       stdio: ["pipe", "pipe", "pipe", "ipc"],
@@ -54,7 +65,27 @@ export class PixieRpc {
     this.buffer = "";
     this.child = child;
     child.on("message", (value: unknown) => {
-      const message = value as { type?: string; id?: string; command?: unknown } | null;
+      const message = value as { type?: string; id?: string; command?: unknown; method?: string; url?: string } | null;
+      if (message?.type === "pixie.host.request" && typeof message.id === "string") {
+        void (async () => {
+          let reply: { result?: unknown; error?: string };
+          try {
+            let result: unknown;
+            if (message.method === "readProxy") result = this.platform.readProxy?.();
+            else {
+              const url = new URL(message.url ?? "");
+              if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid network URL");
+              if (message.method === "resolveProxy") result = await this.platform.resolveProxy?.(url.href) ?? "DIRECT";
+              else if (message.method === "openExternal" && this.platform.openExternal) result = await this.platform.openExternal(url.href);
+              else throw new Error("Unsupported Pixie host request");
+            }
+            reply = { result };
+          } catch (error) { reply = { error: error instanceof Error ? error.message : String(error) }; }
+          if (this.child === child && child.connected)
+            child.send({ type: "pixie.host.reply", id: message.id, ...reply }, () => {});
+        })();
+        return;
+      }
       if (message?.type === "pixie.task.reply") {
         this.dispatch(JSON.stringify({ ...message, type: "response" }));
         return;

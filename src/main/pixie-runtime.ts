@@ -2,14 +2,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { randomUUID } from "node:crypto";
 import { PixieTasks, taskCompletionPrompt, taskSummary, taskDetails, type PixieTaskHost, type PixieTaskSource, type PixieTaskTarget } from "./pixie-tasks.js";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { CanvasCommand } from "../shared/canvas.js";
 import type { DesktopEvent, PixiePromptCustomization, PixieSettings, PromptImage, ProjectInfo, RawSessionEntry, RuntimeState, SessionSnapshot, SessionSummary } from "../shared/types.js";
 import { parseSessionJsonl, projectSession, summarizeSession } from "../shared/session.js";
 import { debugLog } from "./debug-log.js";
 import { pixAgentDir, pixieSessionDirs, pixieWorkspace } from "./paths.js";
 import { composePixieSystemPrompt } from "./pi-runtime.js";
-import { PixieRpc, type RpcLine } from "./pixie-rpc.js";
+import { PixieRpc, type RpcLine, type PixiePlatform } from "./pixie-rpc.js";
 
 // Re-exported for callers that still reach the workspace through its runtime.
 export { pixieWorkspace };
@@ -69,8 +68,8 @@ interface RpcState {
 }
 
 /**
- * The Pixie runtime: one Pi agent in its own subprocess, driven through pi's
- * RPC protocol (the officially designated embedding surface). It is app-level
+ * The Pixie runtime: one Pi agent in its own subprocess, created through the
+ * shared SDK services and controlled through pi's RPC transport. It is app-level
  * and local-only — never a graph session, never re-pointed at the project in
  * view, so remote (WSL/SSH) workspaces leave it running on the local host.
  *
@@ -83,7 +82,7 @@ export class PixieRuntime {
   private sending = false;
   private lifecycle = false;
   private reloadPending = false;
-  private readonly rpc = new PixieRpc(command => this.canvasCommand(command));
+  private readonly rpc: PixieRpc;
   private taskJournal?: PixieTasks;
   private readonly taskFile: string;
   private source?: PixieTaskSource;
@@ -225,7 +224,9 @@ export class PixieRuntime {
   constructor(
     private readonly emit: (event: DesktopEvent) => void,
     private readonly settings: () => PixieSettings,
+    platform: PixiePlatform = {},
   ) {
+    this.rpc = new PixieRpc(command => this.canvasCommand(command), platform);
     // Before any clear-or-boot can touch the session dirs: clearing first
     // and migrating afterwards would resurrect the wiped conversations.
     migrateLegacyWorkspace();
@@ -322,12 +323,7 @@ export class PixieRuntime {
    */
   private async startAgent(): Promise<void> {
     const prompt = await composePixieSystemPrompt(pixieWorkspace(), this.settings().prompt);
-    const adjacent = new URL("./pixie-extension.js", import.meta.url);
-    const extension = existsSync(adjacent) ? adjacent : new URL("../pixie-extension.js", import.meta.url);
-    await this.rpc.start(pixieWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, [
-      "--extension", fileURLToPath(extension),
-      "--system-prompt", prompt,
-    ]);
+    await this.rpc.start(pixieWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, { systemPrompt: prompt });
   }
 
   /**

@@ -1,8 +1,20 @@
 import { EnvHttpProxyAgent, ProxyAgent, Socks5ProxyAgent, install, type Dispatcher } from "undici";
 
+/** Host IPC and PAC lookup must not delay cancellation of the HTTP request. */
+async function proxyDecision<T>(read: () => T | Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  signal?.throwIfAborted();
+  const decision = Promise.resolve(read());
+  let abort: (() => void) | undefined;
+  return (signal ? Promise.race([decision, new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  })]) : decision).finally(() => { if (abort) signal!.removeEventListener("abort", abort); });
+}
+
 /** Install once per host, before loading providers that use global fetch. */
 export function installHttpProxy(
-  readProxy: () => string | undefined,
+  readProxy: () => string | undefined | Promise<string | undefined>,
   systemFetch?: typeof fetch,
   env: NodeJS.ProcessEnv = process.env,
   resolveProxy?: (url: string) => Promise<string>,
@@ -21,7 +33,8 @@ export function installHttpProxy(
     if (url.protocol !== "http:" && url.protocol !== "https:")
       return nodeFetch(input, init);
 
-    const configured = readProxy()?.trim();
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const configured = (await proxyDecision(readProxy, signal))?.trim();
     const allProxy = env.all_proxy || env.ALL_PROXY || "";
     const httpProxy = configured || env.http_proxy || env.HTTP_PROXY || allProxy;
     const httpsProxy = configured || env.https_proxy || env.HTTPS_PROXY || httpProxy;
@@ -53,15 +66,7 @@ export function installHttpProxy(
       if (resolveProxy) {
         // Chromium evaluates system bypass rules and PAC per URL. The host
         // keeps the response stream and cancellation on its own transport.
-        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-        signal?.throwIfAborted();
-        const decision = resolveProxy(url.href);
-        let abort: (() => void) | undefined;
-        const resolved = await (signal ? Promise.race([decision, new Promise<never>((_resolve, reject) => {
-          abort = () => reject(signal.reason);
-          signal.addEventListener("abort", abort, { once: true });
-          if (signal.aborted) abort();
-        })]) : decision).finally(() => { if (abort) signal!.removeEventListener("abort", abort); });
+        const resolved = await proxyDecision(() => resolveProxy(url.href), signal);
         const route = resolved.split(";")[0]!.trim();
         if (route !== previousRoute) {
           let next: Dispatcher | undefined;

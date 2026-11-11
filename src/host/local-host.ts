@@ -44,7 +44,7 @@ export async function serveLocalHost() {
       return (desktopPlatform() ?? headlessPlatform).openExternal(url);
     },
   });
-  const closeProxy = installHttpProxy(() => owner.settings.bundle().piGlobal.httpProxy, undefined, process.env, async url => {
+  owner.platform.resolveProxy = async url => {
     const origin = new URL(url).origin;
     const platform = desktopPlatform();
     if (!platform?.resolveProxy) return proxyRoutes.get(origin) ?? "DIRECT";
@@ -53,7 +53,9 @@ export async function serveLocalHost() {
     proxyRoutes.set(origin, route);
     if (proxyRoutes.size > 64) proxyRoutes.delete(proxyRoutes.keys().next().value!);
     return route;
-  });
+  };
+  const closeProxy = installHttpProxy(() => owner.settings.bundle().piGlobal.httpProxy, undefined, process.env,
+    url => owner.platform.resolveProxy!(url));
   const token = randomBytes(32).toString("base64url");
   const wss = new WebSocketServer({
     host: "127.0.0.1", port: 0, maxPayload: MAX_REMOTE_PAYLOAD,

@@ -152,7 +152,11 @@ export class MainController {
       onEvent: (entry: SessionEntry, event: unknown) => this.routeSessionEvent(entry, event),
     };
     this.registry = owner ? owner.registry.fork(registryHost) : new SessionRegistry(registryHost);
-    this.pixie = owner?.pixie ?? new PixieRuntime((e) => this.emit(e), () => this.settings.bundle().app.pixie ?? {});
+    this.pixie = owner?.pixie ?? new PixieRuntime((e) => this.emit(e), () => this.settings.bundle().app.pixie ?? {}, {
+      readProxy: () => this.settings.bundle().piGlobal.httpProxy,
+      resolveProxy: url => this.platform.resolveProxy?.(url) ?? Promise.resolve("DIRECT"),
+      openExternal: url => this.platform.openExternal(url),
+    });
     this.pool = new RemoteWorkspacePool({
       emit: e => this.emit(e),
       platform,
