@@ -48,6 +48,22 @@ describe("layout store", () => {
     expect(layout.spaceCollapsed).toEqual([]);
   });
 
+  it("restores only the selected temporary folds", async () => {
+    const layout = useLayoutStore();
+    await layout.setCollapsed("chat", false);
+    await layout.setCollapsed("content", false);
+    await layout.collapseForSpace("chat");
+    await layout.collapseForSpace("content");
+    await layout.restoreSpacePanels(["chat"]);
+    expect(layout.layout.collapsed.chat).toBe(false);
+    expect(layout.layout.collapsed.content).toBe(true);
+    expect(layout.spaceCollapsed).toEqual(["content"]);
+    await layout.setCollapsed("content", true);
+    await layout.restoreSpacePanels(["content"]);
+    expect(layout.layout.collapsed.content).toBe(true);
+    expect(layout.spaceCollapsed).toEqual([]);
+  });
+
   it("folds an app-settings write back so the form's full save keeps the key", async () => {
     const layout = useLayoutStore();
     layout.hydrate(settings);
@@ -153,7 +169,7 @@ describe("layout store", () => {
     } as LayoutState);
 
     expect(layout.layout.version).toBe(4);
-    expect(layout.layout.widths).toEqual({ navigator: 248, chat: 356, content: 320, settings: 260 });
+    expect(layout.layout.widths).toEqual({ navigator: 248, chat: 356, content: 320, settings: 260, pixie: 380 });
     expect(layout.layout.collapsed.chat).toBe(true);
   });
 

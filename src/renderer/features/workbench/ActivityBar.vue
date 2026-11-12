@@ -3,25 +3,33 @@ import { FolderGit2, Settings, Sparkles } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { useLayoutStore } from "../../stores/layout";
 import { usePixieStore } from "../../stores/pixie";
+import { useRevealWorkbench } from "../../lib/workbench-navigation";
 
 const emit = defineEmits<{ sessions: []; settings: [] }>();
 const layout = useLayoutStore();
 const pixie = usePixieStore();
+const revealWorkbench = useRevealWorkbench();
 const { t } = useI18n();
+async function togglePixie() {
+  if (layout.screen === "settings") {
+    if (await revealWorkbench()) pixie.show();
+  } else if (pixie.visible) pixie.hide();
+  else pixie.show();
+}
 </script>
 
 <template>
   <nav class="activity-bar" :aria-label="t('activity.label')">
     <button
       class="activity-button"
-      :class="{ active: pixie.visible }"
+      :class="{ active: layout.screen === 'workbench' && pixie.visible }"
       data-action="activity-pixie"
       :title="t('activity.pixie')"
       :aria-label="t('activity.pixie')"
-      :aria-expanded="pixie.visible"
+      :aria-expanded="layout.screen === 'workbench' && pixie.visible"
       aria-controls="pixie-chat-panel"
       :disabled="!layout.hydrated"
-      @click="pixie.visible ? pixie.hide() : pixie.show()"
+      @click="togglePixie"
     >
       <Sparkles :size="22" />
     </button>

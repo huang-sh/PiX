@@ -27,6 +27,7 @@ import Button from "./components/ui/Button.vue";
 import CommandPalette from "./features/commands/CommandPalette.vue";
 import { createRunCommand, runCommandKey } from "./features/commands/runCommand";
 import PixieChatPanel from "./features/pixie/PixieChatPanel.vue";
+import { revealWorkbenchKey } from "./lib/workbench-navigation";
 import PixieSprite from "./features/pixie/PixieSprite.vue";
 import ImagePreview from "./components/ImagePreview.vue";
 import ExtensionDialogHost from "./components/ExtensionDialogHost.vue";
@@ -67,6 +68,13 @@ async function toggleSessionPanel() {
 const session = useSessionStore();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
+async function revealWorkbench() { return layout.screen !== "settings" || await closeSettings(); }
+provide(revealWorkbenchKey, revealWorkbench);
+async function activatePixie() {
+  if (layout.screen === "settings") {
+    if (await revealWorkbench()) pixie.show();
+  } else pixie.activate();
+}
 const pixie = usePixieStore();
 const canvas = useCanvasStore();
 const { locale, t } = useI18n();
@@ -643,7 +651,7 @@ function keydown(event: KeyboardEvent) {
   if (action) {
     event.preventDefault();
     switch (action) {
-      case "pixie": pixie.activate(); break;
+      case "pixie": void activatePixie(); break;
       case "commands": layout.commandOpen = true; break;
       case "terminal": void layout.openTool("terminal"); break;
       case "navigator": void layout.toggle("navigator"); break;

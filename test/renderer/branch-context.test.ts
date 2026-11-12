@@ -52,6 +52,35 @@ it("shows localized context-status icons without changing history and clears the
   } finally { wrapper.unmount(); i18n.global.locale.value = locale; }
 });
 
+it.each(["one", "all"] as const)("preserves focus when restoring %s temporary folds, but focuses an explicit reopen", async mode => {
+  const pinia = createPinia(); setActivePinia(pinia);
+  const layout = useLayoutStore();
+  layout.layout.collapsed.chat = false;
+  useSessionStore().applySnapshot({ session: { path: "focus", id: "focus" }, entries: [],
+    projection: projectSession([], null), runtime: { available: true, isStreaming: false } } as SessionSnapshot);
+  const wrapper = mount(BranchContextPanel, { attachTo: document.body, global: {
+    plugins: [pinia, i18n], stubs: { MarkdownRenderer: true },
+  } });
+  const other = document.createElement("button");
+  document.body.append(other);
+  try {
+    await wrapper.get(".composer-collapsed").trigger("click");
+    await flushPromises();
+    const editor = wrapper.get("textarea").element;
+    expect(document.activeElement).toBe(editor);
+    await layout.collapseForSpace("chat");
+    other.focus();
+    await layout.restoreSpacePanels(mode === "one" ? ["chat"] : undefined);
+    await flushPromises();
+    expect(document.activeElement).toBe(other);
+    expect(layout.layout.collapsed.chat).toBe(false);
+    await layout.collapseForSpace("chat");
+    await layout.setCollapsed("chat", false);
+    await flushPromises();
+    expect(document.activeElement).toBe(editor);
+  } finally { wrapper.unmount(); other.remove(); }
+});
+
 describe("BranchContextPanel streaming scroll", () => {
   it("keeps missing-stream runs visibly running and recovers output across node switches", async () => {
     const pinia = createPinia(); setActivePinia(pinia); useLayoutStore().layout.collapsed.chat = false;

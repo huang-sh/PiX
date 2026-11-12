@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { Brain, ChevronDown, ChevronRight, ChevronUp, LoaderCircle, MessageSquare, MessageSquarePlus, Square, Terminal, X } from "@lucide/vue";
+import { ChevronDown, ChevronUp, LoaderCircle, MessageSquare, MessageSquarePlus, Square, X } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { promptRecall, sessionEntryIndex, withoutToolLabels } from "../../../shared/session";
 import type { AgentActivity, BranchMessage, PromptImage, RuntimeModel } from "../../../shared/types";
 import type { CompactionRecord } from "../../../shared/run-timing";
-import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
 import MessageImages from "../../components/MessageImages.vue";
 import CopyButton from "../../components/CopyButton.vue";
 import GitBranchPicker from "../../components/GitBranchPicker.vue";
 import BranchHistory, { type HistoryTurn as Turn } from "./BranchHistory.vue";
-import ToolDuration from "./ToolDuration.vue";
+import LiveActivity from "./LiveActivity.vue";
 import PromptComposer, { type ComposerDraft } from "../../components/PromptComposer.vue";
 import { useDraftSubmit } from "../../composables/useDraftSubmit";
 import { useLayoutStore } from "../../stores/layout";
@@ -56,8 +55,6 @@ const visibleTurnCount = ref(40);
 // Older turns may be fetched from the main process on demand; the button says so.
 const loadingEarlier = ref(false);
 let earlierRequest = 0;
-const liveTextLimit = ref(32768);
-const expandedLiveTools = ref(new Set<string>());
 let resizeObserver: ResizeObserver | undefined;
 let contentObserver: ResizeObserver | undefined;
 const readingPositions = new Map<string, { top: number; following: boolean; count: number; expanded: Set<string> }>();
@@ -82,15 +79,6 @@ watch([latestActivity, historyKey, () => selectedRun.value?.runId], ([latest, ke
     activityFrame = requestAnimationFrame(showLatest);
   }
 }, { immediate: true, flush: "sync" });
-const liveOutputClipped = computed(() => activity.value?.items.some(item => item.status === "running" &&
-  Math.max(item.text.length, item.thinking?.length ?? 0) > liveTextLimit.value));
-const liveText = (text: string) => text.length > liveTextLimit.value ? text.slice(-liveTextLimit.value) : text;
-watch(historyKey, () => { liveTextLimit.value = 32768; expandedLiveTools.value.clear(); });
-function toggleLiveTool(id: string, event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open) expandedLiveTools.value.add(id);
-  else expandedLiveTools.value.delete(id);
-  scrollLatest();
-}
 
 // Like graph drafts, inherit the target's settings and keep overrides local.
 const composerModel = ref<RuntimeModel | null>();
@@ -203,11 +191,17 @@ async function openComposer() {
 function closeComposer() {
   composerState.open = false;
 }
-// Reopening the chat panel puts the cursor back in the primary column's
-// composer when it is expanded; pinned columns leave the focus alone.
+// An explicit reopen focuses the primary composer. Space-driven restoration
+// preserves the user's current input/resize target, as do pinned columns.
+let focusOnExpand = false;
 watch(() => layout.layout.collapsed.chat, (collapsed) => {
-  if (!collapsed && !props.nodeId) void composer.value?.focus();
-});
+  focusOnExpand = !collapsed && !props.nodeId && !layout.spaceCollapsed.includes("chat");
+}, { flush: "sync" });
+// Capture the reason before restoration clears it, but focus only after the
+// parent splitter has removed inert from the expanded panel.
+watch(() => layout.layout.collapsed.chat, (collapsed) => {
+  if (!collapsed && focusOnExpand) void composer.value?.focus();
+}, { flush: "post" });
 
 const showingActivity = computed(() => Boolean(
   activity.value &&
@@ -550,67 +544,8 @@ onBeforeUnmount(() => {
         <LoaderCircle :size="14" class="spin" /> {{ t('branch.running') }}
       </div>
 
-      <details
-        v-if="showingActivity && activity"
-        :key="historyKey"
-        class="agent-process live"
-        :open="activity.active"
-        @toggle="scrollLatest()"
-      >
-        <summary>
-          <LoaderCircle :size="14" class="spin" />
-          {{ activity.pass > 1 ? t("branch.workingPass", { n: activity.pass }) : t("branch.working") }}
-          <ChevronRight class="disclosure" :size="13" />
-        </summary>
-        <div class="process-items">
-          <button v-if="liveOutputClipped" type="button" class="load-earlier-turns" @click="liveTextLimit *= 2">
-            {{ t('branch.liveOutputTail', { n: liveTextLimit }) }}
-          </button>
-          <template v-for="item in activity.items" :key="item.id">
-            <details
-              v-if="item.thinking"
-              class="process-item process-thinking"
-              :open="item.status === 'running'"
-              @toggle="scrollLatest()"
-            >
-              <summary><Brain :size="13" /><strong>{{ t("branch.thinking") }}</strong></summary>
-              <p>{{ item.status === 'running' ? liveText(item.thinking) : item.thinking }}</p>
-            </details>
-            <details
-              v-if="item.kind === 'tool'"
-              class="process-item process-tool"
-              :class="[item.status, { 'nested-tool': item.parentToolCallId }]"
-              :data-parent-tool-call="item.parentToolCallId"
-              :open="item.status === 'running'"
-              @toggle="toggleLiveTool(item.id, $event)"
-            >
-              <summary>
-                <LoaderCircle v-if="item.status === 'running'" :size="13" class="spin" />
-                <Terminal v-else :size="13" />
-                <strong>{{ item.title }}</strong>
-                <code v-if="item.input" :title="item.input">{{ item.input }}</code>
-                <ToolDuration :running="activity.active && item.status === 'running'" :started-at="item.timestamp" :duration-ms="item.durationMs" />
-              </summary>
-              <pre v-if="item.status === 'running' || expandedLiveTools.has(item.id)">{{ (item.status === 'running' ? liveText(item.text) : item.text) || (item.status === "running" ? t("branch.running") : t("common.noOutput")) }}</pre>
-              <MessageImages v-if="item.status === 'running' || expandedLiveTools.has(item.id)" :images="item.images" />
-            </details>
-            <div v-else-if="item.text" class="process-item assistant">
-              <MarkdownRenderer
-                :content="item.status === 'running' ? liveText(item.text) : item.text"
-                :custom-id="`${historyKey}:${item.id}`"
-                :streaming="item.status === 'running'"
-              />
-              <CopyButton :text="item.text" />
-            </div>
-            <div v-if="item.kind === 'assistant' && item.status === 'error'" class="process-item error">
-              {{ errorText(item) }}
-            </div>
-          </template>
-          <div v-if="!activity.items.length" class="process-item waiting">
-            {{ t("branch.waiting") }}
-          </div>
-        </div>
-      </details>
+      <LiveActivity v-if="showingActivity && activity" :key="historyKey"
+        :activity="activity" :view-key="historyKey" :error-text="errorText" @change="scrollLatest" />
 
       <p v-if="!turns.length && !showingActivity" class="empty-copy">
         {{ t("branch.selectNode") }}

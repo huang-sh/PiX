@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { Brain, History, LoaderCircle, MessageSquarePlus, PanelLeftClose, Sparkles, Terminal } from "@lucide/vue";
+import { History, LoaderCircle, MessageSquarePlus, PanelLeftClose, Sparkles } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { withoutToolLabels } from "../../../shared/session";
+import { promptRecall, withoutToolLabels } from "../../../shared/session";
 import { relativeTimeUnit } from "../../lib/relative-time";
 import type { BranchMessage, PromptImage, RuntimeModel, SessionSummary } from "../../../shared/types";
 import CopyButton from "../../components/CopyButton.vue";
-import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
+import LiveActivity from "../branch-context/LiveActivity.vue";
+import { useLayoutStore } from "../../stores/layout";
 import MessageImages from "../../components/MessageImages.vue";
 import PromptComposer from "../../components/PromptComposer.vue";
 import { useRunCommand } from "../commands/runCommand";
@@ -15,21 +16,71 @@ import { registerPixiePanel } from "../../stores/pixie";
 import { usePixieStore } from "../../stores/pixie";
 
 const pixie = usePixieStore();
+const layout = useLayoutStore();
+const visible = computed(() => pixie.visible && layout.screen === "workbench");
 const runCommand = useRunCommand();
 const { t } = useI18n();
 const card = ref<HTMLElement>();
 const scroll = ref<HTMLElement>();
+const content = ref<HTMLElement>();
 const composer = ref<InstanceType<typeof PromptComposer>>();
 const following = ref(true);
 const expandedProcesses = ref(new Set<string>());
 const visibleTurnCount = ref(40);
-const expandedLiveTools = ref(new Set<string>());
 let previousFocus: HTMLElement | null = null;
+let pendingFocusReturn: { target: HTMLElement; origin: Element | null } | undefined;
 let scrollFrame: number | undefined;
 let lastScrollTop = 0;
 
+// Keep the canvas and any open Tools panel accessible beside the dock.
+// Clamping is temporary; only a deliberate resize changes the preference.
+const viewportWidth = ref(window.innerWidth);
+const maxWidth = computed(() => {
+  const toolsWidth = layout.screen === "workbench" && !layout.layout.collapsed.content
+    ? layout.layout.widths.content + 1 : 0;
+  return Math.max(310, Math.min(800, viewportWidth.value - 48 - 280 - toolsWidth));
+});
+const minWidth = 310;
+const clampWidth = (width: number) => Math.round(Math.min(maxWidth.value, Math.max(minWidth, width)));
+const panelWidth = computed(() => clampWidth(layout.layout.widths.pixie ?? 380));
+let widthDrag: { id: number; x: number; width: number } | undefined;
+let resizeTravel = 0, previousResizeTravel = 0;
+function updateViewportWidth() { viewportWidth.value = window.innerWidth; }
+function startResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  previousResizeTravel = resizeTravel;
+  resizeTravel = 0;
+  widthDrag = { id: event.pointerId, x: event.clientX, width: panelWidth.value };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+function moveResize(event: PointerEvent) {
+  if (!widthDrag || event.pointerId !== widthDrag.id) return;
+  resizeTravel = Math.max(resizeTravel, Math.abs(event.clientX - widthDrag.x));
+  layout.layout.widths.pixie = clampWidth(widthDrag.width + event.clientX - widthDrag.x);
+}
+function finishResize() {
+  if (!widthDrag) return;
+  widthDrag = undefined;
+  void layout.save();
+}
+function resizeWithKeyboard(event: KeyboardEvent) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  layout.layout.widths.pixie = event.key === "Home" ? minWidth
+    : event.key === "End" ? maxWidth.value
+    : clampWidth(panelWidth.value + (event.key === "ArrowLeft" ? -10 : 10));
+  void layout.save();
+}
+function resetWidth() {
+  if (resizeTravel > 4 || previousResizeTravel > 4) return;
+  layout.layout.widths.pixie = 380;
+  void layout.save();
+}
+
 // Keep the transcript above the composer, including while a turn is running.
 const messages = computed(() => pixie.snapshot?.projection.messages ?? []);
+const historyKey = computed(() => `pixie:${pixie.snapshot?.session.path ?? ""}`);
+const promptHistory = computed(() => promptRecall(pixie.snapshot?.entries ?? []));
 const expanded = computed(() =>
   Boolean(messages.value.length || pixie.pending || pixie.activity));
 const activity = computed(() => pixie.activity);
@@ -98,21 +149,15 @@ function errorText(message: { errorMessage?: string }) {
 async function showEarlierTurns() {
   const root = scroll.value;
   const height = root?.scrollHeight ?? 0, top = root?.scrollTop ?? 0;
+  following.value = false;
   visibleTurnCount.value += 40;
   await nextTick();
-  if (root) root.scrollTop = top + root.scrollHeight - height;
+  if (root) lastScrollTop = root.scrollTop = top + root.scrollHeight - height;
 }
 
 function toggleProcess(id: string, event: Event) {
   if ((event.currentTarget as HTMLDetailsElement).open) expandedProcesses.value.add(id);
   else expandedProcesses.value.delete(id);
-  scrollLatest();
-}
-
-const liveText = (text: string) => text.length > 32768 ? text.slice(-32768) : text;
-function toggleLiveTool(id: string, event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open) expandedLiveTools.value.add(id);
-  else expandedLiveTools.value.delete(id);
   scrollLatest();
 }
 
@@ -183,6 +228,7 @@ async function submitComposer(text: string, images?: PromptImage[]) {
 // --- Focus and keyboard ------------------------------------------------------
 async function focusComposer() {
   await nextTick();
+  if (!visible.value) return;
   composer.value?.focus();
 }
 function collapse() {
@@ -200,6 +246,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  window.addEventListener("resize", updateViewportWidth);
   registerPixiePanel({
     containsFocus: () => Boolean(card.value?.contains(document.activeElement)),
     focus: () => {
@@ -209,18 +256,55 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("resize", updateViewportWidth);
+  finishResize();
+  resizeObserver?.disconnect();
   registerPixiePanel(undefined);
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
 });
-// Hiding returns focus to whatever the workbench held when the card opened.
+// A previous input may still be in a space-folded panel when Pixie closes.
+// Wait for its inert state to clear, without overriding a newer user focus.
 watch(() => pixie.visible, visible => {
-  if (!visible && previousFocus?.isConnected) previousFocus.focus();
-  previousFocus = null;
+  pendingFocusReturn = !visible && previousFocus ? { target: previousFocus, origin: document.activeElement } : undefined;
+  if (!visible) previousFocus = null;
+}, { flush: "sync" });
+watch(() => [pixie.visible, layout.screen, ...Object.values(layout.layout.collapsed)], () => {
+  const pending = pendingFocusReturn;
+  if (!pending) return;
+  if (pixie.visible || layout.screen !== "workbench" || !pending.target.isConnected
+    || (document.activeElement !== pending.origin && document.activeElement !== document.body)) {
+    pendingFocusReturn = undefined;
+    return;
+  }
+  if (pending.target.closest("[inert]")) {
+    if (!layout.spaceCollapsed.length) pendingFocusReturn = undefined;
+    return;
+  }
+  pendingFocusReturn = undefined;
+  pending.target.focus();
+}, { flush: "post" });
+watch(visible, shown => {
+  if (!shown) finishResize();
+  else scrollLatest();
 });
 // A card opened while the session was still preparing shows a disabled input,
 // so the show-time focus landed nowhere; put the cursor in it once usable.
 watch(() => pixie.snapshot?.session.path, () => {
-  if (pixie.visible && !card.value?.contains(document.activeElement)) void focusComposer();
+  visibleTurnCount.value = 40;
+  expandedProcesses.value.clear();
+  following.value = true;
+  lastScrollTop = 0;
+  scrollLatest();
+  if (visible.value && !card.value?.contains(document.activeElement)) void focusComposer();
+}, { flush: "post" });
+// Markdown, images and width changes can grow messages after a snapshot.
+// Follow them only while the reader is already following the latest output.
+const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(scrollLatest);
+watch([scroll, content], ([root, inner]) => {
+  resizeObserver?.disconnect();
+  if (root) resizeObserver?.observe(root);
+  if (inner) resizeObserver?.observe(inner);
+  scrollLatest();
 }, { flush: "post" });
 // Every applied snapshot — a settled turn, a new conversation, a switch from
 // another surface — refreshes an open picker: saved files appear as they are
@@ -233,16 +317,25 @@ watch(() => pixie.snapshot, () => {
 <template>
   <Transition name="pixie-card">
     <section
-      v-show="pixie.visible"
+      v-show="visible"
       ref="card"
       class="pixie-card"
       :class="{ expanded }"
+      :style="{ flexBasis: `${panelWidth}px` }"
       id="pixie-chat-panel"
       role="complementary"
       :aria-label="t('pixie.title')"
       data-pixie-card
       @keydown="onKeydown"
     >
+      <div class="pixie-resize resize-handle" role="separator" tabindex="0"
+        aria-orientation="vertical" :aria-label="t('pixie.resize')"
+        :aria-valuenow="panelWidth" :aria-valuemin="minWidth" :aria-valuemax="maxWidth"
+        :title="t('pixie.resizeHint')" data-pixie-resize
+        @pointerdown.prevent="startResize" @pointermove="moveResize"
+        @pointerup="finishResize" @pointercancel="finishResize" @lostpointercapture="finishResize"
+        @keydown="resizeWithKeyboard" @dblclick="resetWidth"
+      />
       <header class="pixie-header">
         <span class="pixie-title"><Sparkles :size="14" /> {{ t("pixie.title") }}</span>
         <button
@@ -297,11 +390,12 @@ watch(() => pixie.snapshot, () => {
         </div>
 
         <div v-if="expanded" ref="scroll" class="pixie-messages" @scroll="updateFollow">
+          <div ref="content" class="pixie-messages-inner">
           <button v-if="messages.length >= visibleTurnCount * 2" type="button" class="load-earlier-turns" @click="showEarlierTurns">
             {{ t("branch.loadEarlier") }}
           </button>
           <BranchHistory
-            view-key="pixie"
+            :view-key="historyKey"
             :turns="turns"
             :process-messages="processMessages"
             :expanded-processes="expandedProcesses"
@@ -317,49 +411,9 @@ watch(() => pixie.snapshot, () => {
           <div v-if="pixie.running && !activity" class="process-item waiting" role="status">
             <LoaderCircle :size="14" class="spin" /> {{ t("branch.working") }}
           </div>
-          <details v-if="activity" class="agent-process live" :open="activity.active" @toggle="scrollLatest()">
-            <summary>
-              <LoaderCircle :size="14" class="spin" />
-              {{ activity.pass > 1 ? t("branch.workingPass", { n: activity.pass }) : t("branch.working") }}
-            </summary>
-            <div class="process-items">
-              <template v-for="item in activity.items" :key="item.id">
-                <details v-if="item.thinking" class="process-item process-thinking" :open="item.status === 'running'" @toggle="scrollLatest()">
-                  <summary><Brain :size="13" /><strong>{{ t("branch.thinking") }}</strong></summary>
-                  <p>{{ item.status === "running" ? liveText(item.thinking) : item.thinking }}</p>
-                </details>
-                <details
-                  v-if="item.kind === 'tool'"
-                  class="process-item process-tool"
-                  :class="item.status"
-                  :open="item.status === 'running'"
-                  @toggle="toggleLiveTool(item.id, $event)"
-                >
-                  <summary>
-                    <LoaderCircle v-if="item.status === 'running'" :size="13" class="spin" />
-                    <Terminal v-else :size="13" />
-                    <strong>{{ item.title }}</strong>
-                    <code v-if="item.input" :title="item.input">{{ item.input }}</code>
-                  </summary>
-                  <pre v-if="item.status === 'running' || expandedLiveTools.has(item.id)">{{ (item.status === "running" ? liveText(item.text) : item.text) || (item.status === "running" ? t("branch.working") : t("common.noOutput")) }}</pre>
-                </details>
-                <div v-else-if="item.text" class="process-item assistant">
-                  <MarkdownRenderer
-                    :content="item.status === 'running' ? liveText(item.text) : item.text"
-                    custom-id="pixie-live"
-                    :streaming="item.status === 'running'"
-                  />
-                  <CopyButton :text="item.text" />
-                </div>
-                <div v-if="item.kind === 'assistant' && item.status === 'error'" class="process-item error">
-                  {{ errorText(item) }}
-                </div>
-              </template>
-              <div v-if="!activity.items.length" class="process-item waiting">
-                {{ t("branch.waiting") }}
-              </div>
-            </div>
-          </details>
+          <LiveActivity v-if="activity" :activity="activity" :view-key="historyKey"
+            :error-text="errorText" @change="scrollLatest" />
+          </div>
         </div>
         <p v-else class="pixie-hint">{{ t("pixie.hint") }}</p>
 
@@ -375,6 +429,7 @@ watch(() => pixie.snapshot, () => {
           ref="composer"
           class="pixie-composer"
           :draft-state="pixie.draft"
+          :history="promptHistory"
           :runnable="composerRunnable"
           :model="composerModel"
           :thinking-level="composerThinking"
@@ -395,15 +450,16 @@ watch(() => pixie.snapshot, () => {
 .pixie-card {
   position: relative;
   display: flex;
-  flex: 0 0 380px;
+  flex: 0 0 auto;
   flex-direction: column;
   min-width: 0;
-  max-width: 40vw;
   height: 100%;
   border-right: 1px solid var(--border);
   background: var(--surface);
   overflow: hidden;
 }
+.pixie-resize { position: absolute; inset: 0 0 0 auto; width: 5px; z-index: 10; cursor: col-resize; touch-action: none; }
+.pixie-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pixie-header {
   flex-shrink: 0;
   display: flex;

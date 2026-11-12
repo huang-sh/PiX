@@ -539,7 +539,9 @@ try {
     assert.equal(await evaluate(`${layoutStore}.spaceCollapsed.includes('chat')`), viewport===1280);
     await click('[data-action="activity-settings"]');
     await until(`${layoutStore}.screen==='settings'`);
-    if (closeDock) await click('[data-action="activity-pixie"]');
+    // Settings hides the dock visually; the activity button now navigates
+    // back to it. Set its remembered state here to exercise a closed return.
+    if (closeDock) await evaluate(`${stores}.get('pixie').hide()`);
     await sleep(400);
     await click(button);
     await until(`${layoutStore}.screen==='workbench'`);
@@ -578,6 +580,13 @@ try {
   await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.navigator=true; l.settingsCategory='shortcuts'; l.screen='settings'; })()`);
   await until(`document.querySelector('[data-shortcut-remove]')`);
   await evaluate(`document.querySelector('[data-shortcut-remove]').click()`);
+  const rememberedPixie = await evaluate(`${stores}.get('pixie').visible`);
+  await click('[data-action="activity-pixie"]');
+  await until(`document.querySelector('[data-shortcut-discard]')`);
+  await evaluate(`document.querySelector('[data-shortcut-discard]').parentElement.querySelector('button').click()`);
+  await until(`!document.querySelector('[data-shortcut-discard]')`);
+  assert.ok(await evaluate(`${layoutStore}.screen==='settings' && !document.querySelector('[data-pixie-card]').checkVisibility()`), 'cancelling Pixie navigation keeps full-width Settings');
+  assert.equal(await evaluate(`${stores}.get('pixie').visible`), rememberedPixie, 'cancel preserves the remembered Pixie state');
   await click(button);
   await until(`document.querySelector('[data-shortcut-discard]')`);
   await evaluate(`document.querySelector('[data-shortcut-discard]').click()`);
@@ -613,6 +622,98 @@ try {
   }
   await evaluate(`${stores}.get('pixie').hide()`);
   await sleep(400);
+  // Expanding Pixie folds panels temporarily. Reducing it must restore only
+  // those folds that fit, and leave deliberate closes alone.
+  await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
+  await evaluate(`(() => {
+    const l=${layoutStore}; l.spaceCollapsed=[];
+    l.layout.widths.chat=356; l.layout.widths.navigator=248; l.layout.widths.pixie=310;
+    l.layout.navigatorPinned=true;
+    l.layout.collapsed={navigator:false,chat:false,content:true};
+  })()`);
+  await sleep(500);
+  await evaluate(`${stores}.get('pixie').visible=true`);
+  await until(`document.querySelector('#chat-panel').getBoundingClientRect().width>350`);
+  async function resizePixieTo(width) {
+    // A previous drag can leave the pointer over a graph node. Its interactive
+    // hover card may cover the dock after keyboard resizing, so leave it first.
+    await move({x:50,y:20});
+    await until(`!document.querySelector('.node-hover-card')`);
+    const before=await evaluate(`document.querySelector('[data-pixie-card]').getBoundingClientRect().width`);
+    const h=await point('[data-pixie-resize]');
+    await move(h);
+    await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,...h});
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:h.x+width-before,y:h.y});
+    await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:h.x+width-before,y:h.y});
+    await until(`Math.abs(document.querySelector('[data-pixie-card]').getBoundingClientRect().width-${width})<2`);
+  }
+  await resizePixieTo(760);
+  await until(`${layoutStore}.spaceCollapsed.includes('chat') && ${layoutStore}.spaceCollapsed.includes('navigator')`);
+  await resizePixieTo(600);
+  await until(`!${layoutStore}.layout.collapsed.navigator && ${layoutStore}.layout.collapsed.chat`);
+  await resizePixieTo(310);
+  await until(`!${layoutStore}.layout.collapsed.chat && ${layoutStore}.spaceCollapsed.length===0`);
+  await sleep(500);
+  await dragPanel('chat',20);
+  await resizePixieTo(760);
+  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
+  await evaluate(`${layoutStore}.setCollapsed('chat',true)`);
+  await resizePixieTo(310);
+  await sleep(500);
+  assert.ok(await evaluate(`${layoutStore}.layout.collapsed.chat`), 'shrinking Pixie preserves explicit closes');
+  report.pixieResizeRestoresTemporaryFolds = 'passed';
+  // Automatic restores must not inherit Chat's explicit-open autofocus.
+  await evaluate(`${layoutStore}.setCollapsed('chat',false)`);
+  await evaluate(`document.querySelector('#chat-panel .composer-collapsed')?.click()`);
+  await until(`document.querySelector('#chat-panel textarea')`);
+  await resizePixieTo(760);
+  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
+  await evaluate(`document.querySelector('[data-pixie-resize]').focus()`);
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Home',code:'Home',windowsVirtualKeyCode:36});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Home',code:'Home',windowsVirtualKeyCode:36});
+  await until(`!${layoutStore}.layout.collapsed.chat && ${layoutStore}.layout.widths.pixie===310`);
+  await sleep(400);
+  assert.ok(await evaluate(`document.activeElement===document.querySelector('[data-pixie-resize]')`), 'restoring Chat preserves Pixie separator focus');
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+  await until(`${layoutStore}.layout.widths.pixie===320`);
+  await until(`Math.abs(document.querySelector('[data-pixie-card]').getBoundingClientRect().width-320)<1`);
+  await resizePixieTo(760);
+  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
+  const chatDraft = await evaluate(`document.querySelector('#chat-panel textarea').value`);
+  const pixieDraft = await evaluate(`document.querySelector('[data-pixie-card] textarea').value`);
+  await evaluate(`document.querySelector('[data-pixie-card] textarea').focus()`);
+  assert.ok(await evaluate(`document.activeElement===document.querySelector('[data-pixie-card] textarea')`));
+  await send('Emulation.setDeviceMetricsOverride',{width:1800,height:900,deviceScaleFactor:1,mobile:false});
+  await until(`!${layoutStore}.layout.collapsed.chat && !${layoutStore}.spaceCollapsed.length`);
+  await sleep(400);
+  assert.ok(await evaluate(`document.activeElement===document.querySelector('[data-pixie-card] textarea')`), 'window growth preserves Pixie input focus');
+  await send('Input.insertText',{text:' focus remains in Pixie'});
+  assert.equal(await evaluate(`document.querySelector('[data-pixie-card] textarea').value`), pixieDraft+' focus remains in Pixie');
+  assert.equal(await evaluate(`document.querySelector('#chat-panel textarea').value`), chatDraft);
+  await evaluate(`${layoutStore}.setCollapsed('chat',true)`);
+  await evaluate(`${layoutStore}.setCollapsed('chat',false)`);
+  await until(`document.activeElement===document.querySelector('#chat-panel textarea')`);
+  report.automaticRestorePreservesFocus = 'passed';
+  await evaluate(`${stores}.get('pixie').hide()`);
+  await sleep(400);
+  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+  await sleep(400);
+  for (const redirect of [false,true]) {
+    await evaluate(`document.querySelector('#chat-panel textarea').focus()`);
+    await evaluate(`${stores}.get('pixie').show()`);
+    await until(`${layoutStore}.layout.collapsed.chat && document.activeElement===document.querySelector('[data-pixie-card] textarea')`);
+    if (redirect) {
+      await evaluate(`(() => {${stores}.get('pixie').hide();document.querySelector('[data-action="activity-settings"]').focus();})()`);
+    } else {
+      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+      await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    }
+    await until(`!${stores}.get('pixie').visible && !${layoutStore}.layout.collapsed.chat`);
+    await sleep(400);
+    assert.ok(await evaluate(`document.activeElement===document.querySelector(${JSON.stringify(redirect ? '[data-action="activity-settings"]' : '#chat-panel textarea')})`), 'closing Pixie restores prior focus unless the user moved it elsewhere');
+  }
+  report.pixieCloseRestoresFocus = 'passed';
   report.activityBarRegressions = 'passed';
   await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
   await evaluate(`${layoutStore}.layout=${JSON.stringify(initialLayout)}`);

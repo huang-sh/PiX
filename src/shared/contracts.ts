@@ -137,6 +137,11 @@ const layoutState = (value: unknown): LayoutState => {
       activeTab,
     },
   };
+  if (widths.pixie !== undefined) {
+    const width = numberField(widths.pixie, "widths.pixie");
+    if (width <= 0) throw new Error("widths.pixie must be positive");
+    layout.widths.pixie = width;
+  }
   if (v.version !== undefined) layout.version = numberField(v.version, "version");
   if (v.navigatorPinned !== undefined)
     layout.navigatorPinned = booleanField(v.navigatorPinned, "navigatorPinned");

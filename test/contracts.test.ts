@@ -16,6 +16,10 @@ test("layout save validates the persisted workbench shape", () => {
     utility: { open: true, collapsed: false, height: 220, activeTab: "terminal" },
   };
   assert.deepEqual(validateRouteInput("layout.save", { layout }), { layout });
+  const withPixieWidth = { ...layout, widths: { ...layout.widths, pixie: 520 } };
+  assert.deepEqual(validateRouteInput("layout.save", { layout: withPixieWidth }), { layout: withPixieWidth });
+  for (const pixie of [0, -1, Number.NaN, Infinity])
+    assert.throws(() => validateRouteInput("layout.save", { layout: { ...layout, widths: { ...layout.widths, pixie } } }), /widths\.pixie/);
   assert.deepEqual(validateRouteInput("layout.save", { layout: { ...layout, pixieSize: null } }), { layout: { ...layout, pixieSize: null } });
   assert.throws(() => validateRouteInput("layout.save", { layout: { ...layout, pixieSize: { width: 0, height: 500 } } }), /pixieSize/);
   assert.throws(() =>

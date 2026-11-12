@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import { useI18n } from "vue-i18n";
 import { usePixieStore } from "../../stores/pixie";
 import { useLayoutStore } from "../../stores/layout";
+import { useRevealWorkbench } from "../../lib/workbench-navigation";
 
 // Moods map 1:1 onto resources/pixie (built from assets/pixie/animations-v1):
 // an animated webp per mood plus a static poster of its first frame, shown
@@ -19,6 +20,7 @@ const SLEEP_AFTER_MS = 10 * 60_000;
 
 const pixie = usePixieStore();
 const layout = useLayoutStore();
+const revealWorkbench = useRevealWorkbench();
 const { t } = useI18n();
 
 const sprite = ref<HTMLElement>();
@@ -127,12 +129,15 @@ function endDrag(event: PointerEvent) {
   }
   drag = undefined;
 }
-function toggle() {
+async function toggle() {
   if (suppressClick) {
     suppressClick = false;
     return;
   }
-  pixie.visible ? pixie.hide() : pixie.show();
+  if (layout.screen === "settings") {
+    if (await revealWorkbench()) pixie.show();
+  } else if (pixie.visible) pixie.hide();
+  else pixie.show();
 }
 function openPixieSettings() {
   layout.settingsCategory = "pixie";
@@ -227,7 +232,7 @@ watch(() => pixie.visible, visible => {
       <ContextMenuPortal>
         <ContextMenuContent class="menu-content" data-pixie-menu>
           <ContextMenuItem class="menu-item" data-action="pixie-menu-toggle" @select="toggle">
-            <MessageSquare :size="14" /> {{ pixie.visible ? t("pixie.collapse") : t("pixie.menuOpen") }}
+            <MessageSquare :size="14" /> {{ layout.screen === 'workbench' && pixie.visible ? t("pixie.collapse") : t("pixie.menuOpen") }}
           </ContextMenuItem>
           <ContextMenuItem
             class="menu-item"

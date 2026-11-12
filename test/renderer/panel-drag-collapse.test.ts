@@ -273,6 +273,35 @@ describe("Pixie dock space coordination", () => {
         sum + (layout.layout.collapsed[panel] ? 0 : layout.layout.widths[panel] + 7), 0);
   }
 
+  it("restores temporary folds as space becomes available without hiding Pixie", async () => {
+    const layout = await mountWorkbench(600);
+    await dock();
+    expect(layout.spaceCollapsed).toEqual(["chat", "content"]);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    layout.layout.widths.pixie = 350;
+    await vi.waitFor(() => expect(layout.layout.collapsed.content).toBe(false));
+    expect(layout.layout.collapsed.chat).toBe(true);
+    expect(canvasWidth(layout, 1000)).toBeGreaterThanOrEqual(280);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1300);
+    layout.layout.widths.pixie = 310;
+    await vi.waitFor(() => expect(layout.spaceCollapsed).toEqual([]));
+    expect(layout.layout.collapsed).toEqual({ navigator: false, chat: false, content: false });
+    expect(layout.layout.widths).toMatchObject({ navigator: 248, chat: 356, content: 320 });
+    expect(usePixieStore().visible).toBe(true);
+  });
+
+  it("does not restore a temporary fold that the user subsequently closed", async () => {
+    const layout = await mountWorkbench(864);
+    await dock();
+    expect(layout.spaceCollapsed).toEqual(["chat"]);
+    await layout.setCollapsed("chat", true);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1300);
+    layout.layout.widths.pixie = 310;
+    await flushPromises();
+    expect(layout.layout.collapsed.chat).toBe(true);
+    expect(layout.spaceCollapsed).toEqual([]);
+  });
+
   it("keeps a reopened chat visible by folding other panels, even without a shell resize", async () => {
     const layout = await mountWorkbench(864);
     await dock();
@@ -452,13 +481,14 @@ describe("Pixie dock keyboard resizing with real Reka splitters", () => {
     }
   });
 
-  it("processes a new restoration request received while an earlier activation is settling", async () => {
+  it("processes a new restoration request received while an earlier restoration is settling", async () => {
     const layout = await mountRealSplitters();
-    await layout.collapseForSpace("chat");
     let finish!: () => void;
     const transition = new Promise<void>(resolve => { finish = resolve; });
     const settling = vi.spyOn(frame, "whenTransitionsSettle").mockReturnValue(transition);
     try {
+      // A temporary fold now starts restoration immediately when it fits.
+      await layout.collapseForSpace("chat");
       await wrapper!.setProps({ show: false });
       await wrapper!.setProps({ show: true });
       await flushPromises();

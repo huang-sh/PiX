@@ -128,6 +128,8 @@ export const useLayoutStore = defineStore("layout", {
       // Layouts saved before the settings sidebar became resizable carry no
       // width for it; the default restores the fixed width it used to have.
       if (typeof this.layout.widths.settings !== "number") this.layout.widths.settings = 260;
+      if (!Number.isFinite(this.layout.widths.pixie) || (this.layout.widths.pixie ?? 0) <= 0)
+        this.layout.widths.pixie = 380;
       const sprite = this.layout.pixieSprite;
       if (!sprite || !Number.isFinite(sprite.left) || !Number.isFinite(sprite.top))
         this.layout.pixieSprite = undefined;
@@ -167,10 +169,13 @@ export const useLayoutStore = defineStore("layout", {
       this.layout.collapsed[panel] = true;
       await this.save();
     },
-    async restoreSpacePanels() {
-      if (!this.spaceCollapsed.length) return;
-      for (const panel of this.spaceCollapsed) this.layout.collapsed[panel] = false;
-      this.spaceCollapsed = [];
+    async restoreSpacePanels(panels?: PanelId[]) {
+      const restored = this.spaceCollapsed.filter(panel => !panels || panels.includes(panel));
+      if (!restored.length) return;
+      // Keep the reason visible to synchronous collapse watchers. Automatic
+      // restoration must not inherit focus behavior from an explicit open.
+      for (const panel of restored) this.layout.collapsed[panel] = false;
+      this.spaceCollapsed = this.spaceCollapsed.filter(panel => !restored.includes(panel));
       await this.save();
     },
     async toggle(panel: PanelId) {

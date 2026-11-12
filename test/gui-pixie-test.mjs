@@ -4,7 +4,7 @@
 // static posters under emulated prefers-reduced-motion, the settings toggle
 // hiding/restoring the sprite, the right-click function menu (open, settings
 // jump, hide entry), and a pinned position surviving a restart via the
-// layout state.
+// layout state, dock width persistence, and Markdown links opening Tools.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ writeFileSync(join(testHome, ".pix", "gui.settings.json"), JSON.stringify({}));
 const agentDir = join(testHome, ".pix", "agent");
 const canvasWorkspace = join(testHome, "workspace");
 mkdirSync(canvasWorkspace, { recursive: true });
+writeFileSync(join(canvasWorkspace, "README.md"), "# Pixie link preview\n");
 mkdirSync(join(agentDir, "extensions"), { recursive: true });
 writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "canvas-test" }));
 // A real model/tool loop, entirely offline: Pixie controls the actual renderer,
@@ -63,7 +64,7 @@ export default pi => {
       stage++;
       return call({ action: "send", context: state.context, nodeId: root.id, text: "Canvas branch " + (stage - 5), provider: "faux", modelId: "canvas-test" });
     }
-    return fauxAssistantMessage("Canvas integration complete.");
+    return fauxAssistantMessage("Canvas integration complete.\\n\\n[Readme](README.md)\\n\\n[Website](https://example.com)");
   };
   faux.setResponses([respond]);
 }
@@ -255,6 +256,25 @@ try {
   if (dock.position !== 'relative' || originalCard.left !== dock.railRight || originalCard.right !== dock.contentLeft)
     throw new Error(`Pixie panel is not docked: ${JSON.stringify({originalCard,dock})}`);
   results.chatPanelDocked = true;
+  const resizeHandle = await cdp.evaluate(`(() => {
+    const r=document.querySelector('[data-pixie-resize]').getBoundingClientRect();
+    return {x:r.left+r.width/2,y:r.top+r.height/2};
+  })()`);
+  await cdp.mouse("mouseMoved", resizeHandle.x, resizeHandle.y);
+  await cdp.mouse("mousePressed", resizeHandle.x, resizeHandle.y, { buttons: 1 });
+  await cdp.mouse("mouseMoved", resizeHandle.x + 80, resizeHandle.y, { buttons: 1 });
+  await cdp.mouse("mouseReleased", resizeHandle.x + 80, resizeHandle.y);
+  await retry(async () => {
+    if (Math.abs((await cardRect(cdp)).width - originalCard.width - 80) > 1)
+      throw new Error("Pixie drag did not resize the dock");
+  });
+  await cdp.evaluate(`document.querySelector('[data-pixie-resize]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`);
+  const savedWidth = originalCard.width + 90;
+  await retry(async () => {
+    if (Math.abs((await cardRect(cdp)).width - savedWidth) > 1)
+      throw new Error("Pixie keyboard resize failed");
+  });
+  results.chatPanelResizable = true;
   await cdp.shot("gui-pixie-docked.png");
   await cdp.click(center.x, center.y);
   await retry(async () => { if (await cardVisible(cdp)) throw new Error("card did not collapse"); });
@@ -386,10 +406,11 @@ try {
     await second.cdp.click(openAt.x, openAt.y);
     await retry(async () => {
       const r = await cardRect(second.cdp);
-      if (!(await cardVisible(second.cdp)) || Math.abs(r.width-originalCard.width)>1)
+      if (!(await cardVisible(second.cdp)) || Math.abs(r.width-savedWidth)>1)
         throw new Error("docked panel did not reopen after restart");
     });
     results.chatPanelReopensAfterRestart = true;
+    results.chatPanelWidthSurvivesRestart = true;
     await second.cdp.click(openAt.x, openAt.y);
     await second.cdp.shot("gui-pixie-restored.png");
 
@@ -434,6 +455,71 @@ try {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       p._s.get('pixie').visible=true;
     })()`);
+    // Settings gets the entire area beside the activity bar. Returning to
+    // Pixie must preserve the running conversation, draft and preferred width.
+    await second.cdp.evaluate(`window.__pixTest.settings()`);
+    await second.cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1080, height: 800, deviceScaleFactor: 1, mobile: false,
+    });
+    await second.cdp.evaluate(`(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      p._s.get('layout').layout.widths.pixie=800;
+      p._s.get('pixie').draft.text='Draft survives Settings';
+    })()`);
+    await retry(async () => {
+      if (!(await second.cdp.evaluate(`(() => {
+        const page=document.querySelector('.settings-page');
+        const rail=document.querySelector('.activity-bar').getBoundingClientRect();
+        return page && !document.querySelector('[data-pixie-card]').checkVisibility()
+          && Math.abs(page.getBoundingClientRect().left-rail.right)<1
+          && Math.abs(page.getBoundingClientRect().right-innerWidth)<1
+          && document.querySelector('[data-action="activity-pixie"]').getAttribute('aria-expanded')==='false';
+      })()`))) throw new Error("Settings did not occupy the full content area");
+    });
+    await second.cdp.shot("gui-pixie-full-settings.png");
+    await second.cdp.evaluate(`document.querySelector('[data-action="activity-pixie"]').click()`);
+    await retry(async () => {
+      if (!(await cardVisible(second.cdp)) || (await cardRect(second.cdp)).width > 752
+        || !(await second.cdp.evaluate(`(() => {
+          const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+          return p._s.get('layout').screen==='workbench' && p._s.get('layout').layout.widths.pixie===800
+            && p._s.get('pixie').draft.text==='Draft survives Settings';
+        })()`))) throw new Error("Returning from Settings lost Pixie state");
+    });
+    results.fullWidthSettingsPreservesPixie = true;
+    await second.cdp.evaluate(`document.querySelector('[data-pixie-card] a[href="README.md"]').click()`);
+    await retry(async () => {
+      const state=await second.cdp.evaluate(`(() => {
+        const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+        return {screen:p._s.get('layout').screen, section:p._s.get('layout').contentSection,
+          fileOpen:p._s.get('workspace').tabs.some(tab => tab.path === 'README.md'),
+          toolWidth:document.querySelector('#content-panel')?.getBoundingClientRect().width,
+          toolOpacity:Number(getComputedStyle(document.querySelector('#content-panel')).opacity),
+          graphWidth:document.querySelector('#graph-panel')?.getBoundingClientRect().width,
+          collapsed:p._s.get('layout').layout.collapsed.content};
+      })()`);
+      if (state.screen !== 'workbench' || state.section !== 'files' || state.collapsed
+        || !state.fileOpen || !(state.toolWidth >= 299) || !(state.graphWidth >= 279) || state.toolOpacity < 0.99)
+        throw new Error('Pixie file link did not reveal Tools: '+JSON.stringify(state));
+    });
+    results.markdownFileRevealsTools = true;
+    await second.cdp.shot("gui-pixie-markdown-tools.png");
+    await second.cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').setCollapsed('content',true)`);
+    await retry(async () => {
+      if ((await cardRect(second.cdp)).width < 751)
+        throw new Error('Closing Tools did not restore the preferred Pixie width');
+    });
+    await second.cdp.evaluate(`document.querySelector('[data-pixie-card] a[href="https://example.com"]').click()`);
+    await retry(async () => {
+      if (!(await second.cdp.evaluate(`(() => {
+        const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+        return p._s.get('layout').contentSection === 'browser' && !p._s.get('layout').layout.collapsed.content
+          && document.querySelector('#content-panel').getBoundingClientRect().width >= 299
+          && document.querySelector('#graph-panel').getBoundingClientRect().width >= 279
+          && p._s.get('workspace').tabs.some(tab => tab.kind === 'browser');
+      })()`))) throw new Error('Pixie web link did not open Browser');
+    });
+    results.markdownWebOpensBrowser = true;
     await second.cdp.evaluate(`(() => {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       p._s.get('pixie').error='Connection failed with details. '.repeat(30);

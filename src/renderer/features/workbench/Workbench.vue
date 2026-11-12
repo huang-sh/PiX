@@ -243,16 +243,20 @@ const CANVAS_MIN_WIDTH = 280;
 // Remember that preference across observer callbacks and our own space folds.
 const spacePanels = ["chat", "content", "navigator"] as const;
 let preferredSpacePanel: PanelId | undefined;
+const restoredSpacePanels = new Set<PanelId>();
 
 function coordinatePixieSpace() {
   const shellWidth = shell.value?.clientWidth ?? 0;
   if (!shellWidth || restoringLayout) return;
-  const separator = shell.value?.querySelector<HTMLElement>('[data-panel-group-id="pix-workbench"] .resize-handle')?.offsetWidth ?? 0;
-  const occupiedWidth = (panel: PanelId) => {
-    if (layout.layout.collapsed[panel]) return 0;
+  // Hidden separators measure zero, but reopening their panel needs a divider
+  // too. Fall back to its CSS width when all splitters are hidden.
+  const separator = Math.max(1, ...Array.from(shell.value?.querySelectorAll<HTMLElement>(
+    '[data-panel-group-id="pix-workbench"] .resize-handle') ?? [], element => element.offsetWidth));
+  const panelWidth = (panel: PanelId) => {
     if (panel === "navigator") return layout.layout.navigatorPinned ? navigatorWidth.value : 0;
     return layout.layout.widths[panel] + separator;
   };
+  const occupiedWidth = (panel: PanelId) => layout.layout.collapsed[panel] ? 0 : panelWidth(panel);
   let occupied = spacePanels.reduce((sum, panel) => sum + occupiedWidth(panel), 0);
   const order = [...spacePanels.filter(panel => panel !== preferredSpacePanel),
     ...spacePanels.filter(panel => panel === preferredSpacePanel)];
@@ -262,6 +266,21 @@ function coordinatePixieSpace() {
     if (!width) continue;
     occupied -= width;
     void layout.collapseForSpace(panel);
+  }
+  // Restore only temporary folds that now fit, in reverse folding order.
+  // Enter the existing measurement/settling phase before expanding so Reka
+  // cannot reject the restore using the dock's previous, narrower geometry.
+  for (const panel of [...order].reverse()) {
+    if (!layout.spaceCollapsed.includes(panel)) continue;
+    const width = panelWidth(panel);
+    if (shellWidth - occupied - width < CANVAS_MIN_WIDTH) continue;
+    if (panelReconcilePhase !== "settling") {
+      void reconcilePanels();
+      return;
+    }
+    occupied += width;
+    restoredSpacePanels.add(panel);
+    void layout.restoreSpacePanels([panel]);
   }
 }
 
@@ -354,7 +373,12 @@ watch(() => layout.layout.collapsed.chat, () => sync("chat", chatPanel.value));
 watch(() => layout.layout.widths.chat, () => {
   if (!restoringLayout) reconcileChatWidth();
 });
-watch(() => layout.layout.collapsed.content, () => sync("content", contentPanel.value));
+watch(() => layout.layout.collapsed.content, collapsed => {
+  // Opening Tools can shrink Pixie's dock in the same render. Expanding the
+  // splitter against its old measurement would immediately fold Tools again.
+  if (pixie.visible && !collapsed) void reconcilePanels();
+  else sync("content", contentPanel.value);
+});
 // Internal panel changes do not resize the shell. Observe their space demands
 // too, post-patch so the measurement includes the dock's actual width.
 watch(() => ({
@@ -364,11 +388,13 @@ watch(() => ({
   widths: { ...layout.layout.widths },
 }), (current, previous) => {
   if (current.visible !== previous.visible) preferredSpacePanel = undefined;
-  if (!current.visible) return;
-  preferredSpacePanel = spacePanels.find(panel => previous.collapsed[panel] && !current.collapsed[panel])
+  if (!current.visible) { restoredSpacePanels.clear(); return; }
+  preferredSpacePanel = spacePanels.find(panel => previous.collapsed[panel] && !current.collapsed[panel]
+    && !restoredSpacePanels.has(panel))
     ?? (!previous.pinned && current.pinned ? "navigator" : undefined)
     ?? spacePanels.find(panel => !current.collapsed[panel] && current.widths[panel] !== previous.widths[panel])
     ?? preferredSpacePanel;
+  restoredSpacePanels.clear();
   coordinatePixieSpace();
 }, { flush: "post" });
 // Restore only after the dock has released actual space, including when the
