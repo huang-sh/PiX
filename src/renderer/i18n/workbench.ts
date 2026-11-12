@@ -1,6 +1,7 @@
 import { acceptDomainUpdate } from "./registry";
 
 export const en = {
+  activity: { label: "Main navigation", pixie: "Pixie Chat" },
   tools: {
     files: "Files",
     changes: "Changes",
@@ -91,6 +92,7 @@ export const en = {
 };
 
 export const zhCN: typeof en = {
+  activity: { label: "主导航", pixie: "Pixie 对话" },
   tools: {
     files: "文件",
     changes: "更改",

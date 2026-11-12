@@ -26,12 +26,13 @@ import { desktop } from "./api";
 import Button from "./components/ui/Button.vue";
 import CommandPalette from "./features/commands/CommandPalette.vue";
 import { createRunCommand, runCommandKey } from "./features/commands/runCommand";
-import PixieOverlay from "./features/pixie/PixieOverlay.vue";
+import PixieChatPanel from "./features/pixie/PixieChatPanel.vue";
 import PixieSprite from "./features/pixie/PixieSprite.vue";
 import ImagePreview from "./components/ImagePreview.vue";
 import ExtensionDialogHost from "./components/ExtensionDialogHost.vue";
 import SettingsPage from "./features/settings/SettingsPage.vue";
 import { shortcutForEvent, shortcutsBlocked } from "./keyboard-shortcuts";
+import ActivityBar from "./features/workbench/ActivityBar.vue";
 import AppTitlebar from "./features/workbench/AppTitlebar.vue";
 import WelcomeScreen from "./features/workbench/WelcomeScreen.vue";
 import HostRecovery from "./features/workbench/HostRecovery.vue";
@@ -55,7 +56,13 @@ interface BootstrapData {
 }
 
 const settingsPage = ref<InstanceType<typeof SettingsPage>>();
-function closeSettings() { settingsPage.value?.close(); }
+function closeSettings() { return settingsPage.value?.close() ?? Promise.resolve(false); }
+async function toggleSessionPanel() {
+  const wasSettings = layout.screen === "settings";
+  if (wasSettings && !await closeSettings()) return;
+  if (layout.screen === "workbench")
+    await layout.setCollapsed("navigator", wasSettings ? false : !layout.layout.collapsed.navigator);
+}
 
 const session = useSessionStore();
 const workspace = useWorkspaceStore();
@@ -702,33 +709,35 @@ onBeforeUnmount(() => {
       @connect-remote="openRemote"
       @disconnect-remote="disconnectRemote"
     />
-    <div class="app-content">
-      <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />
-      <div v-show="!hostRecovery" class="contents">
-        <SettingsPage v-if="layout.screen === 'settings'" ref="settingsPage" />
-        <KeepAlive>
-          <Workbench
-            v-if="layout.hydrated && layout.screen === 'workbench'"
-            @settings="layout.screen = 'settings'"
-            @pick-project="pickProject"
-            @new-session="session.create"
-            @activate-project="activateProject"
-            @create-project-session="createProjectSession"
-            @open-project-session="openProjectSession"
-            @rename="renameProjectSession"
-            @remove-project-session="removeProjectSession"
-            @forget-project="forgetProject"
+    <div class="app-body">
+      <ActivityBar v-if="!hostRecovery" @sessions="toggleSessionPanel" @settings="layout.screen = 'settings'" />
+      <PixieChatPanel v-if="!hostRecovery" />
+      <div class="app-content">
+        <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />
+        <div v-show="!hostRecovery" class="contents">
+          <SettingsPage v-if="layout.screen === 'settings'" ref="settingsPage" />
+          <KeepAlive>
+            <Workbench
+              v-if="layout.hydrated && layout.screen === 'workbench'"
+              @pick-project="pickProject"
+              @new-session="session.create"
+              @activate-project="activateProject"
+              @create-project-session="createProjectSession"
+              @open-project-session="openProjectSession"
+              @rename="renameProjectSession"
+              @remove-project-session="removeProjectSession"
+              @forget-project="forgetProject"
+            />
+          </KeepAlive>
+          <WelcomeScreen
+            v-if="!layout.hydrated && layout.screen === 'workbench' && !workspace.project"
+            @open-project="pickProject"
           />
-        </KeepAlive>
-        <WelcomeScreen
-          v-if="!layout.hydrated && layout.screen === 'workbench' && !workspace.project"
-          @open-project="pickProject"
-        />
+        </div>
       </div>
     </div>
   </div>
   <CommandPalette @run="runCommand" />
-  <PixieOverlay />
   <PixieSprite />
   <div v-if="updateNotice" class="update-banner" role="status">
     <span>{{ t("update.available", { version: updateNotice.version }) }}</span>

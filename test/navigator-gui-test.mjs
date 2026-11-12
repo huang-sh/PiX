@@ -68,7 +68,7 @@ const expanded = `document.querySelector('${button}').getAttribute('aria-expande
 const pinned = `document.querySelector('${pinButton}').getAttribute('aria-pressed')==='true'`;
 async function togglePin() {
   if (!await evaluate(expanded)) await click(button);
-  await until(`document.querySelector('#navigator-panel').getBoundingClientRect().left===0 && ${expanded}`);
+  await until(`document.querySelector('#navigator-panel').getBoundingClientRect().left===document.querySelector('.activity-bar').getBoundingClientRect().right && ${expanded}`);
   const before = await evaluate(pinned);
   await click(pinButton);
   await until(before ? `!(${pinned})` : pinned);
@@ -95,6 +95,7 @@ try {
   await until(`window.__pixTest && !__pixTest.state().loading && document.querySelector('#navigator-panel')`);
   await until(`__pixTest.state().current && document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').panelsSettled`);
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  const activityRight = await evaluate(`document.querySelector('.activity-bar').getBoundingClientRect().right`);
   // The welcome screen must share the workbench instead of covering its navigator.
   await evaluate(`(() => {
     const stores = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s;
@@ -105,7 +106,7 @@ try {
   await until(`!!document.querySelector('#graph-panel [data-welcome]')`);
   assert.ok(await evaluate(`Array.from(document.querySelectorAll('.navigator-actions button')).slice(1).every(button => button.disabled)`), 'project-scoped actions are disabled without a project');
   await click(button);
-  await until(`${expanded} && document.querySelector('#navigator-panel').getBoundingClientRect().left===0`);
+  await until(`${expanded} && document.querySelector('#navigator-panel').getBoundingClientRect().left===document.querySelector('.activity-bar').getBoundingClientRect().right`);
   assert.ok(await evaluate(`(() => {
     const pin = document.querySelector('${pinButton}');
     const r = pin.getBoundingClientRect();
@@ -149,14 +150,14 @@ try {
     await send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
     await sleep(60);
   }
-  await until(`${expanded} && document.querySelector('#navigator-panel').getBoundingClientRect().left===0`);
+  await until(`${expanded} && document.querySelector('#navigator-panel').getBoundingClientRect().left===document.querySelector('.activity-bar').getBoundingClientRect().right`);
   assert.equal(await evaluate(`document.querySelector('#navigator-panel').inert`),false, 'reopened navigator is interactive');
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
   await send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
   await until(`getComputedStyle(document.querySelector('#navigator-panel')).display==='none'`);
   // The new header control must support keyboard activation without auto-hiding under focus.
   await click(button);
-  await until(`${expanded} && document.querySelector('#navigator-panel').getBoundingClientRect().left===0`);
+  await until(`${expanded} && document.querySelector('#navigator-panel').getBoundingClientRect().left===document.querySelector('.activity-bar').getBoundingClientRect().right`);
   await evaluate(`document.querySelector('${pinButton}').focus()`);
   for (const expected of [true,false]) {
     await send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
@@ -172,7 +173,7 @@ try {
   report.keyboardPin = 'passed';
   await togglePin();
   await until(`${expanded} && ${pinned}`);
-  await until(`document.querySelector('#navigator-panel').getBoundingClientRect().left===0`);
+  await until(`document.querySelector('#navigator-panel').getBoundingClientRect().left===document.querySelector('.activity-bar').getBoundingClientRect().right`);
   await until(`Boolean(document.querySelector('#chat-panel .copy-button'))`);
   // Exercise the real trigger with the outer clip guard disabled: collapsed
   // chat copy-status spans used to escape to .shell, and Tab reached their
@@ -194,7 +195,7 @@ try {
       navLeft: document.querySelector('#navigator-panel').getBoundingClientRect().left,
       statusContained: status.offsetParent === status.parentElement };
   })()`);
-  assert.deepEqual(report.collapsedPanelFocus, {hiddenFocus:false,overflow:0,scroll:0,navLeft:0,statusContained:true});
+  assert.deepEqual(report.collapsedPanelFocus, {hiddenFocus:false,overflow:0,scroll:0,navLeft:activityRight,statusContained:true});
   await evaluate(`document.querySelector('#chat-panel .copy-button').focus()`);
   assert.equal(await evaluate(`!!document.activeElement.closest('#chat-panel')`), false, 'collapsed panel also blocks programmatic focus');
   await evaluate(`document.querySelector('#legacy-overflow').remove()`);
@@ -205,7 +206,7 @@ try {
   await sleep(500);
   report.pinnedChat = await evaluate(`({nav:document.querySelector('#navigator-panel').getBoundingClientRect().width,chat:document.querySelector('#chat-panel').getBoundingClientRect().width,stored:__pixTest.state().layout.widths.chat})`);
   assert.ok(Math.abs(report.pinnedChat.chat - 356) < 2, 'pinning preserves the saved 356px chat width');
-  assert.equal(report.pinnedChat.stored, 356);
+  assert.ok(Math.abs(report.pinnedChat.stored - 356) < 2, 'saved width stays within splitter pixel rounding');
   // Focus/scrollIntoView on overflowing content must never pan the workbench
   // itself. Only the navigator's project list is a scrolling surface.
   const checkNavigatorBounds = async () => {
@@ -227,7 +228,7 @@ try {
         const content = document.querySelector('.app-content');
         return {navLeft:nav.left, headerLeft:header.left, shellScroll:shell.scrollLeft, contentScroll:content.scrollLeft};
       })()`);
-      assert.deepEqual(bounds, {navLeft:0,headerLeft:0,shellScroll:0,contentScroll:0}, `${selector}: ${JSON.stringify(bounds)}`);
+      assert.deepEqual(bounds, {navLeft:activityRight,headerLeft:activityRight,shellScroll:0,contentScroll:0}, `${selector}: ${JSON.stringify(bounds)}`);
       await evaluate(`document.querySelector('[data-boundary-probe]').remove()`);
     }
     return true;
@@ -311,6 +312,8 @@ try {
   await until(`window.__pixTest && !__pixTest.state().loading && document.querySelector('#navigator-panel')`);
   await until(`__pixTest.state().current && document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').panelsSettled`);
   assert.ok(await evaluate(`${pinned} && ${expanded}`), 'reload restores the pinned panel');
+  // Reload can reset device emulation; give drag checks their intended viewport.
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await click('[data-action="chat-panel"]');
   await click('[data-action="tool-panel"]');
   await sleep(800);
@@ -340,7 +343,7 @@ try {
     const header=rect('.navigator-panel .panel-header'), search=rect('.session-search'), footer=rect('.navigator-footer');
     return {nav,graph,header,search,footer,viewport:innerWidth,height:innerHeight,
       chat:rect('#chat-panel'),content:rect('#content-panel'),
-      navOnTop:!!document.elementFromPoint(20,header.bottom+20)?.closest('#navigator-panel')};
+      navOnTop:!!document.elementFromPoint(document.querySelector('.activity-bar').getBoundingClientRect().right+20,header.bottom+20)?.closest('#navigator-panel')};
   })()`);
   for (const viewport of [1280,1080]) {
     await send('Emulation.setDeviceMetricsOverride', {width:viewport,height:800,deviceScaleFactor:1,mobile:false});
@@ -357,7 +360,7 @@ try {
       const fixed=await geometry();
       assert.ok(Math.abs(fixed.nav.width-width)<1,'navigator reaches requested width');
       assert.ok(Math.abs(fixed.graph.x-fixed.nav.right)<2, 'pinned graph starts after navigator');
-      assert.ok(fixed.navOnTop && fixed.nav.x===0 && fixed.search.x>=0 && fixed.footer.bottom<=fixed.height+1, JSON.stringify(fixed));
+      assert.ok(fixed.navOnTop && fixed.nav.x===activityRight && fixed.search.x>=0 && fixed.footer.bottom<=fixed.height+1, JSON.stringify(fixed));
       if(width===420) {
         const shot=await send('Page.captureScreenshot',{format:'png'});
         writeFileSync(join(home,`mode-pinned-${viewport}.png`),Buffer.from(shot.data,'base64'));
@@ -367,8 +370,8 @@ try {
       await move(await point('.session-search input'));
       await sleep(500);
       const floating=await geometry();
-      assert.equal(floating.graph.x,0,'floating navigator does not shift graph');
-      assert.ok(floating.navOnTop && floating.nav.x===0 && floating.search.right<=floating.nav.right && floating.footer.bottom<=floating.height+1,JSON.stringify(floating));
+      assert.equal(floating.graph.x,activityRight,'floating navigator does not shift graph');
+      assert.ok(floating.navOnTop && floating.nav.x===activityRight && floating.search.right<=floating.nav.right && floating.footer.bottom<=floating.height+1,JSON.stringify(floating));
       if(width===420) {
         const shot=await send('Page.captureScreenshot',{format:'png'});
         writeFileSync(join(home,`mode-floating-${viewport}.png`),Buffer.from(shot.data,'base64'));
@@ -378,7 +381,7 @@ try {
       await sleep(500);
       const hidden=await geometry();
       assert.ok(Math.abs(hidden.graph.width-floating.graph.width)<2,'floating open/close preserves graph width');
-      assert.equal(await evaluate(`!!document.elementFromPoint(20,150)?.closest('#navigator-panel')`),false,'hidden navigator does not intercept graph');
+      assert.equal(await evaluate(`!!document.elementFromPoint(document.querySelector('.activity-bar').getBoundingClientRect().right+20,150)?.closest('#navigator-panel')`),false,'hidden navigator does not intercept graph');
       report.modeGeometry.push({viewport,width,fixed,floating,hiddenGraph:hidden.graph});
       await togglePin();
       await until(`${pinned} && ${expanded}`);
@@ -399,7 +402,9 @@ try {
   report.floatingAutoHides=true;
   await click(button);
   await until(expanded);
-  await until(`document.querySelector('#navigator-panel').getBoundingClientRect().left===0`);
+  // Vue can briefly report the final position before applying enter-from.
+  // This checks menu lifecycle, so click only once its trigger stops moving.
+  await until(`!document.querySelector('#navigator-panel.navigator-enter-active,#navigator-panel.navigator-leave-active') && document.querySelector('#navigator-panel').getBoundingClientRect().left===document.querySelector('.activity-bar').getBoundingClientRect().right`);
   await move(await point('.session-search input'));
   await until(`${expanded} && !(${pinned})`);
   await click('.project-actions button');
@@ -446,6 +451,172 @@ try {
   await click('[data-action="chat-panel"]');
   assert.ok(await evaluate(`getComputedStyle(document.querySelector('#chat-panel')).transitionDuration.split(',').every(value=>parseFloat(value)<0.001)`), 'reduced motion disables panel animation');
   assert.equal(errors.length,0);
+  // A docked Pixie must not permanently change the user's panel layout.
+  const stores = `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s`;
+  const layoutStore = `${stores}.get('layout')`;
+  const initialLayout = await evaluate(`JSON.parse(JSON.stringify(${layoutStore}.layout))`);
+  await send('Emulation.setDeviceMetricsOverride', { width:1080, height:800, deviceScaleFactor:1, mobile:false });
+  await evaluate(`(() => { const l=${layoutStore}; l.layout.widths.navigator=248; l.layout.widths.chat=356; l.layout.widths.content=320; l.layout.navigatorPinned=true; l.layout.collapsed.navigator=false; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
+  await sleep(600);
+  const originalChatWidth = await evaluate(`document.querySelector('#chat-panel').getBoundingClientRect().width`);
+  await evaluate(`${stores}.get('pixie').visible=true`);
+  await until(`${layoutStore}.layout.collapsed.chat`);
+  assert.ok(await evaluate(`${layoutStore}.spaceCollapsed.includes('chat')`), 'space-driven collapse is temporary');
+  await evaluate(`${stores}.get('pixie').hide()`);
+  await until(`!${layoutStore}.layout.collapsed.chat && document.querySelector('#chat-panel').getBoundingClientRect().width > 300`);
+  await sleep(400);
+  assert.ok(Math.abs(await evaluate(`document.querySelector('#chat-panel').getBoundingClientRect().width`) - originalChatWidth) < 2, 'closing Pixie restores the chat width');
+  for (const panel of ['chat', 'content'])
+    await until(`document.querySelector('#${panel}-panel').getAttribute('data-state')==='expanded' && Number(document.querySelector('#${panel}-panel').getAttribute('data-panel-size'))>0`);
+  // The reported regressions sit in the width band where no auto-collapse
+  // fired: at 1280 the dock must still leave the canvas a node-card-wide
+  // column, and releasing it must give the chat panel its saved width back.
+  await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
+  await evaluate(`(() => { const l=${layoutStore}; l.layout.widths.chat=356; l.layout.widths.content=320; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
+  await sleep(600);
+  await evaluate(`${stores}.get('pixie').visible=true`);
+  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
+  await until(`document.querySelector('[data-pixie-card]').getBoundingClientRect().width > 300`);
+  await until(`document.querySelector('#graph-panel').getBoundingClientRect().width >= 250`);
+  assert.ok(await evaluate(`!${layoutStore}.layout.collapsed.content`), 'the 1280 band keeps the tool panel open');
+  assert.equal(await evaluate(`${layoutStore}.layout.widths.chat`), 356, 'the dock never overwrites the preferred chat width');
+  await evaluate(`${stores}.get('pixie').hide()`);
+  await until(`!${layoutStore}.layout.collapsed.chat && document.querySelector('#chat-panel').getBoundingClientRect().width > 300`);
+  await sleep(400);
+  assert.equal(await evaluate(`${layoutStore}.layout.widths.chat`), 356, 'releasing the dock restores the saved chat width');
+  assert.ok(Math.abs(await evaluate(`document.querySelector('#chat-panel').getBoundingClientRect().width`) - 356) < 2, 'the chat panel renders its preferred width again');
+  // A CSS flex-basis can look restored while Reka still has a zero-sized
+  // panel. Use a user-resized width and exercise the real splitter afterwards.
+  await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  async function dragPanel(panel, delta) {
+    const before = await evaluate(`${layoutStore}.layout.widths.${panel}`);
+    const handle = await point(`.resize-handle:has(+ #${panel}-panel)`);
+    await move(handle);
+    await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',buttons:1,clickCount:1,...handle});
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved',buttons:1,x:handle.x-delta,y:handle.y});
+    await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:handle.x-delta,y:handle.y});
+    await until(`Math.abs(${layoutStore}.layout.widths.${panel}-${before+delta})<2`);
+    await until(`Math.abs(document.querySelector('#${panel}-panel').getBoundingClientRect().width-${layoutStore}.layout.widths.${panel})<2`);
+  }
+  await dragPanel('chat', 40);
+  assert.equal(await evaluate(`${layoutStore}.layout.widths.chat`), 396);
+  await click('[data-action="activity-pixie"]');
+  await until(`${layoutStore}.spaceCollapsed.includes('chat') && document.querySelector('#chat-panel').getAttribute('data-state')==='collapsed'`);
+  await click('[data-action="activity-pixie"]');
+  await until(`!${layoutStore}.spaceCollapsed.length && document.querySelector('#chat-panel').getAttribute('data-state')==='expanded' && Number(document.querySelector('#chat-panel').getAttribute('data-panel-size'))>0`);
+  await until(`Math.abs(document.querySelector('#chat-panel').getBoundingClientRect().width-396)<2`);
+  await dragPanel('chat', 20);
+  await click(button);
+  await click('[data-action="tool-panel"]');
+  await sleep(400);
+  await click('[data-action="activity-pixie"]');
+  await sleep(400);
+  await dragPanel('chat', 50);
+  const restoredWidth = await evaluate(`${layoutStore}.layout.widths.chat`);
+  await evaluate(`document.querySelector('.resize-handle:has(+ #chat-panel)').focus()`);
+  await send('Input.dispatchKeyEvent', {type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+  await send('Input.dispatchKeyEvent', {type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+  await until(`${layoutStore}.layout.widths.chat<${restoredWidth}`);
+  await until(`Math.abs(document.querySelector('#chat-panel').getBoundingClientRect().width-${layoutStore}.layout.widths.chat)<2`);
+  await click('[data-action="activity-pixie"]');
+  await sleep(400);
+  await dragPanel('chat', 20);
+  report.restoredSplitterInteraction = 'passed';
+  // KeepAlive can retain stale splitter percentages even for a panel that
+  // never folded. Exercise settings returns with and without temporary folds,
+  // and with Pixie still open. Also open a previously closed pinned navigator
+  // on return: its animation must not overwrite preferred widths. Resize both
+  // panels using native input afterwards.
+  report.settingsSplitterRestore = [];
+  for (const [viewport, closeDock, navigatorClosed, closeDuringReturn] of [[1280, true, false, false], [1280, true, true, false], [1280, false, true, true], [1800, true, false, false], [1800, false, false, false]]) {
+    await send('Emulation.setDeviceMetricsOverride', {width:viewport,height:900,deviceScaleFactor:1,mobile:false});
+    await evaluate(`(() => { const l=${layoutStore}; l.layout.navigatorPinned=true; l.layout.collapsed.navigator=${navigatorClosed}; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; l.layout.widths.chat=396; l.layout.widths.content=320; })()`);
+    await sleep(400);
+    await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
+    await sleep(400);
+    await click('[data-action="activity-pixie"]');
+    await sleep(400);
+    assert.equal(await evaluate(`${layoutStore}.spaceCollapsed.includes('chat')`), viewport===1280);
+    await click('[data-action="activity-settings"]');
+    await until(`${layoutStore}.screen==='settings'`);
+    if (closeDock) await click('[data-action="activity-pixie"]');
+    await sleep(400);
+    await click(button);
+    await until(`${layoutStore}.screen==='workbench'`);
+    if (closeDuringReturn) await click('[data-action="activity-pixie"]');
+    await until(`!${layoutStore}.spaceCollapsed.length`);
+    await sleep(400);
+    for (const panel of ['content', 'chat']) {
+      const preferred = panel==='content' ? 320 : 396;
+      assert.equal(await evaluate(`${layoutStore}.layout.widths.${panel}`), preferred, 'settings return preserves preferred widths');
+      await until(`(() => { const e=document.querySelector('#${panel}-panel'); return e.getAttribute('data-state')==='expanded' && Math.abs(Number(e.getAttribute('data-panel-size'))/100*e.parentElement.clientWidth-${preferred})<2; })()`);
+      await dragPanel(panel, 20);
+    }
+    report.settingsSplitterRestore.push({viewport, closeDock, navigatorClosed, closeDuringReturn, result:'passed'});
+    if (!closeDock && !closeDuringReturn) await click('[data-action="activity-pixie"]');
+    await sleep(400);
+  }
+  // A preferred width can become impossible while the cached workbench is
+  // hidden. Apply final constraints after restoration so it cannot starve
+  // the canvas or leave a stale drag baseline.
+  await send('Emulation.setDeviceMetricsOverride', {width:1800,height:900,deviceScaleFactor:1,mobile:false});
+  await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; l.layout.widths.chat=700; l.layout.widths.content=400; })()`);
+  await sleep(400);
+  await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
+  await sleep(400);
+  await click('[data-action="activity-settings"]');
+  await until(`${layoutStore}.screen==='settings'`);
+  await send('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  await click(button);
+  await until(`${layoutStore}.screen==='workbench' && ${layoutStore}.layout.widths.chat<700`);
+  await sleep(400);
+  assert.ok(await evaluate(`document.querySelector('#graph-panel').getBoundingClientRect().width>100`), 'narrowing in Settings leaves a usable canvas');
+  await until(`(() => { const e=document.querySelector('#chat-panel'); return Math.abs(Number(e.getAttribute('data-panel-size'))/100*e.parentElement.clientWidth-e.getBoundingClientRect().width)<2; })()`);
+  await dragPanel('chat', -20);
+  report.settingsNarrowWindow = 'passed';
+  // Navigation must continue after the unsaved-shortcuts confirmation.
+  await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.navigator=true; l.settingsCategory='shortcuts'; l.screen='settings'; })()`);
+  await until(`document.querySelector('[data-shortcut-remove]')`);
+  await evaluate(`document.querySelector('[data-shortcut-remove]').click()`);
+  await click(button);
+  await until(`document.querySelector('[data-shortcut-discard]')`);
+  await evaluate(`document.querySelector('[data-shortcut-discard]').click()`);
+  await until(`${layoutStore}.screen==='workbench' && !${layoutStore}.layout.collapsed.navigator`);
+  // CDP delivers native key events. Synthetic dispatch/VTU trigger keeps one
+  // JS stack and misses Chromium's microtask checkpoint between listeners.
+  await send('Emulation.setDeviceMetricsOverride', { width:1800, height:900, deviceScaleFactor:1, mobile:false });
+  await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.navigator=true; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; })()`);
+  await sleep(400);
+  await evaluate(`${stores}.get('pixie').visible=true`);
+  report.dockedKeyboardResize = [];
+  for (const panel of ['chat', 'content']) {
+    await evaluate(`${layoutStore}.setCollapsed('${panel}', false)`);
+    await until(`document.querySelector('#${panel}-panel').getBoundingClientRect().width >= 300`);
+    await sleep(400);
+    const before = await evaluate(`${layoutStore}.layout.widths.${panel}`);
+    await evaluate(`document.querySelector('.resize-handle:has(+ #${panel}-panel)').focus()`);
+    assert.equal(await evaluate(`document.activeElement.getAttribute('role')`), 'separator');
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      const start = await evaluate(`${layoutStore}.layout.widths.${panel}`);
+      await send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode:key==='ArrowLeft'?37:39});
+      await send('Input.dispatchKeyEvent', {type:'keyUp', key, code:key, windowsVirtualKeyCode:key==='ArrowLeft'?37:39});
+      await until(`${layoutStore}.layout.widths.${panel} ${key==='ArrowLeft'?'>':'<'} ${start}`);
+      await sleep(350);
+      const saved = await evaluate(`${layoutStore}.layout.widths.${panel}`);
+      const rendered = await evaluate(`document.querySelector('#${panel}-panel').getBoundingClientRect().width`);
+      assert.ok(Math.abs(rendered-saved)<2, `${panel} renders native keyboard resize`);
+      report.dockedKeyboardResize.push({panel, key, start, saved});
+    }
+    assert.ok(Math.abs(await evaluate(`${layoutStore}.layout.widths.${panel}`)-before)<2, `${panel} reverse key restores width`);
+    await evaluate(`${layoutStore}.setCollapsed('${panel}', true)`);
+    await sleep(400);
+  }
+  await evaluate(`${stores}.get('pixie').hide()`);
+  await sleep(400);
+  report.activityBarRegressions = 'passed';
+  await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
+  await evaluate(`${layoutStore}.layout=${JSON.stringify(initialLayout)}`);
+  await sleep(600);
   report.result = 'passed';
   console.log(JSON.stringify({home,...report},null,2));
 } catch(error) {

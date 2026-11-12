@@ -36,6 +36,8 @@ export const useLayoutStore = defineStore("layout", {
   state: () => ({
     hydrated: false,
     panelsSettled: false,
+    // Space-driven folds are temporary; explicit panel actions cancel restoration.
+    spaceCollapsed: [] as PanelId[],
     screen: "workbench" as "workbench" | "settings",
     settingsCategory: "general",
     settings: undefined as SettingsBundle | undefined,
@@ -106,6 +108,7 @@ export const useLayoutStore = defineStore("layout", {
     hydrate(settings: SettingsBundle, layout?: LayoutState) {
       this.applySettings(settings);
       // Callers may pass reactive store state; toRaw keeps structuredClone happy.
+      this.spaceCollapsed = [];
       this.layout = structuredClone(toRaw(layout ?? defaultLayout()));
       // The chat panel opens on demand (node double-click, prompt submit) and is
       // never restored expanded: every boot/workspace reload starts with it closed.
@@ -154,7 +157,20 @@ export const useLayoutStore = defineStore("layout", {
       this.notice = undefined;
     },
     async setCollapsed(panel: PanelId, collapsed: boolean) {
+      this.spaceCollapsed = this.spaceCollapsed.filter(id => id !== panel);
       this.layout.collapsed[panel] = collapsed;
+      await this.save();
+    },
+    async collapseForSpace(panel: PanelId) {
+      if (this.layout.collapsed[panel]) return;
+      if (!this.spaceCollapsed.includes(panel)) this.spaceCollapsed.push(panel);
+      this.layout.collapsed[panel] = true;
+      await this.save();
+    },
+    async restoreSpacePanels() {
+      if (!this.spaceCollapsed.length) return;
+      for (const panel of this.spaceCollapsed) this.layout.collapsed[panel] = false;
+      this.spaceCollapsed = [];
       await this.save();
     },
     async toggle(panel: PanelId) {
@@ -175,10 +191,6 @@ export const useLayoutStore = defineStore("layout", {
     },
     async setPixieSprite(position: { left: number; top: number }) {
       this.layout.pixieSprite = { left: Math.round(position.left), top: Math.round(position.top) };
-      await this.save();
-    },
-    async setPixieSize(size?: { width: number; height: number }) {
-      this.layout.pixieSize = size ? { width: Math.round(size.width), height: Math.round(size.height) } : null;
       await this.save();
     },
     async openTool(section: ContentSection) {
@@ -288,7 +300,9 @@ export const useLayoutStore = defineStore("layout", {
       this.settleChatWidth();
     },
     async save() {
-      await desktop.invoke("layout.save", { layout: structuredClone(toRaw(this.layout)) });
+      const layout = structuredClone(toRaw(this.layout));
+      for (const panel of this.spaceCollapsed) layout.collapsed[panel] = false;
+      await desktop.invoke("layout.save", { layout });
     },
   },
 });

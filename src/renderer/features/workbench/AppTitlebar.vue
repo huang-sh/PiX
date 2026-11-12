@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, Folder, MessageSquare, MonitorUp, PanelLeft, PanelRight, Pin, Unplug } from "@lucide/vue";
+import { ChevronDown, Folder, MessageSquare, MonitorUp, PanelRight, Unplug } from "@lucide/vue";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
@@ -44,21 +44,6 @@ function disconnectRemote() {
   <header class="app-titlebar">
     <div class="app-titlebar-side app-titlebar-left">
       <span class="window-controls-spacer left" />
-      <Button
-        v-if="layout.screen === 'workbench'"
-        data-action="navigator-panel"
-        :class="`navigator-toggle${layout.layout.collapsed.navigator ? '' : ' active'}${layout.layout.navigatorPinned ? ' pinned' : ''}`"
-        variant="ghost"
-        size="icon"
-        :title="shortcutTitle(layout.layout.navigatorPinned ? 'titlebar.navigatorPinned' : 'titlebar.navigatorAutoHide', 'navigator')"
-        :aria-label="t('titlebar.toggleNavigator')"
-        :aria-expanded="!layout.layout.collapsed.navigator"
-        aria-controls="navigator-panel"
-        @click="layout.toggle('navigator')"
-      >
-        <PanelLeft :size="17" />
-        <Pin v-if="layout.layout.navigatorPinned" class="navigator-pin-badge" :size="10" aria-hidden="true" />
-      </Button>
       <span class="app-titlebar-brand"><img :src="logoSrc" alt="" /></span>
     </div>
 

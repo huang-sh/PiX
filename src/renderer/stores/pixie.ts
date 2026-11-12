@@ -11,16 +11,16 @@ import { reduceAgentActivity } from "../../shared/agent-stream";
 import { deliversPendingTurn } from "../../shared/session";
 import { desktop } from "../api";
 
-// The overlay card registers its DOM handle here: focus moves and the
-// focus-state check behind Ctrl+E belong to whichever card is mounted, while
-// the runtime state below must survive the card being hidden.
-export interface PixieOverlayHandle {
+// The chat panel registers its DOM handle here: focus moves and the
+// focus-state check behind Ctrl+E belong to whichever panel is mounted, while
+// the runtime state below must survive the panel being hidden.
+export interface PixiePanelHandle {
   containsFocus(): boolean;
   focus(): void;
 }
-let overlay: PixieOverlayHandle | undefined;
-export function registerPixieOverlay(handle?: PixieOverlayHandle) {
-  overlay = handle;
+let panel: PixiePanelHandle | undefined;
+export function registerPixiePanel(handle?: PixiePanelHandle) {
+  panel = handle;
 }
 
 // Composer draft shape shared with PromptComposer's draftState, so the text
@@ -66,7 +66,7 @@ export const usePixieStore = defineStore("pixie", {
   actions: {
     show() {
       this.visible = true;
-      overlay?.focus();
+      panel?.focus();
       void this.ensure();
     },
     hide() {
@@ -76,8 +76,8 @@ export const usePixieStore = defineStore("pixie", {
     // focus already inside → collapse. One key never both closes and reopens.
     activate() {
       if (!this.visible) this.show();
-      else if (overlay?.containsFocus()) this.hide();
-      else overlay?.focus();
+      else if (panel?.containsFocus()) this.hide();
+      else panel?.focus();
     },
     async ensure() {
       this.error = "";

@@ -54,7 +54,7 @@ const { skills } = skillCtx;
 const { extensions, selectedExtension } = extensionCtx;
 
 const shortcutsPage = ref<InstanceType<typeof KeyboardShortcuts>>();
-function close() { shortcutsPage.value?.requestClose(); }
+function close() { return shortcutsPage.value?.requestClose() ?? Promise.resolve(false); }
 defineExpose({ close });
 
 // Only one inspector can be open at a time; closing it clears the selection

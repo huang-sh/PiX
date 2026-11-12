@@ -552,6 +552,7 @@ export interface LayoutState {
   chatPinWidth?: { from: number; to: number };
   /** The floating Pixie sprite's pinned window position; unset = default corner. */
   pixieSprite?: { left: number; top: number };
+  /** Legacy floating chat size, retained for saved-layout compatibility. */
   pixieSize?: { width: number; height: number } | null;
   collapsed: Record<PanelId, boolean>;
   minimap: boolean;

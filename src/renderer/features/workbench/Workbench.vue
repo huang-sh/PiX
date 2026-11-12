@@ -4,7 +4,7 @@ import {
   SplitterPanel,
   SplitterResizeHandle,
 } from "reka-ui";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { PanelId } from "../../../shared/types";
 import type { ProjectGroup } from "../../../shared/types";
@@ -13,14 +13,14 @@ import GraphPanel from "../graph/GraphPanel.vue";
 import SessionNavigator from "../navigator/SessionNavigator.vue";
 import ToolPanel from "../tools/ToolPanel.vue";
 import WelcomeScreen from "./WelcomeScreen.vue";
-import { whenMeasured, whenPanelsSettle, whenVisible, type PanelSettleTarget } from "../../lib/frame";
+import { whenMeasured, whenPanelsSettle, whenTransitionsSettle, whenVisible, type PanelSettleTarget } from "../../lib/frame";
 import { equalSplitWidth } from "../../lib/split";
+import { usePixieStore } from "../../stores/pixie";
 import { useLayoutStore } from "../../stores/layout";
 import { useSessionStore } from "../../stores/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 const emit = defineEmits<{
-  settings: [];
   pickProject: [];
   newSession: [];
   activateProject: [record: ProjectGroup];
@@ -33,6 +33,7 @@ const emit = defineEmits<{
 
 type PanelHandle = { collapse: () => void; expand: () => void; resize: (size: number) => void };
 const layout = useLayoutStore();
+const pixie = usePixieStore();
 const session = useSessionStore();
 const workspace = useWorkspaceStore();
 const { t } = useI18n();
@@ -48,6 +49,8 @@ let navigatorMenus = 0;
 let navigatorDrag: { id: number; x: number; width: number } | undefined;
 let navigatorProtectedUntil = 0;
 let restoringLayout = true;
+let panelReconcilePhase: "settling" | "applying" | undefined;
+let reconcileRequested = false;
 // The width the splitter itself is at: its own drags report through resized(),
 // so only a store-driven width (restore, pin, close) has to be pushed back —
 // otherwise the next drag resumes from a stale baseline and jumps.
@@ -72,8 +75,26 @@ function reconcileChatWidth() {
   if (layout.layout.widths.chat !== syncedChatWidth) sync("chat", chatPanel.value);
 }
 
+let keyboardResize: { panel: PanelId; event: KeyboardEvent } | undefined;
+
+function splitKeyboardResize(panel: PanelId, event: KeyboardEvent) {
+  if (event.defaultPrevented || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  // Reka reports keyboard sizes synchronously from this event's target handler.
+  // Native dispatch can run microtasks between capture and target listeners;
+  // eventPhase scopes intent to dispatch itself without a timer or focus flag.
+  keyboardResize = { panel, event };
+}
+
+function userResizing(panel: PanelId) {
+  return (keyboardResize?.panel === panel && keyboardResize.event.eventPhase !== Event.NONE)
+    || !!shell.value?.querySelector("[data-resize-handle-active]");
+}
+
 function resized(panel: PanelId, size: number) {
   if (restoringLayout) return;
+  // Docking and restore animations can temporarily constrain the splitter.
+  // Only deliberate resizes may change preferred widths during that interval.
+  if ((pixie.visible || panelReconcilePhase === "settling") && !userResizing(panel)) return;
   if (size <= 0) return;
   const width = Math.round(size);
   if (width <= 0) return;
@@ -88,9 +109,11 @@ function resized(panel: PanelId, size: number) {
 
 function panelState(panel: PanelId, collapsed: boolean) {
   if (restoringLayout) return;
+  if (panelReconcilePhase === "settling" && !userResizing(panel)) return;
   if (layout.layout.collapsed[panel] === collapsed) return;
-  layout.layout.collapsed[panel] = collapsed;
-  void layout.save();
+  if (collapsed && pixie.visible && !userResizing(panel))
+    void layout.collapseForSpace(panel);
+  else void layout.setCollapsed(panel, collapsed);
 }
 
 // A drag that crosses reka's collapse threshold lands while the stylesheet
@@ -209,6 +232,39 @@ function resizeNavigatorWithKeyboard(event: KeyboardEvent) {
 // Shared by the chat panel's :min-size and the equal-split clamp below.
 const CHAT_MIN_WIDTH = 310;
 
+// The canvas must keep a full node-card column (graph-layout sizes node cards
+// at 280px) when Pixie docks: folding side panels beats letting flex starve
+// the graph to zero while every panel still reads "expanded" — and a
+// flex-squeezed panel leaks its clamped width back into the saved layout.
+const CANVAS_MIN_WIDTH = 280;
+
+// Default to folding chat, then tools, then the pinned navigator. Keep the
+// most recently opened/pinned/resized panel until the alternatives are gone.
+// Remember that preference across observer callbacks and our own space folds.
+const spacePanels = ["chat", "content", "navigator"] as const;
+let preferredSpacePanel: PanelId | undefined;
+
+function coordinatePixieSpace() {
+  const shellWidth = shell.value?.clientWidth ?? 0;
+  if (!shellWidth || restoringLayout) return;
+  const separator = shell.value?.querySelector<HTMLElement>('[data-panel-group-id="pix-workbench"] .resize-handle')?.offsetWidth ?? 0;
+  const occupiedWidth = (panel: PanelId) => {
+    if (layout.layout.collapsed[panel]) return 0;
+    if (panel === "navigator") return layout.layout.navigatorPinned ? navigatorWidth.value : 0;
+    return layout.layout.widths[panel] + separator;
+  };
+  let occupied = spacePanels.reduce((sum, panel) => sum + occupiedWidth(panel), 0);
+  const order = [...spacePanels.filter(panel => panel !== preferredSpacePanel),
+    ...spacePanels.filter(panel => panel === preferredSpacePanel)];
+  for (const panel of order) {
+    if (shellWidth - occupied >= CANVAS_MIN_WIDTH) break;
+    const width = occupiedWidth(panel);
+    if (!width) continue;
+    occupied -= width;
+    void layout.collapseForSpace(panel);
+  }
+}
+
 // The handle fires click after every drag release, and the OS folds two quick
 // releases into a dblclick even when both were small drags. Track each press's
 // own travel and judge only the two presses that make up the double click:
@@ -299,13 +355,88 @@ watch(() => layout.layout.widths.chat, () => {
   if (!restoringLayout) reconcileChatWidth();
 });
 watch(() => layout.layout.collapsed.content, () => sync("content", contentPanel.value));
+// Internal panel changes do not resize the shell. Observe their space demands
+// too, post-patch so the measurement includes the dock's actual width.
+watch(() => ({
+  visible: pixie.visible,
+  pinned: layout.layout.navigatorPinned,
+  collapsed: { ...layout.layout.collapsed },
+  widths: { ...layout.layout.widths },
+}), (current, previous) => {
+  if (current.visible !== previous.visible) preferredSpacePanel = undefined;
+  if (!current.visible) return;
+  preferredSpacePanel = spacePanels.find(panel => previous.collapsed[panel] && !current.collapsed[panel])
+    ?? (!previous.pinned && current.pinned ? "navigator" : undefined)
+    ?? spacePanels.find(panel => !current.collapsed[panel] && current.widths[panel] !== previous.widths[panel])
+    ?? preferredSpacePanel;
+  coordinatePixieSpace();
+}, { flush: "post" });
+// Restore only after the dock has released actual space, including when the
+// cached workbench returns from Settings. A visibility watch runs too early.
+// While the dock is open, the same observation re-negotiates its space: the
+// window may have resized, and a fresh fold keeps the canvas usable.
+let disposed = false;
+async function reconcilePanels() {
+  if (restoringLayout) return;
+  if (panelReconcilePhase) {
+    reconcileRequested = true;
+    return;
+  }
+  const group = shell.value?.querySelector('[data-panel-group-id="pix-primary"]');
+  if (!group) return;
+  panelReconcilePhase = "settling";
+  reconcileRequested = false;
+  try {
+    // The shell is measured before nested splitter groups. Wait for their
+    // measurement and reactive layout update before asking them to expand.
+    await whenMeasured(group);
+    await nextTick();
+    if (disposed || !shell.value?.clientWidth) return;
+    if (pixie.visible) coordinatePixieSpace();
+    else void layout.restoreSpacePanels();
+    await nextTick();
+    // Returning through the Session icon can also animate a pinned navigator
+    // open. Its intermediate widths must not become the next drag baseline.
+    await whenTransitionsSettle(element => element === navigatorElement.value
+      || element === shell.value?.querySelector("#chat-panel")
+      || element === shell.value?.querySelector("#content-panel"));
+    if (disposed || !shell.value?.clientWidth) return;
+    await whenMeasured(group);
+    await nextTick();
+    if (disposed || !shell.value?.clientWidth) return;
+    // KeepAlive detaches the groups at zero width. Reka retains their old
+    // percentages across that gap, including panels that never folded.
+    // Reapply pixel widths from the outside in before the next user resize.
+    // Final constraints are real: a window narrowed in Settings may no
+    // longer fit the old widths, so accept the splitter's clamped sizes now.
+    panelReconcilePhase = "applying";
+    sync("content", contentPanel.value);
+    sync("chat", chatPanel.value);
+    await nextTick();
+  } finally {
+    panelReconcilePhase = undefined;
+    // A dock toggle or reactivation during an animation needs its own pass;
+    // coalesce those requests instead of dropping the final visible state.
+    if (reconcileRequested && !disposed && shell.value?.clientWidth)
+      void reconcilePanels();
+  }
+}
+const spaceObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+  if (!shell.value?.clientWidth) return;
+  if (pixie.visible) coordinatePixieSpace();
+  else if (layout.spaceCollapsed.length) void reconcilePanels();
+});
+onActivated(() => { void reconcilePanels(); });
 onMounted(() => {
+  if (shell.value) spaceObserver?.observe(shell.value);
   document.addEventListener("pointerdown", outsideNavigator, true);
   document.addEventListener("pointermove", resizeNavigator);
   document.addEventListener("pointerup", finishNavigatorResize);
   document.addEventListener("pointercancel", finishNavigatorResize);
 });
 onBeforeUnmount(() => {
+  disposed = true;
+  spaceObserver?.disconnect();
   cancelNavigatorHide();
   if (saveTimer.value) clearTimeout(saveTimer.value);
   document.removeEventListener("pointerdown", outsideNavigator, true);
@@ -346,6 +477,7 @@ watch(() => layout.hydrated, async (hydrated) => {
   // A pin during the restore window skipped the width watcher: reconcile it now
   // that the splitter can absorb a resize.
   reconcileChatWidth();
+  if (pixie.visible) coordinatePixieSpace();
 }, { immediate: true });
 </script>
 
@@ -376,7 +508,6 @@ watch(() => layout.hydrated, async (hydrated) => {
           @rename="renameSession"
           @remove-project-session="removeProjectSession"
           @forget-project="emit('forgetProject', $event)"
-          @settings="$emit('settings')"
         />
         <div
           class="navigator-resize resize-handle"
@@ -412,6 +543,7 @@ watch(() => layout.hydrated, async (hydrated) => {
             @pointerup="splitGestureUp"
             @pointercancel="splitGestureUp"
             @dblclick="resetChatSplit"
+            @keydown.capture="splitKeyboardResize('chat', $event)"
           />
 
           <SplitterPanel
@@ -441,7 +573,11 @@ watch(() => layout.hydrated, async (hydrated) => {
           </SplitterPanel>
         </SplitterGroup>
       </SplitterPanel>
-      <SplitterResizeHandle class="resize-handle" :class="{ hidden: layout.layout.collapsed.content }" />
+      <SplitterResizeHandle
+        class="resize-handle"
+        :class="{ hidden: layout.layout.collapsed.content }"
+        @keydown.capture="splitKeyboardResize('content', $event)"
+      />
 
       <SplitterPanel
         id="content-panel"

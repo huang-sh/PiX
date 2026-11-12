@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Pencil, Plus, RotateCcw, Save, Search, Trash2 } from "@lucide/vue";
-import { computed, nextTick, ref, toRaw, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { useI18n } from "vue-i18n";
 import { SHORTCUTS, formatShortcut, shortcutBindings, shortcutConflict, type ShortcutId, type ShortcutOverrides } from "../../../shared/shortcuts";
@@ -123,20 +123,33 @@ async function save() {
   }
 }
 
-function requestClose() {
-  if (busy.value) return;
-  if (dirty.value) leaveOpen.value = true;
-  else layout.screen = "workbench";
+let closeRequest: Promise<boolean> | undefined;
+let resolveClose: ((closed: boolean) => void) | undefined;
+function finishClose(closed: boolean) {
+  leaveOpen.value = false;
+  if (closed) layout.screen = "workbench";
+  resolveClose?.(closed);
+  closeRequest = undefined;
+  resolveClose = undefined;
+}
+function requestClose(): Promise<boolean> {
+  if (closeRequest) return closeRequest;
+  if (busy.value) return Promise.resolve(false);
+  if (!dirty.value) {
+    layout.screen = "workbench";
+    return Promise.resolve(true);
+  }
+  leaveOpen.value = true;
+  closeRequest = new Promise(resolve => { resolveClose = resolve; });
+  return closeRequest;
 }
 
 async function saveAndLeave() {
-  if (await save()) layout.screen = "workbench";
+  if (await save()) finishClose(true);
 }
 
-function discardAndLeave() {
-  leaveOpen.value = false;
-  layout.screen = "workbench";
-}
+function discardAndLeave() { finishClose(true); }
+onBeforeUnmount(() => finishClose(false));
 
 defineExpose({ requestClose });
 </script>
@@ -179,11 +192,11 @@ defineExpose({ requestClose });
         <footer><Button variant="outline" @click="editing = undefined">{{ t('common.cancel') }}</Button><Button :disabled="!candidate || !!recordingError" data-shortcut-confirm @click="confirmBinding">{{ t('shortcuts.confirm') }}</Button></footer>
       </DialogContent></DialogPortal>
     </DialogRoot>
-    <DialogRoot :open="leaveOpen" @update:open="!busy && (leaveOpen = $event)">
+    <DialogRoot :open="leaveOpen" @update:open="!busy && !$event && finishClose(false)">
       <DialogPortal><DialogOverlay class="dialog-overlay" /><DialogContent class="shortcut-dialog" :aria-busy="busy" @escape-key-down="busy && $event.preventDefault()" @interact-outside="busy && $event.preventDefault()">
         <DialogTitle>{{ t('shortcuts.leaveTitle') }}</DialogTitle><DialogDescription>{{ t('shortcuts.leaveHint') }}</DialogDescription>
         <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
-        <footer><Button variant="outline" :disabled="busy" @click="leaveOpen = false">{{ t('common.cancel') }}</Button><Button variant="ghost" :disabled="busy" data-shortcut-discard @click="discardAndLeave">{{ t('shortcuts.discard') }}</Button><Button :disabled="busy" data-shortcut-save-leave @click="saveAndLeave">{{ t(busy ? 'settings.saving' : 'shortcuts.saveLeave') }}</Button></footer>
+        <footer><Button variant="outline" :disabled="busy" @click="finishClose(false)">{{ t('common.cancel') }}</Button><Button variant="ghost" :disabled="busy" data-shortcut-discard @click="discardAndLeave">{{ t('shortcuts.discard') }}</Button><Button :disabled="busy" data-shortcut-save-leave @click="saveAndLeave">{{ t(busy ? 'settings.saving' : 'shortcuts.saveLeave') }}</Button></footer>
       </DialogContent></DialogPortal>
     </DialogRoot>
   </section>

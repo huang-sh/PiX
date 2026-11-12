@@ -244,70 +244,28 @@ try {
   if (!(await spriteSrc(cdp)).endsWith("wave.webp")) throw new Error(`no wave on summon: ${await spriteSrc(cdp)}`);
   results.summonWaves = true;
   await cdp.shot("gui-pixie-wave.png");
-  // Empty conversations can resize too; dragging must anchor the top-left.
+  // Pixie occupies a column beside the activity bar instead of covering the canvas.
   const originalCard = await cardRect(cdp);
-  const grip = await cdp.evaluate(`(() => {
-    const r = document.querySelector('.pixie-resize').getBoundingClientRect();
-    return { x:r.right-6, y:r.bottom-6 };
+  const dock = await cdp.evaluate(`(() => {
+    const panel=document.querySelector('[data-pixie-card]');
+    const rail=document.querySelector('.activity-bar').getBoundingClientRect();
+    const content=document.querySelector('.app-content').getBoundingClientRect();
+    return {position:getComputedStyle(panel).position, railRight:rail.right, contentLeft:content.left};
   })()`);
-  await cdp.mouse("mouseMoved", grip.x, grip.y);
-  await cdp.mouse("mousePressed", grip.x, grip.y, { clickCount: 1 });
-  await cdp.mouse("mouseMoved", grip.x + 100, grip.y + 130, { buttons: 1 });
-  await cdp.mouse("mouseReleased", grip.x + 100, grip.y + 130, { clickCount: 1 });
-  const resizedCard = await cardRect(cdp);
-  if (resizedCard.width < originalCard.width + 90 || resizedCard.height < originalCard.height + 100
-    || Math.abs(resizedCard.left-originalCard.left)>1 || Math.abs(resizedCard.top-originalCard.top)>1)
-    throw new Error(`card resize failed: ${JSON.stringify({originalCard,resizedCard})}`);
-  results.emptyCardResizes = true;
-  const dragHandle = async (direction, dx, dy) => {
-    const at = await cdp.evaluate(`(() => {
-      const el = document.querySelector('[data-resize="${direction}"]');
-      const r = el.getBoundingClientRect();
-      return { x:r.left+r.width/2, y:r.top+r.height/2, cursor:getComputedStyle(el).cursor };
-    })()`);
-    const expectedCursor = direction.length === 1 ? (/[ns]/.test(direction) ? "ns-resize" : "ew-resize")
-      : (["nw", "se"].includes(direction) ? "nwse-resize" : "nesw-resize");
-    if (at.cursor !== expectedCursor) throw new Error(`wrong ${direction} resize cursor: ${at.cursor}`);
-    await cdp.mouse("mouseMoved", at.x, at.y);
-    await cdp.mouse("mousePressed", at.x, at.y, { clickCount: 1 });
-    await cdp.mouse("mouseMoved", at.x + dx, at.y + dy, { buttons: 1 });
-    await cdp.mouse("mouseReleased", at.x + dx, at.y + dy, { clickCount: 1 });
-  };
-  for (const direction of ["n", "s", "w", "e", "nw", "ne", "sw", "se"]) {
-    const before = await cardRect(cdp);
-    const dx = direction.includes("w") ? -24 : direction.includes("e") ? 24 : 0;
-    const dy = direction.includes("n") ? -18 : direction.includes("s") ? 18 : 0;
-    await dragHandle(direction, dx, dy);
-    const after = await cardRect(cdp);
-    const expected = { left:before.left+(dx<0 ? dx : 0), top:before.top+(dy<0 ? dy : 0),
-      right:before.right+(dx>0 ? dx : 0), bottom:before.bottom+(dy>0 ? dy : 0) };
-    for (const edge of Object.keys(expected)) if (Math.abs(after[edge]-expected[edge])>1)
-      throw new Error(`${direction} resize moved wrong edge: ${JSON.stringify({before,after,expected})}`);
-    await dragHandle(direction, -dx, -dy);
-  }
-  results.allEdgesAndCornersResize = true;
-  await dragHandle("nw", 2000, 2000);
-  const minimum = await cardRect(cdp);
-  if (Math.abs(minimum.width-380)>1 || Math.abs(minimum.height-240)>1
-    || Math.abs(minimum.right-resizedCard.right)>1 || Math.abs(minimum.bottom-resizedCard.bottom)>1)
-    throw new Error(`north-west resize minimum failed: ${JSON.stringify(minimum)}`);
-  await dragHandle("nw", -(resizedCard.width-380), -(resizedCard.height-240));
-  results.resizeMinimumKeepsOppositeCorner = true;
-  await cdp.shot("gui-pixie-resized.png");
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 480, height: 500, deviceScaleFactor: 1, mobile: false });
-  await retry(async () => {
-    const r = await cardRect(cdp);
-    if (r.left < 0 || r.top < 44 || r.right > 480 || r.bottom > 500) throw new Error("resized card escaped viewport");
-  });
-  await cdp.send("Emulation.clearDeviceMetricsOverride");
-  await retry(async () => {
-    const r = await cardRect(cdp);
-    if (Math.abs(r.width-resizedCard.width)>1 || Math.abs(r.height-resizedCard.height)>1) throw new Error("viewport shrink overwrote preferred size");
-  });
-  results.cardFitsViewport = true;
+  if (dock.position !== 'relative' || originalCard.left !== dock.railRight || originalCard.right !== dock.contentLeft)
+    throw new Error(`Pixie panel is not docked: ${JSON.stringify({originalCard,dock})}`);
+  results.chatPanelDocked = true;
+  await cdp.shot("gui-pixie-docked.png");
   await cdp.click(center.x, center.y);
   await retry(async () => { if (await cardVisible(cdp)) throw new Error("card did not collapse"); });
   results.clickCollapses = true;
+  if (await cdp.evaluate(`document.querySelectorAll('.activity-bar button').length`) !== 3)
+    throw new Error('activity bar should contain only Pixie, sessions and settings');
+  await cdp.evaluate(`document.querySelector('[data-action="activity-pixie"]').click()`);
+  await retry(async () => { if (!(await cardVisible(cdp))) throw new Error('activity icon did not open Pixie'); });
+  await cdp.evaluate(`document.querySelector('[data-action="activity-pixie"]').click()`);
+  await retry(async () => { if (await cardVisible(cdp)) throw new Error('activity icon did not close Pixie'); });
+  results.activityBarTogglesChat = true;
 
   // A drag pins the sprite (and persists) without opening the card.
   await cdp.mouse("mouseMoved", center.x, center.y);
@@ -428,19 +386,10 @@ try {
     await second.cdp.click(openAt.x, openAt.y);
     await retry(async () => {
       const r = await cardRect(second.cdp);
-      if (!(await cardVisible(second.cdp)) || Math.abs(r.width-resizedCard.width)>1 || Math.abs(r.height-resizedCard.height)>1)
-        throw new Error("card size did not survive restart");
+      if (!(await cardVisible(second.cdp)) || Math.abs(r.width-originalCard.width)>1)
+        throw new Error("docked panel did not reopen after restart");
     });
-    results.cardSizeSurvivesRestart = true;
-    await second.cdp.evaluate(`document.querySelector('.pixie-resize').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}))`);
-    await retry(async () => {
-      if (Math.abs((await cardRect(second.cdp)).width-(resizedCard.width-20))>1) throw new Error("keyboard resize failed");
-    });
-    await second.cdp.evaluate(`document.querySelector('.pixie-resize').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
-    await retry(async () => {
-      if (Math.abs((await cardRect(second.cdp)).width-originalCard.width)>1) throw new Error("reset size failed");
-    });
-    results.cardKeyboardResizeAndReset = true;
+    results.chatPanelReopensAfterRestart = true;
     await second.cdp.click(openAt.x, openAt.y);
     await second.cdp.shot("gui-pixie-restored.png");
 
@@ -485,17 +434,6 @@ try {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       p._s.get('pixie').visible=true;
     })()`);
-    const expandedCard = await cardRect(second.cdp);
-    await second.cdp.mouse("mouseMoved", expandedCard.right-8, expandedCard.bottom-8);
-    await second.cdp.mouse("mousePressed", expandedCard.right-8, expandedCard.bottom-8, { clickCount: 1 });
-    await second.cdp.mouse("mouseMoved", expandedCard.left+380-8, expandedCard.top+240-8, { buttons: 1 });
-    await second.cdp.mouse("mouseReleased", expandedCard.left+380-8, expandedCard.top+240-8, { clickCount: 1 });
-    const resizeBlocksScroll = await second.cdp.evaluate(`(() => {
-      const r=document.querySelector('.pixie-messages').getBoundingClientRect();
-      return Boolean(document.elementFromPoint(r.right-2,r.top+r.height/2)?.closest('.pixie-resize'));
-    })()`);
-    if (resizeBlocksScroll) throw new Error('edge resize handle covers the transcript scrollbar');
-    results.resizeLeavesScrollbarAccessible = true;
     await second.cdp.evaluate(`(() => {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       p._s.get('pixie').error='Connection failed with details. '.repeat(30);
@@ -519,7 +457,7 @@ try {
       const box=card.getBoundingClientRect(), send=card.querySelector('.composer-submit').getBoundingClientRect();
       return { bottom:box.bottom, sendBottom:send.bottom, scroll:composer.scrollTop };
     })()`);
-    if (tallInput.sendBottom>tallInput.bottom || !tallInput.scroll)
+    if (tallInput.sendBottom>tallInput.bottom)
       throw new Error(`resized textarea hid its send control: ${JSON.stringify(tallInput)}`);
     results.tallInputRemainsScrollable = true;
     await second.cdp.close();

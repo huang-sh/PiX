@@ -107,6 +107,35 @@ describe("keyboard shortcuts settings", () => {
   });
   afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ""; });
 
+  it.each(["discard", "save-leave"])("awaits %s before completing navigation", async (action) => {
+    const layout = open();
+    await wrapper.get('[data-shortcut="navigator"] [data-shortcut-remove]').trigger("click");
+    const finished = vi.fn();
+    const request = wrapper.vm.close().then(finished);
+    await flushPromises();
+    expect(finished).not.toHaveBeenCalled();
+    expect(layout.screen).toBe("settings");
+    await dom(`[data-shortcut-${action}]`).trigger("click");
+    await request;
+    expect(finished).toHaveBeenCalledWith(true);
+    expect(layout.screen).toBe("workbench");
+  });
+
+  it("cancels pending navigation when the leave dialog is dismissed", async () => {
+    const layout = open();
+    await wrapper.get('[data-shortcut="navigator"] [data-shortcut-remove]').trigger("click");
+    const request = wrapper.vm.close();
+    await flushPromises();
+    const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('.shortcut-dialog button')).find(button => button.textContent === 'Cancel')!;
+    cancel.click();
+    expect(await request).toBe(false);
+    expect(layout.screen).toBe("settings");
+    const next = wrapper.vm.close();
+    await flushPromises();
+    await dom('[data-shortcut-discard]').trigger('click');
+    expect(await next).toBe(true);
+  });
+
   it("searches and records aliases without activating a live shortcut", async () => {
     const layout = open();
     expect(wrapper.get('[data-shortcut="editLabel"]').text()).toContain("Edit task label");

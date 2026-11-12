@@ -3,7 +3,7 @@ import { DropdownMenuRoot } from "reka-ui";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import AppTitlebar from "../../src/renderer/features/workbench/AppTitlebar.vue";
+import ActivityBar from "../../src/renderer/features/workbench/ActivityBar.vue";
 import Workbench from "../../src/renderer/features/workbench/Workbench.vue";
 import SessionNavigator from "../../src/renderer/features/navigator/SessionNavigator.vue";
 import NavigatorMenu from "../../src/renderer/features/navigator/NavigatorMenu.vue";
@@ -35,13 +35,14 @@ describe("session panel controls", () => {
     useWorkspaceStore().hydrate({ name: "project", path: "/project" });
     useSessionStore().activeProjectId = "local:/project";
     layout = useLayoutStore();
-    wrapper = mount({ components: { AppTitlebar, Workbench }, template: "<AppTitlebar /><Workbench />" }, {
+    layout.hydrated = true;
+    wrapper = mount({ components: { ActivityBar, Workbench }, setup: () => ({ layout }), template: '<ActivityBar @sessions="layout.toggle(&quot;navigator&quot;)" /><Workbench />' }, {
       attachTo: document.body,
       global: {
         plugins: [pinia, i18n],
         stubs: {
           SplitterGroup: { template: '<div><slot /></div>' },
-          SplitterPanel: { template: '<div><slot /></div>' },
+          SplitterPanel: { template: '<div><slot /></div>', methods: { collapse() {}, expand() {}, resize() {} } },
           SplitterResizeHandle: true,
           GraphPanel: { template: '<div class="graph-test" tabindex="0" />' },
           BranchContextPanel: true,

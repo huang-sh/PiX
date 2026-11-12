@@ -12,7 +12,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Settings,
   SquarePen,
   Star,
   Upload,
@@ -45,7 +44,6 @@ const emit = defineEmits<{
   rename: [record: ProjectGroup, path: string, current: string];
   removeProjectSession: [record: ProjectGroup, path: string];
   forgetProject: [record: ProjectGroup];
-  settings: [];
   menuOpenChange: [open: boolean];
 }>();
 const session = useSessionStore();
@@ -300,9 +298,6 @@ async function revealSession(record: ProjectGroup, path: string) {
         @click="session.showArchived = !session.showArchived"
       >
         <Archive :size="16" />{{ t(session.showArchived ? "nav.hideArchived" : "nav.showArchived") }}
-      </Button>
-      <Button variant="ghost" class="justify-start" @click="emit('settings')">
-        <Settings :size="16" />{{ t("nav.settings") }}
       </Button>
     </footer>
   </aside>

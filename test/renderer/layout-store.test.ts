@@ -30,6 +30,24 @@ describe("layout store", () => {
   beforeEach(() => setActivePinia(createPinia()));
   afterEach(() => vi.useRealTimers());
 
+  it("restores space-driven folds without persisting them or undoing explicit closes", async () => {
+    const layout = useLayoutStore();
+    const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue(undefined);
+    await layout.setCollapsed("chat", false);
+    await layout.setCollapsed("content", false);
+    await layout.collapseForSpace("chat");
+    await layout.collapseForSpace("content");
+    expect(layout.layout.collapsed.chat).toBe(true);
+    const saved = invoke.mock.calls.filter(([route]) => route === "layout.save").at(-1)?.[1] as { layout: LayoutState };
+    expect(saved.layout.collapsed.chat).toBe(false);
+    expect(saved.layout.collapsed.content).toBe(false);
+    await layout.setCollapsed("content", true);
+    await layout.restoreSpacePanels();
+    expect(layout.layout.collapsed.chat).toBe(false);
+    expect(layout.layout.collapsed.content).toBe(true);
+    expect(layout.spaceCollapsed).toEqual([]);
+  });
+
   it("folds an app-settings write back so the form's full save keeps the key", async () => {
     const layout = useLayoutStore();
     layout.hydrate(settings);
