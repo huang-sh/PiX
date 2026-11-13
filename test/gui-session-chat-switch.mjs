@@ -2,8 +2,8 @@
 // rehydrate the workspace (which would collapse an open chat panel).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import WebSocket from "ws";
 import { electronBinary } from "./lib/electron-binary.mjs";
@@ -15,6 +15,21 @@ const project = join(home, "project");
 mkdirSync(join(project, ".pi"), { recursive: true });
 mkdirSync(join(home, ".pix"), { recursive: true });
 cpSync(join(root, "test", "workspace", ".pi", "sessions"), join(project, ".pi", "sessions"), { recursive: true });
+// Exercise navigation between the legacy and profile layouts in the real GUI.
+process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
+const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+const profileSessions = SessionManager.create(project).getSessionDir();
+const legacySessions = join(project, ".pi", "sessions");
+const fixtureNames = readdirSync(legacySessions).filter(name => name.endsWith(".jsonl"));
+for (const name of fixtureNames) {
+  const file = join(legacySessions, name), lines = readFileSync(file, "utf8").split("\n");
+  lines[0] = JSON.stringify({ ...JSON.parse(lines[0]), cwd: project });
+  writeFileSync(file, lines.join("\n"));
+}
+for (const name of readdirSync(legacySessions)) {
+  if (name === fixtureNames[0] || name.startsWith(`${fixtureNames[0]}.`))
+    renameSync(join(legacySessions, name), join(profileSessions, name));
+}
 writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({ openLastSessionOnStartup: true, closeToTray: false }));
 const port = 11000 + Math.floor(Math.random() * 1000);
 const child = spawn(electronBinary(root), ["--no-sandbox", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${join(home, "electron")}`, root], {
@@ -78,6 +93,9 @@ try {
   await until(`document.querySelector('.project-main')`);
   if (await evaluate(`document.querySelector('.project-main').getAttribute('aria-expanded') === 'false'`)) await evaluate(`document.querySelector('.project-main').click()`);
   await until(`document.querySelectorAll('.session-item').length >= 2`);
+  const listed = await evaluate(`__pixTest.state().sessions.map(session => session.path)`);
+  assert.ok(listed.some(path => dirname(path) === profileSessions), "profile sessions appear in the navigator");
+  assert.ok(listed.some(path => dirname(path) === legacySessions), "legacy sessions appear in the navigator");
   const firstPath = await evaluate(`__pixTest.state().current.session.path`);
   assert.ok(await evaluate(`Boolean(document.querySelector('.session-item:not(.active)'))`));
   await evaluate(`document.querySelector('.session-item:not(.active)').click()`);
@@ -129,6 +147,8 @@ try {
   assert.equal(creating, true, "creation must overlap a real session open");
   await until(`!__pixTest.state().loading && __pixTest.state().current && !${JSON.stringify(priorPaths)}.includes(__pixTest.state().current.session.path)`);
   const createdPath = await evaluate(`__pixTest.state().current.session.path`);
+  assert.equal(dirname(createdPath), profileSessions, "new sessions use the profile directory");
+  assert.ok(existsSync(createdPath), "the new session is actually persisted");
   assert.equal(await evaluate(`(async () => (await window.pix.invoke('session.snapshot')).session.path)()`), createdPath,
     "new session must be selected in both processes");
 
@@ -177,6 +197,13 @@ try {
     "reusing an empty session must keep chat expanded");
   console.log("Session switches, creation and empty-session reuse keep selection, files, drafts and chat state consistent");
 } finally {
-  socket?.close();
-  child.kill();
+  socket?.terminate();
+  child.kill("SIGTERM");
+  await Promise.race([
+    new Promise(resolve => child.once("close", resolve)),
+    sleep(1_000),
+  ]);
+  if (child.exitCode === null) child.kill("SIGKILL");
+  child.stderr?.destroy();
+  child.unref();
 }

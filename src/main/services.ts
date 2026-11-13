@@ -53,7 +53,7 @@ import { parseSessionJsonl, summarizeSession } from "../shared/session.js";
 import { sessionModifiedAt } from "./graph-files.js";
 import { fileChangeDir } from "./file-changes.js";
 import { graphDir } from "./graph-files.js";
-import { canonicalPath, pixAgentDir, pixHome } from "./paths.js";
+import { canonicalPath, pixAgentDir, pixHome, pixSessionDir } from "./paths.js";
 import { piSettingsSdk } from "./pi-runtime.js";
 export const readJson = <T extends Record<string, unknown>>(p: string): T => {
   try {
@@ -145,7 +145,7 @@ export function bootstrapPixProfile(home: string) {
     cpSync(source, target, {
       recursive: true,
       force: false,
-      // Sessions live in each project's .pi/sessions; CLI history stays there.
+      // Keep Pi CLI history separate from PiX's session history.
       filter: (src) => basename(src) !== "sessions",
     });
   }
@@ -943,24 +943,35 @@ export function managedSessionFile(dir: string | null, p: string) {
 export class SessionFiles {
   cwd: string | null;
   dir: string | null;
-  constructor(cwd: string | null, dir: string | null) {
+  readonly dirs: string[];
+  constructor(cwd: string | null, dir: string | null, readDirs = dir ? [dir] : []) {
     this.cwd = cwd ? resolve(cwd) : null;
     this.dir = dir ? resolve(dir) : null;
     if (this.dir) mkdirSync(this.dir, { recursive: true });
+    this.dirs = [...new Set(readDirs.map(canonicalPath))];
   }
   managed(p: string) {
-    return managedSessionFile(this.dir, p);
+    for (const dir of this.dirs) {
+      try { return managedSessionFile(dir, p); } catch { /* Try the next allowed directory. */ }
+    }
+    throw new Error("Session path escapes the configured session directories");
   }
   list(): SessionSummary[] {
-    const dir = this.dir;
-    if (!dir || !existsSync(dir)) return [];
+    return this.dirs.flatMap(dir => this.listDirectory(dir))
+      .sort((a, b) => b.modified.localeCompare(a.modified));
+  }
+  listDirectory(dir: string): SessionSummary[] {
+    if (!existsSync(dir)) return [];
     // Rows carry the canonical file so they match registry entries and history
     // rows even when the project is reached through a junction. Rows all name
     // plain files in this one directory, so canonicalizing the directory once
     // spells every row without a realpath per file; reading through the
     // canonical spelling also skips the junction on every stat and read.
     const root = canonicalPath(dir);
-    return readdirSync(root)
+    let names: string[];
+    try { names = readdirSync(root); }
+    catch (error) { debugLog("services: session directory scan", error); return []; }
+    return names
       .filter((n) => n.endsWith(".jsonl"))
       .flatMap((n) => {
         const p = join(root, n);
@@ -1035,6 +1046,10 @@ export class SessionFiles {
     }
   }
 }
+/** Read existing history in both layouts; only writeDir receives new sessions. */
+export function sessionReadDirs(project: string, writeDir: string): string[] {
+  return [...new Set([writeDir, pixSessionDir(project), join(project, ".pi", "sessions")].map(canonicalPath))];
+}
 export function configuredSessionDir(
   project: string,
   settings: SettingsBundle,
@@ -1042,7 +1057,7 @@ export function configuredSessionDir(
   const v = settings.effective.sessionDir;
   if (typeof v === "string" && v.trim())
     return isAbsolute(v) ? resolve(v) : resolve(project, v);
-  return join(project, ".pi", "sessions");
+  return pixSessionDir(project);
 }
 /**
  * A historical project's session directory for the usage panel's

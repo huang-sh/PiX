@@ -48,6 +48,7 @@ import {
   GitService,
   historySessionDir,
   managedSessionFile,
+  sessionReadDirs,
   SessionFiles,
   SettingsService,
   ShellService,
@@ -144,7 +145,7 @@ export class MainController {
     const dir = path
       ? configuredSessionDir(path, this.settings.bundle())
       : null;
-    this.files = new SessionFiles(path, dir);
+    this.files = new SessionFiles(path, dir, path && dir ? sessionReadDirs(path, dir) : []);
     this.projectRuntime = new PiRuntime(path, dir, (e) => this.emit(e as DesktopEvent), (url) => this.platform.openExternal(url), this.dialogs);
     this.projectRuntime.getPromptCustomization = () => this.promptConfiguration.customization ?? this.settings.bundle().app.promptCustomization;
     const registryHost = {
@@ -221,10 +222,11 @@ export class MainController {
   private headlessCanvas() {
     return headlessCanvas({
       project: () => this.project,
-      listSessions: () => this.projectRuntime.list(),
+      listSessions: () => this.sessions(),
       openSession: async path => {
         if (!this.project) throw new Error("Open a project first");
-        return this.registry.open(this.project, this.files.dir, path, error => { throw error; });
+        const file = this.files.managed(path);
+        return this.registry.open(this.project, dirname(file), file, error => { throw error; });
       },
       createSession: async () => {
         if (!this.project) throw new Error("Open a project first");
@@ -447,7 +449,8 @@ export class MainController {
       // A failed node deletion recovers by reusing the old close-and-create
       // semantics on the same runtime; otherwise a new session is a new entry
       // and the previous one keeps running in the background.
-      if (entry?.runtime?.recovering && !this.owner) {
+      if (entry?.runtime?.recovering && !this.owner && entry.dir && this.files.dir
+        && canonicalPath(entry.dir) === canonicalPath(this.files.dir)) {
         const result = await entry.runtime.control(input);
         this.followRuntimeFile(entry);
         return { result, entry };
@@ -555,7 +558,7 @@ export class MainController {
     const dir = path
       ? configuredSessionDir(path, this.settings.bundle())
       : null;
-    this.files = new SessionFiles(path, dir);
+    this.files = new SessionFiles(path, dir, path && dir ? sessionReadDirs(path, dir) : []);
     this.projectRuntime.setProject(path, dir);
     // Session entries survive project switches; the view restores whatever was
     // last active in the project being entered.
@@ -650,10 +653,10 @@ export class MainController {
     const dirKey = (dir: string) =>
       process.platform === "win32" ? canonicalPath(dir).toLowerCase() : canonicalPath(dir);
     const projectScans = projects
-      .map((project) => ({
+      .flatMap((project) => sessionReadDirs(project.path, historySessionDir(project, bundle)).map(dir => ({
         project: { id: projectId(project), name: project.name, path: project.path },
-        dir: historySessionDir(project, bundle),
-      }))
+        dir,
+      })))
       .filter((scan) => {
         const key = dirKey(scan.dir);
         if (seenDirs.has(key) || !existsSync(scan.dir)) return false;
@@ -676,12 +679,15 @@ export class MainController {
         archived: archivedSessions.has(x.path) || undefined,
       }));
     };
-    try {
-      const s = await this.projectRuntime.list();
-      return decorate(s.length ? s : files.list());
-    } catch {
-      return decorate(files.list());
-    }
+    const lists = await Promise.all(files.dirs.filter(dir => existsSync(dir)).map(async dir => {
+      try {
+        const sessions = await this.projectRuntime.list(dir);
+        if (sessions.length) return sessions;
+      } catch { /* Fall back per directory so one failure does not hide other history. */ }
+      return files.listDirectory(dir);
+    }));
+    const sessions = [...new Map(lists.flat().map(session => [session.path, session])).values()];
+    return decorate(sessions.sort((a, b) => b.modified.localeCompare(a.modified)));
   }
   /** The snapshot a full-history read (paging, search, recall) falls back to
    * when no runtime serves the session: the view's own snapshot or a session
@@ -1166,7 +1172,7 @@ export class MainController {
         const files = this.files;
         const snapshot = await this.registry.open(
           project,
-          files.dir,
+          dirname(p),
           p,
           error => {
             const warn = (message: string) => {
@@ -1280,18 +1286,19 @@ export class MainController {
       }
       case "usage.overview": {
         const bundle = this.settings.bundle();
+        const project = this.project;
         const scans =
           v.scope === "all"
             ? this.usageScans(bundle)
-            : this.project && !this.project.remote && this.files.dir
-              ? [{
+            : project && !project.remote && this.files.dir
+              ? [...this.files.dirs.map(dir => ({
                   project: {
-                    id: projectId(this.project),
-                    name: this.project.name,
-                    path: this.project.path,
+                    id: projectId(project),
+                    name: project.name,
+                    path: project.path,
                   },
-                  dir: this.files.dir,
-                }, ...this.pixieUsageScans()]
+                  dir,
+                })), ...this.pixieUsageScans()]
               : undefined;
         return this.projectRuntime.usageOverview(
           v.range as UsageRange,
@@ -1433,7 +1440,7 @@ export class MainController {
         if (v.scope === "project" && this.project) {
           const project = this.project;
           const d = configuredSessionDir(project.path, b);
-          this.files = new SessionFiles(project.path, d);
+          this.files = new SessionFiles(project.path, d, sessionReadDirs(project.path, d));
           if (d !== previousDir) {
             // Entries point at the old directory; they cannot survive the move.
             // Awaiting keeps the view from restoring an entry that is closing,

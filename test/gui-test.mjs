@@ -1088,7 +1088,8 @@ try {
           .map((element) => ({ id: element.dataset.id, level: element.querySelector('.node-thinking-value')?.textContent.trim() }));
         const selected = current.projection.nodes.find((node) => node.id === window.__pixTest.state().focusedNode)
           ?? current.projection.nodes.find((node) => node.id === current.projection.activeNodeId);
-        const draft = document.querySelector('button[aria-label="Draft thinking level"]')?.textContent ?? "";
+        // Chat panels also mount composers with this label; inspect the graph draft.
+        const draft = document.querySelector('.draft-node button[aria-label="Draft thinking level"]')?.textContent ?? "";
         return {
           count: shown.length > 0 && shown.every(node => node.level !== undefined),
           mirrorsProjection: shown.every(node => expected.has(node.id) && node.level === expected.get(node.id)),

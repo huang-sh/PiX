@@ -72,9 +72,9 @@ test("a remote workspace keeps the session list it already holds when a mark cha
 });
 
 test("a local project still answers with the decorated live list", async () => {
-  const controller = new MainController(null, platform);
-  const local: ProjectInfo = { name: "proj", path: "/local/proj" };
-  const localSession = summary("local-1", "/local/proj");
+  const controller = new MainController(home, platform);
+  const local = controller.project!;
+  const localSession = summary("local-1", local.path);
   controller.settings.rememberProject(local, [localSession]);
   controller.project = local;
   controller.projectRuntime.list = async () => [localSession];

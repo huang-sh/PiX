@@ -26,6 +26,8 @@ PiX organizes a session as a graph that grows left to right:
 - Several directions can live on the same graph — switch to another branch at any time and keep going, without interference.
 - When a path works out, keep going deeper; dead ends stay on the graph, and you can always come back and try another route.
 - Sessions are real Pi sessions — no new format — so they remain usable outside PiX.
+- Session files default to `~/.pix/agent/sessions/<encoded-project-path>/`, using Pi's project directory naming. Settings → Sessions → Session directory can override this location; leave it empty to use the default. `PIX_HOME` relocates the PiX profile.
+- Existing sessions in a project's `.pi/sessions/` remain listed alongside profile sessions and can be resumed in place. New sessions use the configured directory; no migration is required.
 
 ## Branch anytime
 

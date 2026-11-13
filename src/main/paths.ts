@@ -11,6 +11,9 @@ export const pixieWorkspace = () => join(pixAgentDir(), "pixie");
 /** The pi CLI's session-directory slug for a cwd (getDefaultSessionDirPath). */
 const cliSessionSlug = (cwd: string) =>
   `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+/** Match Pi's default session layout within the PiX agent profile. */
+export const pixSessionDir = (cwd: string) =>
+  join(pixAgentDir(), "sessions", cliSessionSlug(resolve(cwd)));
 /**
  * Every directory Pixie sessions can live in: the workspace's own sessions
  * dir (pre-RPC spelling) plus the CLI's slotted dir under both path
@@ -21,8 +24,8 @@ export function pixieSessionDirs(): string[] {
   const workspace = pixieWorkspace();
   return [...new Set([
     join(workspace, "sessions"),
-    join(pixAgentDir(), "sessions", cliSessionSlug(workspace)),
-    join(pixAgentDir(), "sessions", cliSessionSlug(canonicalPath(workspace))),
+    pixSessionDir(workspace),
+    pixSessionDir(canonicalPath(workspace)),
   ])];
 }
 /**

@@ -865,8 +865,8 @@ export class PiRuntime {
     });
     this.bind();
   }
-  async list(): Promise<SessionSummary[]> {
-    const { cwd, dir } = this;
+  async list(dir = this.dir): Promise<SessionSummary[]> {
+    const { cwd } = this;
     const pi = await this.pi(),
       all = await pi.SessionManager.list(cwd, dir);
     // Registry entries key on the canonical file, so rows have to spell it the

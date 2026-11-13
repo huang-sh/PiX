@@ -116,7 +116,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
         ];
       case "sessions":
         return [
-          { path: "sessionDir", label: "settings.rows.sessionDir", scope: "project", fallback: ".pi/sessions" },
+          { path: "sessionDir", label: "settings.rows.sessionDir", scope: "project", placeholder: "~/.pix/agent/sessions/…", description: "settings.rows.sessionDirDesc" },
           { path: "compaction.enabled", label: "settings.rows.autoCompaction", scope: "global", type: "check", fallback: true },
           { path: "compaction.reserveTokens", label: "settings.rows.reserveTokens", scope: "global", type: "number", fallback: 16384 },
           { path: "compaction.keepRecentTokens", label: "settings.rows.keepRecentTokens", scope: "global", type: "number", fallback: 20000 },
