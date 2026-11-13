@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Worker as ExportWorker } from "node:worker_threads";
 import { sessionModifiedAt } from "./graph-files.js";
@@ -667,6 +667,11 @@ export class GraphRuntime extends PiRuntime {
     const intentFile = join(graph.dir, `request-${input.requestId}.json`);
     if (duplicate) return this.snapshot();
     const snapshot = this.snapshot();
+    if (input.requireEmptySession && (snapshot.projection.nodes.length || snapshot.graph?.runs.some(run => run.status === "running"))) {
+      // Admission has not started: do not recover a rejected root as interrupted work.
+      this.persist(() => rmSync(intentFile, { force: true }));
+      throw new Error("This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.");
+    }
     const node = input.nodeId ? snapshot.projection.nodes.find(n => n.id === input.nodeId) : undefined;
     if (input.nodeId && (!node || !node.forkable)) throw new Error("Choose a node that is not running to branch from");
     if (input.forceFork && !node) throw new Error("Choose an existing node to create a branch");

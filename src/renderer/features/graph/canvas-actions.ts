@@ -81,6 +81,8 @@ export function createCanvasActions(view: CanvasView) {
   function target(id: string | null = null) {
     if (id !== null && node(id).forkable === false) throw new Error("This node cannot start a new branch");
     if (!session.current?.runtime.available) throw new Error("The current session is read-only or unavailable");
+    if (id === null && (session.current.projection.nodes.length || session.current.graph?.runs.some(run => run.status === "running") || session.pendingPrompt))
+      throw new Error("This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.");
     if (!session.current.graph && (session.current.runtime.isStreaming || session.pendingPrompt)) throw new Error("The current session is still running");
     return id;
   }
@@ -151,6 +153,8 @@ export function createCanvasActions(view: CanvasView) {
         checkContext(command);
         await editDraft(command);
         if (command.action === "compose") break;
+        // Recheck after asynchronous draft edits in case a root was created meanwhile.
+        target(command.nodeId);
         // send uses the same visible draft and submission path as the human.
         if (!await view.submit()) throw new Error(view.draft().state.error || "The task could not be submitted");
         result = { submitted: true, nodeId: session.focusedNode }; break;

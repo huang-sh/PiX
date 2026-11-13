@@ -1523,3 +1523,52 @@ test("a failed branch run keeps the branch's full history paged and searchable",
   assert.ok(all.entries.some(entry => entry.id === "long:u1"), "paging back reaches the branch's oldest own turn");
   assert.ok(all.entries.some(entry => entry.id === "u0"), "paging back crosses into the inherited baseline");
 });
+
+test("empty-session admission serializes root creation and rejects a second root", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pix-single-root-"));
+  const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
+  process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
+  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
+  runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+    settingsManager: pi.SettingsManager.inMemory({}), resourceLoaderOptions: { noExtensions: true } });
+  const factory = runtime.factory.bind(runtime);
+  runtime.factory = pi => async args => {
+    const result = await factory(pi)(args);
+    result.services.modelRuntime.registerNativeProvider(faux.provider);
+    return result;
+  };
+  try {
+    await runtime.create();
+    faux.setResponses([fauxAssistantMessage("First reply")]);
+    const root = { action: "promptAt" as const, nodeId: null, requireEmptySession: true,
+      text: "First root", provider: "faux", modelId: "test" };
+    const results = await Promise.allSettled([
+      runtime.control({ ...root, requestId: "first-root" }),
+      runtime.control({ ...root, requestId: "second-root" }),
+    ]);
+    assert.equal(results[0]!.status, "fulfilled");
+    assert.equal(results[1]!.status, "rejected");
+    if (results[1]!.status === "rejected") assert.match(String(results[1]!.reason), /already has a root/);
+    await until(() => !runtime.busy);
+    // Retrying the admitted request remains idempotent after the session is populated.
+    await runtime.control({ ...root, requestId: "first-root" });
+    await assert.rejects(runtime.control({ ...root, requestId: "third-root" }), /already has a root/);
+    assert.equal(runtime.snapshot().projection.nodes.filter(node => node.parentId === null).length, 1);
+    faux.setResponses([fauxAssistantMessage("Continuation")]);
+    await runtime.control({ ...root, requireEmptySession: undefined, requestId: "continuation",
+      nodeId: runtime.snapshot().projection.activeNodeId });
+    await until(() => !runtime.busy);
+    assert.equal(runtime.snapshot().projection.nodes.length, 2);
+    const path = runtime.snapshot().session.path;
+    await runtime.close();
+    await runtime.open(path);
+    assert.deepEqual(runtime.snapshot().graph!.recoveredInputs, [],
+      "rejected roots must not reappear as interrupted work after reopening");
+  } finally {
+    await runtime.close();
+    if (previous.home === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous.home;
+    if (previous.agent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous.agent;
+    rmSync(home, { recursive: true, force: true });
+  }
+});

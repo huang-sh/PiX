@@ -12,7 +12,7 @@ import { projectSession } from "../src/shared/session.js";
 const project = { name: "source", path: "/source" };
 const target = { project, session: "/sessions/source.jsonl" };
 const source: PixieTaskSource = { id: "user-request-1", text: "Fix login and preserve old clients", sessionId: "pixie-chat-1" };
-const command = { action: "delegate" as const, context: "canvas-1", nodeId: null,
+const command = { action: "delegate" as const, context: "canvas-1", nodeId: "turn:user",
   text: "Fix login and run the compatibility tests", purpose: "Restore login while preserving old clients", acceptance: "Login and compatibility tests pass" };
 function snapshot(requestId = "", status: "running" | "idle" = "running", runId = "run-1") {
   const entries = [
@@ -46,6 +46,29 @@ function setup(t: TestContext) {
   journal.addHost(host);
   return { journal, file, host, calls, get current() { return current; }, set current(value: SessionSnapshot) { current = value; } };
 }
+
+test("root delegation requires an empty session and retries preserve admission identity", async t => {
+  const f = setup(t);
+  const root = { ...command, nodeId: null };
+  await assert.rejects(f.journal.delegate(root, source, target), /already has a root/);
+  assert.equal(f.journal.list().length, 0);
+  assert.equal(f.calls.length, 0);
+  f.current = { ...f.current, entries: [], projection: projectSession([], null) };
+  const { task } = await f.journal.delegate(root, source, target);
+  assert.equal(task.state, "running");
+  assert.equal((f.calls[0] as { requireEmptySession: boolean }).requireEmptySession, true);
+  assert.equal((await f.journal.delegate(root, source, target)).duplicate, true);
+  await assert.rejects(f.journal.delegate({ ...root, text: "Another root" }, source, target), /already has a root/);
+  assert.equal(f.calls.length, 1);
+});
+
+test("a pending root blocks delegation even before its node appears", async t => {
+  const f = setup(t);
+  f.current = { ...snapshot("pending"), entries: [], projection: projectSession([], null) };
+  await assert.rejects(f.journal.delegate({ ...command, nodeId: null }, source, target), /running prompt/);
+  assert.equal(f.journal.list().length, 0);
+  assert.equal(f.calls.length, 0);
+});
 
 test("invalid parent nodes are rejected before recording an ambiguous admission", async t => {
   const f = setup(t);
@@ -89,7 +112,7 @@ test("interrupted review resumes with stable identity and cannot duplicate child
   assert.equal(duplicate.task.id, child.task.id);
   assert.equal(duplicate.duplicate, true);
   const reordered = { acceptance: command.acceptance, purpose: command.purpose, text: "Repair failed compatibility test",
-    nodeId: null, action: "delegate" as const, context: "refreshed-canvas" };
+    nodeId: command.nodeId, action: "delegate" as const, context: "refreshed-canvas" };
   assert.equal((await retried.delegate(reordered, { ...eventSource, id: "replayed-review" }, target, task.id)).task.id, child.task.id);
   await retried.control({ action: "followUp", taskId: child.task.id, text: "Report evidence" }, eventSource);
   await retried.control({ action: "followUp", taskId: child.task.id, text: "Report evidence" }, eventSource);

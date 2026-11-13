@@ -2,7 +2,7 @@ import type { NodePromptOverride, PromptImage } from "./types.js";
 import { validatePromptImages } from "./images.js";
 
 export const CANVAS_ACTIONS = {
-  delegate: "Dispatch an asynchronous tracked task. Requires text, purpose and acceptance. Requires a session: call canvas_new_session with inspected context if session is null. Omit nodeId to start a root task; specify an exact node ID to continue it. With taskId, omitted nodeId continues from its result. Use inspected context for a new task, or taskId to continue in that task's original project/session. branch=true forces a conversation fork. Returns task ID immediately after admission; Pixie is notified when the run settles.",
+  delegate: "Dispatch an asynchronous tracked task. Requires text, purpose and acceptance. Requires a session: call canvas_new_session with inspected context if session is null. Omit nodeId to start the first root task in an empty session; otherwise create a new session or specify an exact node ID to continue it. With taskId, omitted nodeId continues from its result. Use inspected context for a new task, or taskId to continue in that task's original project/session. branch=true forces a conversation fork. Returns task ID immediately after admission; Pixie is notified when the run settles.",
   tasks: "List durable delegations and their latest intent, status and notification state (offset/limit pagination); taskId returns task requirements and status. Works without an open canvas.",
   updateTask: "Update a delegation's purpose/acceptance, or set taskState=cancelled to cancel automatic follow-up (use canvas_stop separately to abort execution). Requires taskId. Works without an open canvas.",
   inspect: "Read a compact visible project/session, node and run summary. Use include to request models, personas, draft, layout or queue details. Returns context for visible-canvas actions. Not needed for canvas_tasks/canvas_update_task or taskId-addressed actions; unavailable in background completion turns. Nodes are paginated with offset/limit.",
@@ -12,11 +12,11 @@ export const CANVAS_ACTIONS = {
   highlight: "Highlight a node without changing the conversation (nodeId).",
   openPanel: "Open a node's branch in a side-by-side chat column (nodeId).",
   closePanel: "Close a side-by-side chat column (nodeId).",
-  compose: "Create/open an unsent draft after nodeId; omit nodeId for a root. direction up/down chooses the branch lane. Optional text, images, provider/modelId, thinkingLevel and promptOverride fill the draft. Does not execute it.",
+  compose: "Create/open an unsent draft after nodeId; omit nodeId for the first root in an empty session. direction up/down chooses the branch lane. Optional text, images, provider/modelId, thinkingLevel and promptOverride fill the draft. Does not execute it.",
   draft: "Edit the open draft: text, images, provider/modelId, thinkingLevel or promptOverride. Does not submit.",
   cancelDraft: "Close the unsent canvas draft.",
   submit: "Submit the open canvas draft, optionally replacing its text/images/model/thinking/persona. Creates a real task node and starts its agent.",
-  send: "Send text/images after nodeId (omit for a root), creating and submitting a draft. Sending again from a node that already has children creates another branch. Optional direction, provider/modelId, thinkingLevel, promptOverride.",
+  send: "Send text/images after nodeId (omit only for the first root in an empty session), creating and submitting a draft. Sending again from a node that already has children creates another branch. Optional direction, provider/modelId, thinkingLevel, promptOverride.",
   retry: "Reopen a failed node's original message as a draft; canvas_submit separately (nodeId).",
   stop: "Stop a running delegation with taskId, or a visible run with context and nodeId. Does not cancel the delegation's automatic follow-up; canvas_update_task does that.",
   followUp: "Queue text/images after a running agent's current turn. Address with taskId, or context and nodeId. For an already settled task, use canvas_delegate instead.",
@@ -112,7 +112,7 @@ const CANVAS_FIELDS = {
   acceptance: { type: "string", description: "Required deliverables and checks for deciding whether the delegated work achieved its goal." },
   taskState: { const: "cancelled", description: "Cancel automatic follow-up; does not stop the executing agent." },
   context: { type: "string", description: "Copy the latest context returned by canvas_inspect or canvas_new_session exactly. Omit when addressing a delegation with taskId." },
-  nodeId: { type: ["string", "null"], description: 'Exact node ID from canvas_inspect. Omit for a root when composing/sending/delegating. With taskId, omission continues its result. JSON null also means root; never use the string "null".' },
+  nodeId: { type: ["string", "null"], description: 'Exact node ID from canvas_inspect. Omit for a root when composing/sending/delegating only in an empty session; otherwise specify a node or call canvas_new_session. With taskId, omission continues its result. JSON null also means root; never use the string "null".' },
   text: { type: "string", description: "For canvas_delegate: required execution instructions (purpose and acceptance do not replace text). Also used for draft content, steering, queued messages, labels and search." },
   images: { type: "array", items: { type: "object", properties: { type: { const: "image" }, mimeType: { type: "string" }, data: { type: "string" } }, required: ["type", "mimeType", "data"] } },
   direction: { type: "string", enum: ["up", "down"] },

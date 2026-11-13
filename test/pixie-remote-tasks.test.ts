@@ -80,7 +80,7 @@ test("a connected remote project serves delegation, control and reads over the p
   connected = true;
 
   const journal = controller.pixie.tasks;
-  const { task } = await journal.delegate({ action: "delegate", context: "c", nodeId: null,
+  const { task } = await journal.delegate({ action: "delegate", context: "c", nodeId: "turn:u",
     text: "Fix the remote build", purpose: "Restore the remote build", acceptance: "Build passes" } as never,
     source, target);
   assert.equal(task.state, "running", "admission observed the remote run");

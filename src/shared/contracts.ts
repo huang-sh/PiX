@@ -399,6 +399,7 @@ export function validateRouteInput(
         const images = v.images === undefined ? undefined : validatePromptImages(v.images);
         return { action, requestId, nodeId: v.nodeId === null ? null : str(v.nodeId, "nodeId"),
           ...(v.forceFork !== undefined ? { forceFork: booleanField(v.forceFork, "forceFork") } : {}),
+          ...(v.requireEmptySession !== undefined ? { requireEmptySession: booleanField(v.requireEmptySession, "requireEmptySession") } : {}),
           text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
           provider: str(v.provider, "provider", true), modelId: str(v.modelId, "modelId", true),
           thinkingLevel: str(v.thinkingLevel, "thinkingLevel", true),

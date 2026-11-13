@@ -5,11 +5,11 @@ description: Prepare or edit PiX drafts, explicitly submit untracked work, reope
 
 # Drafts and direct session editing
 
-Loading this skill enables its independent tools for this turn. Inspect the visible canvas first. Every tool here needs context. Use exact node IDs; omit nodeId or pass JSON null for a root. Never use the string "null".
+Loading this skill enables its independent tools for this turn. Inspect the visible canvas first. Every tool here needs context. Use exact node IDs; omit nodeId or pass JSON null for the first root in an empty session. If the session already has nodes or a running prompt, specify an existing parent nodeId or use canvas_new_session for independent work. Never use the string "null".
 
 For a draft without execution:
 
-1. `canvas_compose({context,nodeId,text})` opens a draft after a node. Omit nodeId for a root; optional direction is up/down.
+1. `canvas_compose({context,nodeId,text})` opens a draft after a node. Omit nodeId only for the first root in an empty session; optional direction is up/down.
 2. `canvas_draft({context,text})` changes the open draft.
 3. `canvas_cancel_draft({context})` closes it without submitting.
 

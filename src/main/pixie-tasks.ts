@@ -178,9 +178,11 @@ export class PixieTasks {
     const admitted = [...this.tasks.values()].find(task => task.key === key && task.state !== "cancelled");
     if (admitted) return { task: this.get(admitted.id), duplicate: true };
     if (!snapshot?.runtime.available || !snapshot.graph) throw new Error("Open a writable PiX graph session first");
+    if (command.nodeId === null && (snapshot.projection.nodes.length || snapshot.graph.runs.some(run => run.status === "running")))
+      throw new Error("This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.");
     if (command.nodeId !== null) {
       const parent = snapshot.projection.nodes.find(node => node.id === command.nodeId);
-      if (!parent) throw new Error("Unknown parent nodeId; inspect the session for an exact ID, or use JSON null for a root");
+      if (!parent) throw new Error("Unknown parent nodeId; inspect the session for an exact ID, or create an empty session for a root");
       if (parent.forkable === false) throw new Error("Choose a parent node that is not running");
     }
     const id = randomUUID(), now = new Date().toISOString();
@@ -192,7 +194,7 @@ export class PixieTasks {
     this.admissions.add(id);
     try {
       const next = await host.control(target, { action: "promptAt", requestId: task.requestId,
-        nodeId: command.nodeId, text: `${command.text}\n\nPurpose and constraints:\n${command.purpose}\n\nRequired deliverables and checks:\n${command.acceptance}`, images: command.images, provider: command.provider,
+        nodeId: command.nodeId, ...(command.nodeId === null ? { requireEmptySession: true } : {}), text: `${command.text}\n\nPurpose and constraints:\n${command.purpose}\n\nRequired deliverables and checks:\n${command.acceptance}`, images: command.images, provider: command.provider,
         modelId: command.modelId, thinkingLevel: command.thinkingLevel, forceFork: command.branch });
       this.observe(target.project, next);
       if (this.tasks.get(id)?.state === "submitting")

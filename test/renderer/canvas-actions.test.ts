@@ -209,3 +209,45 @@ it.each([false, true])("awaits uncached node history without crossing session ch
   expect(reply.messages.map((message: any) => message.text)).toEqual(["verified evidence"]);
   expect(reply.hasEarlier).toBe(true);
 });
+
+it("rejects additional roots through compose and send without submitting work", async () => {
+  const { execute } = await setup();
+  for (const action of ["compose", "send"] as const) {
+    await expect(execute({ action, text: "another root" })).rejects.toThrow("canvas_new_session");
+    await expect(execute({ action, nodeId: null, text: "another root" })).rejects.toThrow("canvas_new_session");
+  }
+  expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "promptAt" }));
+});
+
+it("allows the first root and sends the atomic empty-session guard to the host", async () => {
+  const { session, execute } = await setup();
+  session.current!.entries = [];
+  session.current!.projection = projectSession([], null);
+  await flushPromises();
+  vi.mocked(window.pix!.invoke).mockImplementation(async (route, input: any) => {
+    if (route !== "agent.control" || input.action !== "promptAt") return [];
+    const current = JSON.parse(JSON.stringify(session.current)) as SessionSnapshot;
+    current.entries.push({ type: "message", id: "first", parentId: null, timestamp: "2026-01-02",
+      message: { role: "user", content: input.text } });
+    current.projection = projectSession(current.entries, "first");
+    current.graph!.revision++;
+    current.graph!.runs.push({ branchId: "main", runId: "first", nodeId: "turn:first", requestId: input.requestId, status: "running" });
+    return current;
+  });
+  const result = await execute({ action: "send", text: "first root" });
+  expect(result.result).toEqual({ submitted: true, nodeId: "turn:first" });
+  expect(window.pix!.invoke).toHaveBeenCalledWith("agent.control", expect.objectContaining({
+    action: "promptAt", nodeId: null, requireEmptySession: true,
+  }));
+});
+
+it("rejects a root draft when another root starts before submission", async () => {
+  const { session, execute } = await setup();
+  session.current!.entries = [];
+  session.current!.projection = projectSession([], null);
+  await flushPromises();
+  await execute({ action: "compose", text: "root draft" });
+  session.current!.graph!.runs.push({ branchId: "main", runId: "other", nodeId: null, status: "running" });
+  await expect(execute({ action: "submit" })).rejects.toThrow("running prompt");
+  expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "promptAt" }));
+});

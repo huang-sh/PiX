@@ -796,6 +796,7 @@ export const useSessionStore = defineStore("session", {
         try {
           const result = await this.control<SessionSnapshot>({ action: "promptAt", requestId, nodeId, text,
             provider: model?.provider, modelId: model?.id, thinkingLevel, images,
+            ...(nodeId === null ? { requireEmptySession: true } : {}),
             ...(options?.forceFork ? { forceFork: true } : {}),
             ...(promptOverride ? { promptOverride } : {}) });
           if (project !== this.activeProjectId || current.session.path !== this.current?.session.path

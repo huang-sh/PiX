@@ -217,3 +217,9 @@ test("explicit branch intent survives IPC and rejects non-boolean flags", () => 
   assert.equal((validateRouteInput("agent.control", input) as { forceFork?: boolean }).forceFork, true);
   assert.throws(() => validateRouteInput("agent.control", { ...input, forceFork: "true" }), /forceFork/);
 });
+
+test("root admission preserves the empty-session requirement across the wire", () => {
+  const input = { action: "promptAt", requestId: "first-root", nodeId: null, text: "root", requireEmptySession: true };
+  assert.equal((validateRouteInput("agent.control", input) as { requireEmptySession?: boolean }).requireEmptySession, true);
+  assert.throws(() => validateRouteInput("agent.control", { ...input, requireEmptySession: "true" }), /requireEmptySession/);
+});
