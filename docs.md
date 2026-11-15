@@ -301,6 +301,142 @@ markdown — no npm install, the same tree ships everywhere.
   test exercises list/view/toggle against a real build. Note that a host only
   refreshes its bundled skills when `PIX_HOST_VERSION` changes.
 
+## Conversation summary archive
+
+Conversation summaries are a PiX-registered inline Pi SDK extension, alongside
+file-changes and git-branch. No package installation or removal is required.
+**Settings → Sessions → Conversation tree summaries** controls the extension,
+using the execution host's global `conversationArchive.enabled` setting (default
+`true`). The switch applies to all open canvas sessions on that host immediately,
+without reloading or interrupting agents. Disabling cancels queued/active summary
+work and also disables manual refresh; existing files remain. Reenabling schedules
+a fresh check and reuses cached summaries. Global settings reset restores enabled.
+
+The inline extension sends change/cancel notifications to a separate Node process,
+one per agent profile. IPC contains session/project/profile paths, active source
+file names, and system proxy lookups; it contains no transcript snapshots or
+model-execution callbacks.
+The service reads persisted JSONL and graph sidecars in read-only mode, builds the
+tree, initializes its own Pi SDK model services, reads credentials/configuration
+from its own agent profile and calls native compact directly. Selection, projection,
+serialization, hashing, rendering, cache reads and all archive writes run there.
+PiX's main thread does not prepare data or execute the summary model.
+
+The service can run without PiX: after `npm run build:server`, execute
+`node server/dist/main/conversation-archive-process.js --once '<JSON request>'`,
+where the request contains absolute `projectPath`, `sessionPath` and `agentDir`.
+The selected model must be available in that profile; in-memory host-only providers
+and desktop broker callbacks are not used. Networking uses profile `httpProxy`
+and proxy environment variables. Remote hosts therefore need their own model
+configuration and credentials, just as any independently running Pi SDK service.
+The graph toolbar's **Refresh conversation summaries** action also requests an
+immediate refresh (or joins one already running). Generation captures the full
+session graph, including branch files, and summarizes ready intervals while other
+turns may still be running. It writes
+to `<project>/.pix/summaries/<project-key>/<session-key>/`. Roots, actual fork points
+and the first node of each outgoing branch have directories, nested beneath the
+previous key node. A newly created fork backfills the first node of the existing
+path as well as the new path, making both branches visible. Linear
+intermediate turns between these boundaries live in the endpoint
+`meta.json` (`nodes` and `segmentNodeIds`). Nodes beyond the last boundary are
+recorded in session `meta.json` as `unsummarizedNodes`, with their original parents
+and source entry IDs, and in the nearest key node’s `meta.json` for local browsing.
+A branch start summarizes its own turn, without replaying its parent’s context.
+Its directory remains stable as ordinary turns are appended. Being a leaf never
+defines a summary boundary; no branch completion is inferred. Extending uncovered
+nodes updates metadata without model calls.
+
+The application owns directory names, `meta.json`, Markdown titles and relative
+navigation links. Metadata records source entry IDs, ancestry, content hashes,
+model, prompt version and generation time. The project `index.md` is a generated
+index. The session `index.md` is a tree-shaped summary of the covered intervals.
+The application nests each interval's existing model summary under its original
+key-node parent, with links to the corresponding directories. Sibling summaries
+remain separate; there is no additional cross-branch model request or global
+rewrite of their decisions. The original interval text is preserved in nested
+`summaryTree` nodes in session `meta.json` and rendered as quoted Markdown under
+nested navigation items. Tree structure and titles are application-owned.
+
+A changed interval summary or tree relationship rebuilds the session document;
+unchanged model summaries are reused. Legacy flat session summaries are replaced
+with the tree document without regenerating unchanged intervals. Session metadata
+records source node IDs, model, generation time, pending nodes and coverage. Only
+existing key-node intervals contribute semantic text; `unsummarizedNodes` remain
+metadata-only. Generated/reused counts refer to interval model summaries.
+
+The application selects each key-node interval (previous boundary exclusive,
+current boundary inclusive) and its branch-local context edits. Pi's entry projector
+applies those edits and converts the selected entries to native messages. Interval
+summaries use standalone SDK `compact()`:
+`convertToLlm()` → `serializeConversation()` → native compaction prompt → native
+summary request/retry handling. The native prompt receives one additional instruction
+through `customInstructions`: `Summarize only information explicitly present in the conversation. Do not add assumptions or draw additional conclusions.`
+Serialization, output-token handling and turn handling remain native. The result is used only as archive text;
+no agent turn starts and no compaction checkpoint is applied to the live session.
+
+Pi's own preprocessing rules apply: thinking and non-text media are omitted,
+context-excluded bash executions are excluded, and tool result text is truncated
+at 2,000 characters per result in SDK 1.5.0. File read/write lists are collected and
+appended by Pi compact. Raw entries remain intact in the original session files;
+archive source IDs identify selected messages, not a guarantee that every byte
+was sent to the model. There is no archive-specific chunking or truncation layer.
+The provider enforces its context limit; an overflow fails generation and surfaces
+the provider error. The compact result is used only as archive text, never appended
+as a compaction checkpoint or applied to the live session. SDK version is included
+in the summarizer cache identity so upgrades invalidate old summaries.
+
+Unchanged intervals reuse summaries even when their directories move. Changes to
+source messages or interval boundaries regenerate the affected summaries.
+Regeneration replaces the session directory only
+after all summaries succeed, removing stale directories for deleted nodes. A
+failed or cancelled model request leaves the previously installed archive intact.
+
+Opening a nonempty session, completed replies and finished metadata edits schedule
+a check on the next event-loop turn, after persistence. There is no timed debounce
+or whole-session idle gate. Streaming tokens and in-progress turn writes do not
+trigger their own summaries. Intervals containing unfinished turn entries are
+marked `pending` in their metadata and index instead of being sent to the model;
+other ready intervals update immediately. Session summaries include the pending
+state alongside available interval summaries. A session with no ready intervals
+only writes pending metadata and navigation, without a model request. Changes
+during generation schedule a subsequent check against a fresh snapshot, while
+unchanged interval and session summaries reuse their caches. Background failures
+emit an error notice and wait for another change or manual refresh before retrying.
+Cancel clears the pending check and cancels active generation; future changes
+schedule new checks. Closing the session or disabling the extension cancels
+pending and running work without awaiting the provider. Cancellation releases
+archive generation even if a provider ignores abort; late results cannot publish.
+Summary work does not contribute to `GraphRuntime.busy`, block agent admission,
+or hold the graph's admission queue while awaiting the model. CPU and filesystem
+work run in the service process, with awaitable writes so its IPC remains responsive
+to cancellation. Summary files use atomic replacement without per-file `fsync`:
+they are derived data that can be regenerated, so they do not need the source
+session's durability policy. The machine's disk bandwidth and provider quota are
+still shared.
+The service reads explicit proxy settings itself. When a desktop is connected,
+system proxy/PAC decisions use the host's existing resolver; only the destination
+URL and proxy route cross IPC. Credentials, HTTP bodies, response streams and
+model execution remain in the summary process. Standalone services without a
+desktop use configured/environment proxies or a direct connection.
+Different sessions may generate concurrently; the service queues requests per
+session so a reopened session waits for its cancelled predecessor's file cleanup.
+Filesystem locks protect each session's staging/backup files and each project's
+publication/index step across independent processes. Model requests for different
+sessions remain concurrent. Waiting for a filesystem lock is cancellable and stays
+inside the summary process. A force-killed process's lock becomes recoverable after
+about 10 seconds without a heartbeat; this can delay summary recovery, never agent turns. A service
+disconnect or crash settles the affected requests; a later change or manual
+refresh starts a fresh process. Per-session staging/backup directories allow that
+process to discard an interrupted generation and restore the previous tree if
+publication stopped between renames. Cleanup failures always release the in-memory
+session guard, so fixing the filesystem permits another refresh.
+Manual refresh is available while agents run; unfinished intervals remain pending.
+Switching sessions clears the summary dialog and ignores replies from its previous
+session, while that session's background work keeps its own lifecycle.
+Remote projects write on their host and display the resulting path; opening with
+a local Markdown application is offered only for local projects. Very deep trees
+that exceed filesystem path limits are rejected before generation.
+
 ## Session fixture provenance
 
 `scripts/install-fixtures.mjs` looks for the two uploaded session UUIDs. When an

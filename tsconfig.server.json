@@ -14,6 +14,7 @@
     "src/main/pixie-worker.ts",
     "src/main/skill-files.ts",
     "src/main/graph-export-worker.ts",
+    "src/main/conversation-archive-process.ts",
     "src/main/services.ts",
     "src/shared/**/*.ts",
     "types/**/*.d.ts",

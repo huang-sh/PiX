@@ -2,6 +2,8 @@ import { acceptDomainUpdate } from "./registry";
 
 export const en = {
   graph: {
+    archive: { generate: "Refresh conversation summaries", running: "Summarizing the conversation tree…",
+      complete: "Archive updated: {nodeCount} interval summaries ready, {pendingCount} pending; {generated} summaries generated, {reused} reused.", open: "Open Markdown" },
     compacting: "Compacting context…",
     compaction: { running: "Compacting context…", complete: "Context compacted", aborted: "Context compaction cancelled", error: "Context compaction failed",
       before: "Tokens before", after: "Tokens after (estimated)", summary: "Context summary", preparing: "Preparing context for the next response. The agent will continue when compaction finishes." },
@@ -164,6 +166,8 @@ export const en = {
 
 export const zhCN: typeof en = {
   graph: {
+    archive: { generate: "刷新会话树摘要", running: "正在总结会话树…",
+      complete: "已更新摘要归档：{nodeCount} 份区间摘要可用，{pendingCount} 份待更新；生成 {generated} 份摘要，复用 {reused} 份。", open: "打开 Markdown" },
     compacting: "正在压缩上下文…",
     compaction: { running: "正在压缩上下文…", complete: "上下文已压缩", aborted: "上下文压缩已取消", error: "上下文压缩失败",
       before: "压缩前词元", after: "压缩后词元（估算）", summary: "上下文摘要", preparing: "正在为后续回复整理上下文，压缩完成后 Agent 将继续执行。" },

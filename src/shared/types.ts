@@ -400,6 +400,8 @@ export interface TerminalEvent {
   exitCode?: number;
 }
 export interface PiSettings {
+  /** PiX inline extension switch; global execution-host scope. */
+  conversationArchive?: { enabled?: boolean };
   defaultProvider?: string;
   defaultModel?: string;
   defaultThinkingLevel?: string;
@@ -601,6 +603,7 @@ export interface RuntimeExtension {
   commands: Array<{ name: string; description?: string }>;
 }
 export type AgentControl =
+  | { action: "archiveConversation" | "abortConversationArchive"; graphId: string }
   | { action: "deleteNode"; nodeId: string; graphId: string }
   | { action: "exportBranchSession"; nodeId: string; graphId: string; direction?: "ancestors" | "descendants" }
   | { action: "promptAt"; requestId: string; nodeId: string | null; forceFork?: boolean; requireEmptySession?: boolean; text: string; images?: PromptImage[]; provider?: string; modelId?: string; thinkingLevel?: string; promptOverride?: PromptOverrideInput }

@@ -7,6 +7,8 @@ import { PiRuntime, type QueuedInput, type QueuedInputState, type SessionManager
 import { debugLog } from "./debug-log.js";
 import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { descendantIds } from "./graph-export.js";
+import { requestConversationArchive } from "./conversation-archive-client.js";
+import { BackgroundArchive, pixConversationArchiveExtension } from "./extensions/conversation-archive.js";
 import { GraphFiles, durableWrite, encodeSession, parseStrict, readStrict, validateSessionData, type BranchRecord, type SessionData } from "./graph-files.js";
 import { projectSession, promptRecall, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, windowEntries } from "../shared/session.js";
 import type { AgentControl, RawSessionEntry, RuntimeModel, RuntimeState, SessionSnapshot } from "../shared/types.js";
@@ -72,6 +74,18 @@ function snapshotParent(id: string, entries: Map<string, RawSessionEntry>): stri
 
 /** One owner per graph; SDK runtimes themselves remain independent. */
 export class GraphRuntime extends PiRuntime {
+  constructor(...args: ConstructorParameters<typeof PiRuntime>) {
+    super(...args);
+    const emit = this.emit;
+    this.emit = event => {
+      const value = event as { type?: string; payload?: { type?: string; branchId?: string; entry?: { type?: string } } };
+      if (this.archive?.enabled && !this.archive.disposed && value.type === "agent"
+        && value.payload?.type === "entry_appended"
+        && ["message", "custom_message", "context_edit", "label_change", "session_info"].includes(value.payload.entry?.type ?? "")
+        && !this.archiveBranchRunning(value.payload?.branchId ?? "main")) this.scheduleArchive();
+      emit(event);
+    };
+  }
   graph?: GraphFiles;
   override onQueuedInput = (message: QueuedInput, state: QueuedInputState) => this.saveQueuedInput("main", message, state);
   private workers = new Map<string, Worker>();
@@ -109,6 +123,7 @@ export class GraphRuntime extends PiRuntime {
     this.storageError = this.writeFailure;
     // Memory no longer matches disk; the manager must never be parked for reuse.
     this.parkSessionManagers = false;
+    this.archive?.cancel();
     this.notify();
   }
   private persist<T>(write: () => T): T {
@@ -214,6 +229,7 @@ export class GraphRuntime extends PiRuntime {
       this.storageError = graph.recoveryMessages.join("; ") || undefined;
       this.writeFailure = undefined;
       this.deletionRecovery = undefined;
+      if (graph.records.size || entries.some(entry => entry.type === "message")) this.scheduleArchive();
       return this.snapshot();
     } catch (error) {
       await super.close().catch(() => {});
@@ -438,11 +454,18 @@ export class GraphRuntime extends PiRuntime {
         recoveredInputs: [...this.graph.recoveredInputs] } };
   }
   override control(input: AgentControl): Promise<unknown> {
+    if (input.action === "abortConversationArchive") {
+      if (input.graphId !== this.graph?.main) return Promise.reject(new Error("Open the same graph before cancelling"));
+      this.archive?.cancel();
+      return Promise.resolve();
+    }
     if (this.writeFailure && !["abort", "branchAbort", "newSession", "getModels", "getProviders", "commands"].includes(input.action))
       return Promise.reject(new Error(this.writeFailure));
     if (this.deleting) return Promise.reject(new Error("Node deletion is in progress"));
     if (this.deletionRecovery && input.action !== "newSession")
       return Promise.reject(new Error("Reopen this session to recover the failed node deletion"));
+    if (input.action === "archiveConversation")
+      return this.exclusive(async () => ({ work: this.archiveConversation(input.graphId) })).then(({ work }) => work);
     if (input.action === "deleteNode") return this.exclusive(() => this.deleteNode(input));
     if (input.action === "setLabel") return this.exclusive(() => this.setLabel(input));
     if (input.action === "setPromptOverride") return this.exclusive(() => this.setPromptOverride(input));
@@ -506,9 +529,10 @@ export class GraphRuntime extends PiRuntime {
     // Prompt lifetime stays outside admission, so creating a sibling never waits for it.
     if (input.action === "prompt") return this.exclusive(async () => {
       if (this.mainWork) throw new Error("Main session is already running");
+      this.rootBefore = new Set(this.runtime.session.sessionManager.getEntries().map((entry: RawSessionEntry) => entry.id));
       const work = super.control(input);
       this.mainWork = work.then(() => {}, () => {});
-      void work.finally(() => { this.mainWork = undefined; }).catch(() => {});
+      void work.finally(() => { this.mainWork = undefined; this.scheduleArchive(); }).catch(() => {});
       return { work };
     }).then(({ work }) => work);
     return this.exclusive(async () => {
@@ -516,6 +540,7 @@ export class GraphRuntime extends PiRuntime {
       if ((input.action === "fork" || input.action === "clone") && this.runtime)
         return this.openInternal(this.runtime.session.sessionFile);
       if (this.graph && this.runtime) this.persist(() => this.graph!.saveLeaf(this.runtime.session.sessionManager.getLeafId()));
+      this.scheduleArchive();
       return result;
     });
   }
@@ -549,6 +574,7 @@ export class GraphRuntime extends PiRuntime {
       worker.snapshot = this.fileSnapshot(record, data);
     }
     this.notify();
+    this.scheduleArchive();
     return this.snapshot();
   }
   // The override lands on the active branch's tip: the next prompt on that
@@ -563,6 +589,7 @@ export class GraphRuntime extends PiRuntime {
     this.persist(() => graph.sealMain(this.data(this)));
     this.persist(() => graph.saveLeaf(this.runtime.session.sessionManager.getLeafId()));
     this.notify();
+    this.scheduleArchive();
     return this.snapshot();
   }
   private acceptAt(input: PromptAt): Promise<SessionSnapshot> {
@@ -654,7 +681,7 @@ export class GraphRuntime extends PiRuntime {
       } };
       this.notify();
       throw error;
-    } finally { this.deleting = false; }
+    } finally { this.deleting = false; this.scheduleArchive(); }
     if (failure) throw failure;
     return this.snapshot();
   }
@@ -684,7 +711,7 @@ export class GraphRuntime extends PiRuntime {
       this.persist(() => durableWrite(intentFile, JSON.stringify({ ...input, state: "prepared" }) + "\n"));
       this.rootRunId = randomUUID();
       this.rootRequest = input;
-      this.rootBefore = new Set(root.entries.map(e => e.id));
+      this.rootBefore = new Set(this.runtime.session.sessionManager.getEntries().map((entry: RawSessionEntry) => entry.id));
       this.eventScope = { graphId: graph.main, branchId: "main", runId: this.rootRunId };
       this.rootError = undefined;
       const abort = new AbortController();
@@ -711,6 +738,7 @@ export class GraphRuntime extends PiRuntime {
         } finally {
           if (this.mainWork === settled) this.mainWork = undefined;
           this.notify();
+          this.scheduleArchive();
         }
       }).catch(error => { if (!this.writeFailure) this.storageError = String(error); });
       this.mainWork = settled;
@@ -847,7 +875,7 @@ export class GraphRuntime extends PiRuntime {
     } finally {
       worker.work = undefined;
       try { this.persist(() => graph.save(record)); }
-      finally { this.notify(); }
+      finally { this.notify(); this.scheduleArchive(); }
     }
   }
   // Capture completed SDK entries in one synchronous turn. Streaming partial
@@ -889,6 +917,77 @@ export class GraphRuntime extends PiRuntime {
     return this.runExportWorker({ main: graph.main, data: this.data(this), branches,
       leafId: this.runtime.session.sessionManager.getLeafId(), outputPath, html: input.action === "exportHtml" });
   }
+  private archive?: BackgroundArchive;
+  private archiveEnabled?: boolean;
+  /** The controller supplies current persisted settings, including during session startup. */
+  getConversationArchiveEnabled = (): boolean | undefined => undefined;
+  setConversationArchiveEnabled(enabled: boolean) {
+    this.archiveEnabled = enabled;
+    this.archive?.setEnabled(enabled);
+  }
+  protected override configureSessionResources(_pi: any, options: Parameters<PiRuntime["configureSessionResources"]>[1]) {
+    const resources = options.resourceLoaderOptions ??= {};
+    (resources.extensionFactories ??= []).push(pixConversationArchiveExtension({
+      start: sessionFile => {
+        const graph = this.graph;
+        // Child runtimes load the same inline extension; only main owns its job.
+        if (!graph || sessionFile !== graph.main || this.stopping) return;
+        this.archive?.dispose();
+        this.archive = new BackgroundArchive({
+          canRun: () => this.graph === graph
+            && !this.stopping && !this.writeFailure && !this.deletionRecovery && !this.deleting,
+          generate: signal => this.generateArchive(graph.main, signal),
+          onError: error => {
+            if (this.graph !== graph || this.stopping) return;
+            debugLog("graph-runtime: automatic summary", error);
+            this.emit({ type: "notice", payload: { level: "error",
+              message: `Automatic conversation summary failed: ${String(error)}` } });
+          },
+        });
+        const stored = options.settingsManager?.getGlobalSettings() as { conversationArchive?: { enabled?: boolean } } | undefined;
+        this.archive.setEnabled(this.getConversationArchiveEnabled() ?? this.archiveEnabled ?? stored?.conversationArchive?.enabled !== false);
+        return this.archive;
+      },
+      changed: () => this.scheduleArchive(),
+    }));
+  }
+  private archiveBranchRunning(branchId: string) {
+    if (branchId === "main") {
+      const state = this.state();
+      return Boolean(this.mainWork || state.isStreaming || state.isCompacting || state.isRetrying
+        || this.runtime?.session.isBashRunning);
+    }
+    const worker = this.workers.get(branchId);
+    return Boolean(worker?.work || this.graph?.records.get(branchId)?.status === "prepared"
+      || worker?.pi.runtime?.session.isStreaming);
+  }
+  private scheduleArchive() {
+    if (!this.graph || this.stopping || this.writeFailure || this.deletionRecovery) return;
+    this.archive?.schedule();
+  }
+  private archiveConversation(graphId: string) {
+    if (graphId !== this.graph?.main) return Promise.reject(new Error("Open the same session before generating summaries"));
+    if (!this.archive || this.archive.disposed)
+      return Promise.reject(new Error("Conversation summary extension is not ready"));
+    return this.archive.run();
+  }
+  private async generateArchive(graphId: string, signal: AbortSignal) {
+    const graph = this.graph;
+    if (!graph || graphId !== graph.main || !this.cwd) throw new Error("Open the same session before generating summaries");
+    if (this.stopping || this.deleting || this.writeFailure || this.deletionRecovery)
+      throw new Error("Conversation is closing or requires storage recovery");
+    if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
+      throw new Error("Recover the conversation sources before generating summaries");
+    signal.throwIfAborted();
+    // The independent service reads the persisted sources and owns SDK/model/IO work.
+    // Only source liveness is transient; no messages or model callbacks cross IPC.
+    const activeFiles = [...graph.records.values()].filter(record => this.archiveBranchRunning(record.id))
+      .map(record => graph.path(record.id));
+    if (this.archiveBranchRunning("main")) activeFiles.push(graph.main);
+    return requestConversationArchive({ projectPath: this.cwd, sessionPath: graph.main,
+      agentDir: this.agentDir(), activeFiles }, signal);
+  }
+
   /** Copy the selected conversation range into a new standalone graph. */
   private async exportBranch(input: Extract<AgentControl, { action: "exportBranchSession" }>) {
     const graph = this.graph;
@@ -945,11 +1044,15 @@ export class GraphRuntime extends PiRuntime {
       exportTitle: node.label || node.title });
   }
   override close(): Promise<void> {
+    this.archive?.dispose();
+    this.archive = undefined;
     this.stopping = true;
     for (const preparation of this.preparations.values()) preparation.abort(new Error("Session operation cancelled"));
     return this.exclusive(() => this.closeInternal());
   }
   private async closeInternal() {
+    this.archive?.dispose();
+    this.archive = undefined;
     this.stopping = true;
     await Promise.allSettled([...this.workers.values()].map(async worker => {
       await worker.pi.close();

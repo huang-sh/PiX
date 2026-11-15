@@ -288,6 +288,7 @@ export class MainController {
     runtime.brokerProviders = new Set(this.projectRuntime.brokerProviders);
     runtime.brokerModels = [...this.projectRuntime.brokerModels];
     runtime.getPromptCustomization = this.projectRuntime.getPromptCustomization;
+    runtime.getConversationArchiveEnabled = () => this.settings.bundle().piGlobal.conversationArchive?.enabled !== false;
     return runtime;
   }
   private routeSessionEvent(entry: SessionEntry, e: unknown) {
@@ -1437,6 +1438,9 @@ export class MainController {
               );
         if (v.scope === "app" && Object.hasOwn(v.patch as object, "promptCustomization"))
           await this.pool.syncPromptCustomization();
+        if (v.scope === "global" && Object.hasOwn(v.patch as object, "conversationArchive"))
+          for (const entry of this.registry.liveEntries())
+            entry.runtime?.setConversationArchiveEnabled(b.piGlobal.conversationArchive?.enabled !== false);
         if (v.scope === "project" && this.project) {
           const project = this.project;
           const d = configuredSessionDir(project.path, b);
@@ -1455,7 +1459,12 @@ export class MainController {
         return b;
       }
       case "settings.reset": {
-        if (v.scope !== "app") return this.settings.resetPi(v.scope as "global" | "project");
+        if (v.scope !== "app") {
+          const bundle = await this.settings.resetPi(v.scope as "global" | "project");
+          if (v.scope === "global") for (const entry of this.registry.liveEntries())
+            entry.runtime?.setConversationArchiveEnabled(bundle.piGlobal.conversationArchive?.enabled !== false);
+          return bundle;
+        }
         const bundle = this.settings.reset();
         await this.pool.syncPromptCustomization();
         return bundle;

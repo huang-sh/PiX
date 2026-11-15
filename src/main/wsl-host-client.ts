@@ -602,7 +602,7 @@ export class WslHostClient {
     // would leave an ambiguous operation running on the host.
     const action = (input as { action?: string } | undefined)?.action;
     timeoutMs ??= route === "shell.run" || route === "session.stop" || (route === "agent.control" &&
-      ["prompt", "promptAt", "abort", "branchAbort", "compact", "bash", "navigateTree", "reload", "newSession"].includes(action ?? "")) ? 0 : 30_000;
+      ["prompt", "promptAt", "abort", "branchAbort", "compact", "archiveConversation", "bash", "navigateTree", "reload", "newSession"].includes(action ?? "")) ? 0 : 30_000;
     const id = String(++this.nextId);
     return new Promise<T>((accept, reject) => {
       const finish = (error?: Error, value?: unknown) => {

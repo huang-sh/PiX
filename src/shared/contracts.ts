@@ -354,6 +354,14 @@ export function validateRouteInput(
       return { id: str(v.id, "id") };
     case "settings.update": {
       const patch = obj(v.patch);
+      if (Object.hasOwn(patch, "conversationArchive")) {
+        if (v.scope !== "global") throw new Error("conversationArchive is a global setting");
+        if (patch.conversationArchive != null) {
+          const archive = obj(patch.conversationArchive);
+          if (archive.enabled != null && typeof archive.enabled !== "boolean")
+            throw new Error("conversationArchive.enabled must be boolean");
+        }
+      }
       if (v.scope !== "project" && v.scope !== "global" && Object.hasOwn(patch, "theme") &&
           patch.theme !== "light" && patch.theme !== "dark" && patch.theme !== "system" && patch.theme !== "teal" && patch.theme !== "peach" && patch.theme !== "paper" && patch.theme !== "graphite")
         throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
@@ -384,6 +392,8 @@ export function validateRouteInput(
       return { layout: layoutState(v.layout) };
     case "agent.control": {
       const action = str(v.action, "action")!;
+      if (action === "archiveConversation" || action === "abortConversationArchive")
+        return { action, graphId: str(v.graphId, "graphId") };
       if (action === "getModels")
         return { action, ...(v.allTypes === undefined ? {} : { allTypes: booleanField(v.allTypes, "allTypes") }) };
       if (action === "deleteNode")

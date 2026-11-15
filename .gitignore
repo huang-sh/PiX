@@ -20,6 +20,7 @@ artifacts/
 
 # Pi agent session data (test/workspace/.pi/settings.json is a tracked fixture)
 /.pi/
+/.pix/summaries/
 test/workspace/.pi/sessions/
 
 # Workspace fixture dirt: install-fixtures.mjs intentionally leaves

@@ -71,6 +71,8 @@ PiX also bundles two extensions with native binaries. They and their runtime dep
 
 PiX also loads internal extensions: `file-changes` snapshots files before and after the agent edits or writes them to power the "Changes" panel; `git-branch` records the working Git branch for each user turn.
 
+The inline `conversation-archive` extension notifies an independent process to generate conversation-tree summaries. That process reads persisted sessions, calls Pi's native compaction and writes summaries using its own SDK services; none of that work runs on the agent event loop. It is enabled by default; **Settings → Sessions → Conversation tree summaries** turns it on or off for all open canvas sessions on the execution host. Changes apply immediately without `/reload`. Turning it off cancels summary work while agents keep running, and preserves existing summary files.
+
 ## CLI
 
 Desktop installers register the `pix` terminal command; macOS registers it on first launch after moving the app to Applications. The desktop CLI uses the bundled runtime and requires no separate Node.js installation. See [CLI documentation](docs/cli.md) for removal and portable-format behavior.

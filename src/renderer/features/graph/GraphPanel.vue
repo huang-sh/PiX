@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Focus, Map as MapIcon, Network, Search } from "@lucide/vue";
+import { BookOpen, Focus, Map as MapIcon, Network, Search } from "@lucide/vue";
+import { desktop } from "../../api";
 import {
   VueFlow,
   type Edge,
@@ -654,6 +655,49 @@ async function exportSession(id: string, direction: "ancestors" | "descendants",
   }
 }
 
+const archiveOpen = ref(false);
+const archiveGraph = ref("");
+const archiveBusy = ref(false);
+const archiveRemote = ref(false);
+const archiveResult = ref<{ path: string; generated: number; reused: number; nodeCount: number; pendingCount?: number }>();
+const archiveError = ref("");
+let archiveRequest = 0;
+watch(sessionKey, () => {
+  ++archiveRequest;
+  archiveOpen.value = false;
+  archiveBusy.value = false;
+  archiveGraph.value = "";
+  archiveResult.value = undefined;
+  archiveError.value = "";
+});
+async function generateArchive() {
+  const graphId = session.current?.graph?.id;
+  if (!graphId || archiveBusy.value) return;
+  const request = ++archiveRequest;
+  archiveOpen.value = true;
+  archiveBusy.value = true;
+  archiveGraph.value = graphId;
+  archiveRemote.value = !!session.projects.find(project => project.id === session.activeProjectId)?.project.remote;
+  archiveResult.value = undefined;
+  archiveError.value = "";
+  try {
+    const result = await session.control<NonNullable<typeof archiveResult.value>>({ action: "archiveConversation", graphId });
+    if (request === archiveRequest) archiveResult.value = result;
+  } catch (error) { if (request === archiveRequest) archiveError.value = error instanceof Error ? error.message : String(error); }
+  finally { if (request === archiveRequest) archiveBusy.value = false; }
+}
+async function cancelArchive() {
+  const request = archiveRequest;
+  try { await session.control({ action: "abortConversationArchive", graphId: archiveGraph.value }); }
+  catch (error) { if (request === archiveRequest) archiveError.value = error instanceof Error ? error.message : String(error); }
+}
+async function openArchive() {
+  if (!archiveResult.value) return;
+  const request = archiveRequest;
+  try { await desktop.invoke("app.openFileLink", { href: archiveResult.value.path }); }
+  catch (error) { if (request === archiveRequest) archiveError.value = error instanceof Error ? error.message : String(error); }
+}
+
 async function reopenSession() {
   const path = session.current?.session.path;
   if (!path || reopeningSession.value) return;
@@ -1187,6 +1231,10 @@ onBeforeUnmount(unregisterCanvas);
 
     <p v-if="graphFilter !== 'all' && !filterCount" class="graph-filter-empty" role="status">{{ t("graph.filterEmpty") }}</p>
     <nav class="graph-controls">
+      <Button variant="ghost" size="icon" data-action="archive-conversation"
+        :disabled="!session.current?.graph || !session.current.runtime.available || archiveBusy || session.deletingNode"
+        :aria-label="t('graph.archive.generate')" :title="t('graph.archive.generate')" @click="generateArchive"
+      ><BookOpen :size="15" /></Button>
       <select v-model="graphFilter" data-action="graph-filter" :aria-label="t('graph.filterLabel')" class="graph-filter">
         <option v-for="mode in GRAPH_FILTERS" :key="mode" :value="mode">{{ t(`graph.filters.${mode}`) }}</option>
       </select>
@@ -1228,6 +1276,25 @@ onBeforeUnmount(unregisterCanvas);
       <span>{{ t("graph.activeBranch", { n: projection?.activeBranchNodeIds.length ?? 0 }) }}</span>
       <span v-if="session.current?.graph">{{ t("graph.parallelRuns", { n: session.current.graph.runs.filter(r => r.status === 'running').length }) }}</span>
     </footer>
+    <DialogRoot :open="archiveOpen" @update:open="!$event && !archiveBusy && (archiveOpen = false)">
+      <DialogPortal>
+        <DialogOverlay class="dialog-overlay" />
+        <DialogContent class="rename-dialog" :aria-describedby="undefined" @escape-key-down="archiveBusy && $event.preventDefault()" @interact-outside="archiveBusy && $event.preventDefault()">
+          <DialogTitle>{{ t('graph.archive.generate') }}</DialogTitle>
+          <p v-if="archiveBusy" role="status">{{ t('graph.archive.running') }}</p>
+          <template v-if="archiveResult">
+            <p>{{ t('graph.archive.complete', { ...archiveResult, pendingCount: archiveResult.pendingCount ?? 0 }) }}</p>
+            <p style="overflow-wrap: anywhere">{{ archiveResult.path }}</p>
+          </template>
+          <p v-if="archiveError" role="alert">{{ archiveError }}</p>
+          <footer>
+            <Button v-if="archiveBusy" variant="ghost" @click="cancelArchive">{{ t('common.cancel') }}</Button>
+            <Button v-else variant="ghost" @click="archiveOpen = false">{{ t('common.close') }}</Button>
+            <Button v-if="archiveResult && !archiveRemote" @click="openArchive">{{ t('graph.archive.open') }}</Button>
+          </footer>
+        </DialogContent>
+      </DialogPortal>
+    </DialogRoot>
     <DialogRoot :open="!!labelTarget" @update:open="!$event && !labelSaving && (labelTarget = undefined)">
       <DialogPortal>
         <DialogOverlay class="dialog-overlay" />

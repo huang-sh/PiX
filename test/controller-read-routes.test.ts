@@ -36,6 +36,32 @@ const platform: Platform = {
   quit() {},
 };
 
+test("summary settings persist and update every live runtime without agent controls", async () => {
+  const controller = new MainController(null, platform);
+  const updates: boolean[][] = [[], []];
+  const liveEntries = controller.registry.liveEntries.bind(controller.registry);
+  controller.registry.liveEntries = () => updates.map(values => ({ runtime: {
+    setConversationArchiveEnabled: (enabled: boolean) => values.push(enabled),
+  } })) as any;
+  try {
+    const disabled = await controller.invoke("settings.update", { scope: "global", patch: { conversationArchive: { enabled: false } } }) as any;
+    assert.equal(disabled.piGlobal.conversationArchive.enabled, false);
+    assert.deepEqual(updates, [[false], [false]]);
+    const future = controller.createSessionRuntime({ project: { path: home }, dir: null } as any);
+    assert.equal(future.getConversationArchiveEnabled(), false, "new sessions inherit persisted choice");
+    await controller.invoke("settings.update", { scope: "global", patch: { conversationArchive: { enabled: true } } });
+    assert.deepEqual(updates, [[false, true], [false, true]]);
+    await controller.invoke("settings.update", { scope: "global", patch: { conversationArchive: { enabled: false } } });
+    await controller.invoke("settings.reset", { scope: "global" });
+    assert.deepEqual(updates, [[false, true, false, true], [false, true, false, true]]);
+    assert.equal(future.getConversationArchiveEnabled(), true);
+    await future.close();
+  } finally {
+    controller.registry.liveEntries = liveEntries;
+    await controller.closeAll();
+  }
+});
+
 /** A runtime window or a certified full read-only history. */
 function viewOf(path: string, messagesHasEarlier: boolean): SessionSnapshot {
   const entries: RawSessionEntry[] = [

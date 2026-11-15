@@ -1,0 +1,78 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { GraphFiles, readStrict, type SessionData } from "./graph-files.js";
+import { archiveConversationTree } from "./conversation-archive.js";
+import { archiveSummarizer } from "./conversation-archive-model.js";
+import { projectSession } from "../shared/session.js";
+import { NODE_FOOTER_CUSTOM_TYPE } from "../shared/types.js";
+
+/** Only addresses and lifecycle state cross the boundary, never messages or model callbacks. */
+export interface ArchiveRequest {
+  projectPath: string;
+  sessionPath: string;
+  agentDir: string;
+  activeFiles?: string[];
+}
+export type ArchiveResult = Awaited<ReturnType<typeof archiveConversationTree>> & {
+  execution: { processId: number; summaryTokens: number; summaryModelMs: number };
+};
+
+/** Read-only consumer of the persisted graph. Also usable without a running PiX host. */
+export async function generateConversationArchive(request: ArchiveRequest, signal: AbortSignal): Promise<ArchiveResult> {
+  const execution = { processId: process.pid, summaryTokens: 0, summaryModelMs: 0 };
+  signal.throwIfAborted();
+  // SDK sessions can have an address before their first persisted turn.
+  if (!existsSync(request.sessionPath))
+    return { path: "", generated: 0, reused: 0, nodeCount: 0, pendingCount: 0, sourceNodeCount: 0, execution };
+  const graph = new GraphFiles(request.sessionPath);
+  if (existsSync(join(graph.dir, "delete-pending.json"))) throw new Error("Conversation deletion is in progress");
+  graph.load({ readOnly: true });
+  if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
+    throw new Error("Recover conversation sources before generating summaries");
+  const main = readStrict(graph.main), branches = new Map<string, SessionData>();
+  const active = new Set(request.activeFiles ?? []), pendingEntries = new Set<string>();
+  const markPending = (source: SessionData, file: string, canonical: (id: string) => string) => {
+    if (!active.has(file)) return;
+    const last = projectSession(source.entries, source.entries.at(-1)?.id ?? null).nodes.at(-1);
+    if (!last) return;
+    const ids = new Set(last.rawEntryIds);
+    if (source.entries.some(entry => ids.has(entry.id) && entry.type === "custom" && entry.customType === NODE_FOOTER_CUSTOM_TYPE)) return;
+    for (const id of ids) pendingEntries.add(canonical(id));
+  };
+  markPending(main, graph.main, id => id);
+  for (const record of graph.records.values()) {
+    const file = graph.path(record.id);
+    const source = record.status === "prepared" && !existsSync(file)
+      ? { header: record.header, entries: record.baseline } : readStrict(file);
+    branches.set(record.id, source);
+    // Persisted status also protects active branches when invoked without an IPC host.
+    if (record.status === "prepared" || record.status === "running") active.add(file);
+    markPending(source, file, id => graph.canonical(record, id));
+  }
+  const data = graph.candidate(main, branches);
+  const pendingNodeIds = new Set(projectSession(data.entries, data.entries.at(-1)?.id ?? null).nodes
+    .filter(node => node.rawEntryIds.some(id => pendingEntries.has(id))).map(node => node.id));
+  const root = join(request.projectPath, ".pix", "summaries");
+  if (!data.entries.some(entry => entry.type === "message"))
+    return { ...await archiveConversationTree({ ...request, root, data, pendingNodeIds, signal,
+      agent: { model: "empty", summarize: async () => { throw new Error("Empty session has no summary input"); } } }), execution };
+
+  const pi = await import("@earendil-works/pi-coding-agent");
+  const services = await pi.createAgentSessionServices({ cwd: request.projectPath, agentDir: request.agentDir,
+    resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true } });
+  const context = pi.buildSessionContext(main.entries as any, graph.hasSavedLeaf ? graph.leafId : undefined);
+  const provider = context.model?.provider ?? services.settingsManager.getDefaultProvider();
+  const id = context.model?.modelId ?? services.settingsManager.getDefaultModel();
+  const model = provider && id ? services.modelRuntime.getModel(provider, id) : undefined;
+  if (!model) throw new Error(`Summary process cannot resolve model ${provider ?? ""}/${id ?? ""} in its own agent profile`);
+  const agent = await archiveSummarizer({ ...services, model,
+    thinkingLevel: context.thinkingLevel ?? services.settingsManager.getDefaultThinkingLevel() }, signal,
+    tokens => { execution.summaryTokens += tokens; });
+  const summarize = agent.summarize;
+  agent.summarize = async (...args) => {
+    const started = performance.now();
+    try { return await summarize(...args); } finally { execution.summaryModelMs += performance.now() - started; }
+  };
+  signal.throwIfAborted();
+  return { ...await archiveConversationTree({ ...request, root, data, pendingNodeIds, agent, signal }), execution };
+}

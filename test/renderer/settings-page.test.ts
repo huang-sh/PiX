@@ -78,6 +78,31 @@ describe("SettingsPage auto-save", () => {
       expect(() => structuredClone(payload), `${route} payload`).not.toThrow();
   });
 
+  it("toggles built-in conversation summaries without scheduling an agent reload", async () => {
+    const stored: SettingsBundle = structuredClone(settings);
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route === "settings.update") Object.assign(stored.piGlobal, (payload as UpdatePayload).patch);
+      return structuredClone(stored);
+    });
+    const pinia = createPinia(); setActivePinia(pinia);
+    const layout = useLayoutStore(); layout.hydrate(stored); layout.settingsCategory = "sessions";
+    const session = openSession(true);
+    const reload = vi.spyOn(session, "scheduleSettingsReload");
+    const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
+    try {
+      const input = wrapper.get<HTMLInputElement>('[data-setting-path="conversationArchive.enabled"] input');
+      expect(input.element.checked).toBe(true);
+      await input.setValue(false); await flushPromises();
+      expect(updateCalls().at(-1)).toEqual({ scope: "global", patch: { conversationArchive: { enabled: false } } });
+      expect(stored.piGlobal.conversationArchive?.enabled).toBe(false);
+      await input.setValue(true); await flushPromises();
+      expect(stored.piGlobal.conversationArchive?.enabled).toBe(true);
+      expect(reload).not.toHaveBeenCalled();
+      expect(reloadCalls()).toHaveLength(0);
+      expect(session.current!.runtime.isStreaming).toBe(true);
+    } finally { wrapper.unmount(); reload.mockRestore(); }
+  });
+
   it("saves both power preferences independently and shows the Windows limit only when allowing screen-off", async () => {
     const stored: SettingsBundle = structuredClone(settings);
     vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {

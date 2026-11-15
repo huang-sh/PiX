@@ -44,6 +44,67 @@ function setup() {
 describe("graph viewport controls", () => {
   beforeEach(() => { vi.mocked(window.pix!.invoke).mockReset().mockResolvedValue({}); });
 
+  it("generates an archive for the current graph from the toolbar", async () => {
+    const { wrapper } = setup();
+    const session = useSessionStore();
+    session.current!.graph = { id: "C:/tmp/controls.jsonl", epoch: "test", revision: 1, branchCount: 0, runs: [] };
+    session.current!.runtime.available = true;
+    const control = vi.spyOn(session, "control").mockResolvedValue({ path: "C:/tmp/summary/index.md", generated: 1, reused: 0, nodeCount: 1 });
+    await flushPromises();
+    const button = wrapper.get('[data-action="archive-conversation"]');
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click"); await flushPromises();
+    expect(control).toHaveBeenCalledWith({ action: "archiveConversation", graphId: "C:/tmp/controls.jsonl" });
+    expect(document.body.textContent).toContain("C:/tmp/summary/index.md");
+    control.mockRestore();
+  });
+
+  it("keeps summary UI scoped to its session when a previous refresh completes late", async () => {
+    const { wrapper } = setup();
+    const session = useSessionStore();
+    session.current!.graph = { id: "C:/tmp/controls.jsonl", epoch: "test", revision: 1, branchCount: 0, runs: [] };
+    session.current!.runtime.available = true;
+    let finishOld!: (value: unknown) => void, finishNew!: (value: unknown) => void;
+    const control = vi.spyOn(session, "control")
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+    await flushPromises();
+    await wrapper.get('[data-action="archive-conversation"]').trigger("click");
+    await flushPromises();
+    expect(control).toHaveBeenCalledWith({ action: "archiveConversation", graphId: "C:/tmp/controls.jsonl" });
+    session.current = { ...session.current!,
+      session: { ...session.current!.session, id: "other", path: "C:/tmp/other.jsonl" },
+      graph: { ...session.current!.graph!, id: "C:/tmp/other.jsonl", epoch: "other" } };
+    await flushPromises();
+    expect(wrapper.get('[data-action="archive-conversation"]').attributes("disabled")).toBeUndefined();
+    await wrapper.get('[data-action="archive-conversation"]').trigger("click");
+    await flushPromises();
+    finishOld({ path: "C:/tmp/old-summary/index.md", generated: 1, reused: 0, nodeCount: 1 });
+    await flushPromises();
+    expect(document.body.textContent).not.toContain("C:/tmp/old-summary/index.md");
+    expect(wrapper.get('[data-action="archive-conversation"]').attributes("disabled")).toBeDefined();
+    finishNew({ path: "C:/tmp/new-summary/index.md", generated: 1, reused: 0, nodeCount: 1 });
+    await flushPromises();
+    expect(document.body.textContent).toContain("C:/tmp/new-summary/index.md");
+    control.mockRestore();
+  });
+
+  it("allows manual summary refresh while an agent is running", async () => {
+    const { wrapper } = setup();
+    const session = useSessionStore();
+    session.current!.graph = { id: "C:/tmp/controls.jsonl", epoch: "test", revision: 1, branchCount: 0, runs: [] };
+    session.current!.runtime.available = true;
+    session.current!.runtime.isStreaming = true;
+    const control = vi.spyOn(session, "control").mockResolvedValue({ path: "summary.md", generated: 0, reused: 1, nodeCount: 1, pendingCount: 1 });
+    await flushPromises();
+    const button = wrapper.get('[data-action="archive-conversation"]');
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click"); await flushPromises();
+    expect(control).toHaveBeenCalledExactlyOnceWith({ action: "archiveConversation", graphId: "C:/tmp/controls.jsonl" });
+    expect(session.current!.runtime.isStreaming).toBe(true);
+    control.mockRestore();
+  });
+
   it("toggles and persists the minimap through the actual toolbar button", async () => {
     const { wrapper, layout } = setup(); await flushPromises();
     const button = wrapper.find('.graph-controls button[aria-pressed]');

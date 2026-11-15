@@ -223,3 +223,12 @@ test("root admission preserves the empty-session requirement across the wire", (
   assert.equal((validateRouteInput("agent.control", input) as { requireEmptySession?: boolean }).requireEmptySession, true);
   assert.throws(() => validateRouteInput("agent.control", { ...input, requireEmptySession: "true" }), /requireEmptySession/);
 });
+
+test("conversation summary switch validates host scope and boolean values", () => {
+  for (const enabled of [true, false, null]) {
+    const input = { scope: "global", patch: { conversationArchive: { enabled } } };
+    assert.deepEqual(validateRouteInput("settings.update", input), input);
+  }
+  assert.throws(() => validateRouteInput("settings.update", { scope: "global", patch: { conversationArchive: { enabled: "false" } } }), /must be boolean/);
+  assert.throws(() => validateRouteInput("settings.update", { scope: "project", patch: { conversationArchive: { enabled: false } } }), /global setting/);
+});

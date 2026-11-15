@@ -5,9 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionManager, convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
+import { archiveHttpFixture } from "./archive-http-fixture.js";
 import { GraphRuntime } from "../src/main/graph-runtime.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
+
+// Archive requests must not consume responses queued for conversation turns.
+function testRuntime(...args: ConstructorParameters<typeof GraphRuntime>) {
+  const runtime = new GraphRuntime(...args);
+  runtime.setConversationArchiveEnabled(false);
+  return runtime;
+}
 
 /** Snapshots carry the main line's window; branch history arrives via branchWindow. */
 function allRuntimeEntries(runtime: GraphRuntime): RawSessionEntry[] {
@@ -41,7 +49,7 @@ test("admitted prompts stay pending and busy throughout startup and model config
       const home = mkdtempSync(join(tmpdir(), "pix-pending-startup-"));
       const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
       process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
-      const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+      const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
       const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
       const startup = stage.startsWith("startup"), cancelled = stage.endsWith("abort");
       let block = target === "main" && startup, entered = false;
@@ -163,7 +171,7 @@ test("model changes expose context compaction before the new user entry and resu
   const home = mkdtempSync(join(tmpdir(), "pix-model-compaction-"));
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "large", contextWindow: 200000 }, { id: "small", contextWindow: 16384 }] });
   let entered = false, release!: () => void;
   const blocked = new Promise<void>(resolve => { release = resolve; });
@@ -230,7 +238,7 @@ test("manual compaction cannot change a completed turn's timing or block later p
   const home = mkdtempSync(join(tmpdir(), "pix-manual-compaction-timing-"));
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 200000 }] });
   runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, reserveTokens: 1024, keepRecentTokens: 128 } }),
@@ -283,7 +291,7 @@ test("a closed session's parked manager serves its unchanged reopen", { timeout:
   const home = mkdtempSync(join(tmpdir(), "pix-parked-manager-"));
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({}),
@@ -325,7 +333,7 @@ test("a large graph streams branch transcripts after the open snapshot", { timeo
   const home = mkdtempSync(join(tmpdir(), "pix-lazy-branches-"));
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   runtime["lazyBranchBytes"] = 0;
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
@@ -390,7 +398,7 @@ test("stopping automatic compaction saves a cancelled record across close and re
     process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
     let entered = false, shuttingDown = false;
     const lateEvents: unknown[] = [];
-    const runtime = new GraphRuntime(home, join(home, "sessions"), event => {
+    const runtime = testRuntime(home, join(home, "sessions"), event => {
       if (shuttingDown && (event as { type?: string }).type === "agent") lateEvents.push(event);
     }, async () => {});
     const faux = fauxProvider({ models: [{ id: "test", contextWindow: 16384 }], tokenSize: { min: 4096, max: 4096 } });
@@ -471,7 +479,7 @@ test("broker model preflight respects cancellation before a prompt starts", { ti
     const home = mkdtempSync(join(tmpdir(), "pix-broker-preflight-"));
     const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
     process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-    const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+    const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
     const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
     const factory = runtime.factory.bind(runtime);
     runtime.factory = pi => async args => {
@@ -548,7 +556,7 @@ test("each branch waits for its own extension startup without blocking the main 
   process.env.PIX_HOME = home;
   process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const events: any[] = [];
-  const runtime = new GraphRuntime(home, join(home, "sessions"), event => { events.push(event); }, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), event => { events.push(event); }, async () => {});
   let release!: () => void;
   const blocked = new Promise<void>(resolve => { release = resolve; });
   let starts = 0, invoked = 0, shutdown = 0;
@@ -625,7 +633,7 @@ test("restart can continue main and branch turns left without a reply or tool re
         files.release();
 
         const events: unknown[] = [];
-        const runtime = new GraphRuntime(cwd, home, event => { events.push(event); }, async () => {});
+        const runtime = testRuntime(cwd, home, event => { events.push(event); }, async () => {});
         const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
         const factory = runtime.factory.bind(runtime);
         runtime.factory = pi => async args => {
@@ -668,7 +676,7 @@ test("interrupted turns resume and retain native bookmarks across branches, rest
   const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const cwd = join(home, "workspace"); mkdirSync(cwd);
-  const runtime = new GraphRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -763,7 +771,7 @@ test("failed persistence after abort blocks writes until the graph is reopened",
   const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const cwd = join(home, "workspace"); mkdirSync(cwd);
-  const runtime = new GraphRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -832,7 +840,7 @@ test("permanent node deletion preserves tools and deduplication, and recovers fa
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const cwd = join(home, "workspace"); mkdirSync(cwd);
   let broadcast: SessionSnapshot | undefined;
-  const runtime = new GraphRuntime(cwd, join(home, "sessions"), event => {
+  const runtime = testRuntime(cwd, join(home, "sessions"), event => {
     const current = (event as { payload?: { current?: SessionSnapshot } }).payload?.current;
     if (current) broadcast = current;
   }, async () => {});
@@ -980,7 +988,7 @@ test("exports carry stored file-change diffs", { timeout: 20000 }, async () => {
   const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const cwd = join(home, "workspace"); mkdirSync(cwd);
-  const runtime = new GraphRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -1020,7 +1028,13 @@ test("independent branches persist without merging; export during a run preserve
   const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const cwd = join(home, "workspace"); mkdirSync(cwd);
-  const runtime = new GraphRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
+  const summaryInputs: string[] = [];
+  const summaryServer = await archiveHttpFixture(input => { summaryInputs.push(input); return "Conversation summary"; });
+  summaryServer.install(join(home, ".pix", "agent"));
+  runtime.setConversationArchiveEnabled(true);
+  const sessionOptions = runtime["sessionServicesOptions"].bind(runtime);
+  runtime["sessionServicesOptions"] = (pi, cwd) => ({ ...sessionOptions(pi, cwd), agentDir: join(home, "host-agent") });
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -1065,6 +1079,8 @@ test("independent branches persist without merging; export during a run preserve
     const a = runtime.snapshot().graph!.runs.find(r => r.requestId === "A-run")!;
     assert.equal(runtime.snapshot().session.firstMessage, "root prompt", "branch snapshots retain the main session title");
     assert.equal(runtime.runtime.session.isStreaming, true);
+    await until(() => summaryInputs.some(input => input.includes("A answer")));
+    assert.ok(!summaryInputs.some(input => input.includes("main question")), "unfinished main turn must not enter interval summaries");
     assert.equal(readFileSync(mainFile, "utf8"), runningMain, "main file is untouched by finished child");
     const beforeContinuation = runtime.graph!.records.size;
     await runtime.control({ action: "promptAt", requestId: "A-next", nodeId: a.nodeId, text: "A next question" });
@@ -1072,6 +1088,8 @@ test("independent branches persist without merging; export during a run preserve
     assert.equal(runtime.graph!.records.size, beforeContinuation, "continuing an idle leaf reuses its session");
     await runtime.control({ action: "promptAt", requestId: "B-run", nodeId: a.nodeId, text: "B question" });
     await until(() => runtime.snapshot().graph!.runs.some(r => r.requestId === "B-run" && r.status === "idle"));
+    await until(() => summaryInputs.some(input => input.includes("B answer")));
+    assert.ok(!summaryInputs.some(input => input.includes("A next question")), "unfinished A must not block B or enter its summary");
     const b = runtime.snapshot().graph!.runs.find(r => r.requestId === "B-run")!;
     assert.equal(runtime.snapshot().projection.nodes.find(n => n.id === b.nodeId)!.parentId, a.nodeId);
     const count = runtime.graph!.records.size;
@@ -1110,7 +1128,7 @@ test("independent branches persist without merging; export during a run preserve
     assert.equal(runtime.runtime.session.sessionManager.buildSessionContext().messages.length, 0,
       "an explicitly empty main context survives reopening, even if SDK startup appends settings");
   } finally {
-    releaseA?.(); releaseMain?.(); await runtime.close();
+    releaseA?.(); releaseMain?.(); await runtime.close(); await summaryServer.close();
     if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
     if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
     rmSync(home, { recursive: true, force: true });
@@ -1124,7 +1142,7 @@ test("branch export copies a node and all descendants into a standalone graph wi
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const cwd = join(home, "workspace"); mkdirSync(cwd);
   const sessions = join(home, "sessions");
-  const runtime = new GraphRuntime(cwd, sessions, () => {}, async () => {});
+  const runtime = testRuntime(cwd, sessions, () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -1339,7 +1357,7 @@ test("explicit branches fork main and child tips while ordinary prompts keep con
   const home = mkdtempSync(join(tmpdir(), "pix-explicit-fork-"));
   const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -1409,7 +1427,7 @@ test("a long session ships a bounded window while paging, search, lookups and fo
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   mkdirSync(join(home, "sessions"), { recursive: true });
-  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -1469,7 +1487,7 @@ test("a failed branch run keeps the branch's full history paged and searchable",
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const cwd = join(home, "workspace"); mkdirSync(cwd);
-  const runtime = new GraphRuntime(cwd, home, () => {}, async () => {});
+  const runtime = testRuntime(cwd, home, () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   const factory = runtime.factory.bind(runtime);
   runtime.factory = pi => async args => {
@@ -1528,7 +1546,7 @@ test("empty-session admission serializes root creation and rejects a second root
   const home = mkdtempSync(join(tmpdir(), "pix-single-root-"));
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
   runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({}), resourceLoaderOptions: { noExtensions: true } });

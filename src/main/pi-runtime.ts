@@ -719,11 +719,14 @@ export class PiRuntime {
     return options;
   }
 
+  /** Runtime-specific inline extensions join the SDK's normal resource lifecycle. */
+  protected configureSessionResources(_pi: any, _options: CreateAgentSessionServicesOptions): void {}
+
   factory(pi: any) {
     return async ({ cwd, sessionManager, sessionStartEvent }: any) => {
-      const services = await pi.createAgentSessionServices(
-        this.sessionServicesOptions(pi, cwd),
-      );
+      const options = this.sessionServicesOptions(pi, cwd);
+      this.configureSessionResources(pi, options);
+      const services = await pi.createAgentSessionServices(options);
       await this.applyModelBroker(services.modelRuntime);
       const created = await pi.createAgentSessionFromServices({
         services,

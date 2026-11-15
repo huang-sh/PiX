@@ -6,6 +6,7 @@ import { MainController, type Platform } from "../main/controller.js";
 import { pixHome, canonicalPath } from "../main/paths.js";
 import { bootstrapPixProfile } from "../main/services.js";
 import { installHttpProxy } from "../main/http-proxy.js";
+import { setConversationArchiveProxyResolver } from "../main/conversation-archive-client.js";
 import { PIX_HOST_VERSION, MAX_REMOTE_PAYLOAD } from "../shared/remote-protocol.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress, type LocalRequest } from "../shared/host-protocol.js";
 import type { DesktopEvent } from "../shared/types.js";
@@ -56,6 +57,7 @@ export async function serveLocalHost() {
   };
   const closeProxy = installHttpProxy(() => owner.settings.bundle().piGlobal.httpProxy, undefined, process.env,
     url => owner.platform.resolveProxy!(url));
+  setConversationArchiveProxyResolver(url => owner.platform.resolveProxy!(url));
   const token = randomBytes(32).toString("base64url");
   const wss = new WebSocketServer({
     host: "127.0.0.1", port: 0, maxPayload: MAX_REMOTE_PAYLOAD,
