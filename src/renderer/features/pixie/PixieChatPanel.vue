@@ -31,6 +31,7 @@ let previousFocus: HTMLElement | null = null;
 let pendingFocusReturn: { target: HTMLElement; origin: Element | null } | undefined;
 let scrollFrame: number | undefined;
 let lastScrollTop = 0;
+let touchGesture: { startY: number; target: EventTarget | null } | undefined;
 
 // Keep the canvas and any open Tools panel accessible beside the dock.
 // Clamping is temporary; only a deliberate resize changes the preference.
@@ -83,7 +84,7 @@ const messages = computed(() => pixie.snapshot?.projection.messages ?? []);
 const historyKey = computed(() => `pixie:${pixie.snapshot?.session.path ?? ""}`);
 const promptHistory = computed(() => promptRecall(pixie.snapshot?.entries ?? []));
 const expanded = computed(() =>
-  Boolean(messages.value.length || pixie.pending || pixie.activity));
+  Boolean(messages.value.length || pixie.running || pixie.activity));
 const activity = computed(() => pixie.activity);
 const composerRunnable = computed(() => Boolean(pixie.snapshot));
 const composerModel = computed<RuntimeModel | null>(() =>
@@ -163,11 +164,73 @@ function toggleProcess(id: string, event: Event) {
 }
 
 // --- Scrolling ---------------------------------------------------------------
+function cancelPendingFollow() {
+  if (scrollFrame === undefined) return;
+  cancelAnimationFrame(scrollFrame);
+  scrollFrame = undefined;
+}
+function interruptFollow() {
+  following.value = false;
+  cancelPendingFollow();
+}
+function interruptWheel(event: WheelEvent) {
+  // Downward wheel input agrees with following at the bottom. Upward input
+  // must win before its default scroll and scroll event race the queued RAF.
+  if (event.deltaY < 0) interruptFollow();
+}
+function touchPoint(event: TouchEvent) {
+  return event.touches[0] ?? event.changedTouches[0];
+}
+function startTouch(event: TouchEvent) {
+  const point = touchPoint(event);
+  touchGesture = point && event.touches.length === 1
+    ? { startY: point.clientY, target: event.target } : undefined;
+}
+function descendantConsumesTouch(target: EventTarget | null, root: HTMLElement) {
+  let element = target instanceof Element ? target : null;
+  while (element && element !== root) {
+    if (element instanceof HTMLElement) {
+      const style = getComputedStyle(element);
+      const scrollable = /^(auto|scroll|overlay)$/.test(style.overflowY)
+        && element.scrollHeight > element.clientHeight;
+      if (scrollable && (element.scrollTop > 0
+        || /^(contain|none)$/.test(style.overscrollBehaviorY || style.overscrollBehavior))) return true;
+    }
+    element = element.parentElement;
+  }
+  return false;
+}
+function moveTouch(event: TouchEvent) {
+  const root = scroll.value;
+  const point = touchPoint(event);
+  const gesture = touchGesture;
+  if (!root || !point || !gesture || event.touches.length !== 1) return;
+  // Finger-down moves the viewport toward older output (scrollTop decreases).
+  // Interrupt before the default scroll only when the outer transcript can
+  // consume it. Finger-up at the bottom, small taps/drags, and independently
+  // scrollable descendants must leave following intact.
+  if (point.clientY - gesture.startY > 6 && root.scrollTop > 0
+    && !descendantConsumesTouch(gesture.target, root)) interruptFollow();
+}
+function endTouch() {
+  touchGesture = undefined;
+}
+function interruptKeyboardScroll(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)) return;
+  if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home"
+    || (event.key === " " && event.shiftKey)) interruptFollow();
+}
 function updateFollow() {
   const root = scroll.value;
-  if (!root || scrollFrame !== undefined || root.scrollTop === lastScrollTop) return;
+  if (!root || root.scrollTop === lastScrollTop) return;
+  // This runs even while a follow RAF is pending: a real user scroll can then
+  // release following before that RAF gets a chance to pull the view back.
   lastScrollTop = root.scrollTop;
   following.value = root.scrollHeight - root.scrollTop - root.clientHeight < 48;
+  if (!following.value) cancelPendingFollow();
 }
 function scrollLatest() {
   if (scrollFrame !== undefined) return;
@@ -390,7 +453,13 @@ watch(() => pixie.snapshot, () => {
         </template>
         </div>
 
-        <div v-if="expanded" ref="scroll" class="pixie-messages" @scroll="updateFollow">
+        <!-- Streaming Markdown replaces descendants asynchronously. Disable
+             Chromium anchoring so it cannot fight our ResizeObserver follow. -->
+        <div v-if="expanded" ref="scroll" class="pixie-messages" style="overflow-anchor: none"
+          @scroll="updateFollow" @wheel.passive="interruptWheel"
+          @touchstart.passive="startTouch" @touchmove.passive="moveTouch"
+          @touchend.passive="endTouch" @touchcancel.passive="endTouch"
+          @pointerdown.self="cancelPendingFollow" @keydown="interruptKeyboardScroll">
           <div ref="content" class="pixie-messages-inner">
           <button v-if="messages.length >= visibleTurnCount * 2" type="button" class="load-earlier-turns" @click="showEarlierTurns">
             {{ t("branch.loadEarlier") }}

@@ -487,6 +487,131 @@ try {
         })()`))) throw new Error("Returning from Settings lost Pixie state");
     });
     results.fullWidthSettingsPreservesPixie = true;
+
+    // A ResizeObserver follow can already be queued when wheel input arrives.
+    // The input must cancel that frame, and later growth must preserve the
+    // reader's position until they deliberately return to the bottom.
+    const scrollRace = await second.cdp.evaluate(`(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie=p._s.get('pixie');
+      const text='streaming line\\n'.repeat(700);
+      pixie.activity={startedAt:new Date().toISOString(),active:true,pass:1,items:[{
+        id:'scroll-race',kind:'assistant',status:'running',pass:1,text
+      }]};
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const root=document.querySelector('.pixie-messages');
+        root.scrollTop=root.scrollHeight;
+        pixie.activity={...pixie.activity,items:[{...pixie.activity.items[0],text:text+'growth\\n'.repeat(100)}]};
+        const r=root.getBoundingClientRect();
+        resolve({x:r.left+r.width/2,y:r.top+r.height/2});
+      })));
+    })()`);
+    await second.cdp.send('Input.dispatchMouseEvent', {
+      type:'mouseWheel', x:scrollRace.x, y:scrollRace.y, deltaX:0, deltaY:-500,
+    });
+    const scrolledUp = await retry(async () => {
+      const state=await second.cdp.evaluate(`(() => {
+        const root=document.querySelector('.pixie-messages');
+        return {top:root.scrollTop,gap:root.scrollHeight-root.clientHeight-root.scrollTop};
+      })()`);
+      if (state.gap<100) throw new Error('queued follow overrode wheel input: '+JSON.stringify(state));
+      return state;
+    });
+    await second.cdp.evaluate(`(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie=p._s.get('pixie'), item=pixie.activity.items[0];
+      pixie.activity={...pixie.activity,items:[{...item,text:item.text+'later growth\\n'.repeat(100)}]};
+    })()`);
+    await new Promise(resolve => setTimeout(resolve,100));
+    const heldTop = await second.cdp.evaluate(`document.querySelector('.pixie-messages').scrollTop`);
+    if (Math.abs(heldTop-scrolledUp.top)>2)
+      throw new Error(`streaming growth moved an unpinned reader: ${scrolledUp.top} → ${heldTop}`);
+    await second.cdp.evaluate(`(() => {
+      const root=document.querySelector('.pixie-messages');
+      root.scrollTop=root.scrollHeight;
+      root.dispatchEvent(new Event('scroll'));
+    })()`);
+    await second.cdp.evaluate(`(() => new Promise(resolve => requestAnimationFrame(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie=p._s.get('pixie'), item=pixie.activity.items[0];
+      pixie.activity={...pixie.activity,items:[{...item,text:item.text+'final growth\\n'.repeat(100)}]};
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    })))()`);
+    const followedGap = await second.cdp.evaluate(`(() => {
+      const root=document.querySelector('.pixie-messages');
+      return root.scrollHeight-root.clientHeight-root.scrollTop;
+    })()`);
+    if (followedGap>=48) throw new Error(`returning to bottom did not restore follow: gap ${followedGap}`);
+    results.streamingScrollRaceRespectsUser = true;
+
+    await second.cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:1});
+    const touchDownward = await second.cdp.evaluate(`(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie=p._s.get('pixie'), root=document.querySelector('.pixie-messages');
+      root.scrollTop=root.scrollHeight;
+      root.dispatchEvent(new Event('scroll'));
+      const item=pixie.activity.items[0];
+      pixie.activity={...pixie.activity,items:[{...item,text:item.text+'touch newer growth\\n'.repeat(100)}]};
+      const r=root.getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};
+    })()`);
+    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{...touchDownward,id:1}]});
+    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:touchDownward.x,y:touchDownward.y-120,id:1}]});
+    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    await new Promise(resolve => setTimeout(resolve,100));
+    await second.cdp.evaluate(`(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie=p._s.get('pixie'), item=pixie.activity.items[0];
+      pixie.activity={...pixie.activity,items:[{...item,text:item.text+'touch newer later\\n'.repeat(100)}]};
+    })()`);
+    await new Promise(resolve => setTimeout(resolve,100));
+    const touchDownwardGap = await second.cdp.evaluate(`(() => {
+      const root=document.querySelector('.pixie-messages');
+      return root.scrollHeight-root.clientHeight-root.scrollTop;
+    })()`);
+    if (touchDownwardGap>=48)
+      throw new Error(`bottom touch toward newer output stopped follow: gap ${touchDownwardGap}`);
+    results.touchTowardNewerKeepsFollowing = true;
+
+    const touchOlder = await second.cdp.evaluate(`(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie=p._s.get('pixie'), root=document.querySelector('.pixie-messages');
+      root.scrollTop=root.scrollHeight;
+      root.dispatchEvent(new Event('scroll'));
+      const item=pixie.activity.items[0];
+      pixie.activity={...pixie.activity,items:[{...item,text:item.text+'touch older growth\\n'.repeat(100)}]};
+      const r=root.getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};
+    })()`);
+    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{...touchOlder,id:2}]});
+    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:touchOlder.x,y:touchOlder.y+120,id:2}]});
+    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    // Chromium applies touch momentum after touchEnd. Let it settle before
+    // testing that later content growth preserves the resulting reading spot.
+    await new Promise(resolve => setTimeout(resolve,2000));
+    const touchOlderState = await second.cdp.evaluate(`(() => {
+      const root=document.querySelector('.pixie-messages');
+      return {top:root.scrollTop,gap:root.scrollHeight-root.clientHeight-root.scrollTop};
+    })()`);
+    if (touchOlderState.gap<100)
+      throw new Error('queued follow overrode touch toward older output: '+JSON.stringify(touchOlderState));
+    await second.cdp.evaluate(`(() => {
+      const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie=p._s.get('pixie'), item=pixie.activity.items[0];
+      pixie.activity={...pixie.activity,items:[{...item,text:item.text+'touch older later\\n'.repeat(100)}]};
+    })()`);
+    await new Promise(resolve => setTimeout(resolve,100));
+    const touchOlderHeld = await second.cdp.evaluate(`(() => {
+      const root=document.querySelector('.pixie-messages');
+      return {top:root.scrollTop,gap:root.scrollHeight-root.clientHeight-root.scrollTop};
+    })()`);
+    if (touchOlderHeld.gap<100)
+      throw new Error(`streaming growth repinned touch reader: ${JSON.stringify(touchOlderState)} → ${JSON.stringify(touchOlderHeld)}`);
+    await second.cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
+    results.touchTowardOlderCancelsFollowing = true;
+
+    await second.cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('pixie').activity=undefined`);
+
     await second.cdp.evaluate(`document.querySelector('[data-pixie-card] a[href="README.md"]').click()`);
     await retry(async () => {
       const state=await second.cdp.evaluate(`(() => {

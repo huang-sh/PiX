@@ -26,13 +26,14 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function snapshot(text = "[Readme](README.md)"): SessionSnapshot {
-  const entries: RawSessionEntry[] = [
+function snapshot(text = "[Readme](README.md)", streaming = false): SessionSnapshot {
+  const entries: RawSessionEntry[] = text ? [
     { type: "message", id: "u1", parentId: null, timestamp: "2026-11-12T10:00:00Z", message: { role: "user", content: "Explain the project" } },
     { type: "message", id: "a1", parentId: "u1", timestamp: "2026-11-12T10:00:01Z", message: { role: "assistant", content: text } },
-  ];
-  return { session: { id: "pixie", path: "pixie.jsonl", cwd: ".", created: "", modified: "", messageCount: 2, firstMessage: "" },
-    entries, projection: projectSession(entries, "a1"), runtime: { isStreaming: false } as SessionSnapshot["runtime"] };
+  ] : [];
+  return { session: { id: "pixie", path: "pixie.jsonl", cwd: ".", created: "", modified: "", messageCount: entries.length, firstMessage: "" },
+    entries, projection: projectSession(entries, entries.at(-1)?.id ?? null),
+    runtime: { isStreaming: streaming } as SessionSnapshot["runtime"] };
 }
 
 async function panel(text?: string, realComposer = false) {
@@ -46,6 +47,41 @@ async function panel(text?: string, realComposer = false) {
   } });
   await flushPromises();
   return { wrapper, layout };
+}
+
+function touchEvent(type: "touchstart" | "touchmove", clientY: number) {
+  const event = new Event(type, { bubbles: true });
+  const touches = [{ clientY }];
+  Object.defineProperties(event, {
+    touches: { value: touches }, changedTouches: { value: touches },
+  });
+  return event;
+}
+
+async function scrollingHarness() {
+  let resized = () => {};
+  let frame: FrameRequestCallback | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resized = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frame = callback; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+  const { wrapper } = await panel();
+  const root = wrapper.get(".pixie-messages").element as HTMLElement;
+  let height = 500, top = 0;
+  Object.defineProperties(root, {
+    scrollHeight: { get: () => height }, clientHeight: { get: () => 100 },
+    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(height - 100, value)); } },
+  });
+  return {
+    root,
+    top: () => top,
+    setTop: (value: number) => { root.scrollTop = value; },
+    grow: (value: number) => { height = value; resized(); },
+    render: () => { const callback = frame; frame = undefined; callback?.(0); },
+  };
 }
 
 it("resizes with pointer and keyboard, saves the preference, and temporarily clamps to the window", async () => {
@@ -115,7 +151,30 @@ it("temporarily makes room for Tools without discarding the preferred Pixie widt
   expect(wrapper.get("[data-pixie-resize]").attributes("aria-valuenow")).toBe("800");
 });
 
-it("follows delayed content growth while preserving the position when reading older output", async () => {
+it("keeps one manually anchored scroll root throughout an empty streaming activity gap", async () => {
+  const pixie = usePixieStore();
+  pixie.snapshot = snapshot("", true);
+  pixie.visible = true;
+  const wrapper = mount(PixieChatPanel, { attachTo: document.body, global: {
+    plugins: [i18n], stubs: { PromptComposer: true },
+  } });
+  await flushPromises();
+
+  const root = wrapper.get(".pixie-messages").element;
+  expect(getComputedStyle(root).overflowAnchor).toBe("none");
+  expect(wrapper.get(".waiting").exists()).toBe(true);
+
+  pixie.activity = { startedAt: "2026-11-12T10:00:00Z", active: true, pass: 1, items: [] };
+  await flushPromises();
+  expect(wrapper.get(".pixie-messages").element).toBe(root);
+
+  pixie.activity = undefined;
+  await flushPromises();
+  expect(wrapper.get(".pixie-messages").element).toBe(root);
+  expect(wrapper.get(".waiting").exists()).toBe(true);
+});
+
+it("follows delayed growth, preserves older output, and ignores its own scroll events", async () => {
   let resized = () => {};
   let frame: FrameRequestCallback | undefined;
   vi.stubGlobal("ResizeObserver", class {
@@ -147,6 +206,117 @@ it("follows delayed content growth while preserving the position when reading ol
   resized();
   render();
   expect(top).toBe(600);
+
+  // The browser dispatches this asynchronously after our programmatic write.
+  // It must not release following, even if more content arrives immediately.
+  root.dispatchEvent(new Event("scroll"));
+  height = 800;
+  resized();
+  render();
+  expect(top).toBe(700);
+});
+
+it.each([
+  ["wheel", () => new WheelEvent("wheel", { deltaY: -100, bubbles: true })],
+  ["scrollbar pointer", () => new Event("pointerdown", { bubbles: true })],
+  ["keyboard", () => new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })],
+] as const)("lets %s input cancel a queued follow before scrolling up", async (_name, input) => {
+  let resized = () => {};
+  let frame: FrameRequestCallback | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resized = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frame = callback; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+  const { wrapper } = await panel();
+  const root = wrapper.get(".pixie-messages").element;
+  let height = 500, top = 0;
+  Object.defineProperties(root, {
+    scrollHeight: { get: () => height }, clientHeight: { get: () => 100 },
+    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(height - 100, value)); } },
+  });
+  const render = () => { const callback = frame; frame = undefined; callback?.(0); };
+  render();
+  expect(top).toBe(400);
+
+  height = 700;
+  resized(); // Queue a follow to 600 before the user's input arrives.
+  root.dispatchEvent(input());
+  root.scrollTop = 250;
+  root.dispatchEvent(new Event("scroll"));
+  render();
+  expect(top).toBe(250);
+
+  height = 900;
+  resized();
+  render();
+  expect(top).toBe(250);
+});
+
+it("keeps following when a bottom touch continues toward newer output", async () => {
+  const { root, top, grow, render } = await scrollingHarness();
+  render();
+  expect(top()).toBe(400);
+
+  grow(700); // A follow to the new 600px bottom is pending.
+  root.dispatchEvent(touchEvent("touchstart", 200));
+  root.dispatchEvent(touchEvent("touchmove", 100)); // Finger up: scroll toward newer output.
+  render();
+  expect(top()).toBe(600);
+
+  grow(900);
+  render();
+  expect(top()).toBe(800);
+
+  const link = document.createElement("a");
+  root.append(link);
+  grow(1000);
+  link.dispatchEvent(touchEvent("touchstart", 100));
+  link.dispatchEvent(touchEvent("touchmove", 105)); // A slight link movement is still a tap.
+  render();
+  expect(top()).toBe(900);
+});
+
+it("lets a touch toward older output preempt a pending follow", async () => {
+  const { root, top, setTop, grow, render } = await scrollingHarness();
+  render();
+  expect(top()).toBe(400);
+
+  grow(700);
+  root.dispatchEvent(touchEvent("touchstart", 100));
+  root.dispatchEvent(touchEvent("touchmove", 180)); // Finger down: scroll toward older output.
+  setTop(250);
+  root.dispatchEvent(new Event("scroll"));
+  render();
+  expect(top()).toBe(250);
+
+  grow(900);
+  render();
+  expect(top()).toBe(250);
+});
+
+it("keeps outer following when a scrollable descendant consumes the touch", async () => {
+  const { root, top, grow, render } = await scrollingHarness();
+  render();
+  const child = document.createElement("div");
+  child.style.overflowY = "auto";
+  Object.defineProperties(child, {
+    scrollHeight: { value: 300 }, clientHeight: { value: 100 }, scrollTop: { value: 80, writable: true },
+  });
+  root.append(child);
+
+  grow(700);
+  child.dispatchEvent(touchEvent("touchstart", 100));
+  child.dispatchEvent(touchEvent("touchmove", 180));
+  child.scrollTop = 20; // The inner scroller, not the transcript, consumed it.
+  render();
+  expect(top()).toBe(600);
+
+  grow(900);
+  render();
+  expect(top()).toBe(800);
 });
 
 it("opens historical Markdown file links in Tools and offers this conversation's prompt recall", async () => {
