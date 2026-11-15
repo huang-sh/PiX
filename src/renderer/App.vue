@@ -718,7 +718,7 @@ onBeforeUnmount(() => {
       @disconnect-remote="disconnectRemote"
     />
     <div class="app-body">
-      <ActivityBar v-if="!hostRecovery" @sessions="toggleSessionPanel" @settings="layout.screen = 'settings'" />
+      <ActivityBar v-if="!hostRecovery" @sessions="toggleSessionPanel" />
       <PixieChatPanel v-if="!hostRecovery" />
       <div class="app-content">
         <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />

@@ -82,6 +82,26 @@ it("resizes with pointer and keyboard, saves the preference, and temporarily cla
   expect(layout.layout.widths.pixie).toBe(380);
 });
 
+it("updates the resize limit when the activity bar hides without losing the preferred width", async () => {
+  vi.stubGlobal("innerWidth", 900);
+  const { wrapper, layout } = await panel();
+  layout.layout.widths.pixie = 700;
+  await flushPromises();
+  const handle = wrapper.get("[data-pixie-resize]");
+  expect(handle.attributes("aria-valuemax")).toBe("572");
+  expect(handle.attributes("aria-valuenow")).toBe("572");
+  await layout.setActivityBarPinned(false);
+  await flushPromises();
+  expect(handle.attributes("aria-valuemax")).toBe("620");
+  expect(handle.attributes("aria-valuenow")).toBe("620");
+  expect(layout.layout.widths.pixie).toBe(700);
+  await layout.setActivityBarPinned(true);
+  await flushPromises();
+  expect(handle.attributes("aria-valuemax")).toBe("572");
+  expect(handle.attributes("aria-valuenow")).toBe("572");
+  expect(layout.layout.widths.pixie).toBe(700);
+});
+
 it("temporarily makes room for Tools without discarding the preferred Pixie width", async () => {
   const { wrapper, layout } = await panel();
   layout.layout.widths.pixie = 800;

@@ -143,6 +143,8 @@ const layoutState = (value: unknown): LayoutState => {
     layout.widths.pixie = width;
   }
   if (v.version !== undefined) layout.version = numberField(v.version, "version");
+  if (v.activityBarPinned !== undefined)
+    layout.activityBarPinned = booleanField(v.activityBarPinned, "activityBarPinned");
   if (v.navigatorPinned !== undefined)
     layout.navigatorPinned = booleanField(v.navigatorPinned, "navigatorPinned");
   if (v.chatPinWidth !== undefined) {

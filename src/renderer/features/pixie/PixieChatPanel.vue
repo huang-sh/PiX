@@ -38,7 +38,8 @@ const viewportWidth = ref(window.innerWidth);
 const maxWidth = computed(() => {
   const toolsWidth = layout.screen === "workbench" && !layout.layout.collapsed.content
     ? layout.layout.widths.content + 1 : 0;
-  return Math.max(310, Math.min(800, viewportWidth.value - 48 - 280 - toolsWidth));
+  const activityBarWidth = layout.layout.activityBarPinned === false ? 0 : 48;
+  return Math.max(310, Math.min(800, viewportWidth.value - activityBarWidth - 280 - toolsWidth));
 });
 const minWidth = 310;
 const clampWidth = (width: number) => Math.round(Math.min(maxWidth.value, Math.max(minWidth, width)));

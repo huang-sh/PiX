@@ -71,7 +71,7 @@ kbd {
 
 .app-frame { display: grid; grid-template-rows: 40px minmax(0, 1fr); width: 100%; height: 100%; }
 /* These layout frames must never scroll when focus reveals overflowing content. */
-.app-body { display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.app-body { position: relative; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
 .app-content { flex: 1; position: relative; min-width: 0; min-height: 0; overflow: clip; }
 .app-titlebar {
   position: relative;
@@ -1510,7 +1510,14 @@ button.load-earlier-status:hover { color: var(--muted); }
 .node-label svg { flex-shrink: 0; }
 .node-label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.activity-bar { z-index: 40; display: flex; flex: 0 0 48px; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-right: 1px solid var(--border); background: var(--navigator); }
+.activity-bar-shell { z-index: 40; flex: 0 0 48px; display: flex; }
+.activity-bar-shell.auto-hide { position: absolute; inset: 0 auto 0 0; width: 4px; }
+.activity-bar-shell.auto-hide .activity-bar { transform: translateX(-100%); transition: transform 150ms ease; }
+.activity-bar-shell.auto-hide:is(:hover, :has(:focus-visible), .menu-open) { width: 48px; }
+.activity-bar-shell.auto-hide:is(:hover, :has(:focus-visible), .menu-open) .activity-bar { transform: translateX(0); box-shadow: 4px 0 12px #0002; }
+.activity-menu-check { display: flex; width: 16px; }
+@media (prefers-reduced-motion: reduce) { .activity-bar-shell.auto-hide .activity-bar { transition: none; } }
+.activity-bar { display: flex; flex: 0 0 48px; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-right: 1px solid var(--border); background: var(--navigator); }
 .activity-button { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 40px; width: 40px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--faint); cursor: pointer; }
 .activity-button:hover:not(:disabled) { background: var(--muted-surface); color: var(--text); }
 .activity-button.active { background: var(--accent-soft); color: var(--accent); }

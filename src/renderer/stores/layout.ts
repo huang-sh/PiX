@@ -26,6 +26,7 @@ let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 const defaultLayout = (): LayoutState => ({
   version: 4,
   navigatorPinned: false,
+  activityBarPinned: true,
   widths: { navigator: 248, chat: 356, content: 320, settings: 260 },
   collapsed: { navigator: true, chat: true, content: true },
   minimap: false,
@@ -124,6 +125,7 @@ export const useLayoutStore = defineStore("layout", {
         }
         this.layout.collapsed.chat = true;
       }
+      if (typeof this.layout.activityBarPinned !== "boolean") this.layout.activityBarPinned = true;
       if (typeof this.layout.navigatorPinned !== "boolean") this.layout.navigatorPinned = false;
       // Layouts saved before the settings sidebar became resizable carry no
       // width for it; the default restores the fixed width it used to have.
@@ -180,6 +182,10 @@ export const useLayoutStore = defineStore("layout", {
     },
     async toggle(panel: PanelId) {
       await this.setCollapsed(panel, !this.layout.collapsed[panel]);
+    },
+    async setActivityBarPinned(pinned: boolean) {
+      this.layout.activityBarPinned = pinned;
+      await this.save();
     },
     async toggleNavigatorPinned() {
       this.layout.navigatorPinned = !this.layout.navigatorPinned;

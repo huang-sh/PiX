@@ -30,6 +30,17 @@ describe("layout store", () => {
   beforeEach(() => setActivePinia(createPinia()));
   afterEach(() => vi.useRealTimers());
 
+  it("restores activity bar mode and defaults older layouts to pinned", async () => {
+    const layout = useLayoutStore();
+    const saved = structuredClone(toRaw(layout.layout));
+    delete saved.activityBarPinned;
+    layout.hydrate(settings, saved);
+    expect(layout.layout.activityBarPinned).toBe(true);
+    await layout.setActivityBarPinned(false);
+    layout.hydrate(settings, structuredClone(toRaw(layout.layout)));
+    expect(layout.layout.activityBarPinned).toBe(false);
+  });
+
   it("restores space-driven folds without persisting them or undoing explicit closes", async () => {
     const layout = useLayoutStore();
     const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue(undefined);
