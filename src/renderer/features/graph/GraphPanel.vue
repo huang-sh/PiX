@@ -20,7 +20,7 @@ import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
 import type { ComposerDraft } from "../../components/PromptComposer.vue";
 import { projectSession, sessionEntryIndex, clipText } from "../../../shared/session";
-import { layoutGraph, reserveManualPositions, type BranchDirection, type ManualPosition } from "../../graph-layout";
+import { layoutGraph, reserveManualPositions, type BranchDirection, type ManualPosition, type NodeGeometry } from "../../graph-layout";
 import { useDraftSubmit } from "../../composables/useDraftSubmit";
 import { nextFrame, whenTransitionsSettle, whenVisible } from "../../lib/frame";
 import { shortcutForEvent } from "../../keyboard-shortcuts";
@@ -64,8 +64,10 @@ const rememberedSubmissions = new Map<string, Map<string, SubmittedDraft>>();
 // sizes, and the pane viewport come back unchanged on return instead of
 // re-centering. Sizes matter because only visible cards ever measure — without
 // them the return would re-stack the lanes from the flat estimate pitch.
+// Remember automatic coordinates too, to detect lanes displaced while away.
 const rememberedLayouts = new Map<string, Map<string, ManualPosition>>();
-const rememberedDimensions = new Map<string, Map<string, Dimensions>>();
+const rememberedGeometry = new Map<string, Map<string, NodeGeometry>>();
+let layoutGeometry = new Map<string, NodeGeometry>();
 const rememberedViewports = new Map<string, ViewportTransform>();
 // Holding the branch modifier at any point of a drag carries the cards after it too.
 let dragFollowsBranch = false;
@@ -300,8 +302,9 @@ function rebuild() {
   }
   if (session.highlightedNode && !value.nodes.some(node => node.id === session.highlightedNode)) session.highlightedNode = null;
   let restoredLayout: Map<string, ManualPosition> | undefined;
-  let restoredSizes: Map<string, Dimensions> | undefined;
-  if (activeSession !== sessionKey.value) {
+  let restoredGeometry: Map<string, NodeGeometry> | undefined;
+  // A workspace teardown can return directly to the same session key.
+  if (activeSession !== sessionKey.value || !nodes.value.length) {
     const adoptDraft = creatingDraft === session.activeProjectId && session.creation?.status === "ready"
       && session.current?.session.path === session.creation.path;
     creatingDraft = preparingSession.value ? session.activeProjectId : undefined;
@@ -311,7 +314,7 @@ function rebuild() {
     submissions = rememberedSubmissions.get(sessionKey.value) ?? new Map();
     rememberedSubmissions.set(sessionKey.value, submissions);
     restoredLayout = rememberedLayouts.get(sessionKey.value);
-    restoredSizes = rememberedDimensions.get(sessionKey.value);
+    restoredGeometry = rememberedGeometry.get(sessionKey.value) ?? new Map();
     branchOrder.clear();
     orderSequence = 0;
     const saved = layout.layout.branchOrders?.[sessionKey.value];
@@ -334,6 +337,7 @@ function rebuild() {
     deleteError.value = "";
   }
   if (draftParent.value && !value.nodes.some(node => node.id === draftParent.value)) resetDraft();
+  const restoredSizes = new Map([...(restoredGeometry ?? [])].map(([id, { width, height }]) => [id, { width, height }]));
   const previousNodes = new Map(nodes.value.map(node => [node.id, node]));
   // Queued follow-ups advance a run's tip; hand off to its first submitted turn.
   const submittedRuns = (session.current?.graph?.runs ?? []).map(run => {
@@ -350,7 +354,7 @@ function rebuild() {
     const to = run.nodeId ?? pendingId;
     if (order !== undefined) {
       // A failed preflight can still report the existing source node.
-      const failedBeforeTurn = run.error && run.nodeId && (restoredSizes ?? previousNodes).has(run.nodeId);
+      const failedBeforeTurn = run.error && run.nodeId && (restoredGeometry ?? previousNodes).has(run.nodeId);
       if (failedBeforeTurn || (!run.nodeId && run.status !== "running")) rememberBranchOrder(from, undefined);
       else if (to !== from) rememberBranchOrder(to, order, from);
     }
@@ -359,7 +363,7 @@ function rebuild() {
   // lanes track real heights instead of the fixed 280×146 estimate pitch.
   // Unmeasured nodes keep the estimate until Vue Flow reports dimensions; a
   // returning session starts from the sizes it left with.
-  const sizes = new Map(value.nodes.map(n => [n.id, previousNodes.get(n.id)?.dimensions ?? restoredSizes?.get(n.id) ?? { width: 320, height: 146 }]));
+  const sizes = new Map(value.nodes.map(n => [n.id, previousNodes.get(n.id)?.dimensions ?? restoredSizes.get(n.id) ?? { width: 320, height: 146 }]));
   const calculated = layoutGraph(value, sizes, branchOrder);
   const positions = new Map(calculated.nodes.map(n => [n.id, { x: n.x, y: n.y, width: n.width, height: n.height }]));
   const removed = autoPositions && [...autoPositions.keys()].some(id => !positions.has(id));
@@ -387,7 +391,7 @@ function rebuild() {
     const pendingId = `pending:${run.runId}`;
     const submittedId = run.requestId ? `pending:${run.requestId}` : pendingId;
     const position = dragged.get(pendingId) ?? dragged.get(submittedId) ?? (run.requestId ? submissions.get(run.requestId)?.position : undefined);
-    const failedBeforeTurn = run.error && run.nodeId && (restoredSizes ?? previousNodes).has(run.nodeId);
+    const failedBeforeTurn = run.error && run.nodeId && (restoredGeometry ?? previousNodes).has(run.nodeId);
     if (position && !failedBeforeTurn && (run.nodeId || run.status === "running")) {
       const id = run.nodeId ?? pendingId;
       if (!dragged.has(id)) dragged.set(id, position);
@@ -599,7 +603,7 @@ function rebuild() {
     const previous = previousNodes.get(node.id);
     Object.assign(node, {
       dimensions: existing?.dimensions.width ? existing.dimensions
-        : previous?.dimensions ?? restoredSizes?.get(node.id) ?? (node.type === "draft" ? DRAFT_SIZE : { width: 320, height: 146 }),
+        : previous?.dimensions ?? restoredSizes.get(node.id) ?? (node.type === "draft" ? DRAFT_SIZE : { width: 320, height: 146 }),
       handleBounds: existing?.handleBounds.source?.length ? existing.handleBounds : previous?.handleBounds ?? {
         source: [{ type: "source", nodeId: node.id, position: "right", x: 316, y: 69, width: 8, height: 8 }],
         target: [{ type: "target", nodeId: node.id, position: "left", x: -4, y: 69, width: 8, height: 8 }],
@@ -607,7 +611,7 @@ function rebuild() {
     });
   }
   transientNodeIds = new Set(nextNodes.slice(turns.length).map(node => node.id));
-  layoutBranches(nextNodes);
+  layoutBranches(nextNodes, restoredGeometry);
   const stableNodes = nextNodes.map(node => {
     const previous = previousNodes.get(node.id);
     return previous && previous.type === node.type && previous.data === node.data
@@ -622,7 +626,7 @@ function rebuild() {
   for (const id of promptCache.keys()) if (!ids.has(id)) promptCache.delete(id);
 }
 
-function layoutBranches(items: RenderNode[]) {
+function layoutBranches(items: RenderNode[], restored?: Map<string, NodeGeometry>) {
   // Runs on every rebuild and resize so settled lanes follow measured card
   // heights; transients reserve vertical space but never widen columns, and a
   // draft's reservation is capped at its opening slot so growth only overlays.
@@ -638,12 +642,12 @@ function layoutBranches(items: RenderNode[]) {
   const placed = layoutGraph({ nodes: tree }, new Map(visible.map(node => [node.id, node.type === "draft"
     ? { width: node.dimensions!.width, height: DRAFT_SIZE.height }
     : node.dimensions!])), order, transientNodeIds);
-  // Cards that were not on screen yet may be moved out of a pinned card's way;
-  // the ones the user can already see keep the position they have.
-  const known = new Set(nodes.value.map(node => node.id));
-  // A card that made way for a pin is held there, so the next rebuild cannot drop
-  // it back on top of the pin it just cleared.
-  for (const [id, position] of reserveManualPositions(placed.nodes, dragged, new Set(visible.filter(node => !known.has(node.id)).map(node => node.id))))
+  layoutGeometry = new Map(placed.nodes.map(({ id, x, y, width, height }) => [id, { x, y, width, height }]));
+  // On return, use this session's geometry rather than the outgoing session's IDs.
+  const known = new Set(restored?.keys() ?? nodes.value.map(node => node.id));
+  // Newly added cards and old cards displaced while away must make way for pins.
+  // Hold cards that made way so the next rebuild cannot drop them onto the pin.
+  for (const [id, position] of reserveManualPositions(placed.nodes, dragged, new Set(visible.filter(node => !known.has(node.id)).map(node => node.id)), restored))
     dragged.set(id, position);
   let moved = false;
   for (let i = 0; i < visible.length; i++) {
@@ -1190,9 +1194,7 @@ watch(
       const viewport = flow.value?.getViewport();
       if (viewport) rememberedViewports.set(activeSession, viewport);
       rememberedLayouts.set(activeSession, new Map(dragged));
-      rememberedDimensions.set(activeSession, new Map(nodes.value
-        .filter(node => node.dimensions?.width)
-        .map(node => [node.id, node.dimensions!])));
+      rememberedGeometry.set(activeSession, new Map(layoutGeometry));
     }
     const submittedNode = acceptSubmittedNode();
     rebuild();

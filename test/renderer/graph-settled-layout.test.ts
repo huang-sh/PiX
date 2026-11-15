@@ -201,3 +201,84 @@ describe("settled graph layout follows measured card sizes", () => {
     expect(position(graph, "turn:b")).not.toEqual(manual);
   });
 });
+
+it.each(["switch", "teardown-switch", "teardown-return"])("restores existing cards around a saved pin (%s)", async route => {
+  const { graph, session } = setup();
+  measure(graph);
+  await flushPromises();
+  // A saved manual card inside the tree's bounding box. Its neighbours already
+  // made room before leaving; restoring the session must not move them again.
+  const pin = position(graph, "turn:b1")!;
+  graph.rememberDrag({ node: { id: "turn:b1", position: pin } });
+  await flushPromises();
+  const before = cards(graph);
+  const saved = session.current!;
+  if (route !== "switch") {
+    session.current = undefined;
+    await flushPromises();
+  }
+  const entries = [{ type: "message", id: "other", parentId: null, timestamp: "0",
+    message: { role: "user", content: "other session" } }];
+  if (route !== "teardown-return") {
+    session.current = { ...saved, session: { ...saved.session, id: "other", path: "other.jsonl" },
+      entries, projection: projectSession(entries, "other") };
+    await flushPromises();
+  }
+  session.current = saved;
+  await flushPromises();
+  expect(cards(graph)).toEqual(before);
+  graph.rebuild();
+  expect(cards(graph)).toEqual(before);
+});
+
+it("still moves a card added while away out of a restored pin's way", async () => {
+  const { graph, session } = setup([["root", null], ["a", "root"], ["a1", "a"], ["b", "root"]], "b");
+  const pin = { x: position(graph, "turn:a1")!.x, y: position(graph, "turn:b")!.y };
+  graph.rememberDrag({ node: { id: "turn:a1", position: pin } });
+  await flushPromises();
+  const saved = session.current!;
+  session.current = undefined;
+  await flushPromises();
+  const entries = [...saved.entries, { type: "message", id: "new", parentId: "b", timestamp: "99",
+    message: { role: "user", content: "new while away" } }];
+  session.current = { ...saved, entries, projection: projectSession(entries, "new") };
+  await flushPromises();
+  expect(position(graph, "turn:a1")).toEqual(pin);
+  const snapshot = cards(graph);
+  const added = snapshot.find(card => card.id === "turn:new")!;
+  expect(snapshot.filter(card => card !== added).every(card => separated(added, card))).toBe(true);
+  const placed = position(graph, "turn:new");
+  graph.rebuild();
+  expect(position(graph, "turn:new")).toEqual(placed);
+});
+
+it.each([false, true])("keeps displaced old branches clear of saved pins (has descendant: %s)", async descendant => {
+  const spec: Array<[string, string | null]> = [["root", null], ["a", "root"], ["b", "root"], ["c", "root"]];
+  if (descendant) spec.push(["b1", "b"]);
+  const { graph, session } = setup(spec, "c");
+  const pin = { ...position(graph, "turn:c")! };
+  graph.rememberDrag({ node: { id: "turn:c", position: pin } });
+  await flushPromises();
+  expect(overlapPairs(cards(graph))).toEqual([]);
+  const saved = session.current!;
+  const other = [{ type: "message", id: "other", parentId: null, timestamp: "0", message: { role: "user", content: "other" } }];
+  session.current = { ...saved, session: { ...saved.session, id: "other", path: "other.jsonl" },
+    entries: other, projection: projectSession(other, "other") };
+  await flushPromises();
+  const entries = [...saved.entries, ...["a1", "a2"].map((id, i) => ({ type: "message", id, parentId: "a",
+    timestamp: String(10 + i), message: { role: "user", content: id } }))];
+  session.current = { ...saved, entries, projection: projectSession(entries, "a2") };
+  await flushPromises();
+  expect(position(graph, "turn:c")).toEqual(pin);
+  expect(overlapPairs(cards(graph))).toEqual([]);
+  const restored = cards(graph);
+  graph.rebuild();
+  expect(cards(graph)).toEqual(restored);
+  const updated = session.current!;
+  session.current = { ...saved, session: { ...saved.session, id: "other", path: "other.jsonl" },
+    entries: other, projection: projectSession(other, "other") };
+  await flushPromises();
+  session.current = updated;
+  await flushPromises();
+  expect(cards(graph)).toEqual(restored);
+});
