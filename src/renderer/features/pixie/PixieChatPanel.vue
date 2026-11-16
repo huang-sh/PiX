@@ -485,7 +485,7 @@ watch(() => pixie.snapshot, () => {
             :error-text="errorText" @change="scrollLatest" />
           </div>
         </div>
-        <p v-else class="pixie-hint">{{ t("pixie.hint") }}</p>
+        <div v-else class="pixie-hint" aria-hidden="true"></div>
 
         <p v-if="pixie.error" class="pixie-error" role="alert">
           <span>{{ pixie.error }}</span>
@@ -601,7 +601,7 @@ watch(() => pixie.snapshot, () => {
   font-size: var(--font-size-caption);
   cursor: pointer;
 }
-.pixie-hint { margin: 0; padding: 10px 12px 0; color: var(--muted); font-size: var(--font-size-caption); }
+.pixie-hint { margin: 0; padding: 10px 12px 0; }
 .pixie-messages {
   flex: 1 1 auto;
   min-height: 0;

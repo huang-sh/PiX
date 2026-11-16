@@ -4,7 +4,6 @@ export const en = {
   pixie: {
     title: "Pixie",
     placeholder: "Chat with Pixie…",
-    hint: "A conversation independent of the current graph",
     preparing: "Preparing Pixie…",
     retryHint: "Pixie failed to start",
     newSession: "New conversation",
@@ -27,7 +26,6 @@ export const zhCN: typeof en = {
   pixie: {
     title: "精灵",
     placeholder: "和 Pixie 聊聊……",
-    hint: "独立于当前 graph 的对话",
     preparing: "正在准备 Pixie…",
     retryHint: "Pixie 启动失败",
     newSession: "新对话",
