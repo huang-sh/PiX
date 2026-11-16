@@ -52,10 +52,10 @@ const content = ref<HTMLElement>();
 const followingOutput = ref(true);
 const expandedProcesses = ref(new Set<string>());
 const visibleTurnCount = ref(40);
-/** Turns rendered in the first synchronous pass after a selection; the rest
- * of the window grows one chunk per animation frame. */
+/** Turns rendered per chunk on first mount, with two frames between chunks. */
 const WINDOW_MOUNT_CHUNK = 8;
 let firstSelection = true;
+let windowMountTarget = 0;
 function growWindowTo(version: number, target: number) {
   if (visibleTurnCount.value >= target) return;
   // Two frames per chunk leave the intervening frame for other panels' follow
@@ -65,9 +65,9 @@ function growWindowTo(version: number, target: number) {
     const root = scroll.value;
     const height = root?.scrollHeight ?? 0;
     // A user-driven load-earlier may already have widened the window.
-    const grown = Math.min(Math.max(target, visibleTurnCount.value), visibleTurnCount.value + WINDOW_MOUNT_CHUNK);
-    visibleTurnCount.value = grown;
+    visibleTurnCount.value = Math.min(target, visibleTurnCount.value + WINDOW_MOUNT_CHUNK);
     void nextTick(() => {
+      if (version !== viewVersion) return;
       const node = scroll.value;
       // The chunk prepended above shifts everything down by its height;
       // compensate before the frame paints so the reader — following or
@@ -78,10 +78,13 @@ function growWindowTo(version: number, target: number) {
         // shrink the transcript between the two measurements, and a negative
         // adjustment would clamp a following reader to the top.
         const delta = node.scrollHeight - height;
-        if (delta > 0) { node.scrollTop += delta; lastScrollTop = node.scrollTop; }
+        if (followingOutput.value) node.scrollTop = node.scrollHeight;
+        else if (delta > 0) node.scrollTop += delta;
+        lastScrollTop = node.scrollTop;
       }
       scrollLatest();
       growWindowTo(version, target);
+      pageIfUnfilled();
     });
   }));
 }
@@ -326,24 +329,31 @@ async function showEarlierTurns(singlePage = false) {
   if (!root) return;
   const height = root.scrollHeight;
   const top = root.scrollTop;
-  // Only a real scroll releases following; paging in a window shorter than
-  // the panel (byte-capped pages) never interrupts the pinned tip.
-  if (root.scrollHeight > root.clientHeight) followingOutput.value = false;
+  // updateScrollFollow owns the reader's follow state. Automatic fills and
+  // retry clicks must preserve it, even when the panel slightly overflows.
   const target = visibleTurnCount.value + 40;
   const plan = session.windowPlanFor(panelNodeId.value, target);
-  if (plan?.request) {
-    // These turns are not in the pool yet. Fetch before rendering so the anchor
-    // restore below measures the final height instead of jumping afterwards.
-    const request = ++earlierRequest;
-    loadingEarlier.value = true;
-    try { await session.fetchWindow(plan.leaf, plan.request.limit, plan.request.bytes, singlePage); }
-    finally { if (request === earlierRequest) loadingEarlier.value = false; }
+  const request = ++earlierRequest;
+  // Serialize local pages too: another fill check must not measure the old
+  // DOM after the window count grows but before Vue commits the new turns.
+  loadingEarlier.value = true;
+  try {
+    if (plan?.request) {
+      // Fetch before rendering so the anchor measures the final height.
+      await session.fetchWindow(plan.leaf, plan.request.limit, plan.request.bytes, singlePage);
+    }
     if (version !== viewVersion) return;
+    visibleTurnCount.value = target;
+    await nextTick();
+    if (version !== viewVersion) return;
+    const element = scroll.value;
+    if (element) {
+      element.scrollTop = followingOutput.value ? element.scrollHeight : top + element.scrollHeight - height;
+      lastScrollTop = element.scrollTop;
+    }
+  } finally {
+    if (request === earlierRequest) loadingEarlier.value = false;
   }
-  visibleTurnCount.value = target;
-  await nextTick();
-  const element = scroll.value;
-  if (element) element.scrollTop = top + element.scrollHeight - height;
   pageIfUnfilled();
 }
 
@@ -361,6 +371,9 @@ function pageIfUnfilled() {
   const root = scroll.value;
   const overflow = root ? root.scrollHeight - root.clientHeight : 0;
   historyScrollable.value = overflow > 96;
+  // The partial mount is deliberately short; finish its window before
+  // deciding whether older history is needed to fill the viewport.
+  if (visibleTurnCount.value < windowMountTarget) return;
   if (!root || loadingEarlier.value || !history.value.hasEarlier || overflow >= 96) return;
   const rendered = history.value.messages.length;
   if (rendered === lastCascadeRendered) return;
@@ -467,9 +480,10 @@ watch([() => JSON.stringify([session.current?.session.path, session.current?.gra
   if (readingPositions.size > 16) readingPositions.delete(readingPositions.keys().next().value!);
   expandedProcesses.value = new Set(saved?.expanded);
   const targetCount = saved?.count ?? 40;
+  windowMountTarget = targetCount;
   if (firstSelection) {
-    // Mount the newest turns first, then grow the window one chunk per
-    // frame: a full synchronous window can block the main thread for
+    // Mount the newest turns first, then grow the window over frames:
+    // a full synchronous window can block the main thread for
     // hundreds of milliseconds, freezing every panel's scrolling and follow
     // frames while markdown and tool blocks render. Later selection changes
     // swap an already-mounted panel and keep the instant restore.
@@ -528,9 +542,19 @@ watch(
 onMounted(() => {
   // Follow panel resizing and late content growth (images, Markdown layout).
   if (typeof ResizeObserver === "undefined" || !scroll.value || !content.value) return;
-  resizeObserver = new ResizeObserver(scrollLatest);
+  const followResize = () => {
+    const root = scroll.value;
+    // ResizeObserver runs after layout, before paint. Queuing only a rAF
+    // would leave this frame showing the old bottom, especially on mount.
+    if (root && followingOutput.value && !restoringPosition) {
+      root.scrollTop = root.scrollHeight;
+      lastScrollTop = root.scrollTop;
+    }
+    scrollLatest();
+  };
+  resizeObserver = new ResizeObserver(followResize);
   resizeObserver.observe(scroll.value);
-  contentObserver = new ResizeObserver(scrollLatest);
+  contentObserver = new ResizeObserver(followResize);
   contentObserver.observe(content.value);
 });
 

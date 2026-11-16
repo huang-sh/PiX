@@ -38,8 +38,8 @@ function windowed(entries: RawSessionEntry[], pooled: RawSessionEntry[]): Sessio
 }
 /** Mounts the panel on an already-applied snapshot, then gives the scroll
  * root jsdom-compatible geometry so fill checks behave like a real panel:
- * each rendered turn is 100px against a 500px viewport. */
-async function mountOnSnapshot(snapshot: SessionSnapshot) {
+ * each rendered turn defaults to 100px against a 500px viewport. */
+async function mountOnSnapshot(snapshot: SessionSnapshot, turnHeight = 100) {
   const pinia = createPinia(); setActivePinia(pinia);
   useLayoutStore().layout.collapsed.chat = false;
   useSessionStore().applySnapshot(snapshot);
@@ -47,7 +47,7 @@ async function mountOnSnapshot(snapshot: SessionSnapshot) {
   const MarkdownRenderer = defineComponent({ name: "MarkdownRenderer", props: ["content", "customId"], template: "<div>{{ content }}</div>" });
   const wrapper = mount(BranchContextPanel, { global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer, PromptComposer: true } } });
   const root = wrapper.get(".branch-messages").element as HTMLElement;
-  Object.defineProperty(root, "scrollHeight", { configurable: true, get: () => root.querySelectorAll(".chat-turn").length * 100 });
+  Object.defineProperty(root, "scrollHeight", { configurable: true, get: () => root.querySelectorAll(".chat-turn").length * turnHeight });
   Object.defineProperty(root, "clientHeight", { configurable: true, value: 500 });
   await flushPromises();
   return wrapper;
@@ -71,6 +71,74 @@ async function settleWindow(wrapper: ReturnType<typeof mount>, expected: number)
   }
 }
 
+it.each([50, 70])("finishes mounting in chunks before filling a short initial window (%ipx turns)", async turnHeight => {
+  const entries = turns(100);
+  const wrapper = await mountOnSnapshot(windowed(entries, entries), turnHeight);
+  try {
+    let previous = wrapper.findAll(".chat-turn").length;
+    expect(previous).toBe(8);
+    for (let frame = 0; frame < 30 && previous < 40; frame++) {
+      await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+      await flushPromises();
+      const count = wrapper.findAll(".chat-turn").length;
+      expect(count - previous).toBeLessThanOrEqual(8);
+      previous = count;
+    }
+    expect(previous).toBe(40);
+    expect((wrapper.vm as any).$.setupState.followingOutput).toBe(true);
+    expect(pagingCalls()).toHaveLength(0);
+  } finally { wrapper.unmount(); }
+});
+
+it("preserves following when the completed window slightly overflows and auto-fills", async () => {
+  const entries = turns(100);
+  // Forty turns overflow by only 60px, so automatic filling adds a page.
+  const wrapper = await mountOnSnapshot(windowed(entries, entries), 14);
+  try {
+    await settleWindow(wrapper, 80);
+    expect(wrapper.findAll(".chat-turn")).toHaveLength(80);
+    const root = wrapper.get(".branch-messages").element as HTMLElement;
+    root.dispatchEvent(new Event("scroll"));
+    expect((wrapper.vm as any).$.setupState.followingOutput).toBe(true);
+    expect(root.scrollTop).toBe(root.scrollHeight);
+  } finally { wrapper.unmount(); }
+});
+
+it("pins late layout growth before paint while preserving an upward reader", async () => {
+  const callbacks: Array<() => void> = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  const entries = turns(100);
+  let wrapper: Awaited<ReturnType<typeof mountOnSnapshot>> | undefined;
+  try {
+    wrapper = await mountOnSnapshot(windowed(entries, entries));
+    await settleWindow(wrapper, 40);
+    const root = wrapper.get(".branch-messages").element as HTMLElement;
+    let height = root.scrollHeight;
+    let top = height - root.clientHeight;
+    Object.defineProperties(root, {
+      scrollHeight: { configurable: true, get: () => height },
+      scrollTop: { configurable: true, get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - root.clientHeight)); } },
+    });
+    height += 2_000;
+    callbacks.forEach(callback => callback());
+    // No animation frame has run since layout changed.
+    expect(root.scrollTop).toBe(height - root.clientHeight);
+    root.dispatchEvent(new Event("scroll"));
+    expect((wrapper.vm as any).$.setupState.followingOutput).toBe(true);
+    root.scrollTop -= 600;
+    root.dispatchEvent(new Event("scroll"));
+    const held = root.scrollTop;
+    height += 2_000;
+    callbacks.forEach(callback => callback());
+    expect(root.scrollTop).toBe(held);
+  } finally { wrapper?.unmount(); vi.unstubAllGlobals(); }
+});
+
 it("measures after each automatic page and stops once the panel is filled", async () => {
   const entries = turns(100);
   vi.mocked(desktop.invoke).mockImplementation(async (route, input) => {
@@ -81,6 +149,7 @@ it("measures after each automatic page and stops once the panel is filled", asyn
   });
   const wrapper = await mountOnSnapshot(windowed(entries, entries.slice(-4)));
   try {
+    await settleWindow(wrapper, 6);
     expect(wrapper.findAll(".chat-turn")).toHaveLength(6);
     expect(pagingCalls()).toHaveLength(2);
     await flushPromises();
@@ -149,6 +218,8 @@ it("stops auto-paging when a stale page stops growing, and a panel with no scrol
   });
   const wrapper = await mountOnSnapshot(windowed(entries, entries.slice(-2)));
   try {
+    await vi.waitFor(() => expect((wrapper.vm as any).$.setupState.visibleTurnCount).toBeGreaterThanOrEqual(40));
+    await flushPromises();
     // The automatic top-up plus one unfilled cascade, then no further growth.
     const settled = calls;
     expect(settled).toBeGreaterThanOrEqual(1);

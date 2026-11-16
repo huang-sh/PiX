@@ -252,6 +252,9 @@ try {
       // sees painted.
       requestAnimationFrame(() => setTimeout(() => {
       if (!window.__recording) return;
+      // Read the actual run state from the first recorded frame, including
+      // the pinned column's mount, rather than starting after profiling.
+      const streaming = Boolean(session.current?.runtime.isStreaming);
       for (const node of document.querySelectorAll(".branch-messages")) {
         if (!node.dataset.recorderSeen) {
           node.dataset.recorderSeen = "1";
@@ -268,8 +271,9 @@ try {
         const anomaly = (gap >= 150 || topFrame) && !window.__holdUser;
         const kind = node.dataset.panelKind ?? "primary";
         if (anomaly) {
-          if (!panel.run) { panel.run = { kind: topFrame ? "top" : "gap", settle: !window.__streaming, panel: (node.dataset.panelKind ?? "primary") + ":" + tag.slice(0, 6), tStart: performance.now(), frames: [], maxGap: 0, minTop: Infinity };
+          if (!panel.run) { panel.run = { kind: topFrame ? "top" : "gap", settle: !streaming, panel: (node.dataset.panelKind ?? "primary") + ":" + tag.slice(0, 6), tStart: performance.now(), frames: [], maxGap: 0, minTop: Infinity };
             window.__runs.push(panel.run); if (window.__runs.length > 24) window.__runs.shift(); }
+          if (streaming) panel.run.settle = false;
           panel.clearFrames = 0;
           panel.run.maxGap = Math.max(panel.run.maxGap, gap);
           panel.run.minTop = Math.min(panel.run.minTop, top);
@@ -388,11 +392,7 @@ try {
     })()`);
   });
   }
-  // The canvas agent panel: pin the running node into a chat column while
-  // its tools stream — the reading-position save/restore path only engages
-  // for pinned columns, so the storm must run against one.
   const samples = [];
-  await cdp.evaluate(`window.__streaming = true`);
   const deadline = Date.now() + 70_000;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 120));
@@ -400,7 +400,6 @@ try {
     if (state) samples.push(state);
     if (!(await cdp.evaluate(session(`return session.current?.runtime.isStreaming`)))) break;
   }
-  await cdp.evaluate(`window.__streaming = false`);
   const settled = await retry(async () => {
     if (await cdp.evaluate(session(`return session.current?.runtime.isStreaming`))) throw new Error("storm still streaming");
     const state = await readScroll(cdp);

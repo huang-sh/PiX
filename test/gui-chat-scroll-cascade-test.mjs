@@ -1,9 +1,8 @@
 // Focused GUI check for the workbench chat panel's history-fill cascade: a
 // conversation whose rendered window barely fills a tall panel must page in
-// earlier turns WITHOUT unpinning the reader. showEarlierTurns sets
-// followingOutput=false whenever the list is scrollable, so the automatic
-// fill used to leave a reader watching the earliest turns while live tool
-// output grew below — the reported jump.
+// earlier turns WITHOUT unpinning the reader. Automatic fills used to clear
+// followingOutput when the list slightly overflowed, leaving the reader
+// watching earlier turns while live tool output grew below.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -165,8 +164,8 @@ try {
   await retry(async () => {
     if (!(await cdp.evaluate(session(`return Boolean(session.current)`)))) throw new Error("session not open yet");
   });
-  // 45 tiny turns: the window shows 40, hasEarlier stays true, and the whole
-  // rendered history fits the tall panel. The first prompt retries past the
+  // Seed more than a window, then size the viewport from actual DOM geometry
+  // so a 40-turn window must auto-fill. The first prompt retries past the
   // boot race where the faux model config has not landed yet.
   await retry(async () => {
     const ok = await cdp.evaluate(session(`return session.control({ action: "prompt", text: "tiny seed 1" }).catch(() => false)`));
@@ -178,9 +177,26 @@ try {
     const state = await readScroll(cdp);
     if (!state || state.turns < 40) throw new Error("seeds not rendered yet");
   });
-  const before = await readScroll(cdp);
-  if (false)
-    throw new Error(`fixture wrong: history overflows the panel (${Math.round(before.height)} vs ${before.client}); raise the viewport`);
+  const seeded = await readScroll(cdp);
+  if (seeded.turns !== 40) throw new Error(`fixture must start with 40 turns, got ${seeded.turns}`);
+  const viewport = await cdp.evaluate(`window.innerHeight`);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1100, height: Math.ceil(viewport - seeded.client + seeded.height + 80), deviceScaleFactor: 1, mobile: false,
+  });
+  // Re-select the tip to restore its 40-turn window and exercise the fill
+  // path with real layout, rather than assuming a fixed viewport is tall enough.
+  const selection = await cdp.evaluate(session(`return {
+    first: session.current.projection.nodes[0].id,
+    tip: session.current.projection.activeNodeId,
+  }`));
+  await cdp.evaluate(session(`return session.selectNode(${JSON.stringify(selection.first)})`));
+  await cdp.evaluate(session(`return session.selectNode(${JSON.stringify(selection.tip)})`));
+  const before = await retry(async () => {
+    const state = await readScroll(cdp);
+    if (state.turns !== 45) throw new Error(`automatic fill did not load the remaining history: ${state.turns}`);
+    if (state.gap >= 48) throw new Error(`automatic fill lost the bottom: ${state.gap}px`);
+    return state;
+  });
 
   await cdp.evaluate(session(`void session.control({ action: "prompt", text: "tiny storm" })`));
   const samples = [];
@@ -191,7 +207,7 @@ try {
     if (state) samples.push(state);
     if (!(await cdp.evaluate(session(`return session.current?.runtime.isStreaming`)))) break;
   }
-  const turnHeights = await cdp.evaluate(`[...document.querySelectorAll(".branch-messages .chat-turn")].slice(0,5).map(t => Math.round(t.getBoundingClientRect().height))`); console.error("turn heights:", JSON.stringify(turnHeights), await cdp.evaluate(`[...document.querySelectorAll(".branch-messages .chat-turn")][0] ? [...document.querySelectorAll(".branch-messages .chat-turn")[0].children].map(c => c.className + ":" + Math.round(c.getBoundingClientRect().height)) : []`)); const settled = await retry(async () => {
+  const settled = await retry(async () => {
     if (await cdp.evaluate(session(`return session.current?.runtime.isStreaming`))) throw new Error("storm still streaming");
     const state = await readScroll(cdp);
     if (state.gap >= 48) throw new Error("settling: follow has not re-pinned yet");
@@ -206,13 +222,13 @@ try {
     console.error("samples:", JSON.stringify(samples.filter((s, i) => i % 3 === 0 || s.top < s.height * 0.3).slice(0, 30)));
     throw new Error(`auto fill unpinned the reader onto the earliest turns: ${stranded.length}/${samples.length} samples near the top (top ${Math.round(worst.top)} of ${Math.round(worst.height)})`);
   }
-  if (settled.top < settled.height * 0.3)
-    throw new Error(`run finished at the earliest turns: top ${Math.round(settled.top)} of ${Math.round(settled.height)}`);
   results.cascadeKeepsReaderPinned = {
     samples: samples.length,
+    automaticTurnsAdded: before.turns - seeded.turns,
     turnsBefore: before.turns,
     turnsAfter: settled.turns,
     heightGrewTo: Math.round(settled.height),
+    finalBottomGap: Math.round(settled.gap),
   };
 } catch (error) {
   console.error(error);
