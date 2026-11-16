@@ -41,6 +41,11 @@ it("retains the compaction summary for the oldest visible branch turn", async ()
   const wrapper = mount(BranchContextPanel, { global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer: true } } });
   try {
     await flushPromises();
+    // The window mounts its newest turns first and grows over frames.
+    for (let i = 0; i < 30 && (wrapper.vm as any).$.setupState.visibleTurns.length < 40; i++) {
+      await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+      await flushPromises();
+    }
     const panel = (wrapper.vm as any).$.setupState;
     expect(panel.visibleTurns).toHaveLength(40);
     expect(panel.visibleTurns[0].compactions[0].summary).toBe("branch summary");

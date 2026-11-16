@@ -52,6 +52,39 @@ const content = ref<HTMLElement>();
 const followingOutput = ref(true);
 const expandedProcesses = ref(new Set<string>());
 const visibleTurnCount = ref(40);
+/** Turns rendered in the first synchronous pass after a selection; the rest
+ * of the window grows one chunk per animation frame. */
+const WINDOW_MOUNT_CHUNK = 8;
+let firstSelection = true;
+function growWindowTo(version: number, target: number) {
+  if (visibleTurnCount.value >= target) return;
+  // Two frames per chunk leave the intervening frame for other panels' follow
+  // pins and input under the growth load.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (version !== viewVersion || visibleTurnCount.value >= target) return;
+    const root = scroll.value;
+    const height = root?.scrollHeight ?? 0;
+    // A user-driven load-earlier may already have widened the window.
+    const grown = Math.min(Math.max(target, visibleTurnCount.value), visibleTurnCount.value + WINDOW_MOUNT_CHUNK);
+    visibleTurnCount.value = grown;
+    void nextTick(() => {
+      const node = scroll.value;
+      // The chunk prepended above shifts everything down by its height;
+      // compensate before the frame paints so the reader — following or
+      // not — sees the same content, then let the follow frame settle any
+      // remainder.
+      if (node) {
+        // Only growth may be compensated: a concurrent content swap can
+        // shrink the transcript between the two measurements, and a negative
+        // adjustment would clamp a following reader to the top.
+        const delta = node.scrollHeight - height;
+        if (delta > 0) { node.scrollTop += delta; lastScrollTop = node.scrollTop; }
+      }
+      scrollLatest();
+      growWindowTo(version, target);
+    });
+  }));
+}
 // Older turns may be fetched from the main process on demand; the button says so.
 const loadingEarlier = ref(false);
 let earlierRequest = 0;
@@ -64,6 +97,8 @@ let restoreTicket = 0;
 let restoringPosition = false;
 let scrollFrame: number | undefined;
 let lastScrollTop = 0;
+let lastPinnedHeight = 0;
+let lastHeightChangeAt = 0;
 const history = computed(() => session.messageWindowFor(panelNodeId.value, visibleTurnCount.value));
 const historyKey = computed(() => JSON.stringify([session.current?.session.path, session.current?.graph?.epoch, panelNodeId.value]));
 watch([latestActivity, historyKey, () => selectedRun.value?.runId], ([latest, key, run], previous) => {
@@ -383,22 +418,37 @@ function updateScrollFollow() {
 function scrollLatest() {
   if (restoringPosition || scrollFrame !== undefined) return;
   const version = viewVersion;
-  scrollFrame = requestAnimationFrame(() => {
+  const pin = () => {
     scrollFrame = undefined;
     const root = scroll.value;
     if (!root || version !== viewVersion) return;
     root.querySelectorAll<HTMLElement>(
       ".agent-process.live .process-items, .agent-process.live .process-tool[open] > pre",
     ).forEach(element => (element.scrollTop = element.scrollHeight));
+    let requeue = false;
     if (followingOutput.value) {
       root.scrollTop = root.scrollHeight;
+      // Bursty renders stretch frames; a single pin frame can land before the
+      // output that triggered it finishes, and a settling run retires the
+      // busy flag while its final output is still rendering. Keep re-pinning
+      // while the pin is short, the run streams, or content moved recently;
+      // the loop ends once everything settles and the pin sticks.
+      if (root.scrollHeight !== lastPinnedHeight) {
+        lastPinnedHeight = root.scrollHeight;
+        lastHeightChangeAt = performance.now();
+      }
+      requeue = root.scrollHeight - root.clientHeight - root.scrollTop > 8
+        || composerRunning.value
+        || performance.now() - lastHeightChangeAt < 300;
       // The scroll event can arrive after content has grown again.
       lastScrollTop = root.scrollTop;
     }
     // Streaming growth can push a short panel past a full page; the retry
     // row must retire the moment there is a top to scroll to.
     historyScrollable.value = root.scrollHeight - root.clientHeight > 96;
-  });
+    if (requeue && scrollFrame === undefined) scrollFrame = requestAnimationFrame(pin);
+  };
+  scrollFrame = requestAnimationFrame(pin);
 }
 
 watch([() => JSON.stringify([session.current?.session.path, session.current?.graph?.epoch]),
@@ -416,7 +466,17 @@ watch([() => JSON.stringify([session.current?.session.path, session.current?.gra
   if (id) readingPositions.delete(id);
   if (readingPositions.size > 16) readingPositions.delete(readingPositions.keys().next().value!);
   expandedProcesses.value = new Set(saved?.expanded);
-  visibleTurnCount.value = saved?.count ?? 40;
+  const targetCount = saved?.count ?? 40;
+  if (firstSelection) {
+    // Mount the newest turns first, then grow the window one chunk per
+    // frame: a full synchronous window can block the main thread for
+    // hundreds of milliseconds, freezing every panel's scrolling and follow
+    // frames while markdown and tool blocks render. Later selection changes
+    // swap an already-mounted panel and keep the instant restore.
+    firstSelection = false;
+    visibleTurnCount.value = Math.min(targetCount, WINDOW_MOUNT_CHUNK);
+    growWindowTo(version, targetCount);
+  } else visibleTurnCount.value = targetCount;
   lastCascadeRendered = -1;
   followingOutput.value = saved?.following ?? true;
   const ticket = ++restoreTicket;

@@ -108,6 +108,16 @@ it("projects only the requested history window and reuses it across branch switc
   expect(cached(fresh, "a39", 40).hasEarlier).toBe(false);
 });
 
+
+/** The panel mounts its newest turns first and grows the window over frames;
+ * await that growth before asserting full-window states. */
+async function settleWindow(wrapper: ReturnType<typeof mount>, expected: number) {
+  for (let i = 0; i < 30 && wrapper.findAll('.chat-turn').length < expected; i++) {
+    await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+    await flushPromises();
+  }
+}
+
 it("restores each branch's history page, expanded output and scroll position", async () => {
   const pinia = createPinia(); setActivePinia(pinia); useLayoutStore().layout.collapsed.chat = false;
   const session = useSessionStore(); session.applySnapshot(snapshot(100, true));
@@ -121,6 +131,7 @@ it("restores each branch's history page, expanded output and scroll position", a
     const root = wrapper.get(".branch-messages").element as HTMLElement;
     Object.defineProperties(root, { scrollHeight: { value: 5000, configurable: true }, clientHeight: { value: 500, configurable: true } });
     await flushPromises();
+    await settleWindow(wrapper, 40);
     // Scrolling up to the top pages the next window in.
     root.scrollTop = 40; await wrapper.get(".branch-messages").trigger("scroll");
     const details = wrapper.get("details.agent-process");
@@ -160,6 +171,7 @@ it("loads older turns and collapsed processes on demand without losing history",
     const root = wrapper.get(".branch-messages").element as HTMLElement;
     Object.defineProperty(root, "scrollHeight", { configurable: true, get: () => root.querySelectorAll(".chat-turn").length * 100 });
     Object.defineProperty(root, "clientHeight", { configurable: true, value: 500 });
+    await settleWindow(wrapper, 40);
     expect(wrapper.findAll(".chat-turn")).toHaveLength(40);
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(0);
     expect(wrapper.findAll("markdown-renderer-stub")).toHaveLength(40);
@@ -212,6 +224,7 @@ it("reuses expanded history during streaming and refreshes it when its content c
     const scrolled = wrapper.get(".branch-messages").element as HTMLElement;
     Object.defineProperty(scrolled, "scrollHeight", { configurable: true, get: () => scrolled.querySelectorAll(".chat-turn").length * 100 });
     Object.defineProperty(scrolled, "clientHeight", { configurable: true, value: 500 });
+    await settleWindow(wrapper, 40);
     const details = wrapper.find("details.agent-process:not(.live)");
     (details.element as HTMLDetailsElement).open = true;
     await details.trigger("toggle"); await flushPromises();

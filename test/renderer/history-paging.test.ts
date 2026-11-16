@@ -62,6 +62,15 @@ const pagingCalls = () => vi.mocked(desktop.invoke).mock.calls.filter(([route]) 
 
 afterEach(() => { vi.mocked(desktop.invoke).mockReset(); vi.mocked(desktop.invoke).mockImplementation(async () => ({})); });
 
+/** The panel mounts its newest turns first and grows the window over frames;
+ * await that growth before asserting full-window states. */
+async function settleWindow(wrapper: ReturnType<typeof mount>, expected: number) {
+  for (let i = 0; i < 30 && wrapper.findAll(".chat-turn").length < expected; i++) {
+    await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+    await flushPromises();
+  }
+}
+
 it("measures after each automatic page and stops once the panel is filled", async () => {
   const entries = turns(100);
   vi.mocked(desktop.invoke).mockImplementation(async (route, input) => {
@@ -83,6 +92,7 @@ it("pages history that is already local without asking the main process", async 
   const entries = turns(100);
   const wrapper = await mountOnSnapshot(windowed(entries, entries));
   try {
+    await settleWindow(wrapper, 40);
     expect(wrapper.findAll(".chat-turn")).toHaveLength(40);
     scrollToTop(wrapper);
     await flushPromises();
@@ -101,6 +111,7 @@ it("waits for older turns before rendering them and keeps the reading position",
     ? new Promise(resolve => { release = resolve; }) : {});
   const wrapper = await mountOnSnapshot(windowed(entries, entries.slice(-80)));
   try {
+    await settleWindow(wrapper, 40);
     const root = wrapper.get(".branch-messages").element as HTMLElement;
     root.scrollTop = 1_000;
     expect(wrapper.findAll(".chat-turn")).toHaveLength(40);
