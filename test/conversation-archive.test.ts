@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
-import { archiveConversationTree, summarizeArchiveInput, type ArchiveSummarizer } from "../src/main/conversation-archive.js";
+import { archiveConversationTree, archiveIntervals, archiveProjectDirectory, fitArchiveNames, summarizeArchiveInput, type ArchiveSummarizer } from "../src/main/conversation-archive.js";
 import { convertToLlm, serializeConversation, generateSummary } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { archiveSummarizer } from "../src/main/conversation-archive-model.js";
@@ -623,6 +623,244 @@ test("different sessions in one project can generate concurrently", async t => {
   release();
   const completed = await first;
   const projectIndex = readFileSync(join(dirname(dirname(completed.path)), "index.md"), "utf8");
-  assert.ok(projectIndex.includes("second.jsonl"));
-  assert.ok(projectIndex.includes("main.jsonl"));
+  assert.match(projectIndex, /\[second\]\(\.\/second\/index\.md\)/, "both concurrent sessions appear under readable names");
+  assert.match(projectIndex, /\[main\]\(\.\/main\/index\.md\)/);
+});
+
+const sessionInfo = (id: string, name: string): RawSessionEntry =>
+  ({ type: "session_info", id, parentId: "b-next", timestamp: "2026-11-13T00:00:00Z", name });
+
+test("archive directories are named after the project and session with hash suffixes", async t => {
+  const f = fixture(t);
+  f.projectPath = "/work/我的项目 Alpha";
+  f.data.entries.push(sessionInfo("info", "登录修复: 尝试B?"));
+  const result = await archiveConversationTree(f);
+  assert.equal(basename(dirname(dirname(result.path))), "--work-我的项目 Alpha--");
+  assert.equal(basename(dirname(result.path)), "登录修复 尝试B");
+});
+
+test("empty or unusable names fall back instead of producing bare hashes", async t => {
+  const f = fixture(t);
+  f.projectPath = "/w/纯空格名";
+  f.data.entries.push(sessionInfo("info", "  ??  "));
+  const result = await archiveConversationTree(f);
+  assert.equal(basename(dirname(result.path)), "session", "an unusable title falls back");
+  const unnamed = await archiveConversationTree({ ...f, projectPath: "/plain", data: structuredClone(data()) });
+  assert.equal(basename(dirname(unnamed.path)), "main", "no session_info uses the file name");
+});
+
+test("same-named projects and sessions stay distinct", async t => {
+  const f = fixture(t);
+  f.data.entries.push(sessionInfo("info", "同名会话"));
+  const first = await archiveConversationTree(f);
+  const sibling = structuredClone(f.data);
+  sibling.header.id = "second-session";
+  const second = await archiveConversationTree({ ...f, data: sibling, sessionPath: "/sessions/second.jsonl" });
+  assert.equal(basename(dirname(first.path)), "同名会话", "the first session keeps the clean name");
+  assert.equal(basename(dirname(second.path)), "同名会话--second-session", "a colliding title disambiguates with the real session id");
+  const otherProject = await archiveConversationTree({ ...f, projectPath: "/elsewhere/project" });
+  assert.notEqual(basename(dirname(dirname(otherProject.path))), basename(dirname(dirname(first.path))));
+});
+
+test("a session rename adopts the existing directory and reuses every summary", async t => {
+  const f = fixture(t);
+  f.data.entries.push(sessionInfo("info", "旧标题"));
+  const first = await archiveConversationTree(f);
+  const oldDir = dirname(first.path);
+  f.data.entries = f.data.entries.filter(entry => entry.id !== "info");
+  f.data.entries.push(sessionInfo("info2", "新标题"));
+  const second = await archiveConversationTree(f);
+  assert.equal(basename(dirname(second.path)), "新标题");
+  assert.equal(existsSync(oldDir), false);
+  assert.equal(second.generated, 0, "a rename must not re-pay for summaries");
+  assert.equal(second.reused, 3);
+  assert.equal(f.inputs.length, 3);
+});
+
+test("a legacy hash-only directory is adopted on the next refresh", async t => {
+  const f = fixture(t);
+  const first = await archiveConversationTree(f);
+  const sessionDir = dirname(first.path), projectDir = dirname(sessionDir);
+  const legacy = join(projectDir, createHash("sha256").update(JSON.stringify(String(f.data.header.id))).digest("hex").slice(0, 20));
+  renameSync(sessionDir, legacy);
+  const second = await archiveConversationTree(f);
+  assert.equal(basename(dirname(second.path)), "main");
+  assert.equal(second.generated, 0);
+  assert.equal(second.reused, 3);
+  assert.equal(existsSync(legacy), false);
+});
+
+test("project index falls back to the directory name when a foreign meta lacks a title", async t => {
+  const f = fixture(t);
+  const first = await archiveConversationTree(f);
+  const projectDir = dirname(dirname(first.path));
+  for (const [name, meta] of [["ghost--00000000", { sessionId: "ghost" }], ["ghost2--00000001", { sessionId: "ghost2", title: 42 }]] as const) {
+    mkdirSync(join(projectDir, name));
+    writeFileSync(join(projectDir, name, "meta.json"), JSON.stringify(meta));
+  }
+  const second = await archiveConversationTree(f);
+  const index = readFileSync(join(dirname(dirname(second.path)), "index.md"), "utf8");
+  assert.match(index, /\[ghost--00000000\]\(\.\/ghost--00000000\/index\.md\)/);
+  assert.match(index, /\[ghost2--00000001\]\(\.\/ghost2--00000001\/index\.md\)/);
+});
+
+test("duplicate session directories adopt deterministically and quarantine instead of deleting", async t => {
+  const f = fixture(t);
+  f.data.entries.push(sessionInfo("info", "标题"));
+  const first = await archiveConversationTree(f);
+  const sessionDir = dirname(first.path), projectDir = dirname(sessionDir);
+  cpSync(sessionDir, join(projectDir, "copy-new"), { recursive: true });
+  renameSync(sessionDir, join(projectDir, "copy-old"));
+  const newer = JSON.parse(readFileSync(join(projectDir, "copy-new", "meta.json"), "utf8"));
+  newer.capturedAt = "2027-01-01T00:00:00Z";
+  writeFileSync(join(projectDir, "copy-new", "meta.json"), JSON.stringify(newer));
+  f.inputs.length = 0;
+  const second = await archiveConversationTree(f);
+  assert.equal(second.generated, 0, "adoption must not re-pay for summaries");
+  assert.equal(f.inputs.length, 0);
+  assert.equal(basename(dirname(second.path)), "标题");
+  assert.ok(existsSync(join(projectDir, ".duplicate-copy-old")), "the older copy is quarantined, not deleted");
+  assert.ok(!existsSync(join(projectDir, ".duplicate-copy-new")), "the freshest copy was the one adopted");
+  const rows = readFileSync(join(projectDir, "index.md"), "utf8").match(/\]\(\.\/[^\)]+\/index\.md\)/g) ?? [];
+  assert.equal(rows.length, 1, "one row per session");
+});
+
+test("the project index lists one row per session even with stray copies", async t => {
+  const f = fixture(t);
+  const first = await archiveConversationTree(f);
+  const sessionDir = dirname(first.path), projectDir = dirname(sessionDir);
+  cpSync(sessionDir, join(projectDir, "stray--copy"), { recursive: true });
+  const stray = JSON.parse(readFileSync(join(projectDir, "stray--copy", "meta.json"), "utf8"));
+  stray.capturedAt = "2028-01-01T00:00:00Z";
+  writeFileSync(join(projectDir, "stray--copy", "meta.json"), JSON.stringify(stray));
+  const otherData = structuredClone(f.data); otherData.header.id = "other";
+  await archiveConversationTree({ ...f, data: otherData, sessionPath: "/sessions/other.jsonl" });
+  const rows = readFileSync(join(projectDir, "index.md"), "utf8").match(/\]\(\.\/[^\)]+\/index\.md\)/g) ?? [];
+  assert.equal(rows.length, 2, "two sessions, two rows");
+  assert.match(readFileSync(join(projectDir, "index.md"), "utf8"), /\[main\]\(\.\/stray--copy\/index\.md\)/,
+    "the freshest copy represents the session");
+});
+
+test("name truncation respects grapheme boundaries and byte budgets", async t => {
+  const f = fixture(t);
+  f.data.entries.push(sessionInfo("info", "👩‍👩‍👧‍👦".repeat(30)));
+  const result = await archiveConversationTree(f);
+  const prefix = basename(dirname(result.path)).replace(/--[0-9a-f]{8}$/, "");
+  assert.ok(Buffer.byteLength(prefix) <= 96, `byte budget exceeded: ${Buffer.byteLength(prefix)}`);
+  assert.ok([...prefix].length <= 40);
+  assert.ok(!/[\uD800-\uDBFF]$/.test(prefix), "no surrogate is split");
+  const combining = structuredClone(data());
+  combining.entries.push(sessionInfo("info", "e\u0301".repeat(60)));
+  const second = await archiveConversationTree({ ...f, data: combining, sessionPath: "/sessions/accent.jsonl" });
+  assert.equal(basename(dirname(second.path)).replace(/--[0-9a-f]{8}$/, ""), "é".repeat(40),
+    "combining marks compose and count as one grapheme each");
+});
+
+test("deep trees shorten readable names before giving up", async t => {
+  const forkChain = (levels: number): SessionData => {
+    const entries: RawSessionEntry[] = [message("root", null, "user", "start"), message("root-a", "root", "assistant", "go")];
+    let parent = "root-a";
+    for (let i = 0; i < levels; i++) {
+      const id = String(i).padStart(3, "0");
+      entries.push(message(`u${id}`, parent, "user", `level ${i}`), message(`a${id}`, `u${id}`, "assistant", "chain"),
+        message(`s${id}`, `u${id}`, "user", "side"));
+      parent = `a${id}`;
+    }
+    return { header: { type: "session", version: 3, id: "deep-tree", cwd: "/p" }, entries };
+  };
+  const intervalCount = (levels: number) => {
+    const entries = forkChain(levels).entries;
+    return archiveIntervals(projectSession(entries, entries.at(-1)!.id).nodes);
+  };
+  const limit = process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000;
+  const short = (id: string) => createHash("sha256").update(JSON.stringify(id)).digest("hex").slice(0, 20);
+  const probeRoot = "/r", projectPathArg = "/r/" + "p".repeat(40), title = "很长的会话名称".repeat(10);
+  const project = archiveProjectDirectory(projectPathArg);
+  const stage = `.pending-${"0".repeat(20)}`;
+  const session = title.slice(0, 32), idSession = "deep-tree";
+  const prefix = (p: string, s: string) => Math.max(Buffer.byteLength(join(probeRoot, p, stage)),
+    Buffer.byteLength(join(probeRoot, p, s)));
+  // forkChain(L) yields L+1 key nodes: turn-root plus fixed-width turn-uNNN.
+  // chain bytes = len("turn-root") + L * (len("turn-uNNN") + separator) + "/index.md".
+  const chainOf = (levels: number) => 9 + levels * 10 + 9;
+  const levelsPast = (largestPrefix: number) => Math.floor((limit - 1 - largestPrefix - 18) / 10) + 1;
+  // Tier 1: one level past the title budget — the session falls back to its real id.
+  const first = fitArchiveNames(probeRoot, projectPathArg, title, "deep-tree", intervalCount(levelsPast(prefix(project, session))));
+  assert.equal(first.sessionDirName, idSession, "session degrades to its real id first");
+  assert.equal(first.projectDirName, project, "the dashed project path stays readable");
+  // A 50-char session id separates the lower tiers: its own prefix dominates the stage name.
+  const longId = "deep-tree-1111-2222-3333-4444-5555-6666-7777-8888-9";
+  // Tier 2: the dashed path itself no longer fits — it hashes while the session id stays.
+  const mixed = fitArchiveNames(probeRoot, projectPathArg, title, longId, intervalCount(levelsPast(prefix(project, longId))));
+  assert.equal(mixed.projectDirName, short(projectPathArg), "the long project path hashes away");
+  assert.equal(mixed.sessionDirName, longId);
+  // Tier 3: only hashes still fit.
+  const both = fitArchiveNames(probeRoot, projectPathArg, title, longId, intervalCount(levelsPast(prefix(short(projectPathArg), longId))));
+  assert.equal(both.projectDirName, short(projectPathArg));
+  assert.equal(both.sessionDirName, short(longId));
+  // Tier 4: not even the hash-only layout fits — fail clearly instead of writing.
+  assert.throws(() => fitArchiveNames(probeRoot, projectPathArg, title, longId,
+    intervalCount(levelsPast(prefix(short(projectPathArg), short(longId))))), /exceeds the archive path length limit/);
+  // Integration: a deep but fittable tree archives successfully on this platform.
+  const f = fixture(t);
+  const deep = forkChain(levelsPast(prefix(project, session)));
+  deep.entries.push(sessionInfo("info", title));
+  const result = await archiveConversationTree({ ...f, data: deep, sessionPath: "/sessions/deep.jsonl" });
+  assert.ok(!relative(f.root, result.path).startsWith(".."));
+  assert.ok(Buffer.byteLength(dirname(result.path)) <= limit, "the published path respects the platform budget");
+});
+
+test("concurrent adoption and publication keep the project index complete", async t => {
+  const f = fixture(t);
+  f.data.entries.push(sessionInfo("info", "阿尔法"));
+  const first = await archiveConversationTree(f);
+  renameSync(dirname(first.path), join(dirname(dirname(first.path)), "alpha-renamed"));
+  const beta = structuredClone(f.data);
+  beta.header.id = "beta";
+  beta.entries.push(sessionInfo("beta-info", "贝塔"));
+  const [adopted, second] = await Promise.all([
+    archiveConversationTree(f),
+    archiveConversationTree({ ...f, data: beta, sessionPath: "/sessions/beta.jsonl" }),
+  ]);
+  const projectDir = dirname(dirname(adopted.path));
+  const rows = readFileSync(join(projectDir, "index.md"), "utf8").match(/\]\(\.\/[^\)]+\/index\.md\)/g) ?? [];
+  assert.equal(rows.length, 2, "both sessions appear exactly once");
+  assert.equal(basename(dirname(adopted.path)), "阿尔法");
+  assert.equal(adopted.generated, 0);
+  assert.ok(!readdirSync(projectDir).some(name => name.startsWith(".duplicate-")), "no false duplicates");
+  assert.equal(second.generated > 0 || second.reused > 0, true);
+});
+
+test("a long project path keeps the short session title while hashing itself", () => {
+  const longProject = "/r/" + "p".repeat(80);
+  const limit = process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000;
+  // The dashed project (86B) prefixes both (P, title) and (P, id) at 119B via the
+  // stage term; the hashed project drops it to 53B. Pick a chain only (SP, title) fits.
+  const chainLevels = Math.floor((limit - 139) / 10) + 1;
+  const result = fitArchiveNames("/r", longProject, "t", "deep-tree", (() => {
+    const entries: RawSessionEntry[] = [message("root", null, "user", "s"), message("root-a", "root", "assistant", "g")];
+    let parent = "root-a";
+    for (let i = 0; i < chainLevels; i++) {
+      const id = String(i).padStart(3, "0");
+      entries.push(message(`u${id}`, parent, "user", `l${i}`), message(`a${id}`, `u${id}`, "assistant", "c"), message(`s${id}`, `u${id}`, "user", "d"));
+      parent = `a${id}`;
+    }
+    return archiveIntervals(projectSession(entries, entries.at(-1)!.id).nodes);
+  })());
+  const short = createHash("sha256").update(JSON.stringify(longProject)).digest("hex").slice(0, 20);
+  assert.equal(result.projectDirName, short, "the oversized dashed path hashes away");
+  assert.equal(result.sessionDirName, "t", "the short title survives");
+});
+
+test("a stale copy of this session beside its published directory is quarantined on publish", async t => {
+  const f = fixture(t);
+  const first = await archiveConversationTree(f);
+  const sessionDir = dirname(first.path), projectDir = dirname(sessionDir);
+  cpSync(sessionDir, join(projectDir, "stale--copy"), { recursive: true });
+  const second = await archiveConversationTree(f);
+  assert.equal(second.generated, 0, "no summaries are regenerated");
+  assert.ok(existsSync(join(projectDir, ".duplicate-stale--copy")), "the stale copy is quarantined, not deleted");
+  assert.ok(!existsSync(join(projectDir, "stale--copy")));
+  const rows = readFileSync(join(projectDir, "index.md"), "utf8").match(/\]\(\.\/[^\)]+\/index\.md\)/g) ?? [];
+  assert.equal(rows.length, 1, "one row per session");
 });

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { archiveProjectDirectory } from "../src/main/conversation-archive.js";
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
 import { requestConversationArchive, setConversationArchiveProxyResolver } from "../src/main/conversation-archive-client.js";
@@ -78,7 +79,7 @@ test("concurrent session publication retains project navigation and a worker cra
   const [a, b] = await Promise.all([one, two].map(request => requestConversationArchive(request, new AbortController().signal)));
   assert.ok(a && b);
   const index = readFileSync(join(dirname(dirname(a.path)), "index.md"), "utf8");
-  assert.match(index, /one\.jsonl/); assert.match(index, /two\.jsonl/);
+  assert.match(index, /\[one\]\(\.\/one\/index\.md\)/); assert.match(index, /\[two\]\(\.\/two\/index\.md\)/);
   assert.equal(a.execution.processId, b.execution.processId);
   process.kill(a.execution.processId, "SIGKILL");
   await new Promise(resolve => setTimeout(resolve, 100));
@@ -147,7 +148,7 @@ test("a standalone process cannot overwrite a session while another summary proc
 
 test("separate processes serialize project-index publication without serializing their model requests", { timeout: 30000 }, async t => {
   const f = await fixture(t), one = f.source("index-one"), two = f.source("index-two");
-  const projectKey = createHash("sha256").update(JSON.stringify(f.root)).digest("hex").slice(0, 20);
+  const projectKey = archiveProjectDirectory(f.root);
   const index = join(f.root, ".pix", "summaries", projectKey, "index.md");
   const service = new URL("../src/main/conversation-archive-service.js", import.meta.url).href;
   const script = `
@@ -182,7 +183,7 @@ test("separate processes serialize project-index publication without serializing
   first.send({ type: "resume" });
   assert.equal(await firstExit, 0); assert.equal(await secondExit, 0);
   const text = readFileSync(index, "utf8");
-  assert.match(text, /index-one\.jsonl/); assert.match(text, /index-two\.jsonl/);
+  assert.match(text, /\[index-one\]\(\.\/index-one\/index\.md\)/); assert.match(text, /\[index-two\]\(\.\/index-two\/index\.md\)/);
 });
 
 test("host IPC disconnect aborts model work, releases files and exits the summary process", { timeout: 30000 }, async t => {

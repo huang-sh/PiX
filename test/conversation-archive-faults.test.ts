@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { requestConversationArchive } from "../src/main/conversation-archive-client.js";
 import { archiveConversationTree } from "../src/main/conversation-archive.js";
@@ -77,7 +78,9 @@ test("restart recovers the previous tree when publication was interrupted betwee
         message: { role: "user", content: "Keep the published summary" } },
     ] }, agent: { model: "synthetic", summarize: async () => "Previously published summary" } };
   const initial = await archiveConversationTree(options);
-  const session = dirname(initial.path), project = dirname(session), key = basename(session);
+  const session = dirname(initial.path), project = dirname(session);
+  // Staging and backup keep the hash identity: the visible session directory may be renamed.
+  const key = createHash("sha256").update(JSON.stringify(String(options.data.header.id))).digest("hex").slice(0, 20);
   const backup = join(project, `.previous-${key}`), stage = join(project, `.pending-${key}`);
   renameSync(session, backup);
   mkdirSync(stage); writeFileSync(join(stage, "partial"), "unfinished generation");

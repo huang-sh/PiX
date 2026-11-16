@@ -44,6 +44,75 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 // Fixed, filesystem-safe identities: titles and arbitrary imported IDs never become paths.
 const segment = (id: string) => hash(id).slice(0, 20);
 const md = (value: string) => value.replace(/[\r\n]+/g, " ").replace(/[\\`*_{}\[\]<>#]/g, "\\$&");
+/** User-readable, collision-safe archive directory names derived from real identities. */
+const nameSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Truncate on grapheme boundaries so emoji and combining marks never split. */
+const truncateName = (value: string) => {
+  let units = 0, bytes = 0, out = "";
+  for (const { segment } of nameSegmenter.segment(value)) {
+    const segUnits = [...segment].length, segBytes = Buffer.byteLength(segment);
+    if (units + segUnits > 40 || bytes + segBytes > 96) break;
+    out += segment; units += segUnits; bytes += segBytes;
+  }
+  return out;
+};
+const archiveName = (name: string, fallback: string) => {
+  const text = truncateName(name.normalize("NFKC")
+    // Control characters and Windows-illegal characters never reach the path.
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[ .]+/, "").replace(/[ .]+$/, "")).trim();
+  return text || fallback;
+};
+/**
+ * Pi encodes a cwd into one dashed directory name (getDefaultSessionDirPath);
+ * summaries mirror that layout so the two trees sit side by side and stay greppable.
+ */
+export const archiveProjectDirectory = (projectPath: string) =>
+  `--${projectPath.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+/** Real identifiers, sanitized for the filesystem — never a hash. */
+export const archiveNodeIdDirectory = (nodeId: string) =>
+  nodeId.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "-").replace(/^[. -]+/, "").replace(/[. -]+$/, "") || segment(nodeId);
+export const archiveSessionIdDirectory = (sessionId: string) => archiveNodeIdDirectory(sessionId) || segment(sessionId);
+/** Directory name for a session inside its project; hash-free like the project layer. */
+const archiveSessionDirectory = (sessionTitle: string) => archiveName(sessionTitle, "session");
+/** Freshest capture wins; directory name order breaks ties deterministically. */
+const captureTime = (meta: unknown) => Date.parse(String((meta as { capturedAt?: unknown } | null)?.capturedAt ?? "")) || 0;
+const platformPathLimit = () => process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000;
+/** Bytes of the longest node chain plus its trailing index.md, using real node names. */
+const deepestNodePathBytes = (intervals: ReturnType<typeof archiveIntervals>, nodeName: (id: string) => string) => {
+  const depth = new Map<string, number>();
+  let max = 0;
+  for (const { node, parentId } of intervals) {
+    const value = (parentId ? (depth.get(parentId) ?? 0) + 1 : 0) + Buffer.byteLength(nodeName(node.id));
+    depth.set(node.id, value);
+    max = Math.max(max, value);
+  }
+  return max + "/index.md".length;
+};
+/**
+ * Real identifiers shrink before the tree gives up: the session title first,
+ * then its session id, and only a physically unfittable path falls back to hashes.
+ */
+export const fitArchiveNames = (root: string, projectPath: string, sessionTitle: string, sessionId: string,
+  intervals: ReturnType<typeof archiveIntervals>) => {
+  const limit = platformPathLimit();
+  const chain = deepestNodePathBytes(intervals, archiveNodeIdDirectory);
+  const stageName = `.pending-${segment(sessionId)}`;
+  const fits = (project: string, session: string) =>
+    Math.max(Buffer.byteLength(join(root, project, stageName)), Buffer.byteLength(join(root, project, session))) + 1 + chain <= limit;
+  const project = archiveProjectDirectory(projectPath), session = archiveSessionDirectory(sessionTitle);
+  const idSession = archiveSessionIdDirectory(sessionId);
+  if (fits(project, session)) return { projectDirName: project, sessionDirName: session };
+  if (fits(project, idSession)) return { projectDirName: project, sessionDirName: idSession };
+  const shortProject = segment(projectPath), shortSession = segment(sessionId);
+  if (fits(shortProject, session)) return { projectDirName: shortProject, sessionDirName: session };
+  if (fits(shortProject, idSession)) return { projectDirName: shortProject, sessionDirName: idSession };
+  if (fits(shortProject, shortSession)) return { projectDirName: shortProject, sessionDirName: shortSession };
+  throw new Error("Conversation tree exceeds the archive path length limit");
+};
+/** Percent-encode each path segment so readable names stay valid markdown links. */
+const href = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 async function exists(path: string) { try { await access(path); return true; } catch { return false; } }
 async function atomicWrite(path: string, text: string) {
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -172,28 +241,90 @@ export async function archiveConversationTree(options: {
   pendingNodeIds?: ReadonlySet<string>;
 }) {
   const { root, projectPath, sessionPath, data, agent } = options;
-  const projectKey = segment(projectPath), sessionId = String(data.header.id);
-  const projectDir = join(root, projectKey), sessionDir = join(projectDir, segment(sessionId));
-  if (activeSessions.has(sessionDir)) throw new Error("A conversation archive is already being generated for this session");
-  activeSessions.add(sessionDir);
+  const sessionId = String(data.header.id);
+  // The readable directory names below derive from the same title that meta.json records.
+  const sessionTitle = String([...data.entries].reverse()
+    .find(entry => entry.type === "session_info" && typeof entry.name === "string")?.name
+    || basename(sessionPath, ".jsonl"));
+  const projection = projectSession(data.entries, data.entries.at(-1)?.id ?? null);
+  const entriesById = new Map(data.entries.map(entry => [entry.id, entry]));
+  const intervals = archiveIntervals(projection.nodes);
+  const { projectDirName, sessionDirName } = fitArchiveNames(root, projectPath, sessionTitle, sessionId, intervals);
+  const projectDir = join(root, projectDirName);
+  if (activeSessions.has(sessionId)) throw new Error("A conversation archive is already being generated for this session");
+  activeSessions.add(sessionId);
+  // Same-titled sessions disambiguate with their real session id — never a hash.
+  // The early resolve is advisory; the publish commit re-resolves under its lock.
+  const occupiedByAnother = async (dir: string) => {
+    if (!await exists(dir)) return false;
+    const meta = await readJson(join(dir, "meta.json"));
+    // Anything not clearly this session — including foreign folders without a
+    // session meta — stays untouched; same-titled sessions resolve beside it.
+    return meta?.sessionId !== sessionId;
+  };
+  const resolveSessionDir = async () => {
+    const base = join(projectDir, sessionDirName);
+    if (!await occupiedByAnother(base)) return base;
+    const suffix = archiveSessionIdDirectory(sessionId);
+    for (let n = 1; ; n++) {
+      const candidate = join(projectDir, n === 1 ? `${sessionDirName}--${suffix}` : `${sessionDirName}--${suffix}--${n}`);
+      if (!await occupiedByAnother(candidate)) return candidate;
+      if (n >= 16) throw new Error("Too many colliding session names in this project");
+    }
+  };
   // Stable per-session names let a restarted process recover interrupted publication.
   const stage = join(projectDir, `.pending-${segment(sessionId)}`);
   const backup = join(projectDir, `.previous-${segment(sessionId)}`);
   let installed = false;
   let releaseSession: (() => Promise<void>) | undefined;
+  let sessionDir!: string;
   try {
     options.signal?.throwIfAborted();
+    // Resolved inside the try so any failure still releases the activeSessions guard.
+    sessionDir = await resolveSessionDir();
     await mkdir(projectDir, { recursive: true });
     releaseSession = await acquireArchiveLock(join(projectDir, `.session-${segment(sessionId)}.lock`), options.signal);
     options.signal?.throwIfAborted();
-    if (await exists(backup)) {
-      if (await exists(sessionDir)) await rm(backup, { recursive: true, force: true });
-      else await rename(backup, sessionDir);
+    // Read-only pre-scan: brand-new sessions never touch the publish lock, so
+    // model requests of different sessions stay parallel while another job publishes.
+    let needsMove = await exists(backup);
+    if (!needsMove && !await exists(sessionDir)) {
+      for (const entry of await readdir(projectDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        const meta = await readJson(join(projectDir, entry.name, "meta.json"));
+        if (meta?.sessionId === sessionId) { needsMove = true; break; }
+      }
     }
+    if (needsMove) await commit(projectDir, async () => {
+      // Backup recovery, adoption and quarantine run under the project publish lock:
+      // a concurrent index rebuild never observes a session directory mid-move.
+      options.signal?.throwIfAborted();
+      if (await exists(backup)) {
+        if (await exists(sessionDir)) await rm(backup, { recursive: true, force: true });
+        else await rename(backup, sessionDir);
+      }
+      if (await exists(sessionDir)) return;
+      // A renamed session or a pre-readable hash-only directory keeps its summaries:
+      // adopt the directory meta.json still identifies as this session. The session
+      // lock is held, so no concurrent archive job can race this move. Duplicate
+      // copies are quarantined under a dot prefix — never deleted — because an extra
+      // copy may hold unique cached summaries.
+      const matches: Array<{ name: string; meta: unknown }> = [];
+      for (const entry of await readdir(projectDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        const meta = await readJson(join(projectDir, entry.name, "meta.json"));
+        if (meta?.sessionId === sessionId) matches.push({ name: entry.name, meta });
+      }
+      if (!matches.length) return;
+      matches.sort((a, b) => captureTime(b.meta) - captureTime(a.meta) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      await rename(join(projectDir, matches[0]!.name), sessionDir);
+      for (const extra of matches.slice(1)) {
+        let name = `.duplicate-${extra.name}`;
+        for (let n = 2; await exists(join(projectDir, name)); n++) name = `.duplicate-${n}-${extra.name}`;
+        await rename(join(projectDir, extra.name), join(projectDir, name));
+      }
+    }, options.signal);
     await rm(stage, { recursive: true, force: true });
-    const projection = projectSession(data.entries, data.entries.at(-1)?.id ?? null);
-    const entriesById = new Map(data.entries.map(entry => [entry.id, entry]));
-    const intervals = archiveIntervals(projection.nodes);
     const pendingKeys = new Set(intervals.filter(({ interval }) => interval.some(node => options.pendingNodeIds?.has(node.id)))
       .map(({ node }) => node.id));
     const coveredNodeIds = new Set(intervals.filter(({ node }) => !pendingKeys.has(node.id))
@@ -203,7 +334,7 @@ export async function archiveConversationTree(options: {
     const children = new Map<string | null, GraphNode[]>();
     for (const { node, parentId } of intervals) {
       if (parentId && !paths.has(parentId)) throw new Error("Missing archive parent node");
-      const path = join(parentId ? paths.get(parentId)! : "", segment(node.id));
+      const path = join(parentId ? paths.get(parentId)! : "", archiveNodeIdDirectory(node.id));
       const pathLimit = process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000;
       if (Buffer.byteLength(join(stage, path, "index.md")) > pathLimit)
         throw new Error("Conversation tree exceeds the archive path length limit");
@@ -270,11 +401,9 @@ export async function archiveConversationTree(options: {
         summarySourceEntryIds: pending ? [] : messages.map(message => message.id),
         sourceHash, promptVersion: ARCHIVE_PROMPT_VERSION, model: agent.model, timestamp: node.timestamp,
         generatedAt: pending ? null : cached ? old.generatedAt : new Date().toISOString(), summary: text });
-      const links = descendants.map(child => `- [${md(child.label || child.title)}](./${segment(child.id)}/index.md)`).join("\n");
+      const links = descendants.map(child => `- [${md(child.label || child.title)}](./${archiveNodeIdDirectory(child.id)}/index.md)`).join("\n");
       await atomicWrite(join(dir, "index.md"), `# ${md(node.label || node.title)}\n\n[↑](../index.md)\n\n## Context summary · ${parentId ? "previous key node → this node" : "root turn"}\n\n${pending ? "Summary pending: a turn in this interval is still running." : text}\n\n${links ? `---\n\n${links}\n` : ""}`);
     }
-    const title = [...data.entries].reverse().find(entry => entry.type === "session_info" && typeof entry.name === "string")?.name;
-    const sessionTitle = String(title || basename(sessionPath));
     const pendingNodeIds = [...(options.pendingNodeIds ?? [])];
     const summaryInputHash = hash({ scope: "session-tree", formatVersion: 1, tree: summaryTree });
     const oldSession = await readJson(join(sessionDir, "meta.json"));
@@ -297,19 +426,44 @@ export async function archiveConversationTree(options: {
     await atomicWrite(join(stage, "index.md"), `# ${md(sessionTitle)}\n\n[↑](../index.md)\n\n## Conversation tree summary\n\n${coverage}\n\n${summary || "Summary pending: no completed intervals."}\n`);
     // Serialize publication and navigation; cancellation before publication preserves the old tree.
     await commit(projectDir, async () => {
+      // Re-resolve under the publish lock: a same-titled session that installed
+      // while this job generated must not have its directory taken over.
+      sessionDir = await resolveSessionDir();
       options.signal?.throwIfAborted();
       if (await exists(sessionDir)) await rename(sessionDir, backup);
       try {
         options.signal?.throwIfAborted();
         await rename(stage, sessionDir); installed = true;
       } catch (error) { if (await exists(backup)) await rename(backup, sessionDir); throw error; }
+      // A suffixed copy left behind when a name conflict resolved mid-run stays
+      // visible to the index; quarantine it like any duplicate instead of listing it.
+      for (const entry of await readdir(projectDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === basename(sessionDir)) continue;
+        const meta = await readJson(join(projectDir, entry.name, "meta.json"));
+        if (meta?.sessionId !== sessionId) continue;
+        let name = `.duplicate-${entry.name}`;
+        for (let n = 2; await exists(join(projectDir, name)); n++) name = `.duplicate-${n}-${entry.name}`;
+        await rename(join(projectDir, entry.name), join(projectDir, name));
+      }
       await json(join(projectDir, "meta.json"), { schemaVersion: 1, projectPath, title: basename(projectPath) });
-      const sessions: string[] = [];
+      const rows = new Map<string, { name: string; meta: unknown }>();
       for (const entry of await readdir(projectDir, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
         const meta = await readJson(join(projectDir, entry.name, "meta.json"));
-        if (meta?.sessionId) sessions.push(`- [${md(meta.title)}](./${entry.name}/index.md)`);
+        if (!meta?.sessionId) continue;
+        // One row per session: the freshest capture wins, name order breaks ties.
+        const current = rows.get(String(meta.sessionId));
+        if (!current || captureTime(meta) > captureTime(current.meta)
+          || (captureTime(meta) === captureTime(current.meta) && entry.name < current.name))
+          rows.set(String(meta.sessionId), { name: entry.name, meta });
       }
+      const sessions = [...rows.values()].map(({ name, meta }) => {
+        const raw = meta as { title?: unknown };
+        // A foreign or legacy meta may lack a usable title; its directory name is
+        // always a safe label and never part of the link path, which stays encoded.
+        const title = typeof raw.title === "string" && raw.title.trim() ? raw.title : name;
+        return `- [${md(title)}](./${href(name)}/index.md)`;
+      });
       await atomicWrite(join(projectDir, "index.md"), `# ${md(basename(projectPath))}\n\n${sessions.join("\n")}\n`);
     }, options.signal);
     return { path: join(sessionDir, "index.md"), generated, reused, nodeCount: intervals.length - pendingKeys.size,
@@ -322,6 +476,6 @@ export async function archiveConversationTree(options: {
           if (installed) await rm(backup, { recursive: true, force: true });
         } finally { await releaseSession(); }
       }
-    } finally { activeSessions.delete(sessionDir); }
+    } finally { activeSessions.delete(sessionId); }
   }
 }
