@@ -1,3 +1,4 @@
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { ArchiveSummarizer } from "./conversation-archive.js";
 
 /** Standalone native compact adapter. No PiX runtime, agent turn, or live session is used. */
@@ -7,7 +8,7 @@ export async function archiveSummarizer(session: {
   const runtime = session.modelRuntime;
   const selected = session.model;
   const route = runtime.getPhysicalModel(selected.provider, selected.id)
-    ? { model: selected, thinkingLevel: session.thinkingLevel }
+    ? { model: selected, thinkingLevel: clampThinkingLevel(selected, session.thinkingLevel ?? "off") }
     : await runtime.resolveModel(selected, [], { reason: "direct", thinkingLevel: session.thinkingLevel, signal });
   const { model, thinkingLevel } = route;
   const retry = session.settingsManager.getRetrySettings();

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -240,4 +240,87 @@ test("summary worker follows desktop system proxy decisions without routing mode
   assert.equal(result.generated, 1); assert.notEqual(result.execution.processId, process.pid);
   assert.ok(tunnels > 0); assert.equal(f.server.inputs.length, 1);
   assert.ok(lookups.length > 0 && lookups.every(url => url.startsWith("http://memory-model.invalid/")));
+});
+
+test("summary model preference preserves existing summaries and uses the selected model for changed content", { timeout: 30000 }, async t => {
+  const f = await fixture(t), request = f.source("model-preference");
+  const modelsPath = join(request.agentDir, "models.json");
+  const models = JSON.parse(readFileSync(modelsPath, "utf8"));
+  models.providers.faux.models.push({ ...models.providers.faux.models[0], id: "summary/model" });
+  writeFileSync(modelsPath, JSON.stringify(models));
+  const original = readFileSync(request.sessionPath, "utf8");
+  const signal = new AbortController().signal;
+  const first = await requestConversationArchive(request, signal);
+  assert.match(JSON.parse(readFileSync(join(dirname(first.path), "meta.json"), "utf8")).model, /^faux\/test:/);
+  const setModel = (model: string) => writeFileSync(join(request.agentDir, "settings.json"),
+    JSON.stringify({ conversationArchive: { model } }));
+  setModel("faux/summary/model");
+  const changed = await requestConversationArchive(request, signal);
+  assert.equal(changed.generated, 0);
+  assert.equal(changed.reused, 1);
+  assert.equal(f.server.inputs.length, 1);
+  assert.match(JSON.parse(readFileSync(join(dirname(changed.path), "meta.json"), "utf8")).model, /^faux\/test:/);
+  const updated = original.replace("Task 0", "Updated task");
+  writeFileSync(request.sessionPath, updated);
+  const refreshed = await requestConversationArchive(request, signal);
+  assert.equal(refreshed.generated, 1);
+  assert.match(JSON.parse(readFileSync(join(dirname(refreshed.path), "meta.json"), "utf8")).model, /^faux\/summary\/model:/);
+  assert.equal((await requestConversationArchive(request, signal)).reused, 1);
+  setModel("faux/missing");
+  assert.equal((await requestConversationArchive(request, signal)).reused, 1, "cache reuse needs no available model");
+  writeFileSync(request.sessionPath, updated.replace("Updated task", "Changed again"));
+  await assert.rejects(requestConversationArchive(request, signal), /cannot resolve model faux\/missing/);
+  writeFileSync(request.sessionPath, updated);
+  assert.equal(f.server.inputs.length, 2, "missing explicit model must not silently fall back");
+  setModel("session");
+  const restored = await requestConversationArchive(request, signal);
+  assert.equal(restored.generated, 0);
+  assert.equal(restored.reused, 1);
+  assert.equal(f.server.inputs.length, 2);
+  assert.match(JSON.parse(readFileSync(join(dirname(restored.path), "meta.json"), "utf8")).model, /^faux\/summary\/model:/);
+  assert.equal(readFileSync(request.sessionPath, "utf8"), updated);
+  writeFileSync(request.sessionPath, updated.replace("Updated task", "Another task"));
+  assert.equal((await requestConversationArchive(request, signal)).generated, 1);
+  assert.deepEqual(f.server.requests.map(body => body.model), ["test", "summary/model", "test"]);
+});
+
+test("independent summary model uses its own thinking preference and malformed disk settings fail clearly", { timeout: 30000 }, async t => {
+  const f = await fixture(t), request = f.source("thinking-preference");
+  const path = join(request.agentDir, "models.json");
+  const models = JSON.parse(readFileSync(path, "utf8"));
+  models.providers.faux.models.push({ ...models.providers.faux.models[0], id: "reasoner", reasoning: true });
+  writeFileSync(path, JSON.stringify(models));
+  const settingsPath = join(request.agentDir, "settings.json");
+  for (const model of [false, 42, {}, ""]) {
+    writeFileSync(settingsPath, JSON.stringify({ conversationArchive: { model } }));
+    await assert.rejects(requestConversationArchive(request, new AbortController().signal), /conversationArchive.model/);
+  }
+  writeFileSync(settingsPath, JSON.stringify({ conversationArchive: { model: "faux/reasoner" },
+    defaultThinkingLevel: "high", modelThinkingLevels: { "faux/reasoner": "low" } }));
+  const result = await requestConversationArchive(request, new AbortController().signal);
+  const meta = JSON.parse(readFileSync(join(dirname(result.path), "meta.json"), "utf8"));
+  assert.match(meta.model, /^faux\/reasoner:low:/);
+  assert.equal(f.server.requests[0]!.model, "reasoner");
+  assert.equal(f.server.requests[0]!.reasoning_effort, "low");
+  assert.deepEqual(meta.models, [meta.model]);
+  assert.equal(f.server.inputs.length, 1);
+});
+
+for (const scope of ["global", "project"] as const) test(`unreadable ${scope} summary settings reject generation without falling back but allow cached summaries`, { timeout: 30000 }, async t => {
+  const f = await fixture(t), request = f.source("unreadable-settings");
+  const settingsPath = join(scope === "global" ? request.agentDir : join(request.projectPath, ".pi"), "settings.json");
+  mkdirSync(dirname(settingsPath), { recursive: true });
+  const signal = new AbortController().signal;
+  writeFileSync(settingsPath, '{"conversationArchive":');
+  await assert.rejects(requestConversationArchive(request, signal), /settings.*unreadable/i);
+  assert.equal(f.server.requests.length, 0, "invalid settings must not send requests to a fallback model");
+  writeFileSync(settingsPath, JSON.stringify({ conversationArchive: { model: "faux/test" } }));
+  const first = await requestConversationArchive(request, signal);
+  const before = readFileSync(first.path, "utf8");
+  writeFileSync(settingsPath, '{"conversationArchive":');
+  assert.equal((await requestConversationArchive(request, signal)).reused, 1);
+  writeFileSync(request.sessionPath, readFileSync(request.sessionPath, "utf8").replace("Task 0", "Changed task"));
+  await assert.rejects(requestConversationArchive(request, signal), /settings.*unreadable/i);
+  assert.equal(f.server.requests.length, 1);
+  assert.equal(readFileSync(first.path, "utf8"), before);
 });

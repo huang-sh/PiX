@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
-import { archiveConversationTree, archiveIntervals, archiveProjectDirectory, fitArchiveNames, summarizeArchiveInput, type ArchiveSummarizer } from "../src/main/conversation-archive.js";
+import { ARCHIVE_PROMPT_VERSION, archiveConversationTree, archiveIntervals, archiveProjectDirectory, fitArchiveNames, summarizeArchiveInput, type ArchiveSummarizer } from "../src/main/conversation-archive.js";
 import { convertToLlm, serializeConversation, generateSummary } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { archiveSummarizer } from "../src/main/conversation-archive-model.js";
@@ -155,6 +155,54 @@ test("session summary preserves nested sibling decisions and replaces legacy fla
   assert.equal(refreshed.reused, 5);
   assert.equal(requests.length, 5);
   assert.equal(readFileSync(first.path, "utf8"), markdown);
+});
+
+test("switching summary models preserves legacy and current caches and their original model metadata", async t => {
+  const f = fixture(t);
+  const messagesByLeaf = new Map<string, AgentMessage[]>();
+  const summarize = f.agent.summarize;
+  f.agent.summarize = async (messages, leaf) => {
+    messagesByLeaf.set(leaf, messages);
+    return summarize(messages, leaf);
+  };
+  const first = await archiveConversationTree(f);
+  const dirs = nodeDirectories(first.path);
+  const before = new Map<string, any>();
+  const projection = projectSession(f.data.entries, null);
+  for (const [id, dir] of dirs) {
+    const path = join(dir, "meta.json"), meta = JSON.parse(readFileSync(path, "utf8"));
+    before.set(id, meta);
+    const node = projection.nodes.find(node => node.id === id)!;
+    // Reproduce the pre-change fingerprint to verify existing on-disk summaries survive.
+    meta.sourceHash = createHash("sha256").update(JSON.stringify({ scope: "branch-interval",
+      parentId: meta.parentId, nodeId: id, messages: messagesByLeaf.get(node.leafEntryId)!.map((message, index) =>
+        ({ id: meta.summarySourceEntryIds[index], message })),
+      prompt: ARCHIVE_PROMPT_VERSION, model: meta.model })).digest("hex");
+    writeFileSync(path, JSON.stringify(meta));
+  }
+  f.agent.model = "other/model:high";
+  for (let i = 0; i < 2; i++) {
+    const result = await archiveConversationTree(f);
+    assert.equal(result.generated, 0);
+    assert.equal(result.reused, 3);
+    for (const [id, dir] of dirs) {
+      const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+      assert.equal(meta.summary, before.get(id).summary);
+      assert.equal(meta.generatedAt, before.get(id).generatedAt);
+      assert.equal(meta.model, "faux/test");
+    }
+  }
+  assert.equal(f.inputs.length, 3);
+  f.data.entries.find(entry => entry.id === "ar")!.message = { role: "assistant", content: [{ type: "text", text: "Changed A" }] };
+  const changed = await archiveConversationTree(f);
+  assert.equal(changed.generated, 1);
+  assert.equal(changed.reused, 2);
+  assert.equal(JSON.parse(readFileSync(join(dirs.get("turn:a")!, "meta.json"), "utf8")).model, "other/model:high");
+  assert.equal(JSON.parse(readFileSync(join(dirs.get("turn:b")!, "meta.json"), "utf8")).model, "faux/test");
+  const meta = JSON.parse(readFileSync(join(dirname(changed.path), "meta.json"), "utf8"));
+  assert.equal(meta.model, null, "mixed summaries must not claim a single generating model");
+  assert.deepEqual(meta.models.sort(), ["faux/test", "other/model:high"]);
+  assert.equal(meta.summaryTree[0].children[0].model, "other/model:high");
 });
 
 test("failure and cancellation preserve the installed archive; deleted nodes disappear on success", async t => {
@@ -863,4 +911,49 @@ test("a stale copy of this session beside its published directory is quarantined
   assert.ok(!existsSync(join(projectDir, "stale--copy")));
   const rows = readFileSync(join(projectDir, "index.md"), "utf8").match(/\]\(\.\/[^\)]+\/index\.md\)/g) ?? [];
   assert.equal(rows.length, 1, "one row per session");
+});
+
+test("cached and pending intervals never initialize a model; changed intervals initialize once", async t => {
+  const f = fixture(t);
+  let initialized = 0;
+  const agent = async () => { initialized++; return f.agent; };
+  await archiveConversationTree({ ...f, agent });
+  assert.equal(initialized, 1);
+  const unavailable = async (): Promise<ArchiveSummarizer> => { throw new Error("unavailable model"); };
+  assert.equal((await archiveConversationTree({ ...f, agent: unavailable })).reused, 3);
+  f.data.entries.find(entry => entry.id === "ar")!.message = { role: "assistant", content: [{ type: "text", text: "New evidence" }] };
+  const pending = await archiveConversationTree({ ...f, agent: unavailable, pendingNodeIds: new Set(["turn:a"]) });
+  assert.equal(pending.pendingCount, 1);
+  assert.equal(pending.reused, 2);
+  await assert.rejects(archiveConversationTree({ ...f, agent: unavailable }), /unavailable model/);
+  const next = await archiveConversationTree({ ...f, agent });
+  assert.equal(next.generated, 1);
+  assert.equal(initialized, 2);
+});
+
+test("metadata-only migration preserves the session summary timestamp while rendered changes update it", async t => {
+  const f = fixture(t);
+  const first = await archiveConversationTree(f);
+  const path = join(dirname(first.path), "meta.json");
+  const previous = JSON.parse(readFileSync(path, "utf8"));
+  const stripModels = (nodes: any[]): any[] => nodes.map(({ model, children, ...node }) =>
+    ({ ...node, children: stripModels(children) }));
+  const tree = stripModels(previous.summaryTree);
+  const generatedAt = "2000-01-01T00:00:00.000Z";
+  writeFileSync(path, JSON.stringify({ ...previous, schemaVersion: 6, models: undefined,
+    summaryTree: tree, generatedAt,
+    summaryInputHash: createHash("sha256").update(JSON.stringify({ scope: "session-tree", formatVersion: 1, tree })).digest("hex") }));
+  f.agent.model = "new/model";
+  const migrated = await archiveConversationTree(f);
+  const current = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(migrated.generated, 0);
+  assert.equal(current.summary, previous.summary);
+  assert.equal(current.generatedAt, generatedAt);
+  assert.deepEqual(current.models, ["faux/test"]);
+  f.data.entries.push({ type: "label", id: "label-a", parentId: "ar", targetId: "a", label: "Renamed branch", timestamp: "" });
+  const renamed = await archiveConversationTree(f);
+  const updated = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(renamed.generated, 0);
+  assert.match(updated.summary, /Renamed branch/);
+  assert.notEqual(updated.generatedAt, generatedAt);
 });

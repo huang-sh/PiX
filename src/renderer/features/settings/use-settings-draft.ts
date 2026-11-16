@@ -117,6 +117,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
       case "sessions":
         return [
           { path: "conversationArchive.enabled", label: "settings.rows.conversationArchive", scope: "global", type: "check", fallback: true, description: "settings.rows.conversationArchiveDesc" },
+          { path: "conversationArchive.model", label: "settings.rows.conversationArchiveModel", scope: "global", type: "select", options: ["session", ...session.models.filter(model => !model.type || model.type === "chat").map(model => `${model.provider}/${model.id}`)], fallback: "session", description: "settings.rows.conversationArchiveModelDesc" },
           { path: "sessionDir", label: "settings.rows.sessionDir", scope: "project", placeholder: "~/.pix/agent/sessions/…", description: "settings.rows.sessionDirDesc" },
           { path: "compaction.enabled", label: "settings.rows.autoCompaction", scope: "global", type: "check", fallback: true },
           { path: "compaction.reserveTokens", label: "settings.rows.reserveTokens", scope: "global", type: "number", fallback: 16384 },

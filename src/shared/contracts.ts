@@ -362,6 +362,9 @@ export function validateRouteInput(
           const archive = obj(patch.conversationArchive);
           if (archive.enabled != null && typeof archive.enabled !== "boolean")
             throw new Error("conversationArchive.enabled must be boolean");
+          if (archive.model != null && (typeof archive.model !== "string" ||
+              (archive.model !== "session" && !/^[^/\s]+\/\S+$/.test(archive.model))))
+            throw new Error("conversationArchive.model must be session or provider/modelId");
         }
       }
       if (v.scope !== "project" && v.scope !== "global" && Object.hasOwn(patch, "theme") &&

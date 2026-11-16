@@ -400,8 +400,8 @@ export interface TerminalEvent {
   exitCode?: number;
 }
 export interface PiSettings {
-  /** PiX inline extension switch; global execution-host scope. */
-  conversationArchive?: { enabled?: boolean };
+  /** Conversation summaries; global execution-host scope. */
+  conversationArchive?: { enabled?: boolean; model?: string };
   defaultProvider?: string;
   defaultModel?: string;
   defaultThinkingLevel?: string;

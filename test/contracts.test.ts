@@ -232,3 +232,15 @@ test("conversation summary switch validates host scope and boolean values", () =
   assert.throws(() => validateRouteInput("settings.update", { scope: "global", patch: { conversationArchive: { enabled: "false" } } }), /must be boolean/);
   assert.throws(() => validateRouteInput("settings.update", { scope: "project", patch: { conversationArchive: { enabled: false } } }), /global setting/);
 });
+
+test("conversation summary model validates selectors and supports removal", () => {
+  for (const model of ["session", "provider/model", "provider/org/model", null]) {
+    const input = { scope: "global", patch: { conversationArchive: { model } } };
+    assert.deepEqual(validateRouteInput("settings.update", input), input);
+  }
+  for (const model of [false, 42, "", "model", "/model", "provider/", "provider/model name"]) {
+    assert.throws(() => validateRouteInput("settings.update", {
+      scope: "global", patch: { conversationArchive: { model } },
+    }), /conversationArchive.model/);
+  }
+});

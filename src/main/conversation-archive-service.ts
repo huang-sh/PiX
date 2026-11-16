@@ -4,6 +4,7 @@ import { GraphFiles, readStrict, type SessionData } from "./graph-files.js";
 import { archiveConversationTree } from "./conversation-archive.js";
 import { archiveSummarizer } from "./conversation-archive-model.js";
 import { projectSession } from "../shared/session.js";
+import type { PiSettings } from "../shared/types.js";
 import { NODE_FOOTER_CUSTOM_TYPE } from "../shared/types.js";
 
 /** Only addresses and lifecycle state cross the boundary, never messages or model callbacks. */
@@ -57,21 +58,36 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
     return { ...await archiveConversationTree({ ...request, root, data, pendingNodeIds, signal,
       agent: { model: "empty", summarize: async () => { throw new Error("Empty session has no summary input"); } } }), execution };
 
-  const pi = await import("@earendil-works/pi-coding-agent");
-  const services = await pi.createAgentSessionServices({ cwd: request.projectPath, agentDir: request.agentDir,
-    resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true } });
-  const context = pi.buildSessionContext(main.entries as any, graph.hasSavedLeaf ? graph.leafId : undefined);
-  const provider = context.model?.provider ?? services.settingsManager.getDefaultProvider();
-  const id = context.model?.modelId ?? services.settingsManager.getDefaultModel();
-  const model = provider && id ? services.modelRuntime.getModel(provider, id) : undefined;
-  if (!model) throw new Error(`Summary process cannot resolve model ${provider ?? ""}/${id ?? ""} in its own agent profile`);
-  const agent = await archiveSummarizer({ ...services, model,
-    thinkingLevel: context.thinkingLevel ?? services.settingsManager.getDefaultThinkingLevel() }, signal,
-    tokens => { execution.summaryTokens += tokens; });
-  const summarize = agent.summarize;
-  agent.summarize = async (...args) => {
-    const started = performance.now();
-    try { return await summarize(...args); } finally { execution.summaryModelMs += performance.now() - started; }
+  // Resolve model services only when an interval actually needs generation.
+  // Cached and pending intervals must remain usable without model availability.
+  const agent = async () => {
+    const pi = await import("@earendil-works/pi-coding-agent");
+    const services = await pi.createAgentSessionServices({ cwd: request.projectPath, agentDir: request.agentDir,
+      resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true } });
+    const settingsError = services.settingsManager.drainErrors()[0];
+    if (settingsError)
+      throw new Error(`Summary ${settingsError.scope} settings at ${settingsError.path ?? "?"} are unreadable: ${settingsError.error.message}`);
+    const context = pi.buildSessionContext(main.entries as any, graph.hasSavedLeaf ? graph.leafId : undefined);
+    const configured = (services.settingsManager.getGlobalSettings() as PiSettings).conversationArchive?.model;
+    if (configured != null && (typeof configured !== "string" ||
+        (configured !== "session" && !/^[^/\s]+\/\S+$/.test(configured))))
+      throw new Error("conversationArchive.model must be session or provider/modelId");
+    const override = configured && configured !== "session" ? configured : undefined;
+    const separator = override?.indexOf("/") ?? -1;
+    const provider = override ? override.slice(0, separator) : context.model?.provider ?? services.settingsManager.getDefaultProvider();
+    const id = override ? override.slice(separator + 1) : context.model?.modelId ?? services.settingsManager.getDefaultModel();
+    const model = provider && id ? services.modelRuntime.getModel(provider, id) : undefined;
+    if (!model) throw new Error(`Summary process cannot resolve model ${provider ?? ""}/${id ?? ""} in its own agent profile`);
+    const agent = await archiveSummarizer({ ...services, model,
+      thinkingLevel: (override ? services.settingsManager.getModelThinkingLevel(provider!, id!) : context.thinkingLevel)
+        ?? services.settingsManager.getDefaultThinkingLevel() ?? "off" }, signal,
+      tokens => { execution.summaryTokens += tokens; });
+    const summarize = agent.summarize;
+    agent.summarize = async (...args) => {
+      const started = performance.now();
+      try { return await summarize(...args); } finally { execution.summaryModelMs += performance.now() - started; }
+    };
+    return agent;
   };
   signal.throwIfAborted();
   return { ...await archiveConversationTree({ ...request, root, data, pendingNodeIds, agent, signal }), execution };

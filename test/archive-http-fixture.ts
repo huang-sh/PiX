@@ -5,6 +5,7 @@ import { join } from "node:path";
 /** Real HTTP transport across the process boundary; no runtime callback injection. */
 export async function archiveHttpFixture(reply: (input: string, signal: AbortSignal) => Promise<string> | string) {
   const inputs: string[] = [];
+  const requests: Record<string, unknown>[] = [];
   const server = createServer(async (request, response) => {
     const abort = new AbortController();
     response.on("close", () => { if (!response.writableEnded) abort.abort(); });
@@ -12,6 +13,7 @@ export async function archiveHttpFixture(reply: (input: string, signal: AbortSig
       let raw = ""; for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw), input = JSON.stringify(body.messages);
       inputs.push(input);
+      requests.push(body);
       const text = await reply(input, abort.signal);
       if (response.destroyed) return;
       response.writeHead(200, { "content-type": "text/event-stream" });
@@ -24,7 +26,7 @@ export async function archiveHttpFixture(reply: (input: string, signal: AbortSig
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   return {
-    inputs,
+    inputs, requests,
     install(agentDir: string) {
       mkdirSync(agentDir, { recursive: true });
       writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { faux: {

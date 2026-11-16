@@ -9,7 +9,7 @@ import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-a
 import { projectSession } from "../shared/session.js";
 import type { GraphNode, RawSessionEntry } from "../shared/types.js";
 
-// Bump when input selection or summary instructions change; SDK upgrades are included in agent.model.
+// Bump when input selection or summary instructions change. Model selection does not invalidate summaries.
 export const ARCHIVE_PROMPT_VERSION = 10;
 
 export interface ArchiveSummarizer {
@@ -24,6 +24,7 @@ interface SummaryNode {
   parentId: string | null;
   title: string;
   summary: string;
+  model: string | null;
   status: "ready" | "pending";
   children: SummaryNode[];
 }
@@ -237,10 +238,11 @@ export function archiveIntervals(nodes: GraphNode[]) {
 }
 
 export async function archiveConversationTree(options: {
-  root: string; projectPath: string; sessionPath: string; data: SessionData; agent: ArchiveSummarizer; signal?: AbortSignal;
+  root: string; projectPath: string; sessionPath: string; data: SessionData; agent: ArchiveSummarizer | (() => Promise<ArchiveSummarizer>); signal?: AbortSignal;
   pendingNodeIds?: ReadonlySet<string>;
 }) {
-  const { root, projectPath, sessionPath, data, agent } = options;
+  const { root, projectPath, sessionPath, data } = options;
+  let agent = typeof options.agent === "function" ? undefined : options.agent;
   const sessionId = String(data.header.id);
   // The readable directory names below derive from the same title that meta.json records.
   const sessionTitle = String([...data.entries].reverse()
@@ -372,20 +374,27 @@ export async function archiveConversationTree(options: {
       const descendants = children.get(node.id) ?? [];
       const messages = await transcript(entriesById,
         interval.flatMap(owner => owner.rawEntryIds), node.leafEntryId);
-      const sourceHash = hash({ scope: "branch-interval", parentId, nodeId: node.id, messages,
-        prompt: ARCHIVE_PROMPT_VERSION, model: agent.model });
+      const source = { scope: "branch-interval", parentId, nodeId: node.id, messages, prompt: ARCHIVE_PROMPT_VERSION };
+      const sourceHash = hash(source);
       const path = paths.get(node.id)!;
       const old = previousSummaries.get(node.id);
-      const cached = old?.sourceHash === sourceHash && typeof old.summary === "string" && old.summary.trim();
+      // Accept existing model-keyed caches using their original model, then migrate
+      // to the content fingerprint without spending tokens on unchanged summaries.
+      const cached = (old?.sourceHash === sourceHash || (typeof old?.model === "string" &&
+        old.sourceHash === hash({ ...source, model: old.model }))) && typeof old?.summary === "string" && old.summary.trim();
       const pending = pendingKeys.has(node.id);
       let text: string;
       if (pending) {
         text = "";
       } else if (cached) {
         text = old.summary; reused++;
-      } else { text = await summarizeArchiveInput(messages, agent, node.leafEntryId, options.signal); generated++; }
+      } else {
+        agent ??= await (options.agent as () => Promise<ArchiveSummarizer>)();
+        text = await summarizeArchiveInput(messages, agent, node.leafEntryId, options.signal); generated++;
+      }
+      const model = pending ? null : cached ? old.model ?? null : agent!.model;
       const summaryNode: SummaryNode = { nodeId: node.id, parentId, title: node.label || node.title,
-        summary: text, status: pending ? "pending" : "ready", children: [] };
+        summary: text, model, status: pending ? "pending" : "ready", children: [] };
       treeSummaries.set(node.id, summaryNode);
       if (parentId) treeSummaries.get(parentId)!.children.push(summaryNode);
       else summaryTree.push(summaryNode);
@@ -399,29 +408,30 @@ export async function archiveConversationTree(options: {
         unsummarizedNodes: uncoveredByKey.get(node.id) ?? [],
         summaryStatus: pending ? "pending" : "ready",
         summarySourceEntryIds: pending ? [] : messages.map(message => message.id),
-        sourceHash, promptVersion: ARCHIVE_PROMPT_VERSION, model: agent.model, timestamp: node.timestamp,
+        sourceHash, promptVersion: ARCHIVE_PROMPT_VERSION, model, timestamp: node.timestamp,
         generatedAt: pending ? null : cached ? old.generatedAt : new Date().toISOString(), summary: text });
       const links = descendants.map(child => `- [${md(child.label || child.title)}](./${archiveNodeIdDirectory(child.id)}/index.md)`).join("\n");
       await atomicWrite(join(dir, "index.md"), `# ${md(node.label || node.title)}\n\n[↑](../index.md)\n\n## Context summary · ${parentId ? "previous key node → this node" : "root turn"}\n\n${pending ? "Summary pending: a turn in this interval is still running." : text}\n\n${links ? `---\n\n${links}\n` : ""}`);
     }
     const pendingNodeIds = [...(options.pendingNodeIds ?? [])];
-    const summaryInputHash = hash({ scope: "session-tree", formatVersion: 1, tree: summaryTree });
     const oldSession = await readJson(join(sessionDir, "meta.json"));
-    const sessionCached = oldSession?.summaryInputHash === summaryInputHash &&
-      typeof oldSession.summary === "string" && oldSession.summary.trim();
+    // This is deterministic rendering, not a model call. Compare the rendered
+    // text so provenance-only migrations preserve its original generation time.
+    const summary = renderSummaryTree(summaryTree, paths);
+    const summaryUnchanged = oldSession?.summary === summary;
     const readySummaries = [...treeSummaries.values()].filter(node => node.status === "ready");
     const sessionPending = readySummaries.length === 0;
     options.signal?.throwIfAborted();
-    const summary = sessionCached ? oldSession.summary : renderSummaryTree(summaryTree, paths);
-    await json(join(stage, "meta.json"), { schemaVersion: 6, sessionId, sessionPath, projectPath, capturedAt,
+    const models = [...new Set(readySummaries.flatMap(node => node.model ? [node.model] : []))];
+    await json(join(stage, "meta.json"), { schemaVersion: 7, sessionId, sessionPath, projectPath, capturedAt,
       title: sessionTitle, sourceHash: hash(data.entries), nodeCount: projection.nodes.length, keyNodeCount: intervals.length,
       summaryScope: "session-tree", summaryFormat: "tree", summaryTree,
       summarySourceNodeIds: readySummaries.map(node => node.nodeId),
       pendingNodeIds, pendingSummaryNodeIds: [...pendingKeys],
       summaryStatus: sessionPending ? "pending" : "ready",
       summaryCoverage: unsummarizedNodes.length ? "partial" : "complete", unsummarizedNodes,
-      summaryInputHash, model: agent.model, promptVersion: ARCHIVE_PROMPT_VERSION,
-      generatedAt: sessionPending ? null : sessionCached ? oldSession.generatedAt : new Date().toISOString(), summary });
+      models, model: models.length === 1 && readySummaries.every(node => node.model) ? models[0] : null, promptVersion: ARCHIVE_PROMPT_VERSION,
+      generatedAt: sessionPending ? null : summaryUnchanged && oldSession.generatedAt ? oldSession.generatedAt : new Date().toISOString(), summary });
     const coverage = `> Coverage: ${coveredNodeIds.size}/${projection.nodes.length} nodes summarized. ${unsummarizedNodes.length} nodes are recorded in meta.json without summaries.`;
     await atomicWrite(join(stage, "index.md"), `# ${md(sessionTitle)}\n\n[↑](../index.md)\n\n## Conversation tree summary\n\n${coverage}\n\n${summary || "Summary pending: no completed intervals."}\n`);
     // Serialize publication and navigation; cancellation before publication preserves the old tree.

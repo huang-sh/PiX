@@ -462,6 +462,8 @@ export const en = {
       sessionDir: "Session directory",
       sessionDirDesc: "New sessions use ~/.pix/agent/sessions, grouped by project, when empty. Existing project .pi/sessions remain visible. Relative paths resolve from the project directory.",
       autoCompaction: "Automatic compaction",
+      conversationArchiveModel: "Summary model",
+      conversationArchiveModelDesc: "Choose a separate model for session summaries, or follow the session model. Applies to new or changed content on this host; existing summaries are preserved.",
       conversationArchive: "Conversation tree summaries",
       conversationArchiveDesc: "Summarize key branches automatically in the background. Applies immediately to open sessions on this host; turning it off cancels summaries without stopping agents or deleting existing files.",
       reserveTokens: "Reserve tokens",
@@ -509,6 +511,7 @@ export const en = {
   },
   options: {
     system: "System",
+    session: "Follow session model",
     modelDefault: "Model default",
     "eli5": "5-year-old boy",
     "i-have-adhd": "ADHD patient",
@@ -1010,6 +1013,8 @@ export const zhCN: typeof en = {
       sessionDir: "会话目录",
       sessionDirDesc: "留空时新会话保存在 ~/.pix/agent/sessions 下，按项目分目录。项目中原有的 .pi/sessions 会话仍会显示。相对路径以项目目录为基准。",
       autoCompaction: "自动压缩",
+      conversationArchiveModel: "摘要模型",
+      conversationArchiveModelDesc: "为会话摘要选择独立模型，或跟随会话模型。仅用于当前主机新增或内容变化的摘要，已有摘要保持不变。",
       conversationArchive: "会话树摘要",
       conversationArchiveDesc: "在后台自动总结关键分支。立即应用于当前主机已打开的会话；关闭会取消摘要任务，不停止 agent，也不删除已有摘要文件。",
       reserveTokens: "预留 token 数",
@@ -1057,6 +1062,7 @@ export const zhCN: typeof en = {
   },
   options: {
     system: "跟随系统",
+    session: "跟随会话模型",
     modelDefault: "模型默认",
     "eli5": "5岁男孩",
     "i-have-adhd": "ADHD患者",

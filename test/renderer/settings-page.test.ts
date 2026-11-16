@@ -103,6 +103,30 @@ describe("SettingsPage auto-save", () => {
     } finally { wrapper.unmount(); reload.mockRestore(); }
   });
 
+  it("saves an independent summary model and restores session following without reloading the agent", async () => {
+    const stored: SettingsBundle = structuredClone(settings);
+    const models: RuntimeModel[] = [{ provider: "faux", id: "org/summary" }, { provider: "faux", id: "image", type: "image" }];
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route === "settings.update") Object.assign(stored.piGlobal, (payload as UpdatePayload).patch);
+      return structuredClone(stored);
+    });
+    const pinia = createPinia(); setActivePinia(pinia);
+    const layout = useLayoutStore(); layout.hydrate(stored); layout.settingsCategory = "sessions";
+    const session = openSession(true); session.models = models;
+    const reload = vi.spyOn(session, "scheduleSettingsReload");
+    const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
+    try {
+      const select = wrapper.get<HTMLSelectElement>('[data-setting-path="conversationArchive.model"] select');
+      expect(select.element.value).toBe("session");
+      expect(select.findAll("option").map(option => option.attributes("value"))).toEqual(["session", "faux/org/summary"]);
+      await select.setValue("faux/org/summary"); await flushPromises();
+      expect(updateCalls().at(-1)).toEqual({ scope: "global", patch: { conversationArchive: { model: "faux/org/summary" } } });
+      await select.setValue("session"); await flushPromises();
+      expect(stored.piGlobal.conversationArchive?.model).toBe("session");
+      expect(reload).not.toHaveBeenCalled();
+    } finally { wrapper.unmount(); reload.mockRestore(); }
+  });
+
   it("saves both power preferences independently and shows the Windows limit only when allowing screen-off", async () => {
     const stored: SettingsBundle = structuredClone(settings);
     vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
