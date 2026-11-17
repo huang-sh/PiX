@@ -178,7 +178,9 @@ export class PixieRpc {
         resolve: data => { clearTimeout(timer); resolve(data); },
         reject: error => { clearTimeout(timer); reject(error); },
       });
-      if (command.type === "pixie.task.event") {
+      // Task traffic rides the Node IPC channel so the pixie extension can
+      // append it to the conversation; every other command uses stdin.
+      if (command.type === "pixie.task.event" || command.type === "pixie.task.publish") {
         this.child!.send({ id, ...command }, error => {
           if (!error) return;
           this.pending.get(id)?.reject(error);

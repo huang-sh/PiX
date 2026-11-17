@@ -8,6 +8,9 @@ export const pixHome = () => process.env.PIX_HOME ?? homedir();
 export const pixAgentDir = () => join(pixHome(), ".pix", "agent");
 /** Pixie's own workspace: the coordinator agent runs here, never in a project. */
 export const pixieWorkspace = () => join(pixAgentDir(), "pixie");
+/** Completion reviews run in this separate workspace, so a task event can
+ * never enter — or become the ancestor of — a user's chat conversation. */
+export const pixieReviewWorkspace = () => join(pixieWorkspace(), "reviews");
 /** The pi CLI's session-directory slug for a cwd (getDefaultSessionDirPath). */
 const cliSessionSlug = (cwd: string) =>
   `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -27,6 +30,11 @@ export function pixieSessionDirs(): string[] {
     pixSessionDir(workspace),
     pixSessionDir(canonicalPath(workspace)),
   ])];
+}
+/** Every directory review conversations can live in, both path spellings. */
+export function pixieReviewSessionDirs(): string[] {
+  const workspace = pixieReviewWorkspace();
+  return [...new Set([pixSessionDir(workspace), pixSessionDir(canonicalPath(workspace))])];
 }
 /**
  * The canonical spelling of a path. Session rows and registry entries must

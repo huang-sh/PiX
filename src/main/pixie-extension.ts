@@ -34,13 +34,20 @@ export function requestCanvas(command: CanvasCommand, signal?: AbortSignal): Pro
 }
 
 export default function pixieCanvasExtension(pi: ExtensionAPI) {
-  // Internal events retain their full model context without impersonating a user.
-  const onTaskEvent = (value: unknown) => {
+  // Host-injected messages never impersonate the user. An event keeps its full
+  // model context in a hidden turn; a published review is display-only data.
+  const onHostMessage = (value: unknown) => {
     const event = value as { type?: string; id?: string; content?: string } | null;
-    if (event?.type !== "pixie.task.event" || typeof event.id !== "string") return;
+    if (event?.type !== "pixie.task.event" && event?.type !== "pixie.task.publish") return;
+    if (typeof event.id !== "string") return;
     try {
       if (typeof event.content !== "string") throw new Error("Missing task event content");
-      pi.sendMessage({ customType: "pixie.task-event", content: event.content, display: false }, { triggerTurn: true });
+      if (event.type === "pixie.task.event")
+        pi.sendMessage({ customType: "pixie.task-event", content: event.content, display: false }, { triggerTurn: true });
+      else
+        // A finished review is a result for the person, not a new request: it
+        // is appended to the chat without triggering another model turn.
+        pi.sendMessage({ customType: "pixie.task-review", content: event.content, display: true }, { triggerTurn: false });
       process.send?.({ type: "pixie.task.reply", id: event.id, success: true });
     } catch (error) {
       process.send?.({ type: "pixie.task.reply", id: event.id, success: false, error: String(error) });
@@ -49,10 +56,10 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
   // Session replacement reloads this extension in the same process. Its IPC
   // listener must retire before the captured ExtensionAPI becomes stale.
   pi.on("session_start", () => {
-    process.off("message", onTaskEvent);
-    process.on("message", onTaskEvent);
+    process.off("message", onHostMessage);
+    process.on("message", onHostMessage);
   });
-  pi.on("session_shutdown", () => { process.off("message", onTaskEvent); });
+  pi.on("session_shutdown", () => { process.off("message", onHostMessage); });
   for (const tool of CANVAS_TOOLS) pi.registerTool({
     name: tool.name, label: tool.name,
     description: tool.description,

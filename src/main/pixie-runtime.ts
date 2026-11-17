@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { PixieTasks, taskCompletionPrompt, taskSummary, taskDetails, type PixieTaskHost, type PixieTaskSource, type PixieTaskTarget } from "./pixie-tasks.js";
+import { PixieTasks, taskCompletionPrompt, taskRetryPrompt, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource, type PixieTaskTarget } from "./pixie-tasks.js";
 import { join, resolve } from "node:path";
 import type { CanvasCommand } from "../shared/canvas.js";
 import type { DesktopEvent, PixiePromptCustomization, PixieSettings, PromptImage, ProjectInfo, RawSessionEntry, RuntimeState, SessionSnapshot, SessionSummary } from "../shared/types.js";
 import { parseSessionJsonl, projectSession, summarizeSession } from "../shared/session.js";
 import { debugLog } from "./debug-log.js";
-import { pixAgentDir, pixieSessionDirs, pixieWorkspace } from "./paths.js";
+import { pixAgentDir, pixieSessionDirs, pixieWorkspace, pixieReviewSessionDirs, pixieReviewWorkspace } from "./paths.js";
 import { composePixieSystemPrompt } from "./pi-runtime.js";
 import { PixieRpc, type RpcLine, type PixiePlatform } from "./pixie-rpc.js";
 
@@ -39,10 +39,10 @@ function migrateLegacyWorkspace(): void {
 /** Include pre-RPC sessions and both cwd spellings: the child resolves symlinks. */
 const sessionDirs = () => pixieSessionDirs();
 
-/** The most recently modified session file across every spelling of the workspace. */
-function latestSession(): string | undefined {
+/** The most recently modified session file across a set of directories. */
+function newestSession(dirs: string[]): string | undefined {
   const candidates: Array<{ path: string; modified: number }> = [];
-  for (const dir of sessionDirs()) {
+  for (const dir of dirs) {
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".jsonl")) continue;
@@ -55,6 +55,20 @@ function latestSession(): string | undefined {
   candidates.sort((a, b) => b.modified - a.modified);
   return candidates[0]?.path;
 }
+
+/** The most recently modified session file across every spelling of the workspace. */
+function latestSession(): string | undefined {
+  return newestSession(sessionDirs());
+}
+
+/** The newest saved review conversation: retries resume it instead of
+ * appending the same event to a fresh context. */
+function latestReviewSession(): string | undefined {
+  return newestSession(pixieReviewSessionDirs());
+}
+
+/** Failure causes no retry can fix until the credentials or permissions change. */
+const blockedFailure = /oauth|invalid_grant|unauthorized|forbidden|unsupported_country|\b40[13]\b|api[ -]?key|credential|authenticat/i;
 
 interface RpcState {
   sessionId: string;
@@ -92,8 +106,10 @@ export class PixieRuntime {
   private followUpsPaused = false;
   private journalNoticeShown = false;
   private review?: { id: string; revision: number };
-  /** The last failed review's identity and consecutive-failure count. */
-  private reviewFailure?: { key: string; count: number };
+  /** The isolated worker that runs completion reviews, never the chat. */
+  private readonly reviewRpc: PixieRpc;
+  private reviewStarting?: Promise<void>;
+  private reviewIdle = new Set<{ resolve: () => void; reject: (error: Error) => void }>();
 
   get tasks(): PixieTasks {
     return this.taskJournal ??= new PixieTasks(this.taskFile);
@@ -184,33 +200,135 @@ export class PixieRuntime {
         const latest = this.tasks.get(task.id);
         if (latest.state === "cancelled" || latest.revision !== task.revision) return;
         this.tasks.delivery(task.id, task.revision, "delivering");
-        const snapshot = await this.sendTurn({ text: taskCompletionPrompt(latest) }, {
-          ...task.source, id: `task:${task.id}:${task.revision}`,
+        // The review conversation is the durable at-least-once inbox: an event
+        // id already recorded there is never appended again — its retry resumes
+        // the recorded context instead, whatever crashed between the two.
+        const inbox = await this.reviewInbox().catch(() => new Set<string>());
+        const text = inbox.has(`${task.id}:${task.revision}`)
+          ? taskRetryPrompt(latest)
+          : taskCompletionPrompt(latest);
+        const reviewed = await this.runReview(text, {
+          ...latest.source, id: `task:${latest.id}:${latest.revision}`,
         });
-        const assistant = [...snapshot.entries].reverse().find(entry => (entry.message as { role?: string } | undefined)?.role === "assistant")?.message as { stopReason?: string; errorMessage?: string } | undefined;
+        const assistant = [...reviewed.entries].reverse().find(entry => (entry.message as { role?: string } | undefined)?.role === "assistant")?.message as { stopReason?: string; errorMessage?: string } | undefined;
         if (assistant?.stopReason === "error" || assistant?.stopReason === "aborted")
           throw new Error(assistant.errorMessage || "Pixie's task review was interrupted");
-        this.tasks.delivery(task.id, this.review.revision, this.closed || this.followUpsPaused ? "pending" : "delivered");
-        this.reviewFailure = undefined;
-        this.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+        if (this.closed || this.followUpsPaused) {
+          this.tasks.delivery(task.id, this.review.revision, "pending");
+        } else {
+          await this.publishReview(latest, reviewed);
+          this.tasks.delivery(task.id, this.review.revision, "delivered");
+          // A finished review proves the model path works: resume paused ones.
+          this.tasks.unblockAll();
+        }
       } catch (error) {
         // A persistent failure retries with backoff and reports each cause
-        // once; a changed failure or task is a new error for the person.
-        const key = `${task.id}:${this.review!.revision}:${String(error)}`;
-        const count = this.reviewFailure?.key === key ? this.reviewFailure.count + 1 : 1;
-        this.reviewFailure = { key, count };
-        this.tasks.delivery(task.id, this.review!.revision, "pending",
-          Date.now() + Math.min(60_000 * 2 ** (count - 1), 30 * 60_000));
-        if (count > 1) debugLog("pixie: task follow-up retry deferred", error);
-        else this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error", message: `Pixie task follow-up pending: ${String(error)}` } } });
+        // once; an authentication or permission failure pauses the reviews
+        // until any later finished model turn proves the path works again.
+        const message = error instanceof Error ? error.message : String(error);
+        const revision = this.review!.revision;
+        const attempts = this.tasks.failure(task.id, revision, message);
+        if (blockedFailure.test(message)) this.tasks.block(task.id, revision, message);
+        else this.tasks.delivery(task.id, revision, "pending",
+          Date.now() + Math.min(60_000 * 2 ** (attempts - 1), 30 * 60_000));
+        if (attempts > 1) debugLog("pixie: task follow-up retry deferred", error);
+        else this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error", message: `Pixie task follow-up pending: ${message}` } } });
       } finally {
         this.review = undefined;
         this.source = undefined;
         this.sending = false;
         await this.flushReload();
+        // Reviews are rare: the worker never idles between them.
+        if (!this.tasks.pending()) await this.stopReview().catch(() => {});
       }
     } catch (error) { debugLog("pixie: task reconciliation", error); }
     finally { this.checkingTasks = false; }
+  }
+
+  /** Boots the review worker with the chat persona but its own conversation
+   * directory, so no task event can ever enter a user's chat context. */
+  private async startReviewAgent(): Promise<void> {
+    const prompt = await composePixieSystemPrompt(pixieWorkspace(), this.settings().prompt);
+    await this.reviewRpc.start(pixieReviewWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, { systemPrompt: prompt });
+  }
+
+  private async ensureReview(): Promise<void> {
+    if (this.reviewRpc.running) return;
+    this.reviewStarting ??= (async () => {
+      mkdirSync(pixieReviewWorkspace(), { recursive: true });
+      await this.startReviewAgent();
+      const resume = latestReviewSession();
+      if (resume) await this.reviewRpc.request({ type: "switch_session", sessionPath: resume });
+      else {
+        await this.reviewRpc.request({ type: "new_session" });
+        await this.applyDefaultModel(this.reviewRpc);
+      }
+    })().finally(() => { this.reviewStarting = undefined; });
+    await this.reviewStarting;
+  }
+
+  /** Stops the review worker; it boots again on the next eligible review. */
+  private async stopReview(): Promise<void> {
+    await this.reviewStarting?.catch(() => {});
+    if (!this.reviewRpc.running) return;
+    this.reviewRpc.write({ type: "abort" });
+    await this.reviewRpc.stop();
+  }
+
+  /** Event ids already recorded in the review conversation: the durable inbox
+   * that makes delivery at-least-once without ever appending an event twice. */
+  private async reviewInbox(): Promise<Set<string>> {
+    await this.ensureReview();
+    const entries = await this.reviewRpc.request({ type: "get_entries" }) as { entries?: RawSessionEntry[] };
+    const inbox = new Set<string>();
+    for (const entry of entries?.entries ?? [])
+      if (entry.type === "custom_message" && entry.customType === "pixie.task-event" && typeof entry.content === "string")
+        for (const recorded of entry.content.matchAll(/"eventId":"([^"]+)"/g)) inbox.add(recorded[1]!);
+    return inbox;
+  }
+
+  /** Enqueues one review turn in the isolated conversation and settles it. */
+  private async runReview(text: string, source: PixieTaskSource): Promise<SessionSnapshot> {
+    await this.ensureReview();
+    this.source = source;
+    // A restored review conversation keeps its own model; a fresh one starts
+    // from the configured default, exactly like the chat worker.
+    const state = await this.reviewRpc.request({ type: "get_state" }) as RpcState;
+    if (!state.model || state.model.provider === "unknown") await this.applyDefaultModel(this.reviewRpc);
+    const idle = new Promise<void>((resolve, reject) => { this.reviewIdle.add({ resolve, reject }); });
+    const startedAt = Date.now();
+    try {
+      await Promise.all([this.reviewRpc.request({ type: "pixie.task.event", content: text }), idle]);
+    } catch (error) {
+      this.reviewIdle.clear();
+      throw error;
+    }
+    debugLog(`pixie: review turn ${Date.now() - startedAt}ms`);
+    return await this.snapshot(this.reviewRpc);
+  }
+
+  /** Publishes a finished review into the chat conversation exactly once per
+   * event; a crash between publishing and marking delivered replays safely. */
+  private async publishReview(task: PixieTask, review: SessionSnapshot): Promise<void> {
+    const event = `${task.id}:${task.revision}`;
+    const reply = [...review.entries].reverse().find(entry => (entry.message as { role?: string } | undefined)?.role === "assistant")?.message as { content?: string | Array<{ type?: string; text?: string }> } | undefined;
+    const parts = typeof reply?.content === "string" ? [reply.content]
+      : Array.isArray(reply?.content) ? reply.content.filter(part => part.type === "text").map(part => part.text ?? "")
+      : [];
+    const summary = parts.join("").trim().slice(0, 2000) || "The review finished without a textual conclusion.";
+    const content = `Delegated task review delivered (event ${event}).\n\n${summary}`;
+    try {
+      if (this.rpc.running) {
+        const entries = await this.rpc.request({ type: "get_entries" }) as { entries?: RawSessionEntry[] };
+        const published = (entries?.entries ?? []).some(entry => entry.type === "custom_message"
+          && entry.customType === "pixie.task-review" && String(entry.content ?? "").includes(event));
+        if (!published) await this.rpc.request({ type: "pixie.task.publish", content });
+        this.emit({ type: "pixie", payload: { type: "snapshot", payload: await this.snapshot() } });
+        return;
+      }
+    } catch (error) { debugLog("pixie: review publish", error); }
+    // No chat conversation is open (or its append failed): the notice keeps the result visible.
+    this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "info", message: content } } });
   }
   private starting?: Promise<SessionSnapshot>;
   /** Cumulative assistant content by part index, rebuilt from wire deltas. */
@@ -227,6 +345,7 @@ export class PixieRuntime {
     platform: PixiePlatform = {},
   ) {
     this.rpc = new PixieRpc(command => this.canvasCommand(command), platform);
+    this.reviewRpc = new PixieRpc(command => this.canvasCommand(command), platform);
     // Before any clear-or-boot can touch the session dirs: clearing first
     // and migrating afterwards would resurrect the wiped conversations.
     migrateLegacyWorkspace();
@@ -238,6 +357,24 @@ export class PixieRuntime {
       for (const waiter of this.idleWaiters) waiter.reject(error);
       this.idleWaiters.clear();
     });
+    this.reviewRpc.onEvent(event => this.onReviewWireEvent(event));
+    this.reviewRpc.onExit(error => {
+      for (const waiter of this.reviewIdle) waiter.reject(error);
+      this.reviewIdle.clear();
+    });
+  }
+
+  /** Review turns never stream to the chat surface; only their settlement matters. */
+  private onReviewWireEvent(event: RpcLine) {
+    if (event.type === "extension_error" && event.event === "send_message") {
+      for (const waiter of this.reviewIdle) waiter.reject(new Error(String(event.error)));
+      this.reviewIdle.clear();
+      return;
+    }
+    if (event.type === "agent_settled") {
+      for (const waiter of this.reviewIdle) waiter.resolve();
+      this.reviewIdle.clear();
+    }
   }
 
   private onWireEvent(event: RpcLine) {
@@ -353,18 +490,18 @@ export class PixieRuntime {
   }
 
   /** "provider/modelId" — the first slash splits; model ids may contain more. */
-  private async applyDefaultModel(): Promise<void> {
+  private async applyDefaultModel(rpc: PixieRpc = this.rpc): Promise<void> {
     const id = this.settings().defaultModel;
     if (!id || id === "default") return;
     const slash = id.indexOf("/");
     if (slash <= 0) return;
-    await this.rpc.request({ type: "set_model", provider: id.slice(0, slash), modelId: id.slice(slash + 1) });
+    await rpc.request({ type: "set_model", provider: id.slice(0, slash), modelId: id.slice(slash + 1) });
   }
 
-  private async snapshot(): Promise<SessionSnapshot> {
+  private async snapshot(rpc: PixieRpc = this.rpc): Promise<SessionSnapshot> {
     const [state, entries] = await Promise.all([
-      this.rpc.request({ type: "get_state" }) as Promise<RpcState>,
-      this.rpc.request({ type: "get_entries" }) as Promise<{ entries: RawSessionEntry[]; leafId: string | null }>,
+      rpc.request({ type: "get_state" }) as Promise<RpcState>,
+      rpc.request({ type: "get_entries" }) as Promise<{ entries: RawSessionEntry[]; leafId: string | null }>,
     ]);
     // A reply that lost its payload (a substrate or protocol mismatch) must
     // fail loudly instead of crashing with an opaque TypeError.
@@ -435,7 +572,10 @@ export class PixieRuntime {
     this.followUpsPaused = false;
     this.canvas = canvas;
     try {
-      return await this.sendTurn(input);
+      const settled = await this.sendTurn(input);
+      // A delivered chat turn proves the credentials work: resume paused reviews.
+      this.tasks.unblockAll();
+      return settled;
     } finally {
       this.canvas = undefined;
       this.source = undefined;
@@ -575,7 +715,8 @@ export class PixieRuntime {
         await this.rpc.stop();
       }
       this.tasks.clear();
-      for (const dir of sessionDirs()) rmSync(dir, { recursive: true, force: true });
+      await this.stopReview().catch(() => {});
+      for (const dir of [...sessionDirs(), ...pixieReviewSessionDirs()]) rmSync(dir, { recursive: true, force: true });
       return await this.ensure();
     } finally { this.lifecycle = false; }
   }
@@ -601,6 +742,7 @@ export class PixieRuntime {
       if (state.isStreaming || state.isCompacting) { this.reloadPending = true; return; }
       const resume = state.sessionFile;
       await this.rpc.stop();
+      await this.stopReview().catch(() => {}); // its next review re-reads the new prompt
       if (this.closed) return;
       await this.startAgent();
       if (this.closed) { await this.rpc.stop(); return; }
@@ -615,6 +757,7 @@ export class PixieRuntime {
     await this.starting?.catch(() => {});
     this.rpc.write({ type: "abort" });
     await this.rpc.stop();
+    await this.stopReview().catch(() => {});
     this.turnTiming = undefined;
     for (const waiter of this.idleWaiters) waiter.reject(new Error("Pixie was stopped"));
     this.idleWaiters.clear();

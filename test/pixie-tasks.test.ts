@@ -1,10 +1,11 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieTasks, taskCompletionPrompt, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/main/pixie-tasks.js";
+import { PixieTasks, taskCompletionPrompt, taskRetryPrompt, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/main/pixie-tasks.js";
 import { PixieRuntime, pixieWorkspace } from "../src/main/pixie-runtime.js";
+import { pixAgentDir, pixieReviewSessionDirs, pixieReviewWorkspace } from "../src/main/paths.js";
 import { canvasCommand } from "../src/shared/canvas.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
@@ -45,6 +46,27 @@ function setup(t: TestContext) {
   };
   journal.addHost(host);
   return { journal, file, host, calls, get current() { return current; }, set current(value: SessionSnapshot) { current = value; } };
+}
+
+/** Every saved review conversation file across its directory spellings. */
+function reviewConversationFiles(): string[] {
+  return pixieReviewSessionDirs().flatMap(directory => existsSync(directory)
+    ? readdirSync(directory).filter(name => name.endsWith(".jsonl")).map(name => join(directory, name))
+    : []);
+}
+/** How many times an event id is recorded across the review conversations.
+ * Lines are parsed, not matched raw: the stored JSONL escapes the quotes. */
+function recordedEventCount(id: string): number {
+  let count = 0;
+  for (const path of reviewConversationFiles())
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      if (!line.includes("pixie.task-event")) continue;
+      try {
+        const entry = JSON.parse(line) as { type?: string; content?: unknown };
+        if (entry.type === "custom_message" && String(entry.content ?? "").includes(`"eventId":"${id}"`)) count++;
+      } catch { /* a torn trailing line */ }
+    }
+  return count;
 }
 
 test("root delegation requires an empty session and retries preserve admission identity", async t => {
@@ -136,7 +158,8 @@ test("a failing task review backs off independently without blocking other compl
   let now = Date.now(), fail = true;
   t.mock.method(Date, "now", () => now);
   const attempts: string[] = [];
-  t.mock.method(runtime as any, "sendTurn", async (_input: unknown, event: PixieTaskSource) => {
+  t.mock.method(runtime as any, "reviewInbox", async () => new Set<string>());
+  t.mock.method(runtime as any, "runReview", async (_text: string, event: PixieTaskSource) => {
     attempts.push(event.id);
     if (event.id === `task:${first.id}:1` && fail) throw new Error("First task review failed");
     return snapshot();
@@ -192,7 +215,8 @@ test("a repeatedly failing review backs off and reports each cause once", async 
   });
   let now = Date.now(), message = "provider offline";
   t.mock.method(Date, "now", () => now);
-  t.mock.method(runtime as any, "sendTurn", async () => { throw new Error(message); });
+  t.mock.method(runtime as any, "reviewInbox", async () => new Set<string>());
+  t.mock.method(runtime as any, "runReview", async () => { throw new Error(message); });
   await runtime["checkTasks"]();
   assert.deepEqual(notices.map(text => text.includes("provider offline")), [true], "the first failure is reported");
   now += 60_000;
@@ -209,6 +233,134 @@ test("a repeatedly failing review backs off and reports each cause once", async 
   assert.equal(notices.length, 2, "a changed cause is a new error");
   assert.match(notices[1]!, /quota exceeded/);
   assert.equal(f.journal.get(task.id).retryAt, now + 60_000, "the new cause restarts from the base delay");
+});
+
+test("review failures persist their streak so a restart resumes the backoff", async t => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtimes: PixieRuntime[] = [];
+  const makeRuntime = () => {
+    const runtime = new PixieRuntime(() => {}, () => ({}));
+    runtime["taskJournal"] = f.journal;
+    t.mock.method(runtime as any, "reviewInbox", async () => new Set<string>());
+    t.mock.method(runtime as any, "runReview", async () => { throw new Error("provider offline"); });
+    runtimes.push(runtime);
+    return runtime;
+  };
+  t.after(async () => {
+    for (const runtime of runtimes) await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+  });
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  await makeRuntime()["checkTasks"]();
+  assert.equal(f.journal.get(task.id).attempts, 1);
+  assert.equal(f.journal.get(task.id).retryAt, now + 60_000);
+  now += 60_000;
+  // A restart must not reset the streak to a one-minute retry.
+  await makeRuntime()["checkTasks"]();
+  assert.equal(f.journal.get(task.id).attempts, 2);
+  assert.equal(f.journal.get(task.id).retryAt, now + 120_000);
+  assert.equal(JSON.parse(readFileSync(f.file, "utf8")).version, 1, "the journal version is unchanged");
+});
+
+test("an authentication failure pauses reviews until a later model turn succeeds", async t => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const notices: string[] = [];
+  const runtime = new PixieRuntime(event => {
+    if (event.type === "pixie" && (event.payload as { type?: string }).type === "notice")
+      notices.push(String((event.payload as { payload: { message?: string } }).payload.message));
+  }, () => ({}));
+  runtime["taskJournal"] = f.journal;
+  const attempts: string[] = [];
+  t.mock.method(runtime as any, "reviewInbox", async () => new Set<string>());
+  t.mock.method(runtime as any, "runReview", async (_text: string, event: PixieTaskSource) => {
+    attempts.push(event.id);
+    throw new Error("OAuth refresh failed for openai: OpenAI OAuth token request failed (400): invalid_grant");
+  });
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+  });
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  await runtime["checkTasks"]();
+  now += 60_000;
+  await runtime["checkTasks"]();
+  now += 60_000;
+  await runtime["checkTasks"]();
+  assert.equal(attempts.length, 1, "a paused review never re-enters the retry loop");
+  assert.equal(notices.length, 1, "the pause is reported once");
+  assert.match(f.journal.get(task.id).blockedReason!, /invalid_grant/);
+  assert.equal(f.journal.pending(), undefined);
+  // Any finished model turn — a chat reply or another task's review — resumes.
+  f.journal.unblockAll();
+  const resumed = f.journal.pending();
+  assert.equal(resumed!.id, task.id);
+  assert.ok(resumed!.retryAt! <= Date.now());
+});
+
+test("a recorded event resumes its review instead of being appended again", async t => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtime = new PixieRuntime(() => {}, () => ({}));
+  runtime["taskJournal"] = f.journal;
+  const prompts: string[] = [];
+  let inbox = new Set<string>();
+  t.mock.method(runtime as any, "reviewInbox", async () => inbox);
+  t.mock.method(runtime as any, "runReview", async (text: string) => { prompts.push(text); return snapshot(); });
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+  });
+  await runtime["checkTasks"]();
+  assert.ok(prompts[0]!.includes(`"eventId":"${task.id}:1"`), "the first attempt appends the full event");
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+  // The crash window between recording the event and marking it delivered:
+  // the durable inbox routes the retry to a resume, never a second append.
+  f.journal.delivery(task.id, task.revision, "pending", Date.now() - 1);
+  inbox = new Set([`${task.id}:${task.revision}`]);
+  await runtime["checkTasks"]();
+  assert.equal(prompts[1], taskRetryPrompt(f.journal.get(task.id)), "the retry resumes the recorded event");
+  assert.ok(!prompts[1]!.includes(`"eventId":"`), "the retry cannot re-mark the inbox");
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+});
+
+test("a review in flight refuses chat turns", async t => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtime = new PixieRuntime(() => {}, () => ({}));
+  runtime["taskJournal"] = f.journal;
+  let finish!: () => void;
+  t.mock.method(runtime as any, "reviewInbox", async () => new Set<string>());
+  t.mock.method(runtime as any, "runReview", () => new Promise<SessionSnapshot>(resolve => {
+    finish = () => resolve(snapshot());
+  }));
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+  });
+  const review = runtime["checkTasks"]();
+  for (let i = 0; i < 200 && !(runtime as any)["sending"]; i++)
+    await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal((runtime as any)["sending"], true, "the review is in flight");
+  await assert.rejects(runtime.send({ text: "hello" }), /already answering/);
+  finish();
+  await review;
+  assert.equal(f.journal.get(task.id).notification, "delivered");
 });
 
 test("task updates version pending context and cancellation suppresses stale follow-up", async t => {
@@ -377,6 +529,26 @@ test("load prunes terminal delegations past retention and caps receipts", async 
   assert.equal(new PixieTasks(f.file).loadError, undefined, "the pruned journal reloads cleanly");
 });
 
+test("journals saved before this fix load unchanged and gain the streak on failure", async t => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  // A pre-upgrade journal carries none of the fields this fix introduced.
+  const saved = JSON.parse(readFileSync(f.file, "utf8"));
+  for (const record of saved.tasks) {
+    delete record.attempts;
+    delete record.lastFailure;
+    delete record.blockedReason;
+  }
+  writeFileSync(f.file, JSON.stringify(saved));
+  const legacy = new PixieTasks(f.file);
+  assert.equal(legacy.pending()!.id, task.id);
+  assert.equal(legacy.failure(task.id, task.revision, "provider offline"), 1);
+  const reloaded = JSON.parse(readFileSync(f.file, "utf8"));
+  assert.equal(reloaded.version, 1, "the journal version is unchanged");
+  assert.equal(reloaded.tasks[0].attempts, 1, "the streak persists in the same version");
+});
+
 test("run replacement and lost admission are uncertain, never replayed as new work", async t => {
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
@@ -413,14 +585,15 @@ test("task schema works without a visible canvas and rejects ambiguous task targ
   assert.throws(() => canvasCommand({ action: "delegate", context: "a", purpose: " " }), /empty/);
 });
 
-test("Pixie stays free between dispatch and completion; a later turn restores intent and publishes its result", { timeout: 30_000 }, async t => {
+test("reviews run in an isolated conversation and publish back into the chat", { timeout: 30_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), "pixie-async-"));
   const previous = process.env.PIX_HOME; process.env.PIX_HOME = dir;
   let current = snapshot();
   let automatic: SessionSnapshot | undefined;
   const runtime = new PixieRuntime(event => {
-    const value = event.payload as { type: string; payload: SessionSnapshot };
-    if (value.type === "snapshot") automatic = value.payload;
+    if (event.type !== "pixie") return;
+    const value = event.payload as { type: string; payload: unknown };
+    if (value.type === "snapshot") automatic = value.payload as SessionSnapshot;
   }, () => ({ defaultModel: "faux/pixie-test", restoreLastConversation: false }));
   t.after(async () => {
     await runtime.close();
@@ -438,30 +611,46 @@ test("Pixie stays free between dispatch and completion; a later turn restores in
     export default pi => {
       const faux = fauxProvider({ models: [{ id: "pixie-test", contextWindow: 128000 }] });
       pi.registerProvider(faux.provider);
-      faux.setResponses([
+      // The review worker is a separate process with its own faux queue, so
+      // replies branch on the turn they answer instead of a shared order.
+      const chat = [
         fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" }),
         fauxAssistantMessage([fauxToolCall("canvas_delegate", ${JSON.stringify((({ action, ...args }) => args)(command))})], { stopReason: "toolUse" }),
         fauxAssistantMessage("Submitted; I can help with other questions."),
-        fauxAssistantMessage("Here is the unrelated answer."),
-        context => {
-          const event = context.messages.findLast(message => message.role === "user" || message.role === "custom");
-          const text = typeof event.content === "string" ? event.content : event.content.map(part => part.text ?? "").join("");
-          const data = JSON.parse(text.split("<delegation_event>\\n")[1].split("\\n</delegation_event>")[0]);
-          return fauxAssistantMessage([fauxToolCall("canvas_read", { taskId: data.task.id })], { stopReason: "toolUse" });
-        },
-        fauxAssistantMessage("The login task returned a failed compatibility check; it is incomplete.")
-      ]);
+        fauxAssistantMessage("Here is the unrelated answer.")
+      ];
+      let ci = 0, eventTurns = 0;
+      const dispatch = context => {
+        const last = context.messages.findLast(message => message.role === "user" || message.role === "custom");
+        const text = typeof last.content === "string" ? last.content : last.content.map(part => part.text ?? "").join("");
+        // The review worker restarts between batches, so replies key on the
+        // prompt they answer — not on an order that resets with the process.
+        if (text.startsWith("A delegated PiX run needs your attention")) {
+          if (eventTurns++ === 0) {
+            const data = JSON.parse(text.split("<delegation_event>\\n")[1].split("\\n</delegation_event>")[0]);
+            return fauxAssistantMessage([fauxToolCall("canvas_read", { taskId: data.task.id })], { stopReason: "toolUse" });
+          }
+          return fauxAssistantMessage("The login task returned a failed compatibility check; it is incomplete.");
+        }
+        if (text.startsWith("A completion review for delegation task"))
+          return fauxAssistantMessage("Resumed review: the compatibility check still fails; the work remains incomplete.");
+        return chat[Math.min(ci++, chat.length - 1)];
+      };
+      faux.setResponses(Array.from({ length: 50 }, () => dispatch));
     }
   `);
-  t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), {
-    PI_CODING_AGENT_DIR: join(dir, "agent"), PI_OFFLINE: "1",
-  }, { extensions: [extension], noSkills: true, noPromptTemplates: true }));
+  const workerEnv = { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" };
+  const workerOptions = { extensions: [extension], noSkills: true, noPromptTemplates: true };
+  t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), workerEnv, workerOptions));
+  t.mock.method(runtime as any, "startReviewAgent", async () => runtime["reviewRpc"].start(pixieReviewWorkspace(), workerEnv, workerOptions));
   await runtime.send({ text: source.text }, async () => ({ context: "canvas-1", project, session: { path: target.session } }));
   const task = runtime.tasks.list()[0]!;
   assert.equal(task.state, "running");
   assert.equal(runtime.busy, false);
-  await runtime.send({ text: "An unrelated coordination question" });
+  const question = await runtime.send({ text: "An unrelated coordination question" });
   assert.equal(runtime.busy, false);
+  assert.ok(!question.entries.some(entry => entry.type === "custom_message" && entry.customType === "pixie.task-event"),
+    "the chat conversation never receives task events");
   // Completion while another turn owns Pixie remains queued without entering it.
   runtime["sending"] = true;
   current = snapshot(task.requestId, "idle");
@@ -471,18 +660,25 @@ test("Pixie stays free between dispatch and completion; a later turn restores in
   runtime["sending"] = false;
   await runtime["checkTasks"]();
   assert.equal(runtime.tasks.get(task.id).notification, "delivered");
-  assert.ok(automatic);
-  const transcript = JSON.stringify(automatic);
-  assert.match(transcript, /Fix login and preserve old clients/);
-  assert.match(transcript, /Login and compatibility tests pass/);
-  assert.match(transcript, /unrelated coordination question/);
-  assert.match(transcript, /failed compatibility check/);
-  const reviewed = automatic as SessionSnapshot;
-  const event = reviewed.entries.find(entry => entry.type === "custom_message" && entry.customType === "pixie.task-event");
-  assert.equal(event?.display, false);
-  assert.ok(!reviewed.projection.messages.some(message => message.text.includes("<delegation_event>")));
-  assert.notEqual(reviewed.projection.messages.at(-1)?.turnId,
-    reviewed.projection.messages.find(message => message.text === "An unrelated coordination question")?.turnId);
+  // The event and its review live in the isolated review conversation...
+  assert.equal(recordedEventCount(`${task.id}:1`), 1, "exactly one recorded event");
+  // ...while the chat only receives the published conclusion — no raw event,
+  // no <delegation_event> instructions, nothing a later turn could inherit.
+  const published = automatic!.entries.filter(entry => entry.type === "custom_message" && entry.customType === "pixie.task-review");
+  assert.equal(published.length, 1);
+  assert.equal(published[0]!.display, true);
+  assert.match(String(published[0]!.content), /failed compatibility check/);
+  assert.ok(!automatic!.entries.some(entry => entry.type === "custom_message" && entry.customType === "pixie.task-event"));
+  assert.ok(!automatic!.projection.messages.some(message => message.text.includes("<delegation_event>")));
+  // Crash window: delivered was never marked after publishing. The retry must
+  // resume the recorded event instead of appending it again, and publishing
+  // replays idempotently into the chat.
+  runtime.tasks.delivery(task.id, task.revision, "pending", Date.now() - 1);
+  await runtime["checkTasks"]();
+  assert.equal(runtime.tasks.get(task.id).notification, "delivered");
+  assert.equal(recordedEventCount(`${task.id}:1`), 1, "the retry resumed the recorded event");
+  assert.equal((await runtime["snapshot"]()).entries.filter(entry => entry.type === "custom_message"
+    && entry.customType === "pixie.task-review").length, 1, "publishing replays idempotently");
 });
 
 test("concurrent delegation and controls admit each mutation only once", async t => {
@@ -614,7 +810,7 @@ test("task follow-ups use only the live extension after new, switch, reload and 
     export default pi => {
       const faux = fauxProvider({ models: [{ id: "lifecycle-test", contextWindow: 128000 }] });
       pi.registerProvider(faux.provider);
-      faux.setResponses(Array.from({ length: 20 }, () => fauxAssistantMessage("Reviewed the delegated result.")));
+      faux.setResponses(Array.from({ length: 50 }, () => fauxAssistantMessage("Reviewed the delegated result.")));
     }
   `);
   let current = snapshot();
@@ -630,9 +826,10 @@ test("task follow-ups use only the live extension after new, switch, reload and 
     }, () => ({ defaultModel: "faux/lifecycle-test", restoreLastConversation: true }));
     runtimes.push(runtime);
     t.mock.method(runtime as any, "startMonitoring", () => {});
-    t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), {
-      PI_CODING_AGENT_DIR: join(dir, "agent"), PI_OFFLINE: "1",
-    }, { extensions: [extension], noSkills: true, noPromptTemplates: true }));
+    const workerEnv = { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" };
+    const workerOptions = { extensions: [extension], noSkills: true, noPromptTemplates: true };
+    t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), workerEnv, workerOptions));
+    t.mock.method(runtime as any, "startReviewAgent", async () => runtime["reviewRpc"].start(pixieReviewWorkspace(), workerEnv, workerOptions));
     runtime.registerTaskHost({
       available: () => true, snapshot: async () => current,
       control: async (_target, input) => {
@@ -658,10 +855,13 @@ test("task follow-ups use only the live extension after new, switch, reload and 
     assert.deepEqual(notices, [], `${label}: no stale extension errors`);
     assert.equal(runtime.tasks.get(task.id).notification, "delivered", label);
     assert.equal(runtime.busy, false);
-    assert.ok(automatic);
-    const events = (automatic as SessionSnapshot).entries.filter(entry =>
-      entry.type === "custom_message" && String(entry.content).includes(`"eventId":"${task.id}:1"`));
-    assert.equal(events.length, 1, `${label}: one event, not one per old listener`);
+    assert.ok(automatic, label);
+    assert.equal(recordedEventCount(`${task.id}:1`), 1, `${label}: one event, not one per old listener`);
+    assert.ok((automatic as SessionSnapshot).entries.some(entry => entry.type === "custom_message"
+      && entry.customType === "pixie.task-review" && String(entry.content).includes(`${task.id}:1`)),
+      `${label}: the review is published into the chat`);
+    assert.ok(!(automatic as SessionSnapshot).entries.some(entry => entry.type === "custom_message"
+      && entry.customType === "pixie.task-event"), `${label}: the chat never receives the raw event`);
   };
   await runtime.newSession();
   await followUp("new-session");
@@ -673,6 +873,88 @@ test("task follow-ups use only the live extension after new, switch, reload and 
   runtime = createRuntime();
   await runtime.ensure();
   await followUp("restore");
+});
+
+test("a failed review never leaks into the chat and a hello stays a hello", { timeout: 30_000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "pixie-async-"));
+  const previous = process.env.PIX_HOME; process.env.PIX_HOME = dir;
+  mkdirSync(join(pixAgentDir()), { recursive: true });
+  // Scripted provider errors must surface, not be retried into the next response.
+  writeFileSync(join(pixAgentDir(), "settings.json"), JSON.stringify({ retry: { enabled: false } }));
+  let current = snapshot();
+  let automatic: SessionSnapshot | undefined;
+  const runtime = new PixieRuntime(event => {
+    if (event.type === "pixie" && (event.payload as { type?: string }).type === "snapshot")
+      automatic = (event.payload as { payload: SessionSnapshot }).payload;
+  }, () => ({ defaultModel: "faux/pixie-test", restoreLastConversation: false }));
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  runtime.registerTaskHost({
+    available: () => true, snapshot: async () => current,
+    control: async (_target, input) => { current = snapshot((input as { requestId: string }).requestId); return current; },
+    read: async () => ({ text: "Compatibility test failed; work is incomplete." }),
+  });
+  const extension = join(dir, "faux.mjs");
+  writeFileSync(extension, `
+    import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "pixie-test", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      // The review worker is a separate process with its own faux queue, so
+      // replies branch on the turn they answer instead of a shared order.
+      const chat = [
+        fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxToolCall("canvas_delegate", ${JSON.stringify((({ action, ...args }) => args)(command))})], { stopReason: "toolUse" }),
+        fauxAssistantMessage("Submitted."),
+        fauxAssistantMessage("Hello!")
+      ];
+      const reviewFailure = fauxAssistantMessage("The transport hiccuped.", { stopReason: "error", errorMessage: "fetch failed" });
+      const reviewDone = fauxAssistantMessage("The login task returned a failed compatibility check; it is incomplete.");
+      let ci = 0;
+      const dispatch = context => {
+        const last = context.messages.findLast(message => message.role === "user" || message.role === "custom");
+        const text = typeof last.content === "string" ? last.content : last.content.map(part => part.text ?? "").join("");
+        // The review worker restarts between batches, so replies key on the
+        // prompt they answer — not on an order that resets with the process.
+        if (text.startsWith("A delegated PiX run needs your attention")) return reviewFailure;
+        if (text.startsWith("A completion review for delegation task")) return reviewDone;
+        return chat[Math.min(ci++, chat.length - 1)];
+      };
+      faux.setResponses(Array.from({ length: 50 }, () => dispatch));
+    }
+  `);
+  const workerEnv = { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" };
+  const workerOptions = { extensions: [extension], noSkills: true, noPromptTemplates: true };
+  t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), workerEnv, workerOptions));
+  t.mock.method(runtime as any, "startReviewAgent", async () => runtime["reviewRpc"].start(pixieReviewWorkspace(), workerEnv, workerOptions));
+  await runtime.send({ text: source.text }, async () => ({ context: "canvas-1", project, session: { path: target.session } }));
+  const task = runtime.tasks.list()[0]!;
+  current = snapshot(task.requestId, "idle");
+  await runtime["checkTasks"]();
+  const failed = runtime.tasks.get(task.id);
+  assert.equal(failed.notification, "pending");
+  assert.equal(failed.attempts, 1, "a transient failure is recorded once");
+  assert.ok(failed.retryAt! > Date.now(), "a transient failure backs off");
+  assert.equal(recordedEventCount(`${task.id}:1`), 1, "the failing attempt still recorded its event exactly once");
+  // The user's hello cannot inherit the unfinished review: it runs in the
+  // chat conversation, which the review never touched.
+  const hello = await runtime.send({ text: "hello" });
+  assert.equal(hello.projection.messages.filter(message => message.role === "assistant").at(-1)!.text, "Hello!");
+  assert.ok(!hello.entries.some(entry => entry.type === "custom_message" && entry.customType === "pixie.task-event"),
+    "the chat conversation stays free of task events");
+  assert.ok(!hello.entries.some(entry => entry.type === "custom_message" && entry.customType === "pixie.task-review"),
+    "nothing is published while the review is unfinished");
+  // Once the backoff expires, the retry resumes the recorded event and the
+  // finished review is published into the chat exactly once.
+  runtime.tasks.delivery(task.id, task.revision, "pending", Date.now() - 1);
+  await runtime["checkTasks"]();
+  assert.equal(runtime.tasks.get(task.id).notification, "delivered");
+  assert.equal(recordedEventCount(`${task.id}:1`), 1, "the retry resumed instead of appending");
+  assert.ok(automatic!.entries.some(entry => entry.type === "custom_message" && entry.customType === "pixie.task-review"
+    && String(entry.content).includes(`${task.id}:1`)), "the finished review is published into the chat");
 });
 
 
