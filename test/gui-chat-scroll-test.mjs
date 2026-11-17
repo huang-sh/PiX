@@ -4,7 +4,8 @@
 // at the earliest turns or force-unpin following. Also verifies a reader who
 // scrolled up is left alone. Reproduces the "scrollbar jumps to the earliest
 // turn during tool updates" report.
-import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { spawnGuiTest } from "./lib/gui-test-process.mjs";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -119,9 +120,11 @@ class Cdp {
 }
 
 let stderr = "";
+let app;
+let desktop;
 async function launch() {
   const port = 9900 + Math.floor(Math.random() * 90);
-  const child = spawn(electron, [
+  desktop = spawnGuiTest(electron, [
     "--no-sandbox",
     "--disable-gpu",
     `--user-data-dir=${join(testHome, "electron")}`,
@@ -132,12 +135,15 @@ async function launch() {
     env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: workspace, PI_OFFLINE: "1" },
     windowsHide: true,
   });
+  const { child } = desktop;
   child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+  await once(child, "spawn");
   const cdp = await retry(async () => {
     const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
     const page = list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
     if (!page) throw new Error("no page target yet");
     const cdp = new Cdp(page.webSocketDebuggerUrl);
+    app = { cdp };
     await cdp.open();
     await cdp.send("Runtime.enable");
     return cdp;
@@ -151,7 +157,7 @@ async function launch() {
   // the transcript instead of the graph pane.
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 2300, height: 1400, deviceScaleFactor: 1, mobile: false });
   await new Promise(r => setTimeout(r, 300));
-  return { child, cdp };
+  return { cdp };
 }
 
 const session = (expression) => `(() => {
@@ -177,7 +183,6 @@ const readScroll = (cdp) => cdp.evaluate(`(() => new Promise(resolve => {
   }));
 }))()`);
 
-let app;
 try {
   app = await launch();
   const { cdp } = app;
@@ -451,8 +456,9 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  await app?.cdp.close();
-  app?.child.kill();
+  // Stop the desktop even if launch or the debugger connection failed.
+  try { await desktop?.stop(); }
+  finally { await app?.cdp.close(); }
 }
 if (process.exitCode) {
   console.error(`chat scroll check failed${stderr ? `\nstderr tail:\n${stderr.slice(-2000)}` : ""}`);

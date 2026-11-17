@@ -18,7 +18,7 @@
     "test:wsl:upgrade": "npm run build:server && node test/wsl-upgrade-test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.app.json",
     "build": "npm run build:server && electron-vite build",
-    "test": "node scripts/clean-test-out.mjs && tsc -p tsconfig.test.json && node --test out-test/test/*.test.js && npm run test:renderer && npm run test:terminal && npm run test:installation",
+    "test": "node scripts/clean-test-out.mjs && tsc -p tsconfig.test.json && node --test out-test/test/*.test.js && node --test test/gui-test-process.test.mjs && npm run test:renderer && npm run test:terminal && npm run test:installation",
     "test:renderer": "vitest run --config vitest.config.ts",
     "test:terminal": "node test/electron-pty-test.mjs",
     "test:pi": "node test/pi-session-test.mjs",
