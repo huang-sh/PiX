@@ -1030,7 +1030,12 @@ test("independent branches persist without merging; export during a run preserve
   const cwd = join(home, "workspace"); mkdirSync(cwd);
   const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
   const summaryInputs: string[] = [];
-  const summaryServer = await archiveHttpFixture(input => { summaryInputs.push(input); return "Conversation summary"; });
+  const summaryServer = await archiveHttpFixture(input => {
+    // Session overviews include pending node titles; only interval requests
+    // consume source turns, whose isolation is asserted below.
+    if (!input.includes("Write a concise session summary from the complete summaryTree.")) summaryInputs.push(input);
+    return "Conversation summary";
+  });
   summaryServer.install(join(home, ".pix", "agent"));
   runtime.setConversationArchiveEnabled(true);
   const sessionOptions = runtime["sessionServicesOptions"].bind(runtime);

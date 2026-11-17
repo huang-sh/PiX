@@ -30,6 +30,7 @@ installHttpProxy(() => {
   catch { return undefined; }
 }, undefined, process.env, resolveSystemProxy);
 const { generateConversationArchive } = await import("./conversation-archive-service.js");
+const { drainSummaryUsage } = await import("./conversation-archive-model.js");
 const jobs = new Map<string, AbortController>();
 const running = new Set<Promise<void>>();
 const sessions = new Map<string, Promise<void>>();
@@ -62,6 +63,6 @@ if (process.argv[2] === "--once") {
   process.once("disconnect", () => {
     for (const finish of proxyRequests.values()) finish({ error: "Summary host disconnected" });
     for (const abort of jobs.values()) abort.abort();
-    void Promise.allSettled(running).finally(() => process.exit(0));
+    void Promise.allSettled(running).then(() => drainSummaryUsage()).finally(() => process.exit(0));
   });
 }

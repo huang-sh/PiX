@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { ARCHIVE_PROMPT_VERSION, archiveConversationTree, archiveIntervals, archiveProjectDirectory, fitArchiveNames, summarizeArchiveInput, type ArchiveSummarizer } from "../src/main/conversation-archive.js";
 import { convertToLlm, serializeConversation, generateSummary } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -50,7 +52,8 @@ function fixture(t: test.TestContext) {
   const root = mkdtempSync(join(tmpdir(), "pix-archive-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const inputs: string[] = [];
-  const agent: ArchiveSummarizer = { model: "faux/test", summarize: async messages => {
+  const agent: ArchiveSummarizer = { model: "faux/test", summarize: async (messages, _boundary, scope) => {
+    if (scope === "session") return "Session overview.";
     const input = serialize(messages);
     inputs.push(input);
     return `## Result\n${createHash("sha256").update(input).digest("hex")}`;
@@ -68,6 +71,149 @@ function nodeDirectories(path: string): Map<string, string> {
   return result;
 }
 
+test("the same imported session identity can generate in different projects concurrently", async t => {
+  const a = fixture(t), b = fixture(t);
+  a.projectPath = "/project-a"; b.projectPath = "/project-b";
+  const results = await Promise.allSettled([archiveConversationTree(a), archiveConversationTree(b)]);
+  for (const result of results) {
+    assert.equal(result.status, "fulfilled", result.status === "rejected" ? String(result.reason) : "");
+    if (result.status === "fulfilled") assert.equal(result.value.nodeCount, 3);
+  }
+});
+
+test("sanitized sibling identities cannot overwrite each other's summary directories", async t => {
+  const f = fixture(t);
+  f.data.entries = [
+    message("root", null, "user", "Investigate"), message("reply", "root", "assistant", "Two branches"),
+    message("a:b", "reply", "user", "Same branch"), message("ar", "a:b", "assistant", "A failed"),
+    message("a/b", "reply", "user", "Same branch"), message("br", "a/b", "assistant", "B passed"),
+  ];
+  const result = await archiveConversationTree(f), dirs = nodeDirectories(result.path);
+  assert.equal(dirs.size, 3);
+  assert.notEqual(dirs.get("turn:a:b"), dirs.get("turn:a/b"));
+  const first = JSON.parse(readFileSync(join(dirs.get("turn:a:b")!, "meta.json"), "utf8"));
+  const second = JSON.parse(readFileSync(join(dirs.get("turn:a/b")!, "meta.json"), "utf8"));
+  assert.notEqual(first.summary, second.summary);
+  assert.equal((await archiveConversationTree(f)).generated, 0);
+});
+
+test("archive paths respect individual directory component limits", async t => {
+  const f = fixture(t);
+  f.projectPath = "/" + ["p".repeat(100), "q".repeat(100), "r".repeat(100)].join("/");
+  const id = "x".repeat(240);
+  f.data.entries = [message(id, null, "user", "A descriptive root task"), message("reply", id, "assistant", "Evidence")];
+  const result = await archiveConversationTree(f);
+  assert.ok(Buffer.byteLength(basename(dirname(dirname(result.path)))) <= 255);
+  const dirs = nodeDirectories(result.path);
+  assert.equal(dirs.size, 1);
+  assert.ok(Buffer.byteLength(basename(dirs.values().next().value!)) <= 255);
+  assert.equal((await archiveConversationTree(f)).generated, 0);
+});
+
+test("same-title sessions with long imported identities keep valid distinct directories", async t => {
+  const f = fixture(t);
+  const first = await archiveConversationTree(f);
+  f.data.header.id = "x".repeat(240);
+  const second = await archiveConversationTree(f);
+  assert.notEqual(first.path, second.path);
+  assert.ok(existsSync(first.path));
+  assert.ok(Buffer.byteLength(basename(dirname(second.path))) <= 255);
+  assert.equal((await archiveConversationTree(f)).generated, 0);
+});
+
+test("quarantine accepts legacy session directories near the component limit", async t => {
+  const f = fixture(t), first = await archiveConversationTree(f);
+  const projectDir = dirname(dirname(first.path)), duplicate = join(projectDir, "d".repeat(250));
+  cpSync(dirname(first.path), duplicate, { recursive: true });
+  const result = await archiveConversationTree(f);
+  assert.equal(result.generated, 0);
+  assert.ok(existsSync(result.path));
+  assert.ok(!existsSync(duplicate));
+  const quarantined = readdirSync(projectDir).find(name => name.startsWith(".duplicate-"));
+  assert.ok(quarantined);
+  assert.equal(JSON.parse(readFileSync(join(projectDir, quarantined, "meta.json"), "utf8")).sessionId, f.data.header.id);
+});
+
+test("a title collision during generation keeps the published tree within its path budget", { skip: process.platform === "win32" }, async t => {
+  const f = fixture(t), limit = process.platform === "darwin" ? 1000 : 4000;
+  const budget = limit - 300;
+  while (Buffer.byteLength(f.root) < budget)
+    f.root = join(f.root, "p".repeat(Math.max(1, Math.min(100, budget - Buffer.byteLength(f.root) - 1))));
+  mkdirSync(f.root, { recursive: true });
+  const id = "r".repeat(200);
+  f.data.entries = [message(id, null, "user", "Investigate the bug"), message("reply", id, "assistant", "Evidence")];
+  const sibling = structuredClone(f.data);
+  sibling.header.id = "s".repeat(180);
+  let published = false;
+  const agent = { ...f.agent, summarize: async (...args: Parameters<ArchiveSummarizer["summarize"]>) => {
+    if (!published) { published = true; await archiveConversationTree(f); }
+    return f.agent.summarize(...args);
+  } };
+  const second = await archiveConversationTree({ ...f, data: sibling, agent });
+  for (const path of nodeDirectories(second.path).values())
+    assert.ok(Buffer.byteLength(join(path, "index.md")) <= limit);
+  assert.equal((await archiveConversationTree({ ...f, data: sibling })).generated, 0);
+});
+
+test("project-index publication failure rolls back a renamed session and its links", async t => {
+  const f = fixture(t), first = await archiveConversationTree(f);
+  const projectIndex = join(dirname(dirname(first.path)), "index.md");
+  const previous = readFileSync(projectIndex, "utf8"), session = readFileSync(first.path, "utf8");
+  f.data.entries.push({ type: "session_info", id: "renamed", parentId: "br", timestamp: "", name: "Renamed session" });
+  const rename = fsPromises.rename;
+  t.mock.method(fsPromises, "rename", async (from: Parameters<typeof rename>[0], to: Parameters<typeof rename>[1]) => {
+    if (to === projectIndex) throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(archiveConversationTree(f), /Disk full/);
+    assert.equal(readFileSync(projectIndex, "utf8"), previous);
+    assert.equal(readFileSync(first.path, "utf8"), session);
+    assert.equal(existsSync(join(dirname(projectIndex), "Renamed session")), false);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.equal((await archiveConversationTree(f)).generated, 0);
+});
+
+for (const installed of [false, true]) test(`crash recovery repairs project links before model failure (installed=${installed})`, async t => {
+  const f = fixture(t), first = await archiveConversationTree(f);
+  const projectDir = dirname(dirname(first.path));
+  const backup = join(projectDir, `.previous-${createHash("sha256").update(JSON.stringify(f.data.header.id)).digest("hex").slice(0, 20)}`);
+  // Filesystem states left by SIGKILL before/after installing a renamed session.
+  renameSync(dirname(first.path), backup);
+  if (installed) cpSync(backup, join(projectDir, "New title"), { recursive: true });
+  f.data.entries.push({ type: "session_info", id: "rename", parentId: "br", timestamp: "", name: "New title" });
+  f.data.entries[1]!.message = { role: "assistant", content: [{ type: "text", text: "Changed evidence" }] };
+  f.agent.summarize = async () => { throw new Error("Model unavailable after restart"); };
+  const rename = fsPromises.rename;
+  t.mock.method(fsPromises, "rename", async (from: Parameters<typeof rename>[0], to: Parameters<typeof rename>[1]) => {
+    if (to === join(projectDir, "index.md")) throw new Error("Index unavailable during recovery");
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(archiveConversationTree(f), /Index unavailable/);
+    assert.ok(existsSync(backup), "failed navigation recovery must retain its retry marker and backup");
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  await assert.rejects(archiveConversationTree(f), /Model unavailable/);
+  const index = readFileSync(join(projectDir, "index.md"), "utf8");
+  const targets = [...index.matchAll(/\]\((\.\/[^)]+)\)/g)].map(match => match[1]!);
+  assert.equal(targets.length, 1);
+  for (const target of targets) assert.ok(existsSync(join(projectDir, decodeURIComponent(target))), target);
+});
+
+test("archive markdown destinations encode unmatched parentheses in semantic names", async t => {
+  const f = fixture(t);
+  f.data.entries[0]!.message = { role: "user", content: "Investigate ) # bug" };
+  const result = await archiveConversationTree(f);
+  for (const path of [result.path, join(dirname(dirname(result.path)), "index.md")]) {
+    const markdown = readFileSync(path, "utf8");
+    assert.ok(markdown.includes("%29"));
+    for (const [, target] of markdown.matchAll(/\]\((\.\/[^\n]+?)\)/g))
+      assert.ok(existsSync(join(dirname(path), decodeURIComponent(target!))), target);
+  }
+});
+
 test("archive mirrors the graph, owns metadata/navigation, and reuses unchanged summaries", async t => {
   const f = fixture(t);
   const before = JSON.stringify(f.data);
@@ -82,7 +228,7 @@ test("archive mirrors the graph, owns metadata/navigation, and reuses unchanged 
   assert.deepEqual(sessionMeta.unsummarizedNodes.map((node: any) => node.id).sort(),
     ["turn:a-next", "turn:b-next"]);
   assert.deepEqual(sessionMeta.summarySourceNodeIds, ["turn:root", "turn:a", "turn:b"]);
-  assert.equal(sessionMeta.summaryFormat, "tree");
+  assert.equal(sessionMeta.summaryFormat, "routing-tree");
   const [rootSummary] = sessionMeta.summaryTree;
   assert.equal(rootSummary.nodeId, "turn:root");
   assert.deepEqual(rootSummary.children.map((node: any) => [node.nodeId, node.parentId]), [
@@ -93,7 +239,7 @@ test("archive mirrors the graph, owns metadata/navigation, and reuses unchanged 
     assert.equal(node.summary, meta.summary);
   }
   assert.ok(readFileSync(first.path, "utf8").includes(sessionMeta.summary));
-  assert.equal(f.inputs.length, 3, "only interval summaries call the model");
+  assert.equal(f.inputs.length, 3, "three interval inputs, separate from the session overview");
   assert.equal(dirname(dirs.get("turn:a")!), dirs.get("turn:root"));
   assert.equal(dirname(dirs.get("turn:b")!), dirs.get("turn:root"));
   const aMeta = JSON.parse(readFileSync(join(dirs.get("turn:a")!, "meta.json"), "utf8"));
@@ -125,7 +271,8 @@ test("session summary preserves nested sibling decisions and replaces legacy fla
     "Retain A": "## Decision\nKeep A in this branch.",
   };
   const requests: AgentMessage[][] = [];
-  f.agent.summarize = async messages => {
+  f.agent.summarize = async (messages, _boundary, scope) => {
+    if (scope === "session") return "Shared constraints and branch-specific decisions.";
     requests.push(messages);
     assert.equal(messages.length, 1, "siblings never share a model request");
     const first = messages[0];
@@ -145,8 +292,8 @@ test("session summary preserves nested sibling decisions and replaces legacy fla
   const markdown = readFileSync(first.path, "utf8");
   assert.match(markdown, /^    - \*\*\[Abandon A\]/m);
   assert.match(markdown, /^    - \*\*\[Retain A\]/m);
-  assert.match(markdown, /^      > Abandon A in this branch\./m);
-  assert.match(markdown, /^      > Keep A in this branch\./m);
+  assert.match(markdown, /^      > Decisions: Abandon A in this branch\./m);
+  assert.match(markdown, /^      > Decisions: Keep A in this branch\./m);
   writeFileSync(metaPath, JSON.stringify({ ...meta, schemaVersion: 5, summaryTree: undefined,
     summaryFormat: undefined, summaryInputHash: "legacy-flat-input", summary: "A is globally abandoned" }));
   writeFileSync(first.path, "A is globally abandoned");
@@ -161,7 +308,8 @@ test("switching summary models preserves legacy and current caches and their ori
   const f = fixture(t);
   const messagesByLeaf = new Map<string, AgentMessage[]>();
   const summarize = f.agent.summarize;
-  f.agent.summarize = async (messages, leaf) => {
+  f.agent.summarize = async (messages, leaf, scope) => {
+    if (scope === "session") return summarize(messages, leaf, scope);
     messagesByLeaf.set(leaf, messages);
     return summarize(messages, leaf);
   };
@@ -280,7 +428,7 @@ test("context overflow propagates without partial requests or replacing the inst
   f.data.entries.find(entry => entry.id === "ar")!.message = { role: "assistant", content: [{ type: "text", text: longText }] };
   const requests: string[] = [];
   const overflow = new Error("Maximum context length exceeded");
-  await assert.rejects(archiveConversationTree({ ...f, agent: { ...f.agent, summarize: async (input, boundaryId) => {
+  await assert.rejects(archiveConversationTree({ ...f, agent: { ...f.agent, summarize: async (input, boundaryId, scope) => {
     requests.push(serialize(input)); throw overflow;
   } } }), error => error === overflow);
   assert.equal(requests.length, 1);
@@ -486,9 +634,16 @@ test("summary uses Pi compact's prompt, serialization, file tracking and transpo
   assert.ok(text.includes("characters truncated"));
   for (const hidden of ["PRIVATE_THINKING", "HIDDEN_TAIL", "HIDDEN_BASH", "untouched"]) assert.ok(!text.includes(hidden));
   assert.ok(text.includes("Custom context"));
+  await agent.summarize([{ role: "user", content: JSON.stringify({ summaryTree: [
+    { summary: "Evidence ".repeat(1000) + "FULL_TREE_TAIL" },
+  ] }), timestamp: 0 }], "session", "session");
+  const overviewInput = JSON.stringify(requests[2].context.messages);
+  assert.ok(overviewInput.includes("Write a concise session summary from the complete summaryTree."));
+  assert.ok(overviewInput.includes("FULL_TREE_TAIL"));
+  assert.equal(requests[2].options.maxTokens, undefined);
   abort.abort();
   await assert.rejects(agent.summarize(selected, "boundary"));
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
 });
 
 test("graph control snapshots full sources and validates graph identity", async t => {
@@ -507,6 +662,22 @@ test("graph control snapshots full sources and validates graph identity", async 
   assert.equal(runtime.busy, false);
   assert.deepEqual(validateRouteInput("agent.control", { action: "archiveConversation", graphId: main }), { action: "archiveConversation", graphId: main });
   assert.throws(() => validateRouteInput("agent.control", { action: "archiveConversation" }), /graphId/);
+});
+
+test("manual summary immediately after opening waits for extension startup", async t => {
+  const f = fixture(t), main = join(f.root, "main.jsonl");
+  const runtime = new GraphRuntime(f.root, null, () => {}, async () => {});
+  runtime.graph = new GraphFiles(main);
+  runtime.state = (() => ({ isStreaming: false })) as typeof runtime.state;
+  (runtime as any).testSummarizer = async () => f.agent;
+  fakeGeneration(runtime, f);
+  let ready!: () => void;
+  (runtime as any).extensionStartup = new Promise<void>(resolve => { ready = resolve; });
+  const result = runtime.control({ action: "archiveConversation", graphId: main });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.inputs.length, 0);
+  activateArchive(runtime); ready();
+  assert.equal((await result as { nodeCount: number }).nodeCount, 3);
 });
 
 function automaticFixture(t: test.TestContext) {
@@ -597,9 +768,9 @@ test("changes during generation schedule a follow-up immediately and manual refr
   const gate = new Promise<void>(resolve => { release = resolve; });
   t.after(() => release());
   let first = true;
-  (f.runtime as any).testSummarizer = async () => ({ ...f.agent, summarize: async (input: AgentMessage[], boundaryId: string) => {
+  (f.runtime as any).testSummarizer = async () => ({ ...f.agent, summarize: async (input: AgentMessage[], boundaryId: string, scope?: "interval" | "session") => {
     if (first) { first = false; await gate; }
-    return f.agent.summarize(input, boundaryId);
+    return f.agent.summarize(input, boundaryId, scope);
   } });
   f.settled();
   await f.flush();
@@ -660,8 +831,8 @@ test("different sessions in one project can generate concurrently", async t => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   t.after(() => release());
-  const first = archiveConversationTree({ ...f, agent: { ...f.agent, summarize: async (input, boundaryId) => {
-    await gate; return f.agent.summarize(input, boundaryId);
+  const first = archiveConversationTree({ ...f, agent: { ...f.agent, summarize: async (input, boundaryId, scope) => {
+    await gate; return f.agent.summarize(input, boundaryId, scope);
   } } });
   await assert.rejects(archiveConversationTree(f), /already being generated for this session/);
   const secondData = structuredClone(f.data);
@@ -671,14 +842,166 @@ test("different sessions in one project can generate concurrently", async t => {
   release();
   const completed = await first;
   const projectIndex = readFileSync(join(dirname(dirname(completed.path)), "index.md"), "utf8");
-  assert.match(projectIndex, /\[second\]\(\.\/second\/index\.md\)/, "both concurrent sessions appear under readable names");
-  assert.match(projectIndex, /\[main\]\(\.\/main\/index\.md\)/);
+  assert.ok(projectIndex.includes(`/index.md)`));
+  assert.ok(projectIndex.includes("/sessions/second.jsonl"));
+  assert.ok(projectIndex.includes("/sessions/main.jsonl"));
+  assert.equal((projectIndex.match(/^- \[Investigate the bug\]/gm) ?? []).length, 2);
 });
 
 const sessionInfo = (id: string, name: string): RawSessionEntry =>
   ({ type: "session_info", id, parentId: "b-next", timestamp: "2026-11-13T00:00:00Z", name });
 
-test("archive directories are named after the project and session with hash suffixes", async t => {
+test("project overview summarizes the complete tree, caches it, and preserves the archive on failure", async t => {
+  const f = fixture(t);
+  f.data.entries = [message("root", null, "user", "Compare branches"),
+    ...Array.from({ length: 5 }, (_, i) => message(`branch-${i}`, "root", "user", `Branch ${i}`))];
+  const evidence = "Full evidence ".repeat(80) + "TAIL_EVIDENCE";
+  const output = "Model-compressed session overview. ".repeat(20) + "OUTPUT_END";
+  const trees: any[] = [];
+  let intervalCalls = 0;
+  let fail = false;
+  f.agent.summarize = async (messages, _boundary, scope) => {
+    if (scope !== "session") { intervalCalls++; return `## Goal\n${serialize(messages)}\n${evidence}`; }
+    assert.equal(messages.length, 1);
+    const tree = JSON.parse(String((messages[0] as any).content)).summaryTree;
+    trees.push(tree);
+    if (fail) throw new Error("overview unavailable");
+    return output;
+  };
+  const first = await archiveConversationTree(f);
+  const projectPath = join(dirname(dirname(first.path)), "index.md");
+  const project = readFileSync(projectPath, "utf8");
+  assert.ok(project.includes(output), "model output is neither excerpted nor truncated");
+  assert.equal(trees.length, 1);
+  assert.equal(trees[0][0].children.length, 5);
+  assert.equal(trees[0][0].children[4].nodeId, "turn:branch-4");
+  assert.ok(trees[0][0].children[4].summary.includes(evidence));
+  const metaPath = join(dirname(first.path), "meta.json");
+  const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+  assert.deepEqual(trees[0], meta.summaryTree);
+  assert.equal(meta.overview.text, output);
+  await archiveConversationTree(f);
+  assert.equal(trees.length, 1, "unchanged full tree reuses the overview");
+  assert.equal(intervalCalls, 6);
+  // A later branch changes beyond the old excerpt limit.
+  f.data.entries.at(-1)!.message = { role: "user", content: `Branch 4 ${evidence} changed` };
+  fail = true;
+  await assert.rejects(archiveConversationTree(f), /overview unavailable/);
+  assert.equal(readFileSync(projectPath, "utf8"), project);
+  assert.equal(JSON.parse(readFileSync(metaPath, "utf8")).overview.sourceHash, meta.overview.sourceHash);
+  fail = false;
+  await archiveConversationTree(f);
+  assert.equal(trees.length, 3);
+  assert.ok(trees[2][0].children[4].summary.includes("changed"));
+  assert.notEqual(JSON.parse(readFileSync(metaPath, "utf8")).overview.sourceHash, meta.overview.sourceHash);
+  // Legacy archives gain only the missing session overview.
+  const saved = JSON.parse(readFileSync(metaPath, "utf8"));
+  delete saved.overview;
+  writeFileSync(metaPath, JSON.stringify(saved));
+  const beforeIntervals = intervalCalls;
+  await archiveConversationTree(f);
+  assert.equal(intervalCalls, beforeIntervals);
+  assert.equal(trees.length, 4);
+});
+
+test("cancelled or empty session overviews cannot publish partially updated archives", async t => {
+  const f = fixture(t);
+  const first = await archiveConversationTree(f);
+  const projectPath = join(dirname(dirname(first.path)), "index.md");
+  const before = readFileSync(projectPath, "utf8");
+  const metaPath = join(dirname(first.path), "meta.json");
+  const previousMeta = readFileSync(metaPath, "utf8");
+  f.data.entries.find(entry => entry.id === "ar")!.message = { role: "assistant", content: [{ type: "text", text: "Updated evidence" }] };
+  const original = f.agent.summarize;
+  const abort = new AbortController();
+  f.agent.summarize = async (messages, boundary, scope) => {
+    if (scope === "session") { abort.abort(); return new Promise<string>(() => {}); }
+    return original(messages, boundary, scope);
+  };
+  await assert.rejects(archiveConversationTree({ ...f, signal: abort.signal }), { name: "AbortError" });
+  assert.equal(readFileSync(projectPath, "utf8"), before);
+  assert.equal(readFileSync(metaPath, "utf8"), previousMeta);
+  f.agent.summarize = async (messages, boundary, scope) => scope === "session" ? " " : original(messages, boundary, scope);
+  await assert.rejects(archiveConversationTree(f), /empty summary/);
+  assert.equal(readFileSync(projectPath, "utf8"), before);
+  assert.equal(readFileSync(metaPath, "utf8"), previousMeta);
+});
+
+test("archive indexes route by goal, state and next step while keeping details and uncovered turns distinct", async t => {
+  const f = fixture(t);
+  const detail = "Detailed diagnostic evidence. ".repeat(150);
+  f.agent.summarize = async (messages, _boundary, scope) => {
+    if (scope === "session") return "Repair login via A and B. A test passed. Review A results; Review B results. Do not deploy.";
+    const input = serialize(messages);
+    const branch = input.includes("Try A") ? "A" : input.includes("Try B") ? "B" : "root";
+    return `## Goal\nRepair login via ${branch}.\n## Constraints & Preferences\nDo not deploy.\n## Progress\n### Done\n${branch} test passed.\n### Blocked\nAwaiting ${branch} review.\n## Next Steps\n1. Review ${branch} results.\n## Critical Context\n${detail}`;
+  };
+  const result = await archiveConversationTree(f);
+  const project = readFileSync(join(dirname(dirname(result.path)), "index.md"), "utf8");
+  const session = readFileSync(result.path, "utf8");
+  for (const index of [project, session]) {
+    assert.match(index, /Repair login via A/);
+    assert.match(index, /A test passed/);
+    assert.match(index, /Review A results/);
+    assert.match(index, /Review B results/);
+    assert.match(index, /Do not deploy/);
+    assert.ok(!index.includes(detail), "navigation must not duplicate the full evidence");
+  }
+  assert.match(session, /## Uncovered turns[\s\S]*A ordinary follow-up/);
+  assert.match(project, /2 turns not summarized/);
+  const dirs = nodeDirectories(result.path);
+  assert.match(basename(dirs.get("turn:a")!), /^Try A--turn-a$/);
+  const root = readFileSync(join(dirs.get("turn:root")!, "index.md"), "utf8");
+  assert.ok(root.includes(detail.trim()), "node details preserve native model output");
+  assert.match(root, /## Child branches[\s\S]*Review A results/);
+  assert.match(readFileSync(join(dirs.get("turn:a")!, "index.md"), "utf8"), /## Uncovered turns[\s\S]*A ordinary follow-up/);
+  // All links, including encoded spaces and parent navigation, resolve on disk.
+  for (const file of [join(dirname(dirname(result.path)), "index.md"), result.path,
+    ...[...dirs.values()].map(dir => join(dir, "index.md"))]) {
+    for (const match of readFileSync(file, "utf8").matchAll(/\]\((\.{1,2}\/[^)]+)\)/g))
+      assert.ok(existsSync(join(dirname(file), decodeURIComponent(match[1]!))), `${file}: ${match[1]}`);
+  }
+  f.agent.summarize = async () => { throw new Error("Navigation refresh must reuse summaries"); };
+  assert.equal((await archiveConversationTree(f)).generated, 0);
+});
+
+test("project index preserves the model overview without adding operating advice", async t => {
+  const f = fixture(t);
+  f.data.entries = [message("root", null, "user", "Compare options"),
+    ...Array.from({ length: 5 }, (_, i) => message(`option-${i}`, "root", "user", `Option ${i}`))];
+  f.agent.summarize = async () => "## Goal\nCompare options.\n## Progress\nEvidence collected.";
+  const result = await archiveConversationTree(f);
+  const project = readFileSync(join(dirname(dirname(result.path)), "index.md"), "utf8");
+  assert.match(project, /Compare options/);
+  assert.ok(!project.includes("more branches"));
+  const session = readFileSync(result.path, "utf8");
+  assert.match(session, /\[Option 4\]/);
+  for (const text of [project, session, ...[...nodeDirectories(result.path).values()]
+    .map(dir => readFileSync(join(dir, "index.md"), "utf8"))]) {
+    assert.ok(!text.includes("Recorded next steps:"), "no next step exists in the source");
+    assert.doesNotMatch(text, /Before continuing|before acting|inspect the|Choose a/);
+  }
+});
+
+test("identifier-only node directories migrate without new model calls and keep encoded links valid", async t => {
+  const f = fixture(t);
+  f.data.entries[0]!.message = { role: "user", content: "修复 登录 #1" };
+  const first = await archiveConversationTree(f);
+  for (const [id, path] of [...nodeDirectories(first.path)].sort((a, b) => b[1].length - a[1].length))
+    renameSync(path, join(dirname(path), id.replaceAll(":", "-")));
+  const legacy = join(dirname(dirname(first.path)), "2026-11-16_old-session-id");
+  renameSync(dirname(first.path), legacy);
+  f.agent.summarize = async () => { throw new Error("Must reuse cached intervals"); };
+  const refreshed = await archiveConversationTree(f);
+  assert.equal(refreshed.generated, 0);
+  assert.equal(refreshed.reused, 3);
+  assert.equal(existsSync(legacy), false);
+  assert.equal(basename(dirname(refreshed.path)), "修复 登录 #1");
+  for (const match of readFileSync(refreshed.path, "utf8").matchAll(/\]\(\.\/([^\)]+)\)/g))
+    assert.ok(existsSync(join(dirname(refreshed.path), decodeURIComponent(match[1]!))));
+});
+
+test("archive directories preserve project encoding and explicit session names", async t => {
   const f = fixture(t);
   f.projectPath = "/work/我的项目 Alpha";
   f.data.entries.push(sessionInfo("info", "登录修复: 尝试B?"));
@@ -694,7 +1017,7 @@ test("empty or unusable names fall back instead of producing bare hashes", async
   const result = await archiveConversationTree(f);
   assert.equal(basename(dirname(result.path)), "session", "an unusable title falls back");
   const unnamed = await archiveConversationTree({ ...f, projectPath: "/plain", data: structuredClone(data()) });
-  assert.equal(basename(dirname(unnamed.path)), "main", "no session_info uses the file name");
+  assert.equal(basename(dirname(unnamed.path)), "Investigate the bug", "unnamed sessions use their root task");
 });
 
 test("same-named projects and sessions stay distinct", async t => {
@@ -732,7 +1055,7 @@ test("a legacy hash-only directory is adopted on the next refresh", async t => {
   const legacy = join(projectDir, createHash("sha256").update(JSON.stringify(String(f.data.header.id))).digest("hex").slice(0, 20));
   renameSync(sessionDir, legacy);
   const second = await archiveConversationTree(f);
-  assert.equal(basename(dirname(second.path)), "main");
+  assert.equal(basename(dirname(second.path)), "Investigate the bug");
   assert.equal(second.generated, 0);
   assert.equal(second.reused, 3);
   assert.equal(existsSync(legacy), false);
@@ -785,7 +1108,7 @@ test("the project index lists one row per session even with stray copies", async
   await archiveConversationTree({ ...f, data: otherData, sessionPath: "/sessions/other.jsonl" });
   const rows = readFileSync(join(projectDir, "index.md"), "utf8").match(/\]\(\.\/[^\)]+\/index\.md\)/g) ?? [];
   assert.equal(rows.length, 2, "two sessions, two rows");
-  assert.match(readFileSync(join(projectDir, "index.md"), "utf8"), /\[main\]\(\.\/stray--copy\/index\.md\)/,
+  assert.match(readFileSync(join(projectDir, "index.md"), "utf8"), /\[Investigate the bug\]\(\.\/stray--copy\/index\.md\)/,
     "the freshest copy represents the session");
 });
 
@@ -820,7 +1143,7 @@ test("deep trees shorten readable names before giving up", async t => {
     const entries = forkChain(levels).entries;
     return archiveIntervals(projectSession(entries, entries.at(-1)!.id).nodes);
   };
-  const limit = process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000;
+  const limit = (process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000) - 41; // atomic-write suffix
   const short = (id: string) => createHash("sha256").update(JSON.stringify(id)).digest("hex").slice(0, 20);
   const probeRoot = "/r", projectPathArg = "/r/" + "p".repeat(40), title = "很长的会话名称".repeat(10);
   const project = archiveProjectDirectory(projectPathArg);
@@ -881,7 +1204,7 @@ test("concurrent adoption and publication keep the project index complete", asyn
 
 test("a long project path keeps the short session title while hashing itself", () => {
   const longProject = "/r/" + "p".repeat(80);
-  const limit = process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000;
+  const limit = (process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000) - 41; // atomic-write suffix
   // The dashed project (86B) prefixes both (P, title) and (P, id) at 119B via the
   // stage term; the hashed project drops it to 53B. Pick a chain only (SP, title) fits.
   const chainLevels = Math.floor((limit - 139) / 10) + 1;
@@ -913,7 +1236,7 @@ test("a stale copy of this session beside its published directory is quarantined
   assert.equal(rows.length, 1, "one row per session");
 });
 
-test("cached and pending intervals never initialize a model; changed intervals initialize once", async t => {
+test("cached summaries need no model; a changed partial tree initializes once for its overview", async t => {
   const f = fixture(t);
   let initialized = 0;
   const agent = async () => { initialized++; return f.agent; };
@@ -922,13 +1245,14 @@ test("cached and pending intervals never initialize a model; changed intervals i
   const unavailable = async (): Promise<ArchiveSummarizer> => { throw new Error("unavailable model"); };
   assert.equal((await archiveConversationTree({ ...f, agent: unavailable })).reused, 3);
   f.data.entries.find(entry => entry.id === "ar")!.message = { role: "assistant", content: [{ type: "text", text: "New evidence" }] };
-  const pending = await archiveConversationTree({ ...f, agent: unavailable, pendingNodeIds: new Set(["turn:a"]) });
+  await assert.rejects(archiveConversationTree({ ...f, agent: unavailable, pendingNodeIds: new Set(["turn:a"]) }), /unavailable model/);
+  const pending = await archiveConversationTree({ ...f, agent, pendingNodeIds: new Set(["turn:a"]) });
   assert.equal(pending.pendingCount, 1);
   assert.equal(pending.reused, 2);
   await assert.rejects(archiveConversationTree({ ...f, agent: unavailable }), /unavailable model/);
   const next = await archiveConversationTree({ ...f, agent });
   assert.equal(next.generated, 1);
-  assert.equal(initialized, 2);
+  assert.equal(initialized, 3);
 });
 
 test("metadata-only migration preserves the session summary timestamp while rendered changes update it", async t => {

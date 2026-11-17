@@ -86,7 +86,7 @@ test("inline extension toggles immediately without reloading or interrupting age
   await until(() => signal?.aborted === true);
   await assert.rejects(activeWork, /abort/i);
   assert.equal(calls, 1);
-  assert.ok(readdirSync(join(cwd, ".pix", "summaries"), { recursive: true })
+  assert.ok(readdirSync(join(cwd, ".pix", "memory"), { recursive: true })
     .every(path => !String(path).endsWith("index.md")), "cancelled work cannot publish");
   await assert.rejects(runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }), /disabled/);
   faux.setResponses([fauxAssistantMessage("third reply")]);
@@ -96,12 +96,12 @@ test("inline extension toggles immediately without reloading or interrupting age
   release();
 
   runtime.setConversationArchiveEnabled(true);
-  await until(() => calls === 2 && !(runtime as any).archive?.work && !(runtime as any).archive?.check);
+  await until(() => calls === 3 && !(runtime as any).archive?.work && !(runtime as any).archive?.check);
   const before = readFileSync(runtime.graph!.main, "utf8");
   const result = await runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }) as { path: string };
   assert.match(readFileSync(result.path, "utf8"), /Keep each branch separate/);
   assert.equal(readFileSync(runtime.graph!.main, "utf8"), before, "summary does not mutate the source session");
-  assert.equal(calls, 2, "reenable has one worker and refresh reuses its cache");
+  assert.equal(calls, 3, "reenable summarizes the interval and session; refresh reuses both caches");
   assert.deepEqual(notices, []);
 });
 

@@ -36,6 +36,20 @@ const platform: Platform = {
   quit() {},
 };
 
+test("all-project usage keeps projects whose session directories no longer exist", async () => {
+  const controller = new MainController(null, platform);
+  const project = { path: join(home, "deleted-sessions"), name: "Ledger only" };
+  const original = controller.settings.projectHistory.bind(controller.settings);
+  controller.settings.projectHistory = () => [{ project }] as any;
+  try {
+    const scans = (controller as any).usageScans(controller.settings.bundle());
+    assert.ok(scans.some((scan: any) => scan.project?.path === project.path));
+  } finally {
+    controller.settings.projectHistory = original;
+    await controller.closeAll();
+  }
+});
+
 test("summary settings persist and update every live runtime without agent controls", async () => {
   const controller = new MainController(null, platform);
   const updates: boolean[][] = [[], []];

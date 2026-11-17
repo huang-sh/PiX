@@ -126,7 +126,7 @@ async function scaleCase(shape, count) {
     const measurement = await measured(() => requestConversationArchive(options, new AbortController().signal));
     const calls = scaleServer.inputs.length;
     assert.notEqual(measurement.result.execution.processId, process.pid);
-    phases.push({ kind, ...measurement, summaryCalls: calls - before, disk: disk(join(root, '.pix', 'summaries')) });
+    phases.push({ kind, ...measurement, summaryCalls: calls - before, disk: disk(join(root, '.pix', 'memory')) });
     if (kind !== 'initial') assert.equal(calls, before, 'cached and ordinary-tail checks must not request summaries');
     const meta = JSON.parse(readFileSync(join(dirname(measurement.result.path), 'meta.json'), 'utf8'));
     assert.equal(meta.nodeCount, count + (kind === 'ordinary-tail' ? 1 : 0));

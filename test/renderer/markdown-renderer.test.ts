@@ -33,9 +33,9 @@ function settingsWith(openLinksInApp: boolean): SettingsBundle {
   };
 }
 
-async function mountWithLink(markdown: string, streaming = false) {
+async function mountWithLink(markdown: string, streaming = false, filePath?: string) {
   const wrapper = mount(MarkdownRenderer, {
-    props: { content: markdown, customId: "assistant:1", streaming },
+    props: { content: markdown, customId: "assistant:1", streaming, filePath },
     // Attached so click events bubble past the wrapper root; the
     // defaultPrevented assertion listens on the document.
     attachTo: document.body,
@@ -322,6 +322,49 @@ describe("MarkdownRenderer", () => {
       await flushPromises();
       expect(useLayoutStore().notice?.message).toBe(i18n.global.t("links.openFailed", { error }));
       expect(useWorkspaceStore().tabs).toHaveLength(0);
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each([
+    ["./session/index.md", ".pix/memory/project/session/index.md"],
+    ["../index.md", ".pix/memory/index.md"],
+    ["/README.md", "README.md"],
+    ["file:///Users/foo/project/README.md", "README.md"],
+  ])("resolves file preview links from the document directory: %s", async (href, path) => {
+    useLayoutStore().settings = settingsWith(true);
+    useWorkspaceStore().project = macProject;
+    const wrapper = await mountWithLink(`[link](${href})`, false, ".pix/memory/project/index.md");
+    try {
+      await clickFirstLink(wrapper);
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path });
+    } finally { wrapper.unmount(); }
+  });
+
+  it("uses the document directory for system opening and preserves literal percent signs", async () => {
+    useLayoutStore().settings = settingsWith(true);
+    useWorkspaceStore().project = macProject;
+    const wrapper = await mountWithLink("[report](./report.pdf)", false, "docs/100%20/index.md");
+    try {
+      await wrapper.get("a").trigger("contextmenu", { button: 2 });
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-action="markdown-open-external"]')!.click();
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: "docs/100%2520/./report.pdf" });
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each([
+    ["./session/index.md", ".pix/memory/project/session/index.md"],
+    ["../index.md", ".pix/memory/index.md"],
+  ])("keeps file preview navigation working when chat link routing is disabled: %s", async (href, path) => {
+    useLayoutStore().settings = settingsWith(false);
+    useWorkspaceStore().project = macProject;
+    const wrapper = await mountWithLink(`[link](${href})`, false, ".pix/memory/project/index.md");
+    try {
+      expect(await clickFirstLink(wrapper)).toBe(true);
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path });
     } finally { wrapper.unmount(); }
   });
 

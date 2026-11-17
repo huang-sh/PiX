@@ -27,7 +27,7 @@ import { createHash } from "node:crypto";
 import { isSessionRunning, parseSessionJsonl, projectSession, promptRecall, searchGraphNodeIds, validateHistoryWindow, windowEntries } from "../shared/session.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
-import type { UsageRange } from "../shared/usage.js";
+import type { UsageRange, UsageFilters } from "../shared/usage.js";
 import { PiRuntime, MODEL_ACTIONS } from "./pi-runtime.js";
 import type { PixieTaskTarget } from "./pixie-tasks.js";
 import { PixieRuntime, pixieWorkspace } from "./pixie-runtime.js";
@@ -646,24 +646,13 @@ export class MainController {
         .filter((record) => !record.project.remote && record.project.path !== current?.path)
         .map((record) => record.project),
     ];
-    // Two history entries can resolve to one directory (case variants, or a
-    // shared custom sessionDir); scanning it twice would double every number.
-    // The project in view wins the attribution. Windows paths compare
-    // case-insensitively: realpath keeps the caller's spelling.
-    const seenDirs = new Set<string>();
-    const dirKey = (dir: string) =>
-      process.platform === "win32" ? canonicalPath(dir).toLowerCase() : canonicalPath(dir);
+    // Keep every project for its summary ledger, even if its session directory
+    // is missing or shared. The runtime deduplicates session-directory scans.
     const projectScans = projects
       .flatMap((project) => sessionReadDirs(project.path, historySessionDir(project, bundle)).map(dir => ({
         project: { id: projectId(project), name: project.name, path: project.path },
         dir,
-      })))
-      .filter((scan) => {
-        const key = dirKey(scan.dir);
-        if (seenDirs.has(key) || !existsSync(scan.dir)) return false;
-        seenDirs.add(key);
-        return true;
-      });
+      })));
     return [...projectScans, ...this.pixieUsageScans()];
   }
   async sessions() {
@@ -1305,6 +1294,7 @@ export class MainController {
           v.range as UsageRange,
           bundle.app.usage?.unbilledProviders ?? [],
           scans,
+          v as UsageFilters,
         );
       }
       case "library.pin":

@@ -12,6 +12,7 @@ import { INSTALLABLE_PACKAGE_SOURCES } from "./extensions.js";
 import { validatePromptImages } from "./images.js";
 import { MAX_SKILL_BYTES } from "./skills.js";
 import type { ThemePreference } from "./theme.js";
+import { usageDateBounds } from "./usage.js";
 const obj = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Expected object payload");
@@ -285,14 +286,22 @@ export function validateRouteInput(
         // grew message entries behind the journal's back.
         ...(v.pristineOnly === true ? { pristineOnly: true } : {}),
       };
-    case "usage.overview":
+    case "usage.overview": {
+      if (v.range === "custom") usageDateBounds(str(v.from, "from"), str(v.to, "to"));
+      if (v.source !== undefined && (typeof v.source !== "string" || !["all", "canvas", "pixie", "summary"].includes(v.source)))
+        throw new Error("Invalid usage source");
       return {
         range:
-          v.range === "today" || v.range === "7d" || v.range === "30d" || v.range === "all"
+          v.range === "today" || v.range === "7d" || v.range === "30d" || v.range === "all" || v.range === "custom"
             ? v.range
             : "30d",
         scope: v.scope === "all" ? "all" : "project",
+        ...(v.projectId !== undefined ? { projectId: str(v.projectId, "projectId") } : {}),
+        ...(v.sessionKey !== undefined ? { sessionKey: str(v.sessionKey, "sessionKey") } : {}),
+        ...(v.source !== undefined ? { source: v.source } : {}),
+        ...(v.range === "custom" ? { from: v.from, to: v.to } : {}),
       };
+    }
     case "usage.balances":
       return { provider: str(v.provider, "provider", true), refresh: v.refresh === true };
     case "library.pin":

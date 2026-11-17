@@ -519,6 +519,7 @@ async function save(tab: WorkspaceTab) {
             <MarkdownRenderer
               :content="activeFile.document?.content ?? ''"
               :custom-id="activeFile.id"
+              :file-path="activeFile.path"
             />
           </div>
 

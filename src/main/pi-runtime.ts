@@ -57,12 +57,14 @@ import {
   estimateUsageCosts,
   usageRecordsOf,
   type UsageOverview,
+  type UsageFilters,
   type UsageProjectRef,
   type UsageRange,
   type UsageSessionInput,
 } from "../shared/usage.js";
 import { loadPricingTable, pricingResolver } from "./usage-pricing.js";
 import { usageScanCache } from "./usage-scan-cache.js";
+import { mergeSummaryUsage } from "./summary-usage.js";
 
 // One Git Bash probe per process; later sessions reuse the first result.
 const detectBash = memoizeOnce(detectWindowsBash);
@@ -387,7 +389,7 @@ export class PiRuntime {
   private queuedMessages: QueuedInput[] = [];
   private deliveredInputs = new Map<string, QueuedInput>();
   onQueuedInput?: (message: QueuedInput, state: QueuedInputState) => void;
-  private extensionStartup: Promise<void> = Promise.resolve();
+  protected extensionStartup: Promise<void> = Promise.resolve();
   private extensionSession?: object;
   private stopStartupDialogs?: () => void;
   private controlEpoch = 0;
@@ -912,6 +914,7 @@ export class PiRuntime {
     range: UsageRange,
     unbilledProviders: readonly string[] = [],
     scans?: Array<{ project?: UsageProjectRef; dir: string }>,
+    filters: UsageFilters = {},
   ): Promise<UsageOverview> {
     const { cwd, dir } = this;
     if (!cwd || !dir) throw new Error("Open a project first");
@@ -919,9 +922,13 @@ export class PiRuntime {
     const pricing = loadPricingTable();
     const targets = scans?.length ? scans : [{ dir }];
     const sessions: UsageSessionInput[] = [];
+    const seenDirs = new Set<string>();
     for (const target of targets) {
       const root = canonicalPath(target.dir);
-      if (!existsSync(root)) continue;
+      // Shared session directories keep the first (current) project's attribution.
+      const key = process.platform === "win32" ? root.toLowerCase() : root;
+      if (seenDirs.has(key) || !existsSync(root)) continue;
+      seenDirs.add(key);
       // The graph model gives every branch and worker its own session file
       // under .pix-graph/.pix-tree sidecar directories, so the scan walks the
       // whole tree — copied prefixes are deduped by entry id afterwards.
@@ -931,12 +938,16 @@ export class PiRuntime {
         } catch (e) { debugLog("pi-runtime: usage scan", e); }
       }
     }
+    const usageProjects = new Map<string, UsageProjectRef | undefined>();
+    if (!scans?.length) usageProjects.set(cwd, undefined);
+    for (const target of targets) if (target.project) usageProjects.set(target.project.path, target.project);
+    for (const [path, project] of usageProjects) await mergeSummaryUsage(sessions, path, project);
     const table = await pricing;
     // Forks, branch exports, and imports copy entries between files with ids
     // intact; the copies would bill twice without this pass.
     dedupeUsageRecords(sessions);
     estimateUsageCosts(sessions, pricingResolver(table), new Set(unbilledProviders));
-    return aggregateUsage(sessions, range);
+    return aggregateUsage(sessions, range, new Date(), filters);
   }
   async open(path: string) {
     if (this.closing) throw new Error("Session is closing");

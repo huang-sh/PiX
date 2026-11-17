@@ -965,7 +965,8 @@ export class GraphRuntime extends PiRuntime {
     if (!this.graph || this.stopping || this.writeFailure || this.deletionRecovery) return;
     this.archive?.schedule();
   }
-  private archiveConversation(graphId: string) {
+  private async archiveConversation(graphId: string) {
+    await this.extensionStartup;
     if (graphId !== this.graph?.main) return Promise.reject(new Error("Open the same session before generating summaries"));
     if (!this.archive || this.archive.disposed)
       return Promise.reject(new Error("Conversation summary extension is not ready"));

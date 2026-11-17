@@ -14,9 +14,10 @@ import { readCodeTypography } from "../lib/typography";
 // first formula, so non-math content pays nothing.
 enableKatex();
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   content: string;
   customId: string;
+  filePath?: string;
   streaming?: boolean;
 }>(), {
   streaming: false,
@@ -58,9 +59,18 @@ function absoluteFilePath(path: string) {
   return path.startsWith("/") || /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(path);
 }
 
+// File previews resolve relative links from the document's directory; chat
+// messages have no document path and keep their project-relative behavior.
+function documentHref(href: string | null | undefined) {
+  if (!href || !props.filePath || href.startsWith("#") || linkUrl(href) || absoluteFilePath(fileLinkPath(href)))
+    return href;
+  const directory = props.filePath.replaceAll("\\", "/").split("/").slice(0, -1);
+  return [...directory.map(encodeURIComponent), href].join("/");
+}
+
 function onContentContextMenu(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
-  const href = event.target.closest("a[href]")?.getAttribute("href");
+  const href = documentHref(event.target.closest("a[href]")?.getAttribute("href"));
   if (!href || href.startsWith("#")) return;
   const url = linkUrl(href);
   if (url && !["http:", "https:", "mailto:", "file:"].includes(url.protocol)) return;
@@ -136,14 +146,17 @@ onBeforeUnmount(() => listObserver?.disconnect());
 // keep the OS path). Every other href — relative paths, file: URLs, absolute
 // filesystem paths, #anchors — renders without a target, so its default
 // action would navigate the app window itself; those resolve against the
-// project and open as workspace files (anchors scroll within the message),
-// regardless of modifiers. What the built-in viewer cannot show — binary
+// document directory (or project for chat) and open as workspace files,
+// regardless of modifiers (anchors scroll within the message).
+// What the built-in viewer cannot show — binary
 // formats, files outside the project — falls through to the system's default
 // application; only a missing file reports "not found".
 async function onContentClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
-  const href = event.target.closest("a[href]")?.getAttribute("href");
-  if (!href || layout.settings?.app.openLinksInApp !== true) return;
+  const href = documentHref(event.target.closest("a[href]")?.getAttribute("href"));
+  const inApp = layout.settings?.app.openLinksInApp === true;
+  // File-preview navigation stays usable independently of chat-link preferences.
+  if (!href || (!inApp && !props.filePath)) return;
   if (href.startsWith("#")) {
     event.preventDefault();
     const id = CSS.escape(href.slice(1));
@@ -159,6 +172,7 @@ async function onContentClick(event: MouseEvent) {
     if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "file:")
       return;
     if (url.protocol !== "file:") {
+      if (!inApp) return;
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
         return;
       event.preventDefault();

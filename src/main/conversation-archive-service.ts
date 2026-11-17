@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import { GraphFiles, readStrict, type SessionData } from "./graph-files.js";
 import { archiveConversationTree } from "./conversation-archive.js";
@@ -6,6 +7,7 @@ import { archiveSummarizer } from "./conversation-archive-model.js";
 import { projectSession } from "../shared/session.js";
 import type { PiSettings } from "../shared/types.js";
 import { NODE_FOOTER_CUSTOM_TYPE } from "../shared/types.js";
+import { appendSummaryUsage } from "./summary-usage.js";
 
 /** Only addresses and lifecycle state cross the boundary, never messages or model callbacks. */
 export interface ArchiveRequest {
@@ -51,15 +53,24 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
     markPending(source, file, id => graph.canonical(record, id));
   }
   const data = graph.candidate(main, branches);
-  const pendingNodeIds = new Set(projectSession(data.entries, data.entries.at(-1)?.id ?? null).nodes
+  const nodes = projectSession(data.entries, data.entries.at(-1)?.id ?? null).nodes;
+  const pendingNodeIds = new Set(nodes
     .filter(node => node.rawEntryIds.some(id => pendingEntries.has(id))).map(node => node.id));
-  const root = join(request.projectPath, ".pix", "summaries");
+  const root = join(request.projectPath, ".pix", "memory");
+  const legacyRoot = join(request.projectPath, ".pix", "summaries");
+  if (existsSync(legacyRoot) && !existsSync(root)) {
+    try { await rename(legacyRoot, root); }
+    catch (error) {
+      // Another summary process may have completed the same atomic migration.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || !existsSync(root)) throw error;
+    }
+  }
   if (!data.entries.some(entry => entry.type === "message"))
     return { ...await archiveConversationTree({ ...request, root, data, pendingNodeIds, signal,
       agent: { model: "empty", summarize: async () => { throw new Error("Empty session has no summary input"); } } }), execution };
 
-  // Resolve model services only when an interval actually needs generation.
-  // Cached and pending intervals must remain usable without model availability.
+  // Resolve model services only when an interval or session overview needs generation.
+  // Fully cached archives and pending-only trees need no model availability.
   const agent = async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
     const services = await pi.createAgentSessionServices({ cwd: request.projectPath, agentDir: request.agentDir,
@@ -81,7 +92,12 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
     const agent = await archiveSummarizer({ ...services, model,
       thinkingLevel: (override ? services.settingsManager.getModelThinkingLevel(provider!, id!) : context.thinkingLevel)
         ?? services.settingsManager.getDefaultThinkingLevel() ?? "off" }, signal,
-      tokens => { execution.summaryTokens += tokens; });
+      async attempt => {
+        execution.summaryTokens += attempt.usage?.totalTokens ?? 0;
+        await appendSummaryUsage({ projectPath: request.projectPath, sessionPath: request.sessionPath,
+          sessionId: String(data.header.id),
+          ...(attempt.scope === "interval" ? { nodeId: nodes.find(node => node.leafEntryId === attempt.boundaryId)?.id } : {}) }, attempt);
+      });
     const summarize = agent.summarize;
     agent.summarize = async (...args) => {
       const started = performance.now();

@@ -1,16 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { archiveProjectDirectory } from "../src/main/conversation-archive.js";
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
 import { requestConversationArchive, setConversationArchiveProxyResolver } from "../src/main/conversation-archive-client.js";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
+import { summaryUsagePath } from "../src/main/summary-usage.js";
+
+const summaryUsage = (root: string) => readFileSync(summaryUsagePath(root), "utf8").split("\n")
+  .filter(line => line.trim()).map(line => JSON.parse(line));
 
 async function fixture(t: test.TestContext, count = 1,
   reply: (input: string, signal: AbortSignal) => string | Promise<string> = () => "## Goal\nIndependent process summary.") {
@@ -44,9 +49,58 @@ test("standalone command reads sources and invokes its own SDK without any PiX r
   assert.equal(result.execution.processId, child.pid);
   assert.notEqual(result.execution.processId, process.pid);
   assert.equal(result.generated, 1);
-  assert.equal(f.server.inputs.length, 1);
+  assert.equal(f.server.inputs.length, 2);
   assert.match(readFileSync(result.path, "utf8"), /Independent process summary/);
   assert.equal(readFileSync(request.sessionPath, "utf8"), before);
+  const records = summaryUsage(f.root);
+  assert.equal(records.length, 2);
+  assert.deepEqual(records.map(record => record.kind), ["node_summary", "session_summary"]);
+  assert.ok(records[0].nodeId);
+  assert.equal(records[1].nodeId, undefined);
+  assert.ok(records.every(record => record.sessionId === "standalone" && record.usage.totalTokens === 30));
+  assert.equal(result.execution.summaryTokens, 60);
+});
+
+test("usage survives overview rejection and cached refresh adds no requests", { timeout: 30000 }, async t => {
+  let rejectOverview = false;
+  const f = await fixture(t, 1, input => rejectOverview && input.includes("complete summaryTree") ? "" : "## Goal\nRecorded evidence.");
+  const request = f.source("usage"), signal = new AbortController().signal;
+  const first = await requestConversationArchive(request, signal);
+  const before = readFileSync(first.path, "utf8");
+  const ledger = readFileSync(summaryUsagePath(f.root), "utf8");
+  await requestConversationArchive(request, signal);
+  assert.equal(readFileSync(summaryUsagePath(f.root), "utf8"), ledger);
+  writeFileSync(request.sessionPath, readFileSync(request.sessionPath, "utf8").replace("Task 0", "Changed task"));
+  rejectOverview = true;
+  await assert.rejects(requestConversationArchive(request, signal), /empty/i);
+  assert.equal(readFileSync(first.path, "utf8"), before);
+  const records = summaryUsage(f.root);
+  assert.equal(records.length, 4);
+  assert.equal(records.reduce((total, record) => total + record.usage.totalTokens, 0), 120);
+});
+
+test("legacy summaries migrate to memory without regenerating cached summaries", { timeout: 30000 }, async t => {
+  const f = await fixture(t), request = f.source("migration");
+  const signal = new AbortController().signal;
+  const first = await requestConversationArchive(request, signal);
+  const root = join(f.root, ".pix", "memory"), legacy = join(f.root, ".pix", "summaries");
+  const metaPath = join(dirname(first.path), "meta.json");
+  const previous = JSON.parse(readFileSync(metaPath, "utf8"));
+  const calls = f.server.inputs.length;
+  renameSync(root, legacy);
+  const migrated = await requestConversationArchive(request, signal);
+  assert.equal(migrated.path, first.path);
+  assert.ok(existsSync(root));
+  assert.equal(existsSync(legacy), false);
+  assert.equal(migrated.generated, 0);
+  assert.equal(f.server.inputs.length, calls);
+  assert.deepEqual(JSON.parse(readFileSync(metaPath, "utf8")).overview, previous.overview);
+  // A pre-existing legacy directory must never overwrite the memory directory.
+  mkdirSync(legacy);
+  writeFileSync(join(legacy, "keep.txt"), "legacy data");
+  await requestConversationArchive(request, signal);
+  assert.equal(readFileSync(join(legacy, "keep.txt"), "utf8"), "legacy data");
+  assert.equal(f.server.inputs.length, calls);
 });
 
 test("killing an active model request rejects work and restart removes abandoned staging files", { timeout: 30000 }, async t => {
@@ -63,7 +117,7 @@ test("killing an active model request rejects work and restart removes abandoned
   writeFileSync(request.sessionPath, readFileSync(request.sessionPath, "utf8").replace("Task 0", "Changed task 0"));
   hold = true;
   const failed = assert.rejects(requestConversationArchive(request, signal), /exited|disconnected|channel/i);
-  while (f.server.inputs.length < 2) await new Promise(resolve => setTimeout(resolve, 5));
+  while (f.server.inputs.length < 3) await new Promise(resolve => setTimeout(resolve, 5));
   process.kill(first.execution.processId, "SIGKILL");
   await failed;
   assert.equal(readFileSync(first.path, "utf8"), before);
@@ -79,7 +133,7 @@ test("concurrent session publication retains project navigation and a worker cra
   const [a, b] = await Promise.all([one, two].map(request => requestConversationArchive(request, new AbortController().signal)));
   assert.ok(a && b);
   const index = readFileSync(join(dirname(dirname(a.path)), "index.md"), "utf8");
-  assert.match(index, /\[one\]\(\.\/one\/index\.md\)/); assert.match(index, /\[two\]\(\.\/two\/index\.md\)/);
+  for (const result of [a, b]) assert.ok(index.includes(`](./${encodeURIComponent(basename(dirname(result.path)))}/index.md)`));
   assert.equal(a.execution.processId, b.execution.processId);
   process.kill(a.execution.processId, "SIGKILL");
   await new Promise(resolve => setTimeout(resolve, 100));
@@ -149,7 +203,7 @@ test("a standalone process cannot overwrite a session while another summary proc
 test("separate processes serialize project-index publication without serializing their model requests", { timeout: 30000 }, async t => {
   const f = await fixture(t), one = f.source("index-one"), two = f.source("index-two");
   const projectKey = archiveProjectDirectory(f.root);
-  const index = join(f.root, ".pix", "summaries", projectKey, "index.md");
+  const index = join(f.root, ".pix", "memory", projectKey, "index.md");
   const service = new URL("../src/main/conversation-archive-service.js", import.meta.url).href;
   const script = `
     import fs from 'node:fs/promises';
@@ -177,13 +231,15 @@ test("separate processes serialize project-index publication without serializing
   t.after(() => { second.kill(); });
   let finished = false;
   const secondExit = new Promise(resolve => second.on("exit", code => { finished = true; resolve(code); }));
-  while (f.server.inputs.length < 2) await new Promise(resolve => setTimeout(resolve, 5));
+  while (f.server.inputs.length < 4) await new Promise(resolve => setTimeout(resolve, 5));
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(finished, false, "the second process waits only for publication, not its model call");
   first.send({ type: "resume" });
   assert.equal(await firstExit, 0); assert.equal(await secondExit, 0);
   const text = readFileSync(index, "utf8");
-  assert.match(text, /\[index-one\]\(\.\/index-one\/index\.md\)/); assert.match(text, /\[index-two\]\(\.\/index-two\/index\.md\)/);
+  const sessions = [...text.matchAll(/^\- \[Task 0\]\(\.\/([^/]+)\/index.md\)/gm)]
+    .map(match => JSON.parse(readFileSync(join(dirname(index), decodeURIComponent(match[1]!), "meta.json"), "utf8")).sessionId);
+  assert.deepEqual(sessions.sort(), ["index-one", "index-two"]);
 });
 
 test("host IPC disconnect aborts model work, releases files and exits the summary process", { timeout: 30000 }, async t => {
@@ -203,8 +259,36 @@ test("host IPC disconnect aborts model work, releases files and exits the summar
   child.disconnect();
   assert.equal(await exited, 0);
   assert.equal(readFileSync(request.sessionPath, "utf8"), source);
-  const files = readdirSync(join(f.root, ".pix", "summaries"), { recursive: true }).map(String);
+  const files = readdirSync(join(f.root, ".pix", "memory"), { recursive: true }).map(String);
   assert.ok(!files.some(path => path.endsWith("index.md") || path.includes(".pending-") || path.endsWith(".lock")));
+  const records = summaryUsage(f.root);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].status, "aborted");
+  assert.equal(records[0].usageStatus, "unavailable");
+});
+
+test("worker disconnect waits for returned usage blocked on another ledger writer", { timeout: 30000 }, async t => {
+  const f = await fixture(t), request = f.source("blocked-usage");
+  const path = summaryUsagePath(f.root);
+  mkdirSync(dirname(path), { recursive: true });
+  const lockfile = createRequire(import.meta.url)("proper-lockfile");
+  const release = await lockfile.lock(path, { realpath: false, stale: 10000, update: 2000 });
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/main/conversation-archive-process.js", import.meta.url))],
+    { stdio: ["ignore", "ignore", "inherit", "ipc"], env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: request.agentDir } });
+  t.after(() => { child.kill(); });
+  const exited = new Promise(resolve => child.on("exit", resolve));
+  try {
+    child.send({ type: "run", id: "blocked-usage", request });
+    while (!f.server.inputs.length) await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    child.disconnect();
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    assert.equal(child.exitCode, null, "the worker must retain its pending ledger append after the provider timeout");
+  } finally { await release(); }
+  assert.equal(await exited, 0);
+  const records = summaryUsage(f.root);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].usage.totalTokens, 30);
 });
 
 test("summary worker follows desktop system proxy decisions without routing model bodies through the host", { timeout: 30000 }, async t => {
@@ -238,7 +322,7 @@ test("summary worker follows desktop system proxy decisions without routing mode
   });
   const result = await requestConversationArchive(request, new AbortController().signal);
   assert.equal(result.generated, 1); assert.notEqual(result.execution.processId, process.pid);
-  assert.ok(tunnels > 0); assert.equal(f.server.inputs.length, 1);
+  assert.ok(tunnels > 0); assert.equal(f.server.inputs.length, 2);
   assert.ok(lookups.length > 0 && lookups.every(url => url.startsWith("http://memory-model.invalid/")));
 });
 
@@ -258,7 +342,7 @@ test("summary model preference preserves existing summaries and uses the selecte
   const changed = await requestConversationArchive(request, signal);
   assert.equal(changed.generated, 0);
   assert.equal(changed.reused, 1);
-  assert.equal(f.server.inputs.length, 1);
+  assert.equal(f.server.inputs.length, 2);
   assert.match(JSON.parse(readFileSync(join(dirname(changed.path), "meta.json"), "utf8")).model, /^faux\/test:/);
   const updated = original.replace("Task 0", "Updated task");
   writeFileSync(request.sessionPath, updated);
@@ -271,17 +355,17 @@ test("summary model preference preserves existing summaries and uses the selecte
   writeFileSync(request.sessionPath, updated.replace("Updated task", "Changed again"));
   await assert.rejects(requestConversationArchive(request, signal), /cannot resolve model faux\/missing/);
   writeFileSync(request.sessionPath, updated);
-  assert.equal(f.server.inputs.length, 2, "missing explicit model must not silently fall back");
+  assert.equal(f.server.inputs.length, 4, "missing explicit model must not silently fall back");
   setModel("session");
   const restored = await requestConversationArchive(request, signal);
   assert.equal(restored.generated, 0);
   assert.equal(restored.reused, 1);
-  assert.equal(f.server.inputs.length, 2);
+  assert.equal(f.server.inputs.length, 4);
   assert.match(JSON.parse(readFileSync(join(dirname(restored.path), "meta.json"), "utf8")).model, /^faux\/summary\/model:/);
   assert.equal(readFileSync(request.sessionPath, "utf8"), updated);
   writeFileSync(request.sessionPath, updated.replace("Updated task", "Another task"));
   assert.equal((await requestConversationArchive(request, signal)).generated, 1);
-  assert.deepEqual(f.server.requests.map(body => body.model), ["test", "summary/model", "test"]);
+  assert.deepEqual(f.server.requests.map(body => body.model), ["test", "test", "summary/model", "summary/model", "test", "test"]);
 });
 
 test("independent summary model uses its own thinking preference and malformed disk settings fail clearly", { timeout: 30000 }, async t => {
@@ -303,7 +387,7 @@ test("independent summary model uses its own thinking preference and malformed d
   assert.equal(f.server.requests[0]!.model, "reasoner");
   assert.equal(f.server.requests[0]!.reasoning_effort, "low");
   assert.deepEqual(meta.models, [meta.model]);
-  assert.equal(f.server.inputs.length, 1);
+  assert.equal(f.server.inputs.length, 2);
 });
 
 for (const scope of ["global", "project"] as const) test(`unreadable ${scope} summary settings reject generation without falling back but allow cached summaries`, { timeout: 30000 }, async t => {
@@ -321,6 +405,6 @@ for (const scope of ["global", "project"] as const) test(`unreadable ${scope} su
   assert.equal((await requestConversationArchive(request, signal)).reused, 1);
   writeFileSync(request.sessionPath, readFileSync(request.sessionPath, "utf8").replace("Task 0", "Changed task"));
   await assert.rejects(requestConversationArchive(request, signal), /settings.*unreadable/i);
-  assert.equal(f.server.requests.length, 1);
+  assert.equal(f.server.requests.length, 2);
   assert.equal(readFileSync(first.path, "utf8"), before);
 });

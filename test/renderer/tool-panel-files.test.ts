@@ -1,7 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FileDocument } from "../../src/shared/types";
+import type { FileDocument, SettingsBundle } from "../../src/shared/types";
 import ToolPanel from "../../src/renderer/features/tools/ToolPanel.vue";
 import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
@@ -65,6 +65,23 @@ describe("tool panel file previews", () => {
     await flushPromises();
     expect(wrapper.find(".file-editor").exists()).toBe(false);
     await vi.waitFor(() => expect(wrapper.get('[data-markdown-preview]').text()).toContain("beta"));
+  });
+
+  it("navigates from an archive index to a session and back to its parent", async () => {
+    const { wrapper, workspace } = await mountWithFile(
+      fileDocument({ path: ".pix/memory/project/index.md", content: "[session](./session/index.md)" }),
+      fileDocument({ path: ".pix/memory/project/session/index.md", content: "[parent](../index.md)" }),
+    );
+    try {
+      useLayoutStore().settings = { app: { openLinksInApp: true } } as SettingsBundle;
+      await wrapper.get('[data-markdown-preview] a').trigger("click");
+      await flushPromises();
+      expect(workspace.activeTab).toBe(workspace.tabs[1]!.id);
+      await wrapper.get('[data-markdown-preview] a').trigger("click");
+      await flushPromises();
+      expect(workspace.activeTab).toBe(workspace.tabs[0]!.id);
+      expect(workspace.tabs).toHaveLength(2);
+    } finally { wrapper.unmount(); }
   });
 
   it("opens pdf documents in the pdf view instead of the editor", async () => {

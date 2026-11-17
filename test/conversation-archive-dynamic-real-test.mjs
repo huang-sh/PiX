@@ -1,9 +1,8 @@
 // Opt-in end-to-end exercise: real SDK turns and real summaries, synthetic data only.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { GraphRuntime } from '../out-test/src/main/graph-runtime.js';
 
@@ -32,6 +31,7 @@ const generate = runtime.generateArchive.bind(runtime);
 runtime.generateArchive = async (...args) => {
   const started = performance.now();
   const result = await generate(...args);
+  if (result.path) archive = dirname(result.path);
   assert.notEqual(result.execution.processId, process.pid, 'summary must execute in its own process');
   report.generations.push({ ...result, elapsedMs: performance.now() - started });
   return result;
@@ -59,7 +59,6 @@ async function settled() {
     if (Date.now() > end) throw new Error('Runtime did not settle within 90 seconds');
   }
 }
-const segment = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 20);
 let archive;
 const meta = () => JSON.parse(readFileSync(join(archive, 'meta.json'), 'utf8'));
 async function turn(label, text, nodeId, expectedCalls, forceFork = false) {
@@ -112,8 +111,6 @@ try {
   await runtime.control({ action: 'setModel', provider, modelId: model });
   await settled();
   const main = runtime.graph.main;
-  const header = JSON.parse(readFileSync(main, 'utf8').split('\n')[0]);
-  archive = join(workspace, '.pix', 'summaries', segment(workspace), segment(header.id));
   assert.equal(report.calls.length, 0, 'empty session makes no summary requests');
   const root = await turn('root', '调查订单导出丢行。约束：不得修改 public/export.ts 公开签名，不得升级依赖，不得部署。候选 A 是加缓存，候选 B 是 await writeRows。两者目前都未执行。', null, 1);
   const a = await turn('A', '记录方案 A 的既有测试证据：缓存代码已写入，测试失败，预期 12 行实际 11 行，问题未解决。这是已提供的合成事实，无需运行工具。', root.id, 0);

@@ -333,7 +333,10 @@ The graph toolbar's **Refresh conversation summaries** action also requests an
 immediate refresh (or joins one already running). Generation captures the full
 session graph, including branch files, and summarizes ready intervals while other
 turns may still be running. It writes
-to `<project>/.pix/summaries/<project-key>/<session-key>/`. Roots, actual fork points
+to `<project>/.pix/memory/<project-key>/<session-key>/`. On first use, an existing
+`.pix/summaries` directory is renamed to `.pix/memory` if the latter does not exist,
+preserving cached contents and relative links. If both exist, the legacy directory
+is left untouched. Roots, actual fork points
 and the first node of each outgoing branch have directories, nested beneath the
 previous key node. A newly created fork backfills the first node of the existing
 path as well as the new path, making both branches visible. Linear
@@ -344,25 +347,45 @@ and source entry IDs, and in the nearest key node’s `meta.json` for local brow
 A branch start summarizes its own turn, without replaying its parent’s context.
 Its directory remains stable as ordinary turns are appended. Being a leaf never
 defines a summary boundary; no branch completion is inferred. Extending uncovered
-nodes updates metadata without model calls.
+nodes updates metadata and uncovered-turn navigation without model calls.
 
 The application owns directory names, `meta.json`, Markdown titles and relative
-navigation links. Metadata records source entry IDs, ancestry, content hashes,
-model, prompt version and generation time. The project `index.md` is a generated
-index. The session `index.md` is a tree-shaped summary of the covered intervals.
-The application nests each interval's existing model summary under its original
-key-node parent, with links to the corresponding directories. Sibling summaries
-remain separate; there is no additional cross-branch model request or global
-rewrite of their decisions. The original interval text is preserved in nested
-`summaryTree` nodes in session `meta.json` and rendered as quoted Markdown under
-nested navigation items. Tree structure and titles are application-owned.
+navigation links. Project directory encoding is unchanged. Explicit session names
+are preserved; unnamed sessions use the root task title instead of a timestamp
+filename. Node directories combine a readable task title with the original node
+identity, so same-titled siblings remain distinct. Names are sanitized and bounded;
+sanitized or case-insensitive node-name collisions receive a numeric suffix.
+deep trees fall back to identifier-only node paths within the platform path budget.
+Path checks include each directory component's byte limit, using the existing
+short-name fallback when a readable component cannot fit.
+Renaming adopts the existing archive by identity and reuses unchanged summaries.
 
-A changed interval summary or tree relationship rebuilds the session document;
-unchanged model summaries are reused. Legacy flat session summaries are replaced
-with the tree document without regenerating unchanged intervals. Session metadata
-records source node IDs, model, generation time, pending nodes and coverage. Only
-existing key-node intervals contribute semantic text; `unsummarizedNodes` remain
-metadata-only. Generated/reused counts refer to interval model summaries.
+Each level is a routing surface rather than a bare file list or a concatenation
+of full summaries. Project `index.md` lists sessions by capture time, with a model-generated session overview,
+coverage and the source session path. The overview is generated from the complete
+`summaryTree`, with no branch-count or character cutoff. Session `index.md`
+shows every key-node card in the original branch hierarchy. Cards extract bounded
+excerpts of the native summary's goal, progress, constraints, blockers, decisions
+and next steps. Fields absent from the source are omitted. No inferred next actions or generic
+operating advice are added; summary readiness is not treated as task completion.
+Node `index.md` retains its complete interval summary beneath the overview and
+provides child-branch cards. Uncovered turn titles and IDs are visible in session
+and owning-node documents. Uncovered outcomes are not inferred.
+
+Interval summaries retain their branch hierarchy. One additional model request
+compresses the entire tree into a session overview, faithfully summarizing the
+existing information without additional inference. Complete original interval text remains in node documents and nested
+`summaryTree` metadata. The session's `summary` is the compact routing tree
+(`summaryFormat: routing-tree`). Existing cached summaries can be reformatted and
+renamed without regenerating unchanged interval summaries. The session `overview`
+stores its text, semantic input hash, prompt version, model and generation time.
+An unchanged tree reuses this overview; a changed tree or missing overview
+generates it before publication. Capture timestamps and model provenance alone
+do not invalidate it. Pending-only trees do not request an overview. Failure or
+cancellation preserves the previously published archive. Source entry IDs, ancestry, hashes, model provenance,
+generation time, pending nodes and coverage remain in metadata. Generated/reused
+counts refer only to interval model summaries; execution token and model-time
+metrics include the session overview request.
 
 The application selects each key-node interval (previous boundary exclusive,
 current boundary inclusive) and its branch-local context edits. Pi's entry projector
@@ -379,7 +402,7 @@ context-excluded bash executions are excluded, and tool result text is truncated
 at 2,000 characters per result in SDK 1.5.0. File read/write lists are collected and
 appended by Pi compact. Raw entries remain intact in the original session files;
 archive source IDs identify selected messages, not a guarantee that every byte
-was sent to the model. There is no archive-specific chunking or truncation layer.
+was sent to the model. There is no archive-specific input chunking or truncation layer.
 The provider enforces its context limit; an overflow fails generation and surfaces
 the provider error. The compact result is used only as archive text, never appended
 as a compaction checkpoint or applied to the live session. SDK version is included
@@ -431,6 +454,52 @@ process to discard an interrupted generation and restore the previous tree if
 publication stopped between renames. Cleanup failures always release the in-memory
 session guard, so fixing the filesystem permits another refresh.
 Manual refresh is available while agents run; unfinished intervals remain pending.
+An immediate refresh after opening waits for the summary extension to initialize.
+Publication rolls back the session directory and duplicate moves if the project
+index cannot be written, preserving the previously published links after a rename.
+Recovery from interrupted publication repairs the project index before requesting
+any new summaries, so model unavailability cannot leave navigation pointing at a
+directory that was moved during the interrupted publication.
+Each summary model request (including retries and the session overview) appends a
+`type: "usage"` record to `<project>/.pix/usage/summary-usage.jsonl` before its
+result is validated or published. Records contain a unique ID, timestamp, source
+session/node, provider/model, request status, and the SDK's token/cache/cost usage.
+Missing provider usage is marked `unavailable`, not estimated as zero. Cache reuse
+does not append usage. The independent, locked and flushed ledger survives archive
+replacement or deletion; an interrupted final line is ignored when reading.
+Settings → Usage includes reported summary usage under its source session and
+project, using the same cost calculation and unbilled-provider settings as ordinary
+session usage. Deleted session files retain their summary usage through the ledger.
+The ledger stays with its project when the project directory moves or is renamed;
+the recorded project path remains historical provenance. When projects share a
+session directory, each ledger's summary usage remains attributed to its own project.
+Usage matches both the canonical session path and session ID, so path aliases
+merge while replacing a file with a different session preserves separate history.
+Usage shows canvas, Pixie and Memory as equally accessible rows: click a row to
+filter or its arrow to expand token details. Memory remains included in its
+owning agent, so the three rows are not added together. Daily trends switch between cost and tokens.
+Preset or inclusive custom date ranges, project, session and usage type (all,
+canvas, Pixie or Memory) combine as filters before aggregation. Canvas and Pixie
+include their own summaries; Memory selects that subset without adding charges.
+Project, session, model and Memory tabs all follow the same filters. Clicking a
+project opens its sessions; clicking a session selects it while retaining the
+usage type and period. Session choices and totals are not limited to the latest
+200 records. Pixie's shared sessions have no reliable project attribution and
+appear under "Unassigned project", which also keeps project sums equal to totals.
+The Memory tab shows its subtotal and the latest 200 matching request records.
+Search and status filters apply to those loaded records, with ten per page;
+expanding a record reveals exact token counts, its source path and timestamp.
+This subtotal is already included in the
+agent and overall totals. Requests without reported usage remain visible with
+unavailable token/cost fields, without contributing guessed amounts to totals.
+Groups containing only unreported requests display “—” in totals, daily trends
+and detail tables; genuinely reported zero usage remains zero. Partially reported
+groups show the known subtotal with the count of unavailable requests. Clearing
+filters also resets the session search, Memory record search and request status.
+Worker shutdown briefly drains aborted requests and waits for usage writes already
+underway; a forced kill or a provider that
+never returns usage cannot supply a reliable token count. Earlier summaries have
+no historical usage to backfill.
 Switching sessions clears the summary dialog and ignores replies from its previous
 session, while that session's background work keeps its own lifecycle.
 Remote projects write on their host and display the resulting path; opening with
