@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { PixieTasks, taskCompletionPrompt, taskRetryPrompt, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/main/pixie-tasks.js";
 import { PixieRuntime, pixieWorkspace } from "../src/main/pixie-runtime.js";
-import { pixAgentDir, pixieReviewSessionDirs, pixieReviewWorkspace } from "../src/main/paths.js";
+import { pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieReviewWorkspace } from "../src/main/paths.js";
 import { canvasCommand } from "../src/shared/canvas.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
@@ -361,6 +362,141 @@ test("a review in flight refuses chat turns", async t => {
   finish();
   await review;
   assert.equal(f.journal.get(task.id).notification, "delivered");
+});
+
+test("a paused review only resumes when its own provider succeeds", async t => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  // A permanently rejected review provider pauses under its own name.
+  f.journal.block(task.id, task.revision, "403 unsupported_country_region_territory", "zai");
+  assert.equal(f.journal.pending(), undefined);
+  f.journal.unblockAll("openai");
+  assert.equal(f.journal.pending(), undefined, "a working chat provider cannot resume it");
+  f.journal.unblockAll("zai");
+  assert.equal(f.journal.pending()?.id, task.id, "its own provider's success resumes it");
+});
+
+test("a chat turn unblocks only the reviews paused under its provider", async t => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME; process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtime = new PixieRuntime(() => {}, () => ({}));
+  runtime["taskJournal"] = f.journal;
+  f.journal.block(task.id, task.revision, "403 unsupported_country_region_territory", "zai");
+  let provider = "openai";
+  const answered = () => ({ ...snapshot(), runtime: { available: true, model: { provider, id: "m" } } }) as unknown as SessionSnapshot;
+  t.mock.method(runtime as any, "ensure", async () => answered());
+  t.mock.method(runtime as any, "sendTurn", async () => answered());
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+  });
+  await runtime.send({ text: "hello" });
+  assert.match(f.journal.get(task.id).blockedReason!, /unsupported_country/,
+    "a hello on another provider keeps the rejected review paused");
+  provider = "zai";
+  await runtime.send({ text: "hello again" });
+  assert.equal(f.journal.get(task.id).blockedReason, undefined, "a finished turn on the failing provider resumes it");
+  assert.equal(f.journal.pending()?.id, task.id);
+});
+
+test("legacy delegation events are edited out of a restored conversation's model context", { timeout: 30_000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "pixie-legacy-"));
+  const previous = process.env.PIX_HOME; process.env.PIX_HOME = dir;
+  mkdirSync(join(pixAgentDir()), { recursive: true });
+  // A polluted conversation in the shapes of the real incident: user turns
+  // interleaved with delegation events and their failed review replies.
+  const sessionId = randomUUID(), name = `2026-11-16T03-24-42-898Z_${sessionId}.jsonl`;
+  const lines: string[] = [JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp: "2026-11-16T03:24:42.898Z", cwd: pixieWorkspace() })];
+  let parent: string | null = null, at = Date.parse("2026-11-16T10:30:00.000Z");
+  const assistant = (text: string) => ({ role: "assistant", content: [{ type: "text", text }], api: "faux", provider: "faux", model: "pixie-test",
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: at });
+  const push = (entry: Record<string, unknown>) => { lines.push(JSON.stringify(entry)); parent = entry.id as string; at += 1000; };
+  const next = () => randomUUID().slice(0, 8);
+  for (let i = 0; i < 2; i++) {
+    push({ type: "message", id: next(), parentId: parent, timestamp: new Date(at).toISOString(),
+      message: { role: "user", content: [{ type: "text", text: `Earlier question ${i}` }], timestamp: at } });
+    push({ type: "message", id: next(), parentId: parent, timestamp: new Date(at).toISOString(), message: assistant(`Earlier answer ${i}`) });
+  }
+  for (let i = 0; i < 3; i++) {
+    push({ type: "custom_message", id: next(), parentId: parent, timestamp: new Date(at).toISOString(),
+      customType: "pixie.task-event", display: false,
+      content: `A delegated PiX run needs your attention. This is an asynchronous task event, not a new user request.\n<delegation_event>\n${JSON.stringify({ eventId: `legacy-${i}:1`, task: { id: `legacy-${i}`, state: "settled", revision: 1 } })}\n</delegation_event>` });
+    push({ type: "message", id: next(), parentId: parent, timestamp: new Date(at).toISOString(),
+      message: { role: "assistant", content: [], api: "openai-responses", provider: "openai", model: "gpt-5.6-sol",
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "error", errorMessage: "OAuth refresh failed for openai: invalid_grant", timestamp: at } });
+  }
+  for (const sessionDir of [...new Set(pixieSessionDirs())]) {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(join(sessionDir, name), lines.join("\n") + "\n");
+  }
+  const extension = join(dir, "faux.mjs");
+  writeFileSync(extension, `
+    import { fauxProvider, fauxAssistantMessage } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "pixie-test", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      // The reply echoes how many delegation instructions the serialized model
+      // context still carries, proving the exclusion on the real payload.
+      faux.setResponses(Array.from({ length: 20 }, () => context => {
+        const text = context.messages.map(message =>
+          typeof message.content === "string" ? message.content
+          : (message.content ?? []).map(part => part.text ?? "").join("")).join("\\n");
+        const count = (text.match(/A delegated PiX run needs your attention/g) || []).length;
+        return fauxAssistantMessage("legacy-instructions=" + count + "; hello!");
+      }));
+    };
+  `);
+  const workerEnv = { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" };
+  const workerOptions = { extensions: [extension], noSkills: true, noPromptTemplates: true };
+  const boot = (runtime: PixieRuntime) => {
+    t.mock.method(runtime as any, "startAgent", async () => runtime["rpc"].start(pixieWorkspace(), workerEnv, workerOptions));
+    return runtime;
+  };
+  const runtimes: PixieRuntime[] = [];
+  const makeRuntime = () => {
+    const runtime = boot(new PixieRuntime(() => {}, () => ({ defaultModel: "faux/pixie-test", restoreLastConversation: true })));
+    runtimes.push(runtime);
+    return runtime;
+  };
+  t.after(async () => {
+    for (const runtime of runtimes) await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  // First restore: the legacy events are edited out of the model context; the
+  // session file keeps every entry, and a one-time notice explains the move.
+  const booted = await makeRuntime().ensure();
+  const events = booted.entries.filter(entry => entry.type === "custom_message" && entry.customType === "pixie.task-event");
+  assert.equal(events.length, 3, "the history itself is untouched");
+  const edits = booted.entries.filter(entry => entry.type === "context_edit");
+  assert.equal(edits.length, 3, "each legacy event is edited out exactly once");
+  assert.deepEqual(new Set(edits.map(entry => String(entry.targetId))), new Set(events.map(entry => entry.id)));
+  assert.ok(booted.entries.some(entry => entry.type === "custom_message" && entry.customType === "pixie.task-quarantine" && entry.display === true),
+    "a one-time notice explains the migration");
+  // The serialized model context no longer carries the background instructions.
+  const messages = await runtimes[0]!["rpc"].request({ type: "get_messages" }) as { messages: unknown[] };
+  const serialized = JSON.stringify(messages.messages);
+  assert.ok(!serialized.includes("A delegated PiX run needs your attention"), "no event instruction reaches the model");
+  assert.ok(!serialized.includes("<delegation_event>"), "no delegation payload reaches the model");
+  assert.ok(serialized.includes("Earlier question 1"), "the user's own history stays in context");
+  // A hello on the polluted conversation stays a plain hello: the faux reply
+  // echoes the instruction count of the request it actually answered.
+  const hello = await runtimes[0]!.send({ text: "hello" });
+  assert.match(hello.projection.messages.filter(message => message.role === "assistant").at(-1)!.text, /legacy-instructions=0; hello!/);
+  // A restart edits nothing new and never repeats the notice.
+  const restarted = makeRuntime();
+  const rebooted = await restarted.ensure();
+  assert.equal(rebooted.entries.filter(entry => entry.type === "context_edit").length, 3, "a restart edits nothing new");
+  assert.equal(rebooted.entries.filter(entry => entry.type === "custom_message" && entry.customType === "pixie.task-quarantine").length, 1, "the notice stays one-time");
+  // Switching away and back is equally inert.
+  await restarted.newSession();
+  const back = await restarted.switchSession(join(pixieSessionDirs()[1]!, name));
+  assert.equal(back.entries.filter(entry => entry.type === "context_edit").length, 3);
+  assert.equal(back.entries.filter(entry => entry.type === "custom_message" && entry.customType === "pixie.task-quarantine").length, 1);
 });
 
 test("task updates version pending context and cancellation suppresses stale follow-up", async t => {

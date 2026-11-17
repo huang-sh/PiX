@@ -46,6 +46,9 @@ export interface PixieTask {
   /** While set, an authentication or permission failure pauses this revision's
    * reviews until any later finished model turn proves the path works again. */
   blockedReason?: string;
+  /** The provider the pausing failure occurred under; a finished turn on a
+   * different provider must not resume it. */
+  blockedProvider?: string;
 }
 
 /** Intent and delivery state only; execution transcripts stay in the session tree. */
@@ -266,7 +269,7 @@ export class PixieTasks {
     const updated = this.patch(task.id, {
       purpose: command.purpose ?? task.purpose, acceptance: command.acceptance ?? task.acceptance,
       revision: task.revision + 1,
-      retryAt: undefined, attempts: undefined, lastFailure: undefined, blockedReason: undefined,
+      retryAt: undefined, attempts: undefined, lastFailure: undefined, blockedReason: undefined, blockedProvider: undefined,
       ...(command.taskState === "cancelled" ? { state: "cancelled" as const, notification: "delivered" as const }
         : task.notification ? { notification: "pending" as const } : {}),
     });
@@ -286,7 +289,7 @@ export class PixieTasks {
     const task = this.get(id);
     if (task.revision === revision && task.state !== "cancelled")
       this.patch(id, { notification: state, retryAt: state === "pending" ? retryAt : undefined,
-        ...(state === "delivered" ? { attempts: undefined, lastFailure: undefined, blockedReason: undefined } : {}) });
+        ...(state === "delivered" ? { attempts: undefined, lastFailure: undefined, blockedReason: undefined, blockedProvider: undefined } : {}) });
   }
   /** Records one failed review attempt and returns the streak's length. */
   failure(id: string, revision: number, error: string): number {
@@ -296,16 +299,20 @@ export class PixieTasks {
     this.patch(id, { attempts, lastFailure: error });
     return attempts;
   }
-  /** Pauses this revision's reviews after an authentication or permission failure. */
-  block(id: string, revision: number, reason: string) {
+  /** Pauses this revision's reviews after an authentication or permission
+   * failure, scoped to the provider it occurred under. */
+  block(id: string, revision: number, reason: string, provider?: string) {
     const task = this.get(id);
     if (task.revision === revision && task.state !== "cancelled")
-      this.patch(id, { notification: "pending", blockedReason: reason, retryAt: undefined });
+      this.patch(id, { notification: "pending", blockedReason: reason, blockedProvider: provider, retryAt: undefined });
   }
-  /** A finished model turn proves the credentials work again: paused reviews resume. */
-  unblockAll() {
+  /** A finished model turn on the failing provider proves its credentials work
+   * again: those paused reviews resume. Others stay paused — a working chat
+   * provider cannot fix a permanently rejected one. */
+  unblockAll(provider?: string) {
     for (const task of this.tasks.values())
-      if (task.blockedReason) this.patch(task.id, { blockedReason: undefined, retryAt: Date.now() });
+      if (task.blockedReason && (task.blockedProvider === undefined || task.blockedProvider === provider))
+        this.patch(task.id, { blockedReason: undefined, blockedProvider: undefined, retryAt: Date.now() });
   }
   async read(id: string, limit?: number) {
     let task = this.get(id), leafId = task.leafId;

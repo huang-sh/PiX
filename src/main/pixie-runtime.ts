@@ -106,6 +106,8 @@ export class PixieRuntime {
   private followUpsPaused = false;
   private journalNoticeShown = false;
   private review?: { id: string; revision: number };
+  /** The review conversation's provider while a review turn is in flight. */
+  private reviewModel?: string;
   /** The isolated worker that runs completion reviews, never the chat. */
   private readonly reviewRpc: PixieRpc;
   private reviewStarting?: Promise<void>;
@@ -218,8 +220,9 @@ export class PixieRuntime {
         } else {
           await this.publishReview(latest, reviewed);
           this.tasks.delivery(task.id, this.review.revision, "delivered");
-          // A finished review proves the model path works: resume paused ones.
-          this.tasks.unblockAll();
+          // A finished review proves its own model path works: resume the
+          // reviews paused under that provider.
+          this.tasks.unblockAll(reviewed.runtime?.model?.provider);
         }
       } catch (error) {
         // A persistent failure retries with backoff and reports each cause
@@ -228,13 +231,14 @@ export class PixieRuntime {
         const message = error instanceof Error ? error.message : String(error);
         const revision = this.review!.revision;
         const attempts = this.tasks.failure(task.id, revision, message);
-        if (blockedFailure.test(message)) this.tasks.block(task.id, revision, message);
+        if (blockedFailure.test(message)) this.tasks.block(task.id, revision, message, this.reviewModel);
         else this.tasks.delivery(task.id, revision, "pending",
           Date.now() + Math.min(60_000 * 2 ** (attempts - 1), 30 * 60_000));
         if (attempts > 1) debugLog("pixie: task follow-up retry deferred", error);
         else this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error", message: `Pixie task follow-up pending: ${message}` } } });
       } finally {
         this.review = undefined;
+        this.reviewModel = undefined;
         this.source = undefined;
         this.sending = false;
         await this.flushReload();
@@ -294,6 +298,7 @@ export class PixieRuntime {
     // A restored review conversation keeps its own model; a fresh one starts
     // from the configured default, exactly like the chat worker.
     const state = await this.reviewRpc.request({ type: "get_state" }) as RpcState;
+    this.reviewModel = state.model?.provider;
     if (!state.model || state.model.provider === "unknown") await this.applyDefaultModel(this.reviewRpc);
     const idle = new Promise<void>((resolve, reject) => { this.reviewIdle.add({ resolve, reject }); });
     const startedAt = Date.now();
@@ -573,8 +578,9 @@ export class PixieRuntime {
     this.canvas = canvas;
     try {
       const settled = await this.sendTurn(input);
-      // A delivered chat turn proves the credentials work: resume paused reviews.
-      this.tasks.unblockAll();
+      // A delivered chat turn proves its own provider works: resume the
+      // reviews paused under that provider.
+      this.tasks.unblockAll(settled.runtime?.model?.provider);
       return settled;
     } finally {
       this.canvas = undefined;

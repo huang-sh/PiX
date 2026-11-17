@@ -23,7 +23,7 @@ import {
 import { isBundledExtension, resolveBuiltinPackages } from "./builtin-packages.js";
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { SkillControls } from "./skill-controls.js";
-import { canonicalPath, pixAgentDir, pixieSessionDirs } from "./paths.js";
+import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieWorkspace } from "./paths.js";
 import { addCustomModel, addCustomModels, getCustomModels } from "./custom-models.js";
 import { discoverModels } from "./model-discovery.js";
 import { durableWrite, encodeSession, sessionModifiedAt } from "./graph-files.js";
@@ -1746,6 +1746,34 @@ export class PiRuntime {
   }
 }
 
+/**
+ * Legacy conversations recorded delegation events as turns of the chat itself;
+ * a failed review left them standing as instructions for every later user
+ * message. Editing them out of the model context — append-only, the session
+ * file keeps every entry, and display:false events were never shown — turns
+ * the conversation back into user-only turns. Idempotent by construction:
+ * entries already edited, and the review workspace where events are
+ * legitimate context, are left alone.
+ */
+function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
+  try {
+    const branch = sessionManager.getBranch();
+    const edited = new Set(branch
+      .filter(entry => entry.type === "context_edit")
+      .map(entry => String(entry.targetId)));
+    const pending = branch.filter(entry => entry.type === "custom_message"
+      && entry.customType === "pixie.task-event" && !edited.has(entry.id));
+    if (!pending.length) return;
+    for (const entry of pending) sessionManager.appendContextEdit(entry.id, null);
+    sessionManager.appendCustomMessageEntry("pixie.task-quarantine",
+      `Moved ${pending.length} historical delegation event${pending.length === 1 ? "" : "s"} out of this conversation's model context; the session file keeps every entry and nothing is deleted. Delegation events now run in an isolated review conversation, and their results are published here as summaries.`,
+      true);
+    console.error(`pixie: quarantined ${pending.length} legacy delegation events out of the model context`);
+  } catch (error) {
+    console.error(`pixie: legacy delegation event quarantine failed: ${String(error)}`);
+  }
+}
+
 /** SDK-owned Pixie session, with the same services as canvas agents. RPC is only its transport. */
 export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerOptions, openExternal: (url: string) => Promise<void>): Promise<never> {
   const pi = await import("@earendil-works/pi-coding-agent");
@@ -1809,6 +1837,11 @@ export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerO
     const errors = diagnostics.filter(item => item.type === "error");
     if (errors.length) throw new Error(errors.map(item => item.message).join("\n"));
 
+    // The chat workspace's own conversations may still carry legacy delegation
+    // events as model instructions; the review workspace keeps them as context.
+    // Before the agent builds its state, so no turn can ever observe them.
+    if (canonicalPath(cwd) === canonicalPath(pixieWorkspace()))
+      quarantineLegacyTaskEvents(sessionManager);
     const patterns = settingsManager.getEnabledModels();
     const scope = patterns?.length
       ? await pi.resolveModelScopeWithDiagnostics(patterns, modelRuntime, { signal: AbortSignal.timeout(15_000) })
