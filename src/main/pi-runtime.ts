@@ -1079,9 +1079,6 @@ export class PiRuntime {
         pendingMessageCount: this.queuedMessages.length,
         queuedMessages: this.queueSnapshot(),
       };
-    // The SDK's text bookkeeping retains empty image-only inputs after delivery.
-    // The Agent's actual queue is the authority for whether SDK work remains.
-    const sdkPending = s.agent?.hasQueuedMessages?.() === false ? 0 : Number(s.pendingMessageCount ?? 0);
     return {
       ...(this.promptTiming ? { timing: structuredClone(this.promptTiming) } : {}),
       available: true,
@@ -1108,7 +1105,7 @@ export class PiRuntime {
       autoRetryEnabled: Boolean(s.autoRetryEnabled),
       steeringMode: s.steeringMode ?? "one-at-a-time",
       followUpMode: s.followUpMode ?? "one-at-a-time",
-      pendingMessageCount: sdkPending + this.queuedMessages.filter(message => !message.delivering).length,
+      pendingMessageCount: Number(s.pendingMessageCount ?? 0) + this.queuedMessages.filter(message => !message.delivering).length,
       queuedMessages: this.queueSnapshot(),
     };
   }

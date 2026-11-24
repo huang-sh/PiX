@@ -152,9 +152,14 @@ test("Pixie restores saved model/thinking outside enabledModels without losing i
   const restored = await f.state();
   assert.equal(restored.model.id, "first");
   assert.equal(restored.thinkingLevel, "medium");
-  // CLI/SDK cycling is a no-op with only one scoped model, even when the
-  // restored model is outside that scope. An unscoped session would cycle.
-  assert.equal(await f.rpc.request({ type: "cycle_model" }), null);
+  // Cycling from the restored model outside the scope lands on the single scoped
+  // model rather than leaving the session there. An unscoped session would cycle.
+  const cycled = await f.rpc.request({ type: "cycle_model" }) as {
+    model: { id: string }; thinkingLevel: string; isScoped: boolean;
+  };
+  assert.equal(cycled.model.id, "second");
+  assert.equal(cycled.thinkingLevel, "high");
+  assert.equal(cycled.isScoped, true);
 });
 
 test("Pixie cycles with scoped thinking levels", { timeout: 30_000 }, async t => {

@@ -8,6 +8,9 @@ import { GraphRuntime } from "../src/main/graph-runtime.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { AgentControl } from "../src/shared/types.js";
 
+// A real 1x1 PNG: the SDK normalizes queued attachments at delivery and omits images it cannot decode.
+const png = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" };
+
 async function until(check: () => boolean) {
   for (let i = 0; i < 500; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
   throw new Error("Timed out waiting for queue state");
@@ -85,9 +88,8 @@ test("Follow-up queues can be steered or removed without changing branch, order,
       const run = runtime.snapshot().graph!.runs.find(run => run.requestId === "original")!;
       assert.equal(run.branchId === "main", !branch);
       const target = { graphId: runtime.snapshot().graph!.id, branchId: run.branchId, runId: run.runId };
-      const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgo=" };
       for (const text of ["first follow-up", "urgent adjustment", "remove me", "second follow-up"])
-        await runtime.control({ action: "followUp", text, ...(text === "first follow-up" ? { images: [image] } : {}), ...target });
+        await runtime.control({ action: "followUp", text, ...(text === "first follow-up" ? { images: [png] } : {}), ...target });
       const queue = runtime.snapshot().graph!.runs.find(value => value.runId === run.runId)!.runtime!.queuedMessages!;
       assert.deepEqual(queue.map(message => message.text), ["first follow-up", "urgent adjustment", "remove me", "second follow-up"]);
       assert.equal(queue[0]!.imageCount, 1);
@@ -108,7 +110,7 @@ test("Follow-up queues can be steered or removed without changing branch, order,
       assert.match(requests[1]!, /tool result must survive steering/);
       assert.doesNotMatch(requests[1]!, /first follow-up|second follow-up|remove me/);
       assert.match(requests[2]!, /edited first follow-up/);
-      assert.match(requests[2]!, /iVBORw0KGgo=/);
+      assert.ok(requests[2]!.includes(png.data), "the edited Follow-up keeps its image");
       if (mode === "all") assert.match(requests[2]!, /second follow-up/);
       else { assert.doesNotMatch(requests[2]!, /second follow-up/); assert.match(requests[3]!, /second follow-up/); }
       const snapshot = runtime.snapshot();
@@ -275,7 +277,7 @@ test("an image-only follow-up does not leave the session permanently busy", { ti
     await runtime.control({ action: "promptAt", requestId: "image", nodeId: null, text: "original", provider: "faux", modelId: "test" });
     await until(() => entered);
     const run = runtime.snapshot().graph!.runs.find(run => run.requestId === "image")!;
-    await runtime.control({ action: "followUp", text: "", images: [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }],
+    await runtime.control({ action: "followUp", text: "", images: [png],
       graphId: runtime.snapshot().graph!.id, branchId: run.branchId, runId: run.runId });
     release();
     await until(() => !runtime.busy);
@@ -302,8 +304,7 @@ test("closing retains unfinished queued inputs for recovery without automaticall
     await until(() => entered);
     const snapshot = runtime.snapshot(), run = snapshot.graph!.runs.find(run => run.requestId === "recover")!;
     const target = { graphId: snapshot.graph!.id, branchId: run.branchId, runId: run.runId };
-    const image = { type: "image" as const, mimeType: "image/png", data: "iVBORw0KGgo=" };
-    await runtime.control({ action: "followUp", text: "keep after restart", images: [image], ...target });
+    await runtime.control({ action: "followUp", text: "keep after restart", images: [png], ...target });
     await runtime.control({ action: "followUp", text: "removed before restart", ...target });
     const messages = runtime.snapshot().graph!.runs.find(value => value.runId === run.runId)!.runtime!.queuedMessages!;
     await runtime.control({ action: "updateQueuedMessage", id: messages[0]!.id, operation: "edit", text: "edited after restart", ...target });
@@ -313,7 +314,7 @@ test("closing retains unfinished queued inputs for recovery without automaticall
     const recovered = runtime.snapshot().graph!.recoveredInputs!.filter(input => input.requestId === messages[0]!.id);
     assert.equal(recovered.length, 1);
     assert.equal(recovered[0]!.text, "edited after restart");
-    assert.deepEqual(recovered[0]!.images, [image]);
+    assert.deepEqual(recovered[0]!.images, [png]);
     assert.ok(!runtime.snapshot().graph!.recoveredInputs!.some(input => input.text === "removed before restart"));
   });
 });
