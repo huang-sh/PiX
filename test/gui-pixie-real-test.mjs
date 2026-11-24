@@ -175,7 +175,7 @@ try {
   result.checks.correctNonceCurrencySchemaAndIntegerTotal=true;
   result.checks.automaticIndependentVerificationInOriginalSession=true;
   result.checks.followupPreservesCurrentView=true;
-  assert.ok(completed.snapshot.entries.some(e=>e.type==='custom_message'&&e.customType==='pixie.task-event'&&e.display===false));
+  assert.ok(completed.snapshot.entries.some(e=>e.type==='custom_message'&&e.customType==='pixie.task-result'&&e.display===false));
   assert.ok(!completed.snapshot.projection.messages.some(m=>m.role==='user'&&m.text.includes('<delegation_event>')));
   result.checks.contextRestoredViaHiddenEvent=true;
   await delay(500); result.completedScreenshot=await cdp.shot('02-completed');
@@ -184,7 +184,8 @@ try {
   const graph = await cdp.evaluate(`JSON.parse(JSON.stringify(${pinia}._s.get('session').current))`); save('graph.json',graph);
   const { entries: executionEntries, calls: toolCalls } = graphToolEvidence(graph);
   save('tool-calls.json',toolCalls);
-  const verificationCall = toolCalls.find(c=>c.branchId!==tasks[0].branchId&&c.name==='bash'&&c.arguments.command?.includes('verify.mjs'));
+  // The verifier may cat the script before running it; the evidence is the call that executes it.
+  const verificationCall = toolCalls.find(c=>c.branchId!==tasks[0].branchId&&c.name==='bash'&&/\bnode\s+["']?\.?\/?verify\.mjs\b/.test(c.arguments.command ?? ''));
   assert.ok(verificationCall,'independent verifier actually ran the script');
   assert.ok(toolCalls.some(c=>c.name==='bash'&&c.arguments.command?.includes('wait-input.mjs')),'worker actually waited for external data');
   assert.ok(executionEntries.some(e=>e.message?.role==='toolResult' && e.message.toolCallId===verificationCall.id && !e.message.isError && JSON.stringify(e.message.content).includes('INDEPENDENT_VERIFICATION_PASSED '+input.nonce)), 'successful verification comes from actual tool output');

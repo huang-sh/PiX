@@ -51,8 +51,10 @@ try {
   const entries = [
     { type: 'session', version: 3, id: 'summary-model-selection', cwd: workspace, timestamp },
     { type: 'model_change', id: 'model', parentId: null, timestamp, provider: firstModel.provider, modelId: firstModel.id },
+    // A one-line prompt that is the whole title makes this a short turn: the session summary quotes
+    // the reply verbatim rather than a model-written finding.
     { type: 'message', id: 'user', parentId: 'model', timestamp, message: { role: 'user', content:
-      'Synthetic test: verify CSV export. The ordinary-order case passed; the empty-order case failed with EMPTY_ROWS. No deployment is allowed. State only these facts.', timestamp: Date.now() } },
+      'Verify CSV export. No deployment is allowed.', timestamp: Date.now() } },
     { type: 'message', id: 'answer', parentId: 'user', timestamp, message: { role: 'assistant', provider: firstModel.provider,
       model: firstModel.id, content: [{ type: 'text', text: 'Ordinary-order test passed. Empty-order test failed with EMPTY_ROWS. No deployment occurred.' }], timestamp: Date.now() } },
   ];
@@ -81,10 +83,12 @@ try {
   const cached = await run('switch model; reuse cache', 0, initial);
   assert.equal(cached.summary, original.summary);
   assert.equal(cached.generatedAt, original.generatedAt);
-  entries.at(-1).message.content[0].text += ' Additional verified fact: the proposed fix was not implemented. Marker: NOT_IMPLEMENTED.';
+  // The summary quotes at most 160 characters of the reply, Markdown-escaping the underscore,
+  // so the marker leads the appended fact.
+  entries.at(-1).message.content[0].text += ' Marker: NOT_IMPLEMENTED. Additional verified fact: the proposed fix was not implemented.';
   writeSource();
   const updated = await run('changed evidence; selected model', 1, selected);
-  assert.match(updated.summary, /NOT_IMPLEMENTED/);
+  assert.match(updated.summary, /NOT\\?_IMPLEMENTED/);
   const final = await run('repeat; reuse selected-model cache', 0, selected);
   assert.equal(final.summary, updated.summary);
   assert.equal(final.generatedAt, updated.generatedAt);

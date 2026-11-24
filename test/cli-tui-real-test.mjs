@@ -51,8 +51,9 @@ try {
   terminal.write('Read input.json using the read tool. Sum its values. Use the write tool to create output.json containing exactly {"nonce":the input nonce,"sum":the sum}. Only access files in this workspace. Do not inspect credentials or other directories. Reply with a short Markdown completion message.\r');
   await until(() => { if (exit) throw new Error(`TUI exited during task: ${screen.text}`); return existsSync(join(cwd, 'output.json')) && screen.viewport.includes('Ready'); });
   assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'output.json'), 'utf8')), { nonce, sum: 20 });
-  const sessions = join(cwd, '.pi/sessions');
-  const session = join(sessions, readdirSync(sessions).find(name => name.endsWith('.jsonl')));
+  // PiX persists sessions under the profile's sessions directory, not <cwd>/.pi/sessions.
+  const sessions = join(agent, 'sessions');
+  const session = join(sessions, readdirSync(sessions, { recursive: true }).find(name => name.endsWith('.jsonl')));
   const entries = readFileSync(session, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const tools = entries.filter(entry => entry.message?.role === 'toolResult').map(entry => entry.message.toolName);
   assert.ok(tools.includes('read') && tools.includes('write'));
