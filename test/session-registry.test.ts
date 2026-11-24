@@ -417,6 +417,8 @@ test("a background run keeps its history in its own project across project switc
     await until(() => controller.registry.entry(run.path)!.runtime!.snapshot().graph!.runs.some(run => run.status === "running"));
     await run.finish();
     await controller.invoke("session.list");
+    // The run began in view, so its history write is coalesced like a background run's.
+    await until(() => Boolean(controller.projectGroups().find(group => group.project.path === first)?.sessions.some(session => session.path === run.path)));
 
     const groups = controller.projectGroups();
     const own = groups.find(group => group.project.path === first)?.sessions ?? [];
@@ -543,6 +545,8 @@ test("background sessions stay operable while another project is in view", { tim
 
     assert.deepEqual(await controller.invoke("session.stop", { path: run.path }), { stopped: true });
     await until(() => !controller.registry.busy(controller.registry.entry(run.path)!));
+    // The run began in view: its coalesced history write must land before the rename edits that row.
+    await until(() => Boolean(controller.projectGroups().find(group => group.project.path === first)?.sessions.some(session => session.path === run.path)));
 
     await controller.invoke("session.rename", { path: run.path, name: "Renamed from away" });
     assert.equal(controller.registry.entry(run.path)!.runtime!.snapshot().session.name, "Renamed from away");
@@ -612,6 +616,45 @@ test("background bookkeeping coalesces a burst of activity into one refresh", { 
     assert.equal(pushes, 1, "one project refresh per burst");
     const recorded = controller.settings.projectHistory().find(record => record.project.path === ws)?.sessions ?? [];
     assert.ok(recorded.some(session => session.path === "bg.jsonl"), "history still lands once");
+  } finally {
+    controller.dispose();
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test("the session in view writes its history once per burst and drives its row through snapshots only", { timeout: 15000 }, async t => {
+  const ws = workspace();
+  const controller = new MainController(ws, platform);
+  try {
+    const snapshot = { session: { path: "view.jsonl", firstMessage: "in view" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
+    const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void } = {
+      open: async () => {},
+      snapshot: () => snapshot,
+      state: () => ({}),
+    };
+    controller.createSessionRuntime = () => runtime as never;
+    await controller.registry.open(controller.project!, null, "view.jsonl");
+    assert.ok(controller.registry.isActive(controller.registry.entry("view.jsonl")!));
+    const writes = t.mock.method(controller.settings, "rememberProject");
+    let pushes = 0, snapshots = 0;
+    controller.onEvent(event => {
+      const pushed = event as { type: string; payload?: { projects?: unknown; current?: unknown } };
+      if (pushed.type !== "sessions") return;
+      if (pushed.payload?.projects) pushes++;
+      if (pushed.payload?.current) snapshots++;
+    });
+    // Every lifecycle event used to rewrite the whole history file at once.
+    for (let i = 0; i < 5; i++) {
+      runtime.emit!({ type: "agent", payload: { type: i ? "entry_appended" : "message_end", graphId: "g", branchId: "main", runId: "r" } });
+      runtime.emit!({ type: "sessions", payload: { current: snapshot } });
+    }
+    assert.equal(writes.mock.callCount(), 0, "no history write inside the burst");
+    assert.equal(snapshots, 10, "the view still receives every snapshot at once");
+    await new Promise(resolve => setTimeout(resolve, 700));
+    assert.equal(writes.mock.callCount(), 1, "one history write per burst");
+    assert.equal(pushes, 0, "the viewed session's row follows its snapshots, not a project refresh");
+    const recorded = controller.settings.projectHistory().find(record => record.project.path === ws)?.sessions ?? [];
+    assert.ok(recorded.some(session => session.path === "view.jsonl"), "history lands once");
   } finally {
     controller.dispose();
     rmSync(ws, { recursive: true, force: true });
@@ -690,6 +733,8 @@ test("the session list and project groups carry running markers that flip back t
 
     controller.configure(second);
     await controller.invoke("session.list");
+    // The run began in view, so its history write is coalesced like a background run's.
+    await until(() => Boolean(controller.projectGroups().find(group => group.project.path === first)?.sessions.some(session => session.path === run.path)));
     const group = controller.projectGroups().find(record => record.project.path === first);
     assert.equal(group?.sessions.find(session => session.path === run.path)?.running, true,
       "the marker follows the session into its own project group");

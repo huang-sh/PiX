@@ -12,7 +12,7 @@ import { LOCAL_HOST_PROTOCOL, type HostAddress, type LocalRequest } from "../sha
 import type { DesktopEvent } from "../shared/types.js";
 import { sessionImageEncoder } from "../shared/session-images.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
-import { debugLog } from "../main/debug-log.js";
+import { debugLog, monitorLoopDelay } from "../main/debug-log.js";
 import { PendingRequests } from "../main/pending-requests.js";
 
 export const hostRunDir = () => join(pixHome(), ".pix", "run");
@@ -71,6 +71,9 @@ export async function serveLocalHost() {
   });
   const controllers = new Set<MainController>();
   const attached = new Set<WebSocket>();
+  // Session, graph and settings work runs synchronously on this loop: while
+  // messages flow, the sampled delay shows what a busy host postpones.
+  const loop = monitorLoopDelay(line => debugLog("host: event loop delay", line));
   const workActivity = async (includeRemote = true) => {
     const inspected = new Map(await Promise.all([...controllers, owner].map(async controller => {
       const terminalRevision = controller.shell.terminalRevision;
@@ -125,6 +128,7 @@ export async function serveLocalHost() {
     queueMicrotask(() => { powerSyncQueued = false; syncKeepAwake(); });
   };
   const send = (socket: WebSocket, message: unknown) => {
+    loop.work();
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   };
   const broadcast = (event: DesktopEvent) => {
@@ -138,6 +142,7 @@ export async function serveLocalHost() {
     if (stopping) return;
     stopping = true;
     clearInterval(idle);
+    loop.stop();
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);
     stopOwnerEvents();
@@ -185,6 +190,7 @@ export async function serveLocalHost() {
       lastLive = Date.now();
     });
     socket.on("message", async data => {
+      loop.work();
       let request: LocalRequest | undefined;
       try {
         const value = JSON.parse(data.toString());

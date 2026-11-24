@@ -52,3 +52,47 @@ export function debugLog(context: string, error?: unknown) {
     // Logging must never break the caller: a read-only or full disk drops the line.
   }
 }
+
+const LOOP_WINDOW_MS = 30_000, LOOP_STALLED_MS = 50, LOOP_RESOLUTION_MS = 20, LOOP_QUIET_MS = 30_000;
+/** A machine resuming from sleep runs the overdue probe at once; that is not a stall. */
+const LOOP_SUSPENDED_MS = 60_000;
+
+/**
+ * Samples how late this event loop runs its timers, which is how long
+ * synchronous work postpones every reply and event behind it. A probe wakes
+ * the loop 50 times a second, so it runs only from a call to `work` until the
+ * loop has been quiet again; each window that stalled leaves one line.
+ */
+export function monitorLoopDelay(report: (line: string) => void, windowMs = LOOP_WINDOW_MS, stalledMs = LOOP_STALLED_MS, quietMs = LOOP_QUIET_MS) {
+  // How much later than its own interval each probe tick ran.
+  const samples: number[] = [];
+  let previous = 0, probe: NodeJS.Timeout | undefined, worked = 0, ticks = 0;
+  const flush = () => {
+    samples.sort((a, b) => a - b);
+    const at = (share: number) => samples[Math.min(samples.length - 1, Math.floor(samples.length * share))] ?? 0;
+    if (at(1) >= stalledMs)
+      report(`over ${windowMs / 1000}s p50=${at(0.5).toFixed(1)}ms p95=${at(0.95).toFixed(1)}ms p99=${at(0.99).toFixed(1)}ms max=${at(1).toFixed(1)}ms`);
+    samples.length = 0;
+  };
+  const tick = () => {
+    const now = performance.now(), late = now - previous - LOOP_RESOLUTION_MS;
+    if (late >= 0 && late < LOOP_SUSPENDED_MS) samples.push(late);
+    previous = now;
+  };
+  const timer = setInterval(() => {
+    if (++ticks === Math.round(windowMs / Math.min(1000, windowMs))) { ticks = 0; flush(); }
+    if (probe && performance.now() - worked > quietMs) { clearInterval(probe); probe = undefined; flush(); }
+  }, Math.min(1000, windowMs));
+  timer.unref();
+  return {
+    /** Something is about to run on this loop: measure what it postpones, starting with that work itself. */
+    work() {
+      worked = performance.now();
+      if (probe) return;
+      previous = worked;
+      probe = setInterval(tick, LOOP_RESOLUTION_MS);
+      probe.unref();
+    },
+    stop() { clearInterval(timer); clearInterval(probe); probe = undefined; },
+  };
+}

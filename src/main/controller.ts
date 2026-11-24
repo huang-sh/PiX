@@ -304,7 +304,7 @@ export class MainController {
         if (current && !this.registry.isActive(entry)) {
           // A background session settled: refresh history and the list, never the view.
           this.progress.noteEpoch(current);
-          this.scheduleBackgroundRefresh(entry);
+          this.scheduleHistoryRefresh(entry);
           return;
         }
         if (current) this.current = current;
@@ -346,44 +346,46 @@ export class MainController {
       try {
         const snapshot = entry.runtime.snapshot();
         if (this.registry.isActive(entry)) {
-          if (p.type !== "entry_appended" && snapshot.session.path)
-            this.rememberSnapshot(entry.project, snapshot);
+          // Task state follows lifecycle events at once; only its history write waits.
+          if (p.type !== "entry_appended") this.pixie.tasks.observe(entry.project, snapshot);
           this.current = snapshot;
           this.emit({ type: "sessions", payload: { current: snapshot } });
-        } else {
-          this.scheduleBackgroundRefresh(entry);
         }
+        this.scheduleHistoryRefresh(entry);
       } catch (e) { debugLog("controller: live snapshot refresh", e); }
     }
   }
-  private readonly backgroundRefresh = new Map<SessionEntry, NodeJS.Timeout>();
+  private readonly historyRefresh = new Map<SessionEntry, NodeJS.Timeout>();
   /**
-   * Coalesces background bookkeeping: one settings write and one list refresh
-   * per burst, instead of one per appended entry in a tool-heavy run.
+   * Coalesces history bookkeeping to one settings write per burst, for the
+   * session in view and background ones alike: a tool-heavy run settles many
+   * lifecycle events per second, and every write resends the whole file.
    */
-  private scheduleBackgroundRefresh(entry: SessionEntry) {
-    if (this.backgroundRefresh.has(entry)) return;
+  private scheduleHistoryRefresh(entry: SessionEntry) {
+    if (this.historyRefresh.has(entry)) return;
     const timer = setTimeout(() => {
-      this.backgroundRefresh.delete(entry);
+      this.historyRefresh.delete(entry);
       // A disposed entry must not publish a refresh for a project that may have
       // just been removed from the list or moved to another session directory.
       if (this.registry.entry(entry.path) !== entry) return;
       const snapshot = this.registry.snapshotOf(entry);
-      if (snapshot) this.rememberSnapshot(entry.project, snapshot);
+      if (snapshot?.session.path) this.rememberSnapshot(entry.project, snapshot);
+      // The session in view drives its own row through its snapshots.
+      if (this.registry.isActive(entry)) return;
       // Decorated project groups carry running markers and fresh rows for
       // every project, not just the one in view.
       try { this.emit({ type: "sessions", payload: { projects: this.projectGroups() } }); } catch (e) { debugLog("controller: project groups emit", e); }
     }, 500);
     timer.unref();
-    this.backgroundRefresh.set(entry, timer);
+    this.historyRefresh.set(entry, timer);
   }
-  /** Quitting must not lose the last background history write to the coalescing window. */
-  private flushBackgroundRefresh() {
-    for (const [entry, timer] of [...this.backgroundRefresh]) {
+  /** Quitting must not lose the last history write to the coalescing window. */
+  private flushHistoryRefresh() {
+    for (const [entry, timer] of [...this.historyRefresh]) {
       clearTimeout(timer);
-      this.backgroundRefresh.delete(entry);
+      this.historyRefresh.delete(entry);
       const snapshot = this.registry.snapshotOf(entry);
-      if (snapshot) this.rememberSnapshot(entry.project, snapshot);
+      if (snapshot?.session.path) this.rememberSnapshot(entry.project, snapshot);
     }
   }
   /** The entry the view is showing in the active project, if any. */
@@ -419,7 +421,7 @@ export class MainController {
       // Aborts are best-effort per run: one refusal must not fail the stop
       // while the other runs' aborts are already in flight.
       await Promise.allSettled(runs.map(run => runtime.control({ action: "branchAbort", branchId: run.branchId, runId: run.runId })));
-      this.scheduleBackgroundRefresh(entry);
+      this.scheduleHistoryRefresh(entry);
       if (runtime.needsReopen) throw new Error(runtime.snapshot().graph?.storageError ?? "Session storage needs recovery");
       return { stopped: Boolean(runs.length) };
     }
@@ -1466,12 +1468,12 @@ export class MainController {
   }
   /** Graceful shutdown: flush pending history, abort runs, release ownership. */
   closeSessions(): Promise<void> {
-    this.flushBackgroundRefresh();
+    this.flushHistoryRefresh();
     return this.registry.disposeAll();
   }
   /** Release desktop UI resources while preserving its selection and ongoing work. */
   suspend() {
-    this.flushBackgroundRefresh();
+    this.flushHistoryRefresh();
     this.listeners.clear();
     this.shell.dispose();
   }

@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { debugLog, MAX_BYTES, setDebugLogEnabled } from "../src/main/debug-log.js";
+import { promisify } from "node:util";
+import { debugLog, MAX_BYTES, monitorLoopDelay, setDebugLogEnabled } from "../src/main/debug-log.js";
 
 const withHome = (run: (home: string) => void | Promise<void>) => async () => {
   const previous = process.env.PIX_HOME;
@@ -127,3 +129,49 @@ test("writes nothing once the host disables file logging", withHome(async (home)
   debugLog("unit: re-enabled", "visible");
   assert.match(await waitForText(logPath(home), "unit: re-enabled"), /unit: re-enabled/u);
 }));
+
+test("records the event loop delay of a window that stalled, and only while work keeps arriving", async () => {
+  const lines: string[] = [];
+  const loop = monitorLoopDelay(line => lines.push(line), 80, 150, 400);
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  // Blocks this loop for 200 ms, the way a synchronous write on a slow disk would.
+  const block = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  try {
+    loop.work();
+    await sleep(40);
+    block();
+    await sleep(120);
+    assert.equal(lines.length, 1, "the stalled window is reported once and the quiet tail stays out");
+    assert.match(lines[0]!, /^over 0\.08s p50=\d+\.\dms p95=\d+\.\dms p99=\d+\.\dms max=\d+\.\dms$/u);
+    const max = /max=(\d+(?:\.\d)?)ms/u.exec(lines[0]!)!;
+    assert.ok(max && Number(max[1]) >= 150, lines[0]!);
+
+    // Well after the last work the probe is off: the same stall goes unmeasured.
+    await sleep(500);
+    block();
+    await sleep(200);
+    assert.equal(lines.length, 1, "an idle loop is not sampled");
+
+    loop.work();
+    block();   // the work itself stalls the loop before the probe's first tick
+    await sleep(200);
+    assert.equal(lines.length, 2, "work turns the probe back on and the work's own stall is measured");
+    assert.ok(Number(/max=(\d+(?:\.\d)?)ms/u.exec(lines[1]!)![1]) >= 150, lines[1]!);
+  } finally { loop.stop(); }
+});
+
+test("the loop delay probe neither keeps a process alive nor wakes an idle one", async () => {
+  // A probe that stayed armed, or refed, would hold the host open after its last work.
+  const module = new URL("../src/main/debug-log.js", import.meta.url).href;
+  const script = `
+    const { monitorLoopDelay } = await import(process.argv[1]);
+    const loop = monitorLoopDelay(() => {}, 80, 150, 100);
+    loop.work();
+    setTimeout(() => loop.work(), 30);
+    // Nothing else is pending: the unrefed probe and window timer must let this process exit.
+    console.log("done");`;
+  const started = Date.now();
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, module], { timeout: 10_000 });
+  assert.equal(stdout.trim(), "done");
+  assert.ok(Date.now() - started < 5000, "the process exited without waiting for a timer");
+});

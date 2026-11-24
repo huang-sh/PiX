@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -20,6 +23,7 @@ import {
   ShellService,
   WorkspaceService,
   bootstrapPixProfile,
+  readJson,
 } from "../src/main/services.js";
 import { projectId } from "../src/shared/types.js";
 import { PiRuntime } from "../src/main/pi-runtime.js";
@@ -453,6 +457,64 @@ test("pi settings writes go through the sdk: merge, replace, freeze, reset", asy
     else process.env.PIX_HOME = previous;
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test("settings reads follow the file: same-length edits in place, replacement, repair and removal", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "pix-read-json-"));
+  try {
+    const file = join(temp, "settings.json");
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const write = (value: unknown) => writeFileSync(file, JSON.stringify(value));
+    assert.deepEqual(readJson(file), {}, "a missing file reads as empty");
+    write({ theme: "dark" });
+    assert.deepEqual(readJson(file), { theme: "dark" });
+    // The same length, rewritten at once: only the file's time tells the two apart.
+    write({ theme: "pale" });
+    assert.deepEqual(readJson(file), { theme: "pale" });
+    await sleep(60);   // past the settle window, the value is served from the cache
+    write({ theme: "dark" });
+    assert.deepEqual(readJson(file), { theme: "dark" });
+    const replacement = `${file}.new`;
+    writeFileSync(replacement, JSON.stringify({ theme: "dim" }));
+    renameSync(replacement, file);
+    assert.deepEqual(readJson(file), { theme: "dim" }, "a replaced file is read at once");
+    writeFileSync(file, "{broken");
+    assert.deepEqual(readJson(file), {}, "a malformed file reads as empty");
+    write({ theme: "dim" });
+    assert.deepEqual(readJson(file), { theme: "dim" }, "a repaired file is seen at once");
+    rmSync(file);
+    assert.deepEqual(readJson(file), {}, "a removed file reads as empty again");
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
+test("an unchanged settings file is parsed once and then served from the cache", async () => {
+  // Counting reads means replacing the built-in before the module binds it, which only a fresh process allows.
+  const temp = mkdtempSync(join(tmpdir(), "pix-read-json-cache-"));
+  try {
+    const file = join(temp, "settings.json");
+    const module = new URL("../src/main/services.js", import.meta.url).href;
+    const script = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const [module, file] = process.argv.slice(1);
+      let reads = 0;
+      const read = fs.readFileSync;
+      fs.readFileSync = (path, ...rest) => { if (path === file) reads++; return read.call(fs, path, ...rest); };
+      syncBuiltinESMExports();
+      const { readJson } = await import(module);
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      fs.writeFileSync(file, JSON.stringify({ theme: "dark" }));
+      await sleep(60);
+      readJson(file);
+      const parsed = reads;
+      readJson(file); readJson(file);
+      const unchanged = { parsed, reads };
+      fs.writeFileSync(file, JSON.stringify({ theme: "pale" }));
+      const edited = readJson(file).theme;
+      console.log(JSON.stringify({ unchanged, edited }));`;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, module, file], { timeout: 10_000 });
+    assert.deepEqual(JSON.parse(stdout), { unchanged: { parsed: 1, reads: 1 }, edited: "pale" });
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 test("bootstrap without a pi profile creates nothing", () => {
   const temp = mkdtempSync(join(tmpdir(), "pix-bootstrap-empty-"));

@@ -143,10 +143,12 @@ the current loading state. Creating a session and opening a read-only fallback
 follow the same rule; pending file operations retain their original directory.
 
 **Event routing.** Only the session in view drives `current` snapshots and
-token streams. Background local sessions update their project's history and push
-decorated project groups (`{type:"sessions", payload:{projects}}`), coalesced
-to one write per 500 ms burst; their token events are stamped with the
-session's graph id and recorded — never forwarded — so switching back replays
+token streams. A local session's lifecycle events update its project's
+history, coalesced to one write per 500 ms burst whether the session is in
+view or not; background sessions also push decorated project groups
+(`{type:"sessions", payload:{projects}}`). A background session's token events
+are stamped with the session's graph id and recorded — never forwarded — so
+switching back replays
 the in-flight text through the `session.snapshot` resync path; their notices are
 dropped the same way a pooled host's are — an invisible workspace must not
 toast, and a failed run's state stays on its row and in the session when it is
