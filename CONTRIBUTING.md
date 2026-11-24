@@ -9,6 +9,8 @@ npm install
 npm run dev
 ```
 
+The desktop app, standalone CLI, and SSH/WSL deployments share the runtime compiled by `npm run build:server` into `server/dist`. List independently launched processes in `tsconfig.server.json`. TypeScript follows their imports. Set dependency versions in the root `package.json` and select the server’s runtime dependencies by name in `server/package.json`. The build synchronizes the server manifest and lockfile.
+
 Before opening a pull request, run:
 
 ```bash

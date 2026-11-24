@@ -23,7 +23,7 @@ test("finds the bundled package in the packaged app layout", () => {
     const packageDir = packageMarker(
       join(root, "resources", "pi-builtin", "node_modules"),
     );
-    const moduleDir = join(root, "resources", "app.asar", "out", "main");
+    const moduleDir = join(root, "resources", "app.asar", "dist", "main");
     assert.deepEqual(resolveBuiltinPackages(moduleDir), [packageDir]);
     assert.equal(isBundledExtension(moduleDir, join(packageDir, "extensions", "computer-use.ts")), true);
     assert.equal(isBundledExtension(moduleDir, join(`${packageDir}-other`, "index.ts")), false);
@@ -56,7 +56,7 @@ test("prefers the packaged layout over node_modules when both exist", () => {
       join(root, "resources", "pi-builtin", "node_modules"),
     );
     packageMarker(join(root, "node_modules"));
-    const moduleDir = join(root, "resources", "app.asar", "out", "main");
+    const moduleDir = join(root, "resources", "app.asar", "dist", "main");
     assert.deepEqual(resolveBuiltinPackages(moduleDir), [packaged]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -129,9 +129,7 @@ test("bundled packages are discovered and user installs suppress only their own 
   try {
     for (const [modules, moduleDir] of [
       [join(root, "node_modules"), join(root, "out", "main")],
-      [join(root, "node_modules"), join(root, "out", "main", "chunks")],
-      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "out", "main")],
-      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "out", "main", "chunks")],
+      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "dist", "main")],
     ] as const) {
       const computer = packageMarker(modules);
       const fff = packageMarker(modules, "@ff-labs/pi-fff");

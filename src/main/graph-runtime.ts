@@ -894,8 +894,7 @@ export class GraphRuntime extends PiRuntime {
   }
   private runExportWorker(workerData: Record<string, unknown>) {
     return new Promise<{ path: string }>((resolve, reject) => {
-      const adjacent = new URL("./graph-export-worker.js", import.meta.url);
-      const worker = new ExportWorker(existsSync(adjacent) ? adjacent : new URL("../graph-export-worker.js", import.meta.url), { workerData });
+      const worker = new ExportWorker(new URL("./graph-export-worker.js", import.meta.url), { workerData });
       let delivered = false;
       worker.once("message", message => {
         delivered = true;

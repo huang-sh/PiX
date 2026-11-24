@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pixHome } from "./paths.js";
 import { isPathInside } from "./skill-files.js";
 
@@ -14,14 +14,11 @@ import { isPathInside } from "./skill-files.js";
  * needed on remote hosts, so the same tree ships everywhere unchanged.
  */
 export function resolveBuiltinSkills(moduleDir: string): string[] {
-  // Multiple Electron entries move shared runtime code into out/main/chunks.
-  if (basename(moduleDir) === "chunks") moduleDir = dirname(moduleDir);
   return [
     // <resources>/skills shipped by electron-builder next to the packaged
-    // app's asar (out/main -> ../../../skills),
+    // app's asar (dist/main -> ../../../skills),
     resolve(moduleDir, "..", "..", "..", "skills"),
-    // <root>/skills for dev runs (out/main) and remote server hosts
-    // (server/dist/main), where the skills tree sits beside the app.
+    // Standalone host or npm package (dist/main -> ../../skills).
     resolve(moduleDir, "..", "..", "skills"),
   ].filter((candidate) => existsSync(candidate)).slice(0, 1);
 }

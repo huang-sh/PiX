@@ -9,6 +9,9 @@ directories:
 files:
   - out/**
   - resources/**
+  # Run the standalone build with the dependencies installed inside app.asar.
+  - from: server/dist
+    to: dist
   # Dev artifacts inside node_modules only: sourcemaps are read by DevTools
   # and type declarations by the TypeScript compiler — nothing in the
   # packaged app resolves either. Scoped to node_modules so the out/
@@ -33,8 +36,12 @@ extraResources:
   - from: server
     to: server
     filter:
-      - "**/*"
-      - "!node_modules/**"
+      - dist/**
+      - bin/**
+      - skills/**
+      - pixie-skills/**
+      - package*.json
+      - LICENSE
   # Built-in skills (src/main/builtin-skills.ts resolves <resources>/skills).
   # Plain markdown outside the asar; the SSH/WSL installer uploads the same
   # tree to remote hosts as a sibling of the server bundle.

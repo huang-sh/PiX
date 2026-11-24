@@ -39,7 +39,9 @@
 
 用户反馈的是 chat/function 按钮无响应。此前在已完成历史节点间切换的测试没有覆盖这一场景。
 
-本地 SDK session 在 Electron 主进程中运行；它们的上下文独立，但没有进程隔离。GUI renderer 是另一个进程，仍需消费主进程转发的事件。排查发现 PiX 每次 token 更新都 structuredClone 累积正文，并将同一正文通过 message 和 assistantMessageEvent 重复转发；renderer 的诊断日志再 stringify 完整 payload 后截断、向无上限的响应式数组头插入。chat 收起后仍挂载并渲染实时 Markdown，已收起的工具结果也生成全文 DOM。
+当时的压测版本在 Electron 主进程中运行本地 SDK session。各 session 有独立上下文，共享同一进程。当前桌面版的本地分支 session 由独立的 PiX host 进程执行，Electron 主进程将 host 事件转发给 GUI renderer。
+
+排查当时的版本发现，PiX 每次 token 更新都 structuredClone 累积正文，并将同一正文通过 message 和 assistantMessageEvent 重复转发；renderer 的诊断日志再 stringify 完整 payload 后截断、向无上限的响应式数组头插入。chat 收起后仍挂载并渲染实时 Markdown，已收起的工具结果也生成全文 DOM。
 
 这些路径增加克隆、IPC、GC 和 GUI 主线程工作。修改前的 8 session 合成压力场景出现 GUI 自动化超时，Electron 主进程堆约 3.3GB 后 OOM；原始记录在 artifacts/gui-parallel-6d4f6d3e-8507-4b33-b2c2-d843056b9f4b/electron.log。未做逐项消融分析，不能把全部内存增长归因于其中某一行。
 

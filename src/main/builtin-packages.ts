@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 /**
  * Pi packages PiX bundles with the app so they work without `pi install`.
@@ -61,13 +61,10 @@ function userManagesPackage(
 /**
  * Locate one bundled package on disk. Candidate layouts, first match wins:
  * 1. <resources>/pi-builtin/node_modules/<name> shipped by electron-builder
- *    next to the packaged app's asar (out/main -> ../../../pi-builtin),
- * 2. <root>/node_modules/<name> for dev runs (out/main) and remote server
- *    hosts (server/dist/main), which npm-install the package as a dependency.
+ *    next to the packaged app's asar (dist/main -> ../../../pi-builtin),
+ * 2. the server package’s node_modules, or the repository node_modules in development.
  */
 function resolveBuiltinPackage(moduleDir: string, name: string): string | undefined {
-  // Multiple Electron entries move shared runtime code into out/main/chunks.
-  if (basename(moduleDir) === "chunks") moduleDir = dirname(moduleDir);
   const segments = name.split("/");
   return [
     resolve(moduleDir, "..", "..", "..", "pi-builtin", "node_modules", ...segments),

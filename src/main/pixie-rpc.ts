@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { debugLog } from "./debug-log.js";
-import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { canvasCommand, type CanvasCommand } from "../shared/canvas.js";
 
@@ -53,8 +52,7 @@ export class PixieRpc {
 
   async start(cwd: string, env: Record<string, string>, options: PixieWorkerOptions = {}): Promise<void> {
     if (this.running) return;
-    const adjacent = new URL("./pixie-worker.js", import.meta.url);
-    const entry = existsSync(adjacent) ? adjacent : new URL("../pixie-worker.js", import.meta.url);
+    const entry = new URL("./pixie-worker.js", import.meta.url);
     const child = spawn(process.execPath, [fileURLToPath(entry), JSON.stringify(options)], {
       cwd,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...env },

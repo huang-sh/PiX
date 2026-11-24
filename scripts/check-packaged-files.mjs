@@ -1,6 +1,6 @@
 import { extractFile } from "@electron/asar";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 // Missing optional dependencies must fail packaging, not the user's first search.
 function nativeFffNames(platform, arch) {
@@ -48,8 +48,6 @@ export function checkPackagedFiles(archive, appDir) {
   const renderer = join(appDir, "out", "renderer");
   const required = new Set([
     join("out", "main", "index.js"),
-    join("out", "main", "pix-cli.js"),
-    join("out", "main", "pix-host.js"),
     join("out", "preload", "index.cjs"),
     join("out", "renderer", "index.html"),
   ]);
@@ -65,5 +63,19 @@ export function checkPackagedFiles(archive, appDir) {
     } catch (cause) {
       throw new Error(`Incomplete PiX package: ${file}. Finish the build before packaging.`, { cause });
     }
+  }
+  // Both distributions must contain the exact runtime emitted by tsc.
+  const dist = join(appDir, "server", "dist");
+  const { files } = JSON.parse(readFileSync(join(appDir, "tsconfig.server.json"), "utf8"));
+  const runtimeFiles = new Set(files.map(file => relative("src", file).replace(/\.ts$/, ".js")));
+  for (const entry of readdirSync(dist, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) runtimeFiles.add(relative(dist, join(entry.parentPath, entry.name)));
+  }
+  for (const name of runtimeFiles) {
+    const file = join("dist", name);
+    const built = readFileSync(join(dist, name));
+    if (!built.length || !extractFile(archive, file).equals(built) ||
+        !readFileSync(join(dirname(archive), "server", file)).equals(built))
+      throw new Error(`Packaged host runtime differs from the build: ${file}`);
   }
 }

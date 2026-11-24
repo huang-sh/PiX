@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chownSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { pixHome } from "../main/paths.js";
@@ -30,12 +30,11 @@ function readAddress(): HostAddress | undefined {
   } catch { return; }
 }
 export function localHostEntry() {
-  let dir = dirname(fileURLToPath(import.meta.url));
-  if (basename(dir) === "chunks") dir = dirname(dir);
+  const dir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
     process.env.PIX_HOST_ENTRY,
-    join(dir, "pix-host.js"),
-    join(dir, "index.js"),
+    join(dir, "../host/index.js"),
+    join(dir, "../../dist/host/index.js"),
     join(dir, "../../server/dist/host/index.js"),
   ].filter((path): path is string => Boolean(path));
   const entry = candidates.find(path => existsSync(path));

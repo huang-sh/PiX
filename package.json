@@ -47,7 +47,7 @@
     "test:packaged": "node test/packaged-smoke-test.mjs",
     "test:fff": "node test/builtin-fff-smoke-test.mjs",
     "test:web": "node --test test/prune-dev-artifacts.test.mjs && node test/web-extension-smoke-test.mjs",
-    "dev": "npm run build:server && electron-vite dev -w",
+    "dev": "node scripts/build-cli-assets.mjs && electron-vite dev -w",
     "postinstall": "node node_modules/electron/install.js",
     "build:cli": "npm run build:server",
     "cli": "node bin/pix.mjs",

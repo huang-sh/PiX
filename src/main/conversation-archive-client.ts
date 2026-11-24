@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { ArchiveRequest, ArchiveResult } from "./conversation-archive-service.js";
 
@@ -16,8 +15,7 @@ class ArchiveClient {
   constructor(private readonly agentDir: string) {}
   private start() {
     if (this.child?.connected) return this.child;
-    const adjacent = new URL("./conversation-archive-process.js", import.meta.url);
-    const path = existsSync(adjacent) ? adjacent : new URL("../conversation-archive-process.js", import.meta.url);
+    const path = new URL("./conversation-archive-process.js", import.meta.url);
     const child = spawn(process.execPath, [fileURLToPath(path)], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: this.agentDir, PIX_ARCHIVE_PROXY_IPC: "1" },
       stdio: ["ignore", "ignore", "inherit", "ipc"], windowsHide: true,

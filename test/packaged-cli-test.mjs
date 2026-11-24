@@ -20,13 +20,13 @@ test('packaged Unix launchers preserve arguments, exit status and symlink invoca
       const result = spawnSync(link, ['run', 'space and $dollar', '--json'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
       assert.equal(result.status, 7, result.stderr);
       const [entry, ...args] = result.stdout.trimEnd().split('\n');
-      assert.equal(resolve(entry), join(realpathSync(resources), 'app.asar/out/main/pix-cli.js'));
+      assert.equal(resolve(entry), join(realpathSync(resources), 'app.asar/dist/cli/index.js'));
       assert.deepEqual(args, ['run', 'space and $dollar', '--json']);
     }
     const windows = join(root, 'windows/resources');
     const cmd = writePackagedCli(windows, 'win32');
     assert.match(readFileSync(cmd, 'utf8'), /setlocal\r\nset "ELECTRON_RUN_AS_NODE=1"/);
-    assert.match(readFileSync(cmd, 'utf8'), /pix-cli\.js" %\*/);
+    assert.match(readFileSync(cmd, 'utf8'), /app\.asar\\dist\\cli\\index\.js" %\*/);
     assert.ok(existsSync(join(windows, 'cli/path.ps1')));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -74,7 +74,7 @@ test('Windows packaged cmd launcher forwards quoted arguments and the runtime ex
   try {
     copyFileSync(process.execPath, join(root, 'PiX.exe'));
     const resources = join(root, 'resources');
-    const entry = join(resources, 'app.asar/out/main/pix-cli.js');
+    const entry = join(resources, 'app.asar/dist/cli/index.js');
     mkdirSync(dirname(entry), { recursive: true });
     writeFileSync(entry, 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(7);');
     const cli = writePackagedCli(resources, 'win32');

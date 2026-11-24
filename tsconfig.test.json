@@ -1,27 +1,12 @@
 {
-  "extends": "./tsconfig.node.json",
+  "extends": "./tsconfig.server.json",
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "out-test",
-    "noEmit": false
+    "sourceMap": true
   },
   "include": [
-    "src/server/**/*.ts",
-    "src/shared/**/*.ts",
-    "src/renderer/graph-layout.ts",
-    "src/main/services.ts",
-    "src/main/pi-runtime.ts",
-    "src/main/pixie-worker.ts",
-    "src/main/skill-files.ts",
-    "src/main/graph-export-worker.ts",
-    "src/main/conversation-archive-process.ts",
-    "src/main/bash-resolution.ts",
-    "src/main/linux-ime.ts",
-    "src/main/wsl-host-client.ts",
-    "src/main/ssh-host-installer.ts",
     "test/*.ts",
-    "types/**/*.d.ts",
-    "src/host/**/*.ts",
-    "src/cli/**/*.ts"
+    "types/**/*.d.ts"
   ]
 }

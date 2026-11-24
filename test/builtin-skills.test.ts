@@ -21,12 +21,7 @@ test("finds the bundled skills in the packaged app layout", () => {
     // Mirrors electron-builder extraResources "skills" next to the app asar.
     const skillsDir = skillMarker(root, "resources", "skills");
     assert.deepEqual(
-      resolveBuiltinSkills(join(root, "resources", "app.asar", "out", "main")),
-      [skillsDir],
-    );
-    // Shared runtime code lands in out/main/chunks for multiple entries.
-    assert.deepEqual(
-      resolveBuiltinSkills(join(root, "resources", "app.asar", "out", "main", "chunks")),
+      resolveBuiltinSkills(join(root, "resources", "app.asar", "dist", "main")),
       [skillsDir],
     );
   } finally {

@@ -6,19 +6,14 @@
     "sourceMap": false
   },
   "include": [
-    "src/server/**/*.ts",
-    "src/main/controller.ts",
-    "src/main/model-broker.ts",
-    "src/main/bash-resolution.ts",
-    "src/main/pi-runtime.ts",
+    "types/**/*.d.ts"
+  ],
+  "files": [
+    "src/cli/index.ts",
+    "src/host/index.ts",
+    "src/server/index.ts",
     "src/main/pixie-worker.ts",
-    "src/main/skill-files.ts",
     "src/main/graph-export-worker.ts",
-    "src/main/conversation-archive-process.ts",
-    "src/main/services.ts",
-    "src/shared/**/*.ts",
-    "types/**/*.d.ts",
-    "src/host/**/*.ts",
-    "src/cli/**/*.ts"
+    "src/main/conversation-archive-process.ts"
   ]
 }
