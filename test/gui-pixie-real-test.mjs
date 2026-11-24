@@ -27,6 +27,7 @@ if (existsSync(join(source, 'models.json'))) {
 }
 const settings = JSON.parse(readFileSync(join(source, 'settings.json'), 'utf8'));
 writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: model,
+  conversationArchive: { enabled: false },
   defaultThinkingLevel: 'off', defaultProjectTrust: 'always', retry: { enabled: false }, ...(settings.httpProxy ? { httpProxy: settings.httpProxy } : {}) }));
 writeFileSync(join(home, '.pix', 'gui.settings.json'), JSON.stringify({ language: 'en', closeToTray: false,
   pixie: { defaultModel: provider + '/' + model, restoreLastConversation: true } }));
@@ -130,6 +131,8 @@ const ask = async text => {
   await until(async () => { const x = await state(); if(x.error) throw new Error(x.error); return !x.running && x.snapshot?.projection.messages.filter(m=>m.role==='user').length > before; }, 180000);
   const x = await state(); save('pixie-transcript.json', x.snapshot);
   assertFirstAttemptSuccess(x.snapshot);
+  const models = x.snapshot.entries.filter(e => e.message?.role === 'assistant').map(e => e.message.provider + '/' + e.message.model);
+  assert.deepEqual([...new Set(models)], [provider + '/' + model], 'model recorded in the Pixie transcript');
   const reply = x.snapshot.projection.messages.findLast(m=>m.role==='assistant');
   if (reply?.isError) throw new Error(reply.errorMessage ?? 'Model response failed');
   console.log(JSON.stringify({ reply: reply?.text })); return x;

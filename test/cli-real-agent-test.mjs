@@ -29,7 +29,7 @@ if (existsSync(sourceModels)) {
 const settingsPath = join(source, 'settings.json');
 const proxy = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, 'utf8')).httpProxy : undefined;
 writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: model,
-  defaultThinkingLevel: 'off', defaultProjectTrust: 'always', defaultTools: ['read', 'write'], retry: { enabled: false }, ...(proxy ? { httpProxy: proxy } : {}) }));
+  conversationArchive: { enabled: false }, defaultThinkingLevel: 'off', defaultProjectTrust: 'always', defaultTools: ['read', 'write'], retry: { enabled: false }, ...(proxy ? { httpProxy: proxy } : {}) }));
 const nonce = randomUUID();
 writeFileSync(join(cwd, 'input.json'), JSON.stringify({ nonce, values: [1, 3, 5, 7] }));
 for (const name of ['A', 'B']) writeFileSync(join(cwd, `branch-${name}.json`), JSON.stringify({ branch: name, nonce: `${nonce}-${name}`, values: name === 'A' ? [2, 4, 6] : [10, 20, 30] }));
@@ -53,7 +53,7 @@ function cli(args) {
 const tools = events => events.filter(event => event.type === 'agent' && event.event.toolName).map(event => event.event.toolName);
 try {
   console.log(`Testing ${provider}/${model} with real read/write tools in an isolated workspace`);
-  const result = await cli(['run', 'Read input.json using the read tool. Calculate the sum of its values. Use the write tool to create output.json containing exactly the input nonce and the sum, as JSON {"nonce":...,"sum":...}. Only access files in this workspace. Do not inspect credentials or other directories. Reply with a short completion message.', '--json', '--thinking', 'off', '--timeout', '150']);
+  const result = await cli(['run', 'Read input.json using the read tool. Calculate the sum of its values. Use the write tool to create output.json containing exactly the input nonce and the sum, as JSON {"nonce":...,"sum":...}. Only access files in this workspace. Do not inspect credentials or other directories. Reply with a short completion message.', '--json', '--model', provider + '/' + model, '--thinking', 'off', '--timeout', '150']);
   const initial = result.findLast(event => event.type === 'result');
   assert.ok(initial);
   const status = await cli(['host', 'status']); hostPid = status[0].pid;
@@ -62,7 +62,7 @@ try {
   console.log('Root task passed; running two real agent continuations from its node');
   const branches = await Promise.all(['A', 'B'].map(name => cli(['fork', initial.nodeId,
     `Read branch-${name}.json using the read tool. Sum its values. Use the write tool to create result-${name}.json with exactly {"branch":the input branch,"nonce":the input nonce,"sum":the sum}. Only access workspace files. Do not read result files from any other branch. Reply briefly.`,
-    '--session', initial.session, '--json', '--thinking', 'off', '--timeout', '150'])));
+    '--session', initial.session, '--json', '--model', provider + '/' + model, '--thinking', 'off', '--timeout', '150'])));
   for (const [index, name] of ['A', 'B'].entries()) {
     assert.deepEqual(JSON.parse(readFileSync(join(cwd, `result-${name}.json`), 'utf8')), { branch: name, nonce: `${nonce}-${name}`, sum: name === 'A' ? 12 : 60 });
     assert.ok(tools(branches[index]).includes('read') && tools(branches[index]).includes('write'));
@@ -70,6 +70,11 @@ try {
   const tree = (await cli(['tree', initial.session, '--json']))[0].snapshot;
   assert.equal(tree.projection.nodes.length, 3);
   assert.equal(tree.projection.nodes.filter(node => node.parentId === initial.nodeId).length, 2);
+  for (const run of tree.graph.runs) {
+    const entries = readFileSync(run.runtime.sessionFile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const models = entries.filter(e => e.message?.role === 'assistant').map(e => e.message.provider + '/' + e.message.model);
+    assert.deepEqual([...new Set(models)], [provider + '/' + model], 'model recorded in ' + run.branchId);
+  }
   const report = { passed: true, provider, model, timestamp: new Date().toISOString(),
     launcher: process.env.PIX_REAL_CLI ? 'packaged desktop runtime' : 'system Node.js',
     tasks: 3, treeNodes: tree.projection.nodes.length, treeBranches: tree.graph.runs.length,

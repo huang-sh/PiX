@@ -55,6 +55,8 @@ try {
   const sessions = join(agent, 'sessions');
   const session = join(sessions, readdirSync(sessions, { recursive: true }).find(name => name.endsWith('.jsonl')));
   const entries = readFileSync(session, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const models = entries.filter(e => e.message?.role === 'assistant').map(e => e.message.provider + '/' + e.message.model);
+  assert.deepEqual([...new Set(models)], [provider + '/' + model], 'model recorded in the TUI transcript');
   const tools = entries.filter(entry => entry.message?.role === 'toolResult').map(entry => entry.message.toolName);
   assert.ok(tools.includes('read') && tools.includes('write'));
   assert.match(screen.text, /read/); assert.match(screen.text, /write/);
