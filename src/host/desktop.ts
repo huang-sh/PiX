@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Platform } from "../main/controller.js";
 import type { DesktopEvent, DesktopRoute, SessionSnapshot } from "../shared/types.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
+import { PendingRequests } from "../main/pending-requests.js";
 import { connectLocalHost, localHostStatus, restartLocalHost, type HostClient } from "./client.js";
 import { debugLog, logFile } from "../main/debug-log.js";
 import { existsSync, mkdirSync } from "node:fs";
@@ -26,7 +27,7 @@ export class DesktopHostController {
   private connectionAbort = new AbortController();
   private connectionError?: string;
   private quitting = false;
-  private canvasRequests = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  private canvasReplies = new PendingRequests(() => randomUUID());
   hostShutdownRequested = false;
   private constructor(private client: HostClient | undefined, path: string | null, private platform: Platform, private readonly clientId: string, private legacyClientId?: string) {
     this.settings = new SettingsService(path);
@@ -69,22 +70,12 @@ export class DesktopHostController {
   }
   private requestCanvas(input: CanvasCommand): Promise<unknown> {
     if (this.disposed || this.quitting) return Promise.reject(new Error("The canvas window is closing"));
-    const command = canvasCommand(input), id = randomUUID();
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.canvasRequests.delete(id);
-        reject(new Error("Canvas request timed out; inspect before retrying an operation"));
-      }, 300_000);
-      this.canvasRequests.set(id, {
-        resolve: value => { clearTimeout(timer); resolve(value); },
-        reject: error => { clearTimeout(timer); reject(error); },
-      });
-      this.emit({ type: "canvas.request", payload: { id, command } });
-    });
+    const command = canvasCommand(input);
+    return this.canvasReplies.request(id => this.emit({ type: "canvas.request", payload: { id, command } }),
+      { ms: 300_000, message: "Canvas request timed out; inspect before retrying an operation" });
   }
   private cancelCanvasRequests() {
-    for (const request of this.canvasRequests.values()) request.reject(new Error("The canvas window disconnected; inspect before retrying an operation"));
-    this.canvasRequests.clear();
+    this.canvasReplies.fail(new Error("The canvas window disconnected; inspect before retrying an operation"));
   }
   private reconnect() {
     if (this.reconnecting) return this.reconnecting;
@@ -131,10 +122,10 @@ export class DesktopHostController {
     if (route === "canvas.respond") {
       const value = input as { id?: unknown; result?: unknown; error?: unknown } | undefined;
       if (typeof value?.id !== "string" || (value.error !== undefined && typeof value.error !== "string")) throw new Error("Invalid canvas reply");
-      const pending = this.canvasRequests.get(value.id);
-      if (!pending) throw new Error("Canvas request expired");
-      this.canvasRequests.delete(value.id);
-      value.error !== undefined ? pending.reject(new Error(value.error as string)) : pending.resolve(value.result);
+      const settled = value.error !== undefined
+        ? this.canvasReplies.reject(value.id, new Error(value.error as string))
+        : this.canvasReplies.resolve(value.id, value.result);
+      if (!settled) throw new Error("Canvas request expired");
       return { ok: true };
     }
     if (route === "app.quit") {

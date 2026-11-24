@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { debugLog } from "./debug-log.js";
+import { PendingRequests } from "./pending-requests.js";
 import {
   PIX_REMOTE_PROTOCOL,
   MAX_REMOTE_PAYLOAD,
@@ -110,12 +111,8 @@ export function launcherScript(v: {
 }
 
 export class WslHostClient {
-  private nextId = 0;
   private decodeSessionEvent = sessionEventDecoder(() => this.request("session.snapshot"));
-  private readonly pending = new Map<
-    string,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
-  >();
+  private readonly replies = new PendingRequests();
   private readonly listeners = new Set<(event: DesktopEvent) => void>();
   private readonly modelRequests = new Map<string, AbortController>();
   private modelBroker?: ModelBroker;
@@ -588,11 +585,8 @@ export class WslHostClient {
       return;
     }
     if (message.type !== "response") return;
-    const pending = this.pending.get(message.id);
-    if (!pending) return;
-    this.pending.delete(message.id);
-    if (message.ok) pending.resolve(message.result);
-    else pending.reject(new Error(message.error.message));
+    if (message.ok) this.replies.resolve(message.id, message.result);
+    else this.replies.reject(message.id, new Error(message.error.message));
   }
 
   request<T = unknown>(route: ProjectRoute, input?: unknown, timeoutMs?: number, sessionPath?: string): Promise<T> {
@@ -603,29 +597,10 @@ export class WslHostClient {
     const action = (input as { action?: string } | undefined)?.action;
     timeoutMs ??= route === "shell.run" || route === "session.stop" || (route === "agent.control" &&
       ["prompt", "promptAt", "abort", "branchAbort", "compact", "archiveConversation", "bash", "navigateTree", "reload", "newSession"].includes(action ?? "")) ? 0 : 30_000;
-    const id = String(++this.nextId);
-    return new Promise<T>((accept, reject) => {
-      const finish = (error?: Error, value?: unknown) => {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        if (error) reject(error);
-        else accept(value as T);
-      };
-      const timer = timeoutMs ? setTimeout(() => finish(new Error(
-        `Remote request timed out (${route}). The operation may still be running; check its state before retrying.`,
-      )), timeoutMs) : undefined;
-      this.pending.set(id, {
-        resolve: (value) => finish(undefined, value),
-        reject: (error) => finish(error),
-      });
-      try {
-        this.socket.send(JSON.stringify({ type: "request", id, route, input, ...(sessionPath ? { sessionPath } : {}) }), (error) => {
-          if (error) this.disconnected(error);
-        });
-      } catch (error) {
-        finish(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
+    return this.replies.request<T>(id => this.socket.send(
+      JSON.stringify({ type: "request", id, route, input, ...(sessionPath ? { sessionPath } : {}) }),
+      (error) => { if (error) this.disconnected(error); }),
+      timeoutMs ? { ms: timeoutMs, message: `Remote request timed out (${route}). The operation may still be running; check its state before retrying.` } : undefined);
   }
 
   get connected() {
@@ -668,7 +643,7 @@ export class WslHostClient {
     if (this.disconnectError) return;
     this.disconnectError = error;
     clearInterval(this.heartbeat);
-    this.failPending(error);
+    this.replies.fail(error);
     for (const request of this.modelRequests.values()) request.abort();
     this.modelRequests.clear();
     // An intentional close lets a queued shutdown message flush before the
@@ -739,11 +714,6 @@ export class WslHostClient {
     } finally {
       this.modelRequests.delete(request.id);
     }
-  }
-
-  private failPending(error: Error) {
-    for (const pending of this.pending.values()) pending.reject(error);
-    this.pending.clear();
   }
 
   /** Closes the connection; true confirms the host released its workspace resources. */

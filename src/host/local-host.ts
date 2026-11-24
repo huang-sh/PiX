@@ -13,6 +13,7 @@ import type { DesktopEvent } from "../shared/types.js";
 import { sessionImageEncoder } from "../shared/session-images.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
 import { debugLog } from "../main/debug-log.js";
+import { PendingRequests } from "../main/pending-requests.js";
 
 export const hostRunDir = () => join(pixHome(), ".pix", "run");
 export const hostAddressFile = () => join(hostRunDir(), "host.json");
@@ -161,14 +162,10 @@ export async function serveLocalHost() {
     let imageReferences = false;
     const encodeImages = sessionImageEncoder();
     let stopEvents: (() => void) | undefined;
-    const pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
-    const callPlatform = (method: string, args: unknown[]) => new Promise<any>((resolve, reject) => {
-      if (socket.readyState !== WebSocket.OPEN) return reject(new Error("Desktop client disconnected"));
-      const id = randomUUID();
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error("Desktop interaction timed out")); }, 300_000);
-      pending.set(id, { resolve, reject, timer });
-      send(socket, { type: "platform", id, method, args });
-    });
+    const replies = new PendingRequests(() => randomUUID());
+    const callPlatform = (method: string, args: unknown[]) => socket.readyState !== WebSocket.OPEN
+      ? Promise.reject(new Error("Desktop client disconnected"))
+      : replies.request(id => send(socket, { type: "platform", id, method, args }), { ms: 300_000, message: "Desktop interaction timed out" });
     socket.on("error", () => {});
     socket.on("close", () => {
       attached.delete(socket);
@@ -184,8 +181,7 @@ export async function serveLocalHost() {
         void controller.pool.closeAllRemote().catch(error => console.error("PiX host client cleanup", error))
           .finally(() => controllers.delete(controller!));
       }
-      for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error("Desktop client disconnected")); }
-      pending.clear();
+      replies.fail(new Error("Desktop client disconnected"));
       lastLive = Date.now();
     });
     socket.on("message", async data => {
@@ -193,11 +189,8 @@ export async function serveLocalHost() {
       try {
         const value = JSON.parse(data.toString());
         if (value.type === "platform.reply") {
-          const item = pending.get(value.id);
-          if (item) {
-            pending.delete(value.id); clearTimeout(item.timer);
-            value.error ? item.reject(new Error(String(value.error))) : item.resolve(value.result);
-          }
+          if (value.error) replies.reject(value.id, new Error(String(value.error)));
+          else replies.resolve(value.id, value.result);
           return;
         }
         request = value;

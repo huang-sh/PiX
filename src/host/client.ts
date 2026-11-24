@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { pixHome } from "../main/paths.js";
 import { isNewerVersion } from "../main/update-check.js";
+import { PendingRequests } from "../main/pending-requests.js";
 import type { Platform } from "../main/controller.js";
 import { PIX_HOST_VERSION, MAX_REMOTE_PAYLOAD } from "../shared/remote-protocol.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostConnectionState, type LocalMessage, type LocalRequest } from "../shared/host-protocol.js";
@@ -43,7 +44,7 @@ export function localHostEntry() {
 }
 
 export class HostClient {
-  private pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
+  private replies = new PendingRequests(() => randomUUID());
   private listeners = new Set<(event: DesktopEvent) => void>();
   private closeListeners = new Set<(error: Error) => void>();
   private shutdownEvent?: DesktopEvent;
@@ -55,11 +56,8 @@ export class HostClient {
       try {
         const message = JSON.parse(data.toString()) as LocalMessage;
         if (message.type === "reply") {
-          const pending = this.pending.get(message.id);
-          if (pending) {
-            this.pending.delete(message.id); clearTimeout(pending.timer);
-            message.error ? pending.reject(new Error(message.error)) : pending.resolve(message.result);
-          }
+          if (message.error) this.replies.reject(message.id, new Error(message.error));
+          else this.replies.resolve(message.id, message.result);
         } else if (message.type === "event") {
           const event = decode(message.event);
           if (event?.type === "host.shutdown") {
@@ -79,12 +77,12 @@ export class HostClient {
             }
           })();
         }
-      } catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+      } catch (error) { this.replies.fail(error instanceof Error ? error : new Error(String(error))); }
     });
     socket.on("error", () => {});
     socket.once("close", () => {
       const error = new Error("PiX host disconnected. Reconnect to inspect the saved session before retrying a task.");
-      this.fail(error);
+      this.replies.fail(error);
       for (const listener of this.closeListeners) listener(error);
     });
   }
@@ -92,10 +90,6 @@ export class HostClient {
   get shutdownRequested() { return Boolean(this.shutdownEvent); }
   private send(message: unknown) {
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
-  }
-  private fail(error: Error) {
-    for (const item of this.pending.values()) { clearTimeout(item.timer); item.reject(error); }
-    this.pending.clear();
   }
   /** Authenticated management connection; does not attach a desktop or project. */
   static async open(address: HostAddress, platform?: Platform, signal?: AbortSignal) {
@@ -196,12 +190,8 @@ export class HostClient {
     if (this.shutdownRequested && request.method !== "status" && request.method !== "shutdown")
       return Promise.reject(new Error("PiX host is shutting down"));
     if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("PiX host is disconnected"));
-    return new Promise((resolve, reject) => {
-      const id = randomUUID();
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error("PiX host request timed out; execution may still be running. Inspect the session before retrying.")); }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
-      this.send({ type: "request", id, ...request });
-    });
+    return this.replies.request<T>(id => this.send({ type: "request", id, ...request }), { ms: timeoutMs,
+      message: "PiX host request timed out; execution may still be running. Inspect the session before retrying." });
   }
   invoke<T = unknown>(route: DesktopRoute, input?: unknown, sessionPath?: string) {
     if (route.startsWith("pixie.") && this.address.pixieRpc !== true)
@@ -217,7 +207,7 @@ export class HostClient {
     if (shutdown) queueMicrotask(() => {
       if (!subscribed) return;
       try { listener(shutdown); }
-      catch (error) { this.fail(error instanceof Error ? error : new Error(String(error))); }
+      catch (error) { this.replies.fail(error instanceof Error ? error : new Error(String(error))); }
     });
     return () => { subscribed = false; this.listeners.delete(listener); };
   }

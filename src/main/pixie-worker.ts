@@ -1,40 +1,23 @@
 import { installHttpProxy } from "./http-proxy.js";
+import { PendingRequests } from "./pending-requests.js";
 import type { PixieWorkerOptions } from "./pixie-rpc.js";
 
 // Install networking before importing the SDK or any provider. Only proxy
 // decisions cross IPC; response streams and cancellation stay in this process.
-const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
-let sequence = 0;
+const replies = new PendingRequests(sequence => `host-${sequence}`);
 function requestHost(method: string, url?: string): Promise<unknown> {
   if (!process.send || !process.connected) return Promise.reject(new Error("Pixie host disconnected"));
-  const id = `host-${++sequence}`;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(`Pixie host ${method} timed out`));
-    }, 30_000);
-    pending.set(id, {
-      resolve(value) { clearTimeout(timer); resolve(value); },
-      reject(error) { clearTimeout(timer); reject(error); },
-    });
-    process.send!({ type: "pixie.host.request", id, method, url }, error => {
-      if (!error) return;
-      pending.get(id)?.reject(error);
-      pending.delete(id);
-    });
-  });
+  return replies.request(id => process.send!({ type: "pixie.host.request", id, method, url }, error => { if (error) replies.reject(id, error); }),
+    { ms: 30_000, message: `Pixie host ${method} timed out` });
 }
 process.on("message", (value: unknown) => {
   const reply = value as { type?: string; id?: string; result?: unknown; error?: string } | null;
   if (reply?.type !== "pixie.host.reply" || typeof reply.id !== "string") return;
-  const request = pending.get(reply.id);
-  pending.delete(reply.id);
-  if (reply.error) request?.reject(new Error(reply.error));
-  else request?.resolve(reply.result);
+  if (reply.error) replies.reject(reply.id, new Error(reply.error));
+  else replies.resolve(reply.id, reply.result);
 });
 process.once("disconnect", () => {
-  for (const request of pending.values()) request.reject(new Error("Pixie host disconnected"));
-  pending.clear();
+  replies.fail(new Error("Pixie host disconnected"));
   process.exit(0);
 });
 const closeProxy = installHttpProxy(

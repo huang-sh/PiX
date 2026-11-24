@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { debugLog } from "./debug-log.js";
 import { fileURLToPath } from "node:url";
+import { PendingRequests } from "./pending-requests.js";
 import { canvasCommand, type CanvasCommand } from "../shared/canvas.js";
 
 export interface PixieWorkerOptions {
@@ -28,12 +29,11 @@ export interface RpcLine {
 export class PixieRpc {
   constructor(private readonly canvas?: (command: CanvasCommand) => Promise<unknown>, private readonly platform: PixiePlatform = {}) {}
   private child?: ChildProcess;
-  private pending = new Map<string, { resolve: (data: unknown) => void; reject: (error: Error) => void }>();
+  private replies = new PendingRequests(sequence => `pix-${sequence}`);
   private listeners = new Set<(event: RpcLine) => void>();
   private exitListeners = new Set<(error: Error) => void>();
   private exitError?: Error;
   private buffer = "";
-  private sequence = 0;
 
   get running(): boolean {
     return !!this.child && this.child.exitCode === null;
@@ -118,12 +118,12 @@ export class PixieRpc {
     const fail = (error: Error) => {
       if (this.child !== child) return;
       this.exitError ??= error;
-      this.rejectPending(error);
+      this.replies.fail(error);
     };
     child.once("exit", (code, signal) => {
       if (this.child !== child) return;
       const error = this.exitError ??= new Error(`Pixie process exited (code=${code} signal=${signal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`);
-      this.rejectPending(error);
+      this.replies.fail(error);
       for (const listener of [...this.exitListeners]) listener(error);
     });
     child.once("error", error => fail(new Error(`Pixie process error: ${error.message}`)));
@@ -139,12 +139,9 @@ export class PixieRpc {
     }
     const id = typeof data.id === "string" ? data.id : undefined;
     if (data.type === "response" && id) {
-      const pending = this.pending.get(id);
-      if (!pending) return;
-      this.pending.delete(id);
       if (data.success === false)
-        pending.reject(new Error(typeof data.error === "string" ? data.error : "Pixie command failed"));
-      else pending.resolve(data.data);
+        this.replies.reject(id, new Error(typeof data.error === "string" ? data.error : "Pixie command failed"));
+      else this.replies.resolve(id, data.data);
       return;
     }
     for (const listener of [...this.listeners]) {
@@ -156,36 +153,18 @@ export class PixieRpc {
     }
   }
 
-  private rejectPending(error: Error) {
-    for (const pending of this.pending.values()) pending.reject(error);
-    this.pending.clear();
-  }
-
   /** Sends a command and resolves with the response's data payload. */
   request(command: RpcLine, timeoutMs = 30_000): Promise<unknown> {
     const stdin = this.child?.stdin;
     if (!this.running || !stdin || this.exitError)
       return Promise.reject(this.exitError ?? new Error("Pixie process is not running"));
-    const id = `pix-${++this.sequence}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error("Pixie command timed out"));
-      }, timeoutMs);
-      this.pending.set(id, {
-        resolve: data => { clearTimeout(timer); resolve(data); },
-        reject: error => { clearTimeout(timer); reject(error); },
-      });
+    return this.replies.request(id => {
       // Task traffic rides the Node IPC channel so the pixie extension can
       // append it to the conversation; every other command uses stdin.
-      if (command.type === "pixie.task.event" || command.type === "pixie.task.publish") {
-        this.child!.send({ id, ...command }, error => {
-          if (!error) return;
-          this.pending.get(id)?.reject(error);
-          this.pending.delete(id);
-        });
-      } else stdin.write(`${JSON.stringify({ id, ...command })}\n`);
-    });
+      if (command.type === "pixie.task.event" || command.type === "pixie.task.publish")
+        this.child!.send({ id, ...command }, error => { if (error) this.replies.reject(id, error); });
+      else stdin.write(`${JSON.stringify({ id, ...command })}\n`);
+    }, { ms: timeoutMs, message: "Pixie command timed out" });
   }
 
   /** Sends a line that expects no response (e.g. an extension UI cancel). */
@@ -197,7 +176,7 @@ export class PixieRpc {
     const child = this.child;
     if (!child) return;
     this.child = undefined;
-    this.rejectPending(new Error("Pixie process was stopped"));
+    this.replies.fail(new Error("Pixie process was stopped"));
     child.kill();
     await new Promise<void>(resolve => {
       const timer = setTimeout(resolve, 2_000);
