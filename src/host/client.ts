@@ -47,11 +47,12 @@ export class HostClient {
   private replies = new PendingRequests(() => randomUUID());
   private listeners = new Set<(event: DesktopEvent) => void>();
   private closeListeners = new Set<(error: Error) => void>();
+  /** Created by the first subscriber that renders full state; a relay never needs it. */
+  private decode?: (event: DesktopEvent) => DesktopEvent | undefined;
   private shutdownEvent?: DesktopEvent;
   readonly address: HostAddress;
   private constructor(private socket: WebSocket, address: HostAddress, private platform?: Platform) {
     this.address = address;
-    const decode = sessionEventDecoder(() => this.invoke("session.snapshot"));
     socket.on("message", data => {
       try {
         const message = JSON.parse(data.toString()) as LocalMessage;
@@ -59,12 +60,12 @@ export class HostClient {
           if (message.error) this.replies.reject(message.id, new Error(message.error));
           else this.replies.resolve(message.id, message.result);
         } else if (message.type === "event") {
-          const event = decode(message.event);
+          const event = message.event;
           if (event?.type === "host.shutdown") {
             if (this.shutdownEvent) return;
             this.shutdownEvent = event;
           }
-          if (event) for (const listener of this.listeners) listener(event);
+          for (const listener of this.listeners) listener(event);
         } else if (message.type === "platform") {
           void (async () => {
             try {
@@ -198,7 +199,18 @@ export class HostClient {
       return Promise.reject(new Error("The running PiX host does not support Pixie. Close older PiX clients and restart the host with this build, or use a separate PIX_HOME for this instance."));
     return this.request<T>({ method: "invoke", route, input, sessionPath });
   }
-  onEvent(listener: (event: DesktopEvent) => void) {
+  /**
+   * Full snapshots and streamed text by default, like MainController.onEvent.
+   * `patches` delivers the host's deltas untouched to a subscriber that only
+   * forwards them: the desktop window decodes in its renderer, so the main
+   * process never diffs or applies a patch.
+   */
+  onEvent(listener: (event: DesktopEvent) => void, patches = false) {
+    if (!patches) {
+      this.decode ??= sessionEventDecoder(() => this.invoke("session.snapshot"));
+      const decode = this.decode, full = listener;
+      listener = wire => { const event = decode(wire); if (event) full(event); };
+    }
     this.listeners.add(listener);
     let subscribed = true;
     const shutdown = this.shutdownEvent;

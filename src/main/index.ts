@@ -400,8 +400,9 @@ app.whenReady().then(async () => {
   }, clientId, legacyClientId);
   controller.onEvent((e) => {
     if (e.type === "host.shutdown") { quitPromptAbort?.abort(); return; }
+    // The host's deltas cross IPC untouched; the renderer applies them.
     win?.webContents.send("pix:event", e);
-  }, true);
+  });
   closeHttpProxy = installHttpProxy(
     () => controller.settings.bundle().piGlobal.httpProxy,
     (input, init) => net.fetch(input instanceof URL ? input.href : input, init),

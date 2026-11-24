@@ -15,7 +15,7 @@ import { headlessPlatform, hostAddressFile, serveLocalHost } from "../src/host/l
 import { MainController, type Platform } from "../src/main/controller.js";
 import { projectId, type DesktopEvent, type ProjectInfo, type RawSessionEntry, type SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
-import { sessionEventDecoder, type SessionUpdate } from "../src/shared/session-updates.js";
+import { sessionEventDecoder, sessionEventEncoder, type SessionUpdate } from "../src/shared/session-updates.js";
 import { sessionImageEncoder } from "../src/shared/session-images.js";
 import { agentMessageContent } from "../src/shared/agent-stream.js";
 
@@ -585,13 +585,20 @@ test("each desktop maintains its own power assertion when another desktop detach
   await until(() => secondStates.at(-1) === false);
 });
 
-test("desktop IPC sends image references, keeps subscriber baselines independent and supports resync", async t => {
+test("desktop IPC forwards the host's deltas untouched, keeps image bytes off the wire and resyncs a late window", async t => {
   const { cwd, desktop, controller } = await desktopView(t);
-  const events: DesktopEvent[] = [], fullEvents: DesktopEvent[] = [];
-  const stop = desktop.onEvent(event => events.push(structuredClone(event)), true);
-  desktop.onEvent(event => fullEvents.push(event));
+  const events: DesktopEvent[] = [];
+  const stop = desktop.onEvent(event => events.push(structuredClone(event)));
   const decode = sessionEventDecoder(async () => assert.fail("unexpected renderer resync"));
   const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  // The host's wire form, rebuilt from the same events its socket encoder sees.
+  const encode = sessionEventEncoder(), images = sessionImageEncoder();
+  const sent: DesktopEvent[] = [];
+  controller.onEvent(event => sent.push(encode(images(event))));
+  const key = (event: DesktopEvent) => {
+    const update = event.payload as SessionUpdate;
+    return `${update.current?.graph?.revision ?? update.patch?.graph.revision}:${Boolean(update.resync)}`;
+  };
   const entries: RawSessionEntry[] = [{ type: "message", id: "prompt", parentId: null, timestamp: "2026-10-27", message: {
     role: "user", content: [{ type: "text", text: "inspect image" }, { type: "image", mimeType: "image/png", data: "aGVsbG8=".repeat(250_000) }],
   } }];
@@ -602,35 +609,44 @@ test("desktop IPC sends image references, keeps subscriber baselines independent
   });
   const publish = async (revision: number, resync = false) => {
     const current = snapshot(revision), count = events.length;
+    controller.current = current;   // lets session.snapshot answer a resync with a checkpoint
     controller.emit({ type: "sessions", payload: { current, resync } });
     await until(() => events.length > count);
-    assert.deepEqual(wire((fullEvents.at(-1)!.payload as SessionUpdate).current), wire(sessionImageEncoder()(current)), "desktop consumers receive history references");
-    assert.deepEqual(wire((decode(events.at(-1)!)!.payload as SessionUpdate).current), wire(sessionImageEncoder()(current)));
-    assert.ok(JSON.stringify(events.at(-1)).length < 5000, "checkpoints must not retransmit historical image bytes");
-    return events.at(-1)!;
+    const event = events.at(-1)!;
+    assert.deepEqual(event, wire(sent.find(item => key(item) === key(event))), "the desktop relays the host's event without decoding or re-encoding it");
+    assert.deepEqual(wire((decode(event)!.payload as SessionUpdate).current), wire(sessionImageEncoder()(snapshot(revision))),
+      "the window reconstructs the snapshot the host published");
+    assert.ok(JSON.stringify(event).length < 5000, "IPC must not retransmit historical image bytes");
+    return event;
   };
   await publish(1);
   assert.ok((events[0]!.payload as SessionUpdate).current, "a new subscriber starts with a checkpoint");
   for (let revision = 2; revision <= 10; revision++) {
     entries.push({ type: "message", id: `answer-${revision}`, parentId: entries.at(-1)!.id, timestamp: "2026-10-27",
       message: { role: "assistant", content: [{ type: "text", text: `answer ${revision}` }] } });
-    const event = await publish(revision);
-    assert.ok((event.payload as SessionUpdate).patch, "desktop must re-encode the host's decoded snapshot before IPC");
-    assert.ok(JSON.stringify(event).length < 5000, "incremental IPC must not retransmit unchanged images");
+    assert.ok(((await publish(revision)).payload as SessionUpdate).patch, "later snapshots cross IPC as the host's own patch");
   }
+  // A window attached mid-stream has no baseline to inherit: its decoder asks
+  // for one checkpoint instead of trusting another subscriber's stream.
   const lateEvents: DesktopEvent[] = [];
-  const stopLate = desktop.onEvent(event => lateEvents.push(event), true);
+  let resyncs = 0;
+  const decodeLate = sessionEventDecoder(() => { resyncs++; return desktop.invoke("session.snapshot"); });
+  const stopLate = desktop.onEvent(event => { const decoded = decodeLate(structuredClone(event)); if (decoded) lateEvents.push(decoded); });
   await publish(11);
-  assert.ok((lateEvents[0]!.payload as SessionUpdate).current, "late subscribers cannot use another subscriber's baseline");
-  assert.ok((events.at(-1)!.payload as SessionUpdate).patch);
+  await until(() => Boolean((lateEvents.at(-1)?.payload as SessionUpdate | undefined)?.resync));
+  assert.equal(resyncs, 1, "a patch without a baseline triggers one resync");
   const checkpoint = await publish(12, true);
   assert.ok((checkpoint.payload as SessionUpdate).current, "resync forces a checkpoint");
+  assert.equal((lateEvents.at(-1)!.payload as SessionUpdate).current?.graph?.revision, 12);
   const incremental = await publish(13);
   assert.ok((incremental.payload as SessionUpdate).patch);
+  assert.equal((lateEvents.at(-1)!.payload as SessionUpdate).current?.graph?.revision, 13);
   stop(); stopLate();
-  const count = events.length, lateCount = lateEvents.length, fullCount = fullEvents.length;
+  const witness: string[] = [];
+  desktop.onEvent(event => witness.push(event.type));
+  const count = events.length, lateCount = lateEvents.length;
   controller.emit({ type: "notice", payload: { message: "after unsubscribe" } });
-  await until(() => fullEvents.length > fullCount);
+  await until(() => witness.includes("notice"));
   assert.equal(events.length, count);
   assert.equal(lateEvents.length, lateCount);
 });
@@ -684,7 +700,7 @@ test("CLI clients keep inline images in snapshots and events without opting into
 test("desktop IPC streams appended text and tool output instead of repeating their growing prefixes", async t => {
   const { desktop, controller } = await desktopView(t);
   const events: DesktopEvent[] = [];
-  desktop.onEvent(event => events.push(structuredClone(event)), true);
+  desktop.onEvent(event => events.push(structuredClone(event)));
   const decode = sessionEventDecoder(async () => assert.fail("unexpected renderer resync"));
   const prefix = "中文🙂 long output ".repeat(10_000);
   for (let i = 0; i < 4; i++) {
@@ -697,7 +713,7 @@ test("desktop IPC streams appended text and tool output instead of repeating the
       controller.emit(original);
       await until(() => events.length > count);
       const event = events.at(-1)!;
-      assert.ok((event.payload as any).progress, "desktop IPC must retain progress encoding across the host hop");
+      assert.ok((event.payload as any).progress, "desktop IPC forwards the host's progress deltas without decoding them");
       if (i) assert.ok(JSON.stringify(event).length < 1000, "streaming payload size must not grow with accumulated output");
       const payload = decode(event)!.payload as any;
       if (original.payload.type === "message_update") {

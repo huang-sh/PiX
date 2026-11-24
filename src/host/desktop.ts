@@ -2,7 +2,7 @@ import { SettingsService } from "../main/services.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Platform } from "../main/controller.js";
 import type { DesktopEvent, DesktopRoute, SessionSnapshot } from "../shared/types.js";
-import { sessionEventEncoder } from "../shared/session-updates.js";
+import type { SessionUpdate } from "../shared/session-updates.js";
 import { PendingRequests } from "../main/pending-requests.js";
 import { connectLocalHost, localHostStatus, restartLocalHost, type HostClient } from "./client.js";
 import { debugLog, logFile } from "../main/debug-log.js";
@@ -45,16 +45,19 @@ export class DesktopHostController {
     return desktop;
   }
   private bind(client: HostClient) {
+    // The host's deltas reach the window untouched and its renderer applies
+    // them: no full diff and no patch application in the main process.
     client.onEvent(event => {
       if (event.type === "host.shutdown") {
         this.prepareForInstallQuit();
         void Promise.resolve(this.platform.quit()).catch(error => debugLog("desktop: host requested quit", error));
         return;
       }
-      const current = (event.payload as { current?: SessionSnapshot } | undefined)?.current;
-      if (current) this.sessionPath = current.session.path;
+      const update = event.type === "sessions" ? event.payload as SessionUpdate : undefined;
+      const path = update?.current?.session.path ?? update?.patch?.session.path;
+      if (path) this.sessionPath = path;
       this.emit(event);
-    });
+    }, true);
     client.onDisconnect(error => {
       if (this.client === client) this.cancelCanvasRequests();
       if (this.disposed || this.quitting || this.client !== client) return;
@@ -161,12 +164,10 @@ export class DesktopHostController {
     } else if (result?.session?.path) this.sessionPath = result.session.path;
     return result;
   }
-  onEvent(listener: (event: DesktopEvent) => void, patches = false) {
-    // HostClient decodes the host's deltas; each IPC subscriber needs its own encoding.
-    const encode = patches ? sessionEventEncoder() : undefined;
-    const subscribed = encode ? (event: DesktopEvent) => listener(encode(event)) : listener;
-    this.listeners.add(subscribed);
-    return () => this.listeners.delete(subscribed);
+  /** Host events as the host encoded them; every window decodes its own deltas. */
+  onEvent(listener: (event: DesktopEvent) => void) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
   emit(event: DesktopEvent) { for (const listener of this.listeners) listener(event); }
   private async releaseKeepAwake() {
