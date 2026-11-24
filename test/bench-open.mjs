@@ -17,7 +17,7 @@ process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
 
 let events = 0;
 const runtime = new GraphRuntime(home, sessionsDir, () => { events++; }, async () => {});
-runtime["sessionServicesOptions"] = (pi, cwd) => ({
+runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
   cwd, agentDir: home, settingsManager: pi.SettingsManager.inMemory({}),
   resourceLoaderOptions: { additionalExtensionPaths: [], noExtensions: true },
 });

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
+import { HostContext } from "../main/host-context.js";
 import { MainController, type Platform } from "../main/controller.js";
 import { pixHome, canonicalPath } from "../main/paths.js";
 import { bootstrapPixProfile } from "../main/services.js";
@@ -40,7 +41,7 @@ export async function serveLocalHost() {
   const desktopViews = new Map<string, { controller: MainController; socket: WebSocket }>();
   const desktopPlatform = () => [...platforms].find(([socket]) => socket.readyState === WebSocket.OPEN)?.[1];
   const proxyRoutes = new Map<string, string>();
-  const owner = new MainController(null, {
+  const owner = new HostContext({
     ...headlessPlatform,
     async openExternal(url) {
       return (desktopPlatform() ?? headlessPlatform).openExternal(url);
@@ -75,18 +76,18 @@ export async function serveLocalHost() {
   // messages flow, the sampled delay shows what a busy host postpones.
   const loop = monitorLoopDelay(line => debugLog("host: event loop delay", line));
   const workActivity = async (includeRemote = true) => {
-    const inspected = new Map(await Promise.all([...controllers, owner].map(async controller => {
+    const inspected = new Map(await Promise.all([...controllers].map(async controller => {
       const terminalRevision = controller.shell.terminalRevision;
       const remoteRevision = controller.pool.activityRevision;
       const [terminal, remote] = await Promise.all([controller.shell.terminalWork(),
-        includeRemote && controller !== owner ? controller.pool.activity() : undefined]);
+        includeRemote ? controller.pool.activity() : undefined]);
       return [controller, { terminalRevision, remoteRevision, terminal, remote }] as const;
     })));
-    return [...controllers, owner].reduce((counts, controller) => {
+    return [...controllers].reduce((counts, controller) => {
       const sample = inspected.get(controller);
       const terminal = sample?.terminalRevision === controller.shell.terminalRevision
         ? sample.terminal : { commands: 0, unknown: controller.shell.terminals.size };
-      const hasRemote = includeRemote && controller !== owner && controller.pool.hasConnectedClients;
+      const hasRemote = includeRemote && controller.pool.hasConnectedClients;
       const remote = hasRemote
         ? sample?.remote ?? { running: 0, commands: 0, unknown: 0 }
         : { running: 0, commands: 0, unknown: 0 };
@@ -151,7 +152,6 @@ export async function serveLocalHost() {
       await controller.pool.closeAllRemote();
     }
     await owner.closeAll();
-    owner.shell.dispose();
     await closeProxy();
     for (const socket of wss.clients) socket.close();
     await new Promise<void>(resolve => wss.close(() => resolve()));
@@ -323,5 +323,5 @@ export async function serveLocalHost() {
   const stop = () => void shutdown();
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  return { address, shutdown, owner };
+  return { address, shutdown, owner, controllers };
 }

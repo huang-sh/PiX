@@ -70,7 +70,12 @@ writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { 'gui-loc
   models: [{ id: 'gui-model', name: 'GUI Test Model', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 2048,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
 } } }));
-writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: 'gui-local', defaultModel: 'gui-model', defaultProjectTrust: 'always' }));
+// The fixture counts and releases requests from graph runs. A background
+// summary uses the same model and would appear as another interactive turn.
+writeFileSync(join(agent, 'settings.json'), JSON.stringify({
+  defaultProvider: 'gui-local', defaultModel: 'gui-model', defaultProjectTrust: 'always',
+  conversationArchive: { enabled: false },
+}));
 writeFileSync(join(home, '.pix', 'gui.settings.json'), JSON.stringify({ language: 'en', openLastSessionOnStartup: true, closeToTray: false }));
 const timestamp = new Date().toISOString();
 const header = { type: 'session', version: 3, id: randomUUID(), timestamp, cwd };

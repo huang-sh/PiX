@@ -176,7 +176,7 @@ export function createCanvasActions(view: CanvasView) {
       }
       case "stop": {
         const scope = queueTarget(command);
-        await session.control("runId" in scope ? { action: "branchAbort", branchId: scope.branchId, runId: scope.runId } : { action: "abort" }); break;
+        await session.control(scope.runId && scope.branchId ? { action: "branchAbort", branchId: scope.branchId, runId: scope.runId } : { action: "abort" }); break;
       }
       case "followUp": case "steer":
         if (!command.text?.trim() && !command.images?.length) throw new Error("Provide text or images");
@@ -184,8 +184,8 @@ export function createCanvasActions(view: CanvasView) {
       case "editQueued": case "removeQueued": case "steerQueued":
         if (!command.queueId) throw new Error("queueId is required");
         await session.control({ action: "updateQueuedMessage", id: command.queueId,
-          operation: command.action === "editQueued" ? "edit" : command.action === "removeQueued" ? "remove" : "steer",
-          ...(command.action === "editQueued" ? { text: text(command) } : {}), ...queueTarget(command) }); break;
+          ...(command.action === "editQueued" ? { operation: "edit", text: text(command) }
+            : { operation: command.action === "removeQueued" ? "remove" : "steer" }), ...queueTarget(command) }); break;
       case "clearQueue": await session.control({ action: "clearQueue", ...queueTarget(command) }); break;
       case "label": {
         const value = node(command.nodeId);

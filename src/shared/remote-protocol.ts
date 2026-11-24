@@ -1,57 +1,18 @@
+import { desktopRoutes, type RoutesFor } from "./contracts.js";
 import type { DesktopEvent, DesktopRoute } from "./types.js";
 
 // Installers compare protocol and product version so outdated hosts are upgraded.
-export const PIX_REMOTE_PROTOCOL = 19;
+export const PIX_REMOTE_PROTOCOL = 24;
 export const PIX_HOST_VERSION = "0.1.0";
 // Session snapshots and broker contexts include base64 images from prior turns.
 export const MAX_REMOTE_PAYLOAD = 128 * 1024 * 1024;
 
-export const PROJECT_ROUTES = [
-  "ui.respond",
-  "ui.pending",
-  "session.list",
-  "session.snapshot",
-  "session.open",
-  "session.stop",
-  "session.branchWindow",
-  "session.search",
-  "session.prompts",
-  "session.rename",
-  "session.delete",
-  "usage.overview",
-  "agent.control",
-  "workspace.tree",
-  "workspace.directories",
-  "workspace.open",
-  "workspace.read",
-  "workspace.write",
-  "git.status",
-  "git.branches",
-  "git.switch",
-  "git.diff",
-  "changes.read",
-  "shell.run",
-  "shell.abort",
-  "terminal.create",
-  "terminal.write",
-  "terminal.resize",
-  "terminal.kill",
-  "settings.get",
-  "settings.update",
-  "settings.reset",
-  "host.activity",
-  "host.shutdown",
-  // The conversation-level Pixie surface. Destructive and settings-linked
-  // routes (clearHistory, reload, previewPrompt, reveal) stay desktop-only.
-  "pixie.ensure",
-  "pixie.send",
-  "pixie.stop",
-  "pixie.newSession",
-  "pixie.tasks",
-] as const satisfies readonly (DesktopRoute | "host.activity" | "host.shutdown")[];
-
-export type ProjectRoute = (typeof PROJECT_ROUTES)[number];
-
+type HostDesktopRoute = RoutesFor<"host" | "forward">;
+export type ProjectRoute = HostDesktopRoute | "host.activity" | "host.shutdown";
+export const PROJECT_ROUTES: readonly ProjectRoute[] = [
+  ...(Object.keys(desktopRoutes) as DesktopRoute[]).filter((route): route is HostDesktopRoute => desktopRoutes[route].target === "host" || desktopRoutes[route].target === "forward"),
+  "host.activity", "host.shutdown",
+];
 export const isProjectRoute = (value: unknown): value is ProjectRoute =>
   typeof value === "string" &&
   (PROJECT_ROUTES as readonly string[]).includes(value);

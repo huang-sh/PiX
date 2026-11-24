@@ -651,7 +651,7 @@ test("graph control snapshots full sources and validates graph identity", async 
   const main = join(f.root, "main.jsonl");
   const runtime = new GraphRuntime(f.root, null, () => {}, async () => {});
   runtime.graph = new GraphFiles(main);
-  runtime.runtime = { session: { sessionManager: { getHeader: () => f.data.header, getEntries: () => f.data.entries } } };
+  runtime.main.runtime = { session: { sessionManager: { getHeader: () => f.data.header, getEntries: () => f.data.entries } } };
   runtime.state = (() => ({ isStreaming: false })) as typeof runtime.state;
   (runtime as any).testSummarizer = async () => f.agent;
   fakeGeneration(runtime, f);
@@ -686,7 +686,7 @@ function automaticFixture(t: test.TestContext) {
   const runtime = new GraphRuntime(f.root, null, event => events.push(event), async () => {});
   const main = join(f.root, "main.jsonl");
   runtime.graph = new GraphFiles(main);
-  runtime.runtime = { session: { model: { provider: "faux", id: "test" },
+  runtime.main.runtime = { session: { model: { provider: "faux", id: "test" },
     sessionManager: { getHeader: () => f.data.header, getEntries: () => f.data.entries } } };
   runtime.state = (() => ({ isStreaming: false })) as typeof runtime.state;
   (runtime as any).testSummarizer = async () => f.agent;
@@ -808,7 +808,7 @@ test("automatic failures surface once; cancellation, storage failure and close c
   assert.equal(calls, 1);
   (f.runtime as any).writeFailure = undefined;
   f.settled();
-  f.runtime.runtime = undefined;
+  f.runtime.main.runtime = undefined;
   await f.runtime.close();
   await f.drain();
   assert.equal(calls, 1);

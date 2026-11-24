@@ -216,27 +216,29 @@ test("silent native installation with actual pending work aborts without interru
 test("actual interactive commands prompt for installation, cancellation preserves them, and recheck proceeds after Ctrl+C", { timeout: 30000 }, async () => {
   await realProfile(async home => {
     const host = await serveLocalHost();
-    const { id } = host.owner.shell.create(80, 24);
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
+    const { id } = shell.create(80, 24);
     const wait = async (check: () => boolean | Promise<boolean>) => {
       for (let i = 0; i < 500; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 20)); }
       throw new Error("Timed out waiting for terminal state");
     };
     let reservations: InstallReservation[] = [];
     try {
-      await wait(async () => (await host.owner.shell.terminalWork()).unknown === 0);
-      host.owner.shell.writeTerminal(id, process.platform === "win32" ? "ping.exe -n 60 127.0.0.1\r" : "sleep 60\r");
-      await wait(async () => (await host.owner.shell.terminalWork()).commands === 1);
+      await wait(async () => (await shell.terminalWork()).unknown === 0);
+      shell.writeTerminal(id, process.platform === "win32" ? "ping.exe -n 60 127.0.0.1\r" : "sleep 60\r");
+      await wait(async () => (await shell.terminalWork()).commands === 1);
       const options = { homes: [home], ownerPid: process.ppid, save: (saved: InstallReservation[]) => { reservations = saved; },
         stopped: async (force: boolean) => { assert.equal(force, false); }, show: async () => 0 };
       assert.equal(await prepareInstallation(options), null);
-      assert.equal((await host.owner.shell.terminalWork()).commands, 1);
+      assert.equal((await shell.terminalWork()).commands, 1);
       assert.equal(existsSync(join(home, ".pix/run/host.json")), true);
       let prompts = 0;
       const result = await prepareInstallation({ ...options, show: async prompt => {
         assert.equal(prompt.confirm, false);
         prompts++;
-        host.owner.shell.writeTerminal(id, "\x03");
-        await wait(async () => (await host.owner.shell.terminalWork()).commands === 0 && (await host.owner.shell.terminalWork()).unknown === 0);
+        shell.writeTerminal(id, "\x03");
+        await wait(async () => (await shell.terminalWork()).commands === 0 && (await shell.terminalWork()).unknown === 0);
         return 1;
       } });
       assert.equal(prompts, 1);

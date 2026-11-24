@@ -36,8 +36,8 @@ runtime.generateArchive = async (...args) => {
   report.generations.push({ ...result, elapsedMs: performance.now() - started });
   return result;
 };
-const factory = runtime.factory.bind(runtime);
-runtime.factory = pi => async args => {
+const factory = runtime.main.factory.bind(runtime.main);
+runtime.main.factory = pi => async args => {
   const result = await factory(pi)(args);
   result.session.setActiveToolsByName([]);
   return result;
@@ -105,7 +105,7 @@ try {
   writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: model,
     defaultThinkingLevel: 'off', defaultProjectTrust: 'always', retry: { enabled: false } }));
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = agentDir; process.env.PI_SKIP_VERSION_CHECK = '1';
-  runtime.sessionServicesOptions = pi => ({ cwd: workspace, agentDir, settingsManager: pi.SettingsManager.create(workspace, agentDir),
+  runtime.main.sessionServicesOptions = pi => ({ cwd: workspace, agentDir, settingsManager: pi.SettingsManager.create(workspace, agentDir),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true } });
   await runtime.create();
   await runtime.control({ action: 'setModel', provider, modelId: model });

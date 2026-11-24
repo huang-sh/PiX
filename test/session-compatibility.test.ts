@@ -79,8 +79,8 @@ test("new and legacy sessions list, resume and mutate in place while new session
   const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
   const create = controller.createSessionRuntime.bind(controller);
   controller.createSessionRuntime = entry => {
-    const runtime = create(entry), factory = runtime.factory.bind(runtime);
-    runtime.factory = pi => async args => {
+    const runtime = create(entry), factory = runtime.main.factory.bind(runtime.main);
+    runtime.main.factory = pi => async args => {
       const created = await factory(pi)(args);
       created.services.modelRuntime.registerNativeProvider(faux.provider);
       return created;

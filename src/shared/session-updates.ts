@@ -106,7 +106,7 @@ export function sessionEventEncoder() {
   return (event: DesktopEvent): DesktopEvent => {
     event = encodeAgent(event);
     if (event.type !== "sessions") return event;
-    const payload = event.payload as SessionUpdate;
+    const payload = event.payload;
     const current = payload.current;
     const patch = current && previous && !payload.resync ? sessionPatch(previous, current) : undefined;
     // List-only events keep the patch baseline for the session in view.
@@ -127,7 +127,7 @@ export function sessionEventDecoder(resync: () => Promise<unknown>) {
   return (event: DesktopEvent): DesktopEvent | undefined => {
     if (event.type !== "sessions") return decodeAgent(event);
     decodeAgent(event);
-    const payload = event.payload as SessionUpdate;
+    const payload = event.payload;
     if (!payload.patch) {
       // List-only events keep the patch baseline for the session in view.
       if (payload.current) previous = payload.current;

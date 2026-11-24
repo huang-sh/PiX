@@ -1,6 +1,9 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { isCatalogControl, runCatalogControl } from "./catalog-control.js";
+import { scanSessionUsage } from "./session-usage.js";
+import type { UsageRange, UsageProjectRef, UsageFilters, UsageOverview } from "../shared/usage.js";
+import { existsSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { dirname, basename, join, resolve, sep } from "node:path";
+import { dirname, basename, join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { agentEventForwarder } from "./agent-event-forwarder.js";
 import type { ExtensionDialogs } from "./extension-dialogs.js";
@@ -20,22 +23,18 @@ import {
   withDefaultPowershellTool,
   withDetectedBashShell,
 } from "./bash-resolution.js";
-import { isBundledExtension, resolveBuiltinPackages } from "./builtin-packages.js";
+import { resolveBuiltinPackages } from "./builtin-packages.js";
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { SkillControls } from "./skill-controls.js";
-import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieWorkspace } from "./paths.js";
-import { addCustomModel, addCustomModels, getCustomModels } from "./custom-models.js";
-import { discoverModels } from "./model-discovery.js";
+import { canonicalPath, pixAgentDir, pixieWorkspace } from "./paths.js";
 import { durableWrite, encodeSession, sessionModifiedAt } from "./graph-files.js";
 import { validatePromptImages } from "../shared/images.js";
 import { collectAgentCommands } from "../shared/commands.js";
 import type {
   AgentControl,
+  DesktopEvent,
   BrokerModel,
   RawSessionEntry,
-  RuntimeModel,
-  RuntimeExtension,
-  RuntimeProvider,
   RuntimeState,
   PromptImage,
   QueuedMessage,
@@ -51,21 +50,6 @@ import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "
 import { PIXIE_DEFAULT_TOOLS } from "../shared/canvas.js";
 import { needsPromptDisplayBoundary, projectSession, promptRecall, summarizeSession, SNAPSHOT_TURN_LIMIT, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, windowEntries } from "../shared/session.js";
 import type { RunTiming } from "../shared/run-timing.js";
-import {
-  aggregateUsage,
-  dedupeUsageRecords,
-  estimateUsageCosts,
-  usageRecordsOf,
-  type UsageOverview,
-  type UsageFilters,
-  type UsageProjectRef,
-  type UsageRange,
-  type UsageSessionInput,
-} from "../shared/usage.js";
-import { loadPricingTable, pricingResolver } from "./usage-pricing.js";
-import { usageScanCache } from "./usage-scan-cache.js";
-import { mergeSummaryUsage } from "./summary-usage.js";
-
 // One Git Bash probe per process; later sessions reuse the first result.
 const detectBash = memoizeOnce(detectWindowsBash);
 
@@ -99,32 +83,6 @@ export function takeParkedSession(path: string, dir: string | null): SessionMana
 const inputQueueOwners = new WeakMap<object, PiRuntime>();
 export type QueuedInput = QueuedMessage & { images?: PromptImage[]; nodeId?: string | null };
 export type QueuedInputState = "queued" | "prepared" | "settled" | "cancelled" | "interrupted";
-
-/** Control actions that need no open session; everything else is session-scoped. */
-export const MODEL_ACTIONS = [
-  "getModels",
-  "refreshModels",
-  "addCustomModel",
-  "addCustomModels",
-  "discoverModels",
-  "updateCustomModel",
-  "getCustomModels",
-  "getProviders",
-  "getSkills",
-  "getSkill",
-  "createSkill",
-  "importSkill",
-  "updateSkill",
-  "deleteSkill",
-  "setSkillManualOnly",
-  "getExtensions",
-  "installExtension",
-  "removeExtension",
-  "loginApiKey",
-  "loginOAuth",
-  "logout",
-  "setBrokerProviders",
-] as const satisfies readonly AgentControl["action"][];
 
 const READ_ACTIONS = [
   "commands", "getState", "getModels", "getCustomModels", "discoverModels", "getThinkingLevels",
@@ -249,119 +207,12 @@ export async function composePixieSystemPrompt(cwd: string, customization?: Pixi
   ].join("\n\n");
 }
 
-const usageMessageText = (message: any): string => {
-  const content = message?.content;
-  if (typeof content === "string") return content;
-  return Array.isArray(content)
-    ? content
-        .filter((part: any) => part?.type === "text" && typeof part.text === "string")
-        .map((part: any) => part.text)
-        .join(" ")
-    : "";
-};
-
-/** Reduces one open session manager to the identity + billed events aggregateUsage takes. */
-function sessionUsage(
-  manager: any,
-  path: string,
-  modified: string,
-  project?: UsageProjectRef,
-): UsageSessionInput {
-  const header = manager.getHeader(),
-    entries = manager.getEntries();
-  const firstUser = usageMessageText(
-    entries.find((e: any) => e.type === "message" && e.message?.role === "user")?.message,
-  );
-  const name = manager.getSessionName();
-  const clip = (s: string, n: number) => {
-    const c = s.replace(/\s+/g, " ").trim();
-    return c.length > n ? `${c.slice(0, n - 1)}…` : c;
-  };
-  return {
-    id: String(header?.id ?? basename(path)),
-    path,
-    ...(typeof name === "string" && name.trim() ? { name: name.trim() } : {}),
-    created: String(header?.timestamp ?? entries[0]?.timestamp ?? modified),
-    modified,
-    messageCount: entries.filter((e: any) => e.type === "message").length,
-    firstMessage: clip(firstUser, 120),
-    records: usageRecordsOf(entries),
-    ...(project ? { project } : {}),
-  };
-}
-
-/** Safety valve for pathological trees; real projects stay far below this. */
-const MAX_SESSION_FILES_PER_DIR = 5000;
-
-/** Every .jsonl under a session directory, top level first, sidecars after.
- *  .pix-tree holds the graph model's worker/branch sessions; .pix-graph is
- *  its orphaned predecessor (a "<session>.jsonl.pix-graph" sibling) and stays
- *  out of the accounting. */
-function sessionFilesUnder(root: string): string[] {
-  const files: string[] = [];
-  const queue: string[] = [root];
-  while (queue.length && files.length < MAX_SESSION_FILES_PER_DIR) {
-    const dir = queue.shift()!;
-    for (const name of readdirSync(dir).sort()) {
-      if (name.endsWith(".pix-graph")) continue;
-      const path = join(dir, name);
-      try {
-        if (statSync(path).isDirectory()) queue.push(path);
-        else if (name.endsWith(".jsonl")) files.push(path);
-      } catch { /* vanished between listing and stat */ }
-    }
-  }
-  return files;
-}
-
-/**
- * Whether a session file belongs to Pixie's own workspace. Pixie sessions
- * share the profile's sessions root with project sessions, so a custom
- * sessionDir can sweep them into a project's scan; the tag routes their
- * usage into the Pixie agent row instead of the project's.
- */
-function isPixieSessionPath(path: string): boolean {
-  const file = canonicalPath(path);
-  const lower = process.platform === "win32";
-  return pixieSessionDirs().some(dir => {
-    const root = canonicalPath(dir);
-    const name = (p: string) => (lower ? p.toLowerCase() : p);
-    return name(file) === name(root) || name(file).startsWith(name(root) + sep);
-  });
-}
-
-/**
- * One session file's parsed usage, served from the persistent scan cache
- * (mtime + size validation, clones on every hand-out) and reduced through the
- * SDK on a miss. The pixie agent tag is path metadata, applied per hand-out
- * like the project tag so the cached shape never changes.
- */
-function cachedSessionUsage(
-  pi: any,
-  path: string,
-  dir: string,
-  cwd: string,
-  project: UsageProjectRef | undefined,
-): UsageSessionInput {
-  const stat = statSync(path);
-  const withAgent = (session: UsageSessionInput): UsageSessionInput =>
-    isPixieSessionPath(path) ? { ...session, agent: "pixie" } : session;
-  const cached = usageScanCache.get(path, stat, project);
-  if (cached) return withAgent(cached);
-  usageScanCache.set(
-    path,
-    stat,
-    sessionUsage(pi.SessionManager.open(path, dir, cwd), path, stat.mtime.toISOString(), project),
-  );
-  return withAgent(usageScanCache.get(path, stat, project)!);
-}
-
 export class PiRuntime {
   mod: any;
   runtime: any;
   cwd: string | null;
   dir: string | null;
-  emit: (e: unknown) => void;
+  emit: (e: DesktopEvent) => void;
   unsubscribe?: () => void;
   modelServices: any;
   brokerProviders = new Set<string>();
@@ -389,7 +240,7 @@ export class PiRuntime {
   private queuedMessages: QueuedInput[] = [];
   private deliveredInputs = new Map<string, QueuedInput>();
   onQueuedInput?: (message: QueuedInput, state: QueuedInputState) => void;
-  protected extensionStartup: Promise<void> = Promise.resolve();
+  extensionStartup: Promise<void> = Promise.resolve();
   private extensionSession?: object;
   private stopStartupDialogs?: () => void;
   private controlEpoch = 0;
@@ -417,7 +268,7 @@ export class PiRuntime {
   constructor(
     cwd: string | null,
     dir: string | null,
-    emit: (e: unknown) => void,
+    emit: (e: DesktopEvent) => void,
     openExternal: (url: string) => Promise<void>,
     readonly dialogs?: ExtensionDialogs,
   ) {
@@ -521,7 +372,7 @@ export class PiRuntime {
     return [...new Set((await modelRuntime.getAllAvailable()).map((model: any) => String(model.provider)))];
   }
 
-  private async refreshModelCatalog(provider?: string) {
+  async refreshModelCatalog(provider?: string) {
     const signal = AbortSignal.timeout(15_000);
     const modelRuntime = await this.modelRuntime();
     const result: ModelsRefreshResult = await modelRuntime.refresh({
@@ -536,7 +387,7 @@ export class PiRuntime {
     }
   }
 
-  private async refreshLoginCatalog(provider: string) {
+  async refreshLoginCatalog(provider: string) {
     // Strip broker placeholders before OpenRouter looks up the new key's models.
     await this.refreshBrokerAuth();
     if (provider !== "openrouter") return;
@@ -722,12 +573,12 @@ export class PiRuntime {
   }
 
   /** Runtime-specific inline extensions join the SDK's normal resource lifecycle. */
-  protected configureSessionResources(_pi: any, _options: CreateAgentSessionServicesOptions): void {}
+  configureSessionResources?: (pi: any, options: CreateAgentSessionServicesOptions) => void;
 
   factory(pi: any) {
     return async ({ cwd, sessionManager, sessionStartEvent }: any) => {
       const options = this.sessionServicesOptions(pi, cwd);
-      this.configureSessionResources(pi, options);
+      this.configureSessionResources?.(pi, options);
       const services = await pi.createAgentSessionServices(options);
       await this.applyModelBroker(services.modelRuntime);
       const created = await pi.createAgentSessionFromServices({
@@ -919,35 +770,7 @@ export class PiRuntime {
     const { cwd, dir } = this;
     if (!cwd || !dir) throw new Error("Open a project first");
     const pi = await this.pi();
-    const pricing = loadPricingTable();
-    const targets = scans?.length ? scans : [{ dir }];
-    const sessions: UsageSessionInput[] = [];
-    const seenDirs = new Set<string>();
-    for (const target of targets) {
-      const root = canonicalPath(target.dir);
-      // Shared session directories keep the first (current) project's attribution.
-      const key = process.platform === "win32" ? root.toLowerCase() : root;
-      if (seenDirs.has(key) || !existsSync(root)) continue;
-      seenDirs.add(key);
-      // The graph model gives every branch and worker its own session file
-      // under .pix-graph/.pix-tree sidecar directories, so the scan walks the
-      // whole tree — copied prefixes are deduped by entry id afterwards.
-      for (const path of sessionFilesUnder(root)) {
-        try {
-          sessions.push(cachedSessionUsage(pi, path, target.dir, cwd, target.project));
-        } catch (e) { debugLog("pi-runtime: usage scan", e); }
-      }
-    }
-    const usageProjects = new Map<string, UsageProjectRef | undefined>();
-    if (!scans?.length) usageProjects.set(cwd, undefined);
-    for (const target of targets) if (target.project) usageProjects.set(target.project.path, target.project);
-    for (const [path, project] of usageProjects) await mergeSummaryUsage(sessions, path, project);
-    const table = await pricing;
-    // Forks, branch exports, and imports copy entries between files with ids
-    // intact; the copies would bill twice without this pass.
-    dedupeUsageRecords(sessions);
-    estimateUsageCosts(sessions, pricingResolver(table), new Set(unbilledProviders));
-    return aggregateUsage(sessions, range, new Date(), filters);
+    return scanSessionUsage(pi, cwd, dir, range, unbilledProviders, scans, filters);
   }
   async open(path: string) {
     if (this.closing) throw new Error("Session is closing");
@@ -1077,8 +900,8 @@ export class PiRuntime {
         steeringMode: "one-at-a-time",
         followUpMode: "one-at-a-time",
         pendingMessageCount: this.queuedMessages.length,
-        queuedMessages: this.queueSnapshot(),
-      };
+      queuedMessages: this.queueSnapshot(),
+    };
     return {
       ...(this.promptTiming ? { timing: structuredClone(this.promptTiming) } : {}),
       available: true,
@@ -1229,10 +1052,10 @@ export class PiRuntime {
         throw new Error("Session operation cancelled");
     }
     const s = this.runtime?.session;
-    const modelAction = (MODEL_ACTIONS as readonly string[]).includes(input.action);
-    if (!this.cwd && !modelAction && input.action !== "systemPromptPreview")
+    if (isCatalogControl(input)) return runCatalogControl(this, input);
+    if (!this.cwd && input.action !== "systemPromptPreview")
       throw new Error("Open a project first");
-    if (!s && input.action !== "newSession" && input.action !== "systemPromptPreview" && !modelAction)
+    if (!s && input.action !== "newSession" && input.action !== "systemPromptPreview")
       throw new Error("Open a session first");
     // Broker updates can replace a model while the remote session still holds its old definition.
     if (input.action === "prompt" && s?.model && this.brokerProviders.has(s.model.provider) && !s.isStreaming) {
@@ -1360,80 +1183,6 @@ export class PiRuntime {
         break;
       case "getState":
         return this.state();
-      case "refreshModels": {
-        await this.refreshModelCatalog();
-        return { ok: true };
-      }
-      case "getModels": {
-        const modelRuntime = await this.modelRuntime();
-        if (input.broker) return (await modelRuntime.getAllAvailable()).map((m: any): BrokerModel => {
-          const base = { provider: m.provider, id: m.id, name: m.name, api: m.api, input: m.input, cost: m.cost };
-          if (m.type === "image") return { ...base, type: "image", output: m.output };
-          if (m.type === "classifier") return { ...base, type: "classifier", contextWindow: m.contextWindow };
-          return { ...base, reasoning: m.reasoning, thinkingLevelMap: m.thinkingLevelMap,
-            contextWindow: m.contextWindow, maxTokens: m.maxTokens };
-        });
-        return (await (input.allTypes ? modelRuntime.getAllAvailable() : modelRuntime.getAvailable())).map(
-          (m: any): RuntimeModel => ({
-            provider: String(m.provider),
-            id: String(m.id),
-            name: m.name,
-            ...(input.allTypes ? { type: m.type ?? "chat" } : {}),
-            contextWindow: m.contextWindow,
-            ...(m.input ? { input: m.input } : {}),
-            ...(m.type === "image" || m.type === "classifier" ? {} : {
-              reasoning: Boolean(m.reasoning),
-              thinkingLevels: getSupportedThinkingLevels(m),
-            }),
-          }),
-        );
-      }
-      case "getCustomModels": {
-        return getCustomModels(join(this.agentDir(), "models.json"));
-      }
-      case "discoverModels": {
-        const modelRuntime = await this.modelRuntime();
-        const signal = AbortSignal.timeout(15000);
-        const auth = await modelRuntime.getAuth(input.provider, { apiKey: input.apiKey?.trim() || undefined, signal })
-          .catch((error: unknown) => {
-            if (signal.aborted) throw new Error("Fetching models timed out. Please try again.");
-            throw error;
-          });
-        const models = await discoverModels(input, auth?.auth, signal);
-        return models.map(model => ({ ...model, exists: !!modelRuntime.getModel(input.provider, model.id) }));
-      }
-      case "addCustomModel":
-      case "addCustomModels":
-      case "updateCustomModel": {
-        const update = input.action === "updateCustomModel";
-        if (update && s?.isStreaming) throw new Error("Wait for the current response to finish before editing model settings.");
-        const modelRuntime = await this.modelRuntime();
-        const models = input.action === "addCustomModels" ? input.models : [{ modelId: input.modelId }];
-        if (!update && models.some(model => modelRuntime.getModel(input.provider, model.modelId)))
-          throw new Error("This provider/model ID already exists. Use a different model or provider ID.");
-        if (!update && modelRuntime.getError()) throw new Error(modelRuntime.getError());
-        const path = join(this.agentDir(), "models.json");
-        if (input.action === "addCustomModels") addCustomModels(path, input);
-        else addCustomModel(path, input, update);
-        await modelRuntime.refresh({ allowNetwork: false });
-        if (modelRuntime.getError()) throw new Error(modelRuntime.getError());
-        if (input.apiKey?.trim()) {
-          await modelRuntime.login(input.provider, "api_key", {
-            prompt: async (prompt: { type: string }) => {
-              if (prompt.type !== "secret") throw new Error("Model saved. Configure this provider's credentials using Pi /login.");
-              return input.apiKey!.trim();
-            },
-            notify: () => undefined,
-          }).catch((error: unknown) => {
-            throw new Error(`Model saved, but credential setup failed. Configure this provider in settings: ${error instanceof Error ? error.message : String(error)}`);
-          });
-        }
-        if (input.action === "updateCustomModel" && s?.model?.provider === input.provider && s.model.id === input.modelId) {
-          await s.setModel(modelRuntime.getModel(input.provider, input.modelId));
-          return this.snapshot();
-        }
-        return { ok: true };
-      }
       case "setModel": {
         const m = s.modelRuntime.getModel(input.provider, input.modelId);
         if (!m) throw new Error("Model not found");
@@ -1497,154 +1246,6 @@ export class PiRuntime {
       case "setTools":
         s.setActiveToolsByName(input.names);
         break;
-      case "getProviders": {
-        const modelRuntime = await this.modelRuntime();
-        return Promise.all(
-          modelRuntime
-            .getProviders()
-            .map(async (p: any): Promise<RuntimeProvider> => ({
-              id: p.id,
-              name: p.name,
-              modelTypes: [...new Set<NonNullable<RuntimeModel["type"]>>(
-                modelRuntime.getAllModels(p.id).map((model: any) => model.type ?? "chat"),
-              )],
-              authTypes: [
-                ...(p.auth?.apiKey?.login ? ["api_key" as const] : []),
-                ...(p.auth?.oauth?.login ? ["oauth" as const] : []),
-              ],
-              status: await modelRuntime.checkAuth(p.id),
-            })),
-        );
-      }
-      case "getSkills":
-      case "getSkill":
-      case "createSkill":
-      case "importSkill":
-      case "updateSkill":
-      case "deleteSkill":
-      case "setSkillManualOnly":
-        return this.skillControls.run(input);
-      case "getExtensions": {
-        if (!s) await this.modelRuntime();
-        const loader = s?.resourceLoader ?? this.modelServices.resourceLoader;
-        if (input.reload) await loader.reload();
-        return loader.getExtensions().extensions
-          .filter((extension: any) => !extension.hidden)
-          .map(
-            (extension: any): RuntimeExtension => ({
-              path: String(extension.path),
-              resolvedPath: String(extension.resolvedPath),
-              source: String(extension.sourceInfo?.source ?? "local"),
-              scope: extension.sourceInfo?.scope ?? "project",
-              bundled: isBundledExtension(dirname(fileURLToPath(import.meta.url)), extension.path),
-              tools: Array.from(extension.tools?.entries?.() ?? [], ([name, tool]: [string, any]) => ({
-                name,
-                label: String(tool.definition?.label ?? name),
-                description: String(tool.definition?.description ?? ""),
-              })).sort((a, b) => a.name.localeCompare(b.name)),
-              commands: Array.from(extension.commands?.entries?.() ?? [], ([name, command]: [string, any]) => ({
-                name,
-                description: String(command.description ?? ""),
-              })).sort((a, b) => a.name.localeCompare(b.name)),
-            }),
-          );
-      }
-      case "installExtension":
-      case "removeExtension": {
-        // User scope (no --local), so the package lands in PiX's agentDir and
-        // pi list / pi update / pi remove manage it from here on. Runs on
-        // whichever host owns this session; remote hosts npm-install there.
-        const pi = await this.pi();
-        const cwd = this.cwd ?? homedir();
-        const packageManager = new pi.DefaultPackageManager({
-          cwd,
-          agentDir: this.agentDir(),
-          settingsManager: pi.SettingsManager.create(cwd, this.agentDir()),
-        });
-        if (input.action === "installExtension") {
-          await packageManager.installAndPersist(input.source);
-        } else if (!(await packageManager.removeAndPersist(input.source))) {
-          // The button only manages user scope; a project-scoped install
-          // (pi install -l) must report instead of silently no-op.
-          throw new Error("Not installed in user scope; remove the project-scoped copy with pi remove");
-        }
-        return { ok: true };
-      }
-      case "loginApiKey": {
-        const modelRuntime = await this.modelRuntime();
-        await modelRuntime.login(input.provider, "api_key", {
-          prompt: async (prompt: { type: string }) => {
-            if (prompt.type !== "secret")
-              throw new Error("This provider needs additional setup; configure it with Pi /login.");
-            return input.apiKey;
-          },
-          notify: () => undefined,
-        });
-        const catalogError = await this.refreshLoginCatalog(input.provider);
-        return { ok: true, ...(catalogError ? { catalogError } : {}) };
-      }
-      case "loginOAuth": {
-        const modelRuntime = await this.modelRuntime();
-        const loginAbort = new AbortController();
-        const cancelLogin = (promptSignal?: AbortSignal): never => {
-          const error = new Error("Sign-in cancelled");
-          // The provider also dismisses a manual prompt after a successful callback.
-          // Only user cancellation should abort the whole login and token exchange.
-          if (!promptSignal?.aborted) loginAbort.abort(error);
-          throw error;
-        };
-        // The settings manager backing the runtime owns this installation's
-        // stable device ID, which ChatGPT sign-in sends as its agent host ID.
-        const settingsManager = this.runtime?.session?.settingsManager ?? this.modelServices?.settingsManager;
-        await modelRuntime.login(input.provider, "oauth", {
-          signal: loginAbort.signal,
-          prompt: async (prompt: any) => {
-            const signal = prompt.signal ? AbortSignal.any([prompt.signal, loginAbort.signal]) : loginAbort.signal;
-            if (prompt.type === "select") {
-              const selected = prompt.options.find((option: any) => option.id === input.method);
-              if (selected) return selected.id;
-              const choice = await this.dialogs?.request(this, { kind: "select", title: prompt.message,
-                options: prompt.options.map((option: any) => option.label), source: input.provider }, { signal });
-              const method = prompt.options.find((option: any) => option.label === choice);
-              if (method) return method.id;
-              return cancelLogin(prompt.signal);
-            }
-            if (prompt.type === "manual_code" || prompt.type === "text") {
-              // OpenAI's manual prompt races the browser callback; it is a fallback, not a required step.
-              const kind = input.provider === "openai" && prompt.type === "manual_code" ? "oauth" : "input";
-              const value = await this.dialogs?.request(this, { kind, title: prompt.message,
-                placeholder: prompt.placeholder, source: input.provider }, { signal });
-              if (value !== undefined) return value;
-              return cancelLogin(prompt.signal);
-            }
-            throw new Error("This OAuth provider requires interactive Pi /login setup.");
-          },
-          notify: (event: any) => {
-            const url = event.type === "auth_url" ? event.url : event.type === "device_code" ? event.verificationUri : undefined;
-            if (url)
-              void this.openExternal(url).catch((error) =>
-                this.emit({ type: "notice", payload: { level: "error", message: String(error) } }),
-              );
-            const message = event.type === "device_code"
-              ? `Enter code ${event.userCode} in the opened browser.`
-              : event.type === "progress" ? event.message : event.instructions;
-            if (message) this.emit({ type: "notice", payload: { message } });
-          },
-        }, { getDeviceId: () => settingsManager.getOrCreateDeviceId() });
-        const status = await modelRuntime.checkAuth(input.provider);
-        if (status?.type !== "oauth")
-          throw new Error("OAuth completed without a usable credential");
-        const catalogError = await this.refreshLoginCatalog(input.provider);
-        return { ok: true, status, ...(catalogError ? { catalogError } : {}) };
-      }
-      case "setBrokerProviders":
-        await this.configureBrokerProviders(input.providers, input.models);
-        return { ok: true };
-      case "logout":
-        await (await this.modelRuntime()).logout(input.provider);
-        // A revoked local credential hands the provider back to the broker.
-        await this.refreshBrokerAuth();
-        return { ok: true };
       case "setPromptCustomization": {
         // Pure runtime memory: the desktop owns the persisted copy in app
         // settings and re-syncs after every save, so nothing lands on disk here.

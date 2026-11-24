@@ -30,7 +30,7 @@ async function load(refresh = false) {
   busy.value.clear();
   error.value = "";
   try {
-    const next = await desktop.invoke<ProviderBalance[]>("usage.balances", { refresh });
+    const next = await desktop.invoke("usage.balances", { refresh });
     if (request === epoch) cards.value = next;
   } catch {
     if (request === epoch) error.value = t("settings.usage.balancesLoadError");
@@ -43,7 +43,7 @@ async function refreshCard(provider: string) {
   busy.value.add(provider);
   error.value = "";
   try {
-    const next = await desktop.invoke<ProviderBalance[]>("usage.balances", { provider, refresh: true });
+    const next = await desktop.invoke("usage.balances", { provider, refresh: true });
     if (request === epoch) cards.value = cards.value.flatMap(card => card.provider === provider ? next : [card]);
   } catch {
     if (request === epoch) error.value = t("settings.usage.balancesLoadError");

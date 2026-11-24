@@ -243,7 +243,7 @@ async function treeMenuOpened(node: FileNode) {
   if (!/^Linux/i.test(navigator.platform) || treeOpenWithApps.value[node.path]) return;
   try {
     treeOpenWithApps.value[node.path] =
-      await desktop.invoke<{ id: string; name: string }[]>("app.openWithApps", { path: node.path });
+      await desktop.invoke("app.openWithApps", { path: node.path });
   } catch {
     treeOpenWithApps.value[node.path] = [];
   }
@@ -680,7 +680,8 @@ async function save(tab: WorkspaceTab) {
                 type="button"
                 variant="ghost"
                 size="icon"
-                @click="desktop.invoke('app.openExternal', { url: active.url })"
+                :disabled="!active.url"
+                @click="active.url && desktop.invoke('app.openExternal', { url: active.url })"
               >
                 <ArrowUpRight :size="15" />
               </Button>

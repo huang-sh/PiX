@@ -56,13 +56,13 @@ async function runtimeCase(enabled, repetition) {
     if (e.type === 'notice') notices.push(e.payload);
     if (active && e.type === 'agent' && e.payload.type === 'agent_settled') active.agentSettledMs = performance.now() - active.started;
   }, async () => {});
-  runtime.agentDir = () => agentDir;
+  runtime.main.agentDir = () => agentDir;
   runtime.setConversationArchiveEnabled(enabled);
-  runtime.sessionServicesOptions = pi => ({ cwd, agentDir: join(cwd, "host-agent"), settingsManager: pi.SettingsManager.inMemory({}),
+  runtime.main.sessionServicesOptions = pi => ({ cwd, agentDir: join(cwd, "host-agent"), settingsManager: pi.SettingsManager.inMemory({}),
     resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true } });
   const faux = fauxProvider({ models: [{ id: 'test', contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args); result.services.modelRuntime.registerNativeProvider(faux.provider);
     result.session.setActiveToolsByName([]); return result;
   };

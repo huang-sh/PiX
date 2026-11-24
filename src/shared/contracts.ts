@@ -1,3 +1,13 @@
+import type { BootstrapData, DeployedWorkspace } from "./desktop-routes.js";
+import type { HostConnectionState } from "./host-protocol.js";
+import type { ProviderBalance } from "./provider-balances.js";
+import type { UsageFilters, UsageRange, UsageOverview } from "./usage.js";
+import type { AgentControl, BrokerModel, DirectoryListing, ExtensionDialog, FileDocument, FileNode, GitStatus, ImageReference,
+  PixiePromptCustomization, ProjectGroup, ProjectInfo, PromptImage, SessionHistoryWindow, SessionSnapshot,
+  SessionSummary, SettingsBundle, ShellResult, TerminalSession, WslDistribution } from "./types.js";
+type SettingsScope = "app" | "project" | "global";
+type LibraryResult = { sessions?: SessionSummary[]; projects: ProjectGroup[] };
+
 import type {
   CustomModelInput,
   CustomModelsInput,
@@ -18,16 +28,18 @@ const obj = (value: unknown): Record<string, unknown> => {
     throw new Error("Expected object payload");
   return value as Record<string, unknown>;
 };
-const str = (
+function str(value: unknown, name: string): string;
+function str(value: unknown, name: string, optional: boolean): string | undefined;
+function str(
   value: unknown,
   name: string,
   optional = false,
-): string | undefined => {
+): string | undefined {
   if (value === undefined && optional) return undefined;
   if (typeof value !== "string" || (!optional && !value.trim()))
     throw new Error(`${name} must be a non-empty string`);
   return value;
-};
+}
 function promptOverrideInput(value: unknown): PromptOverrideInput {
   const v = obj(value);
   if (v.off === true) return { off: true };
@@ -185,417 +197,505 @@ const layoutState = (value: unknown): LayoutState => {
   }
   return layout;
 };
-export function validateRouteInput(
-  route: DesktopRoute,
-  input: unknown,
-): Record<string, unknown> {
-  const v = input === undefined ? {} : obj(input);
-  switch (route) {
-    case "pixie.ensure":
-    case "pixie.stop":
-    case "pixie.newSession":
-    case "pixie.sessions":
-    case "pixie.tasks":
-    case "pixie.clearHistory":
-    case "pixie.reveal":
-    case "pixie.reload":
-      return {};
-    case "pixie.send": {
-      const images = v.images === undefined ? undefined : validatePromptImages(v.images);
-      if (v.canvas !== undefined && v.canvas !== "headless" && v.canvas !== "live")
-        throw new Error("canvas must be headless or live");
-      return {
-        text: str(v.text, "text", !!images?.length) ?? "",
-        ...(images?.length ? { images } : {}),
-        provider: str(v.provider, "provider", true),
-        modelId: str(v.modelId, "modelId", true),
-        thinkingLevel: str(v.thinkingLevel, "thinkingLevel", true),
-        ...(v.canvas !== undefined ? { canvas: v.canvas } : {}),
-      };
-    }
-    case "pixie.switchSession":
-      return { path: str(v.path, "path") };
-    case "pixie.previewPrompt":
-      return {
-        identity: str(v.identity, "identity", true),
-        rules: str(v.rules, "rules", true),
-        docs: str(v.docs, "docs", true),
-        full: str(v.full, "full", true),
-      };
-    case "ui.pending":
-      return {};
-    case "ui.respond":
-      return { id: str(v.id, "id"), value: str(v.value, "value", true), projectId: str(v.projectId, "projectId", true) };
-    case "wsl.connect":
-      return {
-        distro: str(v.distro, "distro"),
-        cwd: v.browse === true ? str(v.cwd, "cwd", true) ?? "" : str(v.cwd, "cwd"),
-        ...(v.browse === true ? { browse: true } : {}),
-      };
-    case "ssh.connect":
-      return {
-        host: str(v.host, "host"),
-        cwd: str(v.cwd, "cwd"),
-        ...(v.browse === true ? { browse: true } : {}),
-      };
-    case "remote.openProject":
-    case "remote.directories":
-    case "workspace.directories":
-    case "workspace.open":
-      return { path: str(v.path, "path") };
-    case "remote.deployed":
-      return {};
-    case "remote.revoke":
-      return { id: str(v.id, "id") };
-    case "app.openExternal":
-      return { url: externalUrl(v.url) };
-    case "app.openPath":
-      return { path: str(v.path, "path") };
-    case "app.openFileLink":
-      return { href: str(v.href, "href") };
-    case "app.openWith":
-      return { path: str(v.path, "path") };
-    case "app.openWithApps":
-      return { path: str(v.path, "path") };
-    case "app.openWithApp":
-      return { path: str(v.path, "path"), appId: str(v.appId, "appId") };
-    case "app.revealSession":
-      return { id: str(v.id, "id"), path: str(v.path, "path") };
-    case "app.openProject":
-      return { id: str(v.id, "id") };
-    case "app.revealLogs":
-      return {};
-    case "app.forgetProject":
-      return { id: str(v.id, "id") };
-    case "session.open":
-      return { path: str(v.path, "path") };
-    case "session.stop":
-      return { path: str(v.path, "path"),
-        ...(v.projectId === undefined ? {} : { projectId: str(v.projectId, "projectId") }),
-      };
-    case "session.import":
-      return {};
-    case "session.rename":
-      return { path: str(v.path, "path"), name: str(v.name, "name") };
-    case "session.delete":
-      return {
-        path: str(v.path, "path"),
-        // Set when the renderer already collected an in-app confirmation.
-        ...(v.confirmed === true ? { confirmed: true } : {}),
-        // Set by undo of "create session": refuse to unlink a file that
-        // grew message entries behind the journal's back.
-        ...(v.pristineOnly === true ? { pristineOnly: true } : {}),
-      };
-    case "usage.overview": {
-      if (v.range === "custom") usageDateBounds(str(v.from, "from"), str(v.to, "to"));
-      if (v.source !== undefined && (typeof v.source !== "string" || !["all", "canvas", "pixie", "summary"].includes(v.source)))
-        throw new Error("Invalid usage source");
-      return {
-        range:
-          v.range === "today" || v.range === "7d" || v.range === "30d" || v.range === "all" || v.range === "custom"
-            ? v.range
-            : "30d",
-        scope: v.scope === "all" ? "all" : "project",
-        ...(v.projectId !== undefined ? { projectId: str(v.projectId, "projectId") } : {}),
-        ...(v.sessionKey !== undefined ? { sessionKey: str(v.sessionKey, "sessionKey") } : {}),
-        ...(v.source !== undefined ? { source: v.source } : {}),
-        ...(v.range === "custom" ? { from: v.from, to: v.to } : {}),
-      };
-    }
-    case "usage.balances":
-      return { provider: str(v.provider, "provider", true), refresh: v.refresh === true };
-    case "library.pin":
-      return { path: str(v.path, "path"), pinned: v.pinned === true };
-    case "library.archiveSession":
-      return { path: str(v.path, "path"), archived: v.archived === true };
-    case "library.archiveProject":
-      return { id: str(v.id, "id"), archived: v.archived === true };
-    case "workspace.read":
-      return { path: str(v.path, "path") };
-    case "workspace.tree":
-      return { path: str(v.path, "path", true) ?? "" };
-    case "workspace.write":
-      return {
-        path: str(v.path, "path"),
-        content: str(v.content, "content", true) ?? "",
-      };
-    case "git.diff":
-      return { path: str(v.path, "path", true), staged: v.staged === true };
-    case "git.switch":
-      return { branch: str(v.branch, "branch"), cwd: str(v.cwd, "cwd") };
-    case "session.image": {
-      const digest = str(v.digest, "digest", true);
-      if (digest !== undefined && !/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid image digest");
-      return { session: str(v.session, "session"), entryId: str(v.entryId, "entryId"),
-        index: integer(v.index, "index", 0, Number.MAX_SAFE_INTEGER), epoch: str(v.epoch, "epoch", true), digest, thumbnail: v.thumbnail === true };
-    }
-    case "session.branchWindow": {
-      const leafId = str(v.leafId, "leafId", true);
-      return { session: str(v.session, "session"), leafId, limit: integer(v.limit, "limit", 1, 500),
-        bytes: integer(v.bytes, "bytes", 4 << 20, 64 << 20) };
-    }
-    case "session.search": {
-      return { session: str(v.session, "session"), query: str(v.query, "query") };
-    }
-    case "session.prompts":
-      return { session: str(v.session, "session") };
-    case "changes.read":
-      return { session: str(v.session, "session"), ref: str(v.ref, "ref") };
-    case "shell.run":
-      return { command: str(v.command, "command") };
-    case "shell.abort":
-      return { id: str(v.id, "id") };
-    case "terminal.create":
-      return {
-        cols: integer(v.cols, "cols", 2, 500),
-        rows: integer(v.rows, "rows", 1, 200),
-      };
-    case "terminal.write":
-      return {
-        id: str(v.id, "id"),
-        data: str(v.data, "data", true) ?? "",
-      };
-    case "terminal.resize":
-      return {
-        id: str(v.id, "id"),
-        cols: integer(v.cols, "cols", 2, 500),
-        rows: integer(v.rows, "rows", 1, 200),
-      };
-    case "terminal.kill":
-      return { id: str(v.id, "id") };
-    case "settings.update": {
-      const patch = obj(v.patch);
-      if (Object.hasOwn(patch, "conversationArchive")) {
-        if (v.scope !== "global") throw new Error("conversationArchive is a global setting");
-        if (patch.conversationArchive != null) {
-          const archive = obj(patch.conversationArchive);
-          if (archive.enabled != null && typeof archive.enabled !== "boolean")
-            throw new Error("conversationArchive.enabled must be boolean");
-          if (archive.model != null && (typeof archive.model !== "string" ||
-              (archive.model !== "session" && !/^[^/\s]+\/\S+$/.test(archive.model))))
-            throw new Error("conversationArchive.model must be session or provider/modelId");
-        }
-      }
-      if (v.scope !== "project" && v.scope !== "global" && Object.hasOwn(patch, "theme") &&
-          patch.theme !== "light" && patch.theme !== "dark" && patch.theme !== "system" && patch.theme !== "teal" && patch.theme !== "peach" && patch.theme !== "paper" && patch.theme !== "graphite")
-        throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
-      return {
-        scope:
-          v.scope === "project"
-            ? "project"
-            : v.scope === "global"
-              ? "global"
-              : "app",
-        patch,
-      };
-    }
-    case "settings.reset":
-      return {
-        scope:
-          v.scope === "project"
-            ? "project"
-            : v.scope === "global"
-              ? "global"
-              : "app",
-      };
-    case "theme.syncOverlay":
-      if (v.theme !== "light" && v.theme !== "dark" && v.theme !== "system" && v.theme !== "teal" && v.theme !== "peach" && v.theme !== "paper" && v.theme !== "graphite")
-        throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
-      return { theme: v.theme as ThemePreference };
-    case "layout.save":
-      return { layout: layoutState(v.layout) };
-    case "agent.control": {
-      const action = str(v.action, "action")!;
-      if (action === "archiveConversation" || action === "abortConversationArchive")
-        return { action, graphId: str(v.graphId, "graphId") };
-      if (action === "getModels")
-        return { action, ...(v.allTypes === undefined ? {} : { allTypes: booleanField(v.allTypes, "allTypes") }) };
-      if (action === "deleteNode")
-        return { action, nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId") };
-      if (action === "exportBranchSession") {
-        if (v.direction !== undefined && v.direction !== "ancestors" && v.direction !== "descendants")
-          throw new Error("Invalid export direction");
-        return { action, nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId"), direction: v.direction };
-      }
-      if (action === "promptAt") {
-        const requestId = str(v.requestId, "requestId")!;
-        if (!/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) throw new Error("Invalid request ID");
-        const images = v.images === undefined ? undefined : validatePromptImages(v.images);
-        return { action, requestId, nodeId: v.nodeId === null ? null : str(v.nodeId, "nodeId"),
-          ...(v.forceFork !== undefined ? { forceFork: booleanField(v.forceFork, "forceFork") } : {}),
-          ...(v.requireEmptySession !== undefined ? { requireEmptySession: booleanField(v.requireEmptySession, "requireEmptySession") } : {}),
-          text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
-          provider: str(v.provider, "provider", true), modelId: str(v.modelId, "modelId", true),
-          thinkingLevel: str(v.thinkingLevel, "thinkingLevel", true),
-          ...(v.promptOverride !== undefined ? { promptOverride: promptOverrideInput(v.promptOverride) } : {}) };
-      }
-      if (action === "branchAbort") return { action, branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") };
-      const queueTarget = () => v.graphId !== undefined || v.branchId !== undefined || v.runId !== undefined
-        ? { graphId: str(v.graphId, "graphId"), branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") } : {};
-      if (action === "clearQueue") return { action, ...queueTarget() };
-      if (action === "updateQueuedMessage") {
-        if (v.operation === "edit") {
-          if (typeof v.text !== "string") throw new Error("text must be a string");
-          return { action, id: str(v.id, "id"), operation: v.operation, text: v.text, ...queueTarget() };
-        }
-        if (v.operation !== "steer" && v.operation !== "remove") throw new Error("Invalid queued message operation");
-        return { action, id: str(v.id, "id"), operation: v.operation, ...queueTarget() };
-      }
-      if (["prompt", "steer", "followUp"].includes(action)) {
-        const images = v.images === undefined ? undefined : validatePromptImages(v.images);
-        return { action, text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
-          ...(action === "prompt" ? {} : queueTarget()) };
-      }
-      if (action === "setModel")
-        return {
-          action,
-          provider: str(v.provider, "provider"),
-          modelId: str(v.modelId, "modelId"),
-          persist: v.persist === true,
-        };
-      if (action === "addCustomModel" || action === "updateCustomModel")
-        return { action, ...customModelInput(v) };
-      if (action === "addCustomModels")
-        return { action, ...customModelsInput(v) };
-      if (action === "discoverModels")
-        return { action, ...customProviderInput(v) };
-      if (action === "setThinking")
-        return { action, level: str(v.level, "level") };
-      if (action === "setQueueMode")
-        return {
-          action,
-          kind: v.kind === "followUp" ? "followUp" : "steering",
-          mode: v.mode === "all" ? "all" : "one-at-a-time",
-        };
-      if (action === "compact")
-        return {
-          action,
-          instructions: str(v.instructions, "instructions", true),
-        };
-      if (action === "setAutoCompaction" || action === "setAutoRetry")
-        return { action, enabled: v.enabled === true };
-      if (action === "bash")
-        return {
-          action,
-          command: str(v.command, "command"),
-          excludeFromContext: v.excludeFromContext === true,
-        };
-      if (action === "exportHtml")
-        return { action, outputPath: str(v.outputPath, "outputPath", true) };
-      if (action === "setName") return { action, name: str(v.name, "name") };
-      if (action === "setTools")
-        return {
-          action,
-          names: Array.isArray(v.names)
-            ? v.names.filter((x) => typeof x === "string")
-            : [],
-        };
-      if (action === "getSkills" || action === "getExtensions")
-        return { action, reload: v.reload === true };
-      if (action === "installExtension" || action === "removeExtension") {
-        const source = str(v.source, "source")!;
-        if (!INSTALLABLE_PACKAGE_SOURCES.includes(source))
-          throw new Error("Source is not an installable recommended extension");
-        return { action, source };
-      }
-      if (action === "getSkill" || action === "deleteSkill")
-        return { action, path: str(v.path, "path") };
-      if (action === "setSkillManualOnly")
-        return { action, path: str(v.path, "path"), manualOnly: v.manualOnly === true };
-      if (action === "createSkill" || action === "updateSkill") {
-        const body = str(v.body, "body")!;
-        if (new TextEncoder().encode(body).length > MAX_SKILL_BYTES)
-          throw new Error("body exceeds the skill size limit");
-        const skill = {
-          action,
-          name: str(v.name, "name")!,
-          description: str(v.description, "description")!,
-          body,
-          disableModelInvocation: v.disableModelInvocation === true,
-        };
-        return action === "createSkill"
-          ? { ...skill, scope: v.scope === "project" ? "project" : "user" }
-          : { ...skill, path: str(v.path, "path")! };
-      }
-      if (action === "importSkill") {
-        const content = str(v.content, "content")!;
-        if (new TextEncoder().encode(content).length > MAX_SKILL_BYTES)
-          throw new Error("content exceeds the skill size limit");
-        return {
-          action,
-          scope: v.scope === "project" ? "project" : "user",
-          name: str(v.name, "name")!,
-          content,
-        };
-      }
-      if (action === "loginApiKey")
-        return {
-          action,
-          provider: str(v.provider, "provider"),
-          apiKey: str(v.apiKey, "apiKey"),
-        };
-      if (action === "loginOAuth")
-        return {
-          action,
-          provider: str(v.provider, "provider"),
-          method: v.method === "device-code" ? "device-code" : "browser",
-        };
-      if (action === "logout")
-        return { action, provider: str(v.provider, "provider") };
-      if (action === "setBrokerProviders")
-        return {
-          action,
-          providers: Array.isArray(v.providers)
-            ? v.providers.map((x) => str(x, "provider"))
-            : [],
-          ...(Array.isArray(v.models) ? { models: v.models.map((value) => {
-            const m = obj(value);
-            if (m.type !== undefined && !["chat", "image", "classifier"].includes(String(m.type)))
-              throw new Error("Invalid model type");
-            const base = { provider: str(m.provider, "provider"), id: str(m.id, "id"),
-              name: str(m.name, "name"), api: str(m.api, "api"),
-              input: Array.isArray(m.input) && m.input.includes("image") ? ["text", "image"] : ["text"], cost: obj(m.cost) };
-            if (m.type === "image") return { ...base, type: "image", output: Array.isArray(m.output) && m.output.includes("text") ? ["text", "image"] : ["image"] };
-            if (m.type === "classifier") return { ...base, type: "classifier", contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER) };
-            return {
-              ...base,
-              reasoning: m.reasoning === true,
-              thinkingLevelMap: m.thinkingLevelMap === undefined ? undefined : obj(m.thinkingLevelMap),
-              contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER),
-              maxTokens: integer(m.maxTokens, "maxTokens", 1, Number.MAX_SAFE_INTEGER),
-            };
-          }) } : {}),
-        };
-      if (action === "setLabel")
-        return {
-          action,
-          entryId: str(v.entryId, "entryId"),
-          label: str(v.label, "label", true),
-        };
-      if (action === "setPromptOverride") {
-        return { action, ...promptOverrideInput(v) };
-      }
-      if (action === "setPromptCustomization") {
-        const section = (value: unknown): string | undefined => {
-          const text = typeof value === "string" ? value.trim() && value : undefined;
-          return text || undefined;
-        };
-        const c = v.customization && typeof v.customization === "object" && !Array.isArray(v.customization)
-          ? v.customization as Record<string, unknown> : {};
-        const customization = {
-          ...(section(c.preamble) !== undefined ? { preamble: section(c.preamble)! } : {}),
-          ...(section(c.rules) !== undefined ? { rules: section(c.rules)! } : {}),
-          ...(section(c.docs) !== undefined ? { docs: section(c.docs)! } : {}),
-        };
-        return { action, customization };
-      }
-      if (action === "systemPromptPreview")
-        return { action };
-      if (action === "navigateTree" || action === "fork")
-        return { action, entryId: str(v.entryId, "entryId") };
-      return { action };
-    }
-    default:
-      return v;
+type Payload = Record<string, unknown>;
+const empty = () => ({});
+const pathInput = (v: Payload) => ({ path: str(v.path, "path") });
+const idInput = (v: Payload) => ({ id: str(v.id, "id") });
+
+function brokerCost(value: unknown): BrokerModel["cost"] {
+  const cost = obj(value);
+  const rates = (row: Payload) => ({
+    input: numberField(row.input ?? 0, "input"), output: numberField(row.output ?? 0, "output"),
+    cacheRead: numberField(row.cacheRead ?? 0, "cacheRead"), cacheWrite: numberField(row.cacheWrite ?? 0, "cacheWrite"),
+  });
+  if (cost.tiers === undefined) return rates(cost);
+  if (!Array.isArray(cost.tiers)) throw new Error("Invalid model cost tiers");
+  return { ...rates(cost), tiers: cost.tiers.map(value => {
+    const tier = obj(value);
+    return { ...rates(tier), inputTokensAbove: numberField(tier.inputTokensAbove, "inputTokensAbove") };
+  }) };
+}
+
+function controlInput(v: Payload): AgentControl {
+  const action = str(v.action, "action")!;
+  if (action === "archiveConversation" || action === "abortConversationArchive")
+    return { action, graphId: str(v.graphId, "graphId") };
+  if (action === "getModels")
+    return { action, ...(v.allTypes === undefined ? {} : { allTypes: booleanField(v.allTypes, "allTypes") }) };
+  if (action === "deleteNode")
+    return { action, nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId") };
+  if (action === "exportBranchSession") {
+    if (v.direction !== undefined && v.direction !== "ancestors" && v.direction !== "descendants")
+      throw new Error("Invalid export direction");
+    return { action, nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId"), direction: v.direction };
   }
+  if (action === "promptAt") {
+    const requestId = str(v.requestId, "requestId")!;
+    if (!/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) throw new Error("Invalid request ID");
+    const images = v.images === undefined ? undefined : validatePromptImages(v.images);
+    return { action, requestId, nodeId: v.nodeId === null ? null : str(v.nodeId, "nodeId"),
+      ...(v.forceFork !== undefined ? { forceFork: booleanField(v.forceFork, "forceFork") } : {}),
+      ...(v.requireEmptySession !== undefined ? { requireEmptySession: booleanField(v.requireEmptySession, "requireEmptySession") } : {}),
+      text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
+      provider: str(v.provider, "provider", true), modelId: str(v.modelId, "modelId", true),
+      thinkingLevel: str(v.thinkingLevel, "thinkingLevel", true),
+      ...(v.promptOverride !== undefined ? { promptOverride: promptOverrideInput(v.promptOverride) } : {}) };
+  }
+  if (action === "branchAbort") return { action, branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") };
+  const queueTarget = () => v.graphId !== undefined || v.branchId !== undefined || v.runId !== undefined
+    ? { graphId: str(v.graphId, "graphId"), branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") } : {};
+  if (action === "clearQueue") return { action, ...queueTarget() };
+  if (action === "updateQueuedMessage") {
+    if (v.operation === "edit") {
+      if (typeof v.text !== "string") throw new Error("text must be a string");
+      return { action, id: str(v.id, "id"), operation: v.operation, text: v.text, ...queueTarget() };
+    }
+    if (v.operation !== "steer" && v.operation !== "remove") throw new Error("Invalid queued message operation");
+    return { action, id: str(v.id, "id"), operation: v.operation, ...queueTarget() };
+  }
+  if (action === "prompt" || action === "steer" || action === "followUp") {
+    const images = v.images === undefined ? undefined : validatePromptImages(v.images);
+    return { action, text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
+      ...(action === "prompt" ? {} : queueTarget()) };
+  }
+  if (action === "setModel")
+    return {
+      action,
+      provider: str(v.provider, "provider"),
+      modelId: str(v.modelId, "modelId"),
+      persist: v.persist === true,
+    };
+  if (action === "addCustomModel" || action === "updateCustomModel")
+    return { action, ...customModelInput(v) };
+  if (action === "addCustomModels")
+    return { action, ...customModelsInput(v) };
+  if (action === "discoverModels")
+    return { action, ...customProviderInput(v) };
+  if (action === "setThinking")
+    return { action, level: str(v.level, "level") };
+  if (action === "setQueueMode")
+    return {
+      action,
+      kind: v.kind === "followUp" ? "followUp" : "steering",
+      mode: v.mode === "all" ? "all" : "one-at-a-time",
+    };
+  if (action === "compact")
+    return {
+      action,
+      instructions: str(v.instructions, "instructions", true),
+    };
+  if (action === "setAutoCompaction" || action === "setAutoRetry")
+    return { action, enabled: v.enabled === true };
+  if (action === "bash")
+    return {
+      action,
+      command: str(v.command, "command"),
+      excludeFromContext: v.excludeFromContext === true,
+    };
+  if (action === "exportHtml")
+    return { action, outputPath: str(v.outputPath, "outputPath", true) };
+  if (action === "setName") return { action, name: str(v.name, "name") };
+  if (action === "setTools")
+    return {
+      action,
+      names: Array.isArray(v.names)
+        ? v.names.filter((x) => typeof x === "string")
+        : [],
+    };
+  if (action === "getSkills" || action === "getExtensions")
+    return { action, reload: v.reload === true };
+  if (action === "installExtension" || action === "removeExtension") {
+    const source = str(v.source, "source")!;
+    if (!INSTALLABLE_PACKAGE_SOURCES.includes(source))
+      throw new Error("Source is not an installable recommended extension");
+    return { action, source };
+  }
+  if (action === "getSkill" || action === "deleteSkill")
+    return { action, path: str(v.path, "path") };
+  if (action === "setSkillManualOnly")
+    return { action, path: str(v.path, "path"), manualOnly: v.manualOnly === true };
+  if (action === "createSkill" || action === "updateSkill") {
+    const body = str(v.body, "body")!;
+    if (new TextEncoder().encode(body).length > MAX_SKILL_BYTES)
+      throw new Error("body exceeds the skill size limit");
+    const skill = {
+      name: str(v.name, "name")!,
+      description: str(v.description, "description")!,
+      body,
+      disableModelInvocation: v.disableModelInvocation === true,
+    };
+    return action === "createSkill"
+      ? { action, ...skill, scope: v.scope === "project" ? "project" : "user" }
+      : { action, ...skill, path: str(v.path, "path") };
+  }
+  if (action === "importSkill") {
+    const content = str(v.content, "content")!;
+    if (new TextEncoder().encode(content).length > MAX_SKILL_BYTES)
+      throw new Error("content exceeds the skill size limit");
+    return {
+      action,
+      scope: v.scope === "project" ? "project" : "user",
+      name: str(v.name, "name")!,
+      content,
+    };
+  }
+  if (action === "loginApiKey")
+    return {
+      action,
+      provider: str(v.provider, "provider"),
+      apiKey: str(v.apiKey, "apiKey"),
+    };
+  if (action === "loginOAuth")
+    return {
+      action,
+      provider: str(v.provider, "provider"),
+      method: v.method === "device-code" ? "device-code" : "browser",
+    };
+  if (action === "logout")
+    return { action, provider: str(v.provider, "provider") };
+  if (action === "setBrokerProviders")
+    return {
+      action,
+      providers: Array.isArray(v.providers)
+        ? v.providers.map((x) => str(x, "provider"))
+        : [],
+      ...(Array.isArray(v.models) ? { models: v.models.map((value): BrokerModel => {
+        const m = obj(value);
+        if (m.type !== undefined && !["chat", "image", "classifier"].includes(String(m.type)))
+          throw new Error("Invalid model type");
+        const input: BrokerModel["input"] = Array.isArray(m.input) && m.input.includes("image") ? ["text", "image"] : ["text"];
+        const base = { provider: str(m.provider, "provider"), id: str(m.id, "id"),
+          name: str(m.name, "name"), api: str(m.api, "api"),
+          input, cost: brokerCost(m.cost) };
+        if (m.type === "image") return { ...base, type: "image", output: Array.isArray(m.output) && m.output.includes("text") ? ["text", "image"] : ["image"] };
+        if (m.type === "classifier") return { ...base, type: "classifier", contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER) };
+        return {
+          ...base,
+          reasoning: m.reasoning === true,
+          thinkingLevelMap: m.thinkingLevelMap === undefined ? undefined : obj(m.thinkingLevelMap),
+          contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER),
+          maxTokens: integer(m.maxTokens, "maxTokens", 1, Number.MAX_SAFE_INTEGER),
+        };
+      }) } : {}),
+    };
+  if (action === "setLabel")
+    return {
+      action,
+      entryId: str(v.entryId, "entryId"),
+      label: str(v.label, "label", true),
+    };
+  if (action === "setPromptOverride") {
+    return { action, ...promptOverrideInput(v) };
+  }
+  if (action === "setPromptCustomization") {
+    const section = (value: unknown): string | undefined => {
+      const text = typeof value === "string" ? value.trim() && value : undefined;
+      return text || undefined;
+    };
+    const c = v.customization && typeof v.customization === "object" && !Array.isArray(v.customization)
+      ? v.customization as Record<string, unknown> : {};
+    const customization = {
+      ...(section(c.preamble) !== undefined ? { preamble: section(c.preamble)! } : {}),
+      ...(section(c.rules) !== undefined ? { rules: section(c.rules)! } : {}),
+      ...(section(c.docs) !== undefined ? { docs: section(c.docs)! } : {}),
+    };
+    return { action, customization };
+  }
+  if (action === "systemPromptPreview")
+    return { action };
+  if (action === "navigateTree" || action === "fork")
+    return { action, entryId: str(v.entryId, "entryId") };
+  switch (action) {
+    case "abort": case "getState": case "refreshModels": case "cycleModel": case "getThinkingLevels":
+    case "cycleThinking": case "abortRetry": case "abortBash": case "abortCompaction": case "stats":
+    case "commands": case "getTools": case "getProviders": case "getCustomModels": case "exportJsonl":
+    case "newSession": case "clone": case "reload":
+      return { action };
+    default: throw new Error("Unknown agent control action");
+  }
+}
+
+type RouteScope = "app" | "project";
+declare const wire: unique symbol;
+function route<Input, Output>() {
+  return <const T extends "client" | "desktop" | "host" | "forward", V extends (v: Payload) => object>(
+    target: T, scope: RouteScope, validate: V,
+  ): { target: T; scope: RouteScope; validate: V; [wire]?: { input: Input; output: Output } } => ({ target, scope, validate });
+}
+export type WireContract<R extends DesktopRoute> = NonNullable<typeof desktopRoutes[R][typeof wire]>;
+
+export const desktopRoutes = {
+  "agent.control": route<AgentControl, unknown>()("forward", "app", controlInput),
+  "app.bootstrap": route<undefined, BootstrapData>()("desktop", "app", empty),
+  "app.forgetProject": route<{ id: string }, ProjectGroup[]>()("desktop", "app", idInput),
+  "app.hostRestart": route<{ id: string; force: boolean }, { stopped: boolean }>()("client", "app", v => ({ id: str(v.id, "id"), force: booleanField(v.force, "force") })),
+  "app.hostStatus": route<undefined, HostConnectionState>()("client", "app", empty),
+  "app.openExternal": route<{ url: string }, { ok: boolean }>()("desktop", "app", (v) => {
+    return { url: externalUrl(v.url) };
+  }),
+  "app.openFileLink": route<{ href: string }, void>()("desktop", "app", (v) => {
+    return { href: str(v.href, "href") };
+  }),
+  "app.openPath": route<{ path: string }, void>()("desktop", "app", pathInput),
+  "app.openProject": route<{ id: string }, BootstrapData>()("desktop", "app", idInput),
+  "app.openWith": route<{ path: string }, void>()("desktop", "app", pathInput),
+  "app.openWithApp": route<{ path: string; appId: string }, void>()("desktop", "app", (v) => {
+    return { path: str(v.path, "path"), appId: str(v.appId, "appId") };
+  }),
+  "app.openWithApps": route<{ path: string }, { id: string; name: string }[]>()("desktop", "app", pathInput),
+  "app.pickProject": route<undefined, BootstrapData | null>()("desktop", "app", empty),
+  "app.quit": route<undefined, { ok: boolean }>()("desktop", "app", empty),
+  "app.revealLogs": route<undefined, { ok: boolean } | void>()("desktop", "app", empty),
+  "app.revealSession": route<{ id: string; path: string }, void>()("desktop", "app", (v) => {
+    return { id: str(v.id, "id"), path: str(v.path, "path") };
+  }),
+  "canvas.respond": route<{ id: string; result?: unknown; error?: string }, { ok: boolean }>()("client", "app", v => ({ id: str(v.id, "id"), result: v.result, error: str(v.error, "error", true) })),
+  "changes.read": route<{ session: string; ref: string }, string>()("forward", "project", (v) => {
+    return { session: str(v.session, "session"), ref: str(v.ref, "ref") };
+  }),
+  "git.branches": route<undefined, string[]>()("forward", "project", empty),
+  "git.diff": route<{ path?: string; staged?: boolean } | undefined, string>()("forward", "project", (v) => {
+    return { path: str(v.path, "path", true), staged: v.staged === true };
+  }),
+  "git.status": route<undefined, GitStatus>()("forward", "project", empty),
+  "git.switch": route<{ cwd: string; branch: string }, GitStatus>()("forward", "project", (v) => {
+    return { branch: str(v.branch, "branch"), cwd: str(v.cwd, "cwd") };
+  }),
+  "layout.save": route<{ layout: LayoutState }, { ok: boolean }>()("desktop", "app", (v) => {
+    return { layout: layoutState(v.layout) };
+  }),
+  "library.archiveProject": route<{ id: string; archived: boolean }, LibraryResult>()("desktop", "app", (v) => {
+    return { id: str(v.id, "id"), archived: v.archived === true };
+  }),
+  "library.archiveSession": route<{ path: string; archived: boolean }, LibraryResult>()("desktop", "app", (v) => {
+    return { path: str(v.path, "path"), archived: v.archived === true };
+  }),
+  "library.pin": route<{ path: string; pinned: boolean }, LibraryResult>()("desktop", "app", (v) => {
+    return { path: str(v.path, "path"), pinned: v.pinned === true };
+  }),
+  "pixie.clearHistory": route<undefined, SessionSnapshot | { cancelled: true }>()("desktop", "app", empty),
+  "pixie.ensure": route<undefined, SessionSnapshot>()("host", "app", empty),
+  "pixie.newSession": route<undefined, SessionSnapshot>()("host", "app", empty),
+  "pixie.previewPrompt": route<PixiePromptCustomization | undefined, { text: string }>()("desktop", "app", (v) => {
+    return {
+      identity: str(v.identity, "identity", true),
+      rules: str(v.rules, "rules", true),
+      docs: str(v.docs, "docs", true),
+      full: str(v.full, "full", true),
+    };
+  }),
+  "pixie.reload": route<undefined, void>()("desktop", "app", empty),
+  "pixie.reveal": route<undefined, void>()("desktop", "app", empty),
+  "pixie.send": route<({ text: string; images?: PromptImage[] } | { text?: string; images: PromptImage[] }) & {
+      provider?: string; modelId?: string; thinkingLevel?: string;
+      /** live drives the desktop's visible canvas; headless addresses the host's sessions directly. */
+      canvas?: "headless" | "live";
+    }, SessionSnapshot>()("host", "app", (v) => {
+    const images = v.images === undefined ? undefined : validatePromptImages(v.images);
+    if (v.canvas !== undefined && v.canvas !== "headless" && v.canvas !== "live")
+      throw new Error("canvas must be headless or live");
+    return {
+      text: str(v.text, "text", !!images?.length) ?? "",
+      ...(images?.length ? { images } : {}),
+      provider: str(v.provider, "provider", true),
+      modelId: str(v.modelId, "modelId", true),
+      thinkingLevel: str(v.thinkingLevel, "thinkingLevel", true),
+      ...(v.canvas !== undefined ? { canvas: v.canvas } : {}),
+    };
+  }),
+  "pixie.sessions": route<undefined, { sessions: SessionSummary[] }>()("desktop", "app", empty),
+  "pixie.stop": route<undefined, void>()("host", "app", empty),
+  "pixie.switchSession": route<{ path: string }, SessionSnapshot>()("desktop", "app", pathInput),
+  "pixie.tasks": route<undefined, { tasks: Array<{ id: string; state: string; revision: number; parentTaskId?: string; nodeId?: string;
+      error?: string; notification?: string; purpose: string; createdAt: string; updatedAt: string }> }>()("host", "app", empty),
+  "remote.cancel": route<undefined, { cancelled: boolean }>()("desktop", "app", empty),
+  "remote.deployed": route<undefined, DeployedWorkspace[]>()("desktop", "app", empty),
+  "remote.directories": route<{ path: string }, DirectoryListing>()("desktop", "app", pathInput),
+  "remote.disconnect": route<undefined, BootstrapData>()("desktop", "app", empty),
+  "remote.openProject": route<{ path: string }, BootstrapData>()("desktop", "app", pathInput),
+  "remote.revoke": route<{ id: string }, { revoked: string[] }>()("desktop", "app", idInput),
+  "session.branchWindow": route<{ session: string; leafId?: string; limit: number; bytes: number }, SessionHistoryWindow>()("forward", "app", (v) => {
+    const leafId = str(v.leafId, "leafId", true);
+    return { session: str(v.session, "session"), leafId, limit: integer(v.limit, "limit", 1, 500),
+      bytes: integer(v.bytes, "bytes", 4 << 20, 64 << 20) };
+  }),
+  "session.delete": route<{ path: string; confirmed?: boolean; pristineOnly?: boolean }, { sessions: SessionSummary[]; cancelled?: true; skipped?: true }>()("forward", "project", (v) => {
+    return {
+      path: str(v.path, "path"),
+      // Set when the renderer already collected an in-app confirmation.
+      ...(v.confirmed === true ? { confirmed: true } : {}),
+      // Set by undo of "create session": refuse to unlink a file that
+      // grew message entries behind the journal's back.
+      ...(v.pristineOnly === true ? { pristineOnly: true } : {}),
+    };
+  }),
+  "session.image": route<ImageReference & { thumbnail?: boolean }, PromptImage>()("desktop", "app", (v) => {
+    const digest = str(v.digest, "digest", true);
+    if (digest !== undefined && !/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid image digest");
+    return { session: str(v.session, "session"), entryId: str(v.entryId, "entryId"),
+      index: integer(v.index, "index", 0, Number.MAX_SAFE_INTEGER), epoch: str(v.epoch, "epoch", true), digest, thumbnail: v.thumbnail === true };
+  }),
+  "session.import": route<undefined, { imported: string; sessions: SessionSummary[] } | null>()("desktop", "project", empty),
+  "session.list": route<undefined, SessionSummary[]>()("forward", "project", empty),
+  "session.open": route<{ path: string }, SessionSnapshot>()("forward", "project", pathInput),
+  "session.prompts": route<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => {
+    return { session: str(v.session, "session") };
+  }),
+  "session.rename": route<{ path: string; name: string }, { sessions: SessionSummary[]; current?: SessionSnapshot }>()("forward", "project", (v) => {
+    return { path: str(v.path, "path"), name: str(v.name, "name") };
+  }),
+  "session.search": route<{ session: string; query: string }, { nodeIds: string[] }>()("forward", "app", (v) => {
+    return { session: str(v.session, "session"), query: str(v.query, "query") };
+  }),
+  "session.snapshot": route<undefined, SessionSnapshot | undefined>()("forward", "app", empty),
+  "session.stop": route<{ path: string; projectId?: string }, { stopped: boolean }>()("host", "app", (v) => {
+    return { path: str(v.path, "path"),
+      ...(v.projectId === undefined ? {} : { projectId: str(v.projectId, "projectId") }),
+    };
+  }),
+  "settings.get": route<undefined, SettingsBundle>()("forward", "app", empty),
+  "settings.reset": route<{ scope: SettingsScope }, SettingsBundle>()("forward", "app", (v) => {
+    return {
+      scope:
+        v.scope === "project"
+          ? "project"
+          : v.scope === "global"
+            ? "global"
+            : "app",
+    };
+  }),
+  "settings.update": route<{ scope: SettingsScope; patch: Record<string, unknown> }, SettingsBundle>()("forward", "app", (v) => {
+    const patch = obj(v.patch);
+    if (Object.hasOwn(patch, "conversationArchive")) {
+      if (v.scope !== "global") throw new Error("conversationArchive is a global setting");
+      if (patch.conversationArchive != null) {
+        const archive = obj(patch.conversationArchive);
+        if (archive.enabled != null && typeof archive.enabled !== "boolean")
+          throw new Error("conversationArchive.enabled must be boolean");
+        if (archive.model != null && (typeof archive.model !== "string" ||
+            (archive.model !== "session" && !/^[^/\s]+\/\S+$/.test(archive.model))))
+          throw new Error("conversationArchive.model must be session or provider/modelId");
+      }
+    }
+    if (v.scope !== "project" && v.scope !== "global" && Object.hasOwn(patch, "theme") &&
+        patch.theme !== "light" && patch.theme !== "dark" && patch.theme !== "system" && patch.theme !== "teal" && patch.theme !== "peach" && patch.theme !== "paper" && patch.theme !== "graphite")
+      throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
+    return {
+      scope:
+        v.scope === "project"
+          ? "project"
+          : v.scope === "global"
+            ? "global"
+            : "app",
+      patch,
+    };
+  }),
+  "shell.abort": route<{ id: string }, { aborted: boolean }>()("forward", "project", idInput),
+  "shell.run": route<{ command: string }, ShellResult>()("forward", "project", (v) => {
+    return { command: str(v.command, "command") };
+  }),
+  "ssh.connect": route<{ host: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => {
+    return {
+      host: str(v.host, "host"),
+      cwd: str(v.cwd, "cwd"),
+      ...(v.browse === true ? { browse: true } : {}),
+    };
+  }),
+  "ssh.list": route<undefined, string[]>()("desktop", "app", empty),
+  "terminal.create": route<{ cols: number; rows: number }, TerminalSession>()("forward", "project", (v) => {
+    return {
+      cols: integer(v.cols, "cols", 2, 500),
+      rows: integer(v.rows, "rows", 1, 200),
+    };
+  }),
+  "terminal.kill": route<{ id: string }, { killed: boolean }>()("forward", "project", idInput),
+  "terminal.resize": route<{ id: string; cols: number; rows: number }, { ok: boolean }>()("forward", "project", (v) => {
+    return {
+      id: str(v.id, "id"),
+      cols: integer(v.cols, "cols", 2, 500),
+      rows: integer(v.rows, "rows", 1, 200),
+    };
+  }),
+  "terminal.write": route<{ id: string; data: string }, { ok: boolean }>()("forward", "project", (v) => {
+    return {
+      id: str(v.id, "id"),
+      data: str(v.data, "data", true) ?? "",
+    };
+  }),
+  "theme.syncOverlay": route<{ theme: ThemePreference }, null>()("client", "app", (v) => {
+    if (v.theme !== "light" && v.theme !== "dark" && v.theme !== "system" && v.theme !== "teal" && v.theme !== "peach" && v.theme !== "paper" && v.theme !== "graphite")
+      throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
+    return { theme: v.theme as ThemePreference };
+  }),
+  "ui.pending": route<undefined, ExtensionDialog[]>()("host", "app", empty),
+  "ui.respond": route<{ id: string; projectId?: string; value?: string }, boolean>()("host", "app", (v) => {
+    return { id: str(v.id, "id"), value: str(v.value, "value", true), projectId: str(v.projectId, "projectId", true) };
+  }),
+  "usage.balances": route<{ provider?: string; refresh?: boolean } | undefined, ProviderBalance[]>()("desktop", "app", (v) => {
+    return { provider: str(v.provider, "provider", true), refresh: v.refresh === true };
+  }),
+  "usage.overview": route<(UsageFilters & { range?: UsageRange; scope?: "all" | "project" }) | undefined, UsageOverview>()("forward", "project", (v) => {
+    if (v.range === "custom") usageDateBounds(str(v.from, "from"), str(v.to, "to"));
+    if (v.source !== undefined && (typeof v.source !== "string" || !["all", "canvas", "pixie", "summary"].includes(v.source)))
+      throw new Error("Invalid usage source");
+    return {
+      range:
+        v.range === "today" || v.range === "7d" || v.range === "30d" || v.range === "all" || v.range === "custom"
+          ? v.range
+          : "30d",
+      scope: v.scope === "all" ? "all" : "project",
+      ...(v.projectId !== undefined ? { projectId: str(v.projectId, "projectId") } : {}),
+      ...(v.sessionKey !== undefined ? { sessionKey: str(v.sessionKey, "sessionKey") } : {}),
+      ...(v.source !== undefined ? { source: v.source } : {}),
+      ...(v.range === "custom" ? { from: v.from, to: v.to } : {}),
+    };
+  }),
+  "workspace.directories": route<{ path: string }, DirectoryListing>()("forward", "app", pathInput),
+  "workspace.open": route<{ path: string }, { path: string }>()("forward", "app", pathInput),
+  "workspace.read": route<{ path: string }, FileDocument>()("forward", "project", pathInput),
+  "workspace.tree": route<{ path?: string } | undefined, FileNode[]>()("forward", "project", (v) => {
+    return { path: str(v.path, "path", true) ?? "" };
+  }),
+  "workspace.write": route<{ path: string; content: string }, FileDocument>()("forward", "project", (v) => {
+    return {
+      path: str(v.path, "path"),
+      content: str(v.content, "content", true) ?? "",
+    };
+  }),
+  "wsl.connect": route<{ distro: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => {
+    return {
+      distro: str(v.distro, "distro"),
+      cwd: v.browse === true ? str(v.cwd, "cwd", true) ?? "" : str(v.cwd, "cwd"),
+      ...(v.browse === true ? { browse: true } : {}),
+    };
+  }),
+  "wsl.disconnect": route<undefined, BootstrapData>()("desktop", "app", empty),
+  "wsl.list": route<undefined, WslDistribution[]>()("desktop", "app", empty),
+  "wsl.names": route<undefined, string[]>()("desktop", "app", empty),
+};
+
+export type ValidatedInput<R extends DesktopRoute> = ReturnType<typeof desktopRoutes[R]["validate"]>;
+export type RouteRequest<R extends DesktopRoute = DesktopRoute> = {
+  [K in R]: { route: K; input: ValidatedInput<K> }
+}[R];
+export type RoutesFor<T extends typeof desktopRoutes[DesktopRoute]["target"]> = {
+  [R in DesktopRoute]: typeof desktopRoutes[R]["target"] extends T ? R : never
+}[DesktopRoute];
+export type HostRoute = Exclude<DesktopRoute, RoutesFor<"client">>;
+export function runsOnHost(request: RouteRequest): request is RouteRequest<HostRoute> {
+  return desktopRoutes[request.route].target !== "client";
+}
+export type ForwardRoute = RoutesFor<"forward">;
+export function shouldForward(request: RouteRequest): request is RouteRequest<ForwardRoute> {
+  return desktopRoutes[request.route].target === "forward";
+}
+export function parseRoute<R extends DesktopRoute>(route: R, raw: unknown): RouteRequest<R> {
+  // The same key selects the validator and discriminates the result.
+  return { route, input: validateRouteInput(route, raw) } as RouteRequest<R>;
+}
+
+export function validateRouteInput<R extends DesktopRoute>(route: R, input: unknown): ReturnType<typeof desktopRoutes[R]["validate"]>;
+export function validateRouteInput(route: DesktopRoute, input: unknown): object {
+  if (!Object.hasOwn(desktopRoutes, route)) throw new Error("Unknown desktop route");
+  return desktopRoutes[route].validate(input === undefined ? {} : obj(input));
 }

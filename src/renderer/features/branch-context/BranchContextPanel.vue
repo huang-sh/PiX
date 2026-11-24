@@ -159,8 +159,8 @@ async function queueComposer(text: string, images?: PromptImage[]) {
   return true;
 }
 async function updateComposerQueue(id: string, operation: "steer" | "remove" | "edit", text?: string) {
-  await session.control({ action: "updateQueuedMessage", id, operation,
-    ...(operation === "edit" ? { text } : {}), ...queueTarget() });
+  await session.control({ action: "updateQueuedMessage", id,
+    ...(operation === "edit" ? { operation, text: text ?? "" } : { operation }), ...queueTarget() });
 }
 
 async function stopComposer() {

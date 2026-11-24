@@ -41,8 +41,8 @@ for (const streaming of [false, true]) {
       const injectFaux = controller.createSessionRuntime.bind(controller);
       controller.createSessionRuntime = entry => {
         const runtime = injectFaux(entry);
-        const factory = runtime.factory.bind(runtime);
-        runtime.factory = (pi: unknown) => async (args: unknown) => {
+        const factory = runtime.main.factory.bind(runtime.main);
+        runtime.main.factory = (pi: unknown) => async (args: unknown) => {
           const created = await factory(pi as never)(args as never);
           created.services.modelRuntime.registerNativeProvider(faux.provider);
           return created;

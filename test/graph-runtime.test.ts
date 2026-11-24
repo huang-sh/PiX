@@ -55,7 +55,7 @@ test("admitted prompts stay pending and busy throughout startup and model config
       let block = target === "main" && startup, entered = false;
       let release!: () => void;
       const blocked = new Promise<void>(resolve => { release = resolve; });
-      runtime["sessionServicesOptions"] = (pi, cwd) => ({
+      runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
         cwd, agentDir: home, settingsManager: pi.SettingsManager.inMemory({}),
         resourceLoaderOptions: { additionalExtensionPaths: [], noExtensions: true, extensionFactories: [
           (pi: any) => pi.on("session_start", async () => {
@@ -63,8 +63,8 @@ test("admitted prompts stay pending and busy throughout startup and model config
           }),
         ] },
       });
-      const factory = runtime.factory.bind(runtime);
-      runtime.factory = pi => async args => {
+      const factory = runtime.main.factory.bind(runtime.main);
+      runtime.main.factory = pi => async args => {
         const result = await factory(pi)(args);
         result.services.modelRuntime.registerNativeProvider(faux.provider);
         if (block && stage === "open abort") { entered = true; await blocked; }
@@ -82,7 +82,7 @@ test("admitted prompts stay pending and busy throughout startup and model config
       try {
         await runtime.create();
         if (!block) await runtime.control({ action: "commands" });
-        const manager = runtime.runtime.session.sessionManager;
+        const manager = runtime.main.runtime.session.sessionManager;
         manager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
         manager.appendMessage(fauxAssistantMessage("parent reply"));
         let parentId = target === "main" ? runtime.snapshot().projection.activeNodeId : null;
@@ -175,12 +175,12 @@ test("model changes expose context compaction before the new user entry and resu
   const faux = fauxProvider({ models: [{ id: "large", contextWindow: 200000 }, { id: "small", contextWindow: 16384 }] });
   let entered = false, release!: () => void;
   const blocked = new Promise<void>(resolve => { release = resolve; });
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 1024, keepRecentTokens: 128 } }),
     resourceLoaderOptions: { noExtensions: true },
   });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -240,12 +240,12 @@ test("manual compaction cannot change a completed turn's timing or block later p
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
   const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 200000 }] });
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: false, reserveTokens: 1024, keepRecentTokens: 128 } }),
     resourceLoaderOptions: { noExtensions: true },
   });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -261,7 +261,7 @@ test("manual compaction cannot change a completed turn's timing or block later p
     await prompt("history", "history ".repeat(2048));
     await prompt("recent", "recent ".repeat(256));
     const before = runtime.snapshot();
-    const footer = runtime.runtime.session.sessionManager.getEntries().filter((entry: any) => entry.customType === "pix.node-footer").at(-1);
+    const footer = runtime.main.runtime.session.sessionManager.getEntries().filter((entry: any) => entry.customType === "pix.node-footer").at(-1);
     const savedTiming = structuredClone(footer.data.timing);
     faux.setResponses([fauxAssistantMessage("Earlier history summary.")]);
     await runtime.control({ action: "compact" });
@@ -293,12 +293,12 @@ test("a closed session's parked manager serves its unchanged reopen", { timeout:
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
   const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({}),
     resourceLoaderOptions: { noExtensions: true },
   });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -312,12 +312,12 @@ test("a closed session's parked manager serves its unchanged reopen", { timeout:
   try {
     await runtime.create();
     await prompt("one", "first question");
-    const manager = runtime.runtime!.session.sessionManager;
+    const manager = runtime.main.runtime!.session.sessionManager;
     const path = runtime.snapshot().session.path;
     await runtime.close();
     const reopened = await runtime.open(path);
     assert.ok(reopened.entries.length > 0);
-    assert.equal(runtime.runtime!.session.sessionManager, manager,
+    assert.equal(runtime.main.runtime!.session.sessionManager, manager,
       "an unchanged file must reopen through its parked manager instead of re-parsing");
     await prompt("two", "second question");
     assert.ok(runtime.snapshot().projection.nodes.some(node => node.preview.includes("Reply to two")));
@@ -336,12 +336,12 @@ test("a large graph streams branch transcripts after the open snapshot", { timeo
   const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   runtime["lazyBranchBytes"] = 0;
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({}),
     resourceLoaderOptions: { noExtensions: true },
   });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -402,12 +402,12 @@ test("stopping automatic compaction saves a cancelled record across close and re
       if (shuttingDown && (event as { type?: string }).type === "agent") lateEvents.push(event);
     }, async () => {});
     const faux = fauxProvider({ models: [{ id: "test", contextWindow: 16384 }], tokenSize: { min: 4096, max: 4096 } });
-    runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+    runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
       settingsManager: pi.SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 1024, keepRecentTokens: 128 } }),
       resourceLoaderOptions: { noExtensions: true },
     });
-    const factory = runtime.factory.bind(runtime);
-    runtime.factory = pi => async args => {
+    const factory = runtime.main.factory.bind(runtime.main);
+    runtime.main.factory = pi => async args => {
       const result = await factory(pi)(args);
       result.services.modelRuntime.registerNativeProvider(faux.provider);
       return result;
@@ -481,8 +481,8 @@ test("broker model preflight respects cancellation before a prompt starts", { ti
     process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
     const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
     const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-    const factory = runtime.factory.bind(runtime);
-    runtime.factory = pi => async args => {
+    const factory = runtime.main.factory.bind(runtime.main);
+    runtime.main.factory = pi => async args => {
       const result = await factory(pi)(args);
       result.services.modelRuntime.registerNativeProvider(faux.provider);
       return result;
@@ -494,8 +494,8 @@ test("broker model preflight respects cancellation before a prompt starts", { ti
     try {
       await runtime.create();
       await runtime.control({ action: "setModel", provider: "faux", modelId: "test" });
-      const session = runtime.runtime.session, manager = session.sessionManager;
-      runtime.brokerProviders.add("faux");
+      const session = runtime.main.runtime.session, manager = session.sessionManager;
+      runtime.main.brokerProviders.add("faux");
       const getModel = session.modelRuntime.getModel.bind(session.modelRuntime);
       t.mock.method(session.modelRuntime, "getModel", (provider: string, id: string) => {
         const model = getModel(provider, id);
@@ -530,7 +530,7 @@ test("broker model preflight respects cancellation before a prompt starts", { ti
         assert.equal(session.model.name, "updated broker model");
       } else {
         assert.doesNotMatch(entries, /pending broker question|preflight reply/);
-        if (action === "close") assert.equal(runtime.runtime, undefined);
+        if (action === "close") assert.equal(runtime.main.runtime, undefined);
         else {
           assert.match(runtime.snapshot().graph!.runs.find(run => run.requestId === "broker-preflight")?.error ?? "", /cancelled/);
           faux.setResponses([fauxAssistantMessage("reply after stop")]);
@@ -560,7 +560,7 @@ test("each branch waits for its own extension startup without blocking the main 
   let release!: () => void;
   const blocked = new Promise<void>(resolve => { release = resolve; });
   let starts = 0, invoked = 0, shutdown = 0;
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
     cwd, agentDir: home, settingsManager: pi.SettingsManager.inMemory({}),
     resourceLoaderOptions: { additionalExtensionPaths: [], noExtensions: true, extensionFactories: [
       (pi: any) => {
@@ -577,7 +577,7 @@ test("each branch waits for its own extension startup without blocking the main 
   try {
     const root = await runtime.create();
     await runtime.control({ action: "commands" });
-    runtime.runtime.session.sessionManager.appendMessage({ role: "user", content: "root", timestamp: 1 });
+    runtime.main.runtime.session.sessionManager.appendMessage({ role: "user", content: "root", timestamp: 1 });
     for (const requestId of ["branch-one", "branch-two"])
       await runtime.control({ action: "promptAt", requestId, nodeId: null, text: "/startup-test" });
     let mainCommandsReady = false;
@@ -635,8 +635,8 @@ test("restart can continue main and branch turns left without a reply or tool re
         const events: unknown[] = [];
         const runtime = testRuntime(cwd, home, event => { events.push(event); }, async () => {});
         const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-        const factory = runtime.factory.bind(runtime);
-        runtime.factory = pi => async args => {
+        const factory = runtime.main.factory.bind(runtime.main);
+        runtime.main.factory = pi => async args => {
           const result = await factory(pi)(args);
           result.services.modelRuntime.registerNativeProvider(faux.provider);
           return result;
@@ -678,8 +678,8 @@ test("interrupted turns resume and retain native bookmarks across branches, rest
   const cwd = join(home, "workspace"); mkdirSync(cwd);
   const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -773,8 +773,8 @@ test("failed persistence after abort blocks writes until the graph is reopened",
   const cwd = join(home, "workspace"); mkdirSync(cwd);
   const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -845,8 +845,8 @@ test("permanent node deletion preserves tools and deduplication, and recovers fa
     if (current) broadcast = current;
   }, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -900,7 +900,7 @@ test("permanent node deletion preserves tools and deduplication, and recovers fa
     assert.equal(broadcast?.graph?.epoch, runtime.snapshot().graph!.epoch, "other clients receive the new epoch too");
     const afterDeletionEpoch = runtime.snapshot().graph!.epoch;
     assert.equal((await runtime.open(graphId)).graph!.epoch, afterDeletionEpoch, "an unchanged open keeps its epoch");
-    assert.deepEqual(runtime.runtime.session.getActiveToolNames(), ["read"]);
+    assert.deepEqual(runtime.main.runtime.session.getActiveToolNames(), ["read"]);
     assert.ok(runtime.snapshot().projection.nodes.some(node => node.id === a));
     assert.ok(runtime.snapshot().projection.nodes.some(node => node.id === b));
     assert.ok(!JSON.stringify(runtime.snapshot()).includes("DELETE_A2_SECRET"));
@@ -933,14 +933,14 @@ test("permanent node deletion preserves tools and deduplication, and recovers fa
     const mainNode = runtime.snapshot().projection.nodes.find(node => node.title === "main")!;
     await runtime.control({ action: "deleteNode", graphId, nodeId: mainNode.id });
     assert.equal(runtime.snapshot().projection.activeNodeId, root);
-    assert.ok(!JSON.stringify(runtime.runtime.session.sessionManager.buildSessionContext()).includes("main answer"));
+    assert.ok(!JSON.stringify(runtime.main.runtime.session.sessionManager.buildSessionContext()).includes("main answer"));
     await retryOldRequests();
     await runtime.control({ action: "setModel", provider: "faux", modelId: "test" });
     await runtime.control({ action: "deleteNode", graphId, nodeId: root });
     assert.equal(runtime.snapshot().projection.nodes.length, 0);
     assert.equal(runtime.state().model?.provider, "faux");
     assert.equal(runtime.state().model?.id, "test");
-    assert.ok(runtime.runtime.session.sessionManager.buildSessionContext().messages.every(
+    assert.ok(runtime.main.runtime.session.sessionManager.buildSessionContext().messages.every(
       (message: { role: string }) => message.role === "system"), "deletion leaves no conversation messages in model context");
     const fresh = await prompt("fresh", null, "fresh");
     assert.equal(runtime.snapshot().projection.nodes.length, 1);
@@ -955,19 +955,19 @@ test("permanent node deletion preserves tools and deduplication, and recovers fa
     await assert.rejects(runtime.control({ action: "deleteNode", graphId, nodeId: failingChild }), /simulated EACCES/);
     assert.equal(commitFailure.mock.callCount(), 2);
     commitFailure.mock.restore();
-    assert.equal(Boolean(runtime.runtime), false);
+    assert.equal(Boolean(runtime.main.runtime), false);
     assert.equal(runtime.snapshot().runtime.available, false);
     assert.equal(broadcast?.runtime.available, false, "every connected renderer sees the unavailable state");
     assert.match(broadcast?.graph?.storageError ?? "", /Reopen this session/);
     await assert.rejects(runtime.control({ action: "promptAt", requestId: "blocked", nodeId: fresh, text: "blocked" }), /Reopen this session/);
-    const openFailure = t.mock.method(runtime, "factory", () => async () => { throw new Error("simulated open failure"); });
+    const openFailure = t.mock.method(runtime.main, "factory", () => async () => { throw new Error("simulated open failure"); });
     await assert.rejects(runtime.open(graphId), /simulated open failure/);
     openFailure.mock.restore();
     assert.equal(runtime.snapshot().runtime.available, false);
     await runtime.open(graphId);
     assert.equal(runtime.snapshot().runtime.available, true);
     assert.equal(runtime.snapshot().graph?.storageError, undefined);
-    assert.deepEqual(runtime.runtime.session.getActiveToolNames(), ["read"], "recovery restores tool restrictions even after a failed reopen");
+    assert.deepEqual(runtime.main.runtime.session.getActiveToolNames(), ["read"], "recovery restores tool restrictions even after a failed reopen");
     assert.ok(!runtime.snapshot().projection.nodes.some(node => node.id === failingChild));
     const last = await prompt("after-recovery", fresh, "after recovery");
     const prepareFailure = t.mock.method(runtime.graph!, "deleteNode", () => { throw new Error("simulated validation failure"); });
@@ -975,7 +975,7 @@ test("permanent node deletion preserves tools and deduplication, and recovers fa
     prepareFailure.mock.restore();
     assert.equal(runtime.snapshot().runtime.available, true, "a pre-commit failure restores the usable original session");
     assert.equal(runtime.snapshot().projection.activeNodeId, last);
-    assert.deepEqual(runtime.runtime.session.getActiveToolNames(), ["read"]);
+    assert.deepEqual(runtime.main.runtime.session.getActiveToolNames(), ["read"]);
   } finally {
     release?.(); await runtime.close();
     if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
@@ -990,8 +990,8 @@ test("exports carry stored file-change diffs", { timeout: 20000 }, async () => {
   const cwd = join(home, "workspace"); mkdirSync(cwd);
   const runtime = testRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -1006,9 +1006,9 @@ test("exports carry stored file-change diffs", { timeout: 20000 }, async () => {
     // so the file-changes extension appends its entry and snapshot.
     writeFileSync(join(cwd, "a.txt"), "before\n");
     const toolCall = { id: randomUUID(), name: "write", arguments: { path: "a.txt", content: "after\n" } };
-    await runtime.runtime.session.agent.beforeToolCall({ toolCall, args: toolCall.arguments });
-    const result = await (await runtime.pi()).createWriteTool(cwd).execute(toolCall.id, toolCall.arguments);
-    await runtime.runtime.session.agent.afterToolCall({ toolCall, args: toolCall.arguments, result, isError: false });
+    await runtime.main.runtime.session.agent.beforeToolCall({ toolCall, args: toolCall.arguments });
+    const result = await (await runtime.main.pi()).createWriteTool(cwd).execute(toolCall.id, toolCall.arguments);
+    await runtime.main.runtime.session.agent.afterToolCall({ toolCall, args: toolCall.arguments, result, isError: false });
     const snapshot = runtime.snapshot();
     const change = snapshot.projection.nodes.at(-1)!.fileChanges![0]!;
     const exported = await runtime.control({ action: "exportJsonl" }) as { path: string };
@@ -1038,11 +1038,11 @@ test("independent branches persist without merging; export during a run preserve
   });
   summaryServer.install(join(home, ".pix", "agent"));
   runtime.setConversationArchiveEnabled(true);
-  const sessionOptions = runtime["sessionServicesOptions"].bind(runtime);
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({ ...sessionOptions(pi, cwd), agentDir: join(home, "host-agent") });
+  const sessionOptions = runtime.main["sessionServicesOptions"].bind(runtime.main);
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ ...sessionOptions(pi, cwd), agentDir: join(home, "host-agent") });
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -1055,11 +1055,11 @@ test("independent branches persist without merging; export during a run preserve
     // Real providers keep optional fields in memory which Pi omits from JSONL.
     faux.setResponses([{ ...fauxAssistantMessage("root answer"), errorMessage: undefined }]);
     await runtime.control({ action: "prompt", text: "root prompt" });
-    const manager = runtime.runtime.session.sessionManager as SessionManager;
+    const manager = runtime.main.runtime.session.sessionManager as SessionManager;
     const answer = manager.getEntries().find(entry => entry.type === "message" && entry.message.role === "assistant")!;
     manager.appendContextEdit(answer.id, { content: "edited root context" });
     manager.appendUsage("cache_warm", "faux", "test", fauxAssistantMessage("").usage);
-    await runtime.runtime.session.refreshContext();
+    await runtime.main.runtime.session.refreshContext();
     const root = runtime.snapshot().projection.activeNodeId!;
     faux.setResponses([
       async (context) => {
@@ -1083,7 +1083,7 @@ test("independent branches persist without merging; export during a run preserve
     });
     const a = runtime.snapshot().graph!.runs.find(r => r.requestId === "A-run")!;
     assert.equal(runtime.snapshot().session.firstMessage, "root prompt", "branch snapshots retain the main session title");
-    assert.equal(runtime.runtime.session.isStreaming, true);
+    assert.equal(runtime.main.runtime.session.isStreaming, true);
     await until(() => summaryInputs.some(input => input.includes("A answer")));
     assert.ok(!summaryInputs.some(input => input.includes("main question")), "unfinished main turn must not enter interval summaries");
     assert.equal(readFileSync(mainFile, "utf8"), runningMain, "main file is untouched by finished child");
@@ -1104,12 +1104,12 @@ test("independent branches persist without merging; export during a run preserve
     await assert.rejects(runtime.control({ action: "branchAbort", branchId: continuing.branchId, runId: "stale-run" }), /stale/);
     assert.equal(runtime.snapshot().graph!.runs.find(r => r.requestId === "A-next")!.status, "running");
     await runtime.control({ action: "branchAbort", branchId: continuing.branchId, runId: continuing.runId });
-    assert.equal(runtime.runtime.session.isStreaming, true, "stopping A does not stop the main run");
-    const live = runtime.runtime;
+    assert.equal(runtime.main.runtime.session.isStreaming, true, "stopping A does not stop the main run");
+    const live = runtime.main.runtime;
     const exported = await runtime.control({ action: "exportJsonl" }) as { path: string };
     assert.ok(readFileSync(exported.path, "utf8").includes("B answer"));
-    assert.equal(runtime.runtime, live, "export never replaces the active runtime");
-    assert.equal(runtime.runtime.session.isStreaming, true);
+    assert.equal(runtime.main.runtime, live, "export never replaces the active runtime");
+    assert.equal(runtime.main.runtime.session.isStreaming, true);
     assert.equal(readFileSync(mainFile, "utf8"), runningMain);
     const html = await runtime.control({ action: "exportHtml" }) as { path: string };
     assert.ok(readFileSync(html.path, "utf8").includes("<!DOCTYPE html>"));
@@ -1120,17 +1120,17 @@ test("independent branches persist without merging; export during a run preserve
     const done = runtime.snapshot();
     assert.equal(done.graph!.storageError, undefined);
     assert.ok(!readFileSync(mainFile, "utf8").includes("B answer"), "idle sessions never merge automatically");
-    const messages = runtime.runtime.session.sessionManager.buildSessionContext().messages;
+    const messages = runtime.main.runtime.session.sessionManager.buildSessionContext().messages;
     assert.ok(messages.some((m: any) => JSON.stringify(m).includes("main answer")));
     assert.ok(!messages.some((m: any) => JSON.stringify(m).includes("B answer")));
     const nodes = new Map(done.projection.nodes.map(n => [n.id, { parentId: n.parentId, leafEntryId: n.leafEntryId }]));
     await runtime.close(); await runtime.open(mainFile);
     // Source files are enumerated by filename after restart, not creation order.
     assert.deepEqual(new Map(runtime.snapshot().projection.nodes.map(n => [n.id, { parentId: n.parentId, leafEntryId: n.leafEntryId }])), nodes);
-    assert.ok(JSON.stringify(runtime.runtime.session.sessionManager.buildSessionContext()).includes("edited root context"));
-    runtime.runtime.session.sessionManager.resetLeaf();
+    assert.ok(JSON.stringify(runtime.main.runtime.session.sessionManager.buildSessionContext()).includes("edited root context"));
+    runtime.main.runtime.session.sessionManager.resetLeaf();
     await runtime.close(); await runtime.open(mainFile);
-    assert.equal(runtime.runtime.session.sessionManager.buildSessionContext().messages.length, 0,
+    assert.equal(runtime.main.runtime.session.sessionManager.buildSessionContext().messages.length, 0,
       "an explicitly empty main context survives reopening, even if SDK startup appends settings");
   } finally {
     releaseA?.(); releaseMain?.(); await runtime.close(); await summaryServer.close();
@@ -1149,8 +1149,8 @@ test("branch export copies a node and all descendants into a standalone graph wi
   const sessions = join(home, "sessions");
   const runtime = testRuntime(cwd, sessions, () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -1364,8 +1364,8 @@ test("explicit branches fork main and child tips while ordinary prompts keep con
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
   const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -1434,8 +1434,8 @@ test("a long session ships a bounded window while paging, search, lookups and fo
   mkdirSync(join(home, "sessions"), { recursive: true });
   const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -1494,8 +1494,8 @@ test("a failed branch run keeps the branch's full history paged and searchable",
   const cwd = join(home, "workspace"); mkdirSync(cwd);
   const runtime = testRuntime(cwd, home, () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;
@@ -1553,10 +1553,10 @@ test("empty-session admission serializes root creation and rejects a second root
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
   const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
     settingsManager: pi.SettingsManager.inMemory({}), resourceLoaderOptions: { noExtensions: true } });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     return result;

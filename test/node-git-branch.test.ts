@@ -28,8 +28,8 @@ test("Git branches and commits belong to individual turns and survive forks, que
     rmSync(home, { recursive: true, force: true });
   });
   const faux = fauxProvider({ models: [{ id: "test" }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const created = await factory(pi)(args);
     created.services.modelRuntime.registerNativeProvider(faux.provider);
     return created;
@@ -55,7 +55,7 @@ test("Git branches and commits belong to individual turns and survive forks, que
     assert.equal(nodes().find(node => node.title === "switch during turn")?.gitCommit, initialCommit);
     git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "during turn");
     git("switch", "main");
-    await runtime.runtime.session.followUp("queued turn");
+    await runtime.main.runtime.session.followUp("queued turn");
     return fauxAssistantMessage("switched");
   }, fauxAssistantMessage("queued answer")]);
   assert.equal(first.gitBranch, "feature/One");

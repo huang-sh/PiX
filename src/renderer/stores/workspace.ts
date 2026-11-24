@@ -5,7 +5,6 @@ import type {
   FileNode,
   GitStatus,
   ProjectInfo,
-  ShellResult,
   SessionSnapshot,
 } from "../../shared/types";
 import { desktop } from "../api";
@@ -96,7 +95,7 @@ export const useWorkspaceStore = defineStore("workspace", {
       const current = () => this.project === project && this.filesRequest === request;
       const refresh = async (path: string, previous: FileNode[]): Promise<FileNode[]> => {
         try {
-          const entries = await desktop.invoke<FileNode[]>("workspace.tree", { path });
+          const entries = await desktop.invoke("workspace.tree", { path });
           if (!current()) return previous;
           const old = new Map(previous.map((node) => [node.path, node]));
           return await Promise.all(entries.map(async (entry) => {
@@ -120,7 +119,7 @@ export const useWorkspaceStore = defineStore("workspace", {
       if (node.kind !== "directory" || node.children) return;
       node.children = [];
       try {
-        node.children = await desktop.invoke<FileNode[]>("workspace.tree", { path: node.path });
+        node.children = await desktop.invoke("workspace.tree", { path: node.path });
       } catch {
         node.children = undefined;
       }
@@ -129,7 +128,7 @@ export const useWorkspaceStore = defineStore("workspace", {
       const project = this.project;
       const request = ++this.gitRequest;
       try {
-        const status = await desktop.invoke<GitStatus>("git.status");
+        const status = await desktop.invoke("git.status");
         if (this.project === project && this.gitRequest === request) this.git = status;
       } catch {
         if (this.project === project && this.gitRequest === request) this.git = unavailableGit();
@@ -142,17 +141,18 @@ export const useWorkspaceStore = defineStore("workspace", {
         throw new Error("Save your open files before switching Git branches");
       this.gitSwitching = true;
       try {
-        const status = await desktop.invoke<GitStatus>("git.switch", { branch, cwd: project.path });
+        const status = await desktop.invoke("git.switch", { branch, cwd: project.path });
         if (this.project !== project) return;
         this.gitRequest++;
         this.git = status;
         this.diff = "";
         for (const tab of this.tabs.filter(tab => tab.kind === "changes")) this.closeTab(tab.id);
         await Promise.all([this.loadFiles(), ...this.tabs.filter(tab => tab.kind === "file").map(async tab => {
+          if (!tab.path) return;
           const previous = tab.document;
           const unchanged = () => this.project === project && tab.document === previous && previous?.content === tab.savedContent;
           try {
-            const document = await desktop.invoke<FileDocument>("workspace.read", { path: tab.path });
+            const document = await desktop.invoke("workspace.read", { path: tab.path });
             if (unchanged()) { tab.document = document; tab.savedContent = document.content; }
           } catch {
             if (unchanged()) this.closeTab(tab.id);
@@ -168,7 +168,7 @@ export const useWorkspaceStore = defineStore("workspace", {
         return;
       }
       const project = this.project;
-      const document = await desktop.invoke<FileDocument>("workspace.read", { path });
+      const document = await desktop.invoke("workspace.read", { path });
       if (this.project !== project) return;
       const tab: WorkspaceTab = {
         id: `file:${path}`,
@@ -184,14 +184,14 @@ export const useWorkspaceStore = defineStore("workspace", {
     },
     async saveFile(tab: WorkspaceTab, content: string) {
       if (!tab.path) return;
-      tab.document = await desktop.invoke<FileDocument>("workspace.write", {
+      tab.document = await desktop.invoke("workspace.write", {
         path: tab.path,
         content,
       });
       tab.savedContent = tab.document.content;
     },
     async openChange(path?: string) {
-      this.diff = await desktop.invoke<string>("git.diff", { path });
+      this.diff = await desktop.invoke("git.diff", { path });
       let tab = this.tabs.find((item) => item.kind === "changes");
       if (!tab) {
         tab = { id: "changes", kind: "changes", title: "Changes" };
@@ -205,7 +205,7 @@ export const useWorkspaceStore = defineStore("workspace", {
       const old = this.tabs.find(tab => tab.id === id);
       if (old) return void (this.activeTab = id);
       const project = this.project;
-      const patch = await desktop.invoke<string>("changes.read", { session, ref: change.ref });
+      const patch = await desktop.invoke("changes.read", { session, ref: change.ref });
       if (this.project !== project) return;
       this.tabs.push({ id, kind: "turn-change", title: change.path.split("/").at(-1) ?? change.path, path: change.path, patch });
       this.activeTab = id;
@@ -234,7 +234,7 @@ export const useWorkspaceStore = defineStore("workspace", {
     },
     async runShell(command: string) {
       this.appendUtility(`\n$ ${command}\n`);
-      const result = await desktop.invoke<ShellResult>("shell.run", { command });
+      const result = await desktop.invoke("shell.run", { command });
       this.appendUtility(result.output);
     },
     record(event: DesktopEvent) {
@@ -255,11 +255,11 @@ export const useWorkspaceStore = defineStore("workspace", {
       );
       if (this.events.length > 200) this.events.length = 200;
       if (event.type === "shell") {
-        const payload = event.payload as { chunk?: string };
+        const payload = event.payload;
         if (payload.chunk) this.appendUtility(payload.chunk);
       }
       if (event.type === "notice") {
-        const payload = event.payload as { source?: string; message?: string };
+        const payload = event.payload;
         if (payload.source === "extension" && payload.message)
           this.appendUtility(`${payload.message}\n`);
       }

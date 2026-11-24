@@ -171,7 +171,7 @@ async function load() {
   if (filterError.value) { loading.value = false; return; }
   loading.value = true;
   try {
-    const next = await desktop.invoke<UsageOverview>("usage.overview", {
+    const next = await desktop.invoke("usage.overview", {
       range: range.value,
       scope: "all",
       source: sourceFilter.value,

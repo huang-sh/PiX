@@ -316,8 +316,8 @@ test("a page attached mid-run receives the settled node footer via broadcast", a
     const original = controller.createSessionRuntime.bind(controller);
     controller.createSessionRuntime = entry => {
       const runtime = original(entry);
-      const factory = runtime.factory.bind(runtime);
-      runtime.factory = (pi: unknown) => async (args: unknown) => {
+      const factory = runtime.main.factory.bind(runtime.main);
+      runtime.main.factory = (pi: unknown) => async (args: unknown) => {
         const created = await factory(pi as never)(args as never);
         created.services.modelRuntime.registerNativeProvider(faux.provider);
         return created;

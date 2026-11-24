@@ -1,7 +1,9 @@
+import { displayName, libraryActions } from "./session-library";
+import { branchCache, clearBranchCache, fetchWindow, poolEntries } from "./session-history";
 import { defineStore } from "pinia";
 import { markRaw } from "vue";
 import type {
-  AgentActivity,
+  AgentActivity, AgentControl,
   BranchMessage,
   ProjectGroup,
   ProjectInfo,
@@ -14,41 +16,21 @@ import type {
   PromptImage,
   SessionSnapshot,
   SessionSummary,
-  SettingsBundle,
 } from "../../shared/types";
 import { projectId } from "../../shared/types";
 import { reduceAgentActivity } from "../../shared/agent-stream";
-import { entryAnchorForNode, deliversPendingTurn, isSessionRunning, validateHistoryWindow, SNAPSHOT_TURN_LIMIT, SNAPSHOT_WINDOW_BYTES } from "../../shared/session";
+import { entryAnchorForNode, deliversPendingTurn, isSessionRunning, SNAPSHOT_TURN_LIMIT, SNAPSHOT_WINDOW_BYTES } from "../../shared/session";
 import { desktop } from "../api";
 import type { ComposerDraft } from "../components/PromptComposer.vue";
 import { i18n } from "../i18n";
 import { track, trackEvent } from "../experimental/history";
 import { useLayoutStore } from "./layout";
 import { useWorkspaceStore } from "./workspace";
-import { createBranchMessageCache, reuseGraphProjection } from "../lib/session-view";
+import { reuseGraphProjection } from "../lib/session-view";
 
-// Display name for a session row, falling back to the raw path when the
-// session has never been named or prompted.
-function displayName(session: SessionSummary): string {
-  return session.name || session.firstMessage || session.id;
-}
 const TRUNCATE = 24;
 function truncate(text: string): string {
   return text.length > TRUNCATE ? `${text.slice(0, TRUNCATE)}…` : text;
-}
-
-const messageCaches = new WeakMap<object, ReturnType<typeof createBranchMessageCache>>();
-function branchCache(store: object) {
-  let cached = messageCaches.get(store);
-  if (!cached) { cached = createBranchMessageCache(); messageCaches.set(store, cached); }
-  return cached;
-}
-
-// The pool accumulates snapshot windows and out-of-order page fetches; emit it
-// chronologically so newest-last readers (prompt recall) walk it correctly.
-// A stable sort keeps equal-timestamp entries in arrival order.
-function poolEntries(pool: Map<string, RawSessionEntry>) {
-  return [...pool.values()].sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
 }
 
 // Per-node lookups shared by the focus getters and per-panel bindings: the
@@ -299,7 +281,7 @@ export const useSessionStore = defineStore("session", {
       }
       if (graphChanged || previousGraph?.epoch !== snapshot.graph?.epoch) {
         this.branchActivities = {};
-        messageCaches.delete(this);
+        clearBranchCache(this);
       } else if (previousProjection) reuseGraphProjection(previousProjection, snapshot.projection);
       if (this.current?.session.path !== snapshot.session.path) this.userThinking = undefined;
       // The entry pool resets per session and graph epoch; snapshots and
@@ -427,7 +409,7 @@ export const useSessionStore = defineStore("session", {
     // Nodes that merely inherit a model never come through here.
     async setDefaultModel(model: RuntimeModel) {
       try {
-        const settings = await desktop.invoke<SettingsBundle>("settings.update", {
+        const settings = await desktop.invoke("settings.update", {
           scope: "global",
           patch: { defaultProvider: model.provider, defaultModel: model.id },
         });
@@ -477,7 +459,7 @@ export const useSessionStore = defineStore("session", {
       }
       await this.refresh();
     },
-    async control<T = SessionSnapshot>(input: Record<string, unknown>) {
+    async control<T = SessionSnapshot>(input: AgentControl) {
       const project = this.activeProjectId, path = this.current?.session.path, request = this.viewRequest;
       const originGraph = this.current?.graph;
       // Abort/lock entries are captured before the IPC settles: the abort run
@@ -524,10 +506,10 @@ export const useSessionStore = defineStore("session", {
     },
     // A lock entry names the run/branch it stops when one is identifiable, else
     // it falls back to a generic label. Only abort actions resolve to one.
-    abortLabel(input: Record<string, unknown>): string | null {
-      const action = String(input.action);
+    abortLabel(input: AgentControl): string | null {
+      const action = input.action;
       if (action !== "abort" && action !== "branchAbort") return null;
-      const runId = typeof input.runId === "string" ? input.runId : undefined;
+      const runId = input.action === "branchAbort" ? input.runId : undefined;
       const run = this.current?.graph?.runs.find((candidate) =>
         runId ? candidate.runId === runId : candidate.status === "running");
       const node = run && this.current?.projection.nodes.find((item) => item.id === run.nodeId);
@@ -537,10 +519,10 @@ export const useSessionStore = defineStore("session", {
     },
     // Submitted input can start model/tool work, including input queued behind
     // the current turn, so sending seals the history journal as a lock.
-    sendPromptLabel(input: Record<string, unknown>): string | null {
-      const action = String(input.action);
+    sendPromptLabel(input: AgentControl): string | null {
+      const action = input.action;
       if (!["prompt", "promptAt", "steer", "followUp"].includes(action)) return null;
-      const text = typeof input.text === "string" && input.text.trim() ? input.text : "";
+      const text = "text" in input && input.text.trim() ? input.text : "";
       return i18n.global.t("history.sendPrompt", { text: truncate(text) || "…" });
     },
     messageWindow(limit: number) {
@@ -599,49 +581,7 @@ export const useSessionStore = defineStore("session", {
      * Automatic loads take one page, then let the panel measure whether it needs
      * more. Explicit loads can cross the per-request turn and byte ceilings. */
     fetchWindow(leafId: string | null, limit: number, byteLimit = SNAPSHOT_WINDOW_BYTES, singlePage = false) {
-      const current = this.current;
-      if (!current) return Promise.resolve();
-      const generation = this.poolGeneration;
-      // Automatic top-ups and viewport fill checks share a page already in
-      // flight; neither promises to fill its entire requested turn count.
-      const initial = branchCache(this)(current.entries, leafId, limit);
-      // A response can update Vue before its promise settles. A newly exposed
-      // ancestor must not join the completed read of the previous page.
-      const key = `${leafId ?? ""}:${initial.missingParentId ?? ""}:${singlePage ? "page" : limit}:${byteLimit}`;
-      // One load per window: later callers wait on the same promise instead of
-      // returning before the entries they asked about exist.
-      const inFlight = this.windowInFlight.get(key);
-      if (inFlight) return inFlight;
-      if (leafId) this.windowAttempts.add(leafId);
-      const task = (async () => {
-        try {
-          let history = initial;
-          while (history.missingParentId) {
-            const cursor = history.missingParentId;
-            const turns = history.messages.filter(message => message.role === "user").length;
-            const result = await desktop.invoke("session.branchWindow",
-              { session: current.session.path, leafId: cursor,
-                limit: Math.min(500, Math.max(1, limit - turns)), bytes: byteLimit });
-            const now = this.current;
-            if (!now || generation !== this.poolGeneration || now.session.path !== current.session.path || now.graph?.epoch !== current.graph?.epoch) return;
-            validateHistoryWindow(result, current.session.path, current.graph?.epoch);
-            for (const entry of result.entries) this.entryPool.set(entry.id, entry);
-            now.entries = markRaw(poolEntries(this.entryPool));
-            this.poolRevision++;
-            history = branchCache(this)(now.entries, leafId, limit);
-            // A failed/stale read must not fabricate a root or spin. Keep the
-            // missing ancestor retryable even if the server reports no more.
-            if (singlePage || history.missingParentId === cursor
-              || history.messages.filter(message => message.role === "user").length >= limit) break;
-          }
-        } catch {
-          // Leave the ancestry incomplete so an explicit request can retry.
-        }
-      })().finally(() => {
-        if (this.windowInFlight.get(key) === task) this.windowInFlight.delete(key);
-      });
-      this.windowInFlight.set(key, task);
-      return task;
+      return fetchWindow(this, leafId, limit, byteLimit, singlePage);
     },
     /** Find the main line's last reply even when an unanswered prompt fills the wire window. */
     async lastAssistantText(): Promise<string | undefined> {
@@ -988,75 +928,7 @@ export const useSessionStore = defineStore("session", {
         trackEvent({ kind: "deleteSession", label: i18n.global.t("history.deleteSession", { name: labelName }) });
       }
     },
-    async forgetProject(id: string) {
-      const record = this.projects.find((item) => item.id === id);
-      const labelName = record?.project.name ?? id;
-      this.projects = await desktop.invoke<ProjectGroup[]>("app.forgetProject", { id });
-      trackEvent({ kind: "removeDirectory", label: i18n.global.t("history.removeDirectory", { name: labelName }) });
-    },
-    async applyPin(path: string, pinned: boolean) {
-      const result = await desktop.invoke<{ sessions?: SessionSummary[]; projects: ProjectGroup[] }>("library.pin", { path, pinned });
-      this.applyLibrary(result);
-    },
-    async pin(path: string, pinned: boolean) {
-      const target = this.sessions.find((session) => session.path === path);
-      const labelName = target ? displayName(target) : path;
-      await this.applyPin(path, pinned);
-      track({
-        kind: "pin",
-        label: i18n.global.t(pinned ? "history.pin" : "history.unpin", { name: labelName }),
-        undo: async () => {
-          await this.applyPin(path, !pinned);
-          return true;
-        },
-        redo: async () => {
-          await this.applyPin(path, pinned);
-          return true;
-        },
-      });
-    },
-    async applyArchiveSession(path: string, archived: boolean) {
-      const result = await desktop.invoke<{ sessions?: SessionSummary[]; projects: ProjectGroup[] }>("library.archiveSession", { path, archived });
-      this.applyLibrary(result);
-    },
-    async archiveSession(path: string, archived: boolean) {
-      const target = this.sessions.find((session) => session.path === path);
-      const labelName = target ? displayName(target) : path;
-      await this.applyArchiveSession(path, archived);
-      track({
-        kind: archived ? "archiveSession" : "restoreSession",
-        label: i18n.global.t(archived ? "history.archiveSession" : "history.restoreSession", { name: labelName }),
-        undo: async () => {
-          await this.applyArchiveSession(path, !archived);
-          return true;
-        },
-        redo: async () => {
-          await this.applyArchiveSession(path, archived);
-          return true;
-        },
-      });
-    },
-    async applyArchiveProject(id: string, archived: boolean) {
-      const result = await desktop.invoke<{ projects: ProjectGroup[] }>("library.archiveProject", { id, archived });
-      this.applyLibrary(result);
-    },
-    async archiveProject(id: string, archived: boolean) {
-      const record = this.projects.find((item) => item.id === id);
-      const labelName = record?.project.name ?? id;
-      await this.applyArchiveProject(id, archived);
-      track({
-        kind: archived ? "archiveDirectory" : "restoreDirectory",
-        label: i18n.global.t(archived ? "history.archiveDirectory" : "history.restoreDirectory", { name: labelName }),
-        undo: async () => {
-          await this.applyArchiveProject(id, !archived);
-          return true;
-        },
-        redo: async () => {
-          await this.applyArchiveProject(id, archived);
-          return true;
-        },
-      });
-    },
+    ...libraryActions,
     // Library marks ride back on the invoke reply: the sessions list only
     // exists while a locally open project answers, and projects always come
     // back. Marks are adopted from the decorated project groups.

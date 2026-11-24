@@ -26,12 +26,11 @@ wrap(GraphFiles, "load", "graph.load (origin parse+validate)");
 wrap(GraphFiles, "acquire", "graph.acquire (lock)");
 wrap(GraphFiles, "countMainLines", "countMainLines");
 wrap(GraphFiles, "readBranch", "readBranch (hydration parse)");
-const rt = GraphRuntime.prototype;
-wrap(rt, "openAt", "openAt (SDK session runtime)");
 
 let events = 0;
 const runtime = new GraphRuntime(home, join(file, ".."), () => { events++; }, async () => {});
-runtime["sessionServicesOptions"] = (pi, cwd) => ({
+wrap(runtime.main, "openAt", "openAt (SDK session runtime)");
+runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
   cwd, agentDir: home, settingsManager: pi.SettingsManager.inMemory({}),
   resourceLoaderOptions: { additionalExtensionPaths: [], noExtensions: true },
 });

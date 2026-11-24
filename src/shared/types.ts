@@ -6,7 +6,7 @@ import type { NodeCardField } from "./node-card.js";
 import type { UsageAmount } from "./usage.js";
 import type { BalanceQuery } from "./provider-balances.js";
 import type { CompactionRecord, RunTiming } from "./run-timing.js";
-import type { DesktopInvoke, DesktopRouteMap } from "./desktop-routes.js";
+import type { DesktopInvoke } from "./desktop-routes.js";
 
 export type PromptImage = ImageContent;
 export interface ImageReference {
@@ -692,69 +692,26 @@ export type AgentControl =
   | { action: "setPromptCustomization"; customization: PromptCustomization }
   | { action: "systemPromptPreview" }
   | { action: "navigateTree" | "fork"; entryId: string };
-export type DesktopRoute =
-  | keyof DesktopRouteMap
-  | "canvas.respond"
-  | "ui.respond"
-  | "ui.pending"
-  | "app.bootstrap"
-  | "app.hostStatus"
-  | "app.hostRestart"
-  | "app.pickProject"
-  | "app.openProject"
-  | "app.revealLogs"
-  | "app.forgetProject"
-  | "app.openExternal"
-  | "app.openPath"
-  | "app.openFileLink"
-  | "app.openWith"
-  | "app.openWithApps"
-  | "app.openWithApp"
-  | "app.revealSession"
-  | "app.quit"
-  | "wsl.list"
-  | "wsl.names"
-  | "wsl.connect"
-  | "wsl.disconnect"
-  | "ssh.list"
-  | "ssh.connect"
-  | "remote.disconnect"
-  | "remote.cancel"
-  | "remote.directories"
-  | "remote.openProject"
-  | "remote.deployed"
-  | "remote.revoke"
-  | "usage.overview"
-  | "usage.balances"
-  | "library.pin"
-  | "library.archiveSession"
-  | "library.archiveProject"
-  | "agent.control"
-  | "workspace.tree"
-  | "workspace.directories"
-  | "workspace.open"
-  | "workspace.read"
-  | "workspace.write"
-  | "git.status"
-  | "git.branches"
-  | "git.switch"
-  | "git.diff"
-  | "changes.read"
-  | "shell.run"
-  | "shell.abort"
-  | "terminal.create"
-  | "terminal.write"
-  | "terminal.resize"
-  | "terminal.kill"
-  | "settings.get"
-  | "settings.update"
-  | "settings.reset"
-  | "theme.syncOverlay"
-  | "layout.save";
-export interface DesktopEvent {
-  type: "agent" | "pixie" | "canvas.request" | "shell" | "terminal" | "sessions" | "notice" | "host.connection" | "host.shutdown" | "remote.progress" | "remote.connection" | "update.available" | "ui.request" | "ui.dismiss";
-  payload: unknown;
+export type DesktopRoute = keyof typeof import("./contracts.js").desktopRoutes;
+interface DesktopEventPayloads {
+  agent: Record<string, unknown> & { type?: string; graphId?: string; branchId?: string };
+  pixie: { type: string; payload: unknown };
+  "canvas.request": { id: string; command: import("./canvas.js").CanvasCommand };
+  shell: { id: string; chunk: string };
+  terminal: TerminalEvent;
+  sessions: import("./session-updates.js").SessionUpdate & { sessions?: SessionSummary[]; projects?: ProjectGroup[]; deletedPath?: string };
+  notice: { level?: string; message: string; source?: string };
+  "host.connection": { connected: boolean; reconnecting?: boolean };
+  "host.shutdown": Record<string, never>;
+  "remote.progress": { stage: RemoteConnectStage };
+  "remote.connection": { projectId: string; connected: boolean; reconnecting?: boolean; message?: string };
+  "update.available": { version: string; url: string };
+  "ui.request": ExtensionDialog;
+  "ui.dismiss": { id: string; projectId?: string };
 }
+export type DesktopEvent = {
+  [K in keyof DesktopEventPayloads]: { type: K; payload: DesktopEventPayloads[K] }
+}[keyof DesktopEventPayloads];
 export interface ExtensionDialog {
   /** Execution file, used to route terminal input to the correct run. */
   sessionPath?: string;

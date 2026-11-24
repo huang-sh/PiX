@@ -44,7 +44,7 @@ import type {
   SettingsBundle,
   ShellResult,
 } from "../shared/types.js";
-import { projectId } from "../shared/types.js";
+import { projectId, type DesktopEvent } from "../shared/types.js";
 import { migrateShortcutOverrides, validateShortcutOverrides } from "../shared/shortcuts.js";
 import { normalizeTheme } from "../shared/theme.js";
 import { normalizeNodeCardFields } from "../shared/node-card.js";
@@ -835,8 +835,8 @@ export class ShellService {
       return { commands: valid.filter(pid => parents.has(pid)).length, unknown };
     } catch { return { commands: 0, unknown: this.terminals.size }; }
   }
-  emit: (e: unknown) => void;
-  constructor(p: string | null, emit: (e: unknown) => void) {
+  emit: (e: DesktopEvent) => void;
+  constructor(p: string | null, emit: (e: DesktopEvent) => void) {
     this.root = p;
     this.emit = emit;
   }

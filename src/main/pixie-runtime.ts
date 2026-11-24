@@ -342,6 +342,8 @@ export class PixieRuntime {
   /** The in-flight turn's timing: prompt dispatch → first delta → settle. */
   private turnTiming?: { promptAt: number; firstDeltaAt?: number };
 
+  get hasPendingWork(): boolean { return Boolean(this.sending || this.turnTiming || this.lifecycle); }
+
   get busy(): boolean { return Boolean(this.starting || this.sending || this.turnTiming || this.lifecycle); }
 
   constructor(

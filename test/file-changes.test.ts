@@ -229,6 +229,7 @@ test("real graph workers preserve root snapshot references across forks and rest
   const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
   const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  runtime.setConversationArchiveEnabled(false);
   t.after(async () => {
     await runtime.close();
     if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
@@ -236,8 +237,8 @@ test("real graph workers preserve root snapshot references across forks and rest
     rmSync(home, { recursive: true, force: true });
   });
   const faux = fauxProvider({ models: [{ id: "test" }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const created = await factory(pi)(args);
     created.services.modelRuntime.registerNativeProvider(faux.provider);
     return created;

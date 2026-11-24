@@ -26,14 +26,14 @@ test("inline extension toggles immediately without reloading or interrupting age
   const runtime = new GraphRuntime(cwd, join(home, "sessions"), event => {
     if ((event as any).type === "notice") notices.push(event);
   }, async () => {});
-  runtime.agentDir = () => agentDir;
-  runtime["sessionServicesOptions"] = (pi, cwd) => ({
+  runtime.main.agentDir = () => agentDir;
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
     cwd, agentDir: join(home, "host-agent"), settingsManager: pi.SettingsManager.create(cwd, agentDir),
     resourceLoaderOptions: { noSkills: true, noPromptTemplates: true, noThemes: true },
   });
   const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const result = await factory(pi)(args);
     result.services.modelRuntime.registerNativeProvider(faux.provider);
     result.session.setActiveToolsByName([]);
@@ -67,7 +67,7 @@ test("inline extension toggles immediately without reloading or interrupting age
   const active = (runtime as any).archive;
   const activeWork = active.work;
   assert.equal(runtime.busy, false, "a held summary never marks an agent busy");
-  const originalSession = runtime.runtime.session;
+  const originalSession = runtime.main.runtime.session;
   let turnEntered = false;
   faux.setResponses([async () => {
     await new Promise<void>(resolve => { releaseTurn = resolve; turnEntered = true; });
@@ -82,7 +82,7 @@ test("inline extension toggles immediately without reloading or interrupting age
   await until(() => !runtime.busy);
   assert.match(JSON.stringify(originalSession.sessionManager.getEntries()), /second reply/);
   assert.equal(active.enabled, false);
-  assert.equal(runtime.runtime.session, originalSession, "switching never reloads the SDK session");
+  assert.equal(runtime.main.runtime.session, originalSession, "switching never reloads the SDK session");
   await until(() => signal?.aborted === true);
   await assert.rejects(activeWork, /abort/i);
   assert.equal(calls, 1);

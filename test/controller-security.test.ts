@@ -181,8 +181,8 @@ test("shell confirmations remain pending across views until every request settle
   const approvals: Array<{ resolve(value: boolean): void; reject(error: Error): void }> = [];
   const platform = { ...denied, confirm: () => new Promise<boolean>((resolve, reject) => { approvals.push({ resolve, reject }); }) };
   const owner = new MainController(project, platform);
-  const first = new MainController(project, platform, owner);
-  const second = new MainController(project, platform, owner);
+  const first = new MainController(project, platform, owner.host);
+  const second = new MainController(project, platform, owner.host);
   t.after(async () => {
     await Promise.all([first, second, owner].map(controller => controller.closeAll()));
     for (const controller of [first, second, owner]) { controller.projectRuntime.dispose(); controller.shell.dispose(); }

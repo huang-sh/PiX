@@ -79,7 +79,13 @@ async function click(selector) {
 const buttonState = () => evaluate(`(() => { const b = document.querySelector('.branch-panel .composer-submit');
   return b && { label: b.getAttribute('aria-label'), disabled: b.disabled, icon: b.querySelector('svg')?.getAttribute('class') }; })()`);
 const runningExpr = `__pixTest.state().current.graph.runs.some(r => r.status === 'running')`;
-const running = () => evaluate(runningExpr);
+async function waitForRequest(text, status) {
+  const deadline = Date.now() + 30000;
+  while (!(await requests()).some(request => request.text === text && request.status === status)) {
+    assert.ok(Date.now() < deadline, `Model did not reach ${status} for ${text}`);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+}
 
 try {
   await send('Runtime.enable');
@@ -101,6 +107,7 @@ try {
     e.value = 'HOLD stop check one'; e.dispatchEvent(new Event('input', { bubbles: true }));
     e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await until(`(${runningExpr})`);
+  await waitForRequest('HOLD stop check one', 'running');
   const stopping = await buttonState();
   assert.equal(stopping.label, 'Stop generating');
   assert.equal(stopping.disabled, false);
@@ -149,8 +156,7 @@ try {
   // Stopping from the button must abort the held stream and unlock the composer.
   await click('.branch-panel .composer-submit');
   await until(`!(${runningExpr})`);
-  const settled = (await requests()).find(request => request.text === 'HOLD stop check one');
-  assert.equal(settled.status, 'aborted');
+  await waitForRequest('HOLD stop check one', 'aborted');
   assert.equal((await requests()).length, before + 1);
   assert.equal(await evaluate(`document.querySelectorAll('.branch-panel .composer-queue li').length`), 0);
   const send1 = await buttonState();
@@ -162,6 +168,7 @@ try {
     e.value = 'HOLD stop check two'; e.dispatchEvent(new Event('input', { bubbles: true }));
     e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await until(`(${runningExpr})`);
+  await waitForRequest('HOLD stop check two', 'running');
   await click('.branch-panel .composer-head button');
   await until(`Boolean(document.querySelector('.branch-panel .composer-collapsed'))`);
   const collapsedStop = await evaluate(`(() => { const b = document.querySelector('.branch-panel .composer-collapsed-stop');
@@ -170,7 +177,7 @@ try {
   assert.match(collapsedStop.icon, /lucide-square/);
   await click('.branch-panel .composer-collapsed-stop');
   await until(`!(${runningExpr})`);
-  assert.equal((await requests()).find(request => request.text === 'HOLD stop check two').status, 'aborted');
+  await waitForRequest('HOLD stop check two', 'aborted');
   await click('.branch-panel .composer-collapsed');
   await until(`Boolean(document.querySelector('.branch-panel .composer-submit'))`);
   assert.match((await buttonState()).label, /Enter to send/);
@@ -180,6 +187,7 @@ try {
     e.value = 'HOLD follow-up delivery'; e.dispatchEvent(new Event('input', { bubbles: true }));
     e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await until(`(${runningExpr})`);
+  await waitForRequest('HOLD follow-up delivery', 'running');
   await evaluate(`(() => { const e = document.querySelector('.branch-panel textarea');
     e.value = 'delivered follow-up'; e.dispatchEvent(new Event('input', { bubbles: true }));
     e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);

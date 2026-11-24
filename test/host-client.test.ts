@@ -256,10 +256,12 @@ test("a shutdown bundled with the WebSocket handshake is retained before open re
 test("an installer closes idle clients atomically without requesting task interruption", async () => {
   await profile(async file => {
     const host = await serveLocalHost();
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
     const first = await HostClient.connect(host.address, null);
     const second = await HostClient.connect(host.address, null);
-    host.owner.shell.create(80, 24);
-    await until(async () => (await host.owner.shell.terminalWork()).unknown === 0);
+    shell.create(80, 24);
+    await until(async () => (await shell.terminalWork()).unknown === 0);
     const events: string[] = [];
     first.onEvent(event => { events.push(event.type); });
     try {
@@ -274,19 +276,21 @@ test("an installer closes idle clients atomically without requesting task interr
 test("installation preserves commands in interactive terminals until the user explicitly confirms interruption", async () => {
   await profile(async file => {
     const host = await serveLocalHost();
-    const { id } = host.owner.shell.create(80, 24);
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
+    const { id } = shell.create(80, 24);
     try {
-      await until(async () => (await host.owner.shell.terminalWork()).unknown === 0);
-      host.owner.shell.writeTerminal(id, process.platform === "win32" ? "ping.exe -n 60 127.0.0.1\r" : "sleep 60\r");
+      await until(async () => (await shell.terminalWork()).unknown === 0);
+      shell.writeTerminal(id, process.platform === "win32" ? "ping.exe -n 60 127.0.0.1\r" : "sleep 60\r");
       const inspected = await localHostStatus();
-      await until(async () => (await host.owner.shell.terminalWork()).commands === 1);
+      await until(async () => (await shell.terminalWork()).commands === 1);
       const state = await localHostStatus();
       assert.equal(state.host?.commands, 1);
       await assert.rejects(stopLocalHost(inspected.host!.id, false, true, true), /shell commands/);
       assert.equal(existsSync(file), true);
-      assert.equal(host.owner.shell.terminals.has(id), true);
-      host.owner.shell.writeTerminal(id, "\x03");
-      await until(async () => (await host.owner.shell.terminalWork()).commands === 0 && (await host.owner.shell.terminalWork()).unknown === 0);
+      assert.equal(shell.terminals.has(id), true);
+      shell.writeTerminal(id, "\x03");
+      await until(async () => (await shell.terminalWork()).commands === 0 && (await shell.terminalWork()).unknown === 0);
       await stopLocalHost(state.host!.id, false, true, true);
       assert.equal(existsSync(file), false, "an idle terminal must still install without force");
     } finally { await host.shutdown(); }
@@ -296,13 +300,15 @@ test("installation preserves commands in interactive terminals until the user ex
 test("installer shutdown still rejects new tasks and shell commands despite idle-client permission", async t => {
   await profile(async file => {
     const host = await serveLocalHost();
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
     const client = await HostClient.connect(host.address, null);
     try {
       const state = await localHostStatus();
       const pending = t.mock.getter(host.owner, "hasPendingWork", () => true);
       await assert.rejects(stopLocalHost(state.host!.id, false, true, true), /running tasks/);
       pending.mock.restore();
-      host.owner.shell.running.set("new command", { kill() {} });
+      shell.running.set("new command", { kill() {} });
       await assert.rejects(stopLocalHost(state.host!.id, false, true, true), /shell commands/);
       assert.equal(existsSync(file), true);
     } finally { await client.close(); await host.shutdown(); }
@@ -342,7 +348,9 @@ test("installation preserves shell requests awaiting a desktop's approval", asyn
 test("an unavailable terminal process identity blocks automatic installation", async () => {
   await profile(async file => {
     const host = await serveLocalHost();
-    host.owner.shell.terminals.set("untracked terminal", { kill() {} } as any);
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
+    shell.terminals.set("untracked terminal", { kill() {} } as any);
     try {
       const state = await localHostStatus();
       assert.equal(state.host?.commands, 0);
@@ -356,11 +364,13 @@ test("an unavailable terminal process identity blocks automatic installation", a
 test("installation preserves a terminal attached while another terminal check is pending", async t => {
   await profile(async file => {
     const host = await serveLocalHost();
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
     const management = await HostClient.open(host.address);
     let scanned!: () => void, release!: () => void;
     const started = new Promise<void>(resolve => { scanned = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
-    t.mock.method(host.owner.shell, "terminalWork", async () => {
+    t.mock.method(shell, "terminalWork", async () => {
       scanned(); await gate;
       return { commands: 0, unknown: 0 };
     });
@@ -411,17 +421,19 @@ for (const running of [false, true])
 test(`installation rechecks remote connections changed while local terminals are inspected (running=${running})`, async t => {
   await profile(async file => {
     const host = await serveLocalHost();
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
     const desktop = await HostClient.connect(host.address, join(file, "../../.."));
     const management = await HostClient.open(host.address);
     let pool: RemoteWorkspacePool | undefined;
     t.mock.method(RemoteWorkspacePool.prototype, "activity", async function(this: RemoteWorkspacePool) {
-      if (this !== host.owner.pool) pool = this;
+      pool = this;
       return { running: Number(running), commands: 0, unknown: 0 };
     });
     let inspected!: () => void, release!: () => void;
     const started = new Promise<void>(resolve => { inspected = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
-    t.mock.method(host.owner.shell, "terminalWork", async () => {
+    t.mock.method(shell, "terminalWork", async () => {
       inspected(); await gate;
       return { commands: 0, unknown: 0 };
     });
@@ -447,14 +459,16 @@ test(`installation rechecks remote connections changed while local terminals are
 test("installation preserves terminal input received after its scan while remote checks are pending", async t => {
   await profile(async file => {
     const host = await serveLocalHost();
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
     const desktop = await HostClient.connect(host.address, join(file, "../../.."));
     const management = await HostClient.open(host.address);
-    host.owner.shell.terminals.set("fixture", { pid: process.pid, write() {}, kill() {} } as any);
+    shell.terminals.set("fixture", { pid: process.pid, write() {}, kill() {} } as any);
     let terminalScanned!: () => void, remoteScanned!: () => void, release!: () => void;
     const terminalReady = new Promise<void>(resolve => { terminalScanned = resolve; });
     const remoteReady = new Promise<void>(resolve => { remoteScanned = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
-    t.mock.method(host.owner.shell, "terminalWork", async () => {
+    t.mock.method(shell, "terminalWork", async () => {
       terminalScanned(); return { commands: 0, unknown: 0 };
     });
     t.mock.method(RemoteWorkspacePool.prototype, "activity", async () => {
@@ -465,7 +479,7 @@ test("installation preserves terminal input received after its scan while remote
     try {
       await Promise.all([terminalReady, remoteReady]);
       await new Promise(resolve => setImmediate(resolve));
-      host.owner.shell.writeTerminal("fixture", "sleep 60\r");
+      shell.writeTerminal("fixture", "sleep 60\r");
       release();
       await assert.rejects(shutdown, /cannot check terminal child processes/);
       assert.equal(existsSync(file), true);
@@ -479,11 +493,13 @@ test("installation preserves terminal input received after its scan while remote
 test("installation ignores a remote connection removed after its scan while local checks are pending", async t => {
   await profile(async file => {
     const host = await serveLocalHost();
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
     const desktop = await HostClient.connect(host.address, join(file, "../../.."));
     const management = await HostClient.open(host.address);
     let pool: RemoteWorkspacePool | undefined;
     t.mock.method(RemoteWorkspacePool.prototype, "activity", async function(this: RemoteWorkspacePool) {
-      if (this !== host.owner.pool) pool = this;
+      pool = this;
       return { running: 1, commands: 0, unknown: 0 };
     });
     await localHostStatus();
@@ -493,7 +509,7 @@ test("installation ignores a remote connection removed after its scan while loca
     let inspected!: () => void, release!: () => void;
     const started = new Promise<void>(resolve => { inspected = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
-    t.mock.method(host.owner.shell, "terminalWork", async () => {
+    t.mock.method(shell, "terminalWork", async () => {
       inspected(); await gate; return { commands: 0, unknown: 0 };
     });
     const shutdown = management.request<{ stopped: boolean }>({ method: "shutdown", install: true, quitClients: true });
@@ -782,8 +798,10 @@ test("shutdown guards are atomic when another client attaches after inspection",
 test("status and safe shutdown account for shell commands and terminal sessions", async () => {
   await profile(async file => {
     const host = await serveLocalHost();
-    host.owner.shell.running.set("command", { kill() {} });
-    host.owner.shell.terminals.set("terminal", { kill() {} } as any);
+    await HostClient.connect(host.address, null);
+    const shell = [...host.controllers][0]!.shell;
+    shell.running.set("command", { kill() {} });
+    shell.terminals.set("terminal", { kill() {} } as any);
     const client = await HostClient.open(host.address);
     try {
       const state = await localHostStatus();

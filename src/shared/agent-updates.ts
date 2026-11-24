@@ -50,7 +50,7 @@ export function agentEventEncoder() {
   return (event: DesktopEvent): DesktopEvent => {
     if (event.type === "sessions" && sessionEventHasCurrent(event)) cache.clear();
     pruneAgentProgress(event, cache);
-    if (!isAgentProgress(event)) return event;
+    if (event.type !== "agent" || !isAgentProgress(event)) return event;
     const p = event.payload as Payload;
     const key = agentProgressKey(p);
     const previous = cache.get(key);

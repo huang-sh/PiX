@@ -7,14 +7,7 @@ import { useLayoutStore } from "../../stores/layout";
 import Button from "../../components/ui/Button.vue";
 import SettingRow from "./SettingRow.vue";
 
-interface DeployedWorkspace {
-  id: string;
-  kind: "ssh" | "wsl";
-  target: string;
-  path: string;
-  connected: boolean;
-  pushedProviders: string[];
-}
+import type { DeployedWorkspace } from "../../../shared/desktop-routes";
 
 const { t } = useI18n();
 const layout = useLayoutStore();
@@ -23,7 +16,7 @@ const revoking = ref("");
 
 async function refresh() {
   try {
-    deployed.value = await desktop.invoke<DeployedWorkspace[]>("remote.deployed");
+    deployed.value = await desktop.invoke("remote.deployed");
   } catch (error) {
     layout.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
@@ -32,7 +25,7 @@ async function refresh() {
 async function revoke(row: DeployedWorkspace) {
   revoking.value = row.id;
   try {
-    const result = await desktop.invoke<{ revoked: string[] }>("remote.revoke", { id: row.id });
+    const result = await desktop.invoke("remote.revoke", { id: row.id });
     layout.showNotice(t("settings.remote.revoked", { n: result.revoked.length }));
     await refresh();
   } catch (error) {

@@ -1,16 +1,15 @@
+import { refreshesSessionSnapshot } from "./agent-event-forwarder.js";
+import { confirmDeletion, requireTerminalTrust, shellRefusal } from "./route-confirmation.js";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, parse, posix, resolve } from "node:path";
+import { basename, dirname, isAbsolute, parse, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { debugLog, logFile } from "./debug-log.js";
 import type {
   AgentControl,
   DesktopEvent,
   DesktopRoute,
-  LayoutState,
-  PixiePromptCustomization,
   ProjectGroup,
   ProjectInfo,
-  PromptCustomization,
   RawSessionEntry,
   SessionSnapshot,
   SessionHistoryWindow,
@@ -19,20 +18,18 @@ import type {
 } from "../shared/types.js";
 import { projectId } from "../shared/types.js";
 import { isPromptImage } from "../shared/images.js";
-import { validateRouteInput } from "../shared/contracts.js";
-import { isProjectRoute, type ProjectRoute } from "../shared/remote-protocol.js";
-import { canonicalPath, pixHome, pixieSessionDirs } from "./paths.js";
-import { ProviderBalanceService } from "./provider-balances.js";
+import { desktopRoutes, parseRoute, runsOnHost, shouldForward, type HostRoute, type RouteRequest, type ValidatedInput, type WireContract } from "../shared/contracts.js";
+import { canonicalPath, pixieSessionDirs } from "./paths.js";
+import { HostContext, taskHistoryWindow } from "./host-context.js";
 import { createHash } from "node:crypto";
 import { isSessionRunning, parseSessionJsonl, projectSession, promptRecall, searchGraphNodeIds, validateHistoryWindow, windowEntries } from "../shared/session.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
 import type { UsageRange, UsageFilters } from "../shared/usage.js";
-import { PiRuntime, MODEL_ACTIONS } from "./pi-runtime.js";
-import type { PixieTaskTarget } from "./pixie-tasks.js";
-import { PixieRuntime, pixieWorkspace } from "./pixie-runtime.js";
+import { catalogPolicy, isCatalogControl } from "./catalog-control.js";
+import { PiRuntime } from "./pi-runtime.js";
+import { pixieWorkspace } from "./pixie-runtime.js";
 import type { CanvasCommand } from "../shared/canvas.js";
-import { ExtensionDialogs } from "./extension-dialogs.js";
 import { GraphRuntime } from "./graph-runtime.js";
 import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { ProgressLedger } from "./progress-ledger.js";
@@ -74,10 +71,14 @@ export interface Platform {
   showItemInFolder(path: string): void | Promise<void>;
   quit(): void | Promise<void>;
 }
-/** Model actions whose catalog or credential change must reach open sessions. */
-const CATALOG_MUTATIONS = ["addCustomModel", "addCustomModels", "updateCustomModel", "refreshModels", "loginApiKey", "loginOAuth", "logout"];
+type RouteHandlers = {
+  [R in HostRoute]: (input: ValidatedInput<R>, request: number, sessionPath?: string) => Promise<WireContract<R>["output"]>
+};
+
 export class MainController {
-  readonly dialogs: ExtensionDialogs;
+  readonly host: HostContext;
+  private readonly sharedView: boolean;
+  get dialogs() { return this.host.dialogs; }
   project: ProjectInfo | null;
   settings: SettingsService;
   library: LibraryService;
@@ -88,7 +89,7 @@ export class MainController {
   /** View-independent runtime: model catalog, skills, login — never opens a session. */
   projectRuntime: PiRuntime;
   /** Pixie, the app assistant: app-level, local-only, one session in its own workspace. */
-  pixie: PixieRuntime;
+  get pixie() { return this.host.pixie; }
   /** Live session runtimes; opening a session switches the view, never closes another. */
   registry: SessionRegistry;
   current?: SessionSnapshot;
@@ -98,17 +99,11 @@ export class MainController {
   pool: RemoteWorkspacePool;
   private detachTaskHost?: () => void;
   private viewRequest = 0;
-  private gitSwitches = new Set<string>();
-  private pendingAgentControls = new Map<string, number>();
-  // Includes approval and remote forwarding before a shell process exists.
-  private pendingShellRuns = new Set<symbol>();
   private remoteImages?: {
     client: WslHostClient; session: string; epoch?: string; source?: WeakRef<SessionSnapshot>; bytes: number;
     entries: Map<string, { promise: Promise<RawSessionEntry | undefined>; bytes: number }>;
   };
-  private readonly promptConfiguration: { customization?: PromptCustomization };
-  private readonly providerBalances: ProviderBalanceService;
-  get hasPendingWork() { return this.pixie.busy || this.pendingAgentControls.size > 0 || this.pendingShellRuns.size > 0 || this.gitSwitches.size > 0; }
+  get hasPendingWork() { return this.host.hasPendingWork; }
   listeners = new Set<(e: DesktopEvent) => void>();
   /** Progress baselines of background runs, replayed when their session returns to view. */
   readonly progress = new ProgressLedger({
@@ -123,41 +118,28 @@ export class MainController {
     const slot = this.pool.active();
     return (slot && this.pool.brokerModelsFor(slot.client)) ?? new Set<string>();
   }
-  constructor(path: string | null, platform: Platform, private readonly owner?: MainController) {
-    this.dialogs = owner?.dialogs ?? new ExtensionDialogs(event => this.emit(event));
-    if (owner) {
-      this.gitSwitches = owner.gitSwitches;
-      this.pendingAgentControls = owner.pendingAgentControls;
-      this.pendingShellRuns = owner.pendingShellRuns;
-    }
+  constructor(path: string | null, platform: Platform, host?: HostContext) {
     path = path ? resolve(path) : null;
     this.localProjectPath = path;
     this.project = path ? { name: basename(path), path } : null;
     this.platform = platform;
     this.settings = new SettingsService(path);
-    this.promptConfiguration = owner?.promptConfiguration ?? {};
-    this.providerBalances = owner?.providerBalances ?? new ProviderBalanceService(join(pixHome(), ".pix", "provider-balances.json"));
+    this.sharedView = !!host;
+    this.host = host ?? new HostContext(platform, this.settings, entry => this.createSessionRuntime(entry));
+    if (!host) this.host.onEvent(event => {
+      if (event.type !== "sessions") this.emit(event);
+    });
     this.library = new LibraryService();
-    if (!owner) this.settings.applyInstallerLanguage();
     this.workspace = new WorkspaceService(path);
     this.git = new GitService(path);
-    this.shell = new ShellService(path, (e) => this.emit(e as DesktopEvent));
+    this.shell = new ShellService(path, (e) => this.emit(e));
     const dir = path
       ? configuredSessionDir(path, this.settings.bundle())
       : null;
     this.files = new SessionFiles(path, dir, path && dir ? sessionReadDirs(path, dir) : []);
-    this.projectRuntime = new PiRuntime(path, dir, (e) => this.emit(e as DesktopEvent), (url) => this.platform.openExternal(url), this.dialogs);
-    this.projectRuntime.getPromptCustomization = () => this.promptConfiguration.customization ?? this.settings.bundle().app.promptCustomization;
-    const registryHost = {
-      createRuntime: (entry: SessionEntry) => this.createSessionRuntime(entry),
-      onEvent: (entry: SessionEntry, event: unknown) => this.routeSessionEvent(entry, event),
-    };
-    this.registry = owner ? owner.registry.fork(registryHost) : new SessionRegistry(registryHost);
-    this.pixie = owner?.pixie ?? new PixieRuntime((e) => this.emit(e), () => this.settings.bundle().app.pixie ?? {}, {
-      readProxy: () => this.settings.bundle().piGlobal.httpProxy,
-      resolveProxy: url => this.platform.resolveProxy?.(url) ?? Promise.resolve("DIRECT"),
-      openExternal: url => this.platform.openExternal(url),
-    });
+    this.projectRuntime = new PiRuntime(path, dir, (e) => this.emit(e), (url) => this.platform.openExternal(url), this.dialogs);
+    this.projectRuntime.getPromptCustomization = () => this.host.promptCustomization ?? this.settings.bundle().app.promptCustomization;
+    this.registry = new SessionRegistry(this.host.registry.store, (entry, event) => this.routeSessionEvent(entry, event));
     this.pool = new RemoteWorkspacePool({
       emit: e => this.emit(e),
       platform,
@@ -187,33 +169,21 @@ export class MainController {
       },
     });
     this.detachTaskHost = this.pixie.registerTaskHost({
-      available: target => target.project.remote
-        ? Boolean(this.pool.slot(projectId(target.project))?.client.connected)
-        : Boolean(this.registry.entry(target.session)?.runtime
-          && projectId(this.registry.entry(target.session)!.project) === projectId(target.project)),
-      snapshot: async target => target.project.remote
-        ? this.pool.slot(projectId(target.project))!.client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session)
-        : this.registry.entry(target.session)?.runtime?.snapshot(),
-      control: (target, input) => this.controlPixieTask(target, input),
+      available: target => !!target.project.remote && Boolean(this.pool.slot(projectId(target.project))?.client.connected),
+      snapshot: target => this.pool.slot(projectId(target.project))!.client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session),
+      control: async (target, input) => {
+        const slot = this.pool.slot(projectId(target.project));
+        if (!slot?.client.connected) throw new Error("Remote task host is disconnected");
+        slot.lastActivity = Date.now();
+        const result = await slot.client.request<SessionSnapshot>("agent.control", input, undefined, target.session);
+        this.pixie.tasks.observe(target.project, result);
+        return result;
+      },
       read: async (target, leafId, limit = 40) => {
-        if (target.project.remote) {
-          // The remote wire contract floors window fetches at 4 MiB; the local
-          // 24k-character budget below still bounds what the model receives.
-          const page = await this.pool.slot(projectId(target.project))!.client.request<SessionHistoryWindow>("session.branchWindow", {
-            session: target.session, leafId, limit, bytes: 4 << 20,
-          }, undefined, target.session);
-          let remaining = 24_000;
-          const history = projectSession(page.entries, leafId).messages;
-          const messages = history.slice(-limit).reverse().map(message => {
-            const text = message.text.slice(-Math.max(0, remaining));
-            const bounded = remaining > 0 ? text : "";
-            remaining -= bounded.length;
-            return { entryId: message.entryId, role: message.role, text: bounded, toolName: message.toolName,
-              isError: message.isError, truncated: bounded.length !== message.text.length };
-          });
-          return { session: target.session, leafId, messages: messages.reverse(), hasEarlier: page.hasEarlier || history.length > limit };
-        }
-        return this.localHistoryWindow(target.session, leafId, limit);
+        const page = await this.pool.slot(projectId(target.project))!.client.request<SessionHistoryWindow>("session.branchWindow", {
+          session: target.session, leafId, limit, bytes: 4 << 20,
+        }, undefined, target.session);
+        return taskHistoryWindow(target.session, leafId, limit, page);
       },
     });
   }
@@ -233,73 +203,34 @@ export class MainController {
         return (await this.controlAgent({ action: "newSession" })).result as SessionSnapshot;
       },
       control: async (path, input) => (await this.controlAgent(input, path)).result as SessionSnapshot,
-      read: (path, leafId, limit = 40) => this.localHistoryWindow(path, leafId, limit),
+      read: async (path, leafId, limit = 40) => {
+        const page = this.registry.entry(path)!.runtime!.branchWindow(leafId, limit, 64 * 1024);
+        return taskHistoryWindow(path, leafId, limit, page);
+      },
     });
   }
 
-  /** The bounded message window a canvas read serves, shared by task reads and the headless canvas. */
-  private async localHistoryWindow(session: string, leafId: string, limit = 40): Promise<unknown> {
-    const page = this.registry.entry(session)!.runtime!.branchWindow(leafId, limit, 64 * 1024);
-    let remaining = 24_000;
-    const history = projectSession(page.entries, leafId).messages;
-    const messages = history.slice(-limit).reverse().map(message => {
-      const text = message.text.slice(-Math.max(0, remaining));
-      const bounded = remaining > 0 ? text : "";
-      remaining -= bounded.length;
-      return { entryId: message.entryId, role: message.role, text: bounded, toolName: message.toolName,
-        isError: message.isError, truncated: bounded.length !== message.text.length };
-    });
-    return { session, leafId, messages: messages.reverse(), hasEarlier: page.hasEarlier || history.length > limit };
-  }
-
-  private async controlPixieTask(target: PixieTaskTarget, input: AgentControl): Promise<SessionSnapshot> {
-    if (target.project.remote) {
-      const slot = this.pool.slot(projectId(target.project));
-      if (!slot?.client.connected) throw new Error("Remote task host is disconnected");
-      slot.lastActivity = Date.now();
-      const result = await slot.client.request<SessionSnapshot>("agent.control", input, undefined, target.session);
-      this.pixie.tasks.observe(target.project, result);
-      return result;
-    }
-    const entry = this.registry.entry(target.session);
-    if (!entry?.runtime || projectId(entry.project) !== projectId(target.project)) throw new Error("The task session is not open");
-    const owner = projectId(target.project);
-    if (this.gitSwitches.has(owner)) throw new Error("Wait for the Git branch switch to finish");
-    this.pendingAgentControls.set(owner, (this.pendingAgentControls.get(owner) ?? 0) + 1);
-    try {
-      const { result } = await this.controlAgent(input, target.session);
-      const snapshot = result as SessionSnapshot;
-      this.pixie.tasks.observe(target.project, snapshot);
-      if (this.registry.isActive(entry)) { this.current = snapshot; this.emit({ type: "sessions", payload: { current: snapshot } }); }
-      return snapshot;
-    } finally {
-      const remaining = this.pendingAgentControls.get(owner)! - 1;
-      if (remaining) this.pendingAgentControls.set(owner, remaining); else this.pendingAgentControls.delete(owner);
-    }
-  }
   /**
    * Registry entries build their own runtime with the entry's frozen project.
    * Broker state lives on the project runtime; cloning it here keeps sessions
    * created after a remote host connects streaming through the desktop broker.
    */
   createSessionRuntime(entry: SessionEntry): GraphRuntime {
-    const runtime = new GraphRuntime(entry.project.path, entry.dir, () => {}, (url) => this.platform.openExternal(url), this.dialogs);
-    runtime.modelBroker = this.projectRuntime.modelBroker;
-    runtime.brokerProviders = new Set(this.projectRuntime.brokerProviders);
-    runtime.brokerModels = [...this.projectRuntime.brokerModels];
-    runtime.getPromptCustomization = this.projectRuntime.getPromptCustomization;
-    runtime.getConversationArchiveEnabled = () => this.settings.bundle().piGlobal.conversationArchive?.enabled !== false;
+    const runtime = this.host.createSessionRuntime(entry);
+    runtime.main.modelBroker = this.projectRuntime.modelBroker;
+    runtime.main.brokerProviders = new Set(this.projectRuntime.brokerProviders);
+    runtime.main.brokerModels = [...this.projectRuntime.brokerModels];
+    runtime.main.getPromptCustomization = this.projectRuntime.getPromptCustomization;
     return runtime;
   }
-  private routeSessionEvent(entry: SessionEntry, e: unknown) {
+  private routeSessionEvent(entry: SessionEntry, pushed: DesktopEvent) {
     // A runtime that is no longer its entry's (closed underneath a disposal)
     // must not publish: its baselines would outlive the epoch record that
     // would have invalidated them on reopen.
     if (!entry.runtime) return;
-    const pushed = e as DesktopEvent;
     if (pushed.type !== "agent") {
       if (pushed.type === "sessions") {
-        const current = (pushed.payload as { current?: SessionSnapshot })?.current;
+        const current = pushed.payload.current;
         if (current) this.pixie.tasks.observe(entry.project, current);
         if (current && !this.registry.isActive(entry)) {
           // A background session settled: refresh history and the list, never the view.
@@ -318,7 +249,7 @@ export class MainController {
     }
     // Main-line events outside a scoped run still identify their session, so
     // progress baselines stay per-session across view switches.
-    let p = pushed.payload as { type?: string; graphId?: string; branchId?: string };
+    let p = pushed.payload;
     let routed = pushed;
     if (!p.graphId) {
       p = { ...p, graphId: entry.path };
@@ -329,20 +260,7 @@ export class MainController {
     // GraphRuntime publishes child snapshots after updating its worker. Taking
     // one here would broadcast the old worker state, then the new state again.
     const childEvent = Boolean(p?.graphId && p.branchId && p.branchId !== "main");
-    if (
-      !childEvent &&
-      entry.runtime &&
-      [
-        "agent_start",
-        "message_end",
-        "agent_settled",
-        "queue_update",
-        "entry_appended",
-        "session_info_changed",
-        "compaction_start",
-        "compaction_end",
-      ].includes(p?.type ?? "")
-    ) {
+    if (!childEvent && refreshesSessionSnapshot(p.type)) {
       try {
         const snapshot = entry.runtime.snapshot();
         if (this.registry.isActive(entry)) {
@@ -430,7 +348,7 @@ export class MainController {
       if (!slot.client.connected) throw new Error("Remote host is not connected");
       slot.lastActivity = Date.now();
       // The desktop project id selects the host; the host resolves its own path.
-      const result = await slot.client.request("session.stop", { path });
+      const result = await slot.client.request<{ stopped: boolean }>("session.stop", { path });
       const sessions = await slot.client.request<SessionSummary[]>("session.list");
       this.rememberProject(sessions, slot.project);
       this.emit({ type: "sessions", payload: { projects: this.projectGroups() } });
@@ -444,7 +362,7 @@ export class MainController {
     if (input.action === "setPromptCustomization") {
       // Remote desktops sync a host-wide default, including future sessions.
       // Existing runtimes and workers read this same source before each run.
-      this.promptConfiguration.customization = input.customization;
+      this.host.promptCustomization = input.customization;
       return { result: { ok: true } };
     }
     if (input.action === "newSession") {
@@ -452,7 +370,7 @@ export class MainController {
       // A failed node deletion recovers by reusing the old close-and-create
       // semantics on the same runtime; otherwise a new session is a new entry
       // and the previous one keeps running in the background.
-      if (entry?.runtime?.recovering && !this.owner && entry.dir && this.files.dir
+      if (entry?.runtime?.recovering && !this.sharedView && entry.dir && this.files.dir
         && canonicalPath(entry.dir) === canonicalPath(this.files.dir)) {
         const result = await entry.runtime.control(input);
         this.followRuntimeFile(entry);
@@ -470,12 +388,12 @@ export class MainController {
       );
       return { result, entry: this.registry.entry((result as SessionSnapshot).session.path) };
     }
-    if ((MODEL_ACTIONS as readonly string[]).includes(input.action)) {
+    if (isCatalogControl(input)) {
       const result = await this.projectRuntime.control(input);
       // Every open session holds its own copy of the catalog, so a change has
       // to be pushed or the new model is invisible until the session reopens.
       if (input.action === "setBrokerProviders") await this.adoptProjectBroker();
-      else if ((CATALOG_MUTATIONS as readonly string[]).includes(input.action)) await this.pushCatalogs(input);
+      else if (["deploy", "sync", "revoke"].includes(catalogPolicy[input.action])) await this.pushCatalogs(input);
       return { result };
     }
     // The prompt preview works with or without an open session: an open one
@@ -488,7 +406,7 @@ export class MainController {
     }
     const entry = sessionPath ? this.entryFor(sessionPath)?.entry : this.activeEntry();
     if (!entry?.runtime) throw new Error("Open a session first");
-    if (this.owner && (input.action === "fork" || input.action === "clone")) {
+    if (this.sharedView && (input.action === "fork" || input.action === "clone")) {
       const runtime = entry.runtime;
       const result = await this.registry.create(entry.project, entry.dir,
         () => runtime.copySession(input.action === "fork" ? input.entryId : undefined));
@@ -768,9 +686,9 @@ export class MainController {
       };
       item = { bytes: 0, promise: Promise.resolve(undefined) };
       const pending = item;
-      item.promise = this.pool.invokeWsl("session.branchWindow", {
+      item.promise = this.pool.invokeWsl({ route: "session.branchWindow", input: {
         session: snapshot.session.path, leafId: entryId, limit: 1, bytes: 4 << 20,
-      }).then(value => {
+      } }).then(value => {
         const page = value as SessionHistoryWindow;
         validateHistoryWindow(page, snapshot.session.path, snapshot.graph?.epoch);
         if (!valid())
@@ -798,68 +716,68 @@ export class MainController {
   invoke(route: DesktopRoute, raw?: unknown, sessionPath?: string): Promise<unknown> {
     if (route !== "shell.run") return this.invokeRoute(route, raw, sessionPath);
     const pending = Symbol();
-    this.pendingShellRuns.add(pending);
-    return this.invokeRoute(route, raw, sessionPath).finally(() => { this.pendingShellRuns.delete(pending); });
+    this.host.pendingShellRuns.add(pending);
+    return this.invokeRoute(route, raw, sessionPath).finally(() => { this.host.pendingShellRuns.delete(pending); });
   }
   private async invokeRoute(route: DesktopRoute, raw?: unknown, sessionPath?: string): Promise<unknown> {
-    const v = validateRouteInput(route, raw);
-    if (route === "ui.respond") {
+    const parsed = parseRoute(route, raw);
+    const request = route === "session.open" || route === "remote.disconnect" || route === "wsl.disconnect"
+      || (parsed.route === "agent.control" && parsed.input.action === "newSession") ? ++this.viewRequest : this.viewRequest;
+    if (this.wsl && route === "session.import") throw new Error("Importing sessions into a remote host is not available yet");
+    if (this.wsl && shouldForward(parsed)) {
+      const result = await this.pool.invokeWsl(parsed, request, sessionPath);
+      if ((parsed.route === "settings.update" || parsed.route === "settings.reset") && parsed.input.scope === "app"
+        && (parsed.route === "settings.reset" || Object.hasOwn(parsed.input.patch, "promptCustomization")))
+        await this.pool.syncPromptCustomization();
+      return result;
+    }
+    const scope = desktopRoutes[route].scope;
+    if (scope === "project" && !this.project) throw new Error("Open a project first");
+    if (!runsOnHost(parsed)) throw new Error("This route requires the desktop client");
+    return this.dispatchLocal(parsed, request, sessionPath);
+  }
+  private dispatchLocal<R extends HostRoute>(parsed: RouteRequest<R>, request: number, sessionPath?: string) {
+    return this.handlers[parsed.route](parsed.input, request, sessionPath);
+  }
+  private async disconnectWorkspace(request: number) {
+    await this.pool.closeWsl();
+    if (request !== this.viewRequest) throw new Error("Project selection changed");
+    this.configure(this.localProjectPath);
+    const selected = this.viewRequest;
+    const sessions = await this.sessions();
+    if (selected !== this.viewRequest) throw new Error("Project selection changed");
+    return {
+      project: this.project,
+      sessions,
+      projects: this.rememberProject(sessions),
+      settings: this.settings.bundle(),
+      layout: this.settings.layout(),
+      current: this.current,
+    };
+  }
+  private async libraryResult() {
+    return {
+      // Only a locally open project has a live list here; a remote workspace
+      // keeps the list the renderer already holds, and every mark still rides
+      // back on the decorated project groups.
+      sessions: this.project && !this.project.remote ? await this.sessions() : undefined,
+      projects: this.projectGroups(),
+    };
+  }
+
+  private readonly appRoutes = {
+    "ui.respond": async (v) => {
       if (v.projectId) {
-        const slot = this.pool.slot(String(v.projectId));
+        const slot = this.pool.slot(v.projectId);
         if (!slot) throw new Error("Remote host is not connected");
-        return slot.client.request(route, { id: v.id, value: v.value });
+        return slot.client.request("ui.respond", { id: v.id, value: v.value });
       }
-      return this.dialogs.respond(String(v.id), v.value as string | undefined);
-    }
-    if (route === "ui.pending") return [...this.dialogs.list(), ...await this.pool.pendingDialogs()];
-    if (this.wsl && (route === "session.branchWindow" || route === "session.search" || route === "session.prompts"))
-      return this.pool.invokeWsl(route, v);
-    if (route === "session.image") {
-      // Read only already-opened snapshots, including cached remote images.
-      // Look up the entry by ID so deletion cannot make an old index show a different image.
-      const current = this.current?.session.path === v.session ? this.current : undefined;
-      const entry = current ? this.activeEntry() : this.entryFor(String(v.session))?.entry;
-      const snapshot = current ?? (entry ? this.registry.snapshotOf(entry) : undefined);
-      if (!snapshot) throw new Error("Image unavailable; reopen the session and try again");
-      if (v.epoch && snapshot.graph?.epoch !== v.epoch) throw new Error("Session changed; reopen the image");
-      // The snapshot's entries are a bounded window; the runtime holds the rest.
-      let record = entry?.runtime?.entryById(String(v.entryId))
-        ?? snapshot.entries.find(item => item.id === v.entryId);
-      if (!record && current && this.wsl) record = await this.remoteImageEntry(snapshot, String(v.entryId));
-      const message = record?.message as { content?: unknown } | undefined;
-      const image = Array.isArray(message?.content) ? message.content[Number(v.index)] : undefined;
-      if (!isPromptImage(image)) throw new Error("Image unavailable; reopen the session and try again");
-      if (v.digest && v.digest !== createHash("sha256").update(image.mimeType).update("\0").update(image.data).digest("hex"))
-        throw new Error("Image changed; reopen the image");
-      return image;
-    }
-    if (route === "session.branchWindow") {
-      const leafId = typeof v.leafId === "string" ? v.leafId : null;
-      const entry = this.entryFor(String(v.session))?.entry
-        ?? (this.current?.session.path === resolve(String(v.session)) ? this.activeEntry() : undefined);
-      const byteLimit = typeof v.bytes === "number" ? v.bytes : undefined;
-      if (entry?.runtime) return entry.runtime.branchWindow(leafId, Number(v.limit), byteLimit);
-      // A read-only fallback keeps its full entries; window them the same way.
-      const snapshot = this.readableSnapshotOf(String(v.session), entry);
-      return { ...windowEntries(snapshot.entries, leafId, Number(v.limit), byteLimit),
-        session: snapshot.session.path, epoch: snapshot.graph?.epoch };
-    }
-    if (route === "session.search") {
-      const entry = this.entryFor(String(v.session))?.entry
-        ?? (this.current?.session.path === resolve(String(v.session)) ? this.activeEntry() : undefined);
-      if (entry?.runtime) return { nodeIds: entry.runtime.searchEntries(String(v.query)) };
-      const snapshot = this.readableSnapshotOf(String(v.session), entry);
-      return { nodeIds: searchGraphNodeIds(snapshot.projection, snapshot.entries, String(v.query)) };
-    }
-    if (route === "session.prompts") {
-      const entry = this.entryFor(String(v.session))?.entry
-        ?? (this.current?.session.path === resolve(String(v.session)) ? this.activeEntry() : undefined);
-      if (entry?.runtime) return { prompts: entry.runtime.promptRecall() };
-      return { prompts: promptRecall(this.readableSnapshotOf(String(v.session), entry).entries) };
-    }
-    const request = ["session.open", "remote.disconnect", "wsl.disconnect"].includes(route) || (route === "agent.control" && v.action === "newSession")
-      ? ++this.viewRequest : this.viewRequest;
-    if (route === "app.revealSession") {
+      return this.dialogs.respond(v.id, v.value);
+    },
+    "ui.pending": async () => {
+      return [...this.dialogs.list(), ...await this.pool.pendingDialogs()];
+    },
+    "app.revealSession": async (v) => {
       const record = this.projectGroups().find((record) => record.id === v.id);
       const session = record?.sessions.find((session) => session.path === v.path);
       if (!record || !session) throw new Error("Session is not in the project history");
@@ -875,15 +793,16 @@ export class MainController {
       }
       await this.platform.showItemInFolder(path);
       return;
-    }
-    if (route === "app.openPath" || route === "app.openFileLink") {
+    },
+    "app.openPath": async (v) => {
       // Local-side only: remote workspace files have no local filesystem path.
       if (this.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      if (route === "app.openPath") {
-        await this.platform.openPath(this.workspace.safe(String(v.path)));
-        return;
-      }
-      const href = String(v.href);
+      await this.platform.openPath(this.workspace.safe(v.path));
+    },
+    "app.openFileLink": async (v) => {
+      // Local-side only: remote workspace files have no local filesystem path.
+      if (this.project?.remote) throw new Error("Remote files cannot be opened with local applications");
+      const href = v.href;
       let decoded: string;
       try { decoded = decodeURIComponent(href); } catch { decoded = href; }
       let url: URL | undefined;
@@ -922,72 +841,24 @@ export class MainController {
       }
       await this.platform.openPath(resolvePath(path));
       return;
-    }
-    if (route === "app.openWith") {
+    },
+    "app.openWith": async (v) => {
       if (this.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      await this.platform.openWith(this.workspace.safe(String(v.path ?? "")));
+      await this.platform.openWith(this.workspace.safe(v.path));
       return;
-    }
-    if (route === "app.openWithApps") {
+    },
+    "app.openWithApps": async (v) => {
       if (this.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      return this.platform.openWithApps(this.workspace.safe(String(v.path ?? "")));
-    }
-    if (route === "app.openWithApp") {
+      return this.platform.openWithApps(this.workspace.safe(v.path));
+    },
+    "app.openWithApp": async (v) => {
       if (this.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      await this.platform.openWithApp(this.workspace.safe(String(v.path ?? "")), String(v.appId ?? ""));
+      await this.platform.openWithApp(this.workspace.safe(v.path), v.appId);
       return;
-    }
-    if (route === "wsl.list") return WslHostClient.distributions();
-    if (route === "wsl.names") return WslHostClient.names();
-    if (route === "ssh.list") return listSshHosts();
-    // Pixie routes resolve before the project-view dispatch: Pixie is
-    // app-level and stays on the local host even in a remote workspace.
-    if (route === "pixie.ensure") return this.pixie.ensure();
-    if (route === "pixie.send") {
-      // Live turns drive the desktop's visible canvas; headless turns (the
-      // terminal) address the host's session tree without one.
-      const { canvas: mode, ...input } = v as Parameters<PixieRuntime["send"]>[0] & { canvas?: "headless" | "live" };
-      if (mode !== undefined && mode !== "headless" && mode !== "live") throw new Error("canvas must be headless or live");
-      return this.pixie.send(input, mode === "headless" ? this.headlessCanvas() : command => {
-        if (!this.platform.canvas) throw new Error("This client has no canvas");
-        return this.platform.canvas(command);
-      });
-    }
-    if (route === "pixie.stop") return this.pixie.stop();
-    if (route === "pixie.newSession") return this.pixie.newSession();
-    if (route === "pixie.sessions") return { sessions: await this.pixie.sessions() };
-    if (route === "pixie.switchSession") return this.pixie.switchSession(String(v.path));
-    if (route === "pixie.tasks")
-      return { tasks: this.pixie.tasks.list().reverse().map(({ id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt }) =>
-        ({ id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt })) };
-    if (route === "pixie.previewPrompt")
-      return { text: await this.pixie.promptPreview(v as PixiePromptCustomization | undefined) };
-    if (route === "pixie.reveal") {
-      this.platform.showItemInFolder(pixieWorkspace());
-      return;
-    }
-    if (route === "pixie.clearHistory") {
-      if (
-        this.settings.bundle().app.confirmDestructiveActions &&
-        !(await this.platform.confirm("Delete every Pixie conversation and cancel its pending follow-ups?", pixieWorkspace()))
-      )
-        return { cancelled: true };
-      return this.pixie.clearHistory();
-    }
-    if (route === "pixie.reload") return this.pixie.reload();
-    if (route === "remote.cancel") return this.pool.cancelRemote();
-    if (route === "remote.directories") return this.pool.browseDirectories(v);
-    if (route === "remote.deployed") return this.pool.deployedWorkspaces();
-    if (route === "remote.revoke") return this.pool.revokeDeployedCredentials(String(v.id));
-    if (route === "wsl.connect")
-      return this.pool.connectWsl(String(v.distro), String(v.cwd), Boolean(v.browse));
-    if (route === "ssh.connect")
-      return this.pool.connectSsh(String(v.host), String(v.cwd), Boolean(v.browse));
-    if (route === "remote.openProject")
-      return this.pool.openRemoteProject(String(v.path));
-    if (route === "app.openProject") {
+    },
+    "app.openProject": async (v) => {
       const record = this.settings.projectHistory().find(
-        (item) => item.id === String(v.id),
+        (item) => item.id === v.id,
       );
       if (!record || record.project.remote)
         throw new Error("Local project is not in the project history");
@@ -1004,17 +875,17 @@ export class MainController {
         layout: this.settings.layout(),
         current: this.current,
       };
-    }
-    if (route === "app.revealLogs") {
+    },
+    "app.revealLogs": async () => {
       const file = logFile();
       mkdirSync(dirname(file), { recursive: true });
       // Revealing the file itself points a bug report at what to send; before
       // the first failure there is only the empty folder to show.
       await this.platform.showItemInFolder(existsSync(file) ? file : dirname(file));
       return;
-    }
-    if (route === "app.forgetProject") {
-      const id = String(v.id);
+    },
+    "app.forgetProject": async (v, request) => {
+      const id = v.id;
       if (this.project && id === projectId(this.project))
         throw new Error("The open project cannot be removed from the list");
       const slot = this.pool.slot(id);
@@ -1042,11 +913,35 @@ export class MainController {
       this.pool.forgetHost(id);
       this.settings.forgetProject(id);
       return this.projectGroups();
-    }
-    if (route === "wsl.disconnect" || route === "remote.disconnect") {
-      await this.pool.closeWsl();
-      if (request !== this.viewRequest) throw new Error("Project selection changed");
-      this.configure(this.localProjectPath);
+    },
+    "app.bootstrap": async () => {
+      if (this.project?.remote && !this.wsl) {
+        const { path, remote } = this.project;
+        return remote.kind === "ssh" ? this.pool.connectSsh(remote.host, path) : this.pool.connectWsl(remote.distro, path);
+      }
+      if (this.wsl) return this.pool.wslBootstrap();
+      const last = this.settings.bundle().app.lastProject;
+      if (last && existsSync(last) && resolve(last) !== this.project?.path)
+        this.configure(last);
+      const selected = this.viewRequest;
+      const sessions = this.project ? await this.sessions() : [];
+      if (selected !== this.viewRequest) throw new Error("Project selection changed");
+      return {
+        project: this.project,
+        sessions,
+        projects: this.project
+          ? this.rememberProject(sessions)
+          : this.projectGroups(),
+        settings: this.settings.bundle(),
+        layout: this.settings.layout(),
+        current: this.current,
+      };
+    },
+    "app.pickProject": async () => {
+      const p = await this.platform.pickProject();
+      if (!p) return null;
+      // The remote workspace stays pooled; its host keeps serving it.
+      this.configure(p);
       const selected = this.viewRequest;
       const sessions = await this.sessions();
       if (selected !== this.viewRequest) throw new Error("Project selection changed");
@@ -1056,416 +951,484 @@ export class MainController {
         projects: this.rememberProject(sessions),
         settings: this.settings.bundle(),
         layout: this.settings.layout(),
-        current: this.current,
       };
-    }
-    if (this.wsl && route === "session.import")
-      throw new Error("Importing sessions into a remote host is not available yet");
-    if (route === "session.stop") return this.stopSession(String(v.path), v.projectId as string | undefined);
-    if (this.wsl && isProjectRoute(route)) {
-      const result = await this.pool.invokeWsl(route, v, request);
-      if ((route === "settings.update" || route === "settings.reset") && v.scope === "app"
-        && (route === "settings.reset" || Object.hasOwn(v.patch as object, "promptCustomization")))
-        await this.pool.syncPromptCustomization();
-      return result;
-    }
-    if (
-      !this.project &&
-      [
-        "session.list",
-        "session.open",
-        "session.import",
-        "session.rename",
-        "session.delete",
-        "usage.overview",
-        "workspace.tree",
-        "workspace.read",
-        "workspace.write",
-        "git.status",
-        "git.branches",
-        "git.switch",
-        "git.diff",
-        "changes.read",
-        "shell.run",
-        "shell.abort",
-        "terminal.create",
-        "terminal.write",
-        "terminal.resize",
-        "terminal.kill",
-      ].includes(route)
-    )
-      throw new Error("Open a project first");
-    switch (route) {
-      case "app.bootstrap": {
-        if (this.project?.remote && !this.wsl) {
-          const { path, remote } = this.project;
-          return remote.kind === "ssh" ? this.pool.connectSsh(remote.host, path) : this.pool.connectWsl(remote.distro, path);
-        }
-        if (this.wsl) return this.pool.wslBootstrap();
-        const last = this.settings.bundle().app.lastProject;
-        if (last && existsSync(last) && resolve(last) !== this.project?.path)
-          this.configure(last);
-        const selected = this.viewRequest;
-        const sessions = this.project ? await this.sessions() : [];
-        if (selected !== this.viewRequest) throw new Error("Project selection changed");
-        return {
-          project: this.project,
-          sessions,
-          projects: this.project
-            ? this.rememberProject(sessions)
-            : this.projectGroups(),
-          settings: this.settings.bundle(),
-          layout: this.settings.layout(),
-          current: this.current,
-        };
+    },
+    "app.openExternal": async (v) => {
+      await this.platform.openExternal(v.url);
+      return { ok: true };
+    },
+    "app.quit": async () => {
+      await this.platform.quit();
+      return { ok: true };
+    },
+  } satisfies Partial<RouteHandlers>;
+
+  private readonly sessionRoutes = {
+    "session.image": async (v) => {
+      // Read only already-opened snapshots, including cached remote images.
+      // Look up the entry by ID so deletion cannot make an old index show a different image.
+      const current = this.current?.session.path === v.session ? this.current : undefined;
+      const entry = current ? this.activeEntry() : this.entryFor(v.session)?.entry;
+      const snapshot = current ?? (entry ? this.registry.snapshotOf(entry) : undefined);
+      if (!snapshot) throw new Error("Image unavailable; reopen the session and try again");
+      if (v.epoch && snapshot.graph?.epoch !== v.epoch) throw new Error("Session changed; reopen the image");
+      // The snapshot's entries are a bounded window; the runtime holds the rest.
+      let record = entry?.runtime?.entryById(v.entryId)
+        ?? snapshot.entries.find(item => item.id === v.entryId);
+      if (!record && current && this.wsl) record = await this.remoteImageEntry(snapshot, v.entryId);
+      const message = record?.message as { content?: unknown } | undefined;
+      const image = Array.isArray(message?.content) ? message.content[v.index] : undefined;
+      if (!isPromptImage(image)) throw new Error("Image unavailable; reopen the session and try again");
+      if (v.digest && v.digest !== createHash("sha256").update(image.mimeType).update("\0").update(image.data).digest("hex"))
+        throw new Error("Image changed; reopen the image");
+      return image;
+    },
+    "session.branchWindow": async (v) => {
+      const leafId = v.leafId ?? null;
+      const entry = this.entryFor(v.session)?.entry
+        ?? (this.current?.session.path === resolve(v.session) ? this.activeEntry() : undefined);
+      const byteLimit = v.bytes;
+      if (entry?.runtime) return entry.runtime.branchWindow(leafId, v.limit, byteLimit);
+      // A read-only fallback keeps its full entries; window them the same way.
+      const snapshot = this.readableSnapshotOf(v.session, entry);
+      return { ...windowEntries(snapshot.entries, leafId, v.limit, byteLimit),
+        session: snapshot.session.path, epoch: snapshot.graph?.epoch };
+    },
+    "session.search": async (v) => {
+      const entry = this.entryFor(v.session)?.entry
+        ?? (this.current?.session.path === resolve(v.session) ? this.activeEntry() : undefined);
+      if (entry?.runtime) return { nodeIds: entry.runtime.searchEntries(v.query) };
+      const snapshot = this.readableSnapshotOf(v.session, entry);
+      return { nodeIds: searchGraphNodeIds(snapshot.projection, snapshot.entries, v.query) };
+    },
+    "session.prompts": async (v) => {
+      const entry = this.entryFor(v.session)?.entry
+        ?? (this.current?.session.path === resolve(v.session) ? this.activeEntry() : undefined);
+      if (entry?.runtime) return { prompts: entry.runtime.promptRecall() };
+      return { prompts: promptRecall(this.readableSnapshotOf(v.session, entry).entries) };
+    },
+    "session.stop": async (v) => {
+      return this.stopSession(v.path, v.projectId);
+    },
+    "session.list": async (_v, request) => {
+      return this.sessions().then((sessions) => {
+        if (request === this.viewRequest) this.rememberProject(sessions);
+        return sessions;
+      });
+    },
+    "session.snapshot": async (_v, _request, sessionPath) => {
+      const entry = sessionPath ? this.entryFor(sessionPath)?.entry : this.activeEntry();
+      const current = entry?.runtime ? entry.runtime.snapshot() : sessionPath ? undefined : this.current;
+      if (current && (!sessionPath || (entry && this.registry.isActive(entry)))) {
+        this.current = current;
+        this.emit({ type: "sessions", payload: { current, resync: true } });
+        // Replay only the session in view; other buckets wait for their turn.
+        const ledger = this.sharedView && this.registry.entry(current.graph?.id ?? "") ? this.host.progress : this.progress;
+        for (const progress of ledger.replay(current.graph?.id)) this.emit(progress);
       }
-      case "app.pickProject": {
-        const p = await this.platform.pickProject();
-        if (!p) return null;
-        // The remote workspace stays pooled; its host keeps serving it.
-        this.configure(p);
-        const selected = this.viewRequest;
-        const sessions = await this.sessions();
-        if (selected !== this.viewRequest) throw new Error("Project selection changed");
-        return {
-          project: this.project,
-          sessions,
-          projects: this.rememberProject(sessions),
-          settings: this.settings.bundle(),
-          layout: this.settings.layout(),
-        };
-      }
-      case "app.openExternal":
-        await this.platform.openExternal(String(v.url));
-        return { ok: true };
-      case "app.quit":
-        await this.platform.quit();
-        return { ok: true };
-      case "session.list":
-        return this.sessions().then((sessions) => {
-          if (request === this.viewRequest) this.rememberProject(sessions);
-          return sessions;
-        });
-      case "session.snapshot": {
-        const entry = sessionPath ? this.entryFor(sessionPath)?.entry : this.activeEntry();
-        const current = entry?.runtime ? entry.runtime.snapshot() : sessionPath ? undefined : this.current;
-        if (current && (!sessionPath || (entry && this.registry.isActive(entry)))) {
-          this.current = current;
-          this.emit({ type: "sessions", payload: { current, resync: true } });
-          // Replay only the session in view; other buckets wait for their turn.
-          const ledger = this.owner && this.registry.entry(current.graph?.id ?? "") ? this.owner.progress : this.progress;
-          for (const progress of ledger.replay(current.graph?.id)) this.emit(progress);
-        }
-        return current;
-      }
-      case "session.open": {
-        const p = this.files.managed(String(v.path));
-        const project = this.project!;
-        const files = this.files;
-        const snapshot = await this.registry.open(
-          project,
-          dirname(p),
-          p,
-          error => {
-            const warn = (message: string) => {
-              if (request === this.viewRequest) this.emit({ type: "notice", payload: { level: "warning", message } });
-            };
-            warn(`Read-only session: ${error instanceof Error ? error.message : String(error)}`);
-            return this.fallback(p, files, warn);
-          },
-        );
-        // The registry refuses a snapshot for an entry it no longer owns, and a
-        // concurrent delete or project removal can dispose this one between the
-        // two steps; publishing then would resurrect what was just removed.
-        if (!this.registry.entry(p)) throw new Error("Session was closed while opening");
-        if (request === this.viewRequest && this.registry.isActive(this.registry.entry(p)!))
-          this.current = snapshot;
-        this.rememberSnapshot(project, snapshot);
-        return snapshot;
-      }
-      case "session.import": {
-        const p = await this.platform.pickSession();
-        if (!p) return null;
-        try {
-          await this.projectRuntime.validate(p);
-        } catch (e) { debugLog("controller: session import validation", e); }
-        const imported = this.files.import(p);
-        return { imported, sessions: await this.sessions() };
-      }
-      case "session.rename": {
-        const raw = String(v.path), name = String(v.name);
-        const resolved = this.entryFor(raw);
-        let renamed: SessionSnapshot | undefined;
-        if (resolved?.entry.runtime) {
-          // Renames go through the owning runtime; a static append would race
-          // the background session's own writes.
-          renamed = await resolved.entry.runtime.control({ action: "setName", name }) as SessionSnapshot;
-          if (this.registry.isActive(resolved.entry)) this.current = renamed;
-        }
-        else {
-          // Unopened or read-only sessions append the rename on disk; the
-          // path is either entry-validated or checked against the project in view.
-          const p = resolved?.path ?? this.files.managed(raw);
-          try {
-            await this.projectRuntime.rename(p, name);
-          } catch {
-            this.files.renameAt(p, name);
-          }
-        }
-        if (resolved)
-          this.rememberOwnerProject(resolved.entry, sessions => sessions.map(session =>
-            session.path === resolved.path || session.path === raw
-              ? renamed?.session ?? { ...session, name } : session));
-        const sessions = await this.sessions();
-        this.rememberProject(sessions);
-        return { sessions, current: this.current };
-      }
-      case "session.delete": {
-        const resolved = this.entryFor(String(v.path));
-        const p = resolved?.path ?? this.files.managed(String(v.path));
-        if (
-          v.confirmed !== true &&
-          this.settings.bundle().app.confirmDestructiveActions &&
-          !(await this.platform.confirm("Delete this Pi session?", p))
-        )
-          return { cancelled: true, sessions: await this.sessions() };
-        if (resolved?.entry && this.registry.busy(resolved.entry))
-          throw new Error("Stop the running session before deleting it");
-        if (v.pristineOnly === true) {
-          // Undo of "create session" must never destroy a file that grew
-          // content behind the journal's back: only a message-free file may
-          // be unlinked, and anything unreadable counts as grown.
-          let pristine = false;
-          try {
-            pristine = !parseSessionJsonl(readFileSync(p, "utf8")).entries.some(e => e.type === "message");
-          } catch {}
-          if (!pristine) return { skipped: true, sessions: await this.sessions() };
-        }
-        // Disposal drains an open still in flight for this file — its late
-        // settlement would otherwise resurrect the deleted session — and the
-        // unlink runs inside the blocked window so no new open can build a
-        // runtime between the close and the missing file.
-        await this.registry.dispose(p, () => this.files.deleteAt(p));
-        // A racing open can have settled the view during the drain; capture
-        // the viewed path only now so that view still clears.
-        const currentPath = this.current?.session.path;
-        const deletingCurrent = Boolean(currentPath && canonicalPath(currentPath) === p);
-        if (resolved)
-          this.rememberOwnerProject(resolved.entry, sessions => sessions.filter(
-            session => session.path !== p && session.path !== String(v.path),
-          ));
-        if (deletingCurrent) this.current = undefined;
-        const sessions = await this.sessions();
-        this.rememberProject(sessions);
-        this.emit({ type: "sessions", payload: { deletedPath: deletingCurrent ? currentPath : String(v.path), sessions } });
-        return { sessions };
-      }
-      // Like the provider catalog/login UI, balances use this desktop's
-      // credentials even while the selected project runs on SSH or WSL.
-      case "usage.balances": {
-        const queries = this.settings.bundle().app.usage?.balanceQueries ?? {};
-        const runtime = await this.projectRuntime.modelRuntime();
-        const providers = runtime.getProviders().filter((p: { id: string }) => !v.provider || p.id === v.provider);
-        const balances = await Promise.all(providers.map(async (p: { id: string; name: string; baseUrl?: string }) => {
-          const signal = AbortSignal.timeout(8000);
-          try { if (!await runtime.checkAuth(p.id, { signal })) return undefined; }
-          catch { return { provider: p.id, name: p.name, amounts: [], error: signal.aborted ? "timeout" : "credentials" }; }
-          const model = runtime.getAllModels(p.id)[0];
-          return this.providerBalances.read({ provider: p.id, name: p.name, baseUrl: model?.baseUrl ?? p.baseUrl,
-            query: queries[p.id], auth: async signal => (await runtime.getAuth(model ?? p.id, { signal }))?.auth }, v.refresh === true, signal);
-        }));
-        return balances.filter(Boolean);
-      }
-      case "usage.overview": {
-        const bundle = this.settings.bundle();
-        const project = this.project;
-        const scans =
-          v.scope === "all"
-            ? this.usageScans(bundle)
-            : project && !project.remote && this.files.dir
-              ? [...this.files.dirs.map(dir => ({
-                  project: {
-                    id: projectId(project),
-                    name: project.name,
-                    path: project.path,
-                  },
-                  dir,
-                })), ...this.pixieUsageScans()]
-              : undefined;
-        return this.projectRuntime.usageOverview(
-          v.range as UsageRange,
-          bundle.app.usage?.unbilledProviders ?? [],
-          scans,
-          v as UsageFilters,
-        );
-      }
-      case "library.pin":
-      case "library.archiveSession":
-      case "library.archiveProject": {
-        if (route === "library.pin") this.library.setSessionPinned(String(v.path), v.pinned === true);
-        else if (route === "library.archiveSession") this.library.setSessionArchived(String(v.path), v.archived === true);
-        else this.library.setProjectArchived(String(v.id), v.archived === true);
-        return {
-          // Only a locally open project has a live list here; a remote workspace
-          // keeps the list the renderer already holds, and every mark still rides
-          // back on the decorated project groups.
-          sessions: this.project && !this.project.remote ? await this.sessions() : undefined,
-          projects: this.projectGroups(),
-        };
-      }
-      case "agent.control": {
-        const target = sessionPath ? this.entryFor(sessionPath)?.entry : undefined;
-        if (sessionPath && !target) throw new Error("Target session is not open");
-        const owner = target ? projectId(target.project) : this.project ? projectId(this.project) : "";
-        const startsWork = ["prompt", "promptAt", "steer", "followUp", "bash", "compact"].includes(String(v.action));
-        if (startsWork && this.gitSwitches.has(owner)) throw new Error("Wait for the Git branch switch to finish");
-        if (startsWork) this.pendingAgentControls.set(owner, (this.pendingAgentControls.get(owner) ?? 0) + 1);
-        try {
-          const { result: r, entry } = await this.controlAgent(v as unknown as AgentControl, sessionPath);
-          if (request === this.viewRequest && r && typeof r === "object" && "projection" in r && entry && this.registry.isActive(entry)) {
-            this.current = r as SessionSnapshot;
-            // Mutating actions append entries after the last agent event (e.g.
-            // the node-footer usage record written when a prompt settles), and
-            // the invoke reply only reaches the page that started the action —
-            // a page reloaded mid-run loses it. Broadcast so every attached
-            // renderer converges on the settled state. A background run's reply
-            // carries its own snapshot and never drives the view.
-            this.emit({ type: "sessions", payload: { current: this.current } });
-          }
-          return r;
-        } finally {
-          if (startsWork) {
-            const remaining = this.pendingAgentControls.get(owner)! - 1;
-            if (remaining) this.pendingAgentControls.set(owner, remaining);
-            else this.pendingAgentControls.delete(owner);
-          }
-        }
-      }
-      case "workspace.tree":
-        return this.workspace.tree(String(v.path ?? ""));
-      case "workspace.directories":
-        return this.workspace.directories(String(v.path));
-      case "workspace.open": {
-        const path = this.workspace.directories(String(v.path)).path;
-        this.configure(path);
-        return { path };
-      }
-      case "workspace.read":
-        return this.workspace.read(String(v.path));
-      case "workspace.write":
-        return this.workspace.write(String(v.path), String(v.content));
-      case "git.status":
-        return this.git.status();
-      case "git.branches":
-        return this.git.branches();
-      case "git.switch": {
-        const project = this.project!;
-        if (v.cwd !== project.path) throw new Error("Project changed; choose the Git branch again");
-        const owner = projectId(project);
-        if (this.gitSwitches.has(owner)) throw new Error("Wait for the Git branch switch to finish");
-        if (this.registry.hasBusy(owner) || this.pendingAgentControls.has(owner))
-          throw new Error("Stop running tasks in this project before switching Git branches");
-        this.gitSwitches.add(owner);
-        try {
-          return await new GitService(project.path).switchBranch(String(v.branch));
-        } finally { this.gitSwitches.delete(owner); }
-      }
-      case "git.diff":
-        return this.git.diff(v.path as string | undefined, Boolean(v.staged));
-      case "changes.read": {
-        const runtime = this.activeEntry()?.runtime;
-        if (!runtime) throw new Error("No Pi session open");
-        const snapshot = runtime.snapshot();
-        if (snapshot.session.path !== v.session) throw new Error("Session changed; reopen the file change");
-        return readFileChange(snapshot.session.path, runtime.fullEntries(), String(v.ref));
-      }
-      case "shell.run": {
-        const command = String(v.command);
-        const trust =
-          this.settings.bundle().effective.defaultProjectTrust ?? "ask";
-        if (trust === "never") throw new Error("Shell is disabled for this project");
-        if (
-          trust !== "always" &&
-          !(await this.platform.confirm("Run this command?", command))
-        )
-          return {
-            id: "",
-            command,
-            output: "",
-            exitCode: null,
-            cancelled: true,
-            truncated: false,
+      return current;
+    },
+    "session.open": async (v, request) => {
+      const project = this.project!;
+      const files = this.files;
+      const p = files.managed(v.path);
+      if (request !== this.viewRequest) throw new Error("Project selection changed");
+      const snapshot = await this.registry.open(
+        project,
+        dirname(p),
+        p,
+        error => {
+          const warn = (message: string) => {
+            if (request === this.viewRequest) this.emit({ type: "notice", payload: { level: "warning", message } });
           };
-        return this.shell.run(command);
+          warn(`Read-only session: ${error instanceof Error ? error.message : String(error)}`);
+          return this.fallback(p, files, warn);
+        },
+      );
+      // The registry refuses a snapshot for an entry it no longer owns, and a
+      // concurrent delete or project removal can dispose this one between the
+      // two steps; publishing then would resurrect what was just removed.
+      if (!this.registry.entry(p)) throw new Error("Session was closed while opening");
+      if (request === this.viewRequest && this.registry.isActive(this.registry.entry(p)!))
+        this.current = snapshot;
+      this.rememberSnapshot(project, snapshot);
+      return snapshot;
+    },
+    "session.import": async () => {
+      const p = await this.platform.pickSession();
+      if (!p) return null;
+      try {
+        await this.projectRuntime.validate(p);
+      } catch (e) { debugLog("controller: session import validation", e); }
+      const imported = this.files.import(p);
+      return { imported, sessions: await this.sessions() };
+    },
+    "session.rename": async (v) => {
+      const raw = v.path, name = v.name;
+      const resolved = this.entryFor(raw);
+      let renamed: SessionSnapshot | undefined;
+      if (resolved?.entry.runtime) {
+        // Renames go through the owning runtime; a static append would race
+        // the background session's own writes.
+        renamed = await resolved.entry.runtime.control({ action: "setName", name }) as SessionSnapshot;
+        if (this.registry.isActive(resolved.entry)) this.current = renamed;
       }
-      case "shell.abort":
-        return { aborted: this.shell.abort(String(v.id)) };
-      case "terminal.create": {
-        const trust =
-          this.settings.bundle().effective.defaultProjectTrust ?? "ask";
-        if (trust === "never")
-          throw new Error("Terminal is disabled for this project");
-        return this.shell.create(Number(v.cols), Number(v.rows));
+      else {
+        // Unopened or read-only sessions append the rename on disk; the
+        // path is either entry-validated or checked against the project in view.
+        const p = resolved?.path ?? this.files.managed(raw);
+        try {
+          await this.projectRuntime.rename(p, name);
+        } catch {
+          this.files.renameAt(p, name);
+        }
       }
-      case "terminal.write":
-        this.shell.writeTerminal(String(v.id), String(v.data));
-        return { ok: true };
-      case "terminal.resize":
-        this.shell.resizeTerminal(String(v.id), Number(v.cols), Number(v.rows));
-        return { ok: true };
-      case "terminal.kill":
-        return { killed: this.shell.killTerminal(String(v.id)) };
-      case "settings.get":
-        return this.settings.bundle();
-      case "settings.update": {
-        const previousDir = this.project
-          ? configuredSessionDir(this.project.path, this.settings.bundle())
-          : null;
-        const b =
-          v.scope === "app"
-            ? this.settings.update(v.patch as Record<string, unknown>)
-            : await this.settings.updatePi(
-                v.scope as "global" | "project",
-                v.patch as Record<string, unknown>,
-              );
-        if (v.scope === "app" && Object.hasOwn(v.patch as object, "promptCustomization"))
-          await this.pool.syncPromptCustomization();
-        if (v.scope === "global" && Object.hasOwn(v.patch as object, "conversationArchive"))
-          for (const entry of this.registry.liveEntries())
-            entry.runtime?.setConversationArchiveEnabled(b.piGlobal.conversationArchive?.enabled !== false);
-        if (v.scope === "project" && this.project) {
-          const project = this.project;
-          const d = configuredSessionDir(project.path, b);
-          this.files = new SessionFiles(project.path, d, sessionReadDirs(project.path, d));
-          if (d !== previousDir) {
-            // Entries point at the old directory; they cannot survive the move.
-            // Awaiting keeps the view from restoring an entry that is closing,
-            // and the drain may outlast a switch to another project.
-            await this.registry.disposeProject(projectId(project)).catch(() => {});
-            if (this.project === project) {
-              this.projectRuntime.setProject(project.path, d);
-              this.current = this.restoreCurrent();
-            }
+      if (resolved)
+        this.rememberOwnerProject(resolved.entry, sessions => sessions.map(session =>
+          session.path === resolved.path || session.path === raw
+            ? renamed?.session ?? { ...session, name } : session));
+      const sessions = await this.sessions();
+      this.rememberProject(sessions);
+      return { sessions, current: this.current };
+    },
+    "session.delete": async (v) => {
+      const resolved = this.entryFor(v.path);
+      const p = resolved?.path ?? this.files.managed(v.path);
+      if (!await confirmDeletion(this.platform, this.settings.bundle(), p, v.confirmed))
+        return { cancelled: true, sessions: await this.sessions() };
+      if (resolved?.entry && this.registry.busy(resolved.entry))
+        throw new Error("Stop the running session before deleting it");
+      if (v.pristineOnly === true) {
+        // Undo of "create session" must never destroy a file that grew
+        // content behind the journal's back: only a message-free file may
+        // be unlinked, and anything unreadable counts as grown.
+        let pristine = false;
+        try {
+          pristine = !parseSessionJsonl(readFileSync(p, "utf8")).entries.some(e => e.type === "message");
+        } catch {}
+        if (!pristine) return { skipped: true, sessions: await this.sessions() };
+      }
+      // Disposal drains an open still in flight for this file — its late
+      // settlement would otherwise resurrect the deleted session — and the
+      // unlink runs inside the blocked window so no new open can build a
+      // runtime between the close and the missing file.
+      await this.registry.dispose(p, () => this.files.deleteAt(p));
+      // A racing open can have settled the view during the drain; capture
+      // the viewed path only now so that view still clears.
+      const currentPath = this.current?.session.path;
+      const deletingCurrent = Boolean(currentPath && canonicalPath(currentPath) === p);
+      if (resolved)
+        this.rememberOwnerProject(resolved.entry, sessions => sessions.filter(
+          session => session.path !== p && session.path !== v.path,
+        ));
+      if (deletingCurrent) this.current = undefined;
+      const sessions = await this.sessions();
+      this.rememberProject(sessions);
+      this.emit({ type: "sessions", payload: { deletedPath: deletingCurrent ? currentPath : v.path, sessions } });
+      return { sessions };
+    },
+    "agent.control": async (v, request, sessionPath) => {
+      const target = sessionPath ? this.entryFor(sessionPath)?.entry : undefined;
+      if (sessionPath && !target) throw new Error("Target session is not open");
+      const owner = target ? projectId(target.project) : this.project ? projectId(this.project) : "";
+      const startsWork = ["prompt", "promptAt", "steer", "followUp", "bash", "compact"].includes(v.action);
+      if (startsWork && this.host.gitSwitches.has(owner)) throw new Error("Wait for the Git branch switch to finish");
+      if (startsWork) this.host.pendingAgentControls.set(owner, (this.host.pendingAgentControls.get(owner) ?? 0) + 1);
+      try {
+        const { result: r, entry } = await this.controlAgent(v, sessionPath);
+        if (request === this.viewRequest && r && typeof r === "object" && "projection" in r && entry && this.registry.isActive(entry)) {
+          this.current = r as SessionSnapshot;
+          // Mutating actions append entries after the last agent event (e.g.
+          // the node-footer usage record written when a prompt settles), and
+          // the invoke reply only reaches the page that started the action —
+          // a page reloaded mid-run loses it. Broadcast so every attached
+          // renderer converges on the settled state. A background run's reply
+          // carries its own snapshot and never drives the view.
+          this.emit({ type: "sessions", payload: { current: this.current } });
+        }
+        return r;
+      } finally {
+        if (startsWork) {
+          const remaining = this.host.pendingAgentControls.get(owner)! - 1;
+          if (remaining) this.host.pendingAgentControls.set(owner, remaining);
+          else this.host.pendingAgentControls.delete(owner);
+        }
+      }
+    },
+  } satisfies Partial<RouteHandlers>;
+
+  private readonly remoteRoutes = {
+    "wsl.list": async () => {
+      return WslHostClient.distributions();
+    },
+    "wsl.names": async () => {
+      return WslHostClient.names();
+    },
+    "ssh.list": async () => {
+      return listSshHosts();
+    },
+    "remote.cancel": async () => {
+      return this.pool.cancelRemote();
+    },
+    "remote.directories": async (v) => {
+      return this.pool.browseDirectories(v);
+    },
+    "remote.deployed": async () => {
+      return this.pool.deployedWorkspaces();
+    },
+    "remote.revoke": async (v) => {
+      return this.pool.revokeDeployedCredentials(v.id);
+    },
+    "wsl.connect": async (v) => {
+      return this.pool.connectWsl(v.distro, v.cwd, v.browse === true);
+    },
+    "ssh.connect": async (v) => {
+      return this.pool.connectSsh(v.host, v.cwd, v.browse === true);
+    },
+    "remote.openProject": async (v) => {
+      return this.pool.openRemoteProject(v.path);
+    },
+    "wsl.disconnect": async (_v, request) => {
+      return this.disconnectWorkspace(request);
+    },
+    "remote.disconnect": async (_v, request) => {
+      return this.disconnectWorkspace(request);
+    },
+  } satisfies Partial<RouteHandlers>;
+
+  private readonly pixieRoutes = {
+    "pixie.ensure": async () => {
+      return this.pixie.ensure();
+    },
+    "pixie.send": async (v) => {
+      // Live turns drive the desktop's visible canvas; headless turns (the
+      // terminal) address the host's session tree without one.
+      const { canvas: mode, ...input } = v;
+      return this.pixie.send(input, mode === "headless" ? this.headlessCanvas() : command => {
+        if (!this.platform.canvas) throw new Error("This client has no canvas");
+        return this.platform.canvas(command);
+      });
+    },
+    "pixie.stop": async () => {
+      return this.pixie.stop();
+    },
+    "pixie.newSession": async () => {
+      return this.pixie.newSession();
+    },
+    "pixie.sessions": async () => {
+      return { sessions: await this.pixie.sessions() };
+    },
+    "pixie.switchSession": async (v) => {
+      return this.pixie.switchSession(v.path);
+    },
+    "pixie.tasks": async () => {
+      return { tasks: this.pixie.tasks.list().reverse().map(({ id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt }) =>
+      ({ id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt })) };
+    },
+    "pixie.previewPrompt": async (v) => {
+      return { text: await this.pixie.promptPreview(v) };
+    },
+    "pixie.reveal": async () => {
+      this.platform.showItemInFolder(pixieWorkspace());
+      return;
+    },
+    "pixie.clearHistory": async () => {
+      if (
+        this.settings.bundle().app.confirmDestructiveActions &&
+        !(await this.platform.confirm("Delete every Pixie conversation and cancel its pending follow-ups?", pixieWorkspace()))
+      )
+        return { cancelled: true };
+      return this.pixie.clearHistory();
+    },
+    "pixie.reload": async () => {
+      return this.pixie.reload();
+    },
+  } satisfies Partial<RouteHandlers>;
+
+  private readonly settingsRoutes = {
+    "usage.balances": async (v) => {
+      const queries = this.settings.bundle().app.usage?.balanceQueries ?? {};
+      const runtime = await this.projectRuntime.modelRuntime();
+      const providers = runtime.getProviders().filter((p: { id: string }) => !v.provider || p.id === v.provider);
+      const balances = await Promise.all(providers.map(async (p: { id: string; name: string; baseUrl?: string }) => {
+        const signal = AbortSignal.timeout(8000);
+        try { if (!await runtime.checkAuth(p.id, { signal })) return undefined; }
+        catch { return { provider: p.id, name: p.name, amounts: [], error: signal.aborted ? "timeout" : "credentials" }; }
+        const model = runtime.getAllModels(p.id)[0];
+        return this.host.providerBalances.read({ provider: p.id, name: p.name, baseUrl: model?.baseUrl ?? p.baseUrl,
+          query: queries[p.id], auth: async signal => (await runtime.getAuth(model ?? p.id, { signal }))?.auth }, v.refresh === true, signal);
+      }));
+      return balances.filter(Boolean);
+    },
+    "usage.overview": async (v) => {
+      const bundle = this.settings.bundle();
+      const project = this.project;
+      const scans =
+        v.scope === "all"
+          ? this.usageScans(bundle)
+          : project && !project.remote && this.files.dir
+            ? [...this.files.dirs.map(dir => ({
+                project: {
+                  id: projectId(project),
+                  name: project.name,
+                  path: project.path,
+                },
+                dir,
+              })), ...this.pixieUsageScans()]
+            : undefined;
+      return this.projectRuntime.usageOverview(
+        v.range as UsageRange,
+        bundle.app.usage?.unbilledProviders ?? [],
+        scans,
+        v as UsageFilters,
+      );
+    },
+    "library.pin": async (v) => {
+      this.library.setSessionPinned(v.path, v.pinned);
+      return this.libraryResult();
+    },
+    "library.archiveSession": async (v) => {
+      this.library.setSessionArchived(v.path, v.archived);
+      return this.libraryResult();
+    },
+    "library.archiveProject": async (v) => {
+      this.library.setProjectArchived(v.id, v.archived);
+      return this.libraryResult();
+    },
+    "settings.get": async () => {
+      return this.settings.bundle();
+    },
+    "settings.update": async (v) => {
+      const previousDir = this.project
+        ? configuredSessionDir(this.project.path, this.settings.bundle())
+        : null;
+      const b =
+        v.scope === "app"
+          ? this.settings.update(v.patch)
+          : await this.settings.updatePi(
+              v.scope as "global" | "project",
+              v.patch,
+            );
+      if (v.scope === "app" && Object.hasOwn(v.patch, "promptCustomization"))
+        await this.pool.syncPromptCustomization();
+      if (v.scope === "global" && Object.hasOwn(v.patch, "conversationArchive"))
+        for (const entry of this.registry.liveEntries())
+          entry.runtime?.setConversationArchiveEnabled(b.piGlobal.conversationArchive?.enabled !== false);
+      if (v.scope === "project" && this.project) {
+        const project = this.project;
+        const d = configuredSessionDir(project.path, b);
+        this.files = new SessionFiles(project.path, d, sessionReadDirs(project.path, d));
+        if (d !== previousDir) {
+          // Entries point at the old directory; they cannot survive the move.
+          // Awaiting keeps the view from restoring an entry that is closing,
+          // and the drain may outlast a switch to another project.
+          await this.registry.disposeProject(projectId(project)).catch(() => {});
+          if (this.project === project) {
+            this.projectRuntime.setProject(project.path, d);
+            this.current = this.restoreCurrent();
           }
         }
-        return b;
       }
-      case "settings.reset": {
-        if (v.scope !== "app") {
-          const bundle = await this.settings.resetPi(v.scope as "global" | "project");
-          if (v.scope === "global") for (const entry of this.registry.liveEntries())
-            entry.runtime?.setConversationArchiveEnabled(bundle.piGlobal.conversationArchive?.enabled !== false);
-          return bundle;
-        }
-        const bundle = this.settings.reset();
-        await this.pool.syncPromptCustomization();
+      return b;
+    },
+    "settings.reset": async (v) => {
+      if (v.scope !== "app") {
+        const bundle = await this.settings.resetPi(v.scope as "global" | "project");
+        if (v.scope === "global") for (const entry of this.registry.liveEntries())
+          entry.runtime?.setConversationArchiveEnabled(bundle.piGlobal.conversationArchive?.enabled !== false);
         return bundle;
       }
-      case "layout.save":
-        this.settings.saveLayout(v.layout as LayoutState);
-        return { ok: true };
-    }
-  }
+      const bundle = this.settings.reset();
+      await this.pool.syncPromptCustomization();
+      return bundle;
+    },
+    "layout.save": async (v) => {
+      this.settings.saveLayout(v.layout);
+      return { ok: true };
+    },
+  } satisfies Partial<RouteHandlers>;
+
+  private readonly workspaceRoutes = {
+    "workspace.tree": async (v) => {
+      return this.workspace.tree(v.path);
+    },
+    "workspace.directories": async (v) => {
+      return this.workspace.directories(v.path);
+    },
+    "workspace.open": async (v) => {
+      const path = this.workspace.directories(v.path).path;
+      this.configure(path);
+      return { path };
+    },
+    "workspace.read": async (v) => {
+      return this.workspace.read(v.path);
+    },
+    "workspace.write": async (v) => {
+      return this.workspace.write(v.path, v.content);
+    },
+    "git.status": async () => {
+      return this.git.status();
+    },
+    "git.branches": async () => {
+      return this.git.branches();
+    },
+    "git.switch": async (v) => {
+      const project = this.project!;
+      if (v.cwd !== project.path) throw new Error("Project changed; choose the Git branch again");
+      const owner = projectId(project);
+      if (this.host.gitSwitches.has(owner)) throw new Error("Wait for the Git branch switch to finish");
+      if (this.registry.hasBusy(owner) || this.host.pendingAgentControls.has(owner))
+        throw new Error("Stop running tasks in this project before switching Git branches");
+      this.host.gitSwitches.add(owner);
+      try {
+        return await new GitService(project.path).switchBranch(v.branch);
+      } finally { this.host.gitSwitches.delete(owner); }
+    },
+    "git.diff": async (v) => {
+      return this.git.diff(v.path, v.staged);
+    },
+    "changes.read": async (v) => {
+      const runtime = this.activeEntry()?.runtime;
+      if (!runtime) throw new Error("No Pi session open");
+      const snapshot = runtime.snapshot();
+      if (snapshot.session.path !== v.session) throw new Error("Session changed; reopen the file change");
+      return readFileChange(snapshot.session.path, runtime.fullEntries(), v.ref);
+    },
+    "shell.run": async (v) => {
+      const command = v.command;
+      const refused = await shellRefusal(this.platform, this.settings.bundle(), command);
+      if (refused) return refused;
+      return this.shell.run(command);
+    },
+    "shell.abort": async (v) => {
+      return { aborted: this.shell.abort(v.id) };
+    },
+    "terminal.create": async (v) => {
+      requireTerminalTrust(this.settings.bundle());
+      return this.shell.create(v.cols, v.rows);
+    },
+    "terminal.write": async (v) => {
+      this.shell.writeTerminal(v.id, v.data);
+      return { ok: true };
+    },
+    "terminal.resize": async (v) => {
+      this.shell.resizeTerminal(v.id, v.cols, v.rows);
+      return { ok: true };
+    },
+    "terminal.kill": async (v) => {
+      return { killed: this.shell.killTerminal(v.id) };
+    },
+  } satisfies Partial<RouteHandlers>;
+
+  private readonly handlers: RouteHandlers = {
+    ...this.appRoutes,
+    ...this.sessionRoutes,
+    ...this.remoteRoutes,
+    ...this.pixieRoutes,
+    ...this.settingsRoutes,
+    ...this.workspaceRoutes,
+  };
+
   /** Graceful shutdown: flush pending history, abort runs, release ownership. */
   closeSessions(): Promise<void> {
     this.flushHistoryRefresh();

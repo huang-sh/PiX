@@ -270,7 +270,7 @@ export function useModels(
     const model = models.value.find((item) => modelKey(item) === selectedModel.value);
     if (!model || !isChatModel(model)) return;
     try {
-      const settings = await desktop.invoke<SettingsBundle>("settings.update", {
+      const settings = await desktop.invoke("settings.update", {
         scope: "global",
         patch: { defaultProvider: model.provider, defaultModel: model.id },
       });

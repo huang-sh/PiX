@@ -22,9 +22,9 @@ async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
   const switched: SessionSnapshot = await api.invoke("pixie.switchSession", { path: "session.jsonl" });
   const imported = await api.invoke("session.import");
   if (imported) imported.imported satisfies string;
-  // Other routes keep working during the incremental migration.
-  const legacy: { ok: boolean } = await api.invoke<{ ok: boolean }>("app.quit");
-  void [opened, sessions, current, page, sent, imageOnly, stopped, preview, customized, legacy, switched];
+  // Desktop commands infer their reply from the same contract.
+  const quit: { ok: boolean } = await api.invoke("app.quit");
+  void [opened, sessions, current, page, sent, imageOnly, stopped, preview, customized, quit, switched];
 
   // @ts-expect-error session.open requires a path payload
   api.invoke("session.open");
@@ -50,7 +50,7 @@ async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
   api.invoke("pixie.stop", { text: "hello" });
   // @ts-expect-error history requests require the byte budget accepted by the validator
   api.invoke("session.branchWindow", { session: "session.jsonl", limit: 40 });
-  // @ts-expect-error the unknown route must not match the legacy overload
+  // @ts-expect-error the route name must appear in the desktop contract
   api.invoke("session.missing");
   const uncertainRoute = Math.random() > 0.5 ? "session.open" : "pixie.stop";
   // @ts-expect-error a union route cannot make a required payload optional
@@ -65,6 +65,6 @@ async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
 }
 void checkDesktopRoutes;
 
-type Unmapped = Exclude<Extract<DesktopRoute, `pixie.${string}` | `session.${string}`>, keyof DesktopRouteMap>;
-const allSessionAndPixieRoutesMapped: Unmapped extends never ? true : false = true;
-void allSessionAndPixieRoutesMapped;
+type Unmapped = Exclude<DesktopRoute, keyof DesktopRouteMap>;
+const allRoutesMapped: Unmapped extends never ? true : false = true;
+void allRoutesMapped;

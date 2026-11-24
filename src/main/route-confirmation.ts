@@ -1,0 +1,19 @@
+import type { Platform } from "./controller.js";
+import type { SettingsBundle, ShellResult } from "../shared/types.js";
+
+export function confirmDeletion(platform: Platform, settings: SettingsBundle, path: string, confirmed: boolean | undefined, remote = false) {
+  return confirmed || !settings.app.confirmDestructiveActions
+    || platform.confirm(remote ? "Delete this Pi session in WSL?" : "Delete this Pi session?", path);
+}
+
+export async function shellRefusal(platform: Platform, settings: SettingsBundle, command: string, remote = false): Promise<ShellResult | undefined> {
+  const trust = settings.effective.defaultProjectTrust;
+  if (trust === "never") throw new Error(remote ? "Shell is disabled for this WSL project" : "Shell is disabled for this project");
+  if (trust !== "always" && !await platform.confirm(remote ? "Run this command in WSL?" : "Run this command?", command))
+    return { id: "", command, output: "", exitCode: null, cancelled: true, truncated: false };
+}
+
+export function requireTerminalTrust(settings: SettingsBundle, remote = false) {
+  if (settings.effective.defaultProjectTrust === "never")
+    throw new Error(remote ? "Terminal is disabled for this remote project" : "Terminal is disabled for this project");
+}

@@ -3,7 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DesktopEvent, TerminalEvent, TerminalSession } from "../../../shared/types";
+import type { DesktopEvent, TerminalEvent } from "../../../shared/types";
 import { desktop } from "../../api";
 
 import { activeTheme } from "../../theme";
@@ -45,7 +45,7 @@ function renderEvent(payload: TerminalEvent) {
 
 function onEvent(event: DesktopEvent) {
   if (event.type !== "terminal") return;
-  const payload = event.payload as TerminalEvent;
+  const payload = event.payload;
   if (payload.id === sessionId) return renderEvent(payload);
   if (!sessionId) {
     const events = earlyEvents.get(payload.id) ?? [];
@@ -73,7 +73,7 @@ async function start() {
   await nextTick();
   fitTerminal();
   try {
-    const session = await desktop.invoke<TerminalSession>("terminal.create", {
+    const session = await desktop.invoke("terminal.create", {
       cols: terminal.cols,
       rows: terminal.rows,
     });

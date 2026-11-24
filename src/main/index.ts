@@ -426,7 +426,7 @@ app.whenReady().then(async () => {
         if (route === "theme.syncOverlay") {
           // Renderer-driven: the overlay must flip right after the page paints
           // the new theme (see theme.ts), not a settings round trip earlier.
-          syncWindowTheme((validateRouteInput("theme.syncOverlay", input) as { theme: ThemePreference }).theme);
+          syncWindowTheme(validateRouteInput("theme.syncOverlay", input).theme);
           return { ok: true as const, result: null };
         }
         result = await controller.invoke(route, input);

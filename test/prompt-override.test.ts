@@ -94,10 +94,18 @@ test("picker provenance changes neither the model prompt nor the remote runtime 
 
 test("prompt admission validates persona snapshots", () => {
   const input = { action: "promptAt", requestId: "persona", nodeId: null, text: "hello", promptOverride: { mode: "strict", name: "reviewer", text: persona } };
-  assert.deepEqual(validateRouteInput("agent.control", input).promptOverride, input.promptOverride);
+  {
+    const checked = validateRouteInput("agent.control", input);
+    assert.equal(checked.action, "promptAt");
+    assert.deepEqual(checked.promptOverride, input.promptOverride);
+  }
   for (const promptOverride of [null, { mode: "strict", name: "reviewer", text: " " }, { mode: "unknown", name: "reviewer", text: persona }])
     assert.throws(() => validateRouteInput("agent.control", { ...input, promptOverride }));
-  assert.deepEqual(validateRouteInput("agent.control", { ...input, promptOverride: { off: true } }).promptOverride, { off: true });
+  {
+    const checked = validateRouteInput("agent.control", { ...input, promptOverride: { off: true } });
+    assert.equal(checked.action, "promptAt");
+    assert.deepEqual(checked.promptOverride, { off: true });
+  }
 });
 
 test("pi 1.5 system prompt structure backs each mode", async () => {
@@ -233,7 +241,7 @@ test("controller defaults reach background projects, future sessions and shared 
   process.env.PIX_HOME = home;
   process.env.PI_CODING_AGENT_DIR = join(home, "agent");
   const controller = new MainController(cwd, { ...headlessPlatform });
-  const view = new MainController(cwd, { ...headlessPlatform }, controller);
+  const view = new MainController(cwd, { ...headlessPlatform }, controller.host);
   t.after(async () => {
     await controller.closeAll(); view.detach(); controller.detach();
     if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
@@ -249,21 +257,21 @@ test("controller defaults reach background projects, future sessions and shared 
   await controller.invoke("settings.update", { scope: "app", patch: { promptCustomization: { rules: "New rules" } } });
   assert.deepEqual(controller.settings.bundle().app.promptCustomization, { rules: "New rules" }, "omitted preamble resets instead of merging back");
   const stockPreamble = (await sdkStock()).preamble;
-  const updated = await background.previewSystemPrompt();
+  const updated = await background.main.previewSystemPrompt();
   assert.ok(updated.preamble.startsWith(stockPreamble));
   assert.equal(updated.sections.find(s => s.name === "rules")?.content, "New rules");
   controller.configure(cwd);
-  assert.equal((await background.previewSystemPrompt()).text, updated.text, "restoring a project needs no renderer sync");
+  assert.equal((await background.main.previewSystemPrompt()).text, updated.text, "restoring a project needs no renderer sync");
 
   // A remote client's configuration arrives before it opens any session. All
   // views share the registry's runtime factory and must share this default too.
   await view.invoke("agent.control", { action: "setPromptCustomization", customization: { preamble: "Synced host default" } });
-  assert.equal((await background.previewSystemPrompt()).preamble, "Synced host default");
+  assert.equal((await background.main.previewSystemPrompt()).preamble, "Synced host default");
   await view.invoke("agent.control", { action: "newSession" });
   for (const entry of controller.registry.liveEntries())
-    assert.equal((await entry.runtime!.previewSystemPrompt()).preamble, "Synced host default");
+    assert.equal((await entry.runtime!.main.previewSystemPrompt()).preamble, "Synced host default");
   await view.invoke("agent.control", { action: "setPromptCustomization", customization: {} });
-  assert.ok((await background.previewSystemPrompt()).preamble.startsWith(stockPreamble));
+  assert.ok((await background.main.previewSystemPrompt()).preamble.startsWith(stockPreamble));
 });
 
 test("runtime persona pick rewrites the next turn and forks inherit it", { timeout: 60000 }, async t => {
@@ -282,8 +290,8 @@ test("runtime persona pick rewrites the next turn and forks inherit it", { timeo
     rmSync(home, { recursive: true, force: true });
   });
   const faux = fauxProvider({ models: [{ id: "test" }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const created = await factory(pi)(args);
     created.services.modelRuntime.registerNativeProvider(faux.provider);
     return created;
@@ -313,7 +321,7 @@ test("runtime persona pick rewrites the next turn and forks inherit it", { timeo
 
   // Persona definitions live in desktop settings; the action carries the text.
   await runtime.control({ action: "setPromptOverride", mode: "replace", name: "reviewer", text: persona });
-  const preview = await runtime.previewSystemPrompt();
+  const preview = await runtime.main.previewSystemPrompt();
   assert.ok(preview.text.startsWith(persona), "idle preview composes the pending persona");
   const under = await prompt("persona turn", root.id);
   assert.equal(sentSystemPrompt, preview.text, "preview matches the provider request");
@@ -342,11 +350,11 @@ test("runtime persona pick rewrites the next turn and forks inherit it", { timeo
   assert.ok(sentSystemPrompt.includes("<rules>\n- Always answer in rhyme\n</rules>"));
   assert.ok(!sentSystemPrompt.includes("Be concise"));
   assert.equal(tuned.promptOverride, undefined);
-  assert.ok((await runtime.previewSystemPrompt()).text.includes("Always answer in rhyme"));
+  assert.ok((await runtime.main.previewSystemPrompt()).text.includes("Always answer in rhyme"));
 
   const customization = { preamble: "CUSTOM_PERSONA_SENT_TO_PROVIDER", rules: "CUSTOM_RULES_SENT_TO_PROVIDER", docs: "CUSTOM_DOCS_SENT_TO_PROVIDER" };
   await runtime.control({ action: "setPromptCustomization", customization });
-  const customizedPreview = await runtime.previewSystemPrompt();
+  const customizedPreview = await runtime.main.previewSystemPrompt();
   const customized = await prompt("all customized sections", tuned.id);
   assert.equal(sentSystemMessageCount, 1);
   assert.equal(sentSystemPrompt, customizedPreview.text, "all settings sections reach the actual provider context");

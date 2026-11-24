@@ -1,9 +1,18 @@
 import { agentResultText } from "../shared/agent-stream.js";
 import { debugLog } from "./debug-log.js";
 
+const snapshotEvents = new Set([
+  "agent_start", "message_end", "agent_settled", "queue_update", "entry_appended",
+  "session_info_changed", "compaction_start", "compaction_end",
+]);
+
+export function refreshesSessionSnapshot(type?: string) {
+  return type !== undefined && snapshotEvents.has(type);
+}
+
 // Dispatch every event on the next event-loop turn, outside SDK persistence.
 // Progress strings are immutable: capture them without cloning the growing body.
-export function agentEventForwarder(emit: (event: unknown) => void) {
+export function agentEventForwarder(emit: (event: Record<string, unknown>) => void) {
   let disposed = false;
   return {
     push(event: Record<string, unknown>) {

@@ -72,11 +72,10 @@ test("a connected remote project serves delegation, control and reads over the p
     stopEvents: () => {}, stopDisconnect: () => {}, lastActivity: 0,
   } as never);
 
-  const [host] = [...controller.pixie.tasks["hosts"] as unknown as Set<{ available: (target: { project: ProjectInfo; session: string }) => boolean }>];
-  assert.ok(host, "the controller registered its task host");
-  assert.equal(host.available(target), true, "a connected slot serves the remote target");
+  const hosts = [...controller.pixie.tasks["hosts"]];
+  assert.ok(hosts.some(host => host.available(target)), "a connected slot serves the remote target");
   connected = false;
-  assert.equal(host.available(target), false, "a dropped connection stops serving it");
+  assert.ok(hosts.every(host => !host.available(target)), "a dropped connection stops serving it");
   connected = true;
 
   const journal = controller.pixie.tasks;

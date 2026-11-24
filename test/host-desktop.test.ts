@@ -93,7 +93,10 @@ test("desktop clients share Pixie, receive its events, and protect its active wo
   await until(() => eventsA.some(e => e.type === "pixie") && eventsB.some(e => e.type === "pixie"));
   assert.deepEqual(eventsA.find(e => e.type === "pixie"), event);
   assert.deepEqual(eventsB.find(e => e.type === "pixie"), event);
-  t.mock.getter(host.owner.pixie, "busy", () => true);
+  host.owner.pixie["starting"] = Promise.resolve({} as SessionSnapshot);
+  assert.equal(host.owner.pixie.busy, true);
+  assert.equal((await localHostStatus()).host?.pending, false, "idle Pixie startup can drain during quit");
+  host.owner.pixie["sending"] = true;
   assert.equal((await localHostStatus()).host?.pending, true);
   await a.detach();
   await b.detach();
@@ -476,10 +479,10 @@ test("running remote tasks keep the desktop awake after switching to a local pro
   await desktop.invoke("app.bootstrap");
   await until(() => assertions.at(-1) === true);
   connected = false;
-  host.owner.emit({ type: "remote.connection", payload: { connected: false } });
+  host.owner.emit({ type: "remote.connection", payload: { projectId: "test", connected: false } });
   await until(() => assertions.at(-1) === false);
   connected = true;
-  host.owner.emit({ type: "remote.connection", payload: { connected: true } });
+  host.owner.emit({ type: "remote.connection", payload: { projectId: "test", connected: true } });
   await until(() => assertions.at(-1) === true);
   running = false;
   await desktop.invoke("app.bootstrap");
@@ -729,11 +732,11 @@ test("shared session browser callbacks follow the connected desktop and its repl
   const opened: string[] = [];
   const first = await connect({ ...headlessPlatform, async openExternal(url) { opened.push(`first:${url}`); } }, "desktop");
   const runtime = host.owner.createSessionRuntime({ path: "unused", project: { name: "workspace", path: cwd }, dir: null, lastUsed: 0 });
-  await runtime.openExternal("https://example.invalid/first");
+  await runtime.main.openExternal("https://example.invalid/first");
   const closed = new Promise<void>(resolve => first.onDisconnect(() => resolve()));
   first.close(); await closed;
   await connect({ ...headlessPlatform, async openExternal(url) { opened.push(`second:${url}`); } }, "desktop");
-  await runtime.openExternal("https://example.invalid/second");
+  await runtime.main.openExternal("https://example.invalid/second");
   assert.deepEqual(opened, ["first:https://example.invalid/first", "second:https://example.invalid/second"]);
 });
 
@@ -801,7 +804,7 @@ test("desktops sharing a profile retain independent views across reconnects", as
     assert.equal(Reflect.get(other, "client"), unaffected, "the other desktop must not reconnect");
     assert.equal(unaffected.connected, true);
 
-    const viewCount = Reflect.get(host.owner.registry, "views").size;
+    const viewCount = host.owner.registry.store.views.size;
     await desktop.detach();
     const restarted = await connectDesktop(undefined, desktopClientId(cwd,
       index === 0 ? "/updated/app.asar" : "/source/pix", index === 0), index === 0 ? undefined : desktopClientId(cwd, "", true));
@@ -809,7 +812,7 @@ test("desktops sharing a profile retain independent views across reconnects", as
     assert.equal(invoked, controllers.get(desktop), "a full desktop restart restores its retained view");
     desktops[index] = restarted;
     controllers.set(restarted, invoked);
-    assert.equal(Reflect.get(host.owner.registry, "views").size, viewCount, "restarting must not accumulate orphaned views");
+    assert.equal(host.owner.registry.store.views.size, viewCount, "restarting must not accumulate orphaned views");
     await other.invoke("app.bootstrap");
     assert.equal(Reflect.get(other, "client"), unaffected);
   }
@@ -830,7 +833,7 @@ test("legacy view migration moves ownership once and preserves the new view on l
   const dev = await connectDesktop(undefined, devId, legacyId);
   await dev.invoke("app.bootstrap");
   assert.equal(invoked, retained, "migration must reuse the controller, selection and remote pool");
-  assert.equal(Reflect.get(host.owner.registry, "views").size, 2, "migration must not leave a legacy alias or a new registry view");
+  assert.equal(host.owner.registry.store.views.size, 2, "migration must not leave a legacy alias or a new registry view");
 
   const packaged = await connectDesktop(undefined, legacyId);
   await packaged.invoke("app.bootstrap");
@@ -844,7 +847,7 @@ test("legacy view migration moves ownership once and preserves the new view on l
   const packagedRestarted = await connectDesktop(undefined, legacyId);
   await packagedRestarted.invoke("app.bootstrap");
   assert.equal(invoked, packagedView);
-  assert.equal(Reflect.get(host.owner.registry, "views").size, 3);
+  assert.equal(host.owner.registry.store.views.size, 3);
 });
 
 test("a delayed legacy socket close cannot detach or suspend its migrated view", async t => {
@@ -905,7 +908,7 @@ test("concurrent dev migrations cannot claim the same retained legacy view twice
   for (const desktop of desktops) { await desktop.invoke("app.bootstrap"); views.push(invoked); }
   assert.equal(views.filter(view => view === retained).length, 1);
   assert.notEqual(views[0], views[1]);
-  assert.equal(Reflect.get(host.owner.registry, "views").size, 3);
+  assert.equal(host.owner.registry.store.views.size, 3);
 });
 
 test("an old host without migration support rejects migration without attaching or disconnecting its existing desktop", async t => {
@@ -913,10 +916,10 @@ test("an old host without migration support rejects migration without attaching 
   const legacyId = desktopClientId(cwd, "", true);
   const legacy = await connectDesktop(undefined, legacyId);
   const original = Reflect.get(legacy, "client") as HostClient;
-  const views = Reflect.get(host.owner.registry, "views").size;
+  const views = host.owner.registry.store.views.size;
   await assert.rejects(HostClient.connect({ ...host.address, desktopViewMigration: undefined }, cwd, { ...headlessPlatform },
     desktopClientId(cwd, "/source/pix", false), true, legacyId), /cannot migrate the previous desktop view/);
-  assert.equal(Reflect.get(host.owner.registry, "views").size, views);
+  assert.equal(host.owner.registry.store.views.size, views);
   assert.equal(original.connected, true);
   assert.equal(Reflect.get(legacy, "client"), original);
   assert.ok(await legacy.invoke("app.bootstrap"));
@@ -926,11 +929,11 @@ test("invalid migration identities cannot change ownership of a retained desktop
   const { host, cwd, connectDesktop } = await fixture(t);
   const legacy = await connectDesktop(undefined, "legacy-desktop");
   await legacy.detach();
-  const views = Reflect.get(host.owner.registry, "views").size;
+  const views = host.owner.registry.store.views.size;
   for (const invalid of ["", "invalid/identity", 123])
     await assert.rejects(HostClient.connect(host.address, cwd, { ...headlessPlatform }, "dev-desktop", true, invalid as string), /Invalid previous desktop client identity/);
   await assert.rejects(HostClient.connect(host.address, cwd, undefined, "dev-desktop", true, "legacy-desktop"), /Invalid desktop client identity/);
-  assert.equal(Reflect.get(host.owner.registry, "views").size, views);
+  assert.equal(host.owner.registry.store.views.size, views);
 });
 
 test("desktop quit remains available when the host cannot serve requests", async t => {

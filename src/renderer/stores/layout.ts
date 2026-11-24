@@ -73,7 +73,7 @@ export const useLayoutStore = defineStore("layout", {
     // settings draft snapshots this state when the page opens.
     async updateAppSettings(patch: Record<string, unknown>) {
       this.applySettings(
-        await desktop.invoke<SettingsBundle>("settings.update", { scope: "app", patch }),
+        await desktop.invoke("settings.update", { scope: "app", patch }),
       );
     },
     async setTheme(preference: ThemePreference) {
@@ -83,7 +83,7 @@ export const useLayoutStore = defineStore("layout", {
       this.settings.app.theme = preference;
       applyTheme(preference);
       try {
-        const saved = await desktop.invoke<SettingsBundle>("settings.update", {
+        const saved = await desktop.invoke("settings.update", {
           scope: "app", patch: { theme: preference },
         });
         this.settings.app.theme = saved.app.theme;

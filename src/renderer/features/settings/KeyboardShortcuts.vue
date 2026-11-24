@@ -4,7 +4,6 @@ import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { useI18n } from "vue-i18n";
 import { SHORTCUTS, formatShortcut, shortcutBindings, shortcutConflict, type ShortcutId, type ShortcutOverrides } from "../../../shared/shortcuts";
-import type { SettingsBundle } from "../../../shared/types";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
 import { captureShortcut, isMac } from "../../keyboard-shortcuts";
@@ -107,7 +106,7 @@ async function save() {
   if (error.value) return false;
   busy.value = true;
   try {
-    const settings = await desktop.invoke<SettingsBundle>("settings.update", {
+    const settings = await desktop.invoke("settings.update", {
       scope: "app", patch: { keyboardShortcuts: clone(draft.value) },
     });
     saved.value = clone(settings.app.keyboardShortcuts);

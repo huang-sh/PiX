@@ -33,14 +33,14 @@ async function restore() {
   replaying++;
   const epoch = hostEpoch;
   try {
-    const requests = await desktop.invoke<ExtensionDialog[]>("ui.pending");
+    const requests = await desktop.invoke("ui.pending");
     if (mounted && hostConnected && epoch === hostEpoch) requests.forEach(add);
   } catch { /* The next successful connection triggers another replay. */ }
   finally { if (--replaying === 0) dismissed.clear(); }
 }
 function onEvent(event: DesktopEvent) {
   if (event.type === "host.connection") {
-    hostConnected = (event.payload as { connected: boolean }).connected;
+    hostConnected = (event.payload).connected;
     if (hostConnected) void restore();
     else {
       hostEpoch++;
@@ -49,14 +49,14 @@ function onEvent(event: DesktopEvent) {
     }
     return;
   }
-  if (event.type === "ui.request") add(event.payload as ExtensionDialog);
+  if (event.type === "ui.request") add(event.payload);
   if (event.type === "ui.dismiss") {
-    const { id } = event.payload as { id: string };
+    const { id } = event.payload;
     if (replaying) dismissed.add(id);
     queue.value = queue.value.filter(item => item.id !== id);
   }
   if (event.type === "remote.connection") {
-    const { projectId, connected } = event.payload as { projectId: string; connected: boolean };
+    const { projectId, connected } = event.payload;
     if (connected) { disconnected.delete(projectId); void restore(); }
     else { disconnected.add(projectId); queue.value = queue.value.filter(item => item.projectId !== projectId); }
   }

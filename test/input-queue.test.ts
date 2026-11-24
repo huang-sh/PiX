@@ -21,9 +21,10 @@ async function fixture(t: test.TestContext, configure?: (runtime: GraphRuntime) 
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
   const runtime = new GraphRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  runtime.setConversationArchiveEnabled(false);
   const faux = fauxProvider({ models: [{ id: "test", input: ["text", "image"] }] });
-  const factory = runtime.factory.bind(runtime);
-  runtime.factory = pi => async args => {
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
     const created = await factory(pi)(args);
     created.services.modelRuntime.registerNativeProvider(faux.provider);
     return created;
@@ -69,8 +70,8 @@ test("Follow-up queues can be steered or removed without changing branch, order,
       const { runtime, faux, home } = await fixture(t);
       writeFileSync(join(home, "probe.txt"), "tool result must survive steering");
       if (branch) {
-        runtime.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
-        runtime.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
+        runtime.main.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
+        runtime.main.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
       }
       await runtime.control({ action: "setQueueMode", kind: "followUp", mode });
       let release!: () => void, entered = false;
@@ -138,8 +139,8 @@ test("stopping cancels pending Follow-up messages and never starts another model
   for (const branch of [false, true]) await t.test(branch ? "branch" : "main", async t => {
     const { runtime, faux } = await fixture(t);
     if (branch) {
-      runtime.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
-      runtime.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
+      runtime.main.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
+      runtime.main.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
     }
     let entered = false;
     faux.setResponses([async (_context, options) => {
@@ -174,8 +175,8 @@ test("stopping a run rejects new queued input and edits before the stream become
   const target = { graphId: snapshot.graph!.id, branchId: run.branchId, runId: run.runId };
   await runtime.control({ action: "followUp", text: "before stop", ...target });
   const queuedId = runtime.snapshot().runtime.queuedMessages![0]!.id;
-  const abort = runtime.runtime.session.abort.bind(runtime.runtime.session);
-  runtime.runtime.session.abort = async () => { abortEntered = true; await abortGate; await abort(); };
+  const abort = runtime.main.runtime.session.abort.bind(runtime.main.runtime.session);
+  runtime.main.runtime.session.abort = async () => { abortEntered = true; await abortGate; await abort(); };
   const stopped = runtime.control({ action: "branchAbort", branchId: run.branchId, runId: run.runId });
   try {
     await until(() => abortEntered);
@@ -191,8 +192,8 @@ test("messages queued during final extension hooks are processed before the run 
   let entered = false, held = false, release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const { runtime, faux } = await fixture(t, runtime => {
-    const options = runtime["sessionServicesOptions"].bind(runtime);
-    runtime["sessionServicesOptions"] = (pi, cwd) => {
+    const options = runtime.main["sessionServicesOptions"].bind(runtime.main);
+    runtime.main["sessionServicesOptions"] = (pi, cwd) => {
       const value = options(pi, cwd);
       value.resourceLoaderOptions!.extensionFactories!.push({ name: "held-settlement", factory: extension => {
         extension.on("agent_before_settle", async () => {
@@ -223,8 +224,8 @@ test("a late Follow-up that fails after preflight stays recoverable unless expli
     let failureEntered = false, releaseFailure!: () => void;
     const failureGate = new Promise<void>(resolve => { releaseFailure = resolve; });
     const { runtime, faux } = await fixture(t, runtime => {
-      const options = runtime["sessionServicesOptions"].bind(runtime);
-      runtime["sessionServicesOptions"] = (pi, cwd) => {
+      const options = runtime.main["sessionServicesOptions"].bind(runtime.main);
+      runtime.main["sessionServicesOptions"] = (pi, cwd) => {
         const value = options(pi, cwd);
         value.resourceLoaderOptions!.extensionFactories!.push({ name: "held-settlement-failure", factory: extension => {
           extension.on("agent_before_settle", async () => {
@@ -244,7 +245,7 @@ test("a late Follow-up that fails after preflight stays recoverable unless expli
       await runtime.control({ action: "followUp", text: "keep failed late input", ...target });
       const message = runtime.snapshot().runtime.queuedMessages![0]!;
       // The SDK calls preflightResult before Agent.prompt, which can still reject.
-      runtime.runtime.session.agent.prompt = async () => {
+      runtime.main.runtime.session.agent.prompt = async () => {
         failureEntered = true; await failureGate; throw new Error("simulated failure after preflight");
       };
       release(); await until(() => failureEntered);
@@ -291,8 +292,8 @@ test("closing retains unfinished queued inputs for recovery without automaticall
   for (const branch of [false, true]) await t.test(branch ? "branch" : "main", async t => {
     const { runtime, faux } = await fixture(t);
     if (branch) {
-      runtime.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
-      runtime.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
+      runtime.main.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
+      runtime.main.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
     }
     let entered = false;
     faux.setResponses([async (_context, options) => {
@@ -325,8 +326,8 @@ test("removing or stopping during async input processing cannot deliver later ca
     const modelGate = new Promise<void>(resolve => { releaseModel = resolve; });
     const inputGate = new Promise<void>(resolve => { releaseInput = resolve; });
     const { runtime, faux } = await fixture(t, runtime => {
-      const options = runtime["sessionServicesOptions"].bind(runtime);
-      runtime["sessionServicesOptions"] = (pi, cwd) => {
+      const options = runtime.main["sessionServicesOptions"].bind(runtime.main);
+      runtime.main["sessionServicesOptions"] = (pi, cwd) => {
         const value = options(pi, cwd);
         value.resourceLoaderOptions!.extensionFactories!.push({ name: "slow-input", factory: extension => {
           extension.on("input", async event => {
@@ -368,7 +369,7 @@ test("an undeliverable input moves to recovery when the task ends instead of kee
   let entered = false, release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   faux.setResponses([async () => { entered = true; await gate; return fauxAssistantMessage("original answer"); }]);
-  runtime.runtime.session.followUp = async () => { throw new Error("simulated input failure"); };
+  runtime.main.runtime.session.followUp = async () => { throw new Error("simulated input failure"); };
   try {
     await runtime.control({ action: "promptAt", requestId: "failed-input", nodeId: null, text: "original", provider: "faux", modelId: "test" });
     await until(() => entered);
@@ -390,8 +391,8 @@ test("Steer during Follow-up input processing takes priority before the next mod
     const modelGate = new Promise<void>(resolve => { releaseModel = resolve; });
     const inputGate = new Promise<void>(resolve => { releaseInput = resolve; });
     const { runtime, faux } = await fixture(t, runtime => {
-      const options = runtime["sessionServicesOptions"].bind(runtime);
-      runtime["sessionServicesOptions"] = (pi, cwd) => {
+      const options = runtime.main["sessionServicesOptions"].bind(runtime.main);
+      runtime.main["sessionServicesOptions"] = (pi, cwd) => {
         const value = options(pi, cwd);
         value.resourceLoaderOptions!.extensionFactories!.push({ name: "slow-follow-up", factory: extension => {
           extension.on("input", async event => {
@@ -429,8 +430,8 @@ test("Steer during Follow-up input processing takes priority before the next mod
 
 test("concurrent branches keep their edited queues and cancellation independent", { timeout: 15000 }, async t => {
   const { runtime, faux } = await fixture(t);
-  runtime.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
-  runtime.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
+  runtime.main.runtime.session.sessionManager.appendMessage({ role: "user", content: "parent", timestamp: 1 });
+  runtime.main.runtime.session.sessionManager.appendMessage(fauxAssistantMessage("parent answer"));
   const parent = runtime.snapshot().projection.activeNodeId!;
   let entered = 0, release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

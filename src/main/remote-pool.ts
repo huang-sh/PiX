@@ -1,10 +1,14 @@
+import type { BootstrapData } from "../shared/desktop-routes.js";
+import { confirmDeletion, requireTerminalTrust, shellRefusal } from "./route-confirmation.js";
+import { catalogPolicy, isCatalogControl } from "./catalog-control.js";
+import type { ForwardRoute, RouteRequest } from "../shared/contracts.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { debugLog } from "./debug-log.js";
 import { pixHome } from "./paths.js";
 import type {
-  AgentControl,
+  DirectoryListing,
   BrokerModel,
   DesktopEvent,
   ExtensionDialog,
@@ -18,12 +22,15 @@ import type {
   TerminalSession,
 } from "../shared/types.js";
 import { projectId } from "../shared/types.js";
-import { hasHostWork, type HostHandle, type ProjectRoute } from "../shared/remote-protocol.js";
+import { hasHostWork, type HostHandle } from "../shared/remote-protocol.js";
 import { WslHostClient, RemoteHostUnreachable, HostStarted } from "./wsl-host-client.js";
 import { brokerModelKey, brokerOptions } from "./model-broker.js";
 import { piSdkVersion, type PiRuntime } from "./pi-runtime.js";
 import type { SettingsService } from "./services.js";
 import type { Platform } from "./controller.js";
+
+type RemoteBootstrap = BootstrapData & { project: ProjectInfo };
+type RemoteConnection = RemoteBootstrap | { project: ProjectInfo };
 
 /** Session-scoped control actions whose runtime moves to a new session file. */
 const SESSION_MIGRATING_ACTIONS = ["fork", "clone"];
@@ -223,12 +230,14 @@ export class RemoteWorkspacePool {
     const slot = this.remotePool.get(projectId(project));
     if (!slot) return;
     if (event.type === "ui.request" || event.type === "ui.dismiss") {
-      this.host.emit({ ...event, payload: { ...(event.payload as object), projectId: projectId(project) } });
+      const id = projectId(project);
+      this.host.emit(event.type === "ui.request" ? { ...event, payload: { ...event.payload, projectId: id } }
+        : { ...event, payload: { ...event.payload, projectId: id } });
       return;
     }
     const active = slot === this.active();
     if (event.type === "sessions") {
-      const payload = event.payload as { current?: SessionSnapshot; sessions?: SessionSummary[]; projects?: ProjectGroup[]; deletedPath?: string };
+      const payload = event.payload;
       // A host's history uses host-local project ids; only this workspace's
       // rows belong to the slot, never to the project currently on screen.
       const sessions = payload.sessions ?? payload.projects?.find(record =>
@@ -293,7 +302,7 @@ export class RemoteWorkspacePool {
     }
     await this.syncPromptCustomization(slot.client);
     const [sessions, settings] = await Promise.all([
-      slot.client.request("session.list"),
+      slot.client.request<SessionSummary[]>("session.list"),
       slot.client.request<SettingsBundle>("settings.get"),
     ]);
     if (!this.host.view.isCurrent(request) || slot !== this.active()) throw new Error("Project selection changed");
@@ -666,16 +675,20 @@ export class RemoteWorkspacePool {
       return true;   // cannot prove the host is idle
     }
   }
+  connectWsl(distro: string, cwd: string, browse?: false): Promise<RemoteBootstrap>;
+  connectWsl(distro: string, cwd: string, browse: boolean): Promise<RemoteConnection>;
   async connectWsl(distro: string, cwd: string, browse = false) {
     return this.connectRemote({ kind: "wsl", distro }, cwd, browse);
   }
+  connectSsh(host: string, cwd: string, browse?: false): Promise<RemoteBootstrap>;
+  connectSsh(host: string, cwd: string, browse: boolean): Promise<RemoteConnection>;
   async connectSsh(host: string, cwd: string, browse = false) {
     return this.connectRemote({ kind: "ssh", host }, cwd, browse);
   }
   /** Workspace browsing on a connected-but-uncommitted client. */
   browseDirectories(v: Record<string, unknown>) {
     if (!this.pendingRemote) throw new Error("Connect to a remote host first");
-    return this.pendingRemote.client.request("workspace.directories", v);
+    return this.pendingRemote.client.request<DirectoryListing>("workspace.directories", v);
   }
   async cancelRemote() {
     const attempt = this.remoteAttempt;
@@ -690,10 +703,9 @@ export class RemoteWorkspacePool {
     await (pending.client.reattached ? pending.client.abandon() : pending.client.dispose());
     return { cancelled: true };
   }
-  private async connectRemote(remote: NonNullable<ProjectInfo["remote"]>, cwd: string, browse: boolean): Promise<{
-    project: ProjectInfo; sessions?: SessionSummary[]; projects?: ProjectGroup[];
-    settings?: SettingsBundle; layout?: ReturnType<SettingsService["layout"]>; current?: SessionSnapshot;
-  }> {
+  private connectRemote(remote: NonNullable<ProjectInfo["remote"]>, cwd: string, browse: false): Promise<RemoteBootstrap>;
+  private connectRemote(remote: NonNullable<ProjectInfo["remote"]>, cwd: string, browse: boolean): Promise<RemoteConnection>;
+  private async connectRemote(remote: NonNullable<ProjectInfo["remote"]>, cwd: string, browse: boolean): Promise<RemoteConnection> {
     const request = browse ? undefined : this.host.view.nextRequest();
     // Install the new attempt synchronously, so overlapping requests cannot
     // finish out of order and replace a newer connection.
@@ -920,7 +932,7 @@ export class RemoteWorkspacePool {
     };
     return this.commitRemote(candidate, request);
   }
-  async invokeWsl(route: ProjectRoute, v: Record<string, unknown>, request = this.host.view.request()) {
+  async invokeWsl({ route, input: v }: RouteRequest<ForwardRoute>, request = this.host.view.request(), sessionPath?: string) {
     const slot = this.active();
     if (!slot) throw new Error("Remote host is not connected");
     const { client, project } = slot;
@@ -930,51 +942,25 @@ export class RemoteWorkspacePool {
       slot.settings = settings;
       return this.mergedWslSettings(settings);
     };
-    if (route === "agent.control") {
-      const action = String(v.action);
-      if (action === "getProviders" || action === "getModels" || action === "getCustomModels" || action === "discoverModels")
-        return this.host.projectRuntime.control(v as unknown as AgentControl);
-      if (action === "loginApiKey" || action === "loginOAuth" || action === "refreshModels" || action === "addCustomModel" || action === "addCustomModels" || action === "updateCustomModel") {
-        const result = await this.host.projectRuntime.control(v as unknown as AgentControl);
-        await this.syncModelBroker(client);
-        // Credential and definition changes re-deploy so the host stays autonomous.
-        if (action !== "loginOAuth" && action !== "refreshModels")
-          await this.deployCredentials(client, projectId(project)).catch(() => {});
-        return result;
-      }
-      if (action === "logout") {
-        const result = await this.host.projectRuntime.control(v as unknown as AgentControl);
-        await this.syncModelBroker(client);
-        await this.forwardLogout(client, projectId(project), String(v.provider));
+    if (route === "agent.control" && isCatalogControl(v)) {
+      const policy = catalogPolicy[v.action];
+      if (policy !== "host") {
+        const result = await this.host.projectRuntime.control(v);
+        if (policy !== "local") await this.syncModelBroker(client);
+        if (policy === "deploy") await this.deployCredentials(client, projectId(project)).catch(() => {});
+        if (v.action === "logout") await this.forwardLogout(client, projectId(project), v.provider);
         return result;
       }
     }
     if (route === "session.delete") {
-      if (
-        v.confirmed !== true &&
-        this.host.settings.bundle().app.confirmDestructiveActions &&
-        !(await this.host.platform.confirm("Delete this Pi session in WSL?", String(v.path)))
-      )
+      if (!await confirmDeletion(this.host.platform, this.host.settings.bundle(), v.path, v.confirmed, true))
         return { cancelled: true, sessions: await client.request("session.list") };
     } else if (route === "shell.run") {
       const command = String(v.command);
-      const trust = slot.settings.effective.defaultProjectTrust ?? "ask";
-      if (trust === "never") throw new Error("Shell is disabled for this WSL project");
-      if (
-        trust !== "always" &&
-        !(await this.host.platform.confirm("Run this command in WSL?", command))
-      )
-        return {
-          id: "",
-          command,
-          output: "",
-          exitCode: null,
-          cancelled: true,
-          truncated: false,
-        };
+      const refused = await shellRefusal(this.host.platform, slot.settings, command, true);
+      if (refused) return refused;
     } else if (route === "terminal.create") {
-      const trust = slot.settings.effective.defaultProjectTrust ?? "ask";
-      if (trust === "never") throw new Error("Terminal is disabled for this remote project");
+      requireTerminalTrust(slot.settings, true);
       const session = await client.request<TerminalSession>(route, v);
       if (!session?.id)
         throw new Error(
@@ -987,13 +973,13 @@ export class RemoteWorkspacePool {
       if (v.scope === "app") {
         const local =
           route === "settings.update"
-            ? this.host.settings.update(v.patch as Record<string, unknown>)
+            ? this.host.settings.update(v.patch)
             : this.host.settings.reset();
         return { ...this.mergedWslSettings(slot.settings), app: local.app };
       }
       return remoteSettings();
     }
-    const result = await client.request(route, v);
+    const result = await client.request(route, v, undefined, sessionPath);
     if (this.remotePool.get(projectId(project)) !== slot) return result;
     if (route === "session.list" && Array.isArray(result))
       this.host.rememberProject(result as SessionSummary[], project);

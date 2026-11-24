@@ -266,7 +266,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
           if (!Object.keys(patch).length) continue;
           writing = { scope, section: structuredClone(toRaw(sectionFor(scope, draft.value)!)) };
           try {
-            const settings = await desktop.invoke<SettingsBundle>("settings.update", { scope, patch });
+            const settings = await desktop.invoke("settings.update", { scope, patch });
             // applySettings mirrors the merged bundle app-wide; the watcher
             // above folds it into draft and base, keeping queued edits alive.
             layout.applySettings(settings);

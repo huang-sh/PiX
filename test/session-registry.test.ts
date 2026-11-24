@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { MainController, type Platform } from "../src/main/controller.js";
-import { projectId, type ProjectInfo, type SessionSnapshot } from "../src/shared/types.js";
-import { SessionRegistry } from "../src/main/session-registry.js";
+import { projectId, type DesktopEvent, type ProjectInfo, type SessionSnapshot } from "../src/shared/types.js";
+import { SessionStore, SessionRegistry } from "../src/main/session-registry.js";
 import { GraphFiles, encodeSession, type BranchRecord, type SessionData } from "../src/main/graph-files.js";
 
 // Sessions are remembered into PIX_HOME's settings.json, so without an
@@ -285,8 +285,8 @@ function injectFaux(controller: MainController, faux: ReturnType<typeof fauxProv
   const original = controller.createSessionRuntime.bind(controller);
   controller.createSessionRuntime = entry => {
     const runtime = original(entry);
-    const factory = runtime.factory.bind(runtime);
-    runtime.factory = (pi: unknown) => async (args: unknown) => {
+    const factory = runtime.main.factory.bind(runtime.main);
+    runtime.main.factory = (pi: unknown) => async (args: unknown) => {
       const created = await factory(pi as never)(args as never);
       created.services.modelRuntime.registerNativeProvider(faux.provider);
       return created;
@@ -734,7 +734,7 @@ test("the session list and project groups carry running markers that flip back t
     controller.configure(second);
     await controller.invoke("session.list");
     // The run began in view, so its history write is coalesced like a background run's.
-    await until(() => Boolean(controller.projectGroups().find(group => group.project.path === first)?.sessions.some(session => session.path === run.path)));
+    await until(() => Boolean(controller.projectGroups().find(record => record.project.path === first)?.sessions.some(session => session.path === run.path)));
     const group = controller.projectGroups().find(record => record.project.path === first);
     assert.equal(group?.sessions.find(session => session.path === run.path)?.running, true,
       "the marker follows the session into its own project group");
@@ -1305,7 +1305,7 @@ test("a failed open never leaks a superseded winner's dead runtime error", { tim
     // Simulate the interleaving the branch guards: a concurrent open wins the
     // path with a runtime that has died by the time our failed launch's catch
     // looks the entry up again.
-    (controller.registry as unknown as { settled: Map<string, never> }).settled.set(path, {
+    controller.registry.store.settled.set(path, {
       path, project: controller.project!, dir, lastUsed: Date.now(),
       runtime: { async open() {}, snapshot: () => { throw new Error("runtime died"); }, state: () => ({}), async close() {} },
     } as never);
@@ -1336,7 +1336,7 @@ test("a catalog change reaches the sessions that are already open", { timeout: 3
     await controller.invoke("agent.control", { action: "setBrokerProviders", ...catalog });
 
     const projectModels = await controller.projectRuntime.modelRuntime();
-    const entryModels = await entry.runtime!.modelRuntime();
+    const entryModels = await entry.runtime!.main.modelRuntime();
     assert.ok(projectModels.getModel("faux", "faux-1"), "the project runtime registered the model");
     assert.ok(entryModels.getModel("faux", "faux-1"), "the open session sees the updated catalog");
   } finally {
@@ -1409,16 +1409,13 @@ test("a junctioned project keeps one canonical history row and its running marke
 test("eviction never disposes an entry that became active while it was closing another", async () => {
   const project = (id: string): ProjectInfo => ({ name: id, path: `/ws/${id}` });
   const gates = new Map<string, () => void>();
-  const registry = new SessionRegistry({
-    createRuntime: entry => ({
+  const registry = new SessionRegistry(new SessionStore(entry => ({
       open: async () => {},
       close: () => new Promise<void>(resolve => gates.set(entry.path, resolve)),
       snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as unknown as SessionSnapshot,
       state: () => ({ sessionFile: entry.path }),
       busy: false,
-    }) as never,
-    onEvent: () => {},
-  });
+    }) as never), () => {});
   const previousLimit = process.env.PIX_MAX_LIVE_SESSIONS;
   process.env.PIX_MAX_LIVE_SESSIONS = "64";
   const p1 = project("a"), p2 = project("b"), p3 = project("c");
@@ -1456,7 +1453,7 @@ test("eviction never disposes an entry that became active while it was closing a
 test("a newly attached client replays the owner's live progress without waiting for another token", async () => {
   const ws = workspace();
   const owner = new MainController(null, platform);
-  const first = new MainController(ws, platform, owner);
+  const first = new MainController(ws, platform, owner.host);
   let second: MainController | undefined;
   const path = join(first.files.dir!, "live.jsonl");
   const snapshot = { session: { path }, entries: [], projection: { nodes: [], messages: [], edges: [] },
@@ -1465,11 +1462,11 @@ test("a newly attached client replays the owner's live progress without waiting 
     state: () => ({ sessionFile: path, isStreaming: true }), close: async () => {} }) as never;
   try {
     await first.registry.open(first.project!, first.files.dir, path);
-    const progress = { type: "agent", payload: { type: "message_update", graphId: path, branchId: "main", runId: "run",
+    const progress: DesktopEvent = { type: "agent", payload: { type: "message_update", graphId: path, branchId: "main", runId: "run",
       message: { role: "assistant", content: [{ type: "text", text: "Already streamed" }] } } };
     owner.registry.entry(path)!.runtime!.emit(progress);
     first.detach();
-    second = new MainController(ws, platform, owner);
+    second = new MainController(ws, platform, owner.host);
     await second.registry.open(second.project!, second.files.dir, path);
     const received: unknown[] = [];
     second.onEvent(event => { if (event.type === "agent") received.push(event); });
@@ -1484,8 +1481,8 @@ test("a newly attached client replays the owner's live progress without waiting 
 test("host clients share runtimes while selection, explicit reads and detachment remain independent", { timeout: 30000 }, async () => {
   const ws = workspace();
   const owner = new MainController(null, platform);
-  const a = new MainController(ws, platform, owner);
-  const b = new MainController(ws, platform, owner);
+  const a = new MainController(ws, platform, owner.host);
+  const b = new MainController(ws, platform, owner.host);
   const previousLimit = process.env.PIX_MAX_LIVE_SESSIONS;
   process.env.PIX_MAX_LIVE_SESSIONS = "1";
   try {
@@ -1510,7 +1507,7 @@ test("host clients share runtimes while selection, explicit reads and detachment
     assert.ok(owner.registry.entry(run.path)?.runtime, "cloning leaves the source runtime and lock intact");
     assert.ok(JSON.stringify(clone).includes("survived client detach"));
     // An idle session being viewed by another client must survive LRU eviction.
-    const c = new MainController(ws, platform, owner);
+    const c = new MainController(ws, platform, owner.host);
     try {
       await c.invoke("session.open", { path: run.path });
       for (let i = 0; i < 4; i++) await b.invoke("agent.control", { action: "newSession" });

@@ -27,8 +27,8 @@ export class ProgressLedger {
   ingest(e: DesktopEvent) {
     this.record(e);
     if (e.type === "sessions") {
-      this.noteEpoch((e.payload as { current?: SessionSnapshot }).current);
-    } else if (e.type === "remote.connection" && !(e.payload as { connected: boolean }).connected) {
+      this.noteEpoch(e.payload.current);
+    } else if (e.type === "remote.connection" && !e.payload.connected) {
       // A dropped host's runs are dead; local sessions keep their baselines.
       this.forgetHostRuns();
     }

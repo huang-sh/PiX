@@ -1,3 +1,4 @@
+import { validateRouteInput } from "../shared/contracts.js";
 import { SettingsService } from "../main/services.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Platform } from "../main/controller.js";
@@ -118,15 +119,14 @@ export class DesktopHostController {
   }
   /** Warm the host's shared Pixie and model catalog without delaying the window. */
   prewarmPixie(): void {
-    void this.invoke("pixie.ensure").catch(error => debugLog("prewarm: pixie", error));
+    void this.invoke("pixie.ensure", { prewarm: true }).catch(error => debugLog("prewarm: pixie", error));
     void this.invoke("agent.control", { action: "getModels" }).catch(error => debugLog("prewarm: models", error));
   }
   async invoke(route: DesktopRoute, input?: unknown) {
     if (route === "canvas.respond") {
-      const value = input as { id?: unknown; result?: unknown; error?: unknown } | undefined;
-      if (typeof value?.id !== "string" || (value.error !== undefined && typeof value.error !== "string")) throw new Error("Invalid canvas reply");
+      const value = validateRouteInput(route, input);
       const settled = value.error !== undefined
-        ? this.canvasReplies.reject(value.id, new Error(value.error as string))
+        ? this.canvasReplies.reject(value.id, new Error(value.error))
         : this.canvasReplies.resolve(value.id, value.result);
       if (!settled) throw new Error("Canvas request expired");
       return { ok: true };
@@ -148,8 +148,7 @@ export class DesktopHostController {
     }
     if (this.disposed || this.quitting) throw new Error("PiX is quitting");
     if (route === "app.hostRestart") {
-      const { id, force } = input as { id?: unknown; force?: unknown } ?? {};
-      if (typeof id !== "string" || typeof force !== "boolean") throw new Error("Review the host status before restarting it");
+      const { id, force } = validateRouteInput(route, input);
       await (this.restarting ??= restartLocalHost(id, force, this.connectionAbort.signal)
         .then(replacement => replacement.close())
         .finally(() => { this.restarting = undefined; }));

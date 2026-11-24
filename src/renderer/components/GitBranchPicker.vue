@@ -31,7 +31,7 @@ async function load(show: boolean) {
   branches.value = [];
   error.value = "";
   try {
-    const [names] = await Promise.all([desktop.invoke<string[]>("git.branches"), workspace.loadGit()]);
+    const [names] = await Promise.all([desktop.invoke("git.branches"), workspace.loadGit()]);
     if (workspace.project === project && ticket === request) branches.value = names;
   } catch (failure) {
     if (workspace.project === project && ticket === request) error.value = String(failure);
