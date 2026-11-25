@@ -1,4 +1,4 @@
-import { desktopRoutes, type RoutesFor } from "./contracts.js";
+import { desktopRoutes, type RemoteDesktopRoute } from "./contracts.js";
 import type { DesktopEvent, DesktopRoute } from "./types.js";
 
 // Installers compare protocol and product version so outdated hosts are upgraded.
@@ -7,11 +7,11 @@ export const PIX_HOST_VERSION = "0.1.0";
 // Session snapshots and broker contexts include base64 images from prior turns.
 export const MAX_REMOTE_PAYLOAD = 128 * 1024 * 1024;
 
-type HostDesktopRoute = RoutesFor<"host" | "forward">;
-export type ProjectRoute = HostDesktopRoute | "host.activity" | "host.shutdown";
+const hostRoutes = ["host.activity", "host.shutdown"] as const;
+export type ProjectRoute = RemoteDesktopRoute | typeof hostRoutes[number];
 export const PROJECT_ROUTES: readonly ProjectRoute[] = [
-  ...(Object.keys(desktopRoutes) as DesktopRoute[]).filter((route): route is HostDesktopRoute => desktopRoutes[route].target === "host" || desktopRoutes[route].target === "forward"),
-  "host.activity", "host.shutdown",
+  ...(Object.keys(desktopRoutes) as DesktopRoute[]).filter((route): route is RemoteDesktopRoute => desktopRoutes[route].remote),
+  ...hostRoutes,
 ];
 export const isProjectRoute = (value: unknown): value is ProjectRoute =>
   typeof value === "string" &&

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { pixHome } from "./paths.js";
-import { atomic, readJson } from "./services.js";
+import { atomic, readJson } from "./json-file.js";
 
 /**
  * The session library: pins and archives that outlive sessions themselves.

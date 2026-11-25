@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, rmSync, realpathSync, mkdirSync, symlinkSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { MainController, type Platform } from "../src/main/controller.js";
-import type { RawSessionEntry, SessionSnapshot } from "../src/shared/types.js";
+import { projectId, type RawSessionEntry, type SessionSnapshot, type SettingsBundle } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
 import { GraphFiles, durableWrite, encodeSession } from "../src/main/graph-files.js";
 import { archiveProjectDirectories } from "../src/main/conversation-archive.js";
@@ -36,6 +36,78 @@ const platform: Platform = {
   showItemInFolder() {},
   quit() {},
 };
+
+test("remote project hosts run project operations without local coordination", async () => {
+  const project = join(home, "remote-project");
+  mkdirSync(project);
+  const controller = new MainController(project, platform, "remote-project");
+  try {
+    assert.equal(controller.host.pixie, undefined);
+    assert.throws(() => controller.pool, /local host/);
+    assert.deepEqual(await controller.invoke("session.list"), []);
+    assert.deepEqual(await controller.invoke("session.stop", { path: join(project, "missing.jsonl") }), { stopped: false });
+    assert.deepEqual(await controller.invoke("ui.pending"), []);
+    await assert.rejects(controller.invoke("pixie.ensure"), /local host/);
+    await assert.rejects(controller.invoke("settings.reset"), /App settings are local-only/);
+    await assert.rejects(controller.invoke("settings.update", { scope: "unknown", patch: { theme: "light" } }), /App settings are local-only/);
+    const bundle = await controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "sessions" } }) as SettingsBundle;
+    assert.equal(bundle.piProject.sessionDir, "sessions");
+    assert.equal(controller.files.dir, join(project, "sessions"));
+    await controller.invoke("settings.reset", { scope: "project" });
+    assert.notEqual(controller.files.dir, join(project, "sessions"));
+  } finally {
+    await controller.closeAll();
+  }
+});
+
+test("project settings reconfigure only their original project when the view switches", async t => {
+  const first = join(home, "settings-first"), second = join(home, "settings-second");
+  mkdirSync(first);
+  mkdirSync(second);
+  const controller = new MainController(first, platform);
+  const firstId = projectId(controller.project!);
+  const disposed = t.mock.method(controller.registry, "disposeProject");
+  try {
+    const save = controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "moved" } });
+    controller.configure(second);
+    const secondFiles = controller.files;
+    const viewed = await save as SettingsBundle;
+    assert.equal(viewed.paths.project, join(second, ".pi", "settings.json"));
+    assert.equal(viewed.piProject.sessionDir, undefined);
+    assert.equal(controller.settings.bundle(first).piProject.sessionDir, "moved");
+    assert.equal(controller.files, secondFiles);
+    assert.deepEqual(disposed.mock.calls.map(call => call.arguments[0]), [firstId]);
+    assert.equal(controller.settings.bundle().piProject.sessionDir, undefined);
+
+    controller.configure(first);
+    assert.equal(controller.files.dir, join(first, "moved"));
+    const reset = controller.invoke("settings.reset", { scope: "project" });
+    controller.configure(second);
+    const filesAfterSwitch = controller.files;
+    assert.equal((await reset as SettingsBundle).paths.project, join(second, ".pi", "settings.json"));
+    assert.equal(controller.settings.bundle(first).piProject.sessionDir, undefined);
+    assert.equal(controller.files, filesAfterSwitch);
+    assert.deepEqual(disposed.mock.calls.map(call => call.arguments[0]), [firstId, firstId]);
+  } finally {
+    await controller.closeAll();
+  }
+});
+
+test("a remote view whose slot is gone rejects project settings writes locally", async () => {
+  const local = join(home, "local-settings"), remote = join(home, "remote-settings");
+  mkdirSync(local);
+  mkdirSync(remote);
+  const controller = new MainController(local, platform);
+  try {
+    controller.project = { name: "remote", path: remote, remote: { kind: "ssh", host: "example" } };
+    await assert.rejects(controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "wrong-target" } }), /Remote host is not connected/);
+    await assert.rejects(controller.invoke("settings.reset", { scope: "project" }), /Remote host is not connected/);
+    assert.equal(controller.settings.bundle(local).piProject.sessionDir, undefined);
+    assert.equal(controller.settings.bundle(remote).piProject.sessionDir, undefined);
+  } finally {
+    await controller.closeAll();
+  }
+});
 
 test("all-project usage keeps projects whose session directories no longer exist", async () => {
   const controller = new MainController(null, platform);

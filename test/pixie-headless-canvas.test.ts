@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { headlessCanvas, type HeadlessCanvasDeps } from "../src/main/pixie-headless-canvas.js";
 import { canvasCommand } from "../src/shared/canvas.js";
-import { PROJECT_ROUTES } from "../src/shared/remote-protocol.js";
+import { desktopRoutes } from "../src/shared/contracts.js";
 import { projectSession } from "../src/shared/session.js";
 import type { AgentControl, ProjectInfo, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
 
@@ -99,10 +99,10 @@ test("newSession mints a fresh context", async () => {
 });
 
 test("client routes expose the conversational Pixie surface only", () => {
-  for (const route of ["pixie.ensure", "pixie.send", "pixie.stop", "pixie.newSession", "pixie.tasks"])
-    assert.ok((PROJECT_ROUTES as readonly string[]).includes(route), `${route} is client-invokable`);
-  for (const desktopOnly of ["pixie.clearHistory", "pixie.reload", "pixie.previewPrompt", "pixie.reveal"])
-    assert.ok(!(PROJECT_ROUTES as readonly string[]).includes(desktopOnly), `${desktopOnly} stays desktop-only`);
+  for (const route of ["pixie.ensure", "pixie.send", "pixie.stop", "pixie.newSession", "pixie.tasks"] as const)
+    assert.equal(desktopRoutes[route].target, "host", `${route} is a local host operation`);
+  for (const route of ["pixie.clearHistory", "pixie.reload", "pixie.previewPrompt", "pixie.reveal"] as const)
+    assert.equal(desktopRoutes[route].target, "desktop", `${route} stays desktop-only`);
 });
 
 test("session discovery is compact and opening a listed session changes subsequent reads", async () => {

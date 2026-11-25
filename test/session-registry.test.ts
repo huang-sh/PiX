@@ -1151,10 +1151,6 @@ test("changing the session directory disposes every entry before repointing the 
     await controller.invoke("session.open", { path: a });
     await controller.invoke("session.open", { path: b });   // the active entry is the last inserted
 
-    const bundle = controller.settings.bundle();
-    bundle.piProject.sessionDir = "moved";
-    bundle.effective = { ...bundle.effective, sessionDir: "moved" };
-    controller.settings.updatePi = async () => bundle;
     await controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "moved" } });
 
     assert.equal(controller.current, undefined, "the view no longer restores an entry that is closing");

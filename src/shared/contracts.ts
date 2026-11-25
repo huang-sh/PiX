@@ -417,16 +417,24 @@ function controlInput(v: Payload): AgentControl {
 }
 
 type RouteScope = "app" | "project" | "localProject";
-declare const wire: unique symbol;
-function route<Input, Output>() {
-  return <const T extends "client" | "desktop" | "host" | "forward", V extends (v: Payload) => object>(
-    target: T, scope: RouteScope, validate: V,
-  ): { target: T; scope: RouteScope; validate: V; [wire]?: { input: Input; output: Output } } => ({ target, scope, validate });
+function settingsScope(scope: unknown): SettingsScope {
+  return scope === "project" || scope === "global" ? scope : "app";
 }
+
+declare const wire: unique symbol;
+function defineRoute<const Remote extends boolean>(remote: Remote) {
+  return <Input, Output>() => <const T extends "client" | "desktop" | "host" | "forward", V extends (v: Payload) => object>(
+    target: T, scope: RouteScope, validate: V,
+  ): { target: T; scope: RouteScope; validate: V; remote: Remote; [wire]?: { input: Input; output: Output } } =>
+    ({ target, scope, validate, remote });
+}
+const route = defineRoute(false);
+// Running on the local host does not grant access through the remote workspace protocol.
+const remoteRoute = defineRoute(true);
 export type WireContract<R extends DesktopRoute> = NonNullable<typeof desktopRoutes[R][typeof wire]>;
 
 export const desktopRoutes = {
-  "agent.control": route<AgentControl, unknown>()("forward", "app", controlInput),
+  "agent.control": remoteRoute<AgentControl, unknown>()("forward", "app", controlInput),
   "app.bootstrap": route<undefined, BootstrapData>()("desktop", "app", empty),
   "app.forgetProject": route<{ id: string }, ProjectGroup[]>()("desktop", "app", idInput),
   "app.hostRestart": route<{ id: string; force: boolean }, { stopped: boolean }>()("client", "app", v => ({ id: str(v.id, "id"), force: booleanField(v.force, "force") })),
@@ -451,15 +459,15 @@ export const desktopRoutes = {
     return { id: str(v.id, "id"), path: str(v.path, "path") };
   }),
   "canvas.respond": route<{ id: string; result?: unknown; error?: string }, { ok: boolean }>()("client", "app", v => ({ id: str(v.id, "id"), result: v.result, error: str(v.error, "error", true) })),
-  "changes.read": route<{ session: string; ref: string }, string>()("forward", "project", (v) => {
+  "changes.read": remoteRoute<{ session: string; ref: string }, string>()("forward", "project", (v) => {
     return { session: str(v.session, "session"), ref: str(v.ref, "ref") };
   }),
-  "git.branches": route<undefined, string[]>()("forward", "project", empty),
-  "git.diff": route<{ path?: string; staged?: boolean } | undefined, string>()("forward", "project", (v) => {
+  "git.branches": remoteRoute<undefined, string[]>()("forward", "project", empty),
+  "git.diff": remoteRoute<{ path?: string; staged?: boolean } | undefined, string>()("forward", "project", (v) => {
     return { path: str(v.path, "path", true), staged: v.staged === true };
   }),
-  "git.status": route<undefined, GitStatus>()("forward", "project", empty),
-  "git.switch": route<{ cwd: string; branch: string }, GitStatus>()("forward", "project", (v) => {
+  "git.status": remoteRoute<undefined, GitStatus>()("forward", "project", empty),
+  "git.switch": remoteRoute<{ cwd: string; branch: string }, GitStatus>()("forward", "project", (v) => {
     return { branch: str(v.branch, "branch"), cwd: str(v.cwd, "cwd") };
   }),
   "layout.save": route<{ layout: LayoutState }, { ok: boolean }>()("desktop", "app", (v) => {
@@ -474,8 +482,8 @@ export const desktopRoutes = {
   "library.pin": route<{ path: string; pinned: boolean }, LibraryResult>()("desktop", "app", (v) => {
     return { path: str(v.path, "path"), pinned: v.pinned === true };
   }),
-  "memory.indexes": route<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
-  "memory.read": route<MemoryRead, string>()("forward", "localProject", (v) => {
+  "memory.indexes": remoteRoute<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
+  "memory.read": remoteRoute<MemoryRead, string>()("forward", "localProject", (v) => {
     return { path: str(v.path, "path"), ...(v.column === undefined ? {} : { column: integer(v.column, "column", 1, Number.MAX_SAFE_INTEGER) }),
       offset: v.offset === undefined ? 1 : integer(v.offset, "offset", 1, Number.MAX_SAFE_INTEGER),
       limit: v.limit === undefined ? 2000 : integer(v.limit, "limit", 1, Number.MAX_SAFE_INTEGER) };
@@ -525,12 +533,12 @@ export const desktopRoutes = {
   "remote.disconnect": route<undefined, BootstrapData>()("desktop", "app", empty),
   "remote.openProject": route<{ path: string }, BootstrapData>()("desktop", "app", pathInput),
   "remote.revoke": route<{ id: string }, { revoked: string[] }>()("desktop", "app", idInput),
-  "session.branchWindow": route<{ session: string; leafId?: string; limit: number; bytes: number }, SessionHistoryWindow>()("forward", "app", (v) => {
+  "session.branchWindow": remoteRoute<{ session: string; leafId?: string; limit: number; bytes: number }, SessionHistoryWindow>()("forward", "app", (v) => {
     const leafId = str(v.leafId, "leafId", true);
     return { session: str(v.session, "session"), leafId, limit: integer(v.limit, "limit", 1, 500),
       bytes: integer(v.bytes, "bytes", 4 << 20, 64 << 20) };
   }),
-  "session.delete": route<{ path: string; confirmed?: boolean; pristineOnly?: boolean }, { sessions: SessionSummary[]; cancelled?: true; skipped?: true }>()("forward", "project", (v) => {
+  "session.delete": remoteRoute<{ path: string; confirmed?: boolean; pristineOnly?: boolean }, { sessions: SessionSummary[]; cancelled?: true; skipped?: true }>()("forward", "project", (v) => {
     return {
       path: str(v.path, "path"),
       // Set when the renderer already collected an in-app confirmation.
@@ -547,38 +555,29 @@ export const desktopRoutes = {
       index: integer(v.index, "index", 0, Number.MAX_SAFE_INTEGER), epoch: str(v.epoch, "epoch", true), digest, thumbnail: v.thumbnail === true };
   }),
   "session.import": route<undefined, { imported: string; sessions: SessionSummary[] } | null>()("desktop", "project", empty),
-  "session.list": route<undefined, SessionSummary[]>()("forward", "project", empty),
-  "session.open": route<{ path: string; projectOnly?: boolean }, SessionSnapshot>()("forward", "project", (v) => {
+  "session.list": remoteRoute<undefined, SessionSummary[]>()("forward", "project", empty),
+  "session.open": remoteRoute<{ path: string; projectOnly?: boolean }, SessionSnapshot>()("forward", "project", (v) => {
     return { path: str(v.path, "path"), ...(v.projectOnly === true ? { projectOnly: true } : {}) };
   }),
-  "session.prepare": route<{ path: string }, { path: string }>()("forward", "localProject", pathInput),
-  "session.prompts": route<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => {
+  "session.prepare": remoteRoute<{ path: string }, { path: string }>()("forward", "localProject", pathInput),
+  "session.prompts": remoteRoute<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => {
     return { session: str(v.session, "session") };
   }),
-  "session.rename": route<{ path: string; name: string }, { sessions: SessionSummary[]; current?: SessionSnapshot }>()("forward", "project", (v) => {
+  "session.rename": remoteRoute<{ path: string; name: string }, { sessions: SessionSummary[]; current?: SessionSnapshot }>()("forward", "project", (v) => {
     return { path: str(v.path, "path"), name: str(v.name, "name") };
   }),
-  "session.search": route<{ session: string; query: string }, { nodeIds: string[] }>()("forward", "app", (v) => {
+  "session.search": remoteRoute<{ session: string; query: string }, { nodeIds: string[] }>()("forward", "app", (v) => {
     return { session: str(v.session, "session"), query: str(v.query, "query") };
   }),
-  "session.snapshot": route<undefined, SessionSnapshot | undefined>()("forward", "app", empty),
-  "session.stop": route<{ path: string; projectId?: string }, { stopped: boolean }>()("host", "app", (v) => {
+  "session.snapshot": remoteRoute<undefined, SessionSnapshot | undefined>()("forward", "app", empty),
+  "session.stop": remoteRoute<{ path: string; projectId?: string }, { stopped: boolean }>()("host", "app", (v) => {
     return { path: str(v.path, "path"),
       ...(v.projectId === undefined ? {} : { projectId: str(v.projectId, "projectId") }),
     };
   }),
-  "settings.get": route<undefined, SettingsBundle>()("forward", "app", empty),
-  "settings.reset": route<{ scope: SettingsScope }, SettingsBundle>()("forward", "app", (v) => {
-    return {
-      scope:
-        v.scope === "project"
-          ? "project"
-          : v.scope === "global"
-            ? "global"
-            : "app",
-    };
-  }),
-  "settings.update": route<{ scope: SettingsScope; patch: Record<string, unknown> }, SettingsBundle>()("forward", "app", (v) => {
+  "settings.get": remoteRoute<undefined, SettingsBundle>()("forward", "app", empty),
+  "settings.reset": remoteRoute<{ scope: SettingsScope }, SettingsBundle>()("forward", "app", v => ({ scope: settingsScope(v.scope) })),
+  "settings.update": remoteRoute<{ scope: SettingsScope; patch: Record<string, unknown> }, SettingsBundle>()("forward", "app", (v) => {
     const patch = obj(v.patch);
     if (Object.hasOwn(patch, "conversationArchive")) {
       if (v.scope !== "global") throw new Error("conversationArchive is a global setting");
@@ -594,18 +593,10 @@ export const desktopRoutes = {
     if (v.scope !== "project" && v.scope !== "global" && Object.hasOwn(patch, "theme") &&
         patch.theme !== "light" && patch.theme !== "dark" && patch.theme !== "system" && patch.theme !== "teal" && patch.theme !== "peach" && patch.theme !== "paper" && patch.theme !== "graphite")
       throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
-    return {
-      scope:
-        v.scope === "project"
-          ? "project"
-          : v.scope === "global"
-            ? "global"
-            : "app",
-      patch,
-    };
+    return { scope: settingsScope(v.scope), patch };
   }),
-  "shell.abort": route<{ id: string }, { aborted: boolean }>()("forward", "project", idInput),
-  "shell.run": route<{ command: string }, ShellResult>()("forward", "project", (v) => {
+  "shell.abort": remoteRoute<{ id: string }, { aborted: boolean }>()("forward", "project", idInput),
+  "shell.run": remoteRoute<{ command: string }, ShellResult>()("forward", "project", (v) => {
     return { command: str(v.command, "command") };
   }),
   "ssh.connect": route<{ host: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => {
@@ -616,21 +607,21 @@ export const desktopRoutes = {
     };
   }),
   "ssh.list": route<undefined, string[]>()("desktop", "app", empty),
-  "terminal.create": route<{ cols: number; rows: number }, TerminalSession>()("forward", "project", (v) => {
+  "terminal.create": remoteRoute<{ cols: number; rows: number }, TerminalSession>()("forward", "project", (v) => {
     return {
       cols: integer(v.cols, "cols", 2, 500),
       rows: integer(v.rows, "rows", 1, 200),
     };
   }),
-  "terminal.kill": route<{ id: string }, { killed: boolean }>()("forward", "project", idInput),
-  "terminal.resize": route<{ id: string; cols: number; rows: number }, { ok: boolean }>()("forward", "project", (v) => {
+  "terminal.kill": remoteRoute<{ id: string }, { killed: boolean }>()("forward", "project", idInput),
+  "terminal.resize": remoteRoute<{ id: string; cols: number; rows: number }, { ok: boolean }>()("forward", "project", (v) => {
     return {
       id: str(v.id, "id"),
       cols: integer(v.cols, "cols", 2, 500),
       rows: integer(v.rows, "rows", 1, 200),
     };
   }),
-  "terminal.write": route<{ id: string; data: string }, { ok: boolean }>()("forward", "project", (v) => {
+  "terminal.write": remoteRoute<{ id: string; data: string }, { ok: boolean }>()("forward", "project", (v) => {
     return {
       id: str(v.id, "id"),
       data: str(v.data, "data", true) ?? "",
@@ -641,14 +632,14 @@ export const desktopRoutes = {
       throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
     return { theme: v.theme as ThemePreference };
   }),
-  "ui.pending": route<undefined, ExtensionDialog[]>()("host", "app", empty),
-  "ui.respond": route<{ id: string; projectId?: string; value?: string }, boolean>()("host", "app", (v) => {
+  "ui.pending": remoteRoute<undefined, ExtensionDialog[]>()("host", "app", empty),
+  "ui.respond": remoteRoute<{ id: string; projectId?: string; value?: string }, boolean>()("host", "app", (v) => {
     return { id: str(v.id, "id"), value: str(v.value, "value", true), projectId: str(v.projectId, "projectId", true) };
   }),
   "usage.balances": route<{ provider?: string; refresh?: boolean } | undefined, ProviderBalance[]>()("desktop", "app", (v) => {
     return { provider: str(v.provider, "provider", true), refresh: v.refresh === true };
   }),
-  "usage.overview": route<(UsageFilters & { range?: UsageRange; scope?: "all" | "project" }) | undefined, UsageOverview>()("forward", "project", (v) => {
+  "usage.overview": remoteRoute<(UsageFilters & { range?: UsageRange; scope?: "all" | "project" }) | undefined, UsageOverview>()("forward", "project", (v) => {
     if (v.range === "custom") usageDateBounds(str(v.from, "from"), str(v.to, "to"));
     if (v.source !== undefined && (typeof v.source !== "string" || !["all", "canvas", "pixie", "summary"].includes(v.source)))
       throw new Error("Invalid usage source");
@@ -664,13 +655,13 @@ export const desktopRoutes = {
       ...(v.range === "custom" ? { from: v.from, to: v.to } : {}),
     };
   }),
-  "workspace.directories": route<{ path: string }, DirectoryListing>()("forward", "app", pathInput),
-  "workspace.open": route<{ path: string }, { path: string }>()("forward", "app", pathInput),
-  "workspace.read": route<{ path: string }, FileDocument>()("forward", "project", pathInput),
-  "workspace.tree": route<{ path?: string } | undefined, FileNode[]>()("forward", "project", (v) => {
+  "workspace.directories": remoteRoute<{ path: string }, DirectoryListing>()("forward", "app", pathInput),
+  "workspace.open": remoteRoute<{ path: string }, { path: string }>()("forward", "app", pathInput),
+  "workspace.read": remoteRoute<{ path: string }, FileDocument>()("forward", "project", pathInput),
+  "workspace.tree": remoteRoute<{ path?: string } | undefined, FileNode[]>()("forward", "project", (v) => {
     return { path: str(v.path, "path", true) ?? "" };
   }),
-  "workspace.write": route<{ path: string; content: string }, FileDocument>()("forward", "project", (v) => {
+  "workspace.write": remoteRoute<{ path: string; content: string }, FileDocument>()("forward", "project", (v) => {
     return {
       path: str(v.path, "path"),
       content: str(v.content, "content", true) ?? "",
@@ -694,6 +685,9 @@ export type RouteRequest<R extends DesktopRoute = DesktopRoute> = {
 }[R];
 export type RoutesFor<T extends typeof desktopRoutes[DesktopRoute]["target"]> = {
   [R in DesktopRoute]: typeof desktopRoutes[R]["target"] extends T ? R : never
+}[DesktopRoute];
+export type RemoteDesktopRoute = {
+  [R in DesktopRoute]: typeof desktopRoutes[R]["remote"] extends true ? R : never
 }[DesktopRoute];
 export type HostRoute = Exclude<DesktopRoute, RoutesFor<"client">>;
 export function runsOnHost(request: RouteRequest): request is RouteRequest<HostRoute> {

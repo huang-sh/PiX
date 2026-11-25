@@ -19,12 +19,11 @@ import {
   GitService,
   MAX_BINARY_PREVIEW_BYTES,
   SessionFiles,
-  SettingsService,
   ShellService,
   WorkspaceService,
-  bootstrapPixProfile,
-  readJson,
 } from "../src/main/services.js";
+import { bootstrapPixProfile, SettingsService } from "../src/main/settings.js";
+import { readJson } from "../src/main/json-file.js";
 import { projectId } from "../src/shared/types.js";
 import { PiRuntime } from "../src/main/pi-runtime.js";
 const root = resolve(process.cwd(), "test", "workspace");
@@ -459,6 +458,40 @@ test("pi settings writes go through the sdk: merge, replace, freeze, reset", asy
   }
 });
 
+test("project settings update and reset stay with the project selected at invocation", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "pix-settings-target-"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = temp;
+  try {
+    const first = join(temp, "first");
+    const second = join(temp, "second");
+    for (const [project, provider] of [[first, "old"], [second, "other"]] as const) {
+      mkdirSync(join(project, ".pi"), { recursive: true });
+      writeFileSync(join(project, ".pi", "settings.json"), JSON.stringify({ defaultProvider: provider }));
+    }
+
+    const settings = new SettingsService(first);
+    const updating = settings.updatePi("project", { defaultProvider: "new" });
+    settings.setProject(second);
+    const updated = await updating;
+    assert.equal(updated.paths.project, join(first, ".pi", "settings.json"));
+    assert.equal(updated.piProject.defaultProvider, "new");
+    assert.equal(settings.bundle().piProject.defaultProvider, "other");
+
+    settings.setProject(first);
+    const resetting = settings.resetPi("project");
+    settings.setProject(second);
+    const reset = await resetting;
+    assert.equal(reset.paths.project, join(first, ".pi", "settings.json"));
+    assert.deepEqual(reset.piProject, {});
+    assert.equal(settings.bundle().piProject.defaultProvider, "other");
+  } finally {
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test("settings reads follow the file: same-length edits in place, replacement, repair and removal", async () => {
   const temp = mkdtempSync(join(tmpdir(), "pix-read-json-"));
   try {
@@ -492,7 +525,7 @@ test("an unchanged settings file is parsed once and then served from the cache",
   const temp = mkdtempSync(join(tmpdir(), "pix-read-json-cache-"));
   try {
     const file = join(temp, "settings.json");
-    const module = new URL("../src/main/services.js", import.meta.url).href;
+    const module = new URL("../src/main/json-file.js", import.meta.url).href;
     const script = `
       import fs from "node:fs";
       import { syncBuiltinESMExports } from "node:module";

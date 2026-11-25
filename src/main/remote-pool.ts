@@ -26,7 +26,7 @@ import { hasHostWork, type HostHandle } from "../shared/remote-protocol.js";
 import { WslHostClient, RemoteHostUnreachable, HostStarted } from "./wsl-host-client.js";
 import { brokerModelKey, brokerOptions } from "./model-broker.js";
 import { piSdkVersion, type PiRuntime } from "./pi-runtime.js";
-import type { SettingsService } from "./services.js";
+import type { SettingsService } from "./settings.js";
 import type { Platform } from "./controller.js";
 
 type RemoteBootstrap = BootstrapData & { project: ProjectInfo };
@@ -279,6 +279,10 @@ export class RemoteWorkspacePool {
       app: local.app,
       paths: { ...remote.paths, app: local.paths.app },
     };
+  }
+  viewedSettings() {
+    const settings = this.active()?.settings;
+    return settings && this.mergedWslSettings(settings);
   }
   async wslBootstrap() {
     const request = this.host.view.request();

@@ -29,7 +29,7 @@ import { createKeepAwake } from "./power-save.js";
 import { isMacInstallSource, offerMacInstall } from "./mac-install.js";
 import { handleDesktopClose, quitWithHost } from "./host-quit.js";
 import { localHostInstallInProgress } from "../host/client.js";
-import { SettingsService } from "./services.js";
+import { readAppSettings, readPiGlobalSettings } from "./settings.js";
 import type { HostConnectionState } from "../shared/host-protocol.js";
 import { installHttpProxy } from "./http-proxy.js";
 import type { DesktopRoute } from "../shared/types.js";
@@ -57,7 +57,7 @@ let started = false;
 let prewarmTimer: ReturnType<typeof setTimeout> | undefined;
 let currentTheme: ThemePreference = "light";
 const zhUi = () => {
-  const lang = controller.settings.bundle().app.language;
+  const lang = readAppSettings().language;
   return (
     lang === "zh-CN" ||
     (lang === "system" && app.getLocale().startsWith("zh"))
@@ -119,7 +119,7 @@ async function openExternal(url: string) {
   await shell.openExternal(target.href);
 }
 function windowColors() {
-  currentTheme = normalizeTheme(controller.settings.bundle().app.theme);
+  currentTheme = normalizeTheme(readAppSettings().theme);
   return themeColors[resolveTheme(currentTheme, nativeTheme.shouldUseDarkColors)];
 }
 function syncWindowTheme(themeOverride?: ThemePreference) {
@@ -236,7 +236,7 @@ async function create() {
     handleDesktopClose(e, {
       platform: process.platform, quitting: isQuitting,
       installing: localHostInstallInProgress(),
-      closeToTray: controller.settings.bundle().app.closeToTray !== false,
+      closeToTray: readAppSettings().closeToTray !== false,
       hide() { created.hide(); ensureTray(); }, quit() { app.quit(); },
     });
   });
@@ -250,7 +250,7 @@ async function create() {
 }
 app.whenReady().then(async () => {
   if (isMacInstallSource(process.platform, app.isPackaged, app.getPath("exe"))) {
-    const language = new SettingsService(null).bundle().app.language;
+    const language = readAppSettings().language;
     await offerMacInstall({
       zh: language === "zh-CN" || (language === "system" && app.getLocale().startsWith("zh")),
       show: options => dialog.showMessageBox(options),
@@ -404,14 +404,14 @@ app.whenReady().then(async () => {
     win?.webContents.send("pix:event", e);
   });
   closeHttpProxy = installHttpProxy(
-    () => controller.settings.bundle().piGlobal.httpProxy,
+    () => readPiGlobalSettings().httpProxy,
     (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
   );
   // Release awareness runs only in the desktop main process — a remote host
   // serves sessions but must not announce desktop updates itself.
   new UpdateChecker({
     version: () => app.getVersion(),
-    skipped: () => controller.settings.bundle().app.updateSkippedVersion,
+    skipped: () => readAppSettings().updateSkippedVersion,
     emit: (event) => controller.emit(event),
   }).start();
   nativeTheme.on("updated", syncWindowTheme);

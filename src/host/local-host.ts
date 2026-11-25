@@ -5,7 +5,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { HostContext } from "../main/host-context.js";
 import { MainController, type Platform } from "../main/controller.js";
 import { pixHome, canonicalPath } from "../main/paths.js";
-import { bootstrapPixProfile } from "../main/services.js";
+import { bootstrapPixProfile } from "../main/settings.js";
 import { installHttpProxy } from "../main/http-proxy.js";
 import { setConversationArchiveProxyResolver } from "../main/conversation-archive-client.js";
 import { PIX_HOST_VERSION, MAX_REMOTE_PAYLOAD } from "../shared/remote-protocol.js";

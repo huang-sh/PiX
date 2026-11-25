@@ -49,10 +49,10 @@ import {
   managedSessionFile,
   sessionReadDirs,
   SessionFiles,
-  SettingsService,
   ShellService,
   WorkspaceService,
 } from "./services.js";
+import { SettingsService } from "./settings.js";
 export interface Platform {
   canvas?(command: CanvasCommand): Promise<unknown>;
   pickProject(): Promise<string | undefined>;
@@ -91,14 +91,21 @@ export class MainController {
   /** View-independent runtime: model catalog, skills, login — never opens a session. */
   projectRuntime: PiRuntime;
   /** Pixie, the app assistant: app-level, local-only, one session in its own workspace. */
-  get pixie() { return this.host.pixie; }
+  get pixie() {
+    if (!this.host.pixie) throw new Error("Pixie requires the local host");
+    return this.host.pixie;
+  }
   /** Live session runtimes; opening a session switches the view, never closes another. */
   registry: SessionRegistry;
   current?: SessionSnapshot;
   platform: Platform;
   localProjectPath: string | null;
   /** Pooled remote workspaces: slots, connections, recycling, and routing. */
-  pool: RemoteWorkspacePool;
+  private readonly remotePool?: RemoteWorkspacePool;
+  get pool() {
+    if (!this.remotePool) throw new Error("Remote connections require the local host");
+    return this.remotePool;
+  }
   private detachTaskHost?: () => void;
   private viewRequest = 0;
   private remoteImages?: {
@@ -114,21 +121,22 @@ export class MainController {
   });
   /** The client of the remote workspace in view, pooled or freshly connected. */
   get wsl(): WslHostClient | undefined {
-    return this.pool.active()?.client;
+    return this.remotePool?.active()?.client;
   }
   get remoteBrokerModels(): Set<string> {
-    const slot = this.pool.active();
-    return (slot && this.pool.brokerModelsFor(slot.client)) ?? new Set<string>();
+    const slot = this.remotePool?.active();
+    return (slot && this.remotePool?.brokerModelsFor(slot.client)) ?? new Set<string>();
   }
-  constructor(path: string | null, platform: Platform, host?: HostContext) {
+  constructor(path: string | null, platform: Platform, host?: HostContext | "remote-project") {
     path = path ? resolve(path) : null;
     this.localProjectPath = path;
     this.project = path ? { name: basename(path), path } : null;
     this.platform = platform;
     this.settings = new SettingsService(path);
-    this.sharedView = !!host;
-    this.host = host ?? new HostContext(platform, this.settings, entry => this.createSessionRuntime(entry));
-    if (!host) this.host.onEvent(event => {
+    const sharedHost = host === "remote-project" ? undefined : host;
+    this.sharedView = !!sharedHost;
+    this.host = sharedHost ?? new HostContext(platform, this.settings, entry => this.createSessionRuntime(entry), host === "remote-project" ? host : "local");
+    if (!sharedHost) this.host.onEvent(event => {
       if (event.type !== "sessions") this.emit(event);
     });
     this.library = new LibraryService();
@@ -142,7 +150,9 @@ export class MainController {
     this.projectRuntime = new PiRuntime(path, dir, (e) => this.emit(e), (url) => this.platform.openExternal(url), this.dialogs);
     this.projectRuntime.getPromptCustomization = () => this.host.promptCustomization ?? this.settings.bundle().app.promptCustomization;
     this.registry = new SessionRegistry(this.host.registry.store, (entry, event) => this.routeSessionEvent(entry, event));
-    this.pool = new RemoteWorkspacePool({
+    if (host === "remote-project") return;
+
+    this.remotePool = new RemoteWorkspacePool({
       emit: e => this.emit(e),
       platform,
       projectRuntime: this.projectRuntime,
@@ -231,7 +241,7 @@ export class MainController {
     if (pushed.type !== "agent") {
       if (pushed.type === "sessions") {
         const current = pushed.payload.current;
-        if (current) this.pixie.tasks.observe(entry.project, current);
+        if (current) this.host.pixie?.tasks.observe(entry.project, current);
         if (current && !this.registry.isActive(entry)) {
           // A background session settled: refresh history and the list, never the view.
           this.progress.noteEpoch(current);
@@ -265,7 +275,7 @@ export class MainController {
         const snapshot = entry.runtime.snapshot();
         if (this.registry.isActive(entry)) {
           // Task state follows lifecycle events at once; only its history write waits.
-          if (p.type !== "entry_appended") this.pixie.tasks.observe(entry.project, snapshot);
+          if (p.type !== "entry_appended") this.host.pixie?.tasks.observe(entry.project, snapshot);
           this.current = snapshot;
           this.emit({ type: "sessions", payload: { current: snapshot } });
         }
@@ -343,7 +353,7 @@ export class MainController {
       if (runtime.needsReopen) throw new Error(runtime.snapshot().graph?.storageError ?? "Session storage needs recovery");
       return { stopped: Boolean(runs.length) };
     }
-    const slot = owner ? this.pool.slot(owner) : this.pool.active();
+    const slot = owner ? this.remotePool?.slot(owner) : this.remotePool?.active();
     if (slot) {
       if (!slot.client.connected) throw new Error("Remote host is not connected");
       slot.lastActivity = Date.now();
@@ -428,7 +438,7 @@ export class MainController {
     for (const entry of this.registry.liveEntries())
       // Best-effort per session: one stale runtime must not fail the settings reply.
       try { await entry.runtime?.adoptCatalog(input); } catch (e) { debugLog("controller: adoptCatalog", e); }
-    try { await this.pixie.reload(); } catch (e) { debugLog("controller: pixie reload", e); }
+    try { await this.host.pixie?.reload(); } catch (e) { debugLog("controller: pixie reload", e); }
   }
   /**
    * Re-binds an entry whose runtime moved to another session file (fork,
@@ -509,7 +519,7 @@ export class MainController {
     return this.settings.projectHistory().map((record) => ({
       ...record,
       connected: record.project.remote
-        ? Boolean(this.pool.slot(record.id)?.client.connected)
+        ? Boolean(this.remotePool?.slot(record.id)?.client.connected)
         : record.id === active,
       archived: archivedProjects.has(record.id) || undefined,
       // History snapshots embed whatever flags were current when remembered;
@@ -519,7 +529,7 @@ export class MainController {
         pinned: pinned.has(session.path) || undefined,
         archived: archivedSessions.has(session.path) || undefined,
         running: (record.project.remote
-          ? this.pool.slot(record.id)?.client.connected && session.running
+          ? this.remotePool?.slot(record.id)?.client.connected && session.running
           : running.has(session.path)) || undefined,
       })),
     }));
@@ -530,7 +540,7 @@ export class MainController {
     return this.projectGroups();
   }
   rememberSnapshot(project: ProjectInfo | null, snapshot: SessionSnapshot) {
-    if (project) this.pixie.tasks.observe(project, snapshot);
+    if (project) this.host.pixie?.tasks.observe(project, snapshot);
     if (!project) return;
     const old = this.settings.projectHistory().find(
       (record) => record.id === projectId(project),
@@ -546,6 +556,7 @@ export class MainController {
    * separate from the canvas execution sessions of any project.
    */
   private pixieUsageScans(): Array<{ dir: string }> {
+    if (!this.host.pixie) return [];
     return pixieSessionDirs()
       .map(dir => canonicalPath(dir))
       .filter(dir => existsSync(dir))
@@ -722,7 +733,7 @@ export class MainController {
 
   private selectPixieProject(switched = false, viewChange = false) {
     const project = this.project;
-    this.pixie.selectProject(project, async () => {
+    this.host.pixie?.selectProject(project, async () => {
       if (project && (!this.project || projectId(this.project) !== projectId(project))) throw new Error("Project changed");
       const indexes = project ? await this.invoke("memory.indexes") as ProjectMemoryIndex[] : [];
       return pixieProjectMemory(indexes, Boolean(project?.remote));
@@ -745,6 +756,11 @@ export class MainController {
   }
   private async invokeRoute(route: DesktopRoute, raw?: unknown, sessionPath?: string): Promise<unknown> {
     const parsed = parseRoute(route, raw);
+    if (!this.remotePool) {
+      if (!desktopRoutes[route].remote) throw new Error("This route requires the local host");
+      if ((parsed.route === "settings.update" || parsed.route === "settings.reset") && parsed.input.scope === "app")
+        throw new Error("App settings are local-only");
+    }
     const request = route === "session.open" || route === "remote.disconnect" || route === "wsl.disconnect"
       || (parsed.route === "agent.control" && parsed.input.action === "newSession") ? ++this.viewRequest : this.viewRequest;
     if (this.wsl && route === "session.import") throw new Error("Importing sessions into a remote host is not available yet");
@@ -790,17 +806,42 @@ export class MainController {
     };
   }
 
+  private async changePiSettings(scope: "global" | "project", patch?: Record<string, unknown>) {
+    const project = this.project;
+    if (project?.remote) throw new Error("Remote host is not connected");
+    const path = project?.path ?? null;
+    const previousDir = scope === "project" && path ? configuredSessionDir(path, this.settings.bundle(path)) : null;
+    const bundle = patch ? await this.settings.updatePi(scope, patch, path) : await this.settings.resetPi(scope, path);
+    if (scope === "global") {
+      if (!patch || Object.hasOwn(patch, "conversationArchive"))
+        for (const entry of this.registry.liveEntries())
+          entry.runtime?.setConversationArchiveEnabled(bundle.piGlobal.conversationArchive?.enabled !== false);
+    } else if (project && configuredSessionDir(project.path, bundle) !== previousDir) {
+      const id = projectId(project);
+      // Drain the original project's old session directory even if the view moved on.
+      await this.registry.disposeProject(id).catch(error => debugLog("controller: close sessions after settings change", error));
+      if (this.project && projectId(this.project) === id) {
+        const dir = configuredSessionDir(project.path, this.settings.bundle(project.path));
+        this.files = new SessionFiles(project.path, dir, sessionReadDirs(project.path, dir));
+        this.projectRuntime.setProject(project.path, dir);
+        this.current = this.restoreCurrent();
+      }
+    }
+    // The client applies the reply to its current view, which may have moved during the write.
+    return this.project === project ? bundle : this.remotePool?.viewedSettings() ?? this.settings.bundle();
+  }
+
   private readonly appRoutes = {
     "ui.respond": async (v) => {
       if (v.projectId) {
-        const slot = this.pool.slot(v.projectId);
+        const slot = this.remotePool?.slot(v.projectId);
         if (!slot) throw new Error("Remote host is not connected");
         return slot.client.request("ui.respond", { id: v.id, value: v.value });
       }
       return this.dialogs.respond(v.id, v.value);
     },
     "ui.pending": async () => {
-      return [...this.dialogs.list(), ...await this.pool.pendingDialogs()];
+      return [...this.dialogs.list(), ...(await this.remotePool?.pendingDialogs() ?? [])];
     },
     "app.revealSession": async (v) => {
       const record = this.projectGroups().find((record) => record.id === v.id);
@@ -1337,45 +1378,14 @@ export class MainController {
       return this.settings.bundle();
     },
     "settings.update": async (v) => {
-      const previousDir = this.project
-        ? configuredSessionDir(this.project.path, this.settings.bundle())
-        : null;
-      const b =
-        v.scope === "app"
-          ? this.settings.update(v.patch)
-          : await this.settings.updatePi(
-              v.scope as "global" | "project",
-              v.patch,
-            );
-      if (v.scope === "app" && Object.hasOwn(v.patch, "promptCustomization"))
+      if (v.scope !== "app") return this.changePiSettings(v.scope, v.patch);
+      const bundle = this.settings.update(v.patch);
+      if (Object.hasOwn(v.patch, "promptCustomization"))
         await this.pool.syncPromptCustomization();
-      if (v.scope === "global" && Object.hasOwn(v.patch, "conversationArchive"))
-        for (const entry of this.registry.liveEntries())
-          entry.runtime?.setConversationArchiveEnabled(b.piGlobal.conversationArchive?.enabled !== false);
-      if (v.scope === "project" && this.project) {
-        const project = this.project;
-        const d = configuredSessionDir(project.path, b);
-        this.files = new SessionFiles(project.path, d, sessionReadDirs(project.path, d));
-        if (d !== previousDir) {
-          // Entries point at the old directory; they cannot survive the move.
-          // Awaiting keeps the view from restoring an entry that is closing,
-          // and the drain may outlast a switch to another project.
-          await this.registry.disposeProject(projectId(project)).catch(() => {});
-          if (this.project === project) {
-            this.projectRuntime.setProject(project.path, d);
-            this.current = this.restoreCurrent();
-          }
-        }
-      }
-      return b;
+      return bundle;
     },
     "settings.reset": async (v) => {
-      if (v.scope !== "app") {
-        const bundle = await this.settings.resetPi(v.scope as "global" | "project");
-        if (v.scope === "global") for (const entry of this.registry.liveEntries())
-          entry.runtime?.setConversationArchiveEnabled(bundle.piGlobal.conversationArchive?.enabled !== false);
-        return bundle;
-      }
+      if (v.scope !== "app") return this.changePiSettings(v.scope);
       const bundle = this.settings.reset();
       await this.pool.syncPromptCustomization();
       return bundle;
@@ -1488,7 +1498,7 @@ export class MainController {
   /** Full shutdown: local sessions, Pixie, and every pooled host, awaited together. */
   closeAll(): Promise<void> {
     this.dialogs.cancel();
-    return Promise.all([this.closeSessions(), this.pixie.close(), this.pool.closeAllRemote()]).then(() => {});
+    return Promise.all([this.closeSessions(), this.host.pixie?.close(), this.remotePool?.closeAllRemote()]).then(() => {});
   }
   dispose() {
     this.progress.clear();

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SettingsService } from "../src/main/services.js";
+import { SettingsService } from "../src/main/settings.js";
 
 test("shortcut overrides persist atomically, reset independently, and reject invalid writes", () => {
   const directory = mkdtempSync(join(tmpdir(), "pix-shortcuts-"));

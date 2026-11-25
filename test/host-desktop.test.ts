@@ -70,7 +70,9 @@ test("same-version hosts without Pixie support fail explicitly before dispatchin
   const { host, cwd } = await fixture(t);
   const client = await HostClient.connect({ ...host.address, pixieRpc: undefined }, cwd);
   t.after(() => client.close());
-  const ensure = t.mock.method(host.owner.pixie, "ensure", async () => null as unknown as SessionSnapshot);
+  const pixie = host.owner.pixie;
+  assert.ok(pixie);
+  const ensure = t.mock.method(pixie, "ensure", async () => null as unknown as SessionSnapshot);
   await assert.rejects(client.invoke("pixie.ensure"), /host does not support Pixie/);
   await assert.rejects(client.invoke("pixie.send", { text: "hello" }), /host does not support Pixie/);
   assert.equal(ensure.mock.callCount(), 0);
@@ -84,7 +86,9 @@ test("desktop clients share Pixie, receive its events, and protect its active wo
   const eventsA: DesktopEvent[] = [], eventsB: DesktopEvent[] = [];
   a.onEvent(event => eventsA.push(event));
   b.onEvent(event => eventsB.push(event));
-  const ensure = t.mock.method(host.owner.pixie, "ensure", async () => null as unknown as SessionSnapshot);
+  const pixie = host.owner.pixie;
+  assert.ok(pixie);
+  const ensure = t.mock.method(pixie, "ensure", async () => null as unknown as SessionSnapshot);
   await a.invoke("pixie.ensure");
   await b.invoke("pixie.ensure");
   assert.equal(ensure.mock.callCount(), 2);
@@ -93,10 +97,10 @@ test("desktop clients share Pixie, receive its events, and protect its active wo
   await until(() => eventsA.some(e => e.type === "pixie") && eventsB.some(e => e.type === "pixie"));
   assert.deepEqual(eventsA.find(e => e.type === "pixie"), event);
   assert.deepEqual(eventsB.find(e => e.type === "pixie"), event);
-  host.owner.pixie["starting"] = Promise.resolve({} as SessionSnapshot);
-  assert.equal(host.owner.pixie.busy, true);
+  pixie["starting"] = Promise.resolve({} as SessionSnapshot);
+  assert.equal(pixie.busy, true);
   assert.equal((await localHostStatus()).host?.pending, false, "idle Pixie startup can drain during quit");
-  host.owner.pixie["sending"] = true;
+  pixie["sending"] = true;
   assert.equal((await localHostStatus()).host?.pending, true);
   await a.detach();
   await b.detach();
@@ -108,7 +112,9 @@ test("Pixie canvas requests return to the sending window and reject disconnected
   const { host, connectDesktop } = await fixture(t);
   const a = await connectDesktop({ ...headlessPlatform }, "canvas-a");
   const b = await connectDesktop({ ...headlessPlatform }, "canvas-b");
-  t.mock.method(host.owner.pixie, "send", async (...[_input, canvas]: Parameters<typeof host.owner.pixie.send>) => {
+  const pixie = host.owner.pixie;
+  assert.ok(pixie);
+  t.mock.method(pixie, "send", async (...[_input, canvas]: Parameters<typeof pixie.send>) => {
     assert.ok(typeof canvas === "function");
     return await canvas({ action: "inspect" }) as SessionSnapshot;
   });

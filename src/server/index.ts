@@ -6,7 +6,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { MainController, type Platform } from "../main/controller.js";
 import { setDebugLogEnabled } from "../main/debug-log.js";
 import { pixHome } from "../main/paths.js";
-import { bootstrapPixProfile } from "../main/services.js";
+import { bootstrapPixProfile } from "../main/settings.js";
 import { enrichLoginPath } from "./login-env.js";
 import { installHttpProxy } from "../main/http-proxy.js";
 import {
@@ -96,7 +96,7 @@ async function serve() {
   };
   await enrichLoginPath();
   bootstrapPixProfile(pixHome());
-  const controller = new MainController(cwd, platform);
+  const controller = new MainController(cwd, platform, "remote-project");
   const closeHttpProxy = installHttpProxy(() => controller.settings.bundle().piGlobal.httpProxy);
   const { VERSION: piVersion } = await controller.projectRuntime.pi();
   const token = randomBytes(32).toString("base64url");
@@ -231,12 +231,6 @@ async function serve() {
           (request.sessionPath !== undefined && (typeof request.sessionPath !== "string" || !request.sessionPath))
         )
           throw new Error("Invalid remote request");
-        if (
-          (request.route === "settings.update" ||
-            request.route === "settings.reset") &&
-          (request.input as { scope?: unknown } | undefined)?.scope === "app"
-        )
-          throw new Error("App settings are local-only");
         if (
           request.route === "agent.control" &&
           ["loginApiKey", "logout"].includes(

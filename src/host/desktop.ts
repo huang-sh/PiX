@@ -1,14 +1,14 @@
 import { validateRouteInput } from "../shared/contracts.js";
-import { SettingsService } from "../main/services.js";
+import { readAppSettings } from "../main/settings.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Platform } from "../main/controller.js";
-import type { DesktopEvent, DesktopRoute, SessionSnapshot } from "../shared/types.js";
+import type { DesktopEvent, DesktopRoute, ProjectInfo, SessionSnapshot } from "../shared/types.js";
 import type { SessionUpdate } from "../shared/session-updates.js";
 import { PendingRequests } from "../main/pending-requests.js";
 import { connectLocalHost, localHostStatus, restartLocalHost, type HostClient } from "./client.js";
 import { debugLog, logFile } from "../main/debug-log.js";
 import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { canvasCommand, type CanvasCommand } from "../shared/canvas.js";
 
 /** Packaged clients keep their existing identity; dev worktrees own separate views. */
@@ -19,7 +19,7 @@ export function desktopClientId(userData: string, appPath: string, isPackaged: b
 
 /** Electron retains OS integration while the independent host owns execution. */
 export class DesktopHostController {
-  readonly settings: SettingsService;
+  private projectPath: string | null;
   private listeners = new Set<(event: DesktopEvent) => void>();
   private sessionPath?: string;
   private disposed = false;
@@ -31,7 +31,7 @@ export class DesktopHostController {
   private canvasReplies = new PendingRequests(() => randomUUID());
   hostShutdownRequested = false;
   private constructor(private client: HostClient | undefined, path: string | null, private platform: Platform, private readonly clientId: string, private legacyClientId?: string) {
-    this.settings = new SettingsService(path);
+    this.projectPath = path ? resolve(path) : null;
     this.platform = { ...platform, canvas: command => this.requestCanvas(command) };
     if (client) this.bind(client);
   }
@@ -44,6 +44,9 @@ export class DesktopHostController {
     desktop.client = await connectLocalHost(path, desktop.platform, true, clientId, true, legacyClientId);
     desktop.bind(desktop.client);
     return desktop;
+  }
+  private rememberProject(project: ProjectInfo | null | undefined) {
+    this.projectPath = project?.path && !project.remote ? resolve(project.path) : null;
   }
   private bind(client: HostClient) {
     // The host's deltas reach the window untouched and its renderer applies
@@ -88,7 +91,7 @@ export class DesktopHostController {
     return this.reconnecting = (async () => {
       // Restore subscriptions and snapshots; never replay an execution command.
       const restore = Boolean(this.client);
-      const client = await connectLocalHost(this.settings.project, this.platform, true, this.clientId, true, this.legacyClientId, undefined, abort.signal);
+      const client = await connectLocalHost(this.projectPath, this.platform, true, this.clientId, true, this.legacyClientId, undefined, abort.signal);
       if (this.disposed || this.quitting) { await client.close(); return; }
       this.client = client;
       this.legacyClientId = undefined;
@@ -102,7 +105,7 @@ export class DesktopHostController {
       const path = this.sessionPath;
       const restored = await client.invoke<any>("app.bootstrap");
       abort.signal.throwIfAborted();
-      this.settings.setProject(restored.project?.remote ? null : restored.project?.path ?? null);
+      this.rememberProject(restored.project);
       if (restored.current || path) {
         const current = restored.current ?? await client.invoke<SessionSnapshot>("session.open", { path });
         abort.signal.throwIfAborted();
@@ -143,7 +146,7 @@ export class DesktopHostController {
     }
     if (route === "app.hostStatus") {
       const state = await localHostStatus();
-      return { ...state, connected: Boolean(this.client?.connected), language: this.settings.bundle().app.language,
+      return { ...state, connected: Boolean(this.client?.connected), language: readAppSettings().language,
         error: this.connectionError ?? state.error };
     }
     if (this.disposed || this.quitting) throw new Error("PiX is quitting");
@@ -158,7 +161,7 @@ export class DesktopHostController {
     if (this.disposed || this.quitting) throw new Error("PiX is quitting");
     const result = await this.client!.invoke<any>(route, input);
     if (result && "project" in Object(result)) {
-      this.settings.setProject(result.project?.remote ? null : result.project?.path ?? null);
+      this.rememberProject(result.project);
       this.sessionPath = result.current?.session.path;
     } else if (result?.session?.path) this.sessionPath = result.session.path;
     return result;

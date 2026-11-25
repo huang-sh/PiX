@@ -95,36 +95,6 @@ export async function piSdkVersion(): Promise<string> {
   return VERSION;
 }
 
-/** The SDK's settings surface the settings service writes through. */
-export interface PiSettingsSdk {
-  FileSettingsStorage: new (cwd: string, agentDir: string) => {
-    withLock: (
-      scope: "global" | "project",
-      fn: (current: string | undefined) => string | undefined,
-    ) => void;
-  };
-  SettingsManager: {
-    create: (cwd: string, agentDir: string) => {
-      drainErrors: () => Array<{
-        scope: "global" | "project";
-        path?: string;
-        error: Error;
-      }>;
-    };
-  };
-}
-/**
- * The SDK's settings storage, for the settings service to write pi settings
- * with the SDK's locking and its corrupt-file freeze. The SDK stays behind
- * this adapter (the architecture test pins its import to this file);
- * FileSettingsStorage is not re-exported by the package entry, hence the
- * same version-specific deep import as exportSnapshotHtml.
- */
-export async function piSettingsSdk(): Promise<PiSettingsSdk> {
-  const moduleUrl = new URL("./core/settings-manager.js", import.meta.resolve("@earendil-works/pi-coding-agent"));
-  return import(moduleUrl.href);
-}
-
 /** Shared SDK services for canvas sessions and the isolated Pixie worker. */
 function sessionServicesOptions(pi: any, cwd: string, agentDir: string, openExternal: (url: string) => Promise<void>, projectTrusted = true): CreateAgentSessionServicesOptions {
   // Pi's bash tool otherwise only finds Git Bash under Program Files or

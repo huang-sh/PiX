@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai";
 import { ProviderBalanceService, type BalanceProvider } from "../src/main/provider-balances.js";
 import { balanceQuery, type ProviderBalance } from "../src/shared/provider-balances.js";
-import { SettingsService } from "../src/main/services.js";
+import { SettingsService } from "../src/main/settings.js";
 import { MainController } from "../src/main/controller.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import { isProjectRoute } from "../src/shared/remote-protocol.js";

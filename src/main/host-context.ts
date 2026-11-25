@@ -9,7 +9,7 @@ import { GraphRuntime } from "./graph-runtime.js";
 import { pixHome } from "./paths.js";
 import { ProgressLedger } from "./progress-ledger.js";
 import { ProviderBalanceService } from "./provider-balances.js";
-import { SettingsService } from "./services.js";
+import { SettingsService } from "./settings.js";
 import { SessionRegistry, SessionStore, type SessionEntry } from "./session-registry.js";
 import { debugLog } from "./debug-log.js";
 
@@ -22,23 +22,26 @@ export class HostContext {
   readonly pendingShellRuns = new Set<symbol>();
   readonly providerBalances = new ProviderBalanceService(join(pixHome(), ".pix", "provider-balances.json"));
   promptCustomization?: PromptCustomization;
-  readonly pixie: PixieRuntime;
+  readonly pixie?: PixieRuntime;
   readonly registry: SessionRegistry;
   readonly progress = new ProgressLedger({ isLiveSession: id => !!this.registry.entry(id), viewedGraphId: () => undefined });
   private listeners = new Set<(event: DesktopEvent) => void>();
   private refresh = new Map<SessionEntry, NodeJS.Timeout>();
 
-  constructor(readonly platform: Platform, settings = new SettingsService(null), factory?: (entry: SessionEntry) => GraphRuntime) {
+  constructor(readonly platform: Platform, settings = new SettingsService(null), factory?: (entry: SessionEntry) => GraphRuntime,
+    role: "local" | "remote-project" = "local") {
     this.settings = settings;
-    settings.applyInstallerLanguage();
     const store = new SessionStore(factory ?? (entry => this.createSessionRuntime(entry)));
     this.registry = new SessionRegistry(store, (entry, event) => this.sessionEvent(entry, event));
-    this.pixie = new PixieRuntime(e => this.emit(e), () => settings.bundle().app.pixie ?? {}, {
+    if (role === "remote-project") return;
+
+    settings.applyInstallerLanguage();
+    const pixie = this.pixie = new PixieRuntime(e => this.emit(e), () => settings.bundle().app.pixie ?? {}, {
       readProxy: () => settings.bundle().piGlobal.httpProxy,
       resolveProxy: url => platform.resolveProxy?.(url) ?? Promise.resolve("DIRECT"),
       openExternal: url => platform.openExternal(url),
     });
-    this.pixie.registerTaskHost({
+    pixie.registerTaskHost({
       available: target => {
         const entry = this.registry.entry(target.session);
         return !!entry?.runtime && !target.project.remote && projectId(entry.project) === projectId(target.project);
@@ -52,7 +55,7 @@ export class HostContext {
         this.pendingAgentControls.set(key, (this.pendingAgentControls.get(key) ?? 0) + 1);
         try {
           const snapshot = await entry.runtime.control(input) as SessionSnapshot;
-          this.pixie.tasks.observe(entry.project, snapshot);
+          pixie.tasks.observe(entry.project, snapshot);
           return snapshot;
         } finally {
           const remaining = this.pendingAgentControls.get(key)! - 1;
@@ -78,7 +81,7 @@ export class HostContext {
       if (!refreshesSessionSnapshot(event.payload.type)) return;
     } else if (event.type === "sessions") {
       this.progress.noteEpoch(event.payload.current);
-      if (event.payload.current) this.pixie.tasks.observe(entry.project, event.payload.current);
+      if (event.payload.current) this.pixie?.tasks.observe(entry.project, event.payload.current);
       this.emit(event);
     } else return;
     // Attached views maintain their own history. An unattended run still
@@ -98,9 +101,9 @@ export class HostContext {
     const sessions = this.settings.projectHistory().find(record => record.id === projectId(entry.project))?.sessions ?? [];
     this.settings.rememberProject(entry.project, [{ ...current.session, running: isSessionRunning(current) || undefined },
       ...sessions.filter(session => session.path !== current.session.path)]);
-    this.pixie.tasks.observe(entry.project, current);
+    this.pixie?.tasks.observe(entry.project, current);
   }
-  get hasPendingWork() { return this.pixie.hasPendingWork || !!(this.pendingAgentControls.size || this.pendingShellRuns.size || this.gitSwitches.size); }
+  get hasPendingWork() { return !!(this.pixie?.hasPendingWork || this.pendingAgentControls.size || this.pendingShellRuns.size || this.gitSwitches.size); }
   onEvent(listener: (event: DesktopEvent) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -110,7 +113,7 @@ export class HostContext {
     this.dialogs.cancel();
     for (const [entry, timer] of this.refresh) { clearTimeout(timer); this.remember(entry); }
     this.refresh.clear();
-    await Promise.all([this.registry.disposeAll(), this.pixie.close()]);
+    await Promise.all([this.registry.disposeAll(), this.pixie?.close()]);
   }
   /** Bound the local delegation output returned to Pixie. */
   private async localHistoryWindow(session: string, leafId: string, limit = 40): Promise<unknown> {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readJson } from "../src/main/services.js";
+import { readJson } from "../src/main/json-file.js";
 import { UsageScanCache } from "../src/main/usage-scan-cache.js";
 import type { UsageSessionInput } from "../src/shared/usage.js";
 
