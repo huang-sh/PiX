@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { createServer } from "node:net";
+import { createServer, connect as netConnect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { debugLog } from "./debug-log.js";
@@ -20,6 +20,7 @@ import { PromptAdmissionRejected } from "../shared/request-status.js";
 import { brokerEvent } from "./model-broker.js";
 import { sessionEventDecoder } from "../shared/session-updates.js";
 import {
+  SSH_UNATTENDED_OPTIONS,
   ensureSshHostInstalled,
   ensureWslHostInstalled,
   runSshCommand,
@@ -48,12 +49,9 @@ type ModelBroker = (
 ) => Promise<AsyncIterable<unknown> | import("@earendil-works/pi-ai").AssistantImages | import("@earendil-works/pi-ai").ClassifierResult> | AsyncIterable<unknown>;
 
 const READY_MARKER = "PIX_AGENT_HOST_READY ";
-/** The ssh transport options shared by spawn and reattach connections. */
+/** The options of every ssh that carries a connection: the launcher's session and a reattach tunnel. */
 const SSH_TRANSPORT_OPTIONS = [
-  "-o",
-  "BatchMode=yes",
-  "-o",
-  "ConnectTimeout=15",
+  ...SSH_UNATTENDED_OPTIONS,
   "-o",
   "ServerAliveInterval=15",
   "-o",
@@ -391,10 +389,20 @@ export class WslHostClient {
     let transportError: Error | undefined;
     const onError = (error: Error) => { transportError = error; };
     child.on("error", onError);
+    const gone = () => Boolean(transportError) || child.exitCode != null || child.signalCode != null;
     try {
+      // A fresh tunnel listens only once ssh has authenticated. Through a
+      // proxy that outlasts the dial's patience for refused connections, so
+      // the listener is awaited instead of raced.
+      const deadline = Date.now() + timeout;
+      while (!(await this.acceptsConnections(localPort))) {
+        if (gone()) throw new Error(`SSH transport exited with code ${child.exitCode ?? "unknown"}`);
+        if (Date.now() >= deadline) throw new Error(`SSH tunnel to ${handle.target} did not open within ${timeout} ms`);
+        await delay(200, undefined, { signal: options.signal });
+      }
       const { socket, hello } = await this.openSocket(
         { ...handle, port: localPort },
-        timeout,
+        Math.max(deadline - Date.now(), 1_000),
         options.signal,
       );
       return new WslHostClient(child, socket, hello, handle, true, true);
@@ -407,10 +415,10 @@ export class WslHostClient {
       // still be running work, so callers must not treat it as stale. ssh's
       // own ConnectTimeout can expire just after ours, so give it a moment
       // to report the exit itself — and our kill below must not count.
-      let dead = Boolean(transportError) || child.exitCode != null || child.signalCode != null;
+      let dead = gone();
       if (!dead && !options.signal?.aborted) {
         await delay(1_500, undefined, { signal: options.signal }).catch(() => {});
-        dead = Boolean(transportError) || child.exitCode != null || child.signalCode != null;
+        dead = gone();
       }
       child.kill();
       if (dead && !options.signal?.aborted)
@@ -455,6 +463,15 @@ export class WslHostClient {
         const port = typeof address === "object" && address ? address.port : 0;
         server.close((error) => (error ? reject(error) : accept(port)));
       });
+    });
+  }
+
+  /** True once something accepts connections on the port, as an ssh forward does once it has authenticated. */
+  private static acceptsConnections(port: number) {
+    return new Promise<boolean>(accept => {
+      const probe = netConnect({ port, host: "127.0.0.1" });
+      probe.once("connect", () => { probe.destroy(); accept(true); });
+      probe.once("error", () => accept(false));
     });
   }
 

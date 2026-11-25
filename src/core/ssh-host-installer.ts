@@ -72,6 +72,13 @@ export function listSshHosts() {
   }
 }
 
+/**
+ * Every ssh PiX runs is unattended: it must never prompt, and its stderr
+ * belongs to the remote command. LogLevel=ERROR keeps the client's own
+ * notices, such as a weak key exchange, out of the errors PiX reports.
+ */
+export const SSH_UNATTENDED_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "LogLevel=ERROR"] as const;
+
 function run(
   command: string,
   args: string[],
@@ -108,20 +115,16 @@ function run(
     child.once("close", (code) => {
       clearTimeout(timer);
       if (code === 0) accept(stdout.trim());
-      else reject(new Error(stderr.trim() || `${command} exited with ${code}`));
+      else {
+        // A remote command explains itself on either stream: the host launcher prints its log on stdout.
+        const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
+        reject(new Error(output || `${command} exited with ${code}`));
+      }
     });
   });
 }
 
-const sshArgs = (host: string, command: string) => [
-  "-T",
-  "-o",
-  "BatchMode=yes",
-  "-o",
-  "ConnectTimeout=15",
-  host,
-  command,
-];
+const sshArgs = (host: string, command: string) => ["-T", ...SSH_UNATTENDED_OPTIONS, host, command];
 
 export function runSshCommand(host: string, command: string, timeoutMs?: number, signal?: AbortSignal) {
   return run("ssh", sshArgs(validateSshHost(host), command), timeoutMs, signal);
@@ -146,8 +149,7 @@ export async function uploadSshHostBundle(host: string, source: string, stage: s
       const path = resolve(source, entry);
       return ["-C", dirname(path), basename(path)];
     })], 120_000, signal, { ...process.env, COPYFILE_DISABLE: "1" });
-    await run("scp", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-      archive, `${host}:${stage}/${name}`], 120_000, signal);
+    await run("scp", [...SSH_UNATTENDED_OPTIONS, archive, `${host}:${stage}/${name}`], 120_000, signal);
     await run("ssh", sshArgs(host,
       `tar -xzf ${quote(`${stage}/${name}`)} -C ${quote(stage)} && rm -f -- ${quote(`${stage}/${name}`)}`,
     ), 120_000, signal);

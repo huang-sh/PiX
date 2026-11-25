@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { delimiter, join, sep } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
@@ -943,6 +943,63 @@ test("reattach speaks the token handshake against a lingering host", async (t) =
     /connect|handshake|401|Unable/i,
     "a wrong token cannot attach",
   );
+});
+
+for (const tunnel of ["slow", "dead"] as const)
+test(`reattach over ssh ${tunnel === "slow" ? "waits for a tunnel that listens after the dial's patience for refusals" : "reports a tunnel that dies at once as unreachable"}`, { timeout: 20_000 }, async (t) => {
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    verifyClient: ({ req }, done) =>
+      done(new URL(req.url ?? "/", "ws://127.0.0.1").searchParams.get("token") === "secret", 401),
+  });
+  server.on("connection", socket => socket.send(JSON.stringify({
+    type: "hello", protocol: PIX_REMOTE_PROTOCOL, hostVersion: "test", piVersion: "test",
+    platform: "linux", arch: "x64", cwd: "/project",
+  })));
+  await new Promise<void>(resolve => server.once("listening", resolve));
+  const port = (server.address() as { port: number }).port;
+  // Only the transport is replaced. It forwards like `ssh -N -L`, but a
+  // proxied ssh listens only once it has authenticated: later than the
+  // dial's 3 s patience for refused connections.
+  const bin = mkdtempSync(join(tmpdir(), "pix-ssh-tunnel-"));
+  const record = join(bin, "args.json");
+  writeFileSync(join(bin, "ssh"), `#!${process.execPath}
+const fs = require("node:fs"), net = require("node:net");
+const args = process.argv.slice(2);
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(args));
+if (${JSON.stringify(tunnel)} === "dead") process.exit(255);
+const forward = args[args.indexOf("-L") + 1].split(":");
+setTimeout(() => net.createServer(client => {
+  const host = net.connect(Number(forward[3]), "127.0.0.1");
+  client.pipe(host); host.pipe(client);
+  client.on("close", () => host.destroy()); host.on("close", () => client.destroy());
+}).listen(Number(forward[1]), "127.0.0.1"), 3500);
+`, { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
+  const clients: WslHostClient[] = [];
+  t.after(async () => {
+    await Promise.all(clients.map(client => client.abandon().catch(() => {})));
+    if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
+    for (const socket of server.clients) socket.terminate();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(bin, { recursive: true, force: true });
+  });
+  const handle = { kind: "ssh", target: "tunnel-test", port, token: "secret", pid: 1 } as const;
+  if (tunnel === "dead") {
+    await assert.rejects(WslHostClient.reattach(handle, { connectTimeoutMs: 10_000 }),
+      (error: unknown) => error instanceof RemoteHostUnreachable);
+  } else {
+    const client = await WslHostClient.reattach(handle, { connectTimeoutMs: 10_000 });
+    clients.push(client);
+    assert.equal(client.reattached, true);
+    assert.equal(client.connected, true);
+    assert.equal(client.hello.cwd, "/project");
+  }
+  const args: string[] = JSON.parse(readFileSync(record, "utf8"));
+  assert.ok(args.includes("-N"), "the tunnel carries no session");
+  assert.ok(args.includes("LogLevel=ERROR"), "the ssh client's own notices never reach the tunnel's stderr");
 });
 
 test("a remote protocol mismatch preserves the live host and its saved handle", { timeout: 5_000 }, async t => {

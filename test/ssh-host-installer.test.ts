@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from "node:path";
 import {
   hostIsCurrent,
   parseSshHosts,
+  runSshCommand,
   sshProjectPath,
   validateSshHost,
   uploadSshHostBundle,
@@ -51,6 +52,34 @@ test("expands SSH home-relative project paths without shell injection", () => {
   assert.equal(sshProjectPath("/srv/project data"), "'/srv/project data'");
   assert.throws(() => sshProjectPath("relative/project"));
   assert.throws(() => sshProjectPath("~/project\nwhoami"));
+});
+
+test("a failed remote command reports what it printed on either stream", async t => {
+  const bin = mkdtempSync(join(tmpdir(), "pix ssh shim-"));
+  const record = join(bin, "args.json");
+  // A real ssh mixes its own notices into the same stream. They are kept out
+  // by LogLevel=ERROR, which this shim can only record, never by parsing.
+  writeFileSync(join(bin, "ssh"), `#!${process.execPath}
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));
+process.stdout.write('pix-agent-host failed to start\\nreason on stdout');
+process.stderr.write('** WARNING: connection is not using a post-quantum key exchange algorithm. **\\nreason on stderr');
+process.exit(1);
+`, { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
+  t.after(() => {
+    if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
+    rmSync(bin, { recursive: true, force: true });
+  });
+  await assert.rejects(runSshCommand("test-host", "start the host"), (error: unknown) => error instanceof Error && error.message === [
+    "pix-agent-host failed to start",
+    "reason on stdout",
+    "** WARNING: connection is not using a post-quantum key exchange algorithm. **",
+    "reason on stderr",
+  ].join("\n"));
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")),
+    ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "LogLevel=ERROR", "test-host", "start the host"]);
 });
 
 for (const fail of [false, true]) {
@@ -104,6 +133,7 @@ process.exit(result.status ?? 1);
     if (fail) await assert.rejects(upload, /test transfer failed/);
     else await upload;
     const { archive, args } = JSON.parse(readFileSync(record, "utf8"));
+    assert.ok(args.includes("LogLevel=ERROR"), "scp keeps the ssh client's notices out of its errors too");
     assert.equal(existsSync(dirname(archive)), false, "temporary local archive is removed");
     assert.equal(args.includes("-r"), false, "one archive replaces the recursive SFTP transfer");
     if (!fail) {
