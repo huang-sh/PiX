@@ -529,9 +529,9 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
   const unsubscribe = client.onEvent(event => {
     if (closed) return;
     if (event.type === "host.shutdown") { close(); return; }
-    if (event.type === "ui.dismiss" && (event.payload as { id?: string }).id === dialogId) dismissDialog?.();
+    if (event.type === "ui.dismiss" && (event.payload).id === dialogId) dismissDialog?.();
     if (event.type !== "sessions") return;
-    const current = (event.payload as { current?: SessionSnapshot }).current;
+    const current = (event.payload).current;
     if (current?.session.path !== snapshot.session.path) return;
     const historyChanged = !current.graph?.epoch || current.graph.epoch !== snapshot.graph?.epoch
       || viewedLeaf(current) !== viewedLeaf(snapshot);

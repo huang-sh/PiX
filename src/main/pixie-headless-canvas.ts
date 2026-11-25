@@ -1,9 +1,11 @@
-import type { CanvasCommand } from "../shared/canvas.js";
+import { createHash } from "node:crypto";
+import { canvasSessionPage, type CanvasCommand } from "../shared/canvas.js";
+import { projectId } from "../shared/types.js";
 import type { AgentControl, ProjectInfo, SessionSnapshot, SessionSummary } from "../shared/types.js";
 
 /**
  * Canvas answers without a desktop view: terminal-driven Pixie turns address
- * the host's session tree directly. Branch work (inspect, new_session, read,
+ * the host's session tree directly. Branch work (inspect, new_session,
  * delegate, steer, follow_up, stop) mirrors the renderer's semantics; view,
  * draft and panel operations belong to a visible canvas and fail with a clear
  * reason. Delegation itself never arrives here — PixieRuntime resolves it
@@ -15,24 +17,32 @@ export interface HeadlessCanvasDeps {
   openSession(path: string): Promise<SessionSnapshot>;
   createSession(): Promise<SessionSnapshot>;
   control(path: string, input: AgentControl): Promise<SessionSnapshot>;
-  read(path: string, leafId: string, limit?: number): Promise<unknown>;
 }
 
-const nodeSummary = (snapshot: SessionSnapshot, id: string) => {
-  const node = snapshot.projection.nodes.find(node => node.id === id);
-  if (!node) throw new Error(`Canvas node not found: ${id}. Inspect the canvas for current IDs.`);
+const nodeSummary = (node: SessionSnapshot["projection"]["nodes"][number]) => {
   return { id: node.id, parentId: node.parentId, title: node.title,
     label: node.label, preview: node.preview.slice(0, 240), ...(node.preview.length > 240 ? { previewTruncated: true } : {}),
     running: node.running, hasError: node.hasError,
     forkable: node.forkable, continuable: node.continuable };
 };
 
-export function headlessCanvas(deps: HeadlessCanvasDeps) {
-  /** The addressed session; lazily the project's most recently modified one. */
-  let currentPath: string | undefined;
-  const resolvePath = async () => currentPath ??= (await deps.listSessions())
-    .sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified))[0]?.path;
-  const context = () => `h:${currentPath ?? ""}`;
+export function headlessCanvas(deps: HeadlessCanvasDeps, currentPath?: string, remember?: (path: string) => void) {
+  const select = (path: string) => {
+    remember?.(path);
+    currentPath = path;
+  };
+  const resolvePath = async (checkProject: () => void) => {
+    if (currentPath) return currentPath;
+    const recent = (await deps.listSessions()).sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified))[0];
+    checkProject();
+    if (!currentPath && recent) select(recent.path);
+    return currentPath;
+  };
+  const context = () => {
+    const project = deps.project();
+    const scope = JSON.stringify([project && projectId(project), currentPath ?? null]);
+    return "h:" + createHash("sha256").update(scope).digest("hex").slice(0, 16);
+  };
   const checkContext = (command: CanvasCommand) => {
     if (command.context !== context()) throw new Error("The canvas session changed. Inspect it again before acting.");
   };
@@ -48,39 +58,61 @@ export function headlessCanvas(deps: HeadlessCanvasDeps) {
   };
 
   return async (command: CanvasCommand): Promise<unknown> => {
+    const project = deps.project();
+    const checkProject = () => {
+      if (deps.project() !== project) throw new Error("The project changed; inspect again");
+    };
     if (command.action === "inspect") {
-      const path = await resolvePath();
+      if (command.context) checkContext(command);
+      const path = await resolvePath(checkProject);
+      const expectedContext = context();
+      checkProject();
       if (!path) return { context: context(), project: deps.project(), session: null, available: false,
         selectedNodeId: null, nodes: [], totalNodes: 0, offset: command.offset ?? 0, nextOffset: null, runs: [] };
       const snapshot = await deps.openSession(path);
+      checkContext({ ...command, context: expectedContext });
+      checkProject();
       const offset = command.offset ?? 0, limit = command.limit ?? 40;
       const nodes = snapshot.projection.nodes;
       return { selectedNodeId: null, ...scope(snapshot),
-        nodes: nodes.slice(offset, offset + limit).map(node => nodeSummary(snapshot, node.id)),
+        nodes: nodes.slice(offset, offset + limit).map(nodeSummary),
         totalNodes: nodes.length, offset, nextOffset: offset + limit < nodes.length ? offset + limit : null,
-        runs: snapshot.graph?.runs.map(run => ({ nodeId: run.nodeId ?? `pending:${run.runId}`, status: run.status, error: run.error })) ?? [] };
+        runs: snapshot.graph?.runs.filter(run => run.nodeId || run.runId || run.error || run.status !== "idle")
+          .map(run => ({ nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null), status: run.status, error: run.error })) ?? [] };
+    }
+    if (command.action === "sessions" || command.action === "openSession") {
+      if (command.action === "openSession" || command.context) checkContext(command);
+      const expected = { ...command, context: context() };
+      if (command.action === "sessions") {
+        const sessions = await deps.listSessions();
+        checkContext(expected);
+        checkProject();
+        return { context: context(), ...canvasSessionPage(sessions, command) };
+      }
+      const snapshot = await deps.openSession(command.sessionPath!);
+      checkContext(command);
+      checkProject();
+      select(snapshot.session.path);
+      return { ok: true, action: command.action, ...scope(snapshot) };
     }
     // newSession is how an empty project gets its first session; it must not
     // be blocked by the no-session guard below.
     if (command.action === "newSession") {
       checkContext(command);
       const snapshot = await deps.createSession();
-      currentPath = snapshot.session.path;
+      checkContext(command);
+      checkProject();
+      select(snapshot.session.path);
       return { ok: true, action: command.action, ...scope(snapshot) };
     }
-    const path = await resolvePath();
+    const path = await resolvePath(checkProject);
+    checkProject();
     if (!path) throw new Error("No session exists yet; create one with canvas_new_session");
     checkContext(command);
     const snapshot = await deps.openSession(path);
+    checkProject();
+    checkContext(command);
     switch (command.action) {
-      case "read": {
-        const node = snapshot.projection.nodes.find(node => node.id === command.nodeId);
-        if (!node) throw new Error(`Canvas node not found: ${command.nodeId ?? "(missing nodeId)"}. Inspect the canvas for current IDs.`);
-        const history = await deps.read(path, node.leafEntryId ?? snapshot.session.id, command.limit ?? 40) as {
-          messages: unknown[]; hasEarlier?: boolean };
-        return { context: context(), node: nodeSummary(snapshot, node.id),
-          messages: history.messages, hasEarlier: history.hasEarlier };
-      }
       case "steer": case "followUp": {
         if (!command.text?.trim() && !command.images?.length) throw new Error("Provide text or images");
         await deps.control(path, snapshot.graph

@@ -45,7 +45,8 @@ const port = 11000 + Math.floor(Math.random() * 1000);
 const nowIso = new Date().toISOString();
 const sessionJsonl = (id, cwd, usage) => [
   JSON.stringify({ type: "session", version: 3, id, timestamp: nowIso, cwd }),
-  JSON.stringify({ type: "message", id: `${id}-u`, parentId: null, timestamp: nowIso, message: { role: "user", content: "hello" } }),
+  ...(cwd === workspace ? [] : [JSON.stringify({ type: "custom", id: "owner", parentId: null, customType: "pixie.owner", data: {} })]),
+  JSON.stringify({ type: "message", id: `${id}-u`, parentId: cwd === workspace ? null : "owner", timestamp: nowIso, message: { role: "user", content: "hello" } }),
   JSON.stringify({ type: "message", id: `${id}-a`, parentId: `${id}-u`, timestamp: nowIso, message: { role: "assistant", content: "ok", provider: "zai", model: "glm-5.3", responseModel: "glm-5.3", usage } }),
 ].join("\n") + "\n";
 const pixieDir = join(agent, "sessions", "--" + join(agent, "pixie").replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--");

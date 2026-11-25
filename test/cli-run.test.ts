@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import paths, { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import type { HostClient } from "../src/host/client.js";
+import { pixieOnce } from "../src/cli/pixie.js";
 import { runTask, type RunView } from "../src/cli/run.js";
 import type { ExtensionDialog, SessionSnapshot } from "../src/shared/types.js";
 
@@ -169,4 +170,24 @@ test(`CLI refuses a final turn from a replacement history ${JSON.stringify(repla
     return route === "session.branchWindow" ? { entries, ...replacement, hasEarlier: false } : current;
   } } as unknown as HostClient;
   await assert.rejects(runTask(fake, current, "task", null, { requestId: "current" }, view()), /Session changed/);
+});
+
+test("one-shot Pixie sends target the conversation observed before dispatch", async () => {
+  for (const json of [false, true]) {
+    let selected = "first";
+    const client = {
+      onEvent: () => () => {},
+      async invoke(route: string, input?: { expectedSessionId?: string }) {
+        if (route === "pixie.ensure") {
+          const snapshot = { session: { id: selected } };
+          selected = "second";
+          return snapshot;
+        }
+        assert.equal(route, "pixie.send");
+        if (input?.expectedSessionId && input.expectedSessionId !== selected) throw new Error("Conversation changed");
+        return { session: { id: selected } };
+      },
+    } as unknown as HostClient;
+    await assert.rejects(pixieOnce(client, "message for the first conversation", { json }), /Conversation changed/);
+  }
 });

@@ -60,17 +60,28 @@ export function validateSessionData(data: SessionData): void {
   }
 }
 
+export interface EntryPosition { byte: number; line: number; sessionId: string }
+
 /** Validate before asking the SDK to interpret a file: its parser deliberately skips bad lines. */
-export function parseStrict(raw: string): SessionData {
-  const values = raw.split("\n").filter(line => line.trim()).map((line, i) => {
-    try { return JSON.parse(line); } catch { throw new Error(`Invalid session JSON at line ${i + 1}`); }
-  });
+export function parseStrict(raw: string, positions?: Map<string, EntryPosition>): SessionData {
+  const values = [];
+  let byte = 0, line = 0;
+  for (const row of raw.split("\n")) {
+    line++;
+    if (row.trim()) {
+      let entry;
+      try { entry = JSON.parse(row); } catch { throw new Error(`Invalid session JSON at line ${line}`); }
+      if (positions && values.length) positions.set(entry.id, { byte, line, sessionId: values[0].id });
+      values.push(entry);
+    }
+    if (positions) byte += Buffer.byteLength(row) + 1;
+  }
   const header = values.shift() as SessionData["header"];
   const entries = values as RawSessionEntry[];
   validateSessionData({ header, entries });
   return { header, entries };
 }
-export const readStrict = (file: string) => parseStrict(readFileSync(file, "utf8"));
+export const readStrict = (file: string, positions?: Map<string, EntryPosition>) => parseStrict(readFileSync(file, "utf8"), positions);
 
 /**
  * Parsed sidecar values memoized by file identity (inode/mtime/size). Reopening

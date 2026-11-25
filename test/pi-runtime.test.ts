@@ -967,7 +967,7 @@ test("session lists come back newest-modified first, whatever order the SDK retu
     utimesSync(branchFile, branchRun, branchRun);
     // The SDK lists in creation order; recency is scrambled against it.
     runtime["pi"] = async () => ({
-      SessionManager: { list: async () => [
+      SessionManager: { listAll: async () => [
         row("oldest", "2026-09-01T00:00:00Z", "2026-09-01T00:00:00Z"),
         row("branched", "2026-09-01T00:00:00Z", "2026-09-01T00:00:00Z"),
         row("middle", "2026-09-02T00:00:00Z", "2026-09-03T00:00:00Z"),

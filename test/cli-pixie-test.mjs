@@ -1,10 +1,10 @@
 // CLI Pixie e2e: a terminal-driven turn dispatches a delegation through the
-// headless canvas, the graph agent settles it, the host's review turn runs,
+// headless canvas, the graph agent settles it, the originating Pixie chat follows up,
 // and `pixie tasks` lists the journal — all against the real local host.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -18,6 +18,7 @@ mkdirSync(cwd, { recursive: true });
 mkdirSync(join(agent, "extensions"), { recursive: true });
 writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "pixie-e2e" }));
 writeFileSync(join(agent, "extensions", "pixie-e2e.js"), `
+import { getCurrentTools } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
 export default pi => {
   const faux = fauxProvider({ models: [{ id: "pixie-e2e", contextWindow: 128000 }] });
@@ -31,12 +32,24 @@ export default pi => {
       ? context.messages[roles.lastIndexOf("toolResult")] : undefined;
     if (last?.isError) return fauxAssistantMessage("Canvas tool failed: " + JSON.stringify(last));
     const state = last ? JSON.parse(last.content.find(part => part.type === "text").text) : undefined;
+    if (json.includes("Delegated task results")) {
+      const tools = getCurrentTools(context.messages).map(tool => tool.name);
+      if (!tools.includes("canvas_delegate") || tools.includes("canvas_inspect") || tools.includes("read"))
+        throw new Error("Unexpected completion tools: " + tools.join(", "));
+      if (state?.task) return fauxAssistantMessage("Follow-up verification assigned.");
+      const data = JSON.parse((typeof user.content === "string" ? user.content : user.content.map(p => p.text ?? "").join("")).split("\\n").at(-1))[0];
+      if (!data.report.includes("Task done.")) throw new Error("Missing execution report");
+      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId: data.task.id, text: "Graph verification", purpose: "Verify result",
+        acceptance: "Return verification report", completion: "notify" })], { stopReason: "toolUse" });
+    }
+    if (json.includes("Graph verification")) return fauxAssistantMessage("Verification complete.");
     if (json.includes("PIXIE-E2E-DELEGATE")) {
       if (state?.task) return fauxAssistantMessage("Delegated; tracking.");
-      if (state?.session) return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: "Graph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
-      if (state?.context) return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context })], { stopReason: "toolUse" });
-      return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
+      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { newSession: true, text: "Graph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
     }
+    if (json.includes("PIXIE-E2E-INSPECT"))
+      return state?.session ? fauxAssistantMessage(state.session.path)
+        : fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
     if (json.includes("Graph work item")) return fauxAssistantMessage("Task done.");
     return fauxAssistantMessage("ok.");
   };
@@ -71,10 +84,16 @@ try {
     const found = readJournal().find(task => task.purpose === "Complete the item");
     return found && ["running", "settled"].includes(found.state) ? found : undefined;
   });
-  // 2. The graph agent settles and the host's automatic review delivers.
+  // 2. The graph agent settles and the source conversation commissions verification.
   const settled = await until(() => readJournal().find(entry => entry.id === task.id && entry.notification === "delivered"));
   if (settled.state !== "settled") throw new Error(`unexpected state: ${settled.state}`);
 
+  const child = await until(() => readJournal().find(entry => entry.parentTaskId === task.id && entry.notification === "delivered"));
+  const transcript = readFileSync(task.source.sessionFile, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  if (child.completion !== "notify" || !transcript.some(e => e.customType === "pixie.task-notice" && e.content.includes("Verification complete.")))
+    throw new Error("The execution and verification results did not reach the originating Pixie chat");
+  if (transcript.filter(e => e.customType === "pixie.task-delivered").length !== 1)
+    throw new Error("The notification-only child should not require a model turn");
   // 3. The delegation list is readable from the terminal.
   const tasks = await cli("bin/pixie.mjs", ["tasks"]);
   if (tasks.code !== 0 || !/Complete the item/.test(tasks.stdout))
@@ -98,7 +117,16 @@ try {
   if (refused.code === 0 || !/No such conversation/.test(refused.stderr))
     throw new Error(`pixie switch accepted an unknown id: ${JSON.stringify(refused)}`);
 
-  console.log("cli pixie e2e passed: headless dispatch, automatic review, tasks listing, shared entry, session switch");
+  // The next CLI process must retain the conversation's canvas even after a newer graph appears.
+  const foreignSelection = join(dirname(task.target.session), "newer.jsonl");
+  writeFileSync(foreignSelection, JSON.stringify({
+    type: "session", version: 3, id: "newer", cwd, timestamp: new Date().toISOString(),
+  }) + "\n");
+  const inspect = await cli("bin/pixie.mjs", ["PIXIE-E2E-INSPECT"]);
+  if (inspect.code !== 0 || !inspect.stdout.includes(task.target.session))
+    throw new Error(`reconnected CLI lost its selected session: ${JSON.stringify(inspect)}`);
+
+  console.log("cli pixie e2e passed: headless dispatch, source-chat follow-up, notification-only verification, tasks listing, shared entry, session switch");
 } finally {
   await cli("bin/pix.mjs", ["host", "stop"]).catch(() => {});
   await new Promise(r => setTimeout(r, 500));

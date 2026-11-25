@@ -49,7 +49,7 @@ try {
     report.rounds.push({ label, elapsedMs: phase.elapsedMs, maxHostHeartbeatGapMs: phase.maxHostHeartbeatGapMs, ticks: phase.ticks, generated, calls: server.inputs.length - before });
     const project = dirname(dirname(phase.result[0].path));
     const index = readFileSync(join(project, 'index.md'), 'utf8');
-    for (let i = 0; i < sources.length; i++) assert.ok(index.includes(`session-${i}.jsonl`));
+    for (let i = 0; i < sources.length; i++) assert.ok(index.includes(`Session ${i}, branch 0`));
     assert.deepEqual(readdirSync(project).filter(name => name.startsWith('.pending-') || name.startsWith('.previous-')), []);
     if (label !== 'initial') { assert.equal(generated, 0); assert.equal(server.inputs.length, before); }
     save();
@@ -66,7 +66,7 @@ try {
     if (round % 5 === 4) report.memorySnapshots.push({ phase: `tail-${round}`, childRssMiB: await memory(pid), hostRssMiB: process.memoryUsage().rss / 1048576 });
   }
   report.summaryCalls = server.inputs.length;
-  assert.equal(report.summaryCalls, 800);
+  assert.equal(report.summaryCalls, report.sessions * (report.keysPerSession + 1));
   report.completedAt = new Date().toISOString(); save();
   console.log(JSON.stringify({ report: join(folder, 'report.json'), maxHostHeartbeatGapMs: Math.max(...report.rounds.map(r => r.maxHostHeartbeatGapMs)), memory: report.memorySnapshots, checks: `8 sessions × ${report.updateRounds} updates, no extra model calls, navigation retained, no staging leftovers` }));
 } catch (error) { report.error = String(error); save(); throw error; }

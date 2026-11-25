@@ -420,40 +420,29 @@ describe("BranchContextPanel model failures", () => {
   });
 });
 describe("BranchContextPanel process summary", () => {
-  it("shows a disclosure chevron instead of the brain icon on the worked summary", () => {
+  it.each([
+    { calls: 11, text: "", thinking: "", steps: 11 },
+    { calls: 1, text: "", thinking: "", steps: 1 },
+    { calls: 1, text: "checking", thinking: "considering", steps: 3 },
+  ])("counts $steps visible process rows for $calls tool calls", async ({ calls, text, thinking, steps }) => {
     const pinia = createPinia();
     setActivePinia(pinia); useLayoutStore().layout.collapsed.chat = false;
     const session = useSessionStore();
+    const timestamp = "2026-09-03T17:31:08Z";
     const entries: RawSessionEntry[] = [
-      { type: "message", id: "u1", parentId: null, timestamp: "2026-09-03T17:31:08Z", message: { role: "user", content: "run it" } },
-      {
-        type: "message",
-        id: "a1",
-        parentId: "u1",
-        timestamp: "2026-09-03T17:31:09Z",
-        message: {
-          role: "assistant",
-          content: [
-            { type: "text", text: "checking\nTool: read" },
-            { type: "toolCall", id: "call-read", name: "read", arguments: { path: "README.md" } },
-          ],
-        },
-      },
-      {
-        type: "message",
-        id: "r1",
-        parentId: "a1",
-        timestamp: "2026-09-03T17:31:10Z",
-        message: { role: "toolResult", toolCallId: "call-read", toolName: "read", content: "ok" },
-      },
-      {
-        type: "message",
-        id: "a2",
-        parentId: "r1",
-        timestamp: "2026-09-03T17:31:11Z",
-        message: { role: "assistant", content: [{ type: "text", text: "all good" }] },
-      },
+      { type: "message", id: "u1", parentId: null, timestamp, message: { role: "user", content: "run it" } },
     ];
+    for (let i = 0; i < calls; i++) {
+      entries.push({ type: "message", id: `call-${i}`, parentId: entries.at(-1)!.id, timestamp,
+        message: { role: "assistant", content: [
+          { type: "text", text: text + "\nTool: read" }, { type: "thinking", thinking },
+          { type: "toolCall", id: `tool-${i}`, name: "read", arguments: { path: "README.md" } },
+        ] } });
+      entries.push({ type: "message", id: `result-${i}`, parentId: `call-${i}`, timestamp,
+        message: { role: "toolResult", toolCallId: `tool-${i}`, toolName: "read", content: "ok" } });
+    }
+    entries.push({ type: "message", id: "a2", parentId: entries.at(-1)!.id, timestamp,
+      message: { role: "assistant", content: [{ type: "text", text: "all good" }] } });
     session.current = {
       session: { id: "s", path: "s.jsonl", cwd: ".", created: "", modified: "", messageCount: 4, firstMessage: "" },
       entries,
@@ -466,6 +455,10 @@ describe("BranchContextPanel process summary", () => {
     const summary = wrapper.get(".agent-process:not(.live) > summary");
     expect(summary.find(".lucide-brain").exists()).toBe(false);
     expect(summary.find(".lucide-chevron-right").exists()).toBe(true);
-    expect(summary.text()).toContain("Worked");
+    expect(summary.text()).toMatch(steps === 1 ? /1 step$/ : new RegExp(`${steps} steps$`));
+    const disclosure = wrapper.get("details.agent-process");
+    (disclosure.element as HTMLDetailsElement).open = true;
+    await disclosure.trigger("toggle");
+    expect(disclosure.findAll(".process-items > .process-item")).toHaveLength(steps);
   });
 });

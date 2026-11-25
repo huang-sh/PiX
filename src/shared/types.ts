@@ -204,7 +204,15 @@ export interface GraphEdge {
   source: string;
   target: string;
 }
+export interface DelegationDestination {
+  taskId: string;
+  projectId: string;
+  sessionPath: string;
+  nodeId?: string;
+  purpose: string;
+}
 export interface BranchMessage {
+  delegation?: DelegationDestination;
   compaction?: CompactionRecord;
   entryId: string;
   turnId: string;
@@ -318,6 +326,7 @@ export interface SessionHistoryWindow {
 }
 
 export interface SessionSnapshot {
+  toolWarning?: string;
   session: SessionSummary;
   entries: RawSessionEntry[];
   /** Set only by a full-history source; a wire window cannot certify completeness. */

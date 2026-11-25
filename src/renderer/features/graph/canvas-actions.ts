@@ -1,5 +1,5 @@
 import { nextTick } from "vue";
-import type { CanvasCommand } from "../../../shared/canvas";
+import { canvasSessionPage, type CanvasCommand } from "../../../shared/canvas";
 import { GRAPH_FILTERS } from "../../../shared/graph-filter";
 import type { GraphFilter, GraphNode, RuntimeModel } from "../../../shared/types";
 import type { ComposerDraft } from "../../components/PromptComposer.vue";
@@ -62,8 +62,9 @@ export function createCanvasActions(view: CanvasView) {
       ...scope(), selectedNodeId: session.highlightedNode || session.focusedNode,
       nodes: nodes.slice(offset, offset + limit).map(nodeSummary),
       totalNodes: nodes.length, offset, nextOffset: offset + limit < nodes.length ? offset + limit : null,
-      runs: current?.graph?.runs.map(run => ({ nodeId: run.nodeId ?? `pending:${run.runId}`, status: run.status,
-        error: run.error, ...(include.has("queue") ? { queuedMessages: run.runtime?.queuedMessages } : {}) })),
+      runs: current?.graph?.runs.filter(run => run.nodeId || run.runId || run.error || run.status !== "idle")
+        .map(run => ({ nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null), status: run.status,
+          error: run.error, ...(include.has("queue") ? { queuedMessages: run.runtime?.queuedMessages } : {}) })),
       ...(include.has("draft") ? { draft: draftSummary() } : {}),
       ...(include.has("models") ? { models: session.models.map(({ provider, id, name, input, thinkingLevels, reasoning, contextWindow }) =>
         ({ provider, id, name, input, thinkingLevels, reasoning, contextWindow })) } : {}),
@@ -120,21 +121,26 @@ export function createCanvasActions(view: CanvasView) {
     view.rebuild();
   }
   return async (command: CanvasCommand): Promise<unknown> => {
-    if (command.action === "inspect") return inspect(command);
-    checkContext(command);
+    if (command.action === "inspect") {
+      if (command.context) checkContext(command);
+      return inspect(command);
+    }
+    if (command.action !== "sessions" || command.context) checkContext(command);
     let result: unknown;
     switch (command.action) {
-      case "read": {
-        const value = node(command.nodeId);
-        const limit = command.limit ?? 40;
-        const plan = session.windowPlanFor(value.id, limit);
-        if (plan?.request) {
-          await session.fetchWindow(plan.leaf, limit, 64 * 1024, true);
-          checkContext(command);
+      case "sessions": case "openSession": {
+        const project = workspace.project;
+        if (command.action === "sessions") {
+          const expected = { ...command, context: view.context() };
+          await session.refresh();
+          checkContext(expected);
+          if (workspace.project !== project) throw new Error("The project changed; inspect again");
+          return { context: view.context(), ...canvasSessionPage(session.sessions, command) };
         }
-        const history = session.messageWindowFor(value.id, limit);
-        return { context: view.context(), node: nodeSummary(value), messages: history.messages.slice(-limit),
-          hasEarlier: history.hasEarlier || history.messages.length > limit, activity: session.activityFor(value.id) };
+        await session.open(command.sessionPath!, undefined, true);
+        if (workspace.project !== project || session.current?.session.path !== command.sessionPath)
+          throw new Error("The session changed while opening; inspect again");
+        break;
       }
       case "newSession":
         if (!workspace.project) throw new Error("Open a project before creating a session");
@@ -229,7 +235,7 @@ export function createCanvasActions(view: CanvasView) {
     await nextTick();
     const reply = { ok: true, context: view.context(), action: command.action, nodeId: command.nodeId ?? undefined };
     switch (command.action) {
-      case "newSession": case "recover": return { ...reply, ...scope() };
+      case "openSession": case "newSession": case "recover": return { ...reply, ...scope() };
       case "compose": case "draft": case "retry": case "cancelDraft": return { ...reply, draft: draftSummary() };
       case "send": case "submit": case "export": return { ...reply, result };
       case "select": case "highlight": return { ...reply, selectedNodeId: session.highlightedNode || session.focusedNode };

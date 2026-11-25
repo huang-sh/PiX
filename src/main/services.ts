@@ -53,7 +53,8 @@ import { parseSessionJsonl, summarizeSession } from "../shared/session.js";
 import { sessionModifiedAt } from "./graph-files.js";
 import { fileChangeDir } from "./file-changes.js";
 import { graphDir } from "./graph-files.js";
-import { canonicalPath, pixAgentDir, pixHome, pixSessionDir } from "./paths.js";
+import { isOwnedPixieTranscript, isPixieSessionFile, pixieHistoryWorkspace } from "./pixie-session-files.js";
+import { canonicalPath, matchesSessionCwd, pixAgentDir, pixHome, pixSessionDir } from "./paths.js";
 import { piSettingsSdk } from "./pi-runtime.js";
 /**
  * Parsed JSON memoized by file identity (inode/mtime/size), like the branch
@@ -970,7 +971,7 @@ export function managedSessionFile(dir: string | null, p: string) {
     isAbsolute(path) ||
     path.startsWith(`..${sep}`) ||
     dirname(path) !== "." ||
-    extname(path) !== ".jsonl"
+    extname(path) !== ".jsonl" || isPixieSessionFile(target)
   )
     throw new Error("Session path escapes the configured session directory");
   return target;
@@ -1003,6 +1004,7 @@ export class SessionFiles {
     // spells every row without a realpath per file; reading through the
     // canonical spelling also skips the junction on every stat and read.
     const root = canonicalPath(dir);
+    const coordinator = pixieHistoryWorkspace(root);
     let names: string[];
     try { names = readdirSync(root); }
     catch (error) { debugLog("services: session directory scan", error); return []; }
@@ -1013,6 +1015,7 @@ export class SessionFiles {
         try {
           const s = statSync(p),
             x = parseSessionJsonl(readFileSync(p, "utf8"));
+          if (!matchesSessionCwd(this.cwd, x.header?.cwd) || (coordinator && isOwnedPixieTranscript(p, coordinator))) return [];
           return [
             summarizeSession(p, x.header, x.entries, sessionModifiedAt(p, s.mtime.toISOString())),
           ];
@@ -1041,6 +1044,7 @@ export class SessionFiles {
       i = lines.findIndex((l) => l.trim());
     const h = JSON.parse(lines[i]!);
     h.cwd = this.cwd;
+    h.pixOwner = "canvas";
     lines[i] = JSON.stringify(h);
     writeFileSync(target, lines.join("\n").trimEnd() + "\n");
     return target;

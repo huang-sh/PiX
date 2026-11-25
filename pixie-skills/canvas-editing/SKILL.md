@@ -1,11 +1,13 @@
 ---
 name: canvas-editing
-description: Prepare or edit PiX drafts, explicitly submit untracked work, reopen failed prompts or recover a session after a storage error.
+description: Create an empty session, prepare or edit PiX drafts, explicitly submit untracked work, reopen failed prompts or recover a session after a storage error.
 ---
 
 # Drafts and direct session editing
 
 Loading this skill enables its independent tools for this turn. Inspect the visible canvas first. Every tool here needs context. Use exact node IDs; omit nodeId or pass JSON null for the first root in an empty session. If the session already has nodes or a running prompt, specify an existing parent nodeId or use canvas_new_session for independent work. Never use the string "null".
+
+Use `canvas_new_session({context})` to explicitly open an empty graph; use its returned context for further edits.
 
 For a draft without execution:
 

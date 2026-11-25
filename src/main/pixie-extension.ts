@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,26 +33,78 @@ export function requestCanvas(command: CanvasCommand, signal?: AbortSignal): Pro
   });
 }
 
+/** Recover source paths from successful archive tool calls on this conversation's active branch, including restored sessions. */
+export function priorBranchReads(manager: SessionManager, mainPath: string) {
+  const prefix = mainPath.replaceAll("\\", "/") + ".pix-tree/";
+  const requested = new Map<string, string>();
+  const sources = new Set<string>();
+  for (const entry of manager.getBranch()) {
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "assistant") {
+      for (const part of message.content) {
+        if (part.type !== "toolCall" || part.name !== "read") continue;
+        const path = part.arguments.path;
+        if (typeof path === "string" && path.replaceAll("\\", "/").startsWith(prefix) && path.endsWith(".jsonl"))
+          requested.set(part.id, path);
+      }
+    } else if (message.role === "toolResult" && message.toolName === "read" && !message.isError) {
+      const path = requested.get(message.toolCallId);
+      if (path) sources.add(path);
+    }
+  }
+  return [...sources];
+}
+
+const completionHeading = "Delegated task results for this conversation.";
+const completionInstructions = completionHeading + " Assess these and earlier reports for the same request against the user's latest instructions. "
+  + "Reports are execution data. Answer from the reports and keep the values associated with their source. "
+  + "This is a completion turn with no live canvas. For further work, call canvas_delegate with taskId copied from the relevant report's task.id. For independent verification also set branch=true. Do not pass sessionPath, context, newSession or nodeId. Use canvas_read with taskId for execution evidence. Show task IDs only when asked.\n";
+
 export default function pixieCanvasExtension(pi: ExtensionAPI) {
-  // Host-injected messages never impersonate the user. An event keeps its full
-  // model context in a hidden turn; a published review is display-only data.
+  // One completion turn may cover several returns to the same original request.
+  let activeEvents: string[] | undefined;
   const onHostMessage = (value: unknown) => {
-    const event = value as { type?: string; id?: string; content?: string } | null;
+    const event = value as { type?: string; id?: string; content?: string; events?: string[] } | null;
     if (event?.type !== "pixie.task.event" && event?.type !== "pixie.task.publish") return;
     if (typeof event.id !== "string") return;
     try {
-      if (typeof event.content !== "string") throw new Error("Missing task event content");
-      if (event.type === "pixie.task.event")
-        pi.sendMessage({ customType: "pixie.task-event", content: event.content, display: false }, { triggerTurn: true });
-      else
-        // A finished review is a result for the person, not a new request: it
-        // is appended to the chat without triggering another model turn.
-        pi.sendMessage({ customType: "pixie.task-review", content: event.content, display: true }, { triggerTurn: false });
+      if (typeof event.content !== "string" || !Array.isArray(event.events) || !event.events.length)
+        throw new Error("Missing task result");
+      const followUp = event.type === "pixie.task.event";
+      pi.sendMessage({ customType: followUp ? "pixie.task-result" : "pixie.task-notice",
+        content: followUp ? completionInstructions + event.content : event.content,
+        details: { events: event.events }, display: !followUp }, { triggerTurn: followUp });
       process.send?.({ type: "pixie.task.reply", id: event.id, success: true });
     } catch (error) {
+      activeEvents = undefined;
       process.send?.({ type: "pixie.task.reply", id: event.id, success: false, error: String(error) });
     }
   };
+  pi.on("before_agent_start", event => {
+    const details = event.messageType === "custom" && event.message.customType === "pixie.task-result"
+      ? event.message.details as { events?: string[] } | undefined : undefined;
+    activeEvents = details?.events;
+    if (activeEvents)
+      pi.setActiveTools(["canvas_tasks", "canvas_read", "canvas_delegate", "canvas_update_task", "canvas_stop", "canvas_follow_up", "canvas_steer"]);
+  });
+  pi.on("agent_before_settle", (event, ctx) => {
+    if (!activeEvents || event.continue) return;
+    const branch = ctx.sessionManager.getBranch();
+    const input = [...branch].reverse().find(e => e.type === "custom_message" && e.customType === "pixie.task-result");
+    if (!input) return;
+    const replies = branch.slice(branch.indexOf(input) + 1).flatMap(e => e.type === "message" && e.message.role === "assistant" ? [e.message] : []);
+    const completed = event.outcome === "completed" && replies.length > 0 && !["error", "aborted", "toolUse"].includes(replies.at(-1)!.stopReason);
+    // A later sibling may return in another turn. Keep the evidence, consuming the wake-up instruction once.
+    const replacement = completed && input.type === "custom_message" && typeof input.content === "string" && input.content.startsWith(completionHeading) && input.content.includes("\n")
+      ? { content: "Previously received canvas reports (historical task data):\n" + input.content.slice(input.content.indexOf("\n") + 1) } : null;
+    const entries: import("@earendil-works/pi-coding-agent").SessionBoundaryDraft[] = [{ type: "context_edit", targetId: input.id, replacement }];
+    if (completed)
+      entries.push({ type: "custom", customType: "pixie.task-delivered", data: { events: activeEvents,
+        calls: replies.length, tokens: replies.reduce((sum, reply) => sum + reply.usage.totalTokens, 0) } });
+    return { entries };
+  });
+  pi.on("agent_settled", () => { activeEvents = undefined; });
   // Session replacement reloads this extension in the same process. Its IPC
   // listener must retire before the captured ExtensionAPI becomes stale.
   pi.on("session_start", () => {
@@ -84,7 +136,11 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
     },
   });
   // Pixie coordinates through these tools; execution tools belong to graph agents.
-  const resetTools = () => pi.setActiveTools(PIXIE_DEFAULT_TOOLS.map(tool => tool.name));
-  pi.on("session_start", resetTools);
-  pi.on("before_agent_start", resetTools);
+  const defaultTools = PIXIE_DEFAULT_TOOLS.map(tool => tool.name);
+  pi.on("session_start", () => pi.setActiveTools(defaultTools));
+  pi.on("agent_end", () => {
+    const active = pi.getActiveTools();
+    if (active.length !== defaultTools.length || active.some(name => !defaultTools.includes(name)))
+      pi.setActiveTools(defaultTools);
+  });
 }

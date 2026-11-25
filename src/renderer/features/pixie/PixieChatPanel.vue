@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { History, LoaderCircle, MessageSquarePlus, PanelLeftClose, Sparkles } from "@lucide/vue";
+import { ArrowUpRight, GitBranch, History, LoaderCircle, MessageSquarePlus, PanelLeftClose, Sparkles } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { promptRecall, withoutToolLabels } from "../../../shared/session";
 import { relativeTimeUnit } from "../../lib/relative-time";
-import type { BranchMessage, PromptImage, RuntimeModel, SessionSummary } from "../../../shared/types";
+import type { BranchMessage, DelegationDestination, PromptImage, RuntimeModel, SessionSummary } from "../../../shared/types";
 import CopyButton from "../../components/CopyButton.vue";
 import LiveActivity from "../branch-context/LiveActivity.vue";
 import { useLayoutStore } from "../../stores/layout";
@@ -12,9 +12,11 @@ import MessageImages from "../../components/MessageImages.vue";
 import PromptComposer from "../../components/PromptComposer.vue";
 import { useRunCommand } from "../commands/runCommand";
 import BranchHistory, { type HistoryTurn as Turn } from "../branch-context/BranchHistory.vue";
-import { registerPixiePanel } from "../../stores/pixie";
-import { usePixieStore } from "../../stores/pixie";
+import { registerPixiePanel, usePixieStore } from "../../stores/pixie";
+import { useSessionStore } from "../../stores/session";
 
+const emit = defineEmits<{ openDelegation: [destination: DelegationDestination] }>();
+const session = useSessionStore();
 const pixie = usePixieStore();
 const layout = useLayoutStore();
 const visible = computed(() => pixie.visible && layout.screen === "workbench");
@@ -121,6 +123,23 @@ const processMessages = computed(() => {
   }
   return result;
 });
+
+function destinations(turn: Turn) {
+  const unique = new Map<string, DelegationDestination>();
+  for (const { delegation } of turn.process) if (delegation) unique.set(delegation.taskId, delegation);
+  return [...unique.values()];
+}
+
+function canvasName(destination: DelegationDestination) {
+  const { projectId, sessionPath } = destination;
+  const group = session.projects.find(project => project.id === projectId);
+  const current = session.activeProjectId === projectId && session.current?.session.path === sessionPath;
+  const row = current ? session.current!.session
+    : (session.activeProjectId === projectId && session.sessions.find(row => row.path === sessionPath))
+      || group?.sessions.find(row => row.path === sessionPath);
+  const id = (row?.id || sessionPath.split(/[\\/]/).pop() || sessionPath).replace(/\.jsonl$/, "").slice(-8);
+  return row?.name || row?.firstMessage?.split("\n")[0] || t("pixie.canvasId", { id });
+}
 
 function duration(turn: Turn) {
   const start = new Date(turn.user?.timestamp ?? "").getTime();
@@ -472,7 +491,21 @@ watch(() => pixie.snapshot, () => {
             :duration="duration"
             :error-text="errorText"
             @toggle="toggleProcess"
-          />
+          >
+            <template #after-turn="{ turn }">
+              <button v-for="destination in destinations(turn)" :key="destination.taskId" type="button"
+                class="delegation-link" :data-pixie-delegation="destination.taskId"
+                :title="t('pixie.openDelegation', { canvas: canvasName(destination), task: destination.purpose })"
+                :aria-label="t('pixie.openDelegation', { canvas: canvasName(destination), task: destination.purpose })"
+                @click="emit('openDelegation', destination)">
+                <GitBranch :size="14" aria-hidden="true" />
+                <span class="delegation-canvas">{{ canvasName(destination) }}</span>
+                <span aria-hidden="true">›</span>
+                <span class="delegation-task">{{ destination.purpose }}</span>
+                <ArrowUpRight :size="13" aria-hidden="true" />
+              </button>
+            </template>
+          </BranchHistory>
           <article v-if="pixie.pending" class="branch-message user">
             <p>{{ pixie.pending.text }}</p>
             <MessageImages :images="pixie.pending.images" />
@@ -487,6 +520,7 @@ watch(() => pixie.snapshot, () => {
         </div>
         <div v-else class="pixie-hint" aria-hidden="true"></div>
 
+        <p v-if="pixie.snapshot?.toolWarning" class="pixie-hint" role="status">{{ pixie.snapshot.toolWarning }}</p>
         <p v-if="pixie.error" class="pixie-error" role="alert">
           <span>{{ pixie.error }}</span>
           <button type="button" data-action="pixie-retry" @click="pixie.ensure()">{{ t("pixie.retry") }}</button>
@@ -517,6 +551,27 @@ watch(() => pixie.snapshot, () => {
 </template>
 
 <style scoped>
+.delegation-link {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  align-self: flex-start;
+  margin: 4px 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--accent);
+  text-align: left;
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+.delegation-link:hover { background: var(--surface-subtle); }
+.delegation-link svg { flex: none; }
+.delegation-canvas, .delegation-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delegation-canvas { max-width: 45%; }
+
 .pixie-card {
   position: relative;
   display: flex;

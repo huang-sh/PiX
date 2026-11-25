@@ -426,13 +426,13 @@ export const useSessionStore = defineStore("session", {
         throw new Error("Invalid system prompt preview; reconnect the host to update it");
       return result;
     },
-    async open(path: string, request?: number) {
+    async open(path: string, request?: number, projectOnly = false) {
       request ??= ++this.viewRequest;
       if (request !== this.viewRequest) return;
       this.creation = undefined;
       this.loading = true;
       try {
-        const snapshot = await desktop.invoke("session.open", { path });
+        const snapshot = await desktop.invoke("session.open", { path, ...(projectOnly ? { projectOnly: true } : {}) });
         if (request !== this.viewRequest) return;
         this.applySnapshot(snapshot);
         this.focusedNode = snapshot.projection.activeNodeId;
@@ -442,7 +442,7 @@ export const useSessionStore = defineStore("session", {
           void desktop.invoke("session.snapshot").catch(() => {});
         }
         await Promise.all([
-          this.refresh(),
+          projectOnly ? undefined : this.refresh(),
           this.loadCommands(),
           this.loadModels().catch(() => {}),
         ]);

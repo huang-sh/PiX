@@ -1,6 +1,7 @@
 import { readdirSync, existsSync, statSync } from "node:fs";
-import { join, basename, sep } from "node:path";
-import { canonicalPath, pixieSessionDirs } from "./paths.js";
+import { join, basename } from "node:path";
+import { isPixieSessionFile } from "./pixie-session-files.js";
+import { canonicalPath } from "./paths.js";
 import { debugLog } from "./debug-log.js";
 import {
   aggregateUsage,
@@ -83,22 +84,10 @@ function sessionFilesUnder(root: string): string[] {
 }
 
 /**
- * Whether a session file belongs to Pixie's own workspace. Pixie sessions
- * share the profile's sessions root with project sessions, so a custom
- * sessionDir can sweep them into a project's scan; the tag routes their
- * usage into the Pixie agent row instead of the project's.
+ * One session file's parsed usage, served from the persistent scan cache
+ * (mtime + size validation, clones on every hand-out) and reduced through the
+ * SDK on a miss. Check the transcript’s owner when assigning the agent tag.
  */
-function isPixieSessionPath(path: string): boolean {
-  const file = canonicalPath(path);
-  const lower = process.platform === "win32";
-  return pixieSessionDirs().some(dir => {
-    const root = canonicalPath(dir);
-    const name = (p: string) => (lower ? p.toLowerCase() : p);
-    return name(file) === name(root) || name(file).startsWith(name(root) + sep);
-  });
-}
-
-/** The cache holds parsed usage. The file path determines the agent tag on every read. */
 function cachedSessionUsage(
   pi: any,
   path: string,
@@ -108,7 +97,7 @@ function cachedSessionUsage(
 ): UsageSessionInput {
   const stat = statSync(path);
   const withAgent = (session: UsageSessionInput): UsageSessionInput =>
-    isPixieSessionPath(path) ? { ...session, agent: "pixie" } : session;
+    isPixieSessionFile(path) ? { ...session, agent: "pixie" } : session;
   const cached = usageScanCache.get(path, stat, project);
   if (cached) return withAgent(cached);
   usageScanCache.set(

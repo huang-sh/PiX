@@ -57,9 +57,9 @@ export async function runTask(client: HostClient, before: SessionSnapshot, text:
       const payload = event.payload as Record<string, any>;
       if (!run) buffered.push(payload); else emitAgent(payload);
     } else if (event.type === "notice") {
-      if (view) view.notice((event.payload as { message?: string }).message ?? "");
+      if (view) view.notice((event.payload).message ?? "");
       else if (options.json) print({ type: "notice", notice: event.payload });
-      else process.stderr.write(`${(event.payload as { message?: string }).message ?? ""}\n`);
+      else process.stderr.write(`${(event.payload).message ?? ""}\n`);
     }
   });
   const removeDisconnect = client.onDisconnect(error => { disconnected = error; });

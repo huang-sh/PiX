@@ -96,12 +96,12 @@ test("inline extension toggles immediately without reloading or interrupting age
   release();
 
   runtime.setConversationArchiveEnabled(true);
-  await until(() => calls === 3 && !(runtime as any).archive?.work && !(runtime as any).archive?.check);
+  await until(() => calls === 4 && !(runtime as any).archive?.work && !(runtime as any).archive?.check);
   const before = readFileSync(runtime.graph!.main, "utf8");
   const result = await runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }) as { path: string };
   assert.match(readFileSync(result.path, "utf8"), /Keep each branch separate/);
   assert.equal(readFileSync(runtime.graph!.main, "utf8"), before, "summary does not mutate the source session");
-  assert.equal(calls, 3, "reenable summarizes the interval and session; refresh reuses both caches");
+  assert.equal(calls, 4, "reenable summarizes the root, settled tail and overview; refresh reuses all three");
   assert.deepEqual(notices, []);
 });
 

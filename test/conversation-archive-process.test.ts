@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, renameSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, renameSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { parse as parseYaml } from "yaml";
+import { readProjectMemory } from "../src/main/project-memory.js";
+import { SessionFiles } from "../src/main/services.js";
+import { GraphFiles, readStrict } from "../src/main/graph-files.js";
 import { archiveProjectDirectory } from "../src/main/conversation-archive.js";
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
@@ -59,6 +63,86 @@ test("standalone command reads sources and invokes its own SDK without any PiX r
   assert.equal(records[1].nodeId, undefined);
   assert.ok(records.every(record => record.sessionId === "standalone" && record.usage.totalTokens === 30));
   assert.equal(result.execution.summaryTokens, 60);
+});
+
+test("physical branch-local IDs in model requests resolve through generated YAML even when siblings reuse IDs", async t => {
+  const f = await fixture(t);
+  const request = f.source("incident #1");
+  const graph = new GraphFiles(request.sessionPath);
+  const main = readStrict(graph.main);
+  graph.acquire();
+  try {
+    for (const id of ["left", "right"]) {
+      const header = { ...main.header, id };
+      const record = { id, parentId: "main", forkEntryId: "a0", requestId: id, request: { text: id },
+        inherited: Object.fromEntries(main.entries.map(entry => [entry.id, entry.id])), header,
+        baseline: main.entries, runId: id, status: "idle" as const };
+      graph.create(record, { header, entries: [...main.entries,
+        { type: "message", id: "check", parentId: "a0", timestamp: "2026-11-14", message: { role: "user", content: id } },
+        { type: "message", id: "report", parentId: "check", timestamp: "2026-11-14",
+          message: { role: "assistant", content: [{ type: "text", text: `Verdict for ${id}` }] } }] });
+    }
+  } finally { graph.release(); }
+  const result = await requestConversationArchive(request, new AbortController().signal);
+  const frontMatter = (path: string) => {
+    const markdown = readFileSync(path, "utf8");
+    return parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(markdown)![1]!).source_jsonl;
+  };
+  assert.deepEqual(frontMatter(join(dirname(dirname(result.path)), "index.md")), [graph.main]);
+  assert.deepEqual(frontMatter(result.path), { main: graph.main, "branch:left": graph.path("left"), "branch:right": graph.path("right") });
+  const transmitted = f.server.requests.map(req => (req.messages as { content: string | { text: string }[] }[])
+    .map(m => typeof m.content === "string" ? m.content : m.content.map(part => part.text).join("")).join("\n"));
+  assert.ok(transmitted.some(text => text.includes('[entry_id="a0" source="main"]\n[Assistant]: Synthetic evidence.')));
+  for (const id of ["left", "right"]) {
+    const alias = `branch:${id}`;
+    const text = transmitted.find(text => text.includes(`[Assistant]: Verdict for ${id}`))!;
+    assert.ok(text.includes(`[entry_id="report" source="${alias}"]\n[Assistant]: Verdict for ${id}`));
+    const dir = readdirSync(dirname(result.path)).find(name => name.startsWith(id + "--"))!;
+    const files = frontMatter(join(dirname(result.path), dir, "index.md"));
+    assert.deepEqual(files, { main: graph.main, [alias]: graph.path(id) });
+    const raw = readStrict(files[alias]!).entries.find(entry => entry.id === "report");
+    assert.deepEqual(raw?.message, { role: "assistant", content: [{ type: "text", text: `Verdict for ${id}` }] });
+    const page = join(dirname(result.path), dir, "index.md");
+    const read = () => readProjectMemory(f.root, new SessionFiles(f.root, f.root), { path: page });
+    const initial = await read();
+    assert.match(initial, /no newer messages/);
+    const nodeId = parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(readFileSync(page, "utf8"))![1]!).node_id;
+    assert.equal(typeof nodeId, "string");
+    assert.ok(initial.includes(JSON.stringify({ sessionPath: graph.main, nodeId })));
+    for (const [parentId, text] of [["check", "unrelated sibling"], ["report", "new receipt for " + id]]) {
+      appendFileSync(graph.path(id), JSON.stringify({ type: "message", id: "late-" + parentId, parentId,
+        message: { role: "assistant", content: [{ type: "text", text }] } }) + "\n");
+    }
+    const updated = await read();
+    assert.ok(updated.includes("new receipt for " + id));
+    assert.doesNotMatch(updated, /unrelated sibling/);
+    assert.ok(!updated.includes("new receipt for " + (id === "left" ? "right" : "left")));
+  }
+});
+
+test("pending memory follows new messages until refresh and refuses a replaced source", async t => {
+  const f = await fixture(t), request = f.source("handover");
+  const rows = readFileSync(request.sessionPath, "utf8").trimEnd().split("\n");
+  const answer = JSON.parse(rows.pop()!);
+  answer.message.content = [{ type: "text", text: "FINAL-回执-42" }];
+  // Include UTF-8 and blank lines before the checkpoint.
+  rows[0] = JSON.stringify({ ...JSON.parse(rows[0]!), name: "交接" });
+  writeFileSync(request.sessionPath, rows.join("\r\n\r\n") + "\r\n");
+  const { path } = await requestConversationArchive({ ...request, activeFiles: [request.sessionPath] }, new AbortController().signal);
+  const files = new SessionFiles(f.root, f.root);
+  const read = () => readProjectMemory(f.root, files, { path });
+  const pending = readFileSync(path, "utf8");
+  assert.match(await read(), /no newer messages/);
+  appendFileSync(request.sessionPath, JSON.stringify(answer) + "\n");
+  const updated = await read();
+  assert.match(updated, /Newer branch messages/);
+  assert.match(updated, /FINAL-回执-42/);
+  assert.equal(readFileSync(path, "utf8"), pending);
+  await requestConversationArchive(request, new AbortController().signal);
+  assert.match(await read(), /no newer messages/);
+  const saved = readFileSync(request.sessionPath, "utf8");
+  writeFileSync(request.sessionPath, saved.replace('"id":"handover"', '"id":"replaced"'));
+  assert.match(await read(), /freshness unverified: Error: Source session was replaced/);
 });
 
 test("usage survives overview rejection and cached refresh adds no requests", { timeout: 30000 }, async t => {
@@ -202,8 +286,10 @@ test("a standalone process cannot overwrite a session while another summary proc
 
 test("separate processes serialize project-index publication without serializing their model requests", { timeout: 30000 }, async t => {
   const f = await fixture(t), one = f.source("index-one"), two = f.source("index-two");
-  const projectKey = archiveProjectDirectory(f.root);
-  const index = join(f.root, ".pix", "memory", projectKey, "index.md");
+  const root = realpathSync(f.root);
+  two.projectPath = join(f.root, "project-alias");
+  symlinkSync(root, two.projectPath, process.platform === "win32" ? "junction" : "dir");
+  const index = join(root, ".pix", "memory", archiveProjectDirectory(root), "index.md");
   const service = new URL("../src/main/conversation-archive-service.js", import.meta.url).href;
   const script = `
     import fs from 'node:fs/promises';

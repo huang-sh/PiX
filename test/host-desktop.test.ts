@@ -108,7 +108,10 @@ test("Pixie canvas requests return to the sending window and reject disconnected
   const { host, connectDesktop } = await fixture(t);
   const a = await connectDesktop({ ...headlessPlatform }, "canvas-a");
   const b = await connectDesktop({ ...headlessPlatform }, "canvas-b");
-  t.mock.method(host.owner.pixie, "send", async (...[_input, canvas]: Parameters<typeof host.owner.pixie.send>) => await canvas!({ action: "inspect" }) as SessionSnapshot);
+  t.mock.method(host.owner.pixie, "send", async (...[_input, canvas]: Parameters<typeof host.owner.pixie.send>) => {
+    assert.ok(typeof canvas === "function");
+    return await canvas({ action: "inspect" }) as SessionSnapshot;
+  });
   const seen: string[] = [];
   for (const [name, desktop] of [["a", a], ["b", b]] as const) desktop.onEvent(event => {
     if (event.type !== "canvas.request") return;

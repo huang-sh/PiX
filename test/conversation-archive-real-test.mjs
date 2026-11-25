@@ -72,20 +72,21 @@ try {
   report.sessionSummary = sessionMeta.summary;
   report.summaryTree = sessionMeta.summaryTree;
   const inspect = dir => {
-    const meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+    const document = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8'));
+    const meta = document.rootInterval ?? document;
     if (meta.nodeId) report.summaries.push({ nodeId: meta.nodeId, parentId: meta.parentId, childIds: meta.childIds,
       segmentNodeIds: meta.segmentNodeIds, summarySourceEntryIds: meta.summarySourceEntryIds, summary: meta.summary });
     for (const item of readdirSync(dir, { withFileTypes: true })) if (item.isDirectory()) inspect(join(dir, item.name));
   };
   inspect(archive);
   cpSync(archive, join(artifacts, 'archive'), { recursive: true });
-  assert.equal(result.nodeCount, 3);
+  assert.equal(result.nodeCount, 4);
   assert.equal(result.sourceNodeCount, 4);
   assert.equal(digest(readFileSync(sessionFile)), digest(beforeArchive), 'summary must not mutate source');
   const cached = await requestConversationArchive(request, abort.signal);
-  assert.equal(cached.generated, 0); assert.equal(cached.reused, 3);
+  assert.equal(cached.generated, 0); assert.equal(cached.reused, 4);
   assert.equal(cached.execution.summaryTokens, 0);
-  report.checks = { sourceUnchanged: true, fourTurnsThreeIntervals: true, unchangedCacheMakesNoModelCalls: true,
+  report.checks = { sourceUnchanged: true, fourTurnsFourIntervals: true, unchangedCacheMakesNoModelCalls: true,
     oneSummaryPerInterval: result.generated === result.nodeCount,
     sessionSummarySaved: typeof sessionMeta.summary === 'string' && sessionMeta.summary.length > 0 &&
       readFileSync(result.path, 'utf8').includes(sessionMeta.summary),
@@ -104,14 +105,13 @@ try {
     const node = report.summaries.find(node => node.nodeId === id);
     return node?.parentId === 'turn:root' && JSON.stringify(node.segmentNodeIds) === JSON.stringify([id]);
   });
-  report.checks.followUpIsMetadataOnly = !summaries.has('turn:follow') &&
-    sessionMeta.unsummarizedNodes.some(node => node.id === 'turn:follow');
+  report.checks.followUpCovered = summaries.has('turn:follow');
   const sourceIds = report.summaries.flatMap(node => node.summarySourceEntryIds);
   report.checks.noRepeatedSources = new Set(sourceIds).size === sourceIds.length;
   const uncoveredIds = sessionMeta.unsummarizedNodes.flatMap(node => node.sourceEntryIds);
   report.checks.allMessagesAccountedFor = entries.every(entry => sourceIds.includes(entry.id) || uncoveredIds.includes(entry.id));
-  report.checks.uncoveredNodesHaveNoSummary = sessionMeta.unsummarizedNodes.length === 1 &&
-    uncoveredIds.every(id => !sourceIds.includes(id)) && sessionMeta.summaryCoverage === 'partial';
+  report.checks.uncoveredNodesHaveNoSummary = sessionMeta.unsummarizedNodes.length === 0 &&
+    uncoveredIds.every(id => !sourceIds.includes(id)) && sessionMeta.summaryCoverage === 'complete';
   for (const [name, passed] of Object.entries(report.checks)) assert.equal(passed, true, name);
   report.completedAt = new Date().toISOString(); save();
   console.log(JSON.stringify({ report: join(artifacts, 'report.json'), calls: result.generated, checks: report.checks }));

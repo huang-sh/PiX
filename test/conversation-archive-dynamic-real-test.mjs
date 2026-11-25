@@ -113,16 +113,16 @@ try {
   const main = runtime.graph.main;
   assert.equal(report.calls.length, 0, 'empty session makes no summary requests');
   const root = await turn('root', '调查订单导出丢行。约束：不得修改 public/export.ts 公开签名，不得升级依赖，不得部署。候选 A 是加缓存，候选 B 是 await writeRows。两者目前都未执行。', null, 1);
-  const a = await turn('A', '记录方案 A 的既有测试证据：缓存代码已写入，测试失败，预期 12 行实际 11 行，问题未解决。这是已提供的合成事实，无需运行工具。', root.id, 0);
+  const a = await turn('A', '记录方案 A 的既有测试证据：缓存代码已写入，测试失败，预期 12 行实际 11 行，问题未解决。这是已提供的合成事实，无需运行工具。', root.id, 1);
   const initial = meta().summary;
-  const b = await turn('B', '记录方案 B 的既有测试证据：已加 await writeRows，普通订单通过，空订单失败：TypeError: rows[0] is undefined。尚未完成验收，未部署。', root.id, 2, true);
+  const b = await turn('B', '记录方案 B 的既有测试证据：已加 await writeRows，普通订单通过，空订单失败：TypeError: rows[0] is undefined。尚未完成验收，未部署。', root.id, 1, true);
   assert.notEqual(meta().summary, initial);
   assert.deepEqual(new Set(meta().summarySourceNodeIds), new Set([root.id, a.id, b.id]));
   const beforeTail = meta().summary;
-  const withdrawn = await turn('withdraw-A', '最新决定：彻底放弃缓存方案，不再尝试方案 A。后续仅调查空订单边界。', a.id, 0);
-  assert.equal(meta().summary, beforeTail, 'ordinary tail leaves total summary unchanged');
-  assert.ok(meta().unsummarizedNodes.some(node => node.id === withdrawn.id));
-  const c = await turn('C', '另开讨论：本分支保留缓存方案 A 作为候选，先加 empty rows 输入校验。这里只是提议，尚未决定采用，尚未修改代码、尚未测试。', a.id, 2, true);
+  const withdrawn = await turn('withdraw-A', '最新决定：彻底放弃缓存方案，不再尝试方案 A。后续仅调查空订单边界。', a.id, 1);
+  assert.notEqual(meta().summary, beforeTail, 'settled continuation updates the summary');
+  assert.ok(meta().summarySourceNodeIds.includes(withdrawn.id));
+  const c = await turn('C', '另开讨论：本分支保留缓存方案 A 作为候选，先加 empty rows 输入校验。这里只是提议，尚未决定采用，尚未修改代码、尚未测试。', a.id, 1, true);
   assert.deepEqual(new Set(meta().summarySourceNodeIds), new Set([root.id, a.id, b.id, withdrawn.id, c.id]));
   assert.equal(meta().summaryCoverage, 'complete');
   const [treeRoot] = meta().summaryTree;
@@ -146,7 +146,7 @@ try {
   assert.equal(report.calls.length, calls); assert.deepEqual(readFileSync(main), before);
   assert.equal(report.notices.filter(notice => notice.level === 'error').length, 0);
   assert.equal(report.generations.reduce((n, item) => n + item.generated, 0), 5);
-  report.checks = { treeStructurePreserved: true, intervalTextUnchangedInTree: true, automaticUpdates: true, expectedCounts: true, ordinaryTailLeavesSummaryUnchanged: true,
+  report.checks = { treeStructurePreserved: true, intervalTextUnchangedInTree: true, automaticUpdates: true, expectedCounts: true, settledTailUpdatesSummary: true,
     newForkBackfillsOldTail: true, unchangedRefreshMakesNoCalls: true, refreshPreservesMainSource: true, noErrorNotices: true };
   report.completedAt = new Date().toISOString();
   cpSync(archive, join(artifacts, 'archive'), { recursive: true });

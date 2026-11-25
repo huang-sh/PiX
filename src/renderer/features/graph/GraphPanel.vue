@@ -669,6 +669,7 @@ async function select(id: string, openChat = false) {
   centerRequest++;
   const current = session.current?.session.path;
   await session.selectNode(id);
+  if (openChat && graphFilter.value !== "all" && !filterIds.value.has(id)) graphFilter.value = "all";
   const openingChat = openChat && layout.layout.collapsed.chat;
   if (openingChat) {
     void layout.setCollapsed("chat", false);
@@ -1204,6 +1205,7 @@ watch(
   { immediate: true },
 );
 
+const revealNode = (id: string) => select(id, true);
 const unregisterCanvas = useCanvasStore().register(createCanvasActions({
   context: () => canvasContext.value,
   draft: () => ({ visible: nodes.value.some(node => node.type === "draft"), parentId: draftParent.value ?? null,
@@ -1221,7 +1223,7 @@ const unregisterCanvas = useCanvasStore().register(createCanvasActions({
     try { return await submitDraft(text, images); }
     finally { draft.busy = false; }
   },
-  retry: retryTurn, select: id => select(id, true), openPanel: openChatColumn,
+  retry: retryTurn, select: revealNode, openPanel: openChatColumn,
   delete: id => deleteNode(id, true), export: id => exportSession(id, "descendants", true),
   canLabel: id => { const node = projection.value?.nodes.find(node => node.id === id); return Boolean(node && canEditLabel(node)); },
   setFilter: filter => { graphFilter.value = filter; },
@@ -1237,7 +1239,7 @@ const unregisterCanvas = useCanvasStore().register(createCanvasActions({
     return flow.value.setViewport(viewport);
   },
   center: id => center(id, true), tidy,
-}));
+}), revealNode);
 onBeforeUnmount(unregisterCanvas);
 </script>
 

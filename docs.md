@@ -67,7 +67,11 @@ shown to the human, while `submit`/`send` use the existing `promptAt` admission
 path. Sending from an earlier node creates a conversation branch. Tool replies
 report submission, not task completion.
 
-The tool also supports reading node conversations, selection and side columns,
+Switching projects starts a fresh Pixie conversation, including when switching between hosts with the same path. An active turn settles before the switch. The SDK system prompt records the project path in its `<cwd>` section and the local or remote host in `<project_host>`. New Pixie conversations and their task follow-ups share the originating transcript under `~/.pix/agent/pixie/sessions/`. Older conversations can be resumed in place. Clearing history checks each transcript’s header and Pixie ownership entry. For older transcripts it uses recorded Pixie tools or task events. Files with ambiguous ownership and canvas branches are preserved.
+
+At session creation, Pixie captures the opening project's index paths in `<project_memory>` along with up to 4,000 characters of their Markdown bodies. The SDK records this prompt with the conversation. Resuming it restores the same snapshot; a new Pixie session captures a fresh index. On a task status or result question, Pixie opens the relevant archive page. Generated interval pages carry their covered physical JSONL entry ID, byte position and line; a single-tip session overview carries its tip's cursor too. Reading the page checks the source on its owning host and returns newer descendant messages with their original line numbers. Multi-branch overviews link to individual branch pages. Existing pages without a cursor retain their original source links until refreshed. The project host resolves archive navigation links to literal read paths when presenting the startup index or a page to Pixie. The saved Markdown retains its relative links. Both the index lookup and file reads run on the project host, including SSH and WSL. Reads are limited to the project's archive pages and its session and branch JSONL files. A failed index lookup surfaces its error and can be retried. Explicitly restoring a conversation from another project preserves its recorded context and disables canvas and memory access until the owning project is selected and the conversation reopened. A project without an index gets a short availability notice. Tracked task outputs remain available through `canvas_read` with a task ID. A delegation that only needs a notification can specify `completion: "notify"` to deliver a report without a model call. Otherwise the originating conversation reads a bounded execution report and decides what to do next. Ready results from the same request can share a turn. The SDK records a receipt for each batch with its event IDs, model calls and reported tokens. An inactive conversation can finish while the user continues chatting in another project. Restarting Pixie restores the last selected conversation even if a background review updated an older transcript. Each headless Pixie conversation remembers its selected graph session across CLI connections. Long JSONL records can be resumed at the line and column returned by `read`.
+
+The canvas tools also support selection and side columns,
 retry, stopping a branch, follow-up/steering and queue editing, labels, deletion,
 branch export, recovery, search/filtering, moving nodes/branches, pan/zoom,
 centering, automatic layout and the minimap. These call the canvas/store actions
@@ -347,9 +351,12 @@ intermediate turns between these boundaries live in the endpoint
 recorded in session `meta.json` as `unsummarizedNodes`, with their original parents
 and source entry IDs, and in the nearest key node’s `meta.json` for local browsing.
 A branch start summarizes its own turn, without replaying its parent’s context.
-Its directory remains stable as ordinary turns are appended. Being a leaf never
-defines a summary boundary; no branch completion is inferred. Extending uncovered
-nodes updates metadata and uncovered-turn navigation without model calls.
+Its directory remains stable as ordinary turns are appended. After the last stable
+boundary, each branch also summarizes its linear tail through the most recent
+settled reply or persisted turn footer. A later reply replaces this tail interval.
+A fork can reuse it when its selected messages and parent boundary still match.
+A running turn or an unanswered follow-up appears in uncovered navigation.
+The latest settled tail remains available while that follow-up is running.
 
 The application owns directory names, `meta.json`, Markdown titles and relative
 navigation links. Project directory encoding is unchanged. Explicit session names
@@ -362,21 +369,29 @@ Path checks include each directory component's byte limit, using the existing
 short-name fallback when a readable component cannot fit.
 Renaming adopts the existing archive by identity and reuses unchanged summaries.
 
-Each level is a routing surface rather than a bare file list or a concatenation
-of full summaries. Project `index.md` lists sessions by capture time, with a model-generated session overview,
-coverage and the source session path. The overview is generated from the complete
-`summaryTree`, with no branch-count or character cutoff. Session `index.md`
-shows every key-node card in the original branch hierarchy. Cards extract bounded
-excerpts of the native summary's goal, progress, constraints, blockers, decisions
-and next steps. Fields absent from the source are omitted. No inferred next actions or generic
-operating advice are added; summary readiness is not treated as task completion.
-Node `index.md` retains its complete interval summary beneath the overview and
-provides child-branch cards. Uncovered turn titles and IDs are visible in session
-and owning-node documents. Uncovered outcomes are not inferred.
+Project `index.md` lists sessions by capture time. Each linked topic has a bounded
+outcome excerpt, including the commit or version when the model identifies one.
+A valid source node citation links to its archived interval. Partial coverage
+appears beside the result with the latest uncovered turn title. The session page
+opens with generated YAML front matter. Its `source_jsonl` map gives absolute
+paths for `main` and each persisted `branch:<id>`. Interval pages list sources
+for that interval and its child cards. The project index lists the main JSONL
+files of the indexed sessions. The overview request receives the complete
+`summaryTree`, including settled tails and interval timestamps. Session `index.md`
+opens with the session finding, coverage and any uncovered turns, followed by
+one linked line per interval in the original branch hierarchy. Historical tasks
+and constraints stay on the corresponding interval page. For a folded root,
+`root.md` holds the initial interval beside the session index.
 
-Interval summaries retain their branch hierarchy. One additional model request
-compresses the entire tree into a session overview, faithfully summarizing the
-existing information without additional inference. Complete original interval text remains in node documents and nested
+Interval pages present their evidence once. A short text-only reply to a question
+fully represented by the title can be quoted directly with its source and entry ID.
+Longer exchanges retain the model summary with empty template sections omitted.
+The complete model output remains in metadata. A branch summary link opens the
+archived interval, whose YAML names the physical JSONL sources.
+
+Interval summaries retain their branch hierarchy. Pi compact
+compresses the tree into a session overview, faithfully summarizing the
+existing information without additional inference. Complete original interval text remains in interval metadata and nested
 `summaryTree` metadata. The session's `summary` is the compact routing tree
 (`summaryFormat: routing-tree`). Existing cached summaries can be reformatted and
 renamed without regenerating unchanged interval summaries. The session `overview`
@@ -392,21 +407,22 @@ metrics include the session overview request.
 The application selects each key-node interval (previous boundary exclusive,
 current boundary inclusive) and its branch-local context edits. Pi's entry projector
 applies those edits and converts the selected entries to native messages. Interval
-summaries use standalone SDK `compact()`:
-`convertToLlm()` → `serializeConversation()` → native compaction prompt → native
-summary request/retry handling. The native prompt receives one additional instruction
-through `customInstructions`: `Summarize only information explicitly present in the conversation. Do not add assumptions or draw additional conclusions.`
-Serialization, output-token handling and turn handling remain native. The result is used only as archive text;
-no agent turn starts and no compaction checkpoint is applied to the live session.
+summaries serialize each visible message with the SDK's `convertToLlm()` and
+`serializeConversation()`. PiX prefixes its serialized text with the physical
+`entry_id` and source alias, then sends the labeled transcript through native
+`compact()`. The summary prompt asks for source and entry ID citations on key
+findings. To inspect a citation, open the JSONL identified by the YAML alias
+and look for its file-local `id` field. Inherited messages keep their original
+source. When a context edit replaces visible text, its entry supplies the citation.
+The session overview still summarizes the interval tree and cites its nodes.
+Generating summaries leaves the live session and original JSONL files untouched.
 
 Pi's own preprocessing rules apply: thinking and non-text media are omitted,
 context-excluded bash executions are excluded, and tool result text is truncated
 at 2,000 characters per result in SDK 1.5.0. File read/write lists are collected and
 appended by Pi compact. Raw entries remain intact in the original session files;
 archive source IDs identify selected messages, not a guarantee that every byte
-was sent to the model. There is no archive-specific input chunking or truncation layer.
-The provider enforces its context limit; an overflow fails generation and surfaces
-the provider error. The compact result is used only as archive text, never appended
+was sent to the model. When a settled interval grows, its verified prefix summary and new messages feed the next update. Changed prefixes require a fresh summary. Oversized intervals and overview inputs are processed in bounded pages, carrying the preceding summary into the next request. A provider error preserves the installed archive. The compact result is used only as archive text, never appended
 as a compaction checkpoint or applied to the live session. SDK version is included
 in the summarizer cache identity so upgrades invalidate old summaries.
 

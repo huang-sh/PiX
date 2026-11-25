@@ -64,12 +64,23 @@ function nodeDirectories(path: string): Map<string, string> {
   const result = new Map<string, string>();
   const visit = (dir: string) => {
     const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
-    if (meta.nodeId) result.set(meta.nodeId, dir);
+    const node = meta.rootInterval ?? meta;
+    if (node.nodeId) result.set(node.nodeId, dir);
     for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory()) visit(join(dir, entry.name));
   };
   visit(dirname(path));
   return result;
 }
+
+test("multiple roots retain their own directories and summaries", async t => {
+  const f = fixture(t);
+  f.data.entries = [message("a", null, "user", "First root"), message("b", null, "user", "Second root")];
+  const result = await archiveConversationTree(f);
+  const dirs = nodeDirectories(result.path);
+  assert.deepEqual([...dirs.keys()].sort(), ["turn:a", "turn:b"]);
+  for (const dir of dirs.values()) assert.equal(dirname(dir), dirname(result.path));
+  assert.equal((await archiveConversationTree(f)).reused, 2);
+});
 
 test("the same imported session identity can generate in different projects concurrently", async t => {
   const a = fixture(t), b = fixture(t);
@@ -205,6 +216,7 @@ for (const installed of [false, true]) test(`crash recovery repairs project link
 test("archive markdown destinations encode unmatched parentheses in semantic names", async t => {
   const f = fixture(t);
   f.data.entries[0]!.message = { role: "user", content: "Investigate ) # bug" };
+  f.data.entries[2]!.message = { role: "user", content: "Try A )" };
   const result = await archiveConversationTree(f);
   for (const path of [result.path, join(dirname(dirname(result.path)), "index.md")]) {
     const markdown = readFileSync(path, "utf8");
@@ -229,6 +241,7 @@ test("archive mirrors the graph, owns metadata/navigation, and reuses unchanged 
     ["turn:a-next", "turn:b-next"]);
   assert.deepEqual(sessionMeta.summarySourceNodeIds, ["turn:root", "turn:a", "turn:b"]);
   assert.equal(sessionMeta.summaryFormat, "routing-tree");
+  assert.equal(dirs.get("turn:root"), dirname(first.path));
   const [rootSummary] = sessionMeta.summaryTree;
   assert.equal(rootSummary.nodeId, "turn:root");
   assert.deepEqual(rootSummary.children.map((node: any) => [node.nodeId, node.parentId]), [
@@ -236,7 +249,7 @@ test("archive mirrors the graph, owns metadata/navigation, and reuses unchanged 
   ]);
   for (const node of [rootSummary, ...rootSummary.children]) {
     const meta = JSON.parse(readFileSync(join(dirs.get(node.nodeId)!, "meta.json"), "utf8"));
-    assert.equal(node.summary, meta.summary);
+    assert.equal(node.summary, (meta.rootInterval ?? meta).summary);
   }
   assert.ok(readFileSync(first.path, "utf8").includes(sessionMeta.summary));
   assert.equal(f.inputs.length, 3, "three interval inputs, separate from the session overview");
@@ -290,10 +303,10 @@ test("session summary preserves nested sibling decisions and replaces legacy fla
   ]);
   assert.equal(requests.length, 5);
   const markdown = readFileSync(first.path, "utf8");
-  assert.match(markdown, /^    - \*\*\[Abandon A\]/m);
-  assert.match(markdown, /^    - \*\*\[Retain A\]/m);
-  assert.match(markdown, /^      > Decisions: Abandon A in this branch\./m);
-  assert.match(markdown, /^      > Decisions: Keep A in this branch\./m);
+  assert.match(markdown, /^    - \[Abandon A\]/m);
+  assert.match(markdown, /^    - \[Retain A\]/m);
+  assert.equal(markdown.split("\n").filter(line => line.includes("[Abandon A]")).length, 1);
+  assert.doesNotMatch(markdown, /Recorded next steps:/);
   writeFileSync(metaPath, JSON.stringify({ ...meta, schemaVersion: 5, summaryTree: undefined,
     summaryFormat: undefined, summaryInputHash: "legacy-flat-input", summary: "A is globally abandoned" }));
   writeFileSync(first.path, "A is globally abandoned");
@@ -318,7 +331,8 @@ test("switching summary models preserves legacy and current caches and their ori
   const before = new Map<string, any>();
   const projection = projectSession(f.data.entries, null);
   for (const [id, dir] of dirs) {
-    const path = join(dir, "meta.json"), meta = JSON.parse(readFileSync(path, "utf8"));
+    const path = join(dir, "meta.json"), document = JSON.parse(readFileSync(path, "utf8"));
+    const meta = document.rootInterval ?? document;
     before.set(id, meta);
     const node = projection.nodes.find(node => node.id === id)!;
     // Reproduce the pre-change fingerprint to verify existing on-disk summaries survive.
@@ -326,7 +340,7 @@ test("switching summary models preserves legacy and current caches and their ori
       parentId: meta.parentId, nodeId: id, messages: messagesByLeaf.get(node.leafEntryId)!.map((message, index) =>
         ({ id: meta.summarySourceEntryIds[index], message })),
       prompt: ARCHIVE_PROMPT_VERSION, model: meta.model })).digest("hex");
-    writeFileSync(path, JSON.stringify(meta));
+    writeFileSync(path, JSON.stringify(document));
   }
   f.agent.model = "other/model:high";
   for (let i = 0; i < 2; i++) {
@@ -334,7 +348,8 @@ test("switching summary models preserves legacy and current caches and their ori
     assert.equal(result.generated, 0);
     assert.equal(result.reused, 3);
     for (const [id, dir] of dirs) {
-      const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+      const document = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+      const meta = document.rootInterval ?? document;
       assert.equal(meta.summary, before.get(id).summary);
       assert.equal(meta.generatedAt, before.get(id).generatedAt);
       assert.equal(meta.model, "faux/test");
@@ -453,7 +468,7 @@ test("intermediate messages are filtered by the actual selected path", async t =
   assert.deepEqual(meta.summarySourceEntryIds, ["middle", "a", "follow"]);
 });
 
-test("linear growth only updates metadata and never turns a leaf into a summary boundary", async t => {
+test("unanswered linear turns update only coverage", async t => {
   const f = fixture(t);
   f.data.entries = Array.from({ length: 60 }, (_, i) => message(`n${i}`, i ? `n${i - 1}` : null, "user", `Turn ${i}`));
   const result = await archiveConversationTree(f);
@@ -490,7 +505,10 @@ test("new forks create branch-start intervals and removed boundaries return to m
   const first = await archiveConversationTree(f);
   let dirs = nodeDirectories(first.path);
   assert.deepEqual([...dirs.keys()].sort(), ["turn:fork", "turn:left", "turn:right", "turn:root"]);
-  const meta = (id: string) => JSON.parse(readFileSync(join(dirs.get(`turn:${id}`)!, "meta.json"), "utf8"));
+  const meta = (id: string) => {
+    const document = JSON.parse(readFileSync(join(dirs.get(`turn:${id}`)!, "meta.json"), "utf8"));
+    return document.rootInterval ?? document;
+  };
   assert.deepEqual(meta("fork").segmentNodeIds, ["turn:middle", "turn:fork"]);
   f.data.entries.find(entry => entry.id === "left")!.message = { role: "user", content: "LEFT EDITED" };
   const edited = await archiveConversationTree(f);
@@ -537,13 +555,63 @@ test("new forks create branch-start intervals and removed boundaries return to m
   assert.ok(removedMeta.unsummarizedNodes.some((node: any) => node.id === "turn:tip"));
 });
 
+test("independent verification replaces stale work in the project card and cites its settled tail", async t => {
+  const f = fixture(t);
+  f.data.entries = [message("root", null, "user", "Investigate duplicate notifications"),
+    message("review", "root", "assistant", "d67f568 PARTIAL. Verify 259cd832."),
+    message("verify", "review", "user", "Verify 259cd832 independently"),
+    message("report", "verify", "assistant", "259cd832 PASS on the polluted fixture")];
+  let overviewCalls = 0;
+  f.agent.summarize = async (messages, _id, scope, _sources, previous) => {
+    const previousSummary = previous?.summary;
+    if (scope !== "session") {
+      const input = serialize(messages);
+      if (input.includes("Confirmed")) {
+        assert.doesNotMatch(input, /259cd832 PASS/);
+        assert.match(previousSummary ?? "", /259cd832 PASS/);
+      }
+      return [previousSummary, input].filter(Boolean).join("\n");
+    }
+    overviewCalls++;
+    const [root] = JSON.parse(String((messages[0] as any).content)).summaryTree;
+    assert.match(root.summary, /d67f568 PARTIAL/);
+    if (!root.children.length) return "Outcome: d67f568 PARTIAL. Verify 259cd832.\nSource: turn:root";
+    const [tail] = root.children;
+    assert.match(tail.summary, /259cd832 PASS/);
+    assert.doesNotMatch(tail.summary, /d67f568 PARTIAL|Still running/);
+    return `Outcome: d67f568 PARTIAL; 259cd832 PASS.\nSource: ${tail.nodeId}`;
+  };
+  const first = await archiveConversationTree({ ...f, pendingNodeIds: new Set(["turn:verify"]) });
+  const projectDir = dirname(dirname(first.path));
+  const card = () => readFileSync(join(projectDir, "index.md"), "utf8");
+  assert.match(card(), /Latest uncovered: Verify 259cd832 independently/);
+  assert.doesNotMatch(card(), /PASS/);
+  const settled = await archiveConversationTree(f);
+  assert.deepEqual([settled.generated, settled.reused], [1, 1]);
+  assert.match(card(), /d67f568 PARTIAL; 259cd832 PASS/);
+  assert.doesNotMatch(card(), /Verify 259cd832\.|Latest uncovered/);
+  const citation = /\[Branch summary\]\(([^)]+)\)/.exec(card())![1]!;
+  assert.match(readFileSync(join(projectDir, decodeURIComponent(citation)), "utf8"), /259cd832 PASS/);
+  f.data.entries.push(message("next", "report", "user", "Another check"), message("busy", "next", "assistant", "Still running"));
+  await archiveConversationTree({ ...f, pendingNodeIds: new Set(["turn:next"]) });
+  assert.match(card(), /259cd832 PASS[\s\S]*Latest uncovered: Another check/);
+  assert.equal(overviewCalls, 2, "running work preserves the settled tail and its cached overview");
+  f.data.entries.pop();
+  f.data.entries.push(message("confirm", "next", "assistant", "Confirmed"));
+  const extended = await archiveConversationTree(f);
+  assert.deepEqual([...nodeDirectories(extended.path).keys()], ["turn:root", "turn:next"]);
+  assert.deepEqual([extended.generated, extended.reused], [1, 1]);
+  assert.equal((await archiveConversationTree(f)).generated, 0);
+  assert.equal(overviewCalls, 3);
+});
+
 test("a new fork backfills both branch starts and later continuation keeps their directories stable", async t => {
   const f = fixture(t);
   f.data.entries = [message("root", null, "user", "ROOT"), message("fork", "root", "user", "FORK"),
     message("old", "fork", "user", "Original path"), message("old-reply", "old", "assistant", "Original reply"),
     message("tail", "old-reply", "user", "Ordinary continuation")];
   const initial = await archiveConversationTree(f);
-  assert.deepEqual([...nodeDirectories(initial.path).keys()], ["turn:root"]);
+  assert.deepEqual([...nodeDirectories(initial.path).keys()], ["turn:root", "turn:old"]);
   const count = f.inputs.length;
   f.data.entries.push(message("new", "fork", "user", "New path"), message("new-reply", "new", "assistant", "New reply"));
   const branched = await archiveConversationTree(f);
@@ -574,7 +642,7 @@ test("a new fork backfills both branch starts and later continuation keeps their
   // Deleting the new branch removes the fork and the former branch-start boundaries.
   f.data.entries = f.data.entries.filter(entry => !["new", "new-reply", "next"].includes(entry.id));
   const collapsed = await archiveConversationTree(f);
-  assert.deepEqual([...nodeDirectories(collapsed.path).keys()], ["turn:root"]);
+  assert.deepEqual([...nodeDirectories(collapsed.path).keys()], ["turn:root", "turn:old"]);
 });
 
 test("regeneration removes legacy leaf directories", async t => {
@@ -634,16 +702,37 @@ test("summary uses Pi compact's prompt, serialization, file tracking and transpo
   assert.ok(text.includes("characters truncated"));
   for (const hidden of ["PRIVATE_THINKING", "HIDDEN_TAIL", "HIDDEN_BASH", "untouched"]) assert.ok(!text.includes(hidden));
   assert.ok(text.includes("Custom context"));
+  const tagged = selected.map((message, index) => ({ id: `entry-${index}`, message }));
+  await summarizeArchiveInput(tagged, agent, "boundary");
+  const content = requests.at(-1).context.messages.find((message: AgentMessage) => message.role === "user").content;
+  const taggedInput = typeof content === "string" ? content : content[0].text;
+  assert.ok(taggedInput.includes('[entry_id="entry-1" source="main"]\n[Assistant tool calls]:'));
+  assert.ok(taggedInput.includes('[entry_id="entry-2" source="main"]\n[Tool result]: ' + "x".repeat(2000)));
+  assert.doesNotMatch(taggedInput, /entry-3|HIDDEN_TAIL|PRIVATE_THINKING/);
   await agent.summarize([{ role: "user", content: JSON.stringify({ summaryTree: [
     { summary: "Evidence ".repeat(1000) + "FULL_TREE_TAIL" },
   ] }), timestamp: 0 }], "session", "session");
-  const overviewInput = JSON.stringify(requests[2].context.messages);
+  const overviewInput = JSON.stringify(requests.at(-1).context.messages);
   assert.ok(overviewInput.includes("Write a concise session summary from the complete summaryTree."));
   assert.ok(overviewInput.includes("FULL_TREE_TAIL"));
-  assert.equal(requests[2].options.maxTokens, undefined);
+  assert.equal(requests.at(-1).options.maxTokens, undefined);
+  assert.equal(requests.length, 4);
+  model.contextWindow = 8192;
+  await summarizeArchiveInput([{ id: "long-source", message: { role: "user", timestamp: 0,
+    content: "验证".repeat(5000) + "FINAL_RECEIPT" } }], agent, "long");
+  const pages = requests.slice(4);
+  assert.ok(pages.length > 1);
+  for (const { context, options } of pages) {
+    const page = JSON.stringify(context.messages);
+    assert.match(page, /long-source/);
+    assert.ok(Buffer.byteLength(page) < model.contextWindow);
+    assert.ok(options.maxTokens > 0 && options.maxTokens < model.maxTokens);
+  }
+  assert.match(JSON.stringify(pages.at(-1).context.messages), /FINAL_RECEIPT/);
+  assert.match(JSON.stringify(pages.at(-1).context.messages), /previous-summary/);
   abort.abort();
   await assert.rejects(agent.summarize(selected, "boundary"));
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4 + pages.length);
 });
 
 test("graph control snapshots full sources and validates graph identity", async t => {
@@ -672,7 +761,7 @@ test("manual summary immediately after opening waits for extension startup", asy
   (runtime as any).testSummarizer = async () => f.agent;
   fakeGeneration(runtime, f);
   let ready!: () => void;
-  (runtime as any).extensionStartup = new Promise<void>(resolve => { ready = resolve; });
+  runtime.main.extensionStartup = new Promise<void>(resolve => { ready = resolve; });
   const result = runtime.control({ action: "archiveConversation", graphId: main });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.inputs.length, 0);
@@ -708,7 +797,7 @@ function automaticFixture(t: test.TestContext) {
   return { ...f, runtime, main, events, settled, drain, flush };
 }
 
-test("completed replies schedule summaries without timers and ordinary continuation only updates metadata", async t => {
+test("completed replies schedule summaries while unanswered continuations only update coverage", async t => {
   const f = automaticFixture(t);
   f.runtime.emit({ type: "agent", payload: { type: "message_update" } });
   await f.drain();
@@ -843,8 +932,8 @@ test("different sessions in one project can generate concurrently", async t => {
   const completed = await first;
   const projectIndex = readFileSync(join(dirname(dirname(completed.path)), "index.md"), "utf8");
   assert.ok(projectIndex.includes(`/index.md)`));
-  assert.ok(projectIndex.includes("/sessions/second.jsonl"));
-  assert.ok(projectIndex.includes("/sessions/main.jsonl"));
+  assert.ok(readFileSync(second.path, "utf8").includes("/sessions/second.jsonl"));
+  assert.ok(readFileSync(completed.path, "utf8").includes("/sessions/main.jsonl"));
   assert.equal((projectIndex.match(/^- \[Investigate the bug\]/gm) ?? []).length, 2);
 });
 
@@ -871,7 +960,8 @@ test("project overview summarizes the complete tree, caches it, and preserves th
   const first = await archiveConversationTree(f);
   const projectPath = join(dirname(dirname(first.path)), "index.md");
   const project = readFileSync(projectPath, "utf8");
-  assert.ok(project.includes(output), "model output is neither excerpted nor truncated");
+  assert.ok(project.includes(output.slice(0, 280) + "…"));
+  assert.ok(!project.includes("OUTPUT_END"));
   assert.equal(trees.length, 1);
   assert.equal(trees[0][0].children.length, 5);
   assert.equal(trees[0][0].children[4].nodeId, "turn:branch-4");
@@ -929,6 +1019,7 @@ test("cancelled or empty session overviews cannot publish partially updated arch
 
 test("archive indexes route by goal, state and next step while keeping details and uncovered turns distinct", async t => {
   const f = fixture(t);
+  f.data.entries.push(message("root-evidence", "reply", "toolResult", "Recorded diagnostics"));
   const detail = "Detailed diagnostic evidence. ".repeat(150);
   f.agent.summarize = async (messages, _boundary, scope) => {
     if (scope === "session") return "Repair login via A and B. A test passed. Review A results; Review B results. Do not deploy.";
@@ -945,15 +1036,17 @@ test("archive indexes route by goal, state and next step while keeping details a
     assert.match(index, /Review A results/);
     assert.match(index, /Review B results/);
     assert.match(index, /Do not deploy/);
-    assert.ok(!index.includes(detail), "navigation must not duplicate the full evidence");
   }
+  assert.ok(!project.includes(detail), "project navigation omits interval details");
   assert.match(session, /## Uncovered turns[\s\S]*A ordinary follow-up/);
   assert.match(project, /2 turns not summarized/);
   const dirs = nodeDirectories(result.path);
   assert.match(basename(dirs.get("turn:a")!), /^Try A--turn-a$/);
-  const root = readFileSync(join(dirs.get("turn:root")!, "index.md"), "utf8");
-  assert.ok(root.includes(detail.trim()), "node details preserve native model output");
-  assert.match(root, /## Child branches[\s\S]*Review A results/);
+  assert.ok(!session.includes(detail.trim()), "historical interval details stay off the session page");
+  assert.match(session, /Review A results[\s\S]*Coverage:[\s\S]*## Uncovered turns[\s\S]*## Turn history/);
+  const interval = readFileSync(join(dirs.get("turn:root")!, "root.md"), "utf8");
+  assert.ok(interval.includes(detail.trim()));
+  assert.match(interval, /^node_id: turn:root$/m);
   assert.match(readFileSync(join(dirs.get("turn:a")!, "index.md"), "utf8"), /## Uncovered turns[\s\S]*A ordinary follow-up/);
   // All links, including encoded spaces and parent navigation, resolve on disk.
   for (const file of [join(dirname(dirname(result.path)), "index.md"), result.path,
@@ -963,6 +1056,32 @@ test("archive indexes route by goal, state and next step while keeping details a
   }
   f.agent.summarize = async () => { throw new Error("Navigation refresh must reuse summaries"); };
   assert.equal((await archiveConversationTree(f)).generated, 0);
+});
+
+test("session findings precede historical details, and interval pages retain evidence without empty fields", async t => {
+  const f = fixture(t);
+  f.data.entries = [message("root", null, "user", "Verify the fix"),
+    message("follow", "root", "user", "Repeat the check"), message("pass", "follow", "assistant", "**PASS**"),
+    message("investigate", "root", "user", "Investigate"), message("log", "investigate", "toolResult", "trace")];
+  const detail = "## Progress\n### Done\n- [x] Trace captured.\n### Blocked\n- A credential is missing.\n"
+    + "## In Progress\n- [ ] (none)\n## Critical Context\n```text\n## Blocked\n(none)\n```";
+  f.agent.summarize = async (_messages, _id, scope) => scope === "session"
+    ? "Outcome: PASS on the repeat check.\nSource: turn:follow" : detail;
+  const result = await archiveConversationTree(f);
+  const session = readFileSync(result.path, "utf8");
+  const dirs = nodeDirectories(result.path);
+  const leaf = readFileSync(join(dirs.get("turn:follow")!, "index.md"), "utf8");
+  const investigation = readFileSync(join(dirs.get("turn:investigate")!, "index.md"), "utf8");
+  assert.match(session, /PASS on the repeat check\.[\s\S]*Coverage: 3\/3 turns summarized\.[\s\S]*## Turn history/);
+  assert.ok(!session.includes("0 nodes have no summary"));
+  assert.match(session, /\[Initial turn\]\(\.\/root.md\)/);
+  assert.match(leaf, /> PASS\n\nSource: main, entry ID pass/);
+  assert.equal(leaf.match(/PASS/g)?.length, 1);
+  assert.doesNotMatch(leaf, /## Overview|## Progress/);
+  assert.match(investigation, /### Blocked\n- A credential is missing/);
+  assert.match(investigation, /```text\n## Blocked\n\(none\)\n```/);
+  assert.doesNotMatch(investigation, /## In Progress/);
+  assert.equal(JSON.parse(readFileSync(join(dirs.get("turn:investigate")!, "meta.json"), "utf8")).summary, detail);
 });
 
 test("project index preserves the model overview without adding operating advice", async t => {
@@ -987,8 +1106,16 @@ test("identifier-only node directories migrate without new model calls and keep 
   const f = fixture(t);
   f.data.entries[0]!.message = { role: "user", content: "修复 登录 #1" };
   const first = await archiveConversationTree(f);
-  for (const [id, path] of [...nodeDirectories(first.path)].sort((a, b) => b[1].length - a[1].length))
-    renameSync(path, join(dirname(path), id.replaceAll(":", "-")));
+  const sessionDir = dirname(first.path);
+  const document = JSON.parse(readFileSync(join(sessionDir, "meta.json"), "utf8"));
+  const legacyRoot = join(sessionDir, "turn-root");
+  mkdirSync(legacyRoot);
+  writeFileSync(join(legacyRoot, "meta.json"), JSON.stringify(document.rootInterval));
+  delete document.rootInterval;
+  writeFileSync(join(sessionDir, "meta.json"), JSON.stringify({ ...document, schemaVersion: 9 }));
+  for (const child of document.summaryTree[0].children)
+    renameSync(join(sessionDir, `${child.title}--${child.nodeId.replaceAll(":", "-")}`),
+      join(legacyRoot, child.nodeId.replaceAll(":", "-")));
   const legacy = join(dirname(dirname(first.path)), "2026-11-16_old-session-id");
   renameSync(dirname(first.path), legacy);
   f.agent.summarize = async () => { throw new Error("Must reuse cached intervals"); };
@@ -1151,10 +1278,9 @@ test("deep trees shorten readable names before giving up", async t => {
   const session = title.slice(0, 32), idSession = "deep-tree";
   const prefix = (p: string, s: string) => Math.max(Buffer.byteLength(join(probeRoot, p, stage)),
     Buffer.byteLength(join(probeRoot, p, s)));
-  // forkChain(L) yields L+1 key nodes: turn-root plus fixed-width turn-uNNN.
-  // chain bytes = len("turn-root") + L * (len("turn-uNNN") + separator) + "/index.md".
-  const chainOf = (levels: number) => 9 + levels * 10 + 9;
-  const levelsPast = (largestPrefix: number) => Math.floor((limit - 1 - largestPrefix - 18) / 10) + 1;
+  // A folded root contributes no directory. L fixed-width turn-uNNN components
+  // occupy 10 * L - 1 bytes, followed by "/index.md".
+  const levelsPast = (largestPrefix: number) => Math.floor((limit - 1 - largestPrefix - 8) / 10) + 1;
   // Tier 1: one level past the title budget — the session falls back to its real id.
   const first = fitArchiveNames(probeRoot, projectPathArg, title, "deep-tree", intervalCount(levelsPast(prefix(project, session))));
   assert.equal(first.sessionDirName, idSession, "session degrades to its real id first");
@@ -1207,7 +1333,7 @@ test("a long project path keeps the short session title while hashing itself", (
   const limit = (process.platform === "win32" ? 240 : process.platform === "darwin" ? 1000 : 4000) - 41; // atomic-write suffix
   // The dashed project (86B) prefixes both (P, title) and (P, id) at 119B via the
   // stage term; the hashed project drops it to 53B. Pick a chain only (SP, title) fits.
-  const chainLevels = Math.floor((limit - 139) / 10) + 1;
+  const chainLevels = Math.floor((limit - 129) / 10) + 1;
   const result = fitArchiveNames("/r", longProject, "t", "deep-tree", (() => {
     const entries: RawSessionEntry[] = [message("root", null, "user", "s"), message("root-a", "root", "assistant", "g")];
     let parent = "root-a";

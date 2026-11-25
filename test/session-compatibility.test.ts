@@ -49,6 +49,8 @@ test("new and legacy sessions list, resume and mutate in place while new session
   });
   const legacyDir = join(project, ".pi", "sessions");
   assert.equal(existsSync(legacyDir), false, "opening a project must not create the legacy directory");
+  const foreign = seed(controller.files.dir!, home, "foreign");
+  assert.deepEqual(await controller.sessions(), []);
   const current = seed(controller.files.dir!, project, "current");
   const legacy = seed(legacyDir, project, "legacy");
   utimesSync(current, new Date("2026-01-01"), new Date("2026-01-01"));
@@ -63,6 +65,7 @@ test("new and legacy sessions list, resume and mutate in place while new session
   });
   assert.deepEqual((await controller.sessions()).map(s => s.path), [legacy, current]);
   listMock.mock.restore();
+  assert.ok(!controller.files.listDirectory(controller.files.dir!).some(s => s.path === foreign));
 
   for (const scope of ["project", "all"]) {
     let scanned: string[] = [];

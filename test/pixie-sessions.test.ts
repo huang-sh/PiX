@@ -8,8 +8,9 @@ import type { DesktopEvent } from "../src/shared/types.js";
 
 const line = (value: unknown) => JSON.stringify(value) + "\n";
 const sessionFile = (id: string, text: string) =>
-  line({ type: "session", version: 3, id, cwd: "/test", timestamp: "2026-01-01T00:00:00.000Z" }) +
-  line({ type: "message", id: `${id}-m1`, parentId: null, timestamp: "2026-01-01T00:00:01.000Z",
+  line({ type: "session", version: 3, id, cwd: pixieWorkspace(), timestamp: "2026-01-01T00:00:00.000Z" }) +
+  line({ type: "custom", id: `${id}-owner`, parentId: null, customType: "pixie.owner", data: {} }) +
+  line({ type: "message", id: `${id}-m1`, parentId: `${id}-owner`, timestamp: "2026-01-01T00:00:01.000Z",
     message: { role: "user", content: text, timestamp: 1 } });
 
 /** A runtime whose subprocess is mocked out: no boot, no monitor, scripted RPC. */
@@ -83,6 +84,52 @@ test("switchSession repoints the runtime at a listed conversation", async t => {
   // Every attached surface follows the switch, not just the caller.
   assert.deepEqual(events, [{ type: "pixie", payload: { type: "snapshot", payload: marker } }]);
   assert.equal(runtime.busy, false);
+});
+
+test("a busy Pixie defers host changes and opens only the final project's session", async t => {
+  const { runtime, events } = fixture(t, []);
+  const path = "/srv/project";
+  const select = (host: string) => runtime.selectProject({ name: "project", path, remote: { kind: "ssh", host } },
+    async () => `Archive on ${host}`);
+  select("first");
+  Object.defineProperty(runtime["rpc"], "running", { get: () => true });
+  const requests: string[] = [];
+  t.mock.method(runtime["rpc"], "request", async ({ type }: { type: string }) => {
+    requests.push(type);
+    return type === "get_entries" ? { entries: [] } : { sessionId: "new" };
+  });
+  runtime["sending"] = true;
+  select("second");
+  select("third");
+  await assert.rejects(runtime.ensure(), /previous project's turn/);
+  assert.deepEqual(requests, []);
+  runtime["sending"] = false;
+  await runtime["checkTasks"]();
+  assert.equal(requests.filter(type => type === "new_session").length, 1);
+  assert.equal(events.filter(event => event.type === "pixie").length, 1);
+  assert.deepEqual(await runtime["rpc"]["platform"].projectContext?.(), { cwd: path, host: "ssh:third", memory: "Archive on third" });
+});
+
+test("another window's project change waits for the active turn and rejects a stale follow-up", async t => {
+  const { runtime, events } = fixture(t, []);
+  const a = {}, b = {};
+  runtime.selectProject({ name: "A", path: "/a" }, async () => "A", false, undefined, a);
+  Object.defineProperty(runtime["rpc"], "running", { get: () => true });
+  const requests: string[] = [];
+  t.mock.method(runtime["rpc"], "request", async ({ type }: { type: string }) => {
+    requests.push(type);
+    return type === "get_entries" ? { entries: [] } : { sessionId: "b-chat" };
+  });
+  runtime["sending"] = true;
+  runtime.selectProject({ name: "B", path: "/b" }, async () => "B", true, undefined, b, true);
+  assert.equal((await runtime["rpc"]["platform"].projectContext?.())?.cwd, "/a");
+  runtime["sending"] = false;
+  await runtime["checkTasks"]();
+  await runtime.ensure();
+  assert.ok(events.some(event => event.type === "pixie" && (event.payload as { type: string }).type === "snapshot"));
+  assert.equal((await runtime["rpc"]["platform"].projectContext?.())?.cwd, "/b");
+  await assert.rejects(runtime.send({ text: "follow-up", expectedSessionId: "a-chat" }), /conversation changed/);
+  assert.ok(!requests.includes("prompt"));
 });
 
 test("listings follow file changes: edited summaries re-read, deleted files dropped", async t => {

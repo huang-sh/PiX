@@ -1,6 +1,7 @@
 import { isCatalogControl, runCatalogControl } from "./catalog-control.js";
 import { scanSessionUsage } from "./session-usage.js";
 import type { UsageRange, UsageProjectRef, UsageFilters, UsageOverview } from "../shared/usage.js";
+import { isOwnedPixieTranscript, pixieHistoryWorkspace } from "./pixie-session-files.js";
 import { existsSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, basename, join, resolve } from "node:path";
@@ -16,7 +17,7 @@ import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { appendOutputStyle, isOutputStyleFile, type OutputStyleSkill } from "./output-style.js";
-import { getSupportedThinkingLevels, type ModelsRefreshResult } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, getSupportedThinkingLevels, type ModelsRefreshResult } from "@earendil-works/pi-ai";
 import {
   detectWindowsBash,
   memoizeOnce,
@@ -26,7 +27,7 @@ import {
 import { resolveBuiltinPackages } from "./builtin-packages.js";
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { SkillControls } from "./skill-controls.js";
-import { canonicalPath, pixAgentDir, pixieWorkspace } from "./paths.js";
+import { canonicalPath, matchesSessionCwd, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "./paths.js";
 import { durableWrite, encodeSession, sessionModifiedAt } from "./graph-files.js";
 import { validatePromptImages } from "../shared/images.js";
 import { collectAgentCommands } from "../shared/commands.js";
@@ -46,9 +47,9 @@ import type { AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeFactory, C
 export type { SessionManager };
 import { NODE_FOOTER_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../shared/types.js";
 import type { PixiePromptCustomization, PromptCustomization, SystemPromptPreview } from "../shared/types.js";
-import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../shared/pixie-prompt.js";
+import { pixieProjectMemory, PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../shared/pixie-prompt.js";
 import { PIXIE_DEFAULT_TOOLS } from "../shared/canvas.js";
-import { needsPromptDisplayBoundary, projectSession, promptRecall, summarizeSession, SNAPSHOT_TURN_LIMIT, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, windowEntries } from "../shared/session.js";
+import { needsPromptDisplayBoundary, parseSessionJsonl, projectSession, promptRecall, summarizeSession, SNAPSHOT_TURN_LIMIT, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, windowEntries } from "../shared/session.js";
 import type { RunTiming } from "../shared/run-timing.js";
 // One Git Bash probe per process; later sessions reuse the first result.
 const detectBash = memoizeOnce(detectWindowsBash);
@@ -724,25 +725,29 @@ export class PiRuntime {
   async list(dir = this.dir): Promise<SessionSummary[]> {
     const { cwd } = this;
     const pi = await this.pi(),
-      all = await pi.SessionManager.list(cwd, dir);
+      // The SDK's cwd filter compares path spellings. Compare real paths here so
+      // an alias and its target discover the same history in a shared directory.
+      all = dir ? await pi.SessionManager.listAll(dir) : await pi.SessionManager.list(cwd);
     // Registry entries key on the canonical file, so rows have to spell it the
     // same way or a running marker would never match its own session. The
     // listing comes from one directory of plain session files, so
     // canonicalizing that directory once spells every row without a realpath
     // per file.
     const root = all.length ? canonicalPath(dirname(String(all[0].path))) : "";
+    const coordinator = root ? pixieHistoryWorkspace(root) : undefined;
     // The SDK lists sessions in creation order; the panel's contract is newest
     // modification first, matching the SessionFiles fallback list(). Modified
     // is the mtime side of the session tree (branch sidecars included), so a
     // branch run floats its session here too.
     return all
+      .filter((s: { path: string; cwd?: unknown }) => matchesSessionCwd(cwd, s.cwd) && (!coordinator || !isOwnedPixieTranscript(s.path, coordinator)))
       .map((s: any) => {
         const path = root ? join(root, basename(String(s.path))) : String(s.path);
         return {
           id: s.id,
           path,
           name: s.name,
-          cwd: s.cwd || cwd,
+          cwd: s.cwd || "",
           created: new Date(s.created).toISOString(),
           modified: sessionModifiedAt(path, new Date(s.modified).toISOString()),
           messageCount: s.messageCount,
@@ -814,7 +819,7 @@ export class PiRuntime {
     const manager = pi.SessionManager.create(cwd, dir);
     const path = manager.getSessionFile();
     // The registry needs an empty file before the SDK persists the first user message.
-    durableWrite(path, encodeSession({ header: manager.getHeader(), entries: [] }));
+    durableWrite(path, encodeSession({ header: { ...manager.getHeader(), pixOwner: "canvas" }, entries: [] }));
     return path;
   }
   private queueSnapshot(): QueuedMessage[] {
@@ -1344,15 +1349,7 @@ export class PiRuntime {
   }
 }
 
-/**
- * Legacy conversations recorded delegation events as turns of the chat itself;
- * a failed review left them standing as instructions for every later user
- * message. Editing them out of the model context — append-only, the session
- * file keeps every entry, and display:false events were never shown — turns
- * the conversation back into user-only turns. Idempotent by construction:
- * entries already edited, and the review workspace where events are
- * legitimate context, are left alone.
- */
+/** Hide legacy events and any one-shot task input left by a crashed worker. */
 function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
   try {
     const branch = sessionManager.getBranch();
@@ -1360,11 +1357,11 @@ function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
       .filter(entry => entry.type === "context_edit")
       .map(entry => String(entry.targetId)));
     const pending = branch.filter(entry => entry.type === "custom_message"
-      && entry.customType === "pixie.task-event" && !edited.has(entry.id));
+      && ["pixie.task-event", "pixie.task-result"].includes(entry.customType) && !edited.has(entry.id));
     if (!pending.length) return;
     for (const entry of pending) sessionManager.appendContextEdit(entry.id, null);
     sessionManager.appendCustomMessageEntry("pixie.task-quarantine",
-      `Moved ${pending.length} historical delegation event${pending.length === 1 ? "" : "s"} out of this conversation's model context; the session file keeps every entry and nothing is deleted. Delegation events now run in an isolated review conversation, and their results are published here as summaries.`,
+      `Moved ${pending.length} historical delegation event${pending.length === 1 ? "" : "s"} out of this conversation's model context; the session file keeps every entry and nothing is deleted. Completed task events are consumed once in their originating conversation.`,
       true);
     console.error(`pixie: quarantined ${pending.length} legacy delegation events out of the model context`);
   } catch (error) {
@@ -1372,10 +1369,21 @@ function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
   }
 }
 
+/** Open an inactive source conversation to deliver a notification without running a model. */
+export async function openPixieTaskDestination(path: string, sessionId: string) {
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  // A partially written transcript must be recovered before appending another entry.
+  if (parseSessionJsonl(readFileSync(path, "utf8")).header?.id !== sessionId)
+    throw new Error("Delegation source session identity changed");
+  return SessionManager.open(path);
+}
+
 /** SDK-owned Pixie session, with the same services as canvas agents. RPC is only its transport. */
-export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerOptions, openExternal: (url: string) => Promise<void>): Promise<never> {
+export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerOptions, openExternal: (url: string) => Promise<void>,
+  projectContext: () => Promise<import("./pixie-rpc.js").PixieProjectContext | undefined>,
+  readMemory: (input: import("../shared/pixie-prompt.js").MemoryRead) => Promise<string>): Promise<never> {
   const pi = await import("@earendil-works/pi-coding-agent");
-  const { default: pixieExtension } = await import("./pixie-extension.js");
+  const { default: pixieExtension, priorBranchReads } = await import("./pixie-extension.js");
   const cwd = process.cwd();
   const agentDir = process.env.PI_CODING_AGENT_DIR ?? pixAgentDir();
   // Reuse CLI trust policy (including global extension decisions), not the SDK's
@@ -1385,7 +1393,16 @@ export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerO
   const { collectSettingsDiagnostics } = await import(new URL("./core/settings-diagnostics.js", sdkUrl).href);
   const trustStore = new pi.ProjectTrustStore(agentDir);
   const projectTrustByCwd = new Map<string, boolean>();
+  const historyDir = pixieHistoryDir(cwd);
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionManager, sessionStartEvent, projectTrustContext }) => {
+    // SDK switch_session derives the next /new destination from the opened file.
+    // Resume legacy transcripts in place but give subsequent sessions the private directory.
+    const file = sessionManager.getSessionFile();
+    if (file && canonicalPath(sessionManager.getSessionDir()) !== canonicalPath(historyDir))
+      sessionManager = pi.SessionManager.open(file, historyDir, cwd);
+    const resuming = Boolean(file && existsSync(file));
+    if (sessionManager.getEntryCount() === 0 && file && !resuming)
+      sessionManager.appendCustomEntry("pixie.owner", {});
     const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
     const cachedTrust = projectTrustByCwd.get(cwd);
     const needsTrust = cachedTrust === undefined && pi.hasTrustRequiringProjectResources(cwd);
@@ -1414,9 +1431,58 @@ export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerO
       };
     }
     const resources = config.resourceLoaderOptions!;
-    resources.extensionFactories!.push({ name: "pixie", factory: pixieExtension });
     resources.additionalExtensionPaths!.push(...(options.extensions ?? []));
-    resources.systemPrompt = options.systemPrompt;
+    // The SDK records the base prompt in the session transcript. Resume that snapshot
+    // even if the project, its index or the Pixie settings changed in the meantime.
+    const systemMessages = sessionManager.getBranch().flatMap(entry =>
+      entry.type === "message" && entry.message.role === "system" ? [entry.message] : []);
+    const saved = getCurrentSystemMessage(systemMessages)?.sections;
+    const project = resuming ? undefined : await projectContext();
+    const promptCwd = saved?.cwd?.slice("<cwd>\n".length, -"\n</cwd>".length) ?? project?.cwd;
+    const host = saved?.project_host?.slice("<project_host>\n".length, -"\n</project_host>".length) ?? project?.host;
+    resources.extensionFactories!.push({ name: "pixie", factory: api => {
+      pixieExtension(api);
+      const reader = pi.createReadToolDefinition(cwd);
+      api.registerTool({ ...reader, parameters: { ...reader.parameters, properties: { ...reader.parameters.properties,
+        path: { ...reader.parameters.properties.path, description: "Absolute path of the archive page or physical session JSONL on the project host." },
+        column: { ...reader.parameters.properties.offset, minimum: 1, description: "Starting column within the first requested line (1-based UTF-16 offset)." },
+      } }, description: "Read a generated project archive page or an original session record from its physical JSONL file.",
+        promptSnippet: "Read archived findings and their cited session records",
+        promptGuidelines: [
+          "For original evidence, open the JSONL path mapped to the cited source in source_jsonl. An entry ID is local to its source file. A request to recheck the original branch means the branch that supplied that finding. If main is another plausible reading, examine both files before answering.",
+          "Delegate ordinary project file reads, writes and verifier execution to a canvas agent. Use canvas_read with taskId to retrieve its report.",
+        ],
+        async execute(_id, input) {
+          const content = [{ type: "text" as const, text: await readMemory(input) }];
+          if (input.path.endsWith(".jsonl")) {
+            const main = !/\.jsonl\.pix-tree[\\/]/.test(input.path);
+            const scope = main ? "Main transcript only." : "Physical branch transcript.";
+            const note = [`${scope} Source of these records: read(path=${JSON.stringify(input.path)})`];
+            const prior = main ? priorBranchReads(sessionManager, input.path) : [];
+            if (prior.length) {
+              note.push("This read verified main only. These physical branches supplied earlier evidence for this conversation. If rechecking an earlier branch result, it is still unverified: reread its source now. Values in previous replies can be stale even when entry IDs match.");
+              note.push(...prior.map(path => `read(path=${JSON.stringify(path)})`));
+            }
+            content.push({ type: "text", text: note.join("\n") });
+          }
+          return { content, details: {} };
+        } });
+      api.on("before_agent_start", event => {
+        event.systemPromptOptions.skills = [];
+        if (promptCwd) event.systemPromptOptions.cwd = promptCwd;
+        if (host) event.systemPromptOptions.sections.project_host = host;
+      });
+    } });
+    if (saved?.preamble) {
+      // Older sessions kept memory in its own SDK section.
+      const restored = [saved.preamble, saved.project_memory].filter(Boolean).join("\n\n");
+      resources.systemPromptOverride = () => restored;
+    } else {
+      const memory = project?.memory ?? pixieProjectMemory([]);
+      resources.systemPrompt = options.systemPrompt;
+      resources.systemPromptOverride = base =>
+        [base || PIXIE_IDENTITY, `<project_memory>\n${memory}\n</project_memory>`].join("\n\n");
+    }
     resources.noSkills = options.noSkills;
     resources.noPromptTemplates = options.noPromptTemplates;
     const services = await pi.createAgentSessionServices(config);
@@ -1435,9 +1501,7 @@ export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerO
     const errors = diagnostics.filter(item => item.type === "error");
     if (errors.length) throw new Error(errors.map(item => item.message).join("\n"));
 
-    // The chat workspace's own conversations may still carry legacy delegation
-    // events as model instructions; the review workspace keeps them as context.
-    // Before the agent builds its state, so no turn can ever observe them.
+    // Retire orphaned event instructions before restoring the chat context.
     if (canonicalPath(cwd) === canonicalPath(pixieWorkspace()))
       quarantineLegacyTaskEvents(sessionManager);
     const patterns = settingsManager.getEnabledModels();
@@ -1468,7 +1532,7 @@ export async function runPixieSdk(options: import("./pixie-rpc.js").PixieWorkerO
       console.error(error);
       process.exit(1);
     }
-  }, { cwd, agentDir, sessionManager: pi.SessionManager.create(cwd) });
+  }, { cwd, agentDir, sessionManager: options.sessionPath ? pi.SessionManager.open(options.sessionPath, historyDir, cwd) : pi.SessionManager.create(cwd, historyDir) });
   try {
     return await pi.runRpcMode(runtime);
   } finally {

@@ -28,7 +28,9 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
   t.mock.method(runtime as any, "sendTurn", async () => { await gate; return {}; });
   const stop = t.mock.method(runtime["rpc"], "stop", async () => {});
   const start = t.mock.method(runtime as any, "startAgent", async () => {});
-  const request = t.mock.method(runtime["rpc"], "request", async () => ({ sessionFile: "/saved/pixie.jsonl" }));
+  const saved = join(home, "saved.jsonl");
+  writeFileSync(saved, "{}");
+  const request = t.mock.method(runtime["rpc"], "request", async () => ({ sessionFile: saved }));
   const sending = runtime.send({ text: "ongoing work" });
   await runtime.reload();
   await runtime.reload();
@@ -36,8 +38,7 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
   finish();
   await sending;
   assert.equal(start.mock.callCount(), 1, "coalesce saved changes and reload after the turn");
-  assert.ok(request.mock.calls.some(call => call.arguments[0]?.type === "switch_session"
-    && call.arguments[0]?.sessionPath === "/saved/pixie.jsonl"));
+  assert.deepEqual(start.mock.calls[0]?.arguments, [saved]);
   assert.equal(runtime.busy, false);
   request.mock.mockImplementation(async () => { throw new Error("state unavailable"); });
   await assert.rejects(runtime.reload(), /state unavailable/);
@@ -53,9 +54,10 @@ test("the default prompt uses Pi sections with coordination instructions instead
   const tools = text.match(/<tools>\n([\s\S]*?)\n<\/tools>/)?.[1];
   for (const tool of PIXIE_DEFAULT_TOOLS) assert.ok(tools?.includes(`- ${tool.name}:`));
   for (const tool of CANVAS_TOOLS.filter(tool => !PIXIE_DEFAULT_TOOLS.includes(tool)))
-    assert.ok(!text.includes(tool.name), `${tool.name} must stay in its on-demand skill`);
+    assert.ok(!(text.match(/\bcanvas_[a-z_]+\b/g)?.some(name => name === tool.name) ?? false), `${tool.name} must stay in its on-demand skill`);
+  assert.doesNotMatch(text, /memory_read|<project_memory>/);
   assert.doesNotMatch(tools!, /- canvas:/);
-  assert.doesNotMatch(tools!, /- (bash|read|edit|write):/);
+  assert.doesNotMatch(tools!, /- (bash|edit|write):/);
   assert.doesNotMatch(text, /Use bash for file operations|Help users inspect files, run commands, and modify code/);
   // The subprocess owns the live context sections; composition must not duplicate them.
   assert.doesNotMatch(text, /<(cwd|skills|project_context)>/);

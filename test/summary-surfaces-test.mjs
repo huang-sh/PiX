@@ -48,7 +48,8 @@ const pixieDir = join(agent, 'pixie', 'sessions'), pixieTime = new Date().toISOS
 mkdirSync(pixieDir, { recursive: true });
 writeFileSync(join(pixieDir, 'usage-fixture.jsonl'), [
   { type: 'session', version: 3, id: 'pixie-usage-fixture', cwd: join(agent, 'pixie'), timestamp: pixieTime },
-  { type: 'message', id: 'pixie-user', parentId: null, timestamp: pixieTime, message: { role: 'user', content: 'Coordinate fixture work', timestamp: Date.now() } },
+  { type: 'custom', id: 'pixie-owner', parentId: null, customType: 'pixie.owner', data: {} },
+  { type: 'message', id: 'pixie-user', parentId: 'pixie-owner', timestamp: pixieTime, message: { role: 'user', content: 'Coordinate fixture work', timestamp: Date.now() } },
   { type: 'message', id: 'pixie-reply', parentId: 'pixie-user', timestamp: pixieTime, message: { role: 'assistant', provider: 'fixture', model: 'chat',
     content: [{ type: 'text', text: 'Fixture coordination recorded.' }], stopReason: 'stop', timestamp: Date.now(),
     usage: { input: 40, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 60,
@@ -122,12 +123,12 @@ try {
   assert.equal(ledger().length, 2);
   assert.equal(readFileSync(first.session, 'utf8'), originalSource);
   await cli(['run', 'Branch A: test recorded failure', '--session', first.session, '--json']);
-  await refresh(); assert.equal(ledger().length, 2, 'linear continuation does not regenerate');
+  await refresh(); assert.equal(ledger().length, 4, 'settled continuation updates the tail and overview');
   await cli(['fork', first.nodeId, 'Branch B: test recorded success', '--session', first.session, '--json']);
   archive = await refresh();
   const summaryCalls = calls.filter(call => call.model === 'summary');
   assert.equal(ledger().length, summaryCalls.length);
-  assert.equal(ledger().length, 5);
+  assert.equal(ledger().length, 6);
   const meta = JSON.parse(readFileSync(join(dirname(archive.path), 'meta.json'), 'utf8'));
   const latestOverview = summaryCalls.findLast(call => JSON.stringify(call.messages).includes('summaryTree'));
   for (const node of [meta.summaryTree[0], ...meta.summaryTree[0].children])
@@ -136,7 +137,7 @@ try {
   assert.ok(readFileSync(projectIndex, 'utf8').includes(meta.overview.text));
   report.links = verifyLinks(join(project, '.pix', 'memory'));
   const beforeUsage = await client.invoke('usage.overview', { range: 'all', scope: 'project' });
-  assert.equal(beforeUsage.models.find(m => m.model === 'fixture/summary').usage.input, 100);
+  assert.equal(beforeUsage.models.find(m => m.model === 'fixture/summary').usage.input, 120);
   report.checks.push('CLI automatic summaries, complete-tree overview, branching, cache, source integrity, relative links and usage');
   await client.close(); client = undefined;
   await cli(['host', 'stop']);
@@ -146,7 +147,7 @@ try {
   assert.deepEqual((await client.invoke('usage.overview', { range: 'all', scope: 'project' })).totals, beforeUsage.totals);
   await client.invoke('session.open', { path: first.session });
   assert.equal((await refresh()).generated, 0);
-  assert.equal(ledger().length, 5);
+  assert.equal(ledger().length, 6);
   assert.equal(existsSync(join(project, '.pix', 'summaries')), false);
   report.checks.push('CLI host restart and legacy-directory migration preserve usage and caches');
 
@@ -172,10 +173,10 @@ try {
   await click('[...document.querySelectorAll("[role=dialog] button")].find(e=>e.textContent.trim()==="Close")');
   const sourceBeforeGui = readFileSync(first.session, 'utf8');
   rmSync(join(project, '.pix', 'memory'), { recursive: true });
-  assert.equal(ledger().length, 5, 'deleting derived summaries preserves usage');
+  assert.equal(ledger().length, 6, 'deleting derived summaries preserves usage');
   await click('document.querySelector("[data-action=archive-conversation]")');
   await until(() => evaluate('document.querySelector("[role=dialog]")?.textContent.includes("3 summaries generated")'), 'GUI generates summaries');
-  assert.equal(ledger().length, 9);
+  assert.equal(ledger().length, 10);
   assert.equal(readFileSync(first.session, 'utf8'), sourceBeforeGui);
   await screenshot('summary-generated');
   await click('[...document.querySelectorAll("[role=dialog] button")].find(e=>e.textContent.includes("Open Markdown"))');
@@ -204,50 +205,50 @@ try {
   await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("archived sessions")'), 'return to file preview');
   await click('document.querySelector("[data-markdown-preview] a[href*=index]")');
-  await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Branch overview")'), 'session link');
-  await click('[...document.querySelectorAll("[data-markdown-preview] a")].find(e=>e.textContent==="↑")');
+  await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Turn history")'), 'session link');
+  await click('[...document.querySelectorAll("[data-markdown-preview] a")].find(e=>e.textContent==="Project index")');
   await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("archived sessions")'), 'parent link');
   await click('document.querySelector("[data-markdown-preview] a[href*=index]")');
-  await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Branch overview")'), 'session link again');
+  await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Turn history")'), 'session link again');
   await click('[...document.querySelectorAll("[data-markdown-preview] a")].find(e=>e.getAttribute("href").startsWith("./"))');
-  await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Context summary")'), 'node link');
+  await until(() => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Session summary")'), 'node link');
   await sleep(500);
   await screenshot('node-index');
-  assert.equal(ledger().length, 9);
+  assert.equal(ledger().length, 10);
   report.checks.push('GUI cached refresh and fresh generation, retained usage after archive deletion, source integrity, project/session/node link clicks with chat link routing disabled, including Chinese and unmatched parentheses');
   await evaluate('window.__pixTest.settings()');
   await click('document.querySelector("[data-settings-category=usage]")');
-  await until(() => evaluate('document.querySelector(".usage-card-cost strong")?.textContent === "$0.4200"'), 'Usage statistics');
+  await until(() => evaluate('document.querySelector(".usage-card-cost strong")?.textContent === "$0.4500"'), 'Usage statistics');
   const guiUsage = await evaluate('window.pix.invoke("usage.overview",{range:"all",scope:"project"})');
   assert.deepEqual(guiUsage.totals, (await client.invoke('usage.overview', { range: 'all', scope: 'project' })).totals);
   assert.equal(guiUsage.totals.input, beforeUsage.totals.input + 80);
-  assert.equal(guiUsage.models.find(m => m.model === 'fixture/summary').usage.input, 180);
-  assert.equal(guiUsage.agents.find(row => row.agent === 'canvas').usage.input, 240, 'summary stays included in canvas usage');
+  assert.equal(guiUsage.models.find(m => m.model === 'fixture/summary').usage.input, 200);
+  assert.equal(guiUsage.agents.find(row => row.agent === 'canvas').usage.input, 260, 'summary stays included in canvas usage');
   assert.equal(guiUsage.agents.find(row => row.agent === 'pixie').usage.input, 40);
-  assert.equal(guiUsage.summaries.usage.input, 180);
-  assert.equal(guiUsage.summaries.requests, 9);
+  assert.equal(guiUsage.summaries.usage.input, 200);
+  assert.equal(guiUsage.summaries.requests, 10);
   assert.equal(await evaluate('document.querySelectorAll("[data-usage-agent]").length'), 2);
   assert.equal(await evaluate('document.querySelectorAll("[data-usage-source-row]").length'), 3);
   assert.equal(await evaluate('document.querySelector("[data-usage-source-row=summary] .usage-agent-name strong").textContent'), 'Memory');
   await click('document.querySelector("[data-agent-toggle=summary]")');
-  assert.equal(await evaluate('document.querySelector(".usage-agent-details dd").textContent'), '180');
+  assert.equal(await evaluate('document.querySelector(".usage-agent-details dd").textContent'), '200');
   await click('document.querySelector("[data-agent-toggle=canvas]")');
-  assert.equal(await evaluate('document.querySelector(".usage-agent-details dd").textContent'), '240');
+  assert.equal(await evaluate('document.querySelector(".usage-agent-details dd").textContent'), '260');
   await click('document.querySelector("[data-agent-toggle=pixie]")');
   assert.equal(await evaluate('document.querySelectorAll(".usage-agent-details").length'), 1);
   assert.equal(await evaluate('document.querySelector(".usage-agent-details dd").textContent'), '40');
   await click('document.querySelector("[data-agent-toggle=pixie]")');
   await click('document.querySelector("[data-trend-metric=tokens]")');
-  assert.equal(await evaluate('document.querySelector(".usage-trend-readout strong").textContent'), '420');
+  assert.equal(await evaluate('document.querySelector(".usage-trend-readout strong").textContent'), '450');
   await click('document.querySelector("[data-trend-metric=cost]")');
   await screenshot('usage');
   await click('document.querySelector("[data-usage-detail=summaries]")');
-  assert.equal(await evaluate('document.querySelector("[data-summary-cost]").textContent'), '$0.2700');
-  assert.equal(await evaluate('document.querySelectorAll("[data-summary-record]").length'), 9);
+  assert.equal(await evaluate('document.querySelector("[data-summary-cost]").textContent'), '$0.3000');
+  assert.equal(await evaluate('document.querySelectorAll("[data-summary-record]").length'), 10);
   await evaluate('(()=>{const e=document.querySelector("[data-summary-search]");e.value="no matching session";e.dispatchEvent(new Event("input",{bubbles:true}));})()');
   await until(() => evaluate('document.querySelectorAll("[data-summary-record]").length === 0'), 'search records');
   await click('document.querySelector("[data-summary-clear]")');
-  assert.equal(await evaluate('document.querySelectorAll("[data-summary-record]").length'), 9);
+  assert.equal(await evaluate('document.querySelectorAll("[data-summary-record]").length'), 10);
   await evaluate('(()=>{const e=document.querySelector("[data-summary-status]");e.value="error";e.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await until(() => evaluate('document.querySelectorAll("[data-summary-record]").length === 0'), 'filter status');
   await click('document.querySelector("[data-summary-clear]")');
@@ -281,10 +282,10 @@ try {
   }
   const summaryFilter = { range: 'all', scope: 'all', source: 'summary' };
   const cliSummaries = await client.invoke('usage.overview', summaryFilter);
-  assert.equal(cliSummaries.totals.input, 200);
-  assert.deepEqual(cliSummaries.projects.map(row => row.usage.input), [180, 20]);
+  assert.equal(cliSummaries.totals.input, 220);
+  assert.deepEqual(cliSummaries.projects.map(row => row.usage.input), [200, 20]);
   await click('document.querySelector("[data-usage-source-select=summary]")');
-  await until(() => evaluate('document.querySelector(".usage-card-cost strong").textContent === "$0.3000"'), 'summary totals across projects');
+  await until(() => evaluate('document.querySelector(".usage-card-cost strong").textContent === "$0.3300"'), 'summary totals across projects');
   await click('document.querySelector("[data-usage-detail=projects]")');
   assert.equal(await evaluate('document.querySelectorAll("[data-usage-project-row]").length'), 2);
   const currentProjectId = cliSummaries.projects.find(row => row.path === project).id;
@@ -318,7 +319,7 @@ try {
   assert.equal((await client.invoke('usage.overview', { range: 'custom', from: dateText, to: dateText, scope: 'all', source: 'summary', projectId: `local:${otherProject}` })).totals.input, 20);
   await screenshot('usage-combined');
   await click('document.querySelector("[data-usage-reset]")');
-  await until(() => evaluate('document.querySelector(".usage-card-cost strong").textContent === "$0.4500"'), 'reset filters');
+  await until(() => evaluate('document.querySelector(".usage-card-cost strong").textContent === "$0.4800"'), 'reset filters');
   report.checks.push('GUI and CLI combined date/project/session/source filters, Memory across two projects, drilldown, incompatible combinations and resetting verified');
   await click('document.querySelector("[data-settings-category=general]")');
   await evaluate('(()=>{const e=document.querySelector("[data-setting-path=language] select");e.value="zh-CN";e.dispatchEvent(new Event("change",{bubbles:true}));})()');
@@ -371,7 +372,7 @@ try {
   await evaluate('(()=>{const e=document.querySelector("[data-usage-session-search]");e.value="no match";e.dispatchEvent(new Event("input",{bubbles:true}));})()');
   assert.equal(await evaluate('document.querySelectorAll("[data-usage-session-row]").length'), 0);
   await click('document.querySelector("[data-usage-reset]")');
-  await until(() => evaluate('document.querySelector(".usage-card-cost strong").textContent === "$0.4500"'), 'clear all filters including local searches');
+  await until(() => evaluate('document.querySelector(".usage-card-cost strong").textContent === "$0.4800"'), 'clear all filters including local searches');
   assert.equal(await evaluate('document.querySelector("[data-usage-session-search]").value'), '');
   assert.equal(await evaluate('document.querySelectorAll("[data-usage-session-row]").length > 0'), true);
   await click('document.querySelector("[data-usage-detail=summaries]")');

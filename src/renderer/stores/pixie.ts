@@ -83,9 +83,8 @@ export const usePixieStore = defineStore("pixie", {
       this.error = "";
       try {
         // A failed init must be retryable: the flight is cached only while it runs.
-        await (this.initFlight ??= this.initialize().catch(error => {
+        await (this.initFlight ??= this.initialize().finally(() => {
           this.initFlight = undefined;
-          throw error;
         }));
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
@@ -94,8 +93,10 @@ export const usePixieStore = defineStore("pixie", {
     async initialize() {
       // Models don't gate input: the picker fills in behind the snapshot, and
       // a catalog failure must not block the first send.
-      void this.loadModels().catch(() => {});
-      this.applySnapshot(await desktop.invoke("pixie.ensure"));
+      if (!this.models.length) void this.loadModels().catch(() => {});
+      const previous = this.snapshot;
+      const snapshot = await desktop.invoke("pixie.ensure");
+      if (this.snapshot === previous) this.applySnapshot(snapshot);
     },
     async loadModels() {
       this.models = await desktop.invoke<RuntimeModel[]>("agent.control", { action: "getModels" });
@@ -108,6 +109,11 @@ export const usePixieStore = defineStore("pixie", {
         throw new Error("Pixie returned an invalid session snapshot");
       snapshot.entries = markRaw(snapshot.entries);
       snapshot.projection = markRaw(snapshot.projection);
+      if (this.snapshot?.session.id !== snapshot.session.id) {
+        this.model = undefined;
+        this.thinking = undefined;
+        this.activity = undefined;
+      }
       this.snapshot = snapshot;
       // Match only entries the send never saw: repeating a sent text must not
       // let the older turn clear the pending one.
@@ -124,8 +130,9 @@ export const usePixieStore = defineStore("pixie", {
         this.activity = undefined;
     },
     async send(text: string, images?: PromptImage[]) {
-      await this.ensure();
+      if (!this.snapshot) await this.ensure();
       if (!this.snapshot || this.running) return false;
+      const expectedSessionId = this.snapshot.session.id;
       this.pending = {
         text,
         images: images?.length ? images : undefined,
@@ -134,12 +141,12 @@ export const usePixieStore = defineStore("pixie", {
       };
       try {
         const snapshot = await desktop.invoke("pixie.send", {
-          text,
+          text, expectedSessionId,
           ...(images?.length ? { images } : {}),
           ...(this.model ? { provider: this.model.provider, modelId: this.model.id } : {}),
           ...(this.thinking ? { thinkingLevel: this.thinking } : {}),
         });
-        this.applySnapshot(snapshot);
+        if (this.snapshot.session.id === expectedSessionId) this.applySnapshot(snapshot);
         // The reply closes the turn: it supersedes the optimistic message even
         // if the projection match above somehow missed the entry.
         this.pending = undefined;
@@ -165,8 +172,6 @@ export const usePixieStore = defineStore("pixie", {
       if (this.running) return;
       try {
         this.applySnapshot(await desktop.invoke("pixie.newSession"));
-        this.model = undefined;
-        this.thinking = undefined;
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
       }
@@ -183,8 +188,6 @@ export const usePixieStore = defineStore("pixie", {
       if (this.running) return;
       try {
         this.applySnapshot(await desktop.invoke("pixie.switchSession", { path }));
-        this.model = undefined;
-        this.thinking = undefined;
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
       }

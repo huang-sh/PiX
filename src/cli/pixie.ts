@@ -84,16 +84,16 @@ export async function pixieSwitch(client: HostClient, selector: string, options:
   const snapshot = await client.invoke<SessionSnapshot>("pixie.switchSession", { path: await pixieSessionPath(client, selector) });
   if (options.json) process.stdout.write(JSON.stringify(snapshot) + "\n");
   else process.stdout.write(`Switched to ${snapshot.session.name ?? snapshot.session.firstMessage ?? snapshot.session.id}\n  ${snapshot.session.path}\n`);
+  if (!options.json && snapshot.toolWarning) process.stderr.write(snapshot.toolWarning + "\n");
   return snapshot;
 }
 
 /** One-shot: send a prompt, stream the reply, exit when the turn settles. */
 export async function pixieOnce(client: HostClient, text: string, options: PixieOptions) {
-  if (options.json) {
-    const snapshot = await client.invoke<SessionSnapshot>("pixie.send", { text, canvas: canvasMode(options) });
-    return snapshot;
-  }
-  await client.invoke("pixie.ensure");
+  const ready = await client.invoke<SessionSnapshot>("pixie.ensure");
+  const input = { text, canvas: canvasMode(options), expectedSessionId: ready.session.id };
+  if (options.json) return client.invoke<SessionSnapshot>("pixie.send", input);
+  if (ready.toolWarning) process.stderr.write(ready.toolWarning + "\n");
   let printed = "";
   let inReply = false;
   const unsubscribe = pixieEvents(client, event => {
@@ -116,7 +116,7 @@ export async function pixieOnce(client: HostClient, text: string, options: Pixie
     }
   });
   try {
-    return await client.invoke<SessionSnapshot>("pixie.send", { text, canvas: canvasMode(options) });
+    return await client.invoke<SessionSnapshot>("pixie.send", input);
   } finally { unsubscribe(); }
 }
 
@@ -152,14 +152,16 @@ export async function pixieInteractive(client: HostClient, options: PixieOptions
   ui.addChild(status); ui.addChild(notices); ui.addChild(editorSlot); ui.addChild(footer);
   editorSlot.addChild(editor);
 
+  let visibleSession: SessionSnapshot | undefined;
   const render = () => {
     const md = getMarkdownTheme();
-    header.setText(`${md.heading(md.bold("Pixie"))}  ${md.quote("Coordination agent · shared with the desktop")}\n${md.quote(cwd)}`);
+    header.setText(`${md.heading(md.bold("Pixie"))}  ${md.quote("Coordination agent · shared with the desktop")}\n${md.quote(cwd)}${visibleSession?.toolWarning ? "\n" + md.quote(visibleSession.toolWarning) : ""}`);
     footer.setText(md.quote(`${canvasMode(options)} canvas · ${busy ? "working" : "ready"} · enter send · /tasks delegations · ctrl+d exit`));
     ui.requestRender();
   };
   const notice = (text: string) => { if (!closed && text) { notices.setText(getMarkdownTheme().quote(text)); ui.requestRender(); } };
   const load = (snapshot: SessionSnapshot) => {
+    visibleSession = snapshot;
     conversation.load(snapshot.entries);
     render();
   };
@@ -200,7 +202,9 @@ export async function pixieInteractive(client: HostClient, options: PixieOptions
     conversation.addChild(new UserMessageComponent(text));
     status.addChild(loader); loader.start(); render();
     try {
-      load(await client.invoke<SessionSnapshot>("pixie.send", { text, canvas: canvasMode(options) }));
+      const expectedSessionId = visibleSession?.session.id;
+      const reply = await client.invoke<SessionSnapshot>("pixie.send", { text, expectedSessionId, canvas: canvasMode(options) });
+      if (visibleSession?.session.id === expectedSessionId) load(reply);
     } catch (error) {
       notice(error instanceof Error ? error.message : String(error));
     } finally {

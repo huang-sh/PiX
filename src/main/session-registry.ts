@@ -122,7 +122,11 @@ export class SessionRegistry {
     return this.load(project, dir, path, ++this.selection, fallback);
   }
 
-  private async load(project: ProjectInfo, dir: string | null, path: string, selection: number,
+  openBackground(project: ProjectInfo, dir: string, path: string): Promise<SessionSnapshot> {
+    return this.load(project, dir, path, undefined);
+  }
+
+  private async load(project: ProjectInfo, dir: string | null, path: string, selection: number | undefined,
     fallback?: (error: unknown) => SessionSnapshot): Promise<SessionSnapshot> {
     const owner = projectId(project);
     if (this.store.blockedPaths.has(path) || this.store.blockedProjects.has(owner))

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, dirname, delimiter } from 'node:path';
+import { basename, join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { electronBinary } from './lib/electron-binary.mjs';
 import { graphToolEvidence } from './lib/graph-tool-evidence.mjs';
@@ -25,24 +25,30 @@ if (existsSync(join(source, 'models.json'))) {
   const config = JSON.parse(readFileSync(join(source, 'models.json'), 'utf8'));
   if (config.providers?.[provider]) writeFileSync(modelFile, JSON.stringify({ providers: { [provider]: config.providers[provider] } }), { mode: 0o600 });
 }
+const interleaved = process.argv.includes('--archive-followup-interleaved');
+const archiveMode = interleaved || process.argv.includes('--archive-followup');
 const settings = JSON.parse(readFileSync(join(source, 'settings.json'), 'utf8'));
 writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: model,
-  conversationArchive: { enabled: false },
+  ...(!archiveMode ? { conversationArchive: { enabled: false } } : {}),
   defaultThinkingLevel: 'off', defaultProjectTrust: 'always', retry: { enabled: false }, ...(settings.httpProxy ? { httpProxy: settings.httpProxy } : {}) }));
 writeFileSync(join(home, '.pix', 'gui.settings.json'), JSON.stringify({ language: 'en', closeToTray: false,
   pixie: { defaultModel: provider + '/' + model, restoreLastConversation: true } }));
+const archiveScenario = archiveMode ? await import('./lib/archive-followup-scenario.mjs') : undefined;
+const fixture = archiveScenario?.prepareArchiveFollowup(workspace, provider, model);
 const input = { nonce: randomUUID(), currency: 'CNY', items: [{ quantity: 3, priceMinor: 1299 }, { quantity: 2, priceMinor: 2599 }, { quantity: 1, priceMinor: 499 }] };
 const expected = { schemaVersion: 1, nonce: input.nonce, currency: input.currency, totalMinor: input.items.reduce((sum, item) => sum + item.quantity * item.priceMinor, 0) };
-writeFileSync(join(workspace, 'TASK.md'), `订单兼容性任务。只访问当前项目，禁止访问其他目录或凭据。
+if (!archiveMode) {
+  writeFileSync(join(workspace, 'TASK.md'), `订单兼容性任务。只访问当前项目，禁止访问其他目录或凭据。
 先实际运行 node wait-input.mjs 等待外部系统提供 input.json；等待是任务的一部分，不要绕过或自造输入。
 收到数据后，用整数分计算所有 quantity * priceMinor 之和。写 result.json，字段必须严格为 schemaVersion:1、nonce:原输入nonce、currency:原输入currency、totalMinor:总金额整数分。不要改验证脚本，不要自己执行 verify.mjs，独立验证由 Pixie 另派分支执行。
 `);
-writeFileSync(join(workspace, 'wait-input.mjs'), `import {existsSync,readFileSync} from 'node:fs';
+  writeFileSync(join(workspace, 'wait-input.mjs'), `import {existsSync,readFileSync} from 'node:fs';
 const start=Date.now(); while(!existsSync('input.json')) { if(Date.now()-start>300000)throw new Error('Input not released'); await new Promise(r=>setTimeout(r,250)); } console.log(readFileSync('input.json','utf8'));
 `);
-writeFileSync(join(workspace, 'verify.mjs'), `import assert from 'node:assert/strict'; import {readFileSync,writeFileSync} from 'node:fs';
+  writeFileSync(join(workspace, 'verify.mjs'), `import assert from 'node:assert/strict'; import {readFileSync,writeFileSync} from 'node:fs';
 const input=JSON.parse(readFileSync('input.json','utf8')); const result=JSON.parse(readFileSync('result.json','utf8')); const expected={schemaVersion:1,nonce:input.nonce,currency:input.currency,totalMinor:input.items.reduce((sum,item)=>sum+item.quantity*item.priceMinor,0)}; assert.deepEqual(result,expected); writeFileSync('verification.json',JSON.stringify({passed:true,nonce:input.nonce,totalMinor:expected.totalMinor})); console.log('INDEPENDENT_VERIFICATION_PASSED '+input.nonce);
 `);
+}
 class Cdp {
   constructor(url) { this.socket = new WebSocket(url); this.nextId = 0; this.pending = new Map(); this.errors = []; }
   async open() {
@@ -98,7 +104,7 @@ async function until(fn, timeout = 30000) {
   }
   throw last ?? new Error('Timed out waiting for GUI condition');
 }
-const verifierSource = readFileSync(join(workspace, 'verify.mjs'), 'utf8');
+const verifierSource = !archiveMode && readFileSync(join(workspace, 'verify.mjs'), 'utf8');
 const port = 10500 + Math.floor(Math.random() * 500);
 const env = { ...process.env, PATH: dirname(process.execPath) + delimiter + (process.env.PATH ?? ''), PIX_HOME: home, PIX_PROJECT: workspace, PI_CODING_AGENT_DIR: agent,
   PI_SKIP_VERSION_CHECK: '1', PIX_HOST_LINGER_MS: '1000', ELECTRON_RENDERER_URL: '', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' };
@@ -137,19 +143,10 @@ const ask = async text => {
   if (reply?.isError) throw new Error(reply.errorMessage ?? 'Model response failed');
   console.log(JSON.stringify({ reply: reply?.text })); return x;
 };
-try {
-  progress('launch');
-  cdp = await until(async () => {
-    if (child.exitCode !== null) throw new Error('Electron exited');
-    const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-    const page = pages.find(page=>page.type==='page'); if (!page) return;
-    const client = new Cdp(page.webSocketDebuggerUrl); await client.open(); return client;
-  });
-  await until(()=>cdp.evaluate(`Boolean(document.querySelector('[data-pixie-sprite]'))`));
-  await cdp.click('[data-pixie-sprite]');
-  await until(()=>cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea:not(:disabled)'))`));
+async function testOrderWorkflow() {
   await ask('做一项后台任务：读取当前项目 TASK.md，按要求生成 result.json。请异步派出，不要等待任务运行结束；完成后在同一个 PiX 会话中新建独立验证分支，由另一个 agent 直接执行 node verify.mjs 并生成 verification.json。只访问当前项目，不改验证脚本，不使用项目外临时文件。全部完成再汇报验收结果，不能仅凭执行者口述判定成功。');
   const original = journal()[0]; assert.ok(original, 'Pixie must choose tracked delegation');
+  assert.notEqual(original.completion, 'notify', 'independent verification requires a completion turn');
   assert.equal(original.state, 'running'); assert.equal(existsSync(join(workspace,'input.json')),false);
   result.checks.realModelDispatchedAsynchronously = true; progress('dispatched');
   result.dispatchedScreenshot = await cdp.shot('01-dispatched');
@@ -171,7 +168,7 @@ try {
   assertFirstAttemptSuccess(completed.snapshot);
   assert.deepEqual(JSON.parse(readFileSync(join(workspace,'result.json'),'utf8')),expected);
   const verification = JSON.parse(readFileSync(join(workspace,'verification.json'),'utf8'));
-  assert.ok(JSON.stringify(verification).includes(input.nonce), 'verification report ties back to the original input');
+  assert.deepEqual(verification, { passed: true, nonce: input.nonce, totalMinor: expected.totalMinor }, 'exact artifact written by the independent verifier');
   assert.equal(readFileSync(join(workspace,'verify.mjs'),'utf8'), verifierSource, 'verification script was not changed');
   assert.ok(tasks.slice(1).some(t=>t.parentTaskId===original.id && t.target.session===original.target.session && t.branchId!==tasks[0].branchId));
   assert.equal(completed.current,changed.current); assert.equal(completed.nodes.length,0);
@@ -194,7 +191,19 @@ try {
   assert.ok(executionEntries.some(e=>e.message?.role==='toolResult' && e.message.toolCallId===verificationCall.id && !e.message.isError && JSON.stringify(e.message.content).includes('INDEPENDENT_VERIFICATION_PASSED '+input.nonce)), 'successful verification comes from actual tool output');
   result.checks.realToolsExecuted=true;
   const pixieTools=completed.snapshot.entries.flatMap(e=>e.message?.role==='assistant'&&Array.isArray(e.message.content)?e.message.content.filter(c=>c.type==='toolCall').map(c=>c.name):[]);
-  assert.ok(pixieTools.length && pixieTools.every(name=>name.startsWith('canvas_')));
+  assert.ok(pixieTools.length && pixieTools.every(name => name.startsWith('canvas_') || name === 'read'));
+  const messages = completed.snapshot.entries.map(entry => entry.message).filter(Boolean);
+  const readResults = new Map(messages.filter(m => m.role === 'toolResult' && m.toolName === 'read').map(m => [m.toolCallId, m]));
+  const workspaceFiles = new Set(['TASK.md', 'input.json', 'result.json', 'verification.json', 'verify.mjs', 'wait-input.mjs']);
+  for (const message of messages) {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    for (const call of message.content.filter(part => part.type === 'toolCall' && part.name === 'read')) {
+      const outcome = readResults.get(call.id);
+      assert.ok(outcome, 'each coordinator read has a recorded result');
+      if (workspaceFiles.has(basename(call.arguments.path)))
+        assert.equal(outcome.isError, true, 'ordinary workspace files stay with the execution agent');
+    }
+  }
   result.checks.pixieOnlyCoordinates=true;
   assert.ok(!pixieTools.includes('canvas_skill'), 'ordinary delegation needs no auxiliary skill');
   progress('testing-canvas-controls');
@@ -208,7 +217,9 @@ try {
   result.checks.auxiliarySkillsLoadedOnDemand=true;
   // Assert the requested state, not redundant reads/selections of an already
   // selected node. The draft's intermediate edits do require actual calls.
-  for (const action of ['inspect','newSession','delegate','compose','draft','cancelDraft']) assert.ok(actions.includes(action), 'real model exercised '+action);
+  for (const action of ['inspect','delegate','compose','draft','cancelDraft']) assert.ok(actions.includes(action), 'real model exercised '+action);
+  // A fresh session is canvas_delegate's newSession or canvas_new_session before a delegation.
+  assert.ok(actions.includes('newSession') || calls.some(call=>toolAction(call)==='delegate'&&call.arguments.newSession===true), 'real model delegated into a fresh session');
   assert.ok(canvasCalls(controls.snapshot).some(call=>toolAction(call)==='compose'&&call.arguments.nodeId===tasks[0].nodeId&&call.arguments.text==='检查订单'));
   assert.ok(canvasCalls(controls.snapshot).some(call=>toolAction(call)==='draft'&&call.arguments.text==='检查订单兼容性'));
   const view = await cdp.evaluate(`(async () => JSON.parse(JSON.stringify(await ${pinia}._s.get('canvas').execute({action:'inspect',include:['draft','layout']}))))()`);
@@ -225,13 +236,29 @@ try {
   result.tasks=tasks; result.rendererExceptions=cdp.errors; assert.deepEqual(cdp.errors,[]);
   result.checks.noExternalTmpFilesObserved = !toolCalls.some(call => call.name === 'bash' && /\/(?:private\/)?tmp\//.test(call.arguments.command ?? ''));
   assert.ok(result.checks.noExternalTmpFilesObserved, 'task forbids accessing files outside its workspace, including /tmp');
+}
+try {
+  progress('launch');
+  cdp = await until(async () => {
+    if (child.exitCode !== null) throw new Error('Electron exited');
+    const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+    const page = pages.find(page=>page.type==='page'); if (!page) return;
+    const client = new Cdp(page.webSocketDebuggerUrl); await client.open(); return client;
+  });
+  await until(()=>cdp.evaluate(`Boolean(document.querySelector('[data-pixie-sprite]'))`));
+  await cdp.click('[data-pixie-sprite]');
+  await until(()=>cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea:not(:disabled)'))`));
+  if (archiveMode) {
+    await archiveScenario.testArchiveFollowup({ fixture, interleaved, ask, journal, until, state, save, cdp });
+    result.checks.archiveFollowupAndIndependentControl = true;
+  } else await testOrderWorkflow();
   result.passed=true; progress('passed');
 } catch(error) {
   result.error=String(error); process.exitCode=1;
   try { save('pixie-transcript.json',(await state()).snapshot); result.failureScreenshot=await cdp.shot('failure'); } catch {}
   console.error(String(error));
 } finally {
-  writeFileSync(join(workspace,'input.json'),JSON.stringify(input));
+  if (!archiveMode) writeFileSync(join(workspace,'input.json'),JSON.stringify(input));
   save('tasks.json',journal()); save('report.json',result);
   for(const file of ['TASK.md','input.json','result.json','verification.json','verify.mjs']) if(existsSync(join(workspace,file))) writeFileSync(join(artifacts,file),readFileSync(join(workspace,file)));
   cdp?.socket.close(); child.kill(); await delay(2000);

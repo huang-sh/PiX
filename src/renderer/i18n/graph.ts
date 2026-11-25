@@ -126,7 +126,7 @@ export const en = {
   },
   branch: {
     noNodeSelected: "No graph node selected",
-    worked: "Worked {duration} · {n} steps",
+    worked: "Worked {duration} · 1 step | Worked {duration} · {n} steps",
     thinking: "Thinking",
     tool: "Tool",
     toolElapsed: "Elapsed {duration}",

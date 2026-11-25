@@ -92,7 +92,7 @@ async function runtimeCase(enabled, repetition) {
       phases.push({ turn: i, ...measuredPhase, summaryCalls: summaries - beforeCalls, archiveChecks: checks - beforeChecks });
       active = undefined;
     }
-    assert.equal(summaries, enabled ? 8 : 0);
+    assert.equal(summaries, enabled ? 16 : 0);
     assert.deepEqual(notices, []);
     return { enabled, repetition, phases, summaryCalls: summaries, archiveChecks: checks };
   } finally { await runtime.close(); await server.close(); }
@@ -127,7 +127,8 @@ async function scaleCase(shape, count) {
     const calls = scaleServer.inputs.length;
     assert.notEqual(measurement.result.execution.processId, process.pid);
     phases.push({ kind, ...measurement, summaryCalls: calls - before, disk: disk(join(root, '.pix', 'memory')) });
-    if (kind !== 'initial') assert.equal(calls, before, 'cached and ordinary-tail checks must not request summaries');
+    if (kind === 'unchanged-cache') assert.equal(calls, before);
+    if (kind === 'ordinary-tail') assert.equal(calls - before, 2, 'one tail summary and one overview');
     const meta = JSON.parse(readFileSync(join(dirname(measurement.result.path), 'meta.json'), 'utf8'));
     assert.equal(meta.nodeCount, count + (kind === 'ordinary-tail' ? 1 : 0));
     console.log(JSON.stringify({ shape, count, kind, elapsedMs: measurement.elapsedMs, heartbeatGapMs: measurement.maxHeartbeatGapMs, summaryCalls: calls - before }));

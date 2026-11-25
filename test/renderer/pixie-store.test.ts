@@ -70,7 +70,7 @@ describe("pixie store", () => {
     await pixie.ensure();
     expect(pixie.error).toBe("");
     expect(pixie.snapshot?.session.path).toBe("pixie.jsonl");
-    expect(invoke).toHaveBeenCalledTimes(4); // failed pair, then ensure + models
+    expect(invoke.mock.calls.filter(([route]) => route === "pixie.ensure")).toHaveLength(2);
   });
 
   it("initializes without the model catalog; a catalog failure never blocks input", async () => {
@@ -92,7 +92,7 @@ describe("pixie store", () => {
     vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
       if (route === "agent.control") return [model];
       if (route === "pixie.send") {
-        expect(input).toEqual({ text: "hello again", provider: "test", modelId: "big", thinkingLevel: "high" });
+        expect(input).toEqual({ text: "hello again", expectedSessionId: "pixie", provider: "test", modelId: "big", thinkingLevel: "high" });
         return new Promise(resolve => { settleSend = resolve; });
       }
       return snapshot("a1");
@@ -106,6 +106,20 @@ describe("pixie store", () => {
     settleSend(snapshot("a2", false, true));
     expect(await delivered).toBe(true);
     expect(pixie.pending).toBeUndefined();
+  });
+
+  it("clears session overrides when another window starts a conversation", async () => {
+    const pixie = usePixieStore();
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route =>
+      route === "agent.control" ? [model] : snapshot("a1"));
+    await pixie.ensure();
+    pixie.model = model;
+    pixie.thinking = "high";
+    const replacement = snapshot("a1");
+    replacement.session.id = "next";
+    pixie.onEvent({ type: "snapshot", payload: replacement });
+    await pixie.send("hello");
+    expect(invoke).toHaveBeenCalledWith("pixie.send", { text: "hello", expectedSessionId: "next" });
   });
 
   it("keeps the draft verdict false and the pending turn gone when the send fails", async () => {

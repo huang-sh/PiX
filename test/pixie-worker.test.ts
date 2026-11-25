@@ -1,14 +1,21 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PixieRpc } from "../src/main/pixie-rpc.js";
+import { basename, dirname, join } from "node:path";
+import { getCurrentSystemPrompt, type Message } from "@earendil-works/pi-ai";
+import { PixieRpc, type PixiePlatform } from "../src/main/pixie-rpc.js";
+import { MainController } from "../src/main/controller.js";
+import { headlessPlatform } from "../src/host/local-host.js";
+import type { SessionSnapshot } from "../src/shared/types.js";
+import { archiveProjectDirectory } from "../src/main/conversation-archive.js";
+import { isOwnedPixieTranscript } from "../src/main/pixie-session-files.js";
+import { pixSessionDir } from "../src/main/paths.js";
 import { PixieRuntime } from "../src/main/pixie-runtime.js";
 
 // Real subprocess/SDK coverage: all providers, credentials, settings and project
 // resources are temporary. No prompt or request reaches an external provider.
-function fixture(t: TestContext, settings: Record<string, unknown> = {}, trustHandler = "") {
+function fixture(t: TestContext, settings: Record<string, unknown> = {}, trustHandler = "", platform: PixiePlatform = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "pixie-worker-")));
   const agentDir = join(home, ".pix", "agent");
   const cwd = join(agentDir, "pixie");
@@ -20,7 +27,7 @@ function fixture(t: TestContext, settings: Record<string, unknown> = {}, trustHa
     ...settings,
   }));
   writeFileSync(join(agentDir, "extensions", "faux.ts"), `
-    import { fauxProvider, fauxAssistantMessage } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
     export default pi => {
       const faux = fauxProvider({ models: [
         { id: "first", reasoning: true }, { id: "second", reasoning: true }
@@ -30,7 +37,7 @@ function fixture(t: TestContext, settings: Record<string, unknown> = {}, trustHa
       ${trustHandler}
     };
   `);
-  const rpc = new PixieRpc();
+  const rpc = new PixieRpc(undefined, platform);
   t.after(async () => {
     await rpc.stop();
     rmSync(home, { recursive: true, force: true });
@@ -69,6 +76,234 @@ function fixture(t: TestContext, settings: Record<string, unknown> = {}, trustHa
   };
   return { home, agentDir, cwd, rpc, start, state, project, sessionFile };
 }
+
+test("a Pixie session keeps its startup prompt across turns and restore", { timeout: 30_000 }, async t => {
+  let project = "A", loads = 0;
+  const f = fixture(t, {}, "", { projectContext: async () => { loads++; return { memory: `project ${project} at startup`, cwd: `/projects/${project}`, host: "local" }; } });
+  async function turn() {
+    const settled = new Promise<void>(resolve => {
+      const off = f.rpc.onEvent(event => { if (event.type === "agent_settled") { off(); resolve(); } });
+    });
+    await f.rpc.request({ type: "prompt", message: "Hello" });
+    await settled;
+    const { entries } = await f.rpc.request({ type: "get_entries" }) as { entries: { type: string; message?: Message }[] };
+    return getCurrentSystemPrompt(entries.flatMap(entry => entry.message?.role === "system" ? [entry.message] : []));
+  }
+  await f.start();
+  const first = await turn();
+  assert.match(first, /project A at startup/);
+  assert.ok(first.includes("<cwd>\n/projects/A\n</cwd>"));
+  const { sessionFile } = await f.rpc.request({ type: "get_state" }) as { sessionFile: string };
+  assert.equal(dirname(sessionFile), join(f.cwd, "sessions"), "new Pixie chats use dedicated storage");
+  project = "B";
+  assert.equal(await turn(), first);
+  assert.equal(loads, 1);
+
+  await f.rpc.request({ type: "new_session" });
+  const second = await turn();
+  assert.match(second, /project B at startup/);
+  assert.ok(second.includes("<cwd>\n/projects/B\n</cwd>"));
+  assert.equal(loads, 2);
+  await f.rpc.stop();
+  await f.start();
+  await f.state();
+  const beforeRestore = loads;
+  await f.rpc.request({ type: "switch_session", sessionPath: sessionFile });
+  assert.equal(await turn(), first);
+  assert.equal(loads, beforeRestore, "restoration uses the SDK transcript without loading the project index");
+  const oldDir = join(f.agentDir, "sessions", basename(pixSessionDir(f.cwd)));
+  mkdirSync(oldDir, { recursive: true });
+  const legacy = join(oldDir, "saved.jsonl");
+  const transcript = readFileSync(sessionFile, "utf8");
+  assert.match(transcript, /"customType":"pixie\.owner"/);
+  writeFileSync(legacy, transcript.replace('"customType":"pixie.owner"', '"customType":"fixture"'));
+  assert.ok(isOwnedPixieTranscript(legacy, f.cwd), "old SDK transcripts can be identified from their recorded Pixie tools");
+  await f.rpc.request({ type: "switch_session", sessionPath: legacy });
+  await f.rpc.request({ type: "new_session" });
+  const next = await f.rpc.request({ type: "get_state" }) as { sessionFile: string };
+  assert.equal(dirname(next.sessionFile), join(f.cwd, "sessions"), "new chats after a legacy restore also use dedicated storage");
+});
+
+test("project switches start an isolated Pixie conversation with the SDK cwd and opening project index", { timeout: 45_000 }, async t => {
+  const f = fixture(t, {}, `
+    faux.setResponses(Array.from({ length: 20 }, () => context => {
+      const message = context.messages.at(-1);
+      if (message.role === "user") {
+        const text = typeof message.content === "string" ? message.content : message.content.map(p => p.text ?? "").join("");
+        if (text.startsWith("Read receipt "))
+          return fauxAssistantMessage([fauxToolCall("read", { path: text.slice(13) })], { stopReason: "toolUse" });
+      }
+      if (message.role === "user" && JSON.stringify(message.content).includes("Try the canvas"))
+        return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
+      return fauxAssistantMessage("Offline worker response");
+    }));
+  `);
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = f.home;
+  function createProject(name: string) {
+    const path = join(f.home, name);
+    const indexDir = join(path, ".pix", "memory", archiveProjectDirectory(path));
+    mkdirSync(indexDir, { recursive: true });
+    writeFileSync(join(indexDir, "index.md"), `Memory for ${name}`);
+    const main = join(pixSessionDir(path), "handover.jsonl");
+    mkdirSync(main + ".pix-tree", { recursive: true });
+    writeFileSync(main, JSON.stringify({ type: "session", version: 3, id: name, cwd: path }) + "\n");
+    writeFileSync(join(main + ".pix-tree", "verification.jsonl"), JSON.stringify({ id: "receipt", value: name }));
+    return path;
+  }
+  const skill = join(f.agentDir, "skills", "fixture-unreadable");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "---\nname: fixture-unreadable\ndescription: Local SDK skill fixture\n---\nPrivate instructions");
+  const alpha = createProject("alpha"), beta = createProject("beta");
+  let controller = new MainController(alpha, headlessPlatform);
+  t.after(async () => {
+    await controller.closeAll();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  const send = () => controller.invoke("pixie.send", { text: "Hello", canvas: "headless" }) as Promise<SessionSnapshot>;
+  const prompt = (snapshot: SessionSnapshot) => getCurrentSystemPrompt(snapshot.entries.flatMap(e =>
+    e.type === "message" && (e.message as Message)?.role === "system" ? [e.message as Message] : []));
+  const receipt = async (project: string) => {
+    const path = join(pixSessionDir(project), "handover.jsonl.pix-tree", "verification.jsonl");
+    const result = await controller.pixie.send({ text: "Read receipt " + path });
+    const tool = result.entries.map(entry => entry.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
+    assert.ok(tool?.role === "toolResult" && tool.toolName === "read");
+    assert.equal(tool.isError, false);
+    const content = tool.content[0];
+    assert.ok(content?.type === "text");
+    assert.deepEqual(tool.content[1], { type: "text", text: `Physical branch transcript. Source of these records: read(path=${JSON.stringify(path)})` });
+    return JSON.parse(content.text).value;
+  };
+  const a = await send();
+  assert.doesNotMatch(prompt(a), /fixture-unreadable/);
+  assert.match(prompt(a), /canvas_skill/);
+  const otherWindow = new MainController(beta, headlessPlatform, controller.host);
+  const sameProject = new MainController(alpha, headlessPlatform, controller.host);
+  const rpc = controller.pixie["rpc"];
+  const request = rpc.request.bind(rpc);
+  const interleave = t.mock.method(rpc, "request", async (...args: Parameters<typeof request>) => {
+    if (args[0].type === "prompt") {
+      for (const input of [{}, { prewarm: true }])
+        await assert.rejects(otherWindow.invoke("pixie.ensure", input), /previous project's turn/);
+      await assert.rejects(otherWindow.invoke("pixie.newSession"), /Stop Pixie/);
+      await sameProject.invoke("pixie.ensure");
+      otherWindow.configure(alpha);
+    }
+    return request(...args);
+  });
+  const wrongReader = t.mock.method(sameProject, "invoke", function (this: MainController, ...args: Parameters<MainController["invoke"]>) {
+    assert.notEqual(args[0], "memory.read", "a passive window cannot take over the active turn's reader");
+    return MainController.prototype.invoke.apply(this, args);
+  });
+  try { assert.equal(await receipt(alpha), "alpha"); }
+  finally {
+    interleave.mock.restore();
+    wrongReader.mock.restore();
+    otherWindow.detach();
+    sameProject.detach();
+  }
+  assert.ok(prompt(a).includes(`<cwd>\n${alpha}\n</cwd>`));
+  controller.configure(alpha);
+  assert.equal((await send()).session.id, a.session.id);
+  controller.configure(beta);
+  const b = await send();
+  assert.notEqual(b.session.id, a.session.id);
+  assert.ok(prompt(b).includes(`<cwd>\n${beta}\n</cwd>`));
+  assert.match(prompt(b), /Memory for beta/);
+  assert.doesNotMatch(prompt(b), /Memory for alpha/);
+  const newer = new Date(Date.now() + 60000);
+  utimesSync(a.session.path, newer, newer); // A late review touches the inactive transcript.
+  await controller.closeAll();
+  controller = new MainController(null, headlessPlatform);
+  controller.configure(beta);
+  assert.equal((await send()).session.id, b.session.id, "same-project restart restores the last conversation");
+  await controller.closeAll();
+  controller = new MainController(alpha, headlessPlatform);
+  assert.notEqual((await send()).session.id, b.session.id, "starting on another project begins fresh");
+  await controller.invoke("pixie.switchSession", { path: b.session.path });
+  assert.equal(prompt(await send()), prompt(b), "explicit history restore preserves the recorded cwd and index");
+  let inspections = 0;
+  const inspect = () => controller.pixie.send({ text: "Try the canvas" }, async () => { inspections++; return {}; });
+  const denied = await inspect();
+  assert.equal(inspections, 0);
+  assert.match(JSON.stringify(denied.entries), /belongs to another project/);
+  controller.configure(beta);
+  await controller.invoke("pixie.switchSession", { path: b.session.path });
+  await inspect();
+  assert.equal(inspections, 1);
+  assert.equal(await receipt(beta), "beta");
+  controller.configure(alpha);
+  await controller.invoke("pixie.switchSession", { path: a.session.path });
+  const main = join(pixSessionDir(alpha), "handover.jsonl");
+  const reread = await controller.pixie.send({ text: "Read receipt " + main });
+  const tool = reread.entries.map(e => e.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
+  assert.ok(tool?.role === "toolResult" && !tool.isError);
+  assert.ok(tool.content.some(part => part.type === "text" &&
+    part.text.includes(`read(path=${JSON.stringify(join(main + ".pix-tree", "verification.jsonl"))})`)),
+    "a main read in the restored conversation identifies the previously read physical branch");
+  const ordinary = join(alpha, "TASK.md");
+  writeFileSync(ordinary, "workspace fixture");
+  const attempt = await controller.pixie.send({ text: "Read receipt " + ordinary });
+  const rejection = attempt.entries.map(e => e.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
+  assert.ok(rejection?.role === "toolResult" && rejection.isError, "the coordinator cannot read regular workspace files");
+  assert.equal(await receipt(alpha), "alpha");
+});
+
+test("Pixie can retry an unavailable index, restore offline, and start after a torn transcript", { timeout: 45_000 }, async t => {
+  const f = fixture(t);
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = f.home;
+  const project = join(f.home, "work");
+  mkdirSync(project);
+  let controller = new MainController(project, headlessPlatform);
+  t.after(async () => {
+    await controller.closeAll();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  const unavailable = () => {
+    const invoke = controller.invoke.bind(controller);
+    return t.mock.method(controller, "invoke", (...args: Parameters<typeof invoke>) =>
+      args[0] === "memory.indexes" ? Promise.reject(new Error("Index host disconnected")) : invoke(...args));
+  };
+  const failed = unavailable();
+  await assert.rejects(controller.invoke("pixie.ensure"), /Index host disconnected/);
+  failed.mock.restore();
+  const send = () => controller.invoke("pixie.send", { text: "Hello", canvas: "headless" }) as Promise<SessionSnapshot>;
+  const original = await send();
+  writeFileSync(original.session.path + ".canvas", "{");
+  assert.equal((await send()).session.id, original.session.id);
+  await controller.closeAll();
+  controller = new MainController(project, headlessPlatform);
+  unavailable();
+  assert.equal((await send()).session.id, original.session.id);
+  await controller.closeAll();
+  controller = new MainController(f.cwd, headlessPlatform);
+  const coldOffline = unavailable();
+  const restored = await controller.invoke("pixie.switchSession", { path: original.session.path }) as SessionSnapshot;
+  assert.equal(restored.session.id, original.session.id);
+  assert.match(restored.toolWarning ?? "", /tools are unavailable/);
+  const legacy = join(dirname(original.session.path), "old-v3.jsonl");
+  writeFileSync(legacy, [
+    { type: "session", version: 3, id: "old-v3", cwd: f.cwd, timestamp: new Date().toISOString() },
+    { type: "custom", id: "owner", parentId: null, customType: "pixie.owner", data: {} },
+    { type: "message", id: "user", parentId: "owner", message: { role: "user", content: "Old turn", timestamp: 1 } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const old = await controller.invoke("pixie.switchSession", { path: legacy }) as SessionSnapshot;
+  assert.equal(old.session.id, "old-v3");
+  assert.match(old.toolWarning ?? "", /tools are unavailable/);
+  assert.equal(coldOffline.mock.calls.filter(call => call.arguments[0] === "memory.indexes").length, 0);
+  await controller.closeAll();
+  appendFileSync(original.session.path, '{"type":');
+  for (const route of ["pixie.ensure", "pixie.newSession"] as const) {
+    controller = new MainController(project, headlessPlatform);
+    const fresh = await controller.invoke(route) as SessionSnapshot;
+    assert.notEqual(fresh.session.id, original.session.id);
+    assert.ok(existsSync(original.session.path));
+    await controller.closeAll();
+  }
+});
 
 for (const policy of ["never", "ask", "always"] as const) {
   test(`Pixie project trust: ${policy} gates project imports and settings on startup and new_session`, { timeout: 30_000 }, async t => {

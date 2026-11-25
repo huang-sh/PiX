@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import { withoutToolLabels } from "../../../shared/session";
 import { Brain, ChevronRight, LoaderCircle, Terminal } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { BranchMessage } from "../../../shared/types";
@@ -24,7 +26,7 @@ export interface HistoryTurn {
   trailingCompactions?: CompactionRecord[];
 }
 
-defineProps<{
+const props = defineProps<{
   viewKey: string;
   sessionPath?: string;
   turns: HistoryTurn[];
@@ -33,13 +35,21 @@ defineProps<{
   duration: (turn: HistoryTurn) => string;
   errorText: (message: { errorMessage?: string }) => string;
 }>();
+const history = computed(() => props.turns.map(turn => {
+  let steps = turn.terminal?.thinking ? 1 : 0;
+  for (const message of turn.process) {
+    if (message.thinking) steps++;
+    if (message.role === "tool" || message.images?.length || (message.text && withoutToolLabels(message.text))) steps++;
+  }
+  return { turn, steps };
+}));
 const emit = defineEmits<{ toggle: [id: string, event: Event, viewKey: string] }>();
 const { t } = useI18n();
 </script>
 
 <template>
   <div class="branch-history" style="display: contents">
-      <section v-for="turn in turns" :key="turn.id" class="chat-turn">
+      <section v-for="{ turn, steps } in history" :key="turn.id" class="chat-turn">
         <article v-if="turn.user" class="branch-message user">
           <p v-if="turn.user.text || !turn.user.images?.length">{{ turn.user.text || t("common.empty") }}</p>
           <MessageImages :images="turn.user.images" />
@@ -50,11 +60,11 @@ const { t } = useI18n();
         </article>
         <CompactionBubble v-for="(compaction, index) in turn.compactions" :key="`pre:${index}`" :compaction="compaction" />
 
-        <details v-if="turn.process.length || turn.terminal?.thinking" class="agent-process"
+        <details v-if="steps" class="agent-process"
           :open="expandedProcesses.has(turn.id)" @toggle="emit('toggle', turn.id, $event, viewKey)">
           <summary>
             <template v-if="turn.running"><LoaderCircle :size="14" class="spin" /> {{ t('branch.running') }}</template>
-            <template v-else>{{ t("branch.worked", { duration: duration(turn), n: turn.process.length + (turn.terminal?.thinking ? 1 : 0) }) }}</template>
+            <template v-else>{{ t("branch.worked", { duration: duration(turn), n: steps }, steps) }}</template>
             <ChevronRight class="disclosure" :size="13" />
           </summary>
           <div v-if="expandedProcesses.has(turn.id)" class="process-items">
@@ -119,6 +129,7 @@ const { t } = useI18n();
             <CopyButton :text="turn.terminal.text" />
           </div>
         </article>
+        <slot name="after-turn" :turn="turn" />
         <FileChanges v-if="!turn.running && turn.fileChanges?.length && sessionPath" :changes="turn.fileChanges" :session-path="sessionPath" />
         <CompactionBubble v-for="(compaction, index) in turn.trailingCompactions" :key="`post:${index}`" :compaction="compaction" />
       </section>

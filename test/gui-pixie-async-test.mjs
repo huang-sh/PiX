@@ -54,8 +54,8 @@ export default pi => {
       return fauxAssistantMessage('GUI_BUSY_ANSWER：另一个问题已处理，现在可以继续跟进后台任务。');
     }
     if (input.startsWith('GUI_OTHER')) return fauxAssistantMessage('GUI_OTHER_ANSWER：任务仍在后台运行，我可以继续处理你的其他问题。');
-    if (input.startsWith('A delegated PiX run needs your attention.')) {
-      const event = JSON.parse(input.split('<delegation_event>\\n')[1].split('\\n</delegation_event>')[0]);
+    if (input.startsWith('Delegated task results for this conversation.')) {
+      const [event] = JSON.parse(input.slice(input.indexOf('\\n') + 1));
       const state = tool ? JSON.parse(text(tool)) : null;
       if (!state) return call('canvas_read', { taskId: event.task.id });
       if (state.output && (!state.task.purpose.includes('legacy') || !state.task.source.text.includes('GUI_ASYNC'))) throw new Error('Original intent was lost');
@@ -68,11 +68,9 @@ export default pi => {
     }
     if (input.startsWith('GUI_ASYNC')) {
       const state = tool ? JSON.parse(text(tool)) : null;
-      if (!state) return call('canvas_inspect', { });
-      if (state.task) return fauxAssistantMessage('GUI_DISPATCHED：任务已异步派出。你可以继续提问，完成后我会自动跟进。');
-      if (!state.session) return call('canvas_new_session', { context: state.context });
-      return call('canvas_delegate', { context: state.context, nodeId: null,
-        text: 'GUI_WORK: create the compatibility report', purpose: 'Preserve legacy client compatibility',
+      if (state?.task) return fauxAssistantMessage('GUI_DISPATCHED：任务已异步派出。你可以继续提问，完成后我会自动跟进。');
+      return call('canvas_delegate', {
+        newSession: true, text: 'GUI_WORK: create the compatibility report', purpose: 'Preserve legacy client compatibility',
         acceptance: 'Produce report.txt and arrange independent verification', provider: 'faux', modelId: 'gui-async' });
     }
     return fauxAssistantMessage('GUI unexpected input: ' + input);
@@ -192,14 +190,24 @@ try {
   result.checks.verificationDelegatedToOriginalGraph = true;
   result.checks.backgroundFollowupDoesNotStealView = true;
   await until(() => cdp.evaluate(`document.querySelector('[data-pixie-card]').innerText.includes('GUI_ASYNC_COMPLETE')`));
-  assert.equal(await cdp.evaluate(`document.querySelector('[data-pixie-card]').innerText.includes('<delegation_event>')`), false);
+  assert.equal(await cdp.evaluate(`document.querySelector('[data-pixie-card]').innerText.includes('Delegated task results for this conversation.')`), false);
   result.checks.internalEventsHiddenFromChat = true;
   await until(() => cdp.evaluate(`(() => { const el=document.querySelector('.pixie-messages'); return el.scrollHeight-el.scrollTop-el.clientHeight < 48; })()`));
   result.checks.completionReplyVisibleWithoutManualScroll = true;
   await delay(300);
   result.completedScreenshot = await cdp.shot('03-completed');
-  await cdp.evaluate(`window.__pixTest.openSession(${JSON.stringify(original.target.session)})`);
-  await until(async () => (await state()).nodes?.length === 2);
+  // Follow the receipts from the empty foreground canvas and then between
+  // two nodes of the same graph. The links stay outside the process disclosure.
+  for (const task of tasks) {
+    const selector = `[data-pixie-delegation="${task.id}"]`;
+    await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" })`);
+    assert.ok((await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).title`)).includes(task.purpose));
+    await cdp.click(selector);
+    await until(async () => (await state()).current === task.target.session
+      && await cdp.evaluate(`${pinia}._s.get('session').focusedNode`) === task.nodeId);
+  }
+  result.checks.dispatchReceiptsOpenExactNodes = true;
+  result.receiptScreenshot = await cdp.shot('04-delegation-destination');
   // Session history: the picker lists Pixie's conversations, follows a new
   // one, and switches back to a saved one with its transcript intact.
   await cdp.click('[data-action="pixie-history"]');

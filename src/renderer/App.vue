@@ -11,6 +11,7 @@ import { useI18n } from "vue-i18n";
 import { i18n } from "./i18n";
 import { sessionEventDecoder } from "../shared/session-updates";
 import type {
+  DelegationDestination,
   DesktopEvent,
   ProjectGroup,
 } from "../shared/types";
@@ -103,6 +104,22 @@ async function createProjectSession(record: ProjectGroup) {
 
 async function openProjectSession(record: ProjectGroup, path: string) {
   await inProject(record, () => session.open(path));
+}
+
+async function openDelegation(destination: DelegationDestination) {
+  const record = session.projects.find(project => project.id === destination.projectId);
+  if (!record) return layout.showNotice(t("pixie.missingProject"), "warning");
+  await inProject(record, async () => {
+    if (session.loading || session.current?.session.path !== destination.sessionPath)
+      await session.open(destination.sessionPath, undefined, true);
+    await nextTick();
+    if (session.activeProjectId !== record.id || session.current?.session.path !== destination.sessionPath) return;
+    const current = session.current;
+    const nodeId = current?.graph?.runs.find(run => run.requestId === destination.taskId)?.nodeId ?? destination.nodeId;
+    if (!canvas.revealNode || !nodeId || !current?.projection.nodes.some(node => node.id === nodeId))
+      return layout.showNotice(t("pixie.missingNode"), "warning");
+    await canvas.revealNode(nodeId);
+  });
 }
 
 async function renameProjectSession(record: ProjectGroup, path: string, current: string) {
@@ -330,7 +347,7 @@ onBeforeUnmount(() => {
     />
     <div class="app-body">
       <ActivityBar v-if="!hostRecovery" @sessions="toggleSessionPanel" />
-      <PixieChatPanel v-if="!hostRecovery" />
+      <PixieChatPanel v-if="!hostRecovery" @open-delegation="openDelegation" />
       <div class="app-content">
         <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />
         <div v-show="!hostRecovery" class="contents">

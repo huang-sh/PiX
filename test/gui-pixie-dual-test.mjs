@@ -38,9 +38,7 @@ export default pi => {
     const state = last ? JSON.parse(last.content.find(part => part.type === "text").text) : undefined;
     if (json.includes("PIXIE-GUI-FLOW")) {
       if (state?.task) { taskId = state.task.id; return fauxAssistantMessage("GUI delegation dispatched."); }
-      if (state?.session) return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted" })], { stopReason: "toolUse" });
-      if (state?.context) return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context })], { stopReason: "toolUse" });
-      return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
+      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { newSession: true, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted" })], { stopReason: "toolUse" });
     }
     if (json.includes("PIXIE-CLI-FLOW")) {
       if (state?.output) {

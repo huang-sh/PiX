@@ -1,92 +1,142 @@
+import { stringify as toYaml } from "yaml";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createRequire } from "node:module";
-import { type SessionData } from "./graph-files.js";
+import { type EntryPosition, type SessionData } from "./graph-files.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { projectSession } from "../shared/session.js";
-import type { GraphNode, RawSessionEntry } from "../shared/types.js";
+import { NODE_FOOTER_CUSTOM_TYPE, type GraphNode, type RawSessionEntry } from "../shared/types.js";
 
 // Bump when input selection or summary instructions change. Model selection does not invalidate summaries.
-export const ARCHIVE_PROMPT_VERSION = 10;
-const SESSION_SUMMARY_PROMPT_VERSION = 1;
+export const ARCHIVE_PROMPT_VERSION = 11;
+const SESSION_SUMMARY_PROMPT_VERSION = 3;
+
+interface ArchivePrefix { summary: string; messages: ArchiveMessage[] }
 
 export interface ArchiveSummarizer {
   model: string;
-  summarize(messages: AgentMessage[], boundaryId: string, scope?: "interval" | "session"): Promise<string>;
+  summarize(messages: AgentMessage[], boundaryId: string, scope?: "interval" | "session", sources?: readonly ArchiveEntrySource[], previous?: ArchivePrefix): Promise<string>;
 }
 
-export interface ArchiveMessage { id: string; message: AgentMessage }
+export interface ArchiveEntrySource { source: string; entryId: string }
+export interface ArchiveMessage { id: string; message: AgentMessage; origin?: ArchiveEntrySource }
+
+export interface ArchiveCursor extends EntryPosition { path: string; entryId: string; sameTurn: boolean }
+const sourceHeader = (sources: Record<string, string> | string[], nodeId?: string, cursor?: ArchiveCursor) =>
+  `---\n${cursor ? "summary_cursor: " + JSON.stringify(cursor) + "\n" : ""}${toYaml({ source_jsonl: sources, ...(nodeId ? { node_id: nodeId } : {}) }, { lineWidth: 0 })}---\n\n`;
 
 interface SummaryNode {
   nodeId: string;
   parentId: string | null;
   title: string;
+  timestamp: string;
   summary: string;
   model: string | null;
   status: "ready" | "pending";
   children: SummaryNode[];
 }
 
-// Routing cards are excerpts of native summaries, never new cross-branch claims.
-// Keep the complete model output in node documents and summaryTree metadata.
-function summaryCard(summary: string, title: string, pending = false): string {
-  if (pending) return `Topic: ${md(title)}\nSummary pending: this interval contains a running turn.`;
-  const sections = new Map<string, string[]>();
-  let section = "", fenced = false;
+const intervalDocument = (path: string) => path ? join(path, "index.md") : "root.md";
+const listText = (line: string) => line.trim().replace(/^(?:[-*+] (?:\[[ xX]\] )?|\d+\. )/, "");
+const placeholder = /^\(?(?:none(?: explicitly mentioned)?|n\/a|无|对话已结束[，,]无明确后续步骤)\)?[.。]?$/i;
+
+// Prune empty compact sections in the reading copy. Preserve code blocks and substantive negatives.
+function intervalSections(summary: string) {
+  const sections = [{ heading: "", level: 0, lines: [] as string[] }];
+  let section = sections[0]!, fence = "";
   for (const line of summary.split("\n")) {
-    if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
-    if (fenced) continue;
-    const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
-    if (heading) { section = heading[1]!.toLowerCase(); continue; }
-    if (/^\s*</.test(line)) { section = "files"; continue; }
-    const text = line.replace(/^\s*(?:[-*+]\s+(?:\[[ xX]\]\s*)?|\d+\.\s+)/, "").trim();
-    if (text) {
-      const lines = sections.get(section) ?? [];
-      lines.push(text); sections.set(section, lines);
+    const delimiter = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (delimiter || fence) {
+      section.lines.push(line);
+      if (!fence) fence = delimiter!;
+      else if (delimiter?.startsWith(fence) && line.trim() === delimiter) fence = "";
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.+)/.exec(line);
+    if (heading) {
+      section = { heading: line, level: heading[1]!.length, lines: [] };
+      sections.push(section);
+    } else {
+      const templateField = /^#+ (?:Constraints(?: & Preferences)?|Done|In Progress|Blocked|Key Decisions|Next Steps|约束(?:与偏好)?|已完成|进行中|阻塞|关键决策|下一步)$/i.test(section.heading);
+      if (!templateField || !placeholder.test(listText(line))) section.lines.push(line);
     }
   }
-  const excerpt = (keys: string[], last = false) => {
-    const lines = keys.flatMap(key => sections.get(key) ?? []);
-    const text = (last ? lines.slice(-2) : lines.slice(0, 2)).join(" ");
-    const chars = [...text];
-    return md(chars.length > 240 ? chars.slice(0, 240).join("") + "…" : text);
-  };
-  const goal = excerpt(["goal", "目标"]) || md(title);
-  const current = excerpt(["done", "已完成"], true)
-    || excerpt(["progress", "result", "进展", "结果"]) || excerpt([""]);
-  const ongoing = excerpt(["in progress", "进行中"]);
-  const blocked = excerpt(["blocked", "阻塞"]);
-  const constraints = excerpt(["constraints & preferences", "constraints", "约束与偏好", "约束"]);
-  const decisions = excerpt(["key decisions", "decision", "decisions", "关键决策"]);
-  const next = excerpt(["next steps", "next", "下一步"]);
-  return [`Topic: ${goal}`, current && `Progress: ${current}`,
-    ongoing && `In progress: ${ongoing}`,
-    constraints && `Constraints: ${constraints}`,
-    blocked && `Blockers: ${blocked}`, decisions && `Decisions: ${decisions}`,
-    next && `Recorded next steps: ${next}`].filter(Boolean).join("\n");
+  let nextLevel = 0;
+  return sections.reverse().filter(part => {
+    if (!part.lines.some(line => line.trim()) && (!part.heading || nextLevel <= part.level)) return false;
+    nextLevel = part.level;
+    return true;
+  }).reverse();
 }
 
-/** Keep each model summary inside its own branch; never merge sibling decisions. */
-function renderSummaryTree(nodes: SummaryNode[], paths: Map<string, string>, depth = 0): string {
+function branchExcerpt(parts: ReturnType<typeof intervalSections>) {
+  const line = (part: typeof parts[number]) => part.lines.map(listText).find(Boolean);
+  const preferred = parts.find(part => /^#+ (?:Result|Outcome|Decision[s]?|Key Decisions|结果|结论|关键决策)$/i.test(part.heading) && line(part))
+    ?? parts.find(part => /^#+ (?:Done|Progress|已完成|进展)$/i.test(part.heading) && line(part))
+    ?? parts.find(part => line(part));
+  return preferred ? line(preferred) ?? "" : "";
+}
+
+// A one-line question can be the entire title. In that case quote a short reply
+// directly, or just cite the question if this interval contains no reply.
+function shortTurn(messages: ArchiveMessage[], title: string) {
+  const [question, answer] = messages;
+  if (messages.length > 2 || question?.message.role !== "user") return;
+  const content = question.message.content;
+  const prompt = typeof content === "string" ? content :
+    content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
+  if (prompt !== title) return;
+  let excerpt = "";
+  if (answer) {
+    if (answer.message.role !== "assistant" || answer.message.stopReason === "error" || answer.message.stopReason === "aborted") return;
+    const blocks = answer.message.content;
+    if (blocks.length !== 1 || blocks[0]?.type !== "text") return;
+    const text = blocks[0].text.trim();
+    if (!text || text.length > 280 || /[\r\n]/.test(text)) return;
+    excerpt = text.replace(/^#{1,6}\s+/, "").replace(/\*\*([^*]+)\*\*/g, "$1");
+  }
+  const entry = answer ?? question;
+  const origin = entry.origin ?? { source: "main", entryId: entry.id };
+  const citation = `Source: ${md(origin.source)}, entry ID ${md(origin.entryId)}`;
+  return { excerpt, body: [excerpt && "> " + md(excerpt), citation].filter(Boolean).join("\n\n") };
+}
+
+function renderSummaryTree(nodes: SummaryNode[], paths: Map<string, string>, excerpts: Map<string, string>, sessionTitle = "", depth = 0): string {
   const indent = "  ".repeat(depth);
   return nodes.map(node => {
-    const heading = `${indent}- **[${md(node.title)}](./${href(paths.get(node.nodeId)!.replace(/\\/g, "/"))}/index.md)**`;
-    const text = summaryCard(node.summary, node.title, node.status === "pending");
-    const body = text.split("\n").map(line => `${indent}  > ${line}`).join("\n");
-    const descendants = renderSummaryTree(node.children, paths, depth + 1);
-    return `${heading}\n\n${body}${descendants ? `\n\n${descendants}` : ""}`;
-  }).join("\n\n");
+    const path = paths.get(node.nodeId)!;
+    const target = intervalDocument(path).replace(/\\/g, "/");
+    const title = !path && node.title === sessionTitle ? "Initial turn" : md(node.title);
+    const finding = excerpts.get(node.nodeId)!;
+    const chars = [...finding];
+    const note = finding && finding !== node.title ? " — " + md(chars.slice(0, 160).join("") + (chars.length > 160 ? "…" : "")) : "";
+    const row = `${indent}- [${title}](./${href(target)})${note}`;
+    return [row, renderSummaryTree(node.children, paths, excerpts, sessionTitle, depth + 1)].filter(Boolean).join("\n");
+  }).join("\n");
 }
 
-function sessionCard(meta: any): string {
-  const missing = Array.isArray(meta.unsummarizedNodes) ? meta.unsummarizedNodes.length : undefined;
-  return [typeof meta.overview?.text === "string" && meta.overview.text.trim() ? meta.overview.text : "Summary unavailable.",
-    missing === undefined ? "Coverage unknown." : `Coverage: ${missing} turns not summarized.`,
-    typeof meta.sessionPath === "string" ? `Source session: ${md(meta.sessionPath)}` : "",
-  ].filter(Boolean).join("\n");
+function outcomeExcerpt(text: string): string {
+  const outcome = /^Outcome:[ \t]*(.+)$/mi.exec(text)?.[1] ?? branchExcerpt(intervalSections(text));
+  const line = [...outcome.trim()];
+  return line.length ? md(line.slice(0, 280).join("") + (line.length > 280 ? "…" : "")) : "Summary unavailable.";
+}
+
+function sessionCard(meta: any, directory: string): string {
+  const rows = [outcomeExcerpt(typeof meta.overview?.text === "string" ? meta.overview.text : "")];
+  const source = meta.overviewSourcePath;
+  if (typeof source === "string" && source && !source.split("/").some(part => !part || part === ".." || part === "."))
+    rows.push(`[Branch summary](./${href(directory + "/" + source)})`);
+  if (Array.isArray(meta.unsummarizedNodes)) {
+    const missing = meta.unsummarizedNodes;
+    if (missing.length) {
+      const latest = missing.reduce((a: any, b: any) => String(a?.timestamp) > String(b?.timestamp) ? a : b);
+      rows.push(`Coverage: ${missing.length} turns not summarized. Latest uncovered: ${md(String(latest?.title ?? "Untitled turn").slice(0, 100))}.`);
+    }
+  } else rows.push("Coverage unknown.");
+  return rows.join("\n");
 }
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -119,6 +169,7 @@ const archiveName = (name: string, fallback: string) => {
  */
 export const archiveProjectDirectory = (projectPath: string) =>
   `--${projectPath.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+export const archiveProjectDirectories = (projectPath: string) => [archiveProjectDirectory(projectPath), segment(projectPath)] as const;
 /** Real identifiers, sanitized for the filesystem — never a hash. */
 export const archiveNodeIdDirectory = (nodeId: string) =>
   nodeId.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, "-").replace(/^[. -]+/, "").replace(/[. -]+$/, "") || segment(nodeId);
@@ -133,9 +184,11 @@ const platformPathLimit = () => (process.platform === "win32" ? 240 : process.pl
 /** Bytes of the longest node chain plus its trailing index.md, using real node names. */
 const deepestNodePathBytes = (intervals: ReturnType<typeof archiveIntervals>, nodeName: (id: string) => string) => {
   const depth = new Map<string, number>();
+  const singleRoot = intervals.filter(item => !item.parentId).length === 1;
   let max = 0;
   for (const { node, parentId } of intervals) {
-    const value = (parentId ? (depth.get(parentId) ?? 0) + 1 : 0) + Buffer.byteLength(nodeName(node.id));
+    const parentBytes = depth.get(parentId ?? "") ?? 0;
+    const value = !parentId && singleRoot ? 0 : parentBytes + (parentBytes ? 1 : 0) + Buffer.byteLength(nodeName(node.id));
     depth.set(node.id, value);
     max = Math.max(max, value);
   }
@@ -153,11 +206,12 @@ export const fitArchiveNames = (root: string, projectPath: string, sessionTitle:
   const fits = (project: string, session: string) =>
     Buffer.byteLength(project) <= 255 && Buffer.byteLength(session) <= 255 &&
     Math.max(Buffer.byteLength(join(root, project, stageName)), Buffer.byteLength(join(root, project, session))) + 1 + chain <= limit;
-  const project = archiveProjectDirectory(projectPath), session = archiveSessionDirectory(sessionTitle);
+  const [project, shortProject] = archiveProjectDirectories(projectPath);
+  const session = archiveSessionDirectory(sessionTitle);
   const idSession = archiveSessionIdDirectory(sessionId);
   if (fits(project, session)) return { projectDirName: project, sessionDirName: session };
   if (fits(project, idSession)) return { projectDirName: project, sessionDirName: idSession };
-  const shortProject = segment(projectPath), shortSession = segment(sessionId);
+  const shortSession = segment(sessionId);
   if (fits(shortProject, session)) return { projectDirName: shortProject, sessionDirName: session };
   if (fits(shortProject, idSession)) return { projectDirName: shortProject, sessionDirName: idSession };
   if (fits(shortProject, shortSession)) return { projectDirName: shortProject, sessionDirName: shortSession };
@@ -201,14 +255,16 @@ async function writeProjectIndex(projectDir: string, projectPath: string) {
       || (captureTime(meta) === captureTime(current.meta) && entry.name < current.name))
       rows.set(String(meta.sessionId), { name: entry.name, meta });
   }
+  const primaryFiles: string[] = [];
   const sessions = [...rows.values()].sort((a, b) => captureTime(b.meta) - captureTime(a.meta) || a.name.localeCompare(b.name)).map(({ name, meta }) => {
-    const raw = meta as { title?: unknown };
+    const raw = meta as { title?: unknown; sessionPath?: unknown };
+    if (typeof raw.sessionPath === "string") primaryFiles.push(raw.sessionPath);
     // A foreign or legacy meta may lack a usable title; its directory name is
     // always a safe label and never part of the link path, which stays encoded.
     const title = typeof raw.title === "string" && raw.title.trim() ? raw.title : name;
-    return `- [${md(title)}](./${href(name)}/index.md)\n\n${sessionCard(meta).split("\n").map(line => `  > ${line}`).join("\n")}`;
+    return `- [${md(title)}](./${href(name)}/index.md)\n\n${sessionCard(meta, name).split("\n").map(line => `  > ${line}`).join("\n")}`;
   });
-  await atomicWrite(join(projectDir, "index.md"), `# ${md(basename(projectPath))}\n\n${sessions.length} archived sessions.\n\n${sessions.join("\n\n")}\n`);
+  await atomicWrite(join(projectDir, "index.md"), sourceHeader(primaryFiles) + `# ${md(basename(projectPath))}\n\n${sessions.length} archived sessions.\n\n${sessions.join("\n\n")}\n`);
 }
 const lockfile = createRequire(import.meta.url)("proper-lockfile") as {
   lock(path: string, options: { realpath: false; lockfilePath: string; stale: number; update: number }): Promise<() => Promise<void>>;
@@ -238,9 +294,9 @@ const activeSessions = new Set<string>();
 const nodeMetadata = (node: GraphNode) => ({ id: node.id, parentId: node.parentId, title: node.label || node.title,
   timestamp: node.timestamp, userEntryId: node.userEntryId, leafEntryId: node.leafEntryId, sourceEntryIds: node.rawEntryIds });
 
-/** Selection is archive-owned; all text preparation and summarization are Pi-owned. */
+/** Keep the physical source paired with each selected message through the model boundary. */
 export async function summarizeArchiveInput(messages: ArchiveMessage[], agent: ArchiveSummarizer,
-  boundaryId: string, signal?: AbortSignal, scope: "interval" | "session" = "interval"): Promise<string> {
+  boundaryId: string, signal?: AbortSignal, scope: "interval" | "session" = "interval", previous?: ArchivePrefix): Promise<string> {
   signal?.throwIfAborted();
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_resolve, reject) => {
@@ -249,7 +305,8 @@ export async function summarizeArchiveInput(messages: ArchiveMessage[], agent: A
   });
   let summary: string;
   try {
-    summary = await Promise.race([agent.summarize(messages.map(entry => entry.message), boundaryId, scope), aborted]);
+    const sources = scope === "interval" ? messages.map(entry => entry.origin ?? { source: "main", entryId: entry.id }) : undefined;
+    summary = await Promise.race([agent.summarize(messages.map(entry => entry.message), boundaryId, scope, sources, previous), aborted]);
   } finally {
     if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
@@ -259,7 +316,7 @@ export async function summarizeArchiveInput(messages: ArchiveMessage[], agent: A
 }
 
 /** Select raw interval entries and their branch-local edits without applying Pi's token cut point. */
-async function transcript(byId: Map<string, RawSessionEntry>, ids: string[], leaf: string) {
+async function transcript(byId: Map<string, RawSessionEntry>, ids: string[], leaf: string, origins?: ReadonlyMap<string, ArchiveEntrySource>) {
   const path: RawSessionEntry[] = [];
   const seen = new Set<string>();
   for (let id: string | null = leaf; id;) {
@@ -282,13 +339,19 @@ async function transcript(byId: Map<string, RawSessionEntry>, ids: string[], lea
     const entry = byId.get(id)!;
     // Raw history is selected by interval; existing compaction checkpoints do not replace it.
     if (entry.type === "compaction") return [];
-    return projectContextEntry(entry as unknown as SessionEntry, edits.get(id))
-      .filter(message => message.role !== "system").map(message => ({ id, message }));
+    const edit = edits.get(id);
+    return projectContextEntry(entry as unknown as SessionEntry, edit)
+      .filter(message => message.role !== "system").map(message => {
+        // When an edit supplies the visible content its physical record holds the quoted evidence.
+        const edited = edit && ["user", "assistant", "toolResult", "custom"].includes(message.role);
+        const origin = edited ? origins?.get(edit.id) ?? { source: "main", entryId: edit.id } : origins?.get(id);
+        return { id, message, origin };
+      });
   });
 }
 
-/** Roots, actual forks and each fork's immediate children define summary boundaries. */
-export function archiveIntervals(nodes: GraphNode[]) {
+/** Stable branch boundaries plus one replaceable, settled endpoint per linear tail. */
+export function archiveIntervals(nodes: GraphNode[], isSettled: (node: GraphNode) => boolean = () => false) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const childCounts = new Map<string, number>();
   for (const node of nodes) if (node.parentId) {
@@ -297,6 +360,17 @@ export function archiveIntervals(nodes: GraphNode[]) {
   }
   const keyIds = new Set(nodes.filter(node => !node.parentId || (childCounts.get(node.id) ?? 0) > 1
     || (childCounts.get(node.parentId) ?? 0) > 1).map(node => node.id));
+  for (const tip of nodes) {
+    if (childCounts.has(tip.id)) continue;
+    let node: GraphNode | undefined = tip;
+    while (node && !keyIds.has(node.id)) {
+      if (isSettled(node)) {
+        keyIds.add(node.id);
+        break;
+      }
+      node = byId.get(node.parentId!);
+    }
+  }
   return [...nodes].sort((a, b) => a.depth - b.depth).filter(node => keyIds.has(node.id)).map(node => {
     const interval = [node];
     let parentId = node.parentId;
@@ -315,6 +389,8 @@ export function archiveIntervals(nodes: GraphNode[]) {
 export async function archiveConversationTree(options: {
   root: string; projectPath: string; sessionPath: string; data: SessionData; agent: ArchiveSummarizer | (() => Promise<ArchiveSummarizer>); signal?: AbortSignal;
   pendingNodeIds?: ReadonlySet<string>;
+  positions?: ReadonlyMap<string, EntryPosition>;
+  branchSources?: { files: ReadonlyMap<string, string>; entries: ReadonlyMap<string, ArchiveEntrySource> };
 }) {
   const { root, projectPath, sessionPath, data } = options;
   let agent = typeof options.agent === "function" ? undefined : options.agent;
@@ -324,8 +400,21 @@ export async function archiveConversationTree(options: {
   const sessionTitle = String([...data.entries].reverse()
     .find(entry => entry.type === "session_info" && typeof entry.name === "string")?.name
     || projection.nodes[0]?.label || projection.nodes[0]?.title || basename(sessionPath, ".jsonl"));
+  const sourceFiles = new Map([["main", sessionPath], ...(options.branchSources?.files ?? [])]);
   const entriesById = new Map(data.entries.map(entry => [entry.id, entry]));
-  const intervals = archiveIntervals(projection.nodes);
+  const intervals = archiveIntervals(projection.nodes, node => {
+    if (options.pendingNodeIds?.has(node.id)) return false;
+    for (const id of [...node.rawEntryIds].reverse()) {
+      const entry = entriesById.get(id)!;
+      if (entry.type === "custom" && entry.customType === NODE_FOOTER_CUSTOM_TYPE) return true;
+      if (entry.type !== "message") continue;
+      const reply = entry.message as { role?: string; stopReason?: string; content?: unknown } | undefined;
+      if (reply?.role !== "assistant") return false;
+      return reply.stopReason ? reply.stopReason !== "toolUse"
+        : !Array.isArray(reply.content) || !reply.content.some(part => part?.type === "toolCall");
+    }
+    return false;
+  });
   const { projectDirName, sessionDirName } = fitArchiveNames(root, projectPath, sessionTitle, sessionId, intervals);
   const projectDir = join(root, projectDirName);
   const sessionLock = join(projectDir, `.session-${segment(sessionId)}.lock`);
@@ -423,10 +512,12 @@ export async function archiveConversationTree(options: {
     const paths = new Map<string, string>();
     // Prefer semantic names with stable identities. Deep trees retain short IDs
     // when descriptive names would exceed the existing platform path budget.
+    const roots = intervals.filter(item => !item.parentId);
+    const foldedRootId = roots.length === 1 ? roots[0]!.node.id : undefined;
     const nodeNames = new Map(intervals.map(({ node }) => [node.id,
       `${archiveName(node.label || node.title, "turn")}--${archiveNodeIdDirectory(node.id)}`]));
     const semanticChain = deepestNodePathBytes(intervals, id => nodeNames.get(id)!);
-    if ([...nodeNames.values()].some(name => Buffer.byteLength(name) > 255)
+    if ([...nodeNames].some(([id, name]) => id !== foldedRootId && Buffer.byteLength(name) > 255)
       || Math.max(Buffer.byteLength(stage), Buffer.byteLength(sessionDir)) + 1 + semanticChain > platformPathLimit())
       for (const { node } of intervals) nodeNames.set(node.id, archiveNodeIdDirectory(node.id));
     const children = new Map<string | null, GraphNode[]>();
@@ -435,7 +526,7 @@ export async function archiveConversationTree(options: {
     for (const { node, parentId } of intervals) {
       if (parentId && !paths.has(parentId)) throw new Error("Missing archive parent node");
       const parent = parentId ? paths.get(parentId)! : "", name = nodeNames.get(node.id)!;
-      let path = join(parent, name);
+      let path = node.id === foldedRootId ? "" : join(parent, name);
       // Imported IDs can sanitize to the same name; also keep archives safe on
       // filesystems that ignore case or Unicode normalization differences.
       for (let n = 2; assignedPaths.has(pathKey(path)); n++) path = join(parent, `${name}--${n}`);
@@ -462,7 +553,8 @@ export async function archiveConversationTree(options: {
     // identity and interval content, independent of the old directory location.
     const previousSummaries = new Map<string, Awaited<ReturnType<typeof readJson>>>();
     const readPrevious = async (dir: string): Promise<void> => {
-      const meta = await readJson(join(dir, "meta.json"));
+      const document = await readJson(join(dir, "meta.json"));
+      const meta = document?.rootInterval ?? document;
       if (typeof meta?.nodeId === "string") previousSummaries.set(meta.nodeId, meta);
       for (const entry of await readdir(dir, { withFileTypes: true }))
         if (entry.isDirectory()) await readPrevious(join(dir, entry.name));
@@ -472,12 +564,23 @@ export async function archiveConversationTree(options: {
     let generated = 0, reused = 0;
     const treeSummaries = new Map<string, SummaryNode>();
     const summaryTree: SummaryNode[] = [];
+    const cursors = new Map<string, ArchiveCursor>();
+    const sourcesByNode = new Map<string, Set<string>>();
+    const readings = new Map<string, string>();
+    const excerpts = new Map<string, string>();
+    let rootInterval;
     const capturedAt = new Date().toISOString();
     for (const { node, parentId, interval } of intervals) {
       options.signal?.throwIfAborted();
       const descendants = children.get(node.id) ?? [];
       const messages = await transcript(entriesById,
-        interval.flatMap(owner => owner.rawEntryIds), node.leafEntryId);
+        interval.flatMap(owner => owner.rawEntryIds), node.leafEntryId, options.branchSources?.entries);
+      const aliases = new Set(messages.map(entry => entry.origin?.source ?? "main"));
+      for (const turn of [...interval, ...(uncoveredByKey.get(node.id) ?? [])]) {
+        const id = turn.userEntryId;
+        aliases.add(options.branchSources?.entries.get(id)?.source ?? "main");
+      }
+      sourcesByNode.set(node.id, aliases);
       const source = { scope: "branch-interval", parentId, nodeId: node.id, messages, prompt: ARCHIVE_PROMPT_VERSION };
       const sourceHash = hash(source);
       const path = paths.get(node.id)!;
@@ -487,6 +590,15 @@ export async function archiveConversationTree(options: {
       const cached = (old?.sourceHash === sourceHash || (typeof old?.model === "string" &&
         old.sourceHash === hash({ ...source, model: old.model }))) && typeof old?.summary === "string" && old.summary.trim();
       const pending = pendingKeys.has(node.id);
+      // A pending summary covers the request only. A ready interval covers its
+      // last message; later metadata and replies may already be in the captured file.
+      const boundary = pending ? interval[0]?.userEntryId : messages.at(-1)?.id;
+      const position = boundary && options.positions?.get(boundary);
+      if (boundary && position) {
+        const origin = options.branchSources?.entries.get(boundary);
+        cursors.set(node.id, { ...position, path: sourceFiles.get(origin?.source ?? "main")!,
+          entryId: origin?.entryId ?? boundary, sameTurn: descendants.length > 0 });
+      }
       let text: string;
       if (pending) {
         text = "";
@@ -494,17 +606,31 @@ export async function archiveConversationTree(options: {
         text = old.summary; reused++;
       } else {
         agent ??= await (options.agent as () => Promise<ArchiveSummarizer>)();
-        text = await summarizeArchiveInput(messages, agent, node.leafEntryId, options.signal); generated++;
+        // A moving tail has a new endpoint. Reuse its previous summary only when
+        // the exact projected prefix (including edits and source IDs) still matches.
+        const previous = interval.slice(0, -1).reverse().map(turn => previousSummaries.get(turn.id))
+          .find(meta => meta?.summaryStatus === "ready" && meta.parentId === parentId);
+        const length = previous?.summarySourceEntryIds?.length;
+        const extendsPrevious = Number.isInteger(length) && length > 0 && length < messages.length &&
+          previous.sourceHash === hash({ ...source, nodeId: previous.nodeId, messages: messages.slice(0, length) });
+        const prefix = extendsPrevious ? { summary: previous.summary, messages: messages.slice(0, length) } : undefined;
+        text = await summarizeArchiveInput(prefix ? messages.slice(length) : messages, agent,
+          node.leafEntryId, options.signal, "interval", prefix);
+        generated++;
       }
       const model = pending ? null : cached ? old.model ?? null : agent!.model;
       const summaryNode: SummaryNode = { nodeId: node.id, parentId, title: node.label || node.title,
-        summary: text, model, status: pending ? "pending" : "ready", children: [] };
+        timestamp: node.timestamp, summary: text, model, status: pending ? "pending" : "ready", children: [] };
+      const short = shortTurn(messages, summaryNode.title);
+      const waiting = "Summary pending: running turn.";
+      const sections = intervalSections(text);
+      readings.set(node.id, pending ? waiting : short?.body ?? sections.map(part =>
+        [part.heading, part.lines.join("\n").replace(/^\n+|\n+$/g, "")].filter(Boolean).join("\n")).join("\n\n"));
+      excerpts.set(node.id, pending ? waiting : short?.excerpt ?? branchExcerpt(sections));
       treeSummaries.set(node.id, summaryNode);
       if (parentId) treeSummaries.get(parentId)!.children.push(summaryNode);
       else summaryTree.push(summaryNode);
-      const dir = join(stage, path);
-      await mkdir(dir, { recursive: true });
-      await json(join(dir, "meta.json"), { schemaVersion: 4, nodeId: node.id, title: summaryNode.title, userEntryId: node.userEntryId,
+      const metadata = { schemaVersion: 4, nodeId: node.id, title: summaryNode.title, userEntryId: node.userEntryId,
         parentId, originalParentId: node.parentId, childIds: descendants.map(child => child.id),
         summaryScope: "branch-interval", fromNodeId: parentId, fromInclusive: false, toNodeId: node.id, toInclusive: true,
         segmentNodeIds: interval.map(owner => owner.id),
@@ -513,7 +639,13 @@ export async function archiveConversationTree(options: {
         summaryStatus: pending ? "pending" : "ready",
         summarySourceEntryIds: pending ? [] : messages.map(message => message.id),
         sourceHash, promptVersion: ARCHIVE_PROMPT_VERSION, model, timestamp: node.timestamp,
-        generatedAt: pending ? null : cached ? old.generatedAt : new Date().toISOString(), summary: text });
+        generatedAt: pending ? null : cached ? old.generatedAt : new Date().toISOString(), summary: text };
+      if (node.id === foldedRootId) rootInterval = metadata;
+      else {
+        const dir = join(stage, path);
+        await mkdir(dir, { recursive: true });
+        await json(join(dir, "meta.json"), metadata);
+      }
     }
     // Render after all siblings are known so child navigation includes their
     // own summaries, not guesses from the parent's historical context.
@@ -522,16 +654,20 @@ export async function archiveConversationTree(options: {
       const path = paths.get(node.id)!;
       const childPaths = new Map(summaryNode.children.map(child =>
         [child.nodeId, relative(path, paths.get(child.nodeId)!)]));
-      const childCards = renderSummaryTree(summaryNode.children.map(child => ({ ...child, children: [] })), childPaths);
+      const childCards = renderSummaryTree(summaryNode.children.map(child => ({ ...child, children: [] })), childPaths, excerpts);
       const uncovered = uncoveredByKey.get(node.id) ?? [];
       const warning = uncovered.length ? `\n\n## Uncovered turns\n\n${uncovered.map(turn => `- ${md(turn.title)} (${md(turn.id)})`).join("\n")}` : "";
-      await atomicWrite(join(stage, path, "index.md"), `# ${md(summaryNode.title)}\n\n[↑](../index.md)\n\n## Overview\n\n${summaryCard(summaryNode.summary, summaryNode.title, summaryNode.status === "pending")}\n\n## Context summary · ${parentId ? "previous key node → this node" : "root turn"}\n\n${summaryNode.status === "pending" ? "Summary pending: a turn in this interval is still running." : summaryNode.summary}${warning}\n\n${childCards ? `## Child branches\n\n${childCards}\n` : ""}`);
+      const aliases = [node.id, ...summaryNode.children.map(child => child.nodeId)].flatMap(id => [...sourcesByNode.get(id)!]);
+      const header = sourceHeader({ main: sessionPath, ...Object.fromEntries(aliases.map(alias => [alias, sourceFiles.get(alias)!])) }, node.id, cursors.get(node.id));
+      const back = node.id === foldedRootId ? "[Session summary](./index.md)" :
+        `[${parentId && parentId !== foldedRootId ? "Parent branch" : "Session summary"}](../index.md)`;
+      await atomicWrite(join(stage, intervalDocument(path)), header + `# ${md(summaryNode.title)}\n\n${readings.get(node.id)}${warning}${childCards ? `\n\n## Child branches\n\n${childCards}` : ""}\n\n${back}\n`);
     }
     const pendingNodeIds = [...(options.pendingNodeIds ?? [])];
     const oldSession = await readJson(join(cacheDir, "meta.json"));
     // This is deterministic rendering, not a model call. Compare the rendered
     // text so provenance-only migrations preserve its original generation time.
-    const summary = renderSummaryTree(summaryTree, paths);
+    const summary = renderSummaryTree(summaryTree, paths, excerpts, sessionTitle);
     const summaryUnchanged = generated === 0 && oldSession?.summary === summary;
     const readySummaries = [...treeSummaries.values()].filter(node => node.status === "ready");
     const sessionPending = readySummaries.length === 0;
@@ -553,8 +689,11 @@ export async function archiveConversationTree(options: {
       }
     }
     options.signal?.throwIfAborted();
+    const citedId = overview && /^Source:[ \t]*(.+)$/mi.exec(overview.text)?.[1]?.trim();
+    const citedPath = citedId && treeSummaries.get(citedId)?.status === "ready" ? paths.get(citedId) : undefined;
+    const overviewSourcePath = citedPath === undefined ? undefined : intervalDocument(citedPath).replace(/\\/g, "/");
     const models = [...new Set(readySummaries.flatMap(node => node.model ? [node.model] : []))];
-    await json(join(stage, "meta.json"), { schemaVersion: 9, sessionId, sessionPath, projectPath, capturedAt, overview,
+    await json(join(stage, "meta.json"), { schemaVersion: 10, rootInterval, sessionId, sessionPath, projectPath, capturedAt, overview, overviewSourcePath,
       title: sessionTitle, sourceHash: hash(data.entries), nodeCount: projection.nodes.length, keyNodeCount: intervals.length,
       summaryScope: "session-tree", summaryFormat: "routing-tree", summaryTree,
       summarySourceNodeIds: readySummaries.map(node => node.nodeId),
@@ -563,9 +702,12 @@ export async function archiveConversationTree(options: {
       summaryCoverage: unsummarizedNodes.length ? "partial" : "complete", unsummarizedNodes,
       models, model: models.length === 1 && readySummaries.every(node => node.model) ? models[0] : null, promptVersion: ARCHIVE_PROMPT_VERSION,
       generatedAt: sessionPending ? null : summaryUnchanged && oldSession.generatedAt ? oldSession.generatedAt : new Date().toISOString(), summary });
-    const coverage = `> Coverage: ${coveredNodeIds.size}/${projection.nodes.length} nodes summarized. ${unsummarizedNodes.length} nodes have no summary.`;
+    const coverage = `Coverage: ${coveredNodeIds.size}/${projection.nodes.length} turns summarized.`;
     const uncovered = unsummarizedNodes.length ? `\n\n## Uncovered turns\n\n${unsummarizedNodes.map(node => `- ${md(node.title)} (${md(node.id)})`).join("\n")}` : "";
-    await atomicWrite(join(stage, "index.md"), `# ${md(sessionTitle)}\n\n[↑](../index.md)\n\nSource session: ${md(sessionPath)}\n\n## Branch overview\n\n${coverage}\n\n${summary || "Summary pending: no completed intervals."}${uncovered}\n`);
+    const finding = overview ? outcomeExcerpt(overview.text) : "Summary pending: no completed intervals.";
+    const tips = intervals.filter(({ node }) => !children.has(node.id));
+    await atomicWrite(join(stage, "index.md"), sourceHeader(Object.fromEntries(sourceFiles), undefined, tips.length === 1 ? cursors.get(tips[0]!.node.id) : undefined)
+      + `# ${md(sessionTitle)}\n\n${finding}\n\n${coverage}${uncovered}${summary ? `\n\n## Turn history\n\n${summary}` : ""}\n\n[Project index](../index.md)\n`);
     // Serialize publication and navigation; cancellation before publication preserves the old tree.
     await commit(projectDir, async () => {
       // Re-resolve under the publish lock: a same-titled session that installed

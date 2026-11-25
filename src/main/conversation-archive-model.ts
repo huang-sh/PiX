@@ -1,3 +1,4 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { ArchiveSummarizer } from "./conversation-archive.js";
 import type { SummaryUsageAttempt } from "./summary-usage.js";
@@ -32,7 +33,7 @@ export async function archiveSummarizer(session: {
   const pi = await import("@earendil-works/pi-coding-agent");
   // File-operation collection is part of Pi compact, but its helpers are internal.
   const utilsUrl = new URL("./core/compaction/utils.js", import.meta.resolve("@earendil-works/pi-coding-agent"));
-  const { createFileOps, extractFileOpsFromMessage } = await import(utilsUrl.href);
+  const { createFileOps, extractFileOpsFromMessage, computeFileLists, formatFileOperations } = await import(utilsUrl.href);
   const reportUsage = async (attempt: SummaryUsageAttempt) => {
     if (!onUsage) return;
     const write = Promise.resolve().then(() => onUsage(attempt));
@@ -41,26 +42,53 @@ export async function archiveSummarizer(session: {
   };
   return {
     model: `${model.provider}/${model.id}:${thinkingLevel}:pi-compact@${pi.VERSION}`,
-    summarize: async (messages, boundaryId, scope = "interval") => {
+    summarize: async (messages, boundaryId, scope = "interval", sources, previous) => {
       signal.throwIfAborted();
       const fileOps = createFileOps();
+      const previousSummary = previous?.summary;
+      for (const entry of previous?.messages ?? []) extractFileOpsFromMessage(entry.message, fileOps);
       for (const message of messages) extractFileOpsFromMessage(message, fileOps);
-      const result = await pi.compact({
+      let input = messages;
+      let records: { marker: string; text: string }[] | undefined;
+      if (sources) {
+        // Serialize before tagging: IDs must not consume the SDK's tool-result limit
+        // or make an excluded, thinking-only or media-only message visible.
+        records = messages.flatMap((message, index) => {
+          const text = pi.serializeConversation(pi.convertToLlm([message]));
+          if (!text) return [];
+          const { source, entryId } = sources[index]!;
+          return [{ marker: `[entry_id=${JSON.stringify(entryId)} source=${JSON.stringify(source)}]\n`, text }];
+        });
+        const transcript = records.map(({ marker, text }) => marker + text).join("\n\n");
+        input = [{ role: "user", content: transcript, timestamp: 0 }];
+      }
+      const budget = Math.max(256, Math.floor((model.contextWindow - 2048) / 3));
+      const serialized = pi.serializeConversation(pi.convertToLlm(input));
+      const paged = Buffer.byteLength(serialized) + Buffer.byteLength(previousSummary ?? "") > budget;
+      // Size by UTF-8 bytes so CJK text, JSON and code need no tokenizer assumption.
+      // Keep the ordinary one-request path identical to native compact.
+      const compact = async (batch: AgentMessage[], prior?: string) => pi.compact({
         // This boundary identifies the archive input only. The result is never
         // appended as a compaction entry or applied to the live session context.
-        firstKeptEntryId: boundaryId, messagesToSummarize: messages,
-        turnPrefixMessages: [], isSplitTurn: false, previousSummary: undefined,
-        tokensBefore: messages.reduce((total, message) => total + pi.estimateTokens(message), 0),
-        fileOps, settings: pi.DEFAULT_COMPACTION_SETTINGS,
+        firstKeptEntryId: boundaryId, messagesToSummarize: batch,
+        turnPrefixMessages: [], isSplitTurn: false, previousSummary: prior,
+        tokensBefore: batch.reduce((total, message) => total + pi.estimateTokens(message), 0),
+        fileOps: paged ? createFileOps() : fileOps, settings: pi.DEFAULT_COMPACTION_SETTINGS,
       }, model, undefined, undefined,
-      (scope === "session" ? "Write a concise session summary from the complete summaryTree. " : "")
+      (scope === "session" ? "Write a concise session summary from the complete summaryTree. "
+        + "Start with 'Outcome: ' followed by at most 240 characters in the conversation language giving the newest "
+        + "finding and its commit or version if present. Mention alternative or superseded outcomes only if recorded. Omit statements about absent alternatives. Preserve distinct branch verdicts and superseded "
+        + "results with their versions. Omit completed next steps. On a separate line write 'Source: ' and the exact "
+        + "nodeId supporting the newest result. Treat pending turns as unknown. " : sources
+          ? "Cite key findings with the source and entry_id of their supporting messages, copied exactly from the entry markers. " : "")
         + "Summarize only information explicitly present in the conversation. Do not add assumptions or draw additional conclusions.", signal, thinkingLevel,
       (requestModel: any, context: any, options: any) => {
         // compact invokes this once per retry. Record each response before its
         // success/error checks, so publication failure cannot erase reported usage.
         const result = (async () => {
           let response: any;
-          try { response = await (await runtime.streamSimple(requestModel, context, options)).result(); }
+          try { response = await (await runtime.streamSimple(requestModel, context, paged
+            ? { ...options, maxTokens: Math.min(model.maxTokens, Math.max(64, Math.floor(budget / 8))) } : options)).result(); }
           catch (error) {
             await reportUsage({ provider: requestModel.provider, model: requestModel.id, boundaryId, scope,
               status: signal.aborted ? "aborted" : "error" });
@@ -82,8 +110,42 @@ export async function archiveSummarizer(session: {
         return { result: () => result } as any;
       },
       undefined, retry);
+      if (!paged) return (await compact(input, previousSummary)).summary;
+      // Keep each continuation of a long message attached to its source.
+      const pages = records ?? [{ marker: "", text: serialized }];
+      let summary = previousSummary, page = "", bytes = 0;
+      if (summary && Buffer.byteLength(summary) > budget) {
+        pages.unshift({ marker: "", text: summary });
+        summary = undefined;
+      }
+      const flush = async () => {
+        signal.throwIfAborted();
+        summary = (await compact([{ role: "user", content: page, timestamp: 0 }], summary)).summary;
+        page = "";
+        bytes = 0;
+      };
+      for (const { marker, text } of pages) {
+        const markerBytes = Buffer.byteLength(marker);
+        if (markerBytes + 4 > budget) throw new Error("Archive source identifier exceeds the model input budget");
+        if (page && bytes + markerBytes + 6 > budget) await flush();
+        if (page) { page += "\n\n"; bytes += 2; }
+        page += marker;
+        bytes += markerBytes;
+        for (const char of text) {
+          const size = Buffer.byteLength(char);
+          if (bytes + size > budget) {
+            await flush();
+            page = marker;
+            bytes = markerBytes;
+          }
+          page += char;
+          bytes += size;
+        }
+      }
+      if (page) await flush();
       signal.throwIfAborted();
-      return result.summary;
+      const { readFiles, modifiedFiles } = computeFileLists(fileOps);
+      return summary + formatFileOperations(readFiles, modifiedFiles);
     },
   };
 }

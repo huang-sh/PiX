@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 /** PiX profile root; PIX_HOME relocates the whole profile (dev, tests, CI). */
 export const pixHome = () => process.env.PIX_HOME ?? homedir();
@@ -8,8 +8,7 @@ export const pixHome = () => process.env.PIX_HOME ?? homedir();
 export const pixAgentDir = () => join(pixHome(), ".pix", "agent");
 /** Pixie's own workspace: the coordinator agent runs here, never in a project. */
 export const pixieWorkspace = () => join(pixAgentDir(), "pixie");
-/** Completion reviews run in this separate workspace, so a task event can
- * never enter — or become the ancestor of — a user's chat conversation. */
+/** Historical review storage is still recognized when clearing old profiles. */
 export const pixieReviewWorkspace = () => join(pixieWorkspace(), "reviews");
 /** The pi CLI's session-directory slug for a cwd (getDefaultSessionDirPath). */
 const cliSessionSlug = (cwd: string) =>
@@ -17,25 +16,17 @@ const cliSessionSlug = (cwd: string) =>
 /** Match Pi's default session layout within the PiX agent profile. */
 export const pixSessionDir = (cwd: string) =>
   join(pixAgentDir(), "sessions", cliSessionSlug(resolve(cwd)));
-/**
- * Every directory Pixie sessions can live in: the workspace's own sessions
- * dir (pre-RPC spelling) plus the CLI's slotted dir under both path
- * spellings. Lives here so the usage scan can classify Pixie files without
- * importing the Pixie runtime (which would cycle through pi-runtime).
- */
-export function pixieSessionDirs(): string[] {
-  const workspace = pixieWorkspace();
-  return [...new Set([
-    join(workspace, "sessions"),
-    pixSessionDir(workspace),
-    pixSessionDir(canonicalPath(workspace)),
-  ])];
+export const legacyPixieWorkspace = () => join(pixAgentDir(), "assistant");
+export const pixieHistoryDir = (workspace: string) => join(workspace, "sessions");
+
+/** New transcripts have their own directory. Older SDK releases used the cwd slug. */
+export function pixieSessionDirs(workspace = pixieWorkspace()): string[] {
+  const workspaces = workspace === pixieWorkspace() ? [workspace, legacyPixieWorkspace()] : [workspace];
+  return [...new Set(workspaces.flatMap(path => [
+    pixieHistoryDir(path), pixSessionDir(path), pixSessionDir(canonicalPath(path)),
+  ]))];
 }
-/** Every directory review conversations can live in, both path spellings. */
-export function pixieReviewSessionDirs(): string[] {
-  const workspace = pixieReviewWorkspace();
-  return [...new Set([pixSessionDir(workspace), pixSessionDir(canonicalPath(workspace))])];
-}
+export const pixieReviewSessionDirs = () => pixieSessionDirs(pixieReviewWorkspace());
 /**
  * The canonical spelling of a path. Session rows and registry entries must
  * agree even when a project is reached through a junction or symlink, so every
@@ -45,3 +36,9 @@ export function pixieReviewSessionDirs(): string[] {
 export const canonicalPath = (p: string) => {
   try { return realpathSync(p); } catch { return resolve(p); }
 };
+
+/** Directory names can collide. The session header identifies its owning project. */
+export function matchesSessionCwd(project: string | null, cwd: unknown): boolean {
+  return Boolean(project && typeof cwd === "string" && isAbsolute(cwd) &&
+    (cwd === project || canonicalPath(cwd) === canonicalPath(project)));
+}

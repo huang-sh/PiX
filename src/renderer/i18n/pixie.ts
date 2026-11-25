@@ -3,6 +3,10 @@ import { acceptDomainUpdate } from "./registry";
 export const en = {
   pixie: {
     title: "Pixie",
+    canvasId: "Canvas {id}",
+    openDelegation: "Open {canvas} › {task}",
+    missingProject: "The project for this task is unavailable.",
+    missingNode: "This task’s node is unavailable in the canvas.",
     placeholder: "Chat with Pixie…",
     preparing: "Preparing Pixie…",
     retryHint: "Pixie failed to start",
@@ -25,6 +29,10 @@ export const en = {
 export const zhCN: typeof en = {
   pixie: {
     title: "精灵",
+    canvasId: "画布 {id}",
+    openDelegation: "打开 {canvas} › {task}",
+    missingProject: "此任务所属的项目当前不可用。",
+    missingNode: "此任务的节点当前在画布中不可用。",
     placeholder: "和 Pixie 聊聊……",
     preparing: "正在准备 Pixie…",
     retryHint: "Pixie 启动失败",

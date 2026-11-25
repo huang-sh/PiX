@@ -4,11 +4,20 @@ import { canvasCommand, type CanvasCommand } from "../../shared/canvas";
 import { useLayoutStore } from "./layout";
 
 export const useCanvasStore = defineStore("canvas", {
-  state: () => ({ handler: undefined as ((command: CanvasCommand) => Promise<unknown>) | undefined, executing: false }),
+  state: () => ({
+    handler: undefined as ((command: CanvasCommand) => Promise<unknown>) | undefined,
+    revealNode: undefined as ((id: string) => Promise<void>) | undefined,
+    executing: false,
+  }),
   actions: {
-    register(handler: (command: CanvasCommand) => Promise<unknown>) {
+    register(handler: (command: CanvasCommand) => Promise<unknown>, revealNode?: (id: string) => Promise<void>) {
       this.handler = markRaw(handler);
-      return () => { if (this.handler === handler) this.handler = undefined; };
+      this.revealNode = revealNode;
+      return () => {
+        if (this.handler !== handler) return;
+        this.handler = undefined;
+        this.revealNode = undefined;
+      };
     },
     async execute(input: unknown) {
       const command = canvasCommand(input);

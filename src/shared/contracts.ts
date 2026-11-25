@@ -1,5 +1,6 @@
 import type { BootstrapData, DeployedWorkspace } from "./desktop-routes.js";
 import type { HostConnectionState } from "./host-protocol.js";
+import type { MemoryRead, ProjectMemoryIndex } from "./pixie-prompt.js";
 import type { ProviderBalance } from "./provider-balances.js";
 import type { UsageFilters, UsageRange, UsageOverview } from "./usage.js";
 import type { AgentControl, BrokerModel, DirectoryListing, ExtensionDialog, FileDocument, FileNode, GitStatus, ImageReference,
@@ -415,7 +416,7 @@ function controlInput(v: Payload): AgentControl {
   }
 }
 
-type RouteScope = "app" | "project";
+type RouteScope = "app" | "project" | "localProject";
 declare const wire: unique symbol;
 function route<Input, Output>() {
   return <const T extends "client" | "desktop" | "host" | "forward", V extends (v: Payload) => object>(
@@ -473,8 +474,16 @@ export const desktopRoutes = {
   "library.pin": route<{ path: string; pinned: boolean }, LibraryResult>()("desktop", "app", (v) => {
     return { path: str(v.path, "path"), pinned: v.pinned === true };
   }),
+  "memory.indexes": route<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
+  "memory.read": route<MemoryRead, string>()("forward", "localProject", (v) => {
+    return { path: str(v.path, "path"), ...(v.column === undefined ? {} : { column: integer(v.column, "column", 1, Number.MAX_SAFE_INTEGER) }),
+      offset: v.offset === undefined ? 1 : integer(v.offset, "offset", 1, Number.MAX_SAFE_INTEGER),
+      limit: v.limit === undefined ? 2000 : integer(v.limit, "limit", 1, Number.MAX_SAFE_INTEGER) };
+  }),
   "pixie.clearHistory": route<undefined, SessionSnapshot | { cancelled: true }>()("desktop", "app", empty),
-  "pixie.ensure": route<undefined, SessionSnapshot>()("host", "app", empty),
+  "pixie.ensure": route<{ prewarm?: boolean } | undefined, SessionSnapshot>()("host", "app", (v) => {
+    return { prewarm: v.prewarm === true };
+  }),
   "pixie.newSession": route<undefined, SessionSnapshot>()("host", "app", empty),
   "pixie.previewPrompt": route<PixiePromptCustomization | undefined, { text: string }>()("desktop", "app", (v) => {
     return {
@@ -487,6 +496,7 @@ export const desktopRoutes = {
   "pixie.reload": route<undefined, void>()("desktop", "app", empty),
   "pixie.reveal": route<undefined, void>()("desktop", "app", empty),
   "pixie.send": route<({ text: string; images?: PromptImage[] } | { text?: string; images: PromptImage[] }) & {
+      expectedSessionId?: string;
       provider?: string; modelId?: string; thinkingLevel?: string;
       /** live drives the desktop's visible canvas; headless addresses the host's sessions directly. */
       canvas?: "headless" | "live";
@@ -496,6 +506,7 @@ export const desktopRoutes = {
       throw new Error("canvas must be headless or live");
     return {
       text: str(v.text, "text", !!images?.length) ?? "",
+      ...(v.expectedSessionId !== undefined ? { expectedSessionId: str(v.expectedSessionId, "expectedSessionId") } : {}),
       ...(images?.length ? { images } : {}),
       provider: str(v.provider, "provider", true),
       modelId: str(v.modelId, "modelId", true),
@@ -537,7 +548,10 @@ export const desktopRoutes = {
   }),
   "session.import": route<undefined, { imported: string; sessions: SessionSummary[] } | null>()("desktop", "project", empty),
   "session.list": route<undefined, SessionSummary[]>()("forward", "project", empty),
-  "session.open": route<{ path: string }, SessionSnapshot>()("forward", "project", pathInput),
+  "session.open": route<{ path: string; projectOnly?: boolean }, SessionSnapshot>()("forward", "project", (v) => {
+    return { path: str(v.path, "path"), ...(v.projectOnly === true ? { projectOnly: true } : {}) };
+  }),
+  "session.prepare": route<{ path: string }, { path: string }>()("forward", "localProject", pathInput),
   "session.prompts": route<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => {
     return { session: str(v.session, "session") };
   }),

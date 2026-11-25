@@ -1,5 +1,7 @@
 import { refreshesSessionSnapshot } from "./agent-event-forwarder.js";
 import { confirmDeletion, requireTerminalTrust, shellRefusal } from "./route-confirmation.js";
+import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "./project-memory.js";
+import { pixieProjectMemory, type ProjectMemoryIndex } from "../shared/pixie-prompt.js";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, parse, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +40,7 @@ import { SessionRegistry, type SessionEntry } from "./session-registry.js";
 import { LibraryService } from "./library.js";
 import { readFileChange } from "./file-changes.js";
 import { WslHostClient } from "./wsl-host-client.js";
-import { GraphFiles, sessionModifiedAt } from "./graph-files.js";
+import { durableWrite, GraphFiles, sessionModifiedAt } from "./graph-files.js";
 import { listSshHosts } from "./ssh-host-installer.js";
 import {
   configuredSessionDir,
@@ -157,12 +159,12 @@ export class MainController {
         setCurrent: snapshot => { this.current = snapshot; },
         // A committed workspace adopts the registry's own restore, like configure().
         enter: project => {
-          this.project = project;
+          this.setViewedProject(project);
           return this.restoreCurrent();
         },
         // A reactivated pooled workspace restores through its host instead.
         enterEmpty: project => {
-          this.project = project;
+          this.setViewedProject(project);
           this.registry.viewProject(projectId(project));
           this.current = undefined;
         },
@@ -189,25 +191,23 @@ export class MainController {
   }
 
   /** A headless canvas for terminal-driven Pixie turns: this project's session tree, no view. */
-  private headlessCanvas() {
+  private headlessCanvas(conversation: SessionSnapshot) {
+    const stateFile = conversation.session.path + ".canvas";
+    const project = this.project && projectId(this.project);
+    let path: string | undefined;
+    try {
+      const saved = JSON.parse(readFileSync(stateFile, "utf8"));
+      if (saved?.project === project && typeof saved.path === "string") path = saved.path;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     return headlessCanvas({
       project: () => this.project,
-      listSessions: () => this.sessions(),
-      openSession: async path => {
-        if (!this.project) throw new Error("Open a project first");
-        const file = this.files.managed(path);
-        return this.registry.open(this.project, dirname(file), file, error => { throw error; });
-      },
-      createSession: async () => {
-        if (!this.project) throw new Error("Open a project first");
-        return (await this.controlAgent({ action: "newSession" })).result as SessionSnapshot;
-      },
-      control: async (path, input) => (await this.controlAgent(input, path)).result as SessionSnapshot,
-      read: async (path, leafId, limit = 40) => {
-        const page = this.registry.entry(path)!.runtime!.branchWindow(leafId, limit, 64 * 1024);
-        return taskHistoryWindow(path, leafId, limit, page);
-      },
-    });
+      listSessions: () => this.project ? this.invoke("session.list") as Promise<SessionSummary[]> : Promise.resolve([]),
+      openSession: path => this.invoke("session.open", { path, projectOnly: true }) as Promise<SessionSnapshot>,
+      createSession: () => this.invoke("agent.control", { action: "newSession" }) as Promise<SessionSnapshot>,
+      control: (path, input) => this.invoke("agent.control", input, path) as Promise<SessionSnapshot>,
+    }, path, selected => durableWrite(stateFile, JSON.stringify({ project, path: selected })));
   }
 
   /**
@@ -465,12 +465,12 @@ export class MainController {
       path = resolve(path);
       if (!existsSync(path)) throw new Error("Project not found");
       this.localProjectPath = path;
-      this.project = { name: basename(path), path };
+      this.setViewedProject({ name: basename(path), path });
       this.settings.setProject(path);
       this.settings.lastProject(path);
     } else {
       this.localProjectPath = null;
-      this.project = null;
+      this.setViewedProject(null);
       this.settings.setProject(null);
     }
     this.workspace.setRoot(path);
@@ -591,8 +591,7 @@ export class MainController {
     };
     const lists = await Promise.all(files.dirs.filter(dir => existsSync(dir)).map(async dir => {
       try {
-        const sessions = await this.projectRuntime.list(dir);
-        if (sessions.length) return sessions;
+        return await this.projectRuntime.list(dir);
       } catch { /* Fall back per directory so one failure does not hide other history. */ }
       return files.listDirectory(dir);
     }));
@@ -713,6 +712,31 @@ export class MainController {
     if (!valid()) throw new Error("Session changed; reopen the image");
     return record;
   }
+  private setViewedProject(project: ProjectInfo | null) {
+    const previous = this.project;
+    this.project = project;
+    if ((previous && projectId(previous)) !== (project && projectId(project))) {
+      this.selectPixieProject(previous !== null, true);
+    }
+  }
+
+  private selectPixieProject(switched = false, viewChange = false) {
+    const project = this.project;
+    this.pixie.selectProject(project, async () => {
+      if (project && (!this.project || projectId(this.project) !== projectId(project))) throw new Error("Project changed");
+      const indexes = project ? await this.invoke("memory.indexes") as ProjectMemoryIndex[] : [];
+      return pixieProjectMemory(indexes, Boolean(project?.remote));
+    }, switched, async input => {
+      if (!project || !this.project || projectId(project) !== projectId(this.project)) throw new Error("Project changed");
+      return this.invoke("memory.read", input) as Promise<string>;
+    }, this, viewChange, async path => {
+      if (!project || project !== this.project) throw new Error("Project changed");
+      const prepared = await this.invoke("session.prepare", { path }) as { path: string };
+      if (project !== this.project) throw new Error("Project changed");
+      return { project, session: prepared.path };
+    });
+  }
+
   invoke(route: DesktopRoute, raw?: unknown, sessionPath?: string): Promise<unknown> {
     if (route !== "shell.run") return this.invokeRoute(route, raw, sessionPath);
     const pending = Symbol();
@@ -732,6 +756,7 @@ export class MainController {
       return result;
     }
     const scope = desktopRoutes[route].scope;
+    if (scope === "localProject" && (!this.project || this.project.remote)) throw new Error("The project session host is unavailable");
     if (scope === "project" && !this.project) throw new Error("Open a project first");
     if (!runsOnHost(parsed)) throw new Error("This route requires the desktop client");
     return this.dispatchLocal(parsed, request, sessionPath);
@@ -994,6 +1019,12 @@ export class MainController {
       return { ...windowEntries(snapshot.entries, leafId, v.limit, byteLimit),
         session: snapshot.session.path, epoch: snapshot.graph?.epoch };
     },
+    "memory.read": async (v) => {
+      return readProjectMemory(this.project!.path, this.files, v);
+    },
+    "memory.indexes": async () => {
+      return projectMemoryIndexes(this.project!.path);
+    },
     "session.search": async (v) => {
       const entry = this.entryFor(v.session)?.entry
         ?? (this.current?.session.path === resolve(v.session) ? this.activeEntry() : undefined);
@@ -1028,10 +1059,17 @@ export class MainController {
       }
       return current;
     },
+    "session.prepare": async (v) => {
+      const project = this.project!;
+      const path = await projectSessionFile(this.files, v.path);
+      if (this.project !== project) throw new Error("Project selection changed");
+      await this.registry.openBackground(project, dirname(path), path);
+      return { path };
+    },
     "session.open": async (v, request) => {
       const project = this.project!;
       const files = this.files;
-      const p = files.managed(v.path);
+      const p = v.projectOnly ? await projectSessionFile(files, v.path) : files.managed(v.path);
       if (request !== this.viewRequest) throw new Error("Project selection changed");
       const snapshot = await this.registry.open(
         project,
@@ -1197,29 +1235,29 @@ export class MainController {
   } satisfies Partial<RouteHandlers>;
 
   private readonly pixieRoutes = {
-    "pixie.ensure": async () => {
-      return this.pixie.ensure();
+    "pixie.ensure": async (v) => {
+      return this.pixie.ensureForProject(this.project, () => this.selectPixieProject(), v.prewarm === true);
     },
     "pixie.send": async (v) => {
       // Live turns drive the desktop's visible canvas; headless turns (the
       // terminal) address the host's session tree without one.
       const { canvas: mode, ...input } = v;
-      return this.pixie.send(input, mode === "headless" ? this.headlessCanvas() : command => {
+      return this.pixie.send(input, mode === "headless" ? { forSession: snapshot => this.headlessCanvas(snapshot) } : command => {
         if (!this.platform.canvas) throw new Error("This client has no canvas");
         return this.platform.canvas(command);
-      });
+      }, () => this.selectPixieProject());
     },
     "pixie.stop": async () => {
       return this.pixie.stop();
     },
     "pixie.newSession": async () => {
-      return this.pixie.newSession();
+      return this.pixie.newSession(() => this.selectPixieProject());
     },
     "pixie.sessions": async () => {
       return { sessions: await this.pixie.sessions() };
     },
     "pixie.switchSession": async (v) => {
-      return this.pixie.switchSession(v.path);
+      return this.pixie.switchSession(v.path, () => this.selectPixieProject());
     },
     "pixie.tasks": async () => {
       return { tasks: this.pixie.tasks.list().reverse().map(({ id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt }) =>
@@ -1238,7 +1276,7 @@ export class MainController {
         !(await this.platform.confirm("Delete every Pixie conversation and cancel its pending follow-ups?", pixieWorkspace()))
       )
         return { cancelled: true };
-      return this.pixie.clearHistory();
+      return this.pixie.clearHistory(() => this.selectPixieProject());
     },
     "pixie.reload": async () => {
       return this.pixie.reload();
