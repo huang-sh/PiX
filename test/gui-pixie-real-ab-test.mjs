@@ -83,15 +83,14 @@ class Cdp {
     return new Promise((resolve, reject) => { this.pending.set(id, { resolve, reject }); this.socket.send(JSON.stringify({ id, method, params })); });
   }
 }
-/** The turn's tool sequence + reply text, read from the shared conversation. */
-const turnView = async (cdp, fromIndex) => cdp.evaluate(`(async () => {
-  const snapshot = await window.pix.invoke("pixie.ensure");
-  const fresh = snapshot.entries.slice(${fromIndex});
-  const tools = fresh.filter(e => e.type === "message" && e.message?.role === "toolResult").map(e => e.message.toolName);
-  const reply = fresh.filter(e => e.type === "message" && e.message?.role === "assistant")
-    .map(e => (e.message.content ?? []).filter(p => p.type === "text").map(p => p.text).join("")).join("\\n").trim();
-  return { tools, reply };
-})()`);
+/** The tool sequence + reply text of the conversation that delegated `task`; each project keeps its own. */
+const turnView = task => {
+  const messages = readFileSync(task.source.sessionFile, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line).message).filter(Boolean);
+  return {
+    tools: messages.filter(m => m.role === "toolResult").map(m => m.toolName),
+    reply: messages.filter(m => m.role === "assistant").map(m => (m.content ?? []).filter(p => p.type === "text").map(p => p.text).join("")).join("\n").trim(),
+  };
+};
 
 let desktop;
 const phases = {};
@@ -111,30 +110,25 @@ try {
   }, 40_000, "GUI to mount");
 
   // --- Phase 1: the task from the GUI over project A --------------------------
-  let baseline = await cdp.evaluate(`(async () => (await window.pix.invoke("pixie.ensure")).entries.length)()`);
   const startedGui = Date.now();
   await cdp.evaluate(`window.pix.invoke("pixie.send", { text: ${JSON.stringify(prompt("input.txt"))} })`);
   const guiTask = await until(() => {
     const task = readJournal().find(task => task.notification === "delivered");
     return task?.state === "settled" ? task : undefined;
   }, 240_000, "GUI phase to finish");
-  const guiView = await turnView(cdp, baseline);
+  const guiView = turnView(guiTask);
   phases.gui = { tools: guiView.tools, markerReported: guiView.reply.includes(markerGui),
     crossContamination: guiView.reply.includes(markerCli), seconds: Math.round((Date.now() - startedGui) / 1000),
     task: { state: guiTask.state, revision: guiTask.revision, parent: guiTask.parentTaskId ?? null, purpose: guiTask.purpose } };
 
-  // Reset the conversation so phase 2 starts from the same fresh context.
-  await cdp.evaluate(`window.pix.invoke("pixie.newSession")`);
-
   // --- Phase 2: the same task from the CLI over project B ---------------------
-  baseline = await cdp.evaluate(`(async () => (await window.pix.invoke("pixie.ensure")).entries.length)()`);
   const startedCli = Date.now();
   const cliRun = await cli(wsCli, [prompt("input.txt")]);
   const cliTask = await until(() => {
     const task = readJournal().find(task => task.id !== guiTask.id && task.notification === "delivered");
     return task?.state === "settled" ? task : undefined;
   }, 240_000, "CLI phase to finish");
-  const cliView = await turnView(cdp, baseline);
+  const cliView = turnView(cliTask);
   phases.cli = { tools: cliView.tools, markerReported: (cliRun.stdout + cliView.reply).includes(markerCli),
     crossContamination: (cliRun.stdout + cliView.reply).includes(markerGui),
     seconds: Math.round((Date.now() - startedCli) / 1000), exitCode: cliRun.code,
