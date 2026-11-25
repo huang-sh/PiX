@@ -21,6 +21,7 @@ import { sessionEventDecoder } from "../shared/session-updates.js";
 import {
   ensureSshHostInstalled,
   ensureWslHostInstalled,
+  runSshCommand,
   sshProjectPath,
   validateSshHost,
   type RemoteConnectOptions,
@@ -62,6 +63,12 @@ const SSH_TRANSPORT_OPTIONS = [
 
 /** Reattachment failed because the server itself cannot be reached; a lingering host there must be left alone. */
 export class RemoteHostUnreachable extends Error {}
+
+export class RemoteHostIncompatible extends Error {
+  constructor(readonly protocol: number) {
+    super(`Remote host protocol ${protocol} is incompatible with this PiX client (protocol ${PIX_REMOTE_PROTOCOL}). Use a matching PiX version to reconnect. After its tasks finish, quit the old remote host and try again.`);
+  }
+}
 
 /**
  * The host started and reported READY, but the link to it died before the
@@ -193,7 +200,7 @@ export class WslHostClient {
         clearTimeout(timer);
         reject(error);
       });
-      child.once("exit", (code) => {
+      child.once("close", (code) => {
         clearTimeout(timer);
         if (code === 0) accept(Buffer.concat(stdout));
         else
@@ -267,11 +274,11 @@ export class WslHostClient {
     let handle: HostHandle | undefined;
     try {
       const ready = await this.waitForReady(child, timeout, options.signal);
-      if (ready.protocol !== PIX_REMOTE_PROTOCOL)
-        throw new Error(`Unsupported WSL host protocol ${ready.protocol}`);
       if (ready.port !== port)
         throw new Error("WSL host listened on an unexpected port");
       handle = { kind: "wsl", target: distro, port: ready.port, token: ready.token, pid: ready.pid };
+      if (ready.protocol !== PIX_REMOTE_PROTOCOL)
+        throw new HostStarted(new RemoteHostIncompatible(ready.protocol).message, handle);
       options.onProgress?.("handshake");
       try {
         const { socket, hello } = await this.openSocket(ready, timeout, options.signal);
@@ -331,14 +338,10 @@ export class WslHostClient {
     let started: Awaited<ReturnType<typeof start>>;
     try {
       started = await start();
-      if (started.ready.protocol !== PIX_REMOTE_PROTOCOL) {
-        started.child.kill();
-        throw new Error(`Unsupported SSH host protocol ${started.ready.protocol}`);
-      }
     } catch (error) {
       options.signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : String(error);
-      if (!/(?:pix-agent-host[^\r\n]*(?:not found|no such file)|(?:not found|no such file)[^\r\n]*pix-agent-host|cannot find module|unsupported ssh host protocol)/iu.test(message))
+      if (!/(?:pix-agent-host[^\r\n]*(?:not found|no such file)|(?:not found|no such file)[^\r\n]*pix-agent-host|cannot find module)/iu.test(message))
         throw error;
       await ensureSshHostInstalled(host, true, options);
       started = await start();
@@ -346,10 +349,10 @@ export class WslHostClient {
     const { child, ready } = started;
     const handle: HostHandle = { kind: "ssh", target: host, port: ready.port, token: ready.token, pid: ready.pid };
     try {
-      if (ready.protocol !== PIX_REMOTE_PROTOCOL)
-        throw new Error(`Unsupported SSH host protocol ${ready.protocol}`);
       if (ready.port !== started.remotePort)
         throw new Error("SSH host listened on an unexpected port");
+      if (ready.protocol !== PIX_REMOTE_PROTOCOL)
+        throw new HostStarted(new RemoteHostIncompatible(ready.protocol).message, handle);
       options.onProgress?.("handshake");
       try {
         const { socket, hello } = await this.openSocket(
@@ -382,6 +385,9 @@ export class WslHostClient {
       ["-N", "-T", ...SSH_TRANSPORT_OPTIONS, "-L", `127.0.0.1:${localPort}:127.0.0.1:${handle.port}`, handle.target],
       { windowsHide: true },
     );
+    let transportError: Error | undefined;
+    const onError = (error: Error) => { transportError = error; };
+    child.on("error", onError);
     try {
       const { socket, hello } = await this.openSocket(
         { ...handle, port: localPort },
@@ -390,44 +396,51 @@ export class WslHostClient {
       );
       return new WslHostClient(child, socket, hello, handle, true, true);
     } catch (error) {
+      if (error instanceof RemoteHostIncompatible || options.signal?.aborted) {
+        child.kill();
+        throw error;
+      }
       // The tunnel dying means the server is unreachable: the host there may
       // still be running work, so callers must not treat it as stale. ssh's
       // own ConnectTimeout can expire just after ours, so give it a moment
       // to report the exit itself — and our kill below must not count.
-      let dead = child.exitCode != null || child.signalCode != null;
+      let dead = Boolean(transportError) || child.exitCode != null || child.signalCode != null;
       if (!dead && !options.signal?.aborted) {
         await delay(1_500, undefined, { signal: options.signal }).catch(() => {});
-        dead = child.exitCode != null || child.signalCode != null;
+        dead = Boolean(transportError) || child.exitCode != null || child.signalCode != null;
       }
       child.kill();
       if (dead && !options.signal?.aborted)
         throw new RemoteHostUnreachable(
-          error instanceof Error ? error.message : String(error),
+          transportError?.message ?? (error instanceof Error ? error.message : String(error)),
         );
       throw error;
+    } finally {
+      child.off("error", onError);
     }
   }
 
-  /** Stops a lingering host by pid, verifying the process is really ours. */
-  static async killHost(handle: HostHandle): Promise<void> {
-    const script =
-      `p=$(ps -p ${handle.pid} -o args= 2>/dev/null); ` +
-      `case "$p" in *pix-agent-host*) kill ${handle.pid};; esac`;
-    if (handle.kind === "wsl") {
-      await this.runWsl(["-d", handle.target, "--exec", "sh", "-c", script], 15_000).catch(() => {});
-      return;
+  /** Only an explicit ESRCH on the owning machine proves the old process is gone. */
+  static async hostExited(handle: HostHandle, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
+    const { pid, kind, target } = handle;
+    if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
+    const marker = `PIX_AGENT_HOST_EXITED ${pid}`;
+    const script = [
+      'runtime="$HOME/.pix/server/current/node/bin/node"',
+      'if [ ! -x "$runtime" ]; then runtime=node; fi',
+      `exec "$runtime" -e 'try { process.kill(${pid}, 0); } catch (error) { if (error.code !== "ESRCH") throw error; console.log("${marker}"); }'`,
+    ].join("\n");
+    try {
+      const output = kind === "wsl"
+        ? this.text(await this.runWsl(["-d", target, "--exec", "sh", "-c", script], 15_000, signal))
+        : await runSshCommand(target, script, 20_000, signal);
+      signal?.throwIfAborted();
+      return output.split(/\r?\n/u).at(-1) === marker;
+    } catch {
+      signal?.throwIfAborted();
+      return false;
     }
-    await new Promise<void>((resolve) => {
-      const child = spawn(
-        "ssh",
-        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", handle.target, script],
-        { windowsHide: true },
-      );
-      const timer = setTimeout(() => { child.kill(); resolve(); }, 20_000);
-      timer.unref();
-      child.once("error", () => { clearTimeout(timer); resolve(); });
-      child.once("exit", () => { clearTimeout(timer); resolve(); });
-    });
   }
 
   private static availableLocalPort() {
@@ -478,7 +491,8 @@ export class WslHostClient {
           if (!line.startsWith(READY_MARKER)) continue;
           try {
             const ready = JSON.parse(line.slice(READY_MARKER.length)) as HostReady;
-            if (!Number.isInteger(ready.port) || ready.port < 1 || ready.port > 65_535 || typeof ready.token !== "string" || !ready.token)
+            if (!Number.isSafeInteger(ready.protocol) || ready.protocol <= 0 || !Number.isInteger(ready.port)
+              || ready.port < 1 || ready.port > 65_535 || typeof ready.token !== "string" || !ready.token)
               throw new Error("Invalid remote host startup response");
             cleanup();
             accept(ready);
@@ -528,11 +542,9 @@ export class WslHostClient {
             signal?.removeEventListener("abort", onAbort);
             try {
               const message = JSON.parse(data.toString()) as HostMessage;
-              if (
-                message.type !== "hello" ||
-                message.protocol !== PIX_REMOTE_PROTOCOL
-              )
+              if (message?.type !== "hello" || !Number.isSafeInteger(message.protocol) || message.protocol <= 0)
                 throw new Error("Invalid remote host handshake");
+              if (message.protocol !== PIX_REMOTE_PROTOCOL) throw new RemoteHostIncompatible(message.protocol);
               accept({ socket, hello: message });
               socket.off("error", fail);
               // Keep errors handled until the client takes ownership next tick.
@@ -545,6 +557,7 @@ export class WslHostClient {
         );
       } catch (error) {
         signal?.throwIfAborted();
+        if (error instanceof RemoteHostIncompatible) throw error;
         lastError = error;
         if (/ECONNREFUSED/u.test(String(error))) {
           // The SSH forward binds before READY, and the WSL relay appears

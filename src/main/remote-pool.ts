@@ -23,7 +23,7 @@ import type {
 } from "../shared/types.js";
 import { projectId } from "../shared/types.js";
 import { hasHostWork, type HostHandle } from "../shared/remote-protocol.js";
-import { WslHostClient, RemoteHostUnreachable, HostStarted } from "./wsl-host-client.js";
+import { WslHostClient, RemoteHostIncompatible, RemoteHostUnreachable, HostStarted } from "./wsl-host-client.js";
 import { brokerModelKey, brokerOptions } from "./model-broker.js";
 import { piSdkVersion, type PiRuntime } from "./pi-runtime.js";
 import type { SettingsService } from "./settings.js";
@@ -107,6 +107,9 @@ export interface RemotePoolHost {
 }
 /** Host workspace paths may differ from the slot's by a trailing slash. */
 const sameHostPath = (a: string, b: string) => a.replace(/\/+$/u, "") === b.replace(/\/+$/u, "");
+const sameHostHandle = (expected: HostHandle, candidate: HostHandle | undefined) =>
+  candidate?.pid === expected.pid && candidate.token === expected.token && candidate.port === expected.port
+  && candidate.kind === expected.kind && candidate.target === expected.target;
 
 /** A persisted reattachment handle: lingering hosts outlive desktop sessions. */
 export interface StoredHostHandle extends HostHandle {
@@ -159,9 +162,7 @@ export class RemoteWorkspacePool {
     this.storeHandles();
   }
   private forgetHandle(id: string, expected?: HostHandle) {
-    const current = this.hostHandles.get(id);
-    if (expected && (current?.pid !== expected.pid || current?.token !== expected.token || current?.port !== expected.port
-      || current?.kind !== expected.kind || current?.target !== expected.target)) return;
+    if (expected && !sameHostHandle(expected, this.hostHandles.get(id))) return;
     if (!this.hostHandles.delete(id)) return;
     this.storeHandles();
   }
@@ -545,7 +546,7 @@ export class RemoteWorkspacePool {
       }
       const viewed = this.host.view.project();
       if (!viewed || projectId(viewed) !== id) return;
-      if (this.pendingRemote) {
+      if (this.remoteAttempt) {
         // A user-driven connect flow owns the pipe; retrying now would cancel
         // their browse mid-flight.
         step = 1;
@@ -561,6 +562,12 @@ export class RemoteWorkspacePool {
         this.host.emit({ type: "remote.connection", payload: { projectId: id, connected: true } });
         return;
       } catch (error) {
+        const project = this.host.view.project();
+        if (error instanceof RemoteHostIncompatible && this.remotePool.get(id) === slot
+          && project && projectId(project) === id) {
+          this.host.emit({ type: "remote.connection", payload: { projectId: id, connected: false, message: error.message } });
+          return;
+        }
         debugLog(`remote-pool: reconnect attempt ${step}`, error);
       }
     }
@@ -748,13 +755,11 @@ export class RemoteWorkspacePool {
           // attachment is released by the outer catch without stopping its host.
           abort.signal.throwIfAborted();
           client = undefined;
-          // An unreachable server may still host running work: fail this
-          // attempt and keep the handle for the next one.
-          if (error instanceof RemoteHostUnreachable) throw error;
-          // The server is reachable but that host is gone or wedged: stop it
-          // (the pid is verified first) and let a fresh host take over.
-          this.forgetHandle(remembered.key);
-          await WslHostClient.killHost(remembered.handle).catch(() => {});
+          if (error instanceof RemoteHostIncompatible || error instanceof RemoteHostUnreachable) throw error;
+          const exited = await WslHostClient.hostExited(remembered.handle, abort.signal);
+          abort.signal.throwIfAborted();
+          if (!exited) throw new Error(`Could not confirm the previous remote host exited: ${String(error)}`, { cause: error });
+          this.forgetHandle(remembered.key, remembered.handle);
         }
       }
       const piVersion = client ? await piSdkVersion() : undefined;
@@ -783,10 +788,10 @@ export class RemoteWorkspacePool {
             : await WslHostClient.installed({ distro: remote.distro, cwd, ...options });
         } catch (error) {
           if (!(error instanceof HostStarted)) throw error;
-          // The host is up; only the link died (a reset between READY and the
-          // handshake). Remember it, then give a fresh tunnel one chance so a
-          // flaky network cannot waste a working host.
-          this.rememberHandle(projectId({ name: "", path: cwd, remote }), error.hostHandle, cwd);
+          abort.signal.throwIfAborted();
+          // Redial a host that reported READY before its handshake failed.
+          // Browsing has no selected project to persist yet.
+          if (!browse) this.rememberHandle(projectId({ name: "", path: cwd, remote }), error.hostHandle, cwd);
           client = await WslHostClient.reattach(error.hostHandle, options);
         }
       }
@@ -878,6 +883,7 @@ export class RemoteWorkspacePool {
     // The request path may differ in spelling from the host's canonical cwd;
     // if the pool already holds this project, adopt it — a second host would
     // trip the graph ownership lock the pooled one still holds.
+    const remote = project.remote!;
     const pooled = this.remotePool.get(projectId(project));
     if (pooled && pooled.client !== client && pooled.client.connected) {
       // Never shut a reattached host down here: the pooled client may be
@@ -890,6 +896,11 @@ export class RemoteWorkspacePool {
       try { return await this.activatePooled(pooled, request, abort); }
       finally { if (this.remoteAttempt === abort) this.remoteAttempt = undefined; }
     }
+    // A symlink or a browse result can reveal a remembered workspace only
+    // after the host resolves its path. Apply the same replacement rules.
+    const remembered = this.handleFor(remote, project.path);
+    if (remembered && !sameHostHandle(remembered.handle, client.handle))
+      return this.connectRemote(remote, project.path, false);
     this.host.emit({ type: "remote.progress", payload: { stage: "loading" } });
     await this.attachModelBroker(client);
     await this.syncPromptCustomization(client);
@@ -922,18 +933,18 @@ export class RemoteWorkspacePool {
   }
   async openRemoteProject(path: string) {
     const candidate = this.pendingRemote;
-    if (!candidate) {
-      const remote = this.host.view.project()?.remote;
-      if (!remote) throw new Error("Remote host is not connected");
-      return this.connectRemote(remote, path, false);
-    }
+    const remote = candidate?.project.remote ?? this.host.view.project()?.remote;
+    if (!remote) throw new Error("Remote host is not connected");
+    if (!candidate) return this.connectRemote(remote, path, false);
     candidate.abort.signal.throwIfAborted();
     const request = this.host.view.nextRequest();
-    const selected = await candidate.client.request<{ path: string }>("workspace.open", { path });
-    candidate.project = { ...candidate.project,
-      name: posix.basename(selected.path.replace(/\/+$/u, "")) || selected.path,
-      path: selected.path,
-    };
+    const selected = await candidate.client.request<DirectoryListing>("workspace.directories", { path });
+    candidate.abort.signal.throwIfAborted();
+    if (!this.host.view.isCurrent(request)) throw new Error("Project selection changed");
+    // A host's hello always reports its startup directory. Start or reattach
+    // in the selected directory so later reconnects identify the same project.
+    if (!sameHostPath(selected.path, candidate.project.path))
+      return this.connectRemote(remote, selected.path, false);
     return this.commitRemote(candidate, request);
   }
   async invokeWsl({ route, input: v }: RouteRequest<ForwardRoute>, request = this.host.view.request(), sessionPath?: string) {

@@ -196,7 +196,8 @@ degraded bootstrap can present remembered rows. An unplanned disconnect of
 the workspace in view recovers on its own: the connection is retried with
 exponential backoff (capped by `PIX_REMOTE_RECONNECT_MAX_MS`, default 30 s)
 until it returns, the user switches or closes the workspace, or the app
-quits; a restored transport is announced as `remote.connection
+quits. A protocol mismatch stops automatic retries and reports how to
+reconnect with a compatible PiX version. A restored transport is announced as `remote.connection
 {connected:true}` so the view rehydrates without a manual click. Background
 hosts are not reconnected — the idle recycler reaps them as before.
 
@@ -207,9 +208,10 @@ their running work alive, and the host exits on its own after
 sessions — or immediately on the desktop's `shutdown` message. Each host's
 port, token and pid are remembered in `~/.pix/remote-hosts.json`, so any
 later connect (manual, automatic retry, or a fresh desktop session)
-reattaches to the lingering host instead of tripping its graph lock with a
-second one; an unreachable server keeps its handle, a reachable but dead
-host is stopped by its verified pid first. Quitting parks hosts that are
+reattaches to the lingering host. An incompatible or unreachable host keeps
+its handle. Automatic replacement requires either an idle-shutdown
+acknowledgement from the old host or confirmation on the remote machine that
+its recorded process has exited. Quitting parks hosts that are
 mid-run for the next session to reattach to. Model calls prefer the host's
 own credentials (its pi CLI login, environment, or deployed keys) and call
 providers directly; the desktop brokers only providers the host cannot

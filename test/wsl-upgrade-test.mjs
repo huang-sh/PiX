@@ -89,8 +89,16 @@ try {
   assert.equal(after, original, "the normal WSL host was not changed");
 } finally {
   try {
-    if (client) await client.dispose();
-    else if (startedHandle) await WslHostClient.killHost(startedHandle);
+    if (client) {
+      if (!await client.dispose() && !await WslHostClient.hostExited(client.handle))
+        throw new Error("Could not confirm the isolated host exited");
+    }
+    else if (startedHandle && !await WslHostClient.hostExited(startedHandle)) {
+      const cleanup = await WslHostClient.reattach(startedHandle);
+      try {
+        if (!await cleanup.shutdownIfIdle()) throw new Error("Isolated host declined idle shutdown");
+      } finally { await cleanup.abandon(); }
+    }
   } catch (error) {
     safeToRemove = false;
     console.error("Could not confirm isolated host shutdown:", error);

@@ -123,10 +123,14 @@ const sshArgs = (host: string, command: string) => [
   command,
 ];
 
+export function runSshCommand(host: string, command: string, timeoutMs?: number, signal?: AbortSignal) {
+  return run("ssh", sshArgs(validateSshHost(host), command), timeoutMs, signal);
+}
+
 export async function ensureSshHostInstalled(hostInput: string, force = false, options: RemoteConnectOptions = {}) {
   const host = validateSshHost(hostInput);
   return ensureHostInstalled({
-    exec: (command, timeoutMs) => run("ssh", sshArgs(host, command), timeoutMs, options.signal),
+    exec: (command, timeoutMs) => runSshCommand(host, command, timeoutMs, options.signal),
     upload: (source, stage) => uploadSshHostBundle(host, source, stage, options.signal),
   }, force, options);
 }
