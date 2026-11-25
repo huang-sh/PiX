@@ -402,6 +402,9 @@ try {
   await click(footerPoint);
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.node-info-details'))"), true));
   assert.equal(await evaluate("document.activeElement.matches('.node-footer')"), true, 'clicking the footer must focus it');
+  // The card mounts invisible at the origin and is placed in the next frame.
+  // A point measured before that lies on the canvas, where a press closes it.
+  await retry(async () => assert.equal(await evaluate("document.querySelector('.node-hover-card').style.visibility"), 'visible'));
   const textPoint = await evaluate(`(() => {
     const range = document.createRange();
     range.selectNodeContents(document.querySelector('.node-info-details dd'));

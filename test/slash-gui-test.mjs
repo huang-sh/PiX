@@ -28,7 +28,10 @@ export default function(pi) {
 mkdirSync(join(testHome, ".pix"), { recursive: true });
 writeFileSync(
   join(testHome, ".pix", "agent", "settings.json"),
-  JSON.stringify({ defaultProjectTrust: "always" }),
+  // Without credentials the background conversation summary cannot resolve the
+  // session's model, and reports that as an error toast that never expires.
+  // The chat section reads its own command's toast, so the summary stays out of the corner.
+  JSON.stringify({ defaultProjectTrust: "always", conversationArchive: { enabled: false } }),
 );
 // A global prompt template: selecting it must insert "/review " for arguments
 // and show its argument-hint in the menu.

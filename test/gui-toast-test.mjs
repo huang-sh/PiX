@@ -35,7 +35,10 @@ export default function(pi) {
 mkdirSync(join(testHome, ".pix"), { recursive: true });
 writeFileSync(
   join(testHome, ".pix", "agent", "settings.json"),
-  JSON.stringify({ defaultProjectTrust: "always" }),
+  // Without credentials the background conversation summary cannot resolve the
+  // session's model, and reports that as an error toast that never expires.
+  // Toasts are what this test measures, so it keeps the summary out of the corner.
+  JSON.stringify({ defaultProjectTrust: "always", conversationArchive: { enabled: false } }),
 );
 writeFileSync(
   join(testHome, ".pix", "gui.settings.json"),
