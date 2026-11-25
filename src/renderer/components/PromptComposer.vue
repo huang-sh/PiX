@@ -272,6 +272,9 @@ const sendHint = computed(() => t(enterToSend.value ? "draft.sendHint" : "draft.
 // --- Slash command menu ----------------------------------------------------
 // The menu rides the whole draft: open while the text is a single pending
 // "/query", closed by any whitespace, Escape, or an outside pointer press.
+// It follows focus as well. The graph unmounts a draft node that leaves its
+// pane and mounts it again with its text and focus, so a returning editor
+// takes the menu from its draft instead of waiting for the next keystroke.
 const slashQuery = ref<string | null>(null);
 const slashActive = ref(0);
 const slashCommands = computed<RuntimeCommand[]>(() => {
@@ -296,13 +299,13 @@ watch(slashItems, () => {
 });
 watch(draft, (text) => {
   if (historyIndex.value !== null && text !== (props.history ?? [])[historyIndex.value]) historyIndex.value = null;
-  const query = matchSlashTrigger(text);
-  if (query === null) {
-    closeSlash();
-    return;
-  }
-  slashQuery.value = query;
+  syncSlash();
 });
+
+/** Reads the menu's state from the draft: open exactly while it is a pending "/query". */
+function syncSlash() {
+  slashQuery.value = matchSlashTrigger(draft.value);
+}
 
 function closeSlash() {
   slashQuery.value = null;
@@ -520,6 +523,7 @@ defineExpose({ focus: focusEditor });
       :aria-activedescendant="slashActiveDescendant"
       @keydown="onKeydown"
       @compositionend="ime.onCompositionEnd"
+      @focus="syncSlash"
       @blur="closeSlash"
     />
     <SlashMenu
