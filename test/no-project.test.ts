@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MainController, type Platform } from "../src/main/controller.js";
+import { MainController, type Platform } from "../src/core/controller.js";
 
 // Project-less controllers still construct the settings service against the
 // real home; keep every construction off the developer's profile.

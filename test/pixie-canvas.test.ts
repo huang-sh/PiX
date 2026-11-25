@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { pixieProjectMemory } from "../src/shared/pixie-prompt.js";
-import { PixieRpc } from "../src/main/pixie-rpc.js";
-import { PixieRuntime } from "../src/main/pixie-runtime.js";
+import { PixieRpc } from "../src/core/pixie-rpc.js";
+import { PixieRuntime } from "../src/core/pixie-runtime.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { CANVAS_ACTIONS, CANVAS_TOOLS, CANVAS_SKILLS, PIXIE_DEFAULT_TOOLS, canvasToolName, canvasToolCommand, canvasCommand, type CanvasAction, type CanvasCommand } from "../src/shared/canvas.js";
 

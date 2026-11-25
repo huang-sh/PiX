@@ -14,7 +14,7 @@ test("Pi execution stays in runtime adapters; the terminal imports only Pi prese
   );
   assert.deepEqual(
     hits.map((p) => p.replace(root, "").replaceAll("\\", "/")),
-    ["/cli/tui.ts", "/main/conversation-archive-model.ts", "/main/conversation-archive-service.ts", "/main/conversation-archive.ts", "/main/extensions/conversation-archive.ts", "/main/extensions/file-changes.ts", "/main/extensions/git-branch.ts", "/main/extensions/prompt-override.ts", "/main/pi-runtime.ts", "/main/pi-settings-sdk.ts", "/main/pixie-extension.ts"],
+    ["/cli/tui.ts", "/core/conversation-archive-model.ts", "/core/conversation-archive-service.ts", "/core/conversation-archive.ts", "/core/extensions/conversation-archive.ts", "/core/extensions/file-changes.ts", "/core/extensions/git-branch.ts", "/core/extensions/prompt-override.ts", "/core/pi-runtime.ts", "/core/pi-settings-sdk.ts", "/core/pixie-extension.ts"],
   );
   assert.doesNotMatch(readFileSync(join(root, "cli/tui.ts"), "utf8"), /\b(?:createAgentSession|AgentSessionRuntime|SessionManager|createCodingTools|InteractiveMode)\b/);
 });

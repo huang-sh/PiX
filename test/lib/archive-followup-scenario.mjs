@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { archiveProjectDirectory } from '../../server/dist/main/conversation-archive.js';
+import { archiveProjectDirectory } from '../../server/dist/core/conversation-archive.js';
 
 export function prepareArchiveFollowup(workspace, provider, model) {
   const cwd = realpathSync(workspace);

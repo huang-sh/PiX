@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BackgroundArchive } from "../src/main/extensions/conversation-archive.js";
+import { BackgroundArchive } from "../src/core/extensions/conversation-archive.js";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
-import { GraphRuntime } from "../src/main/graph-runtime.js";
+import { GraphRuntime } from "../src/core/graph-runtime.js";
 
 async function until(check: () => boolean) {
   for (let i = 0; i < 1500; i++) {

@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { commandStatus, installCommand, registerDesktopCommand, uninstallCommand } from "../src/main/cli-command.js";
+import { commandStatus, installCommand, registerDesktopCommand, uninstallCommand } from "../src/core/cli-command.js";
 
 const temporary = () => mkdtempSync(join(tmpdir(), "pix-command-"));
 

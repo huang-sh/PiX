@@ -7,8 +7,8 @@ const root = resolve(import.meta.dirname, "..");
 execFileSync(process.execPath, ["--run", "build:server"], {
   cwd: root, windowsHide: true, stdio: "inherit",
 });
-const { WslHostClient } = await import("../server/dist/main/wsl-host-client.js");
-const { ensureWslHostInstalled } = await import("../server/dist/main/ssh-host-installer.js");
+const { WslHostClient } = await import("../server/dist/core/wsl-host-client.js");
+const { ensureWslHostInstalled } = await import("../server/dist/core/ssh-host-installer.js");
 const distro = index < 0 ? (await WslHostClient.names())[0] : process.argv[index + 1];
 if (!distro) throw new Error("Select a WSL distribution with --distro NAME");
 await ensureWslHostInstalled(distro, true, { onProgress: (stage) => console.log(`PiX: ${stage}`) });

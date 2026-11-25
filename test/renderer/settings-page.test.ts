@@ -8,7 +8,7 @@ import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { SETTINGS_RELOAD_QUIET_MS, useSessionStore } from "../../src/renderer/stores/session";
 import { version } from "../../package.json";
-import { appendOutputStyle } from "../../src/main/output-style";
+import { appendOutputStyle } from "../../src/core/output-style";
 
 const settings = {
   app: {

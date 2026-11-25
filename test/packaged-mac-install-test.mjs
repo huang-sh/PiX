@@ -8,7 +8,7 @@ import { createConnection } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { offerMacInstall, installedMacWindows } from '../out-test/src/main/mac-install.js';
+import { offerMacInstall, installedMacWindows } from '../out-test/src/electron/mac-install.js';
 import { HostClient, localHostStatus, localHostInstallInProgress, stopLocalHost } from '../out-test/src/host/client.js';
 
 if (process.platform !== 'darwin') throw new Error('Run this test on macOS');

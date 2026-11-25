@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { pixAgentDir, pixSessionDir } from "../src/main/paths.js";
-import { configuredSessionDir, historySessionDir, SessionFiles } from "../src/main/services.js";
-import { SettingsService } from "../src/main/settings.js";
-import { PiRuntime } from "../src/main/pi-runtime.js";
+import { pixAgentDir, pixSessionDir } from "../src/core/paths.js";
+import { configuredSessionDir, historySessionDir, SessionFiles } from "../src/core/services.js";
+import { SettingsService } from "../src/core/settings.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
 
 test("default sessions use Pi's profile layout and remain discoverable by the SDK", async t => {
   const home = mkdtempSync(join(tmpdir(), "pix-session-paths-"));

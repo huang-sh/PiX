@@ -3,12 +3,12 @@ import { readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from "
 import { dirname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
 import WebSocket, { WebSocketServer } from "ws";
-import { MainController, type Platform } from "../main/controller.js";
-import { setDebugLogEnabled } from "../main/debug-log.js";
-import { pixHome } from "../main/paths.js";
-import { bootstrapPixProfile } from "../main/settings.js";
+import { MainController, type Platform } from "../core/controller.js";
+import { setDebugLogEnabled } from "../core/debug-log.js";
+import { pixHome } from "../core/paths.js";
+import { bootstrapPixProfile } from "../core/settings.js";
 import { enrichLoginPath } from "./login-env.js";
-import { installHttpProxy } from "../main/http-proxy.js";
+import { installHttpProxy } from "../core/http-proxy.js";
 import {
   PIX_HOST_VERSION,
   PIX_REMOTE_PROTOCOL,
@@ -21,8 +21,8 @@ import {
   type HostActivity,
 } from "../shared/remote-protocol.js";
 import type { DesktopEvent } from "../shared/types.js";
-import { brokerOptions, BrokerModelStream } from "../main/model-broker.js";
-import { piSdkVersion } from "../main/pi-runtime.js";
+import { brokerOptions, BrokerModelStream } from "../core/model-broker.js";
+import { piSdkVersion } from "../core/pi-runtime.js";
 
 const READY_MARKER = "PIX_AGENT_HOST_READY ";
 

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPackage } from '@electron/asar';
-import { installedMacWindows } from '../out-test/src/main/mac-install.js';
+import { installedMacWindows } from '../out-test/src/electron/mac-install.js';
 import { withStoppedLocalHost } from '../out-test/src/host/client.js';
 
 if (process.platform !== 'darwin') {

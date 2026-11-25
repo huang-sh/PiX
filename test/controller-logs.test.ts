@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { MainController, type Platform } from "../src/main/controller.js";
+import { MainController, type Platform } from "../src/core/controller.js";
 
 // The log folder lives under PIX_HOME, so an isolated home keeps the test from
 // revealing anything in the developer's own profile.

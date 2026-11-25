@@ -1,8 +1,8 @@
 // Run after npx tsc -p tsconfig.test.json. Local synthetic data; no provider calls.
 import { performance } from 'node:perf_hooks';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { GraphFiles } from '../out-test/src/main/graph-files.js';
-import { GraphSnapshotCache } from '../out-test/src/main/graph-snapshot.js';
+import { GraphFiles } from '../out-test/src/core/graph-files.js';
+import { GraphSnapshotCache } from '../out-test/src/core/graph-snapshot.js';
 import { projectSession } from '../out-test/src/shared/session.js';
 import { sessionPatch } from '../out-test/src/shared/session-updates.js';
 

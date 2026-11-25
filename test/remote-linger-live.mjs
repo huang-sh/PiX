@@ -6,8 +6,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MainController } from "../out-test/src/main/controller.js";
-import { WslHostClient } from "../out-test/src/main/wsl-host-client.js";
+import { MainController } from "../out-test/src/core/controller.js";
+import { WslHostClient } from "../out-test/src/core/wsl-host-client.js";
 
 const distro = process.env.PIX_WSL_DISTRO || "Ubuntu-24.04";
 const runWsl = (...args) => new Promise((accept, reject) => {

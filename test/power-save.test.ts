@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createKeepAwake } from "../src/main/power-save.js";
+import { createKeepAwake } from "../src/electron/power-save.js";
 
 test("power assertions switch modes without a gap and release handle zero", () => {
   const calls: unknown[][] = [];

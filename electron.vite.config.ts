@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { isAbsolute, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
@@ -11,11 +10,11 @@ export default defineConfig({
       name: "watch-server-runtime",
       buildStart() {
         if (!this.meta.watchMode) return;
-        const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
-        const config = "tsconfig.server.json";
-        this.addWatchFile(resolve(config));
+        const build = resolve("scripts/build-server-runtime.mjs");
+        this.addWatchFile(build);
+        this.addWatchFile(resolve("tsconfig.server.json"));
         this.addWatchFile(resolve("tsconfig.json"));
-        const result = spawnSync(process.execPath, [tsc, "-p", config, "--listFiles", "--pretty", "false"], { encoding: "utf8" });
+        const result = spawnSync(process.execPath, [build, "--listFiles"], { encoding: "utf8" });
         if (result.error) throw result.error;
         const diagnostics = [];
         for (const line of result.stdout.trim().split(/\r?\n/)) {
@@ -26,7 +25,7 @@ export default defineConfig({
       },
     }],
     build: {
-      rollupOptions: { input: resolve("src/main/index.ts") },
+      rollupOptions: { input: resolve("src/electron/index.ts") },
     },
   },
   preload: {

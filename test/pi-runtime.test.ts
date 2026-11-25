@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PiRuntime } from "../src/main/pi-runtime.js";
-import { resolveBuiltinSkills } from "../src/main/builtin-skills.js";
-import { pixAgentDir } from "../src/main/paths.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
+import { resolveBuiltinSkills } from "../src/core/builtin-skills.js";
+import { pixAgentDir } from "../src/core/paths.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE, type AgentControl, type RuntimeSkill, type RuntimeSkillDocument } from "../src/shared/types.js";
 
@@ -912,7 +912,7 @@ test("factory loads bundled packages as additional extension paths", async () =>
   assert.equal(typeof servicesOptions.resourceLoaderOptions.extensionFactories.find((entry: any) => entry.name === "file-changes").factory, "function");
 
   // The bundled copy loads once no user install is configured. Factory
-  // resolves relative to pi-runtime's compiled location (out-test/src/main),
+  // resolves relative to pi-runtime's compiled location (out-test/src/core),
   // so the package fixture lands next to that layout's node_modules root.
   packages.length = 0;
   const fixtureDir = join(

@@ -5,7 +5,8 @@
     "outDir": "out"
   },
   "include": [
-    "src/main/**/*.ts",
+    "src/core/**/*.ts",
+    "src/electron/**/*.ts",
     "src/server/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",

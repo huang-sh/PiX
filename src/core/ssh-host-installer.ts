@@ -31,7 +31,7 @@ const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
  * What gets copied from the local server bundle to the remote staging
  * directory. Skills ship as a sibling of the server bundle (repo/skills in
  * dev runs, resources/skills in the packaged app) so remote hosts load the
- * same built-in skills via src/main/builtin-skills.ts (server/dist/main ->
+ * same built-in skills via src/core/builtin-skills.ts (server/dist/core ->
  * ../../skills).
  */
 const HOST_BUNDLE_ENTRIES = ["dist", "bin", "package.json", "package-lock.json", "../skills"];

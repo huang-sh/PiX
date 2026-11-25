@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
-import { installHttpProxy } from "../src/main/http-proxy.js";
+import { installHttpProxy } from "../src/core/http-proxy.js";
 
 async function listen(server: Server) {
   await new Promise<void>((resolve, reject) => {

@@ -4,10 +4,10 @@ import { chownSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rm
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { pixHome } from "../main/paths.js";
-import { isNewerVersion } from "../main/update-check.js";
-import { PendingRequests } from "../main/pending-requests.js";
-import type { Platform } from "../main/controller.js";
+import { pixHome } from "../core/paths.js";
+import { isNewerVersion } from "../core/update-check.js";
+import { PendingRequests } from "../core/pending-requests.js";
+import type { Platform } from "../core/controller.js";
 import { PIX_HOST_VERSION, MAX_REMOTE_PAYLOAD } from "../shared/remote-protocol.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostConnectionState, type LocalMessage, type LocalRequest } from "../shared/host-protocol.js";
 import { sessionEventDecoder } from "../shared/session-updates.js";

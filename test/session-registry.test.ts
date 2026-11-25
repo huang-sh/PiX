@@ -5,10 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { MainController, type Platform } from "../src/main/controller.js";
+import { MainController, type Platform } from "../src/core/controller.js";
 import { projectId, type DesktopEvent, type ProjectInfo, type SessionSnapshot } from "../src/shared/types.js";
-import { SessionStore, SessionRegistry } from "../src/main/session-registry.js";
-import { GraphFiles, encodeSession, type BranchRecord, type SessionData } from "../src/main/graph-files.js";
+import { SessionStore, SessionRegistry } from "../src/core/session-registry.js";
+import { GraphFiles, encodeSession, type BranchRecord, type SessionData } from "../src/core/graph-files.js";
 
 // Sessions are remembered into PIX_HOME's settings.json, so without an
 // isolated home these tests would enroll their temp workspaces in the
@@ -97,7 +97,7 @@ test("opening an owned graph read-only retains sibling and nested branches witho
     });
 
     const viewer = spawnSync(process.execPath, ["--input-type=module", "-e", `
-      import { MainController } from ${JSON.stringify(new URL("../src/main/controller.js", import.meta.url).href)};
+      import { MainController } from ${JSON.stringify(new URL("../src/core/controller.js", import.meta.url).href)};
       const controller = new MainController(process.argv[1], {});
       try {
         const current = await controller.invoke("session.open", { path: process.argv[2] });

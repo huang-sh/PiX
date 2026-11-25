@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { MainController, type Platform } from "../src/main/controller.js";
-import { pixSessionDir } from "../src/main/paths.js";
-import { SessionFiles, sessionReadDirs } from "../src/main/services.js";
-import { encodeSession } from "../src/main/graph-files.js";
+import { MainController, type Platform } from "../src/core/controller.js";
+import { pixSessionDir } from "../src/core/paths.js";
+import { SessionFiles, sessionReadDirs } from "../src/core/services.js";
+import { encodeSession } from "../src/core/graph-files.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 
 const platform: Platform = {

@@ -6,12 +6,12 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { getSystemMessageText, type SystemMessage } from "@earendil-works/pi-ai";
-import { GraphRuntime } from "../src/main/graph-runtime.js";
-import { PiRuntime } from "../src/main/pi-runtime.js";
-import { MainController } from "../src/main/controller.js";
+import { GraphRuntime } from "../src/core/graph-runtime.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
+import { MainController } from "../src/core/controller.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
-import { composeSystemPrompt, latestPromptOverride } from "../src/main/extensions/prompt-override.js";
+import { composeSystemPrompt, latestPromptOverride } from "../src/core/extensions/prompt-override.js";
 import { projectSession } from "../src/shared/session.js";
 import { PROMPT_OVERRIDE_CUSTOM_TYPE, type PromptOverrideInput, type PromptOverrideRecord, type RawSessionEntry } from "../src/shared/types.js";
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { headlessCanvas, type HeadlessCanvasDeps } from "../src/main/pixie-headless-canvas.js";
+import { headlessCanvas, type HeadlessCanvasDeps } from "../src/core/pixie-headless-canvas.js";
 import { canvasCommand } from "../src/shared/canvas.js";
 import { desktopRoutes } from "../src/shared/contracts.js";
 import { projectSession } from "../src/shared/session.js";

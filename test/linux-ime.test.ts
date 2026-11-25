@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyLinuxImeWorkaround, inferLinuxIm } from "../src/main/linux-ime.js";
+import { applyLinuxImeWorkaround, inferLinuxIm } from "../src/electron/linux-ime.js";
 
 function apply(env: NodeJS.ProcessEnv, flags: Record<string, string> = {}, platform: NodeJS.Platform = "linux") {
   const switches: string[][] = [];

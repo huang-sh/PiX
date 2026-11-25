@@ -4,11 +4,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { PiRuntime } from "../src/main/pi-runtime.js";
-import { GraphRuntime } from "../src/main/graph-runtime.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
+import { GraphRuntime } from "../src/core/graph-runtime.js";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { fileChange, turnFileChanges, FILE_CHANGE_CUSTOM_TYPE } from "../src/shared/file-changes.js";
-import { copyFileChangeSnapshots, fileChangeDir, readFileChange, summarizeChange } from "../src/main/file-changes.js";
+import { copyFileChangeSnapshots, fileChangeDir, readFileChange, summarizeChange } from "../src/core/file-changes.js";
 import { projectSession } from "../src/shared/session.js";
 
 async function fixture(t: test.TestContext, home?: string) {

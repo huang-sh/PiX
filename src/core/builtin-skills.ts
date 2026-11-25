@@ -16,9 +16,9 @@ import { isPathInside } from "./skill-files.js";
 export function resolveBuiltinSkills(moduleDir: string): string[] {
   return [
     // <resources>/skills shipped by electron-builder next to the packaged
-    // app's asar (dist/main -> ../../../skills),
+    // app's asar (dist/core -> ../../../skills),
     resolve(moduleDir, "..", "..", "..", "skills"),
-    // Standalone host or npm package (dist/main -> ../../skills).
+    // Standalone host or npm package (dist/core -> ../../skills).
     resolve(moduleDir, "..", "..", "skills"),
   ].filter((candidate) => existsSync(candidate)).slice(0, 1);
 }

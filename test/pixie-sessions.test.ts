@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieRuntime, pixieWorkspace } from "../src/main/pixie-runtime.js";
+import { PixieRuntime, pixieWorkspace } from "../src/core/pixie-runtime.js";
 import type { DesktopEvent } from "../src/shared/types.js";
 
 const line = (value: unknown) => JSON.stringify(value) + "\n";

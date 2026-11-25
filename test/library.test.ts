@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LibraryService } from "../src/main/library.js";
+import { LibraryService } from "../src/core/library.js";
 
 function home() {
   const dir = join(tmpdir(), `pix-library-${Date.now()}-${Math.random().toString(36).slice(2)}`);

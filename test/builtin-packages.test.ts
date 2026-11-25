@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isBundledExtension, resolveBuiltinPackages } from "../src/main/builtin-packages.js";
+import { isBundledExtension, resolveBuiltinPackages } from "../src/core/builtin-packages.js";
 
 const PACKAGE_NAME = "@injaneity/pi-computer-use";
 
@@ -23,7 +23,7 @@ test("finds the bundled package in the packaged app layout", () => {
     const packageDir = packageMarker(
       join(root, "resources", "pi-builtin", "node_modules"),
     );
-    const moduleDir = join(root, "resources", "app.asar", "dist", "main");
+    const moduleDir = join(root, "resources", "app.asar", "dist", "core");
     assert.deepEqual(resolveBuiltinPackages(moduleDir), [packageDir]);
     assert.equal(isBundledExtension(moduleDir, join(packageDir, "extensions", "computer-use.ts")), true);
     assert.equal(isBundledExtension(moduleDir, join(`${packageDir}-other`, "index.ts")), false);
@@ -39,8 +39,8 @@ test("finds the bundled package in the dev and server layouts via node_modules",
     const packageDir = packageMarker(join(root, "node_modules"));
     for (const moduleDir of [
       join(root, "out", "main"), // dev Electron run
-      join(root, "dist", "main"), // installed server host
-      join(root, "server", "dist", "main"), // source CLI build
+      join(root, "dist", "core"), // installed server host
+      join(root, "server", "dist", "core"), // source CLI build
     ]) {
       assert.deepEqual(resolveBuiltinPackages(moduleDir), [packageDir]);
     }
@@ -56,7 +56,7 @@ test("prefers the packaged layout over node_modules when both exist", () => {
       join(root, "resources", "pi-builtin", "node_modules"),
     );
     packageMarker(join(root, "node_modules"));
-    const moduleDir = join(root, "resources", "app.asar", "dist", "main");
+    const moduleDir = join(root, "resources", "app.asar", "dist", "core");
     assert.deepEqual(resolveBuiltinPackages(moduleDir), [packaged]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -129,7 +129,7 @@ test("bundled packages are discovered and user installs suppress only their own 
   try {
     for (const [modules, moduleDir] of [
       [join(root, "node_modules"), join(root, "out", "main")],
-      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "dist", "main")],
+      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "dist", "core")],
     ] as const) {
       const computer = packageMarker(modules);
       const fff = packageMarker(modules, "@ff-labs/pi-fff");

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MainController, type Platform } from "../src/main/controller.js";
+import { MainController, type Platform } from "../src/core/controller.js";
 import { projectSession } from "../src/shared/session.js";
 import { projectId } from "../src/shared/types.js";
 import type { ProjectInfo, SessionSnapshot } from "../src/shared/types.js";

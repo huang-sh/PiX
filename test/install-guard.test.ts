@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareInstallation } from "../src/main/install-guard.js";
+import { prepareInstallation } from "../src/installer/install-guard.js";
 import type { HostConnectionState } from "../src/shared/host-protocol.js";
 import type { InstallReservation } from "../src/host/client.js";
 import { connectLocalHost, HostClient, releaseInstallReservation } from "../src/host/client.js";

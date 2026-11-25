@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handleDesktopClose, quitWithHost } from "../src/main/host-quit.js";
+import { handleDesktopClose, quitWithHost } from "../src/electron/host-quit.js";
 import type { HostConnectionState } from "../src/shared/host-protocol.js";
 
 const idle = (): HostConnectionState => ({ connected: true, version: "0.0.32",

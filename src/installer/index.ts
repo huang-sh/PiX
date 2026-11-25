@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs, promisify } from "node:util";
 import { releaseInstallReservations, type InstallReservation } from "../host/client.js";
-import { prepareInstallation, type InstallPrompt } from "../main/install-guard.js";
+import { prepareInstallation, type InstallPrompt } from "./install-guard.js";
 
 const exec = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

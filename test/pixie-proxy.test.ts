@@ -5,7 +5,7 @@ import { connect, type AddressInfo, type Socket } from "node:net";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieRpc } from "../src/main/pixie-rpc.js";
+import { PixieRpc } from "../src/core/pixie-rpc.js";
 
 // Exercise the actual worker and SDK, without credentials or external traffic.
 test("isolated Pixie SDK uses live host proxy decisions for token and model fetches", { timeout: 60_000 }, async t => {

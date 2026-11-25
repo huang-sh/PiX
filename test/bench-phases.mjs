@@ -4,8 +4,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import * as gf from "../out-test/src/main/graph-files.js";
-import { GraphRuntime } from "../out-test/src/main/graph-runtime.js";
+import * as gf from "../out-test/src/core/graph-files.js";
+import { GraphRuntime } from "../out-test/src/core/graph-runtime.js";
 
 const file = process.argv[2];
 const home = mkdtempSync(join(tmpdir(), "pix-bench-home-"));

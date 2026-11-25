@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { DEFAULT_LAYOUT, SettingsService } from "../src/main/settings.js";
+import { DEFAULT_LAYOUT, SettingsService } from "../src/core/settings.js";
 import { layoutGraph } from "../src/renderer/graph-layout.js";
 
 test("branch layout order persists separately from session and branch contents", () => {

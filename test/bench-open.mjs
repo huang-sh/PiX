@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { GraphRuntime } from "../out-test/src/main/graph-runtime.js";
+import { GraphRuntime } from "../out-test/src/core/graph-runtime.js";
 
 const file = process.argv[2];
 if (!file) { console.error("usage: node test/bench-open.mjs <session.jsonl>"); process.exit(2); }

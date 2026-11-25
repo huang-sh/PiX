@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { appendSummaryUsage, mergeSummaryUsage, summaryUsagePath, type SummaryUsageAttempt } from "../src/main/summary-usage.js";
-import { archiveSummarizer, drainSummaryUsage } from "../src/main/conversation-archive-model.js";
+import { appendSummaryUsage, mergeSummaryUsage, summaryUsagePath, type SummaryUsageAttempt } from "../src/core/summary-usage.js";
+import { archiveSummarizer, drainSummaryUsage } from "../src/core/conversation-archive-model.js";
 import { dedupeUsageRecords, aggregateUsage, type UsageSessionInput } from "../src/shared/usage.js";
-import { PiRuntime } from "../src/main/pi-runtime.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
 
 const usage = { input: 20, output: 10, cacheRead: 4, cacheWrite: 2, totalTokens: 36,
   cost: { input: 0.2, output: 0.1, cacheRead: 0.04, cacheWrite: 0.02, total: 0.36 } };
@@ -95,7 +95,7 @@ test("project and session aliases resolve to the existing usage row", async t =>
 
 test("concurrent processes append durable usage without overwriting attempts", async t => {
   const context = fixture(t);
-  const module = new URL("../src/main/summary-usage.js", import.meta.url).href;
+  const module = new URL("../src/core/summary-usage.js", import.meta.url).href;
   const script = `import {appendSummaryUsage} from ${JSON.stringify(module)};
     for(let i=0;i<10;i++) await appendSummaryUsage(${JSON.stringify(context)},${JSON.stringify(attempt)});`;
   await Promise.all([1, 2].map(() => new Promise<void>((resolve, reject) => {

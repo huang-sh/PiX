@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { SessionManager, convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
-import { GraphRuntime } from "../src/main/graph-runtime.js";
+import { GraphRuntime } from "../src/core/graph-runtime.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
 
 // Archive requests must not consume responses queued for conversation turns.
@@ -29,8 +29,8 @@ function allRuntimeEntries(runtime: GraphRuntime): RawSessionEntry[] {
   }
   return [...merged.values()];
 }
-import { GraphFiles, durableWrite, encodeSession, parseStrict, type BranchRecord } from "../src/main/graph-files.js";
-import { readFileChange } from "../src/main/file-changes.js";
+import { GraphFiles, durableWrite, encodeSession, parseStrict, type BranchRecord } from "../src/core/graph-files.js";
+import { readFileChange } from "../src/core/file-changes.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { projectSession, SNAPSHOT_TURN_LIMIT } from "../src/shared/session.js";
 

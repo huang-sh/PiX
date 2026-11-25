@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { connectLocalHost, HostClient, localHostInstallInProgress, localHostStatus, releaseInstallReservation, reserveLocalHostForInstall, restartLocalHost, stopLocalHost, withStoppedLocalHost } from "../src/host/client.js";
 import { headlessPlatform, serveLocalHost } from "../src/host/local-host.js";
-import { RemoteWorkspacePool } from "../src/main/remote-pool.js";
-import { WslHostClient } from "../src/main/wsl-host-client.js";
-import { GitService } from "../src/main/services.js";
-import { offerMacInstall } from "../src/main/mac-install.js";
+import { RemoteWorkspacePool } from "../src/core/remote-pool.js";
+import { WslHostClient } from "../src/core/wsl-host-client.js";
+import { GitService } from "../src/core/services.js";
+import { offerMacInstall } from "../src/electron/mac-install.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress } from "../src/shared/host-protocol.js";
 import { PIX_HOST_VERSION } from "../src/shared/remote-protocol.js";
 

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { MainController } from "../out-test/src/main/controller.js";
+import { MainController } from "../out-test/src/core/controller.js";
 
 const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Select the external model with PIX_REAL_PROVIDER and PIX_REAL_MODEL");

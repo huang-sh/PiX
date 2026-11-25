@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GraphSnapshotCache } from "../src/main/graph-snapshot.js";
-import { GraphFiles, type BranchRecord } from "../src/main/graph-files.js";
+import { GraphSnapshotCache } from "../src/core/graph-snapshot.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
 import { projectSession } from "../src/shared/session.js";
 import type { RawSessionEntry, SessionSnapshot } from "../src/shared/types.js";
 

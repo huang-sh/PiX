@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { MessageBoxOptions } from "electron";
 import { localHostStatus, withStoppedLocalHost } from "../host/client.js";
 import type { HostConnectionState } from "../shared/host-protocol.js";
-import { hasInstallTasks } from "./install-guard.js";
+import { hasInstallTasks } from "../installer/install-guard.js";
 
 const exec = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

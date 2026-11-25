@@ -1,4 +1,4 @@
-import { commandStatus, installCommand, uninstallCommand } from "../main/cli-command.js";
+import { commandStatus, installCommand, uninstallCommand } from "../core/cli-command.js";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { connectLocalHost, inspectLocalHost, restartLocalHost, stopLocalHost, type HostClient } from "../host/client.js";

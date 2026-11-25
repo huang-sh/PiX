@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { MainController } from "../src/main/controller.js";
+import { MainController } from "../src/core/controller.js";
 import type { DesktopEvent, ExtensionDialog } from "../src/shared/types.js";
 
 for (const streaming of [false, true]) {

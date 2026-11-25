@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync, realpathSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { MainController, type Platform } from "../src/main/controller.js";
+import { MainController, type Platform } from "../src/core/controller.js";
 import { projectId, type RawSessionEntry, type SessionSnapshot, type SettingsBundle } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
-import { GraphFiles, durableWrite, encodeSession } from "../src/main/graph-files.js";
-import { archiveProjectDirectories } from "../src/main/conversation-archive.js";
-import { SessionFiles } from "../src/main/services.js";
+import { GraphFiles, durableWrite, encodeSession } from "../src/core/graph-files.js";
+import { archiveProjectDirectories } from "../src/core/conversation-archive.js";
+import { SessionFiles } from "../src/core/services.js";
 
 // Settled sessions are remembered into PIX_HOME's settings.json, so without an
 // isolated home these tests would enroll their temp workspaces in the real

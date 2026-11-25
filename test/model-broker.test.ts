@@ -4,7 +4,7 @@ import {
   brokerEvent,
   brokerOptions,
   BrokerModelStream,
-} from "../src/main/model-broker.js";
+} from "../src/core/model-broker.js";
 
 test("model broker drops remote authentication and transport overrides", () => {
   assert.deepEqual(

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { GraphRuntime } from "../src/main/graph-runtime.js";
+import { GraphRuntime } from "../src/core/graph-runtime.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { AgentControl } from "../src/shared/types.js";
 

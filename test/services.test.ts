@@ -21,11 +21,11 @@ import {
   SessionFiles,
   ShellService,
   WorkspaceService,
-} from "../src/main/services.js";
-import { bootstrapPixProfile, SettingsService } from "../src/main/settings.js";
-import { readJson } from "../src/main/json-file.js";
+} from "../src/core/services.js";
+import { bootstrapPixProfile, SettingsService } from "../src/core/settings.js";
+import { readJson } from "../src/core/json-file.js";
 import { projectId } from "../src/shared/types.js";
-import { PiRuntime } from "../src/main/pi-runtime.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
 const root = resolve(process.cwd(), "test", "workspace");
 test("workspace reads real files and blocks traversal", () => {
   const w = new WorkspaceService(root);
@@ -525,7 +525,7 @@ test("an unchanged settings file is parsed once and then served from the cache",
   const temp = mkdtempSync(join(tmpdir(), "pix-read-json-cache-"));
   try {
     const file = join(temp, "settings.json");
-    const module = new URL("../src/main/json-file.js", import.meta.url).href;
+    const module = new URL("../src/core/json-file.js", import.meta.url).href;
     const script = `
       import fs from "node:fs";
       import { syncBuiltinESMExports } from "node:module";

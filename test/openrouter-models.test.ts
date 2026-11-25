@@ -5,7 +5,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { PiRuntime } from "../src/main/pi-runtime.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
 import type { BrokerModel, RuntimeModel } from "../src/shared/types.js";
 
 test("OpenRouter login immediately filters by key and regional endpoint, preserves limits/prices and restores the offline catalog", async t => {

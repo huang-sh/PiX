@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionFiles } from "../src/main/services.js";
-import { PixieRuntime, pixieWorkspace } from "../src/main/pixie-runtime.js";
-import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieReviewWorkspace, pixSessionDir } from "../src/main/paths.js";
+import { SessionFiles } from "../src/core/services.js";
+import { PixieRuntime, pixieWorkspace } from "../src/core/pixie-runtime.js";
+import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieReviewWorkspace, pixSessionDir } from "../src/core/paths.js";
 
 const slug = (cwd: string) => `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 

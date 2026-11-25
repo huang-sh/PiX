@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import { ensureHostInstalled } from "../server/dist/main/ssh-host-installer.js";
-import { WslHostClient, HostStarted } from "../server/dist/main/wsl-host-client.js";
+import { ensureHostInstalled } from "../server/dist/core/ssh-host-installer.js";
+import { WslHostClient, HostStarted } from "../server/dist/core/wsl-host-client.js";
 import { PIX_HOST_VERSION, PIX_REMOTE_PROTOCOL } from "../server/dist/shared/remote-protocol.js";
-import { piSdkVersion } from "../server/dist/main/pi-runtime.js";
+import { piSdkVersion } from "../server/dist/core/pi-runtime.js";
 
 if (process.platform !== "win32") throw new Error("This test requires Windows and WSL");
 const distro = process.env.PIX_WSL_DISTRO || (await WslHostClient.names())[0];

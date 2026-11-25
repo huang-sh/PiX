@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ProgressLedger } from "../src/main/progress-ledger.js";
+import { ProgressLedger } from "../src/core/progress-ledger.js";
 import type { DesktopEvent, SessionSnapshot } from "../src/shared/types.js";
 
 const snapshotOf = (id: string, epoch: string): SessionSnapshot => ({

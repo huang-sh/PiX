@@ -2,7 +2,7 @@
 
 > **现状（已实现，2026-09）**：本节记录与下文计划的差异，下文保留为目标设计。
 >
-> - 模块是 `src/main/debug-log.ts`（约 50 行）：`debugLog(context, error?)` 写**人类可读单行**（ISO 时间 + `[上下文]` + 错误消息与堆栈，堆栈折成一行并截断 1 KiB），不是 §3 的 JSONL/四级 API。
+> - 模块是 `src/core/debug-log.ts`（约 50 行）：`debugLog(context, error?)` 写**人类可读单行**（ISO 时间 + `[上下文]` + 错误消息与堆栈，堆栈折成一行并截断 1 KiB），不是 §3 的 JSONL/四级 API。
 > - 存储是 `~/.pix/log/main.log`（单文件，超 1 MiB 轮转一份 `main.log.old`），不是 §4 的按会话目录 + 保留 5 个。每次写入前 `statSync` 实测大小，不缓存状态。
 > - 已接线 25 处（main 进程），含 §9 表中全部站点；无级别、无 §5 去重。
 > - 远程宿主**不落盘**：`src/server/index.ts` 启动时 `setDebugLogEnabled(false)`，宿主继续只走 stderr（§1 非目标已满足）。
@@ -41,7 +41,7 @@
 
 ## 3. API 与记录格式
 
-`src/main/log.ts`，一个模块，约 100 行：
+`src/core/log.ts`，一个模块，约 100 行：
 
 ```ts
 export type LogLevel = "info" | "warn" | "error" | "debug";
@@ -82,7 +82,7 @@ export const log = {
 
 ## 6. 进程兜底
 
-`src/main/index.ts` 安装 `uncaughtException` / `unhandledRejection`：`log.error("process", ...)` 后**异步重新抛出**，保持既有崩溃语义不变——打包后的 Windows 崩溃至少留下痕迹，而不是无迹可寻。
+`src/electron/index.ts` 安装 `uncaughtException` / `unhandledRejection`：`log.error("process", ...)` 后**异步重新抛出**，保持既有崩溃语义不变——打包后的 Windows 崩溃至少留下痕迹，而不是无迹可寻。
 
 ## 7. renderer 侧
 
@@ -121,7 +121,7 @@ export const log = {
 在 `test/architecture.test.ts` 追加两条 grep 规则（与现有规则同款做法）：
 
 1. **裸 `catch {}` 白名单**：`src/` 下允许空 catch 的文件仅限 `log.ts` 自身与测试夹具；新增空 catch 必须改为记日志，或到白名单里报到并给理由。
-2. **`console.*` 只许出现在 `src/main/log.ts`**：防止新代码绕过 logger 直写 console。
+2. **`console.*` 只许出现在 `src/core/log.ts`**：防止新代码绕过 logger 直写 console。
 
 这把"那 20 处"从待办变成架构约束——root cause 的防复发手段。
 

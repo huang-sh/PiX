@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { composePixieSystemPrompt } from "../src/main/pi-runtime.js";
-import { PixieRuntime } from "../src/main/pixie-runtime.js";
+import { composePixieSystemPrompt } from "../src/core/pi-runtime.js";
+import { PixieRuntime } from "../src/core/pixie-runtime.js";
 import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../src/shared/pixie-prompt.js";
 import { CANVAS_TOOLS, PIXIE_DEFAULT_TOOLS } from "../src/shared/canvas.js";
-import { SettingsService } from "../src/main/settings.js";
+import { SettingsService } from "../src/core/settings.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { PixiePromptCustomization } from "../src/shared/types.js";
 

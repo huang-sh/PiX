@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { addCustomModel, addCustomModels, getCustomModels } from "../src/main/custom-models.js";
-import { PiRuntime } from "../src/main/pi-runtime.js";
+import { addCustomModel, addCustomModels, getCustomModels } from "../src/core/custom-models.js";
+import { PiRuntime } from "../src/core/pi-runtime.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { BrokerModel, CustomModelInput } from "../src/shared/types.js";
 

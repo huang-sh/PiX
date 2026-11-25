@@ -1,12 +1,12 @@
 import { validateRouteInput } from "../shared/contracts.js";
-import { readAppSettings } from "../main/settings.js";
+import { readAppSettings } from "../core/settings.js";
 import { createHash, randomUUID } from "node:crypto";
-import type { Platform } from "../main/controller.js";
+import type { Platform } from "../core/controller.js";
 import type { DesktopEvent, DesktopRoute, ProjectInfo, SessionSnapshot } from "../shared/types.js";
 import type { SessionUpdate } from "../shared/session-updates.js";
-import { PendingRequests } from "../main/pending-requests.js";
-import { connectLocalHost, localHostStatus, restartLocalHost, type HostClient } from "./client.js";
-import { debugLog, logFile } from "../main/debug-log.js";
+import { PendingRequests } from "../core/pending-requests.js";
+import { connectLocalHost, localHostStatus, restartLocalHost, type HostClient } from "../host/client.js";
+import { debugLog, logFile } from "../core/debug-log.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { canvasCommand, type CanvasCommand } from "../shared/canvas.js";

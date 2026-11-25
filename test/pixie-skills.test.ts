@@ -5,11 +5,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { CANVAS_CORE_TOOLS, CANVAS_SKILLS, CANVAS_TOOLS, canvasToolName } from "../src/shared/canvas.js";
-import { readPixieSkill } from "../src/main/pixie-skills.js";
-import { parseSkillDocument } from "../src/main/skill-files.js";
+import { readPixieSkill } from "../src/core/pixie-skills.js";
+import { parseSkillDocument } from "../src/core/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError } from "../src/shared/skills.js";
 
-const moduleDir = dirname(fileURLToPath(new URL("../src/main/pixie-extension.js", import.meta.url)));
+const moduleDir = dirname(fileURLToPath(new URL("../src/core/pixie-extension.js", import.meta.url)));
 
 test("Pixie skills are valid, cover each auxiliary tool once and only read bundled instructions", async () => {
   const names = CANVAS_CORE_TOOLS.map(tool => tool.name);
@@ -35,7 +35,7 @@ test("Pixie skills load from packaged Electron and server layouts", async t => {
   const source = fileURLToPath(new URL("../../pixie-skills", import.meta.url));
   for (const layout of [
     { resource: join(root, "resources"), module: join(root, "resources", "app.asar", "out", "main", "chunks") },
-    { resource: join(root, "server"), module: join(root, "server", "dist", "main") },
+    { resource: join(root, "server"), module: join(root, "server", "dist", "core") },
   ]) {
     mkdirSync(join(layout.resource, "skills"), { recursive: true });
     cpSync(source, join(layout.resource, "pixie-skills"), { recursive: true });

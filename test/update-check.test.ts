@@ -7,7 +7,7 @@ import {
   shouldNotify,
   UpdateChecker,
   RELEASES_API_URL,
-} from "../src/main/update-check.js";
+} from "../src/core/update-check.js";
 import type { DesktopEvent } from "../src/shared/types.js";
 
 test("normalizeVersion accepts v-prefixed triples and rejects the rest", () => {

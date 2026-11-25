@@ -12,7 +12,7 @@
   },
   "scripts": {
     "fixtures": "node scripts/install-fixtures.mjs",
-    "build:server": "tsc -p tsconfig.server.json && node scripts/build-cli-assets.mjs",
+    "build:server": "node scripts/build-server-runtime.mjs && node scripts/build-cli-assets.mjs",
     "install:server:wsl": "node scripts/install-wsl-server.mjs",
     "test:wsl": "node scripts/install-wsl-server.mjs && node scripts/clean-test-out.mjs && tsc -p tsconfig.test.json && node test/wsl-server-test.mjs",
     "test:wsl:upgrade": "npm run build:server && node test/wsl-upgrade-test.mjs",

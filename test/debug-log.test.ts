@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { debugLog, MAX_BYTES, monitorLoopDelay, setDebugLogEnabled } from "../src/main/debug-log.js";
+import { debugLog, MAX_BYTES, monitorLoopDelay, setDebugLogEnabled } from "../src/core/debug-log.js";
 
 const withHome = (run: (home: string) => void | Promise<void>) => async () => {
   const previous = process.env.PIX_HOME;
@@ -162,7 +162,7 @@ test("records the event loop delay of a window that stalled, and only while work
 
 test("the loop delay probe neither keeps a process alive nor wakes an idle one", async () => {
   // A probe that stayed armed, or refed, would hold the host open after its last work.
-  const module = new URL("../src/main/debug-log.js", import.meta.url).href;
+  const module = new URL("../src/core/debug-log.js", import.meta.url).href;
   const script = `
     const { monitorLoopDelay } = await import(process.argv[1]);
     const loop = monitorLoopDelay(() => {}, 80, 150, 100);

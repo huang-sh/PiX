@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isMacInstallSource, offerMacInstall } from "../src/main/mac-install.js";
+import { isMacInstallSource, offerMacInstall } from "../src/electron/mac-install.js";
 import type { HostConnectionState } from "../src/shared/host-protocol.js";
 
 const idle = (): HostConnectionState => ({ connected: false, version: "0.0.32",

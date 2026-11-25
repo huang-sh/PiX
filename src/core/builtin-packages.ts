@@ -61,7 +61,7 @@ function userManagesPackage(
 /**
  * Locate one bundled package on disk. Candidate layouts, first match wins:
  * 1. <resources>/pi-builtin/node_modules/<name> shipped by electron-builder
- *    next to the packaged app's asar (dist/main -> ../../../pi-builtin),
+ *    next to the packaged app's asar (dist/core -> ../../../pi-builtin),
  * 2. the server package’s node_modules, or the repository node_modules in development.
  */
 function resolveBuiltinPackage(moduleDir: string, name: string): string | undefined {
@@ -69,7 +69,7 @@ function resolveBuiltinPackage(moduleDir: string, name: string): string | undefi
   return [
     resolve(moduleDir, "..", "..", "..", "pi-builtin", "node_modules", ...segments),
     resolve(moduleDir, "..", "..", "node_modules", ...segments),
-    // Source CLI build: server/dist/main shares the repository dependencies.
+    // Source CLI build: server/dist/core shares the repository dependencies.
     resolve(moduleDir, "..", "..", "..", "node_modules", ...segments),
   ].find((candidate) => existsSync(candidate));
 }

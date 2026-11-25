@@ -7,7 +7,7 @@ import { sessionImageEncoder } from "../src/shared/session-images.js";
 import { projectSession } from "../src/shared/session.js";
 import { validatePromptImages } from "../src/shared/images.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
-import { MainController } from "../src/main/controller.js";
+import { MainController } from "../src/core/controller.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 

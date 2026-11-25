@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyBuiltinSkillOverrides, resolveBuiltinSkills, setBuiltinSkillManualOnly } from "../src/main/builtin-skills.js";
-import { parseSkillDocument } from "../src/main/skill-files.js";
+import { applyBuiltinSkillOverrides, resolveBuiltinSkills, setBuiltinSkillManualOnly } from "../src/core/builtin-skills.js";
+import { parseSkillDocument } from "../src/core/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError } from "../src/shared/skills.js";
 
 function skillMarker(root: string, ...segments: string[]): string {
@@ -21,7 +21,7 @@ test("finds the bundled skills in the packaged app layout", () => {
     // Mirrors electron-builder extraResources "skills" next to the app asar.
     const skillsDir = skillMarker(root, "resources", "skills");
     assert.deepEqual(
-      resolveBuiltinSkills(join(root, "resources", "app.asar", "dist", "main")),
+      resolveBuiltinSkills(join(root, "resources", "app.asar", "dist", "core")),
       [skillsDir],
     );
   } finally {
@@ -35,7 +35,7 @@ test("finds the bundled skills in the dev and server layouts beside the app", ()
     const skillsDir = skillMarker(root, "skills");
     for (const moduleDir of [
       join(root, "out", "main"), // dev Electron run
-      join(root, "dist", "main"), // remote server host (server/dist/main)
+      join(root, "dist", "core"), // remote server host (server/dist/core)
     ]) {
       assert.deepEqual(resolveBuiltinSkills(moduleDir), [skillsDir]);
     }
@@ -237,6 +237,6 @@ test("source CLI uses one skills tree when packaged assets also exist", () => {
   try {
     const original = skillMarker(root, "skills");
     skillMarker(root, "server", "skills");
-    assert.deepEqual(resolveBuiltinSkills(join(root, "server", "dist", "main")), [original]);
+    assert.deepEqual(resolveBuiltinSkills(join(root, "server", "dist", "core")), [original]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

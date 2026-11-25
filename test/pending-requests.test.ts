@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { PendingRequests } from "../src/main/pending-requests.js";
+import { PendingRequests } from "../src/core/pending-requests.js";
 
 test("a request settles with the reply to the id it was sent with, and only once", async () => {
   const replies = new PendingRequests(sequence => `pix-${sequence}`);
@@ -45,7 +45,7 @@ test("a disconnect fails every open request with the same error and closes them"
 
 test("a settled request leaves no timer behind to keep its process alive", async () => {
   // A surviving 60 s timer would hold this child open long past its last line.
-  const module = new URL("../src/main/pending-requests.js", import.meta.url).href;
+  const module = new URL("../src/core/pending-requests.js", import.meta.url).href;
   const script = `
     const { PendingRequests } = await import(process.argv[1]);
     const replies = new PendingRequests();
