@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import childProcess from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { SessionManager, convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
 import { GraphRuntime } from "../src/core/graph-runtime.js";
+import { PromptAdmissionRejected } from "../src/shared/request-status.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
 
 // Archive requests must not consume responses queued for conversation turns.
@@ -32,6 +35,7 @@ function allRuntimeEntries(runtime: GraphRuntime): RawSessionEntry[] {
 import { GraphFiles, durableWrite, encodeSession, parseStrict, type BranchRecord } from "../src/core/graph-files.js";
 import { readFileChange } from "../src/core/file-changes.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
+import { PROMPT_DISPLAY_CUSTOM_TYPE } from "../src/shared/types.js";
 import { projectSession, SNAPSHOT_TURN_LIMIT } from "../src/shared/session.js";
 
 async function until(check: () => boolean) {
@@ -516,6 +520,13 @@ test("broker model preflight respects cancellation before a prompt starts", { ti
         stopped = action === "close" ? runtime.close() : runtime.control(action === "abort" ? { action: "abort" }
           : { action: "branchAbort", branchId: run.branchId, runId: run.runId });
         void stopped.catch(() => {});
+        if (action === "close") {
+          await Promise.all([
+            assert.rejects(runtime.control({ action: "promptAt", requestId: "during-close", nodeId: null, text: "fresh" }), PromptAdmissionRejected),
+            assert.rejects(runtime.control({ action: "promptAt", requestId: "broker-preflight", nodeId: null, text: "retry" }),
+              error => error instanceof Error && !(error instanceof PromptAdmissionRejected)),
+          ]);
+        }
         await new Promise<void>(resolve => setImmediate(resolve));
       }
       release();
@@ -1548,7 +1559,7 @@ test("a failed branch run keeps the branch's full history paged and searchable",
 });
 
 test("empty-session admission serializes root creation and rejects a second root", async () => {
-  const home = mkdtempSync(join(tmpdir(), "pix-single-root-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-single-root-")));
   const previous = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
   const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
@@ -1572,7 +1583,10 @@ test("empty-session admission serializes root creation and rejects a second root
     ]);
     assert.equal(results[0]!.status, "fulfilled");
     assert.equal(results[1]!.status, "rejected");
-    if (results[1]!.status === "rejected") assert.match(String(results[1]!.reason), /already has a root/);
+    if (results[1]!.status === "rejected") assert.ok(results[1]!.reason instanceof PromptAdmissionRejected);
+    const denied = runtime.requestStatus("second-root")!;
+    assert.equal(denied.status, "rejected");
+    assert.match(denied.error ?? "", /already has a root/);
     await until(() => !runtime.busy);
     // Retrying the admitted request remains idempotent after the session is populated.
     await runtime.control({ ...root, requestId: "first-root" });
@@ -1585,13 +1599,231 @@ test("empty-session admission serializes root creation and rejects a second root
     assert.equal(runtime.snapshot().projection.nodes.length, 2);
     const path = runtime.snapshot().session.path;
     await runtime.close();
+    assert.deepEqual(new GraphFiles(path).requestStatus("second-root"), denied);
     await runtime.open(path);
+    await assert.rejects(runtime.control({ ...root, requestId: "second-root" }), PromptAdmissionRejected);
     assert.deepEqual(runtime.snapshot().graph!.recoveredInputs, [],
       "rejected roots must not reappear as interrupted work after reopening");
   } finally {
     await runtime.close();
     if (previous.home === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous.home;
     if (previous.agent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous.agent;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("request receipts persist an interruption for an actual stopped main or branch prompt", { timeout: 20_000 }, async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-request-stop-")));
+  const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
+  process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+    settingsManager: pi.SettingsManager.inMemory({}), resourceLoaderOptions: { noExtensions: true } });
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
+    const result = await factory(pi)(args);
+    result.services.modelRuntime.registerNativeProvider(faux.provider);
+    return result;
+  };
+  try {
+    const { session: { path } } = await runtime.create();
+    const requests = [];
+    for (const branch of ["main", "fork"]) {
+      const requestId = `stopped-${branch}`;
+      let started = false;
+      faux.setResponses([async (_context, options) => {
+        started = true;
+        const signal = options?.signal;
+        if (!signal?.aborted) await new Promise<void>(resolve => signal?.addEventListener("abort", () => resolve(), { once: true }));
+        return fauxAssistantMessage("", { stopReason: "aborted" });
+      }]);
+      await runtime.control({ action: "promptAt", requestId, text: requestId, provider: "faux", modelId: "test",
+        nodeId: branch === "main" ? null : runtime.snapshot().projection.activeNodeId, forceFork: branch === "fork" });
+      await until(() => started);
+      const run = runtime.snapshot().graph!.runs.find(run => run.requestId === requestId)!;
+      await runtime.control({ action: "branchAbort", branchId: run.branchId, runId: run.runId });
+      const stopped = runtime.requestStatus(requestId);
+      assert.equal(stopped?.status, "interrupted");
+      assert.equal(stopped.nodeId, runtime.snapshot().projection.nodes.find(node => node.title === requestId)?.id);
+      assert.match(stopped.error ?? "", /abort|stop/i);
+      requests.push(stopped);
+    }
+    await runtime.close();
+    const cold = new GraphFiles(path);
+    for (const stopped of requests) assert.deepEqual(cold.requestStatus(stopped.requestId), stopped);
+    const oldFile = cold.requestFile(requests[0]!.requestId);
+    const oldReceipt = { ...JSON.parse(readFileSync(oldFile, "utf8")), state: "settled" };
+    cold.saveRequest(oldReceipt);
+    assert.deepEqual(cold.requestStatus(oldReceipt.requestId), requests[0]);
+    assert.equal(JSON.parse(readFileSync(oldFile, "utf8")).state, "settled", "looking up old receipts does not rewrite them");
+    await runtime.open(path);
+    assert.deepEqual(runtime.snapshot().graph!.recoveredInputs, [], "a stopped turn is already present in the graph");
+  } finally {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("request receipts preserve exact results after follow-ups, branch reuse and reopening", { timeout: 30_000 }, async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-request-status-")));
+  const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
+  process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = join(home, "agent");
+  const runtime = testRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
+  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({ cwd, agentDir: home,
+    settingsManager: pi.SettingsManager.inMemory({}), resourceLoaderOptions: { noExtensions: true } });
+  const factory = runtime.main.factory.bind(runtime.main);
+  runtime.main.factory = pi => async args => {
+    const result = await factory(pi)(args);
+    result.services.modelRuntime.registerNativeProvider(faux.provider);
+    return result;
+  };
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let releaseLater!: () => void;
+  const blockedLater = new Promise<void>(resolve => { releaseLater = resolve; });
+  let releaseBranch!: () => void;
+  const blockedBranch = new Promise<void>(resolve => { releaseBranch = resolve; });
+  try {
+    const { session: { path } } = await runtime.create();
+    const cold = new GraphFiles(path);
+    const submit = (requestId: string, nodeId: string | null, forceFork = false) =>
+      runtime.control({ action: "promptAt", requestId, nodeId, forceFork, text: requestId, provider: "faux", modelId: "test" });
+    let entered = false, enteredLater = false;
+    faux.setResponses([
+      async () => { entered = true; await blocked; return fauxAssistantMessage("The delegated result"); },
+      async (_context, options) => {
+        enteredLater = true;
+        await Promise.race([blockedLater, new Promise<void>(resolve => options?.signal?.addEventListener("abort", () => resolve(), { once: true }))]);
+        return fauxAssistantMessage("A later queued result", { stopReason: "aborted" });
+      },
+    ]);
+    await submit("original-request", null);
+    await until(() => entered);
+    const running = runtime.requestStatus("original-request");
+    assert.equal(running?.status, "running");
+    assert.ok(running?.nodeId && running.leafId);
+    assert.ok(runtime.entryById(running.leafId));
+    assert.match(JSON.stringify(runtime.branchWindow(running.leafId, 10).entries), /original-request/,
+      "the exact live leaf is readable before a snapshot is requested");
+    assert.equal(cold.requestStatus("original-request")?.status, "unknown", "a cold reader cannot classify a live owner");
+    await runtime.control({ action: "followUp", text: "later follow-up", graphId: path, branchId: "main", runId: running!.runId! });
+    release();
+    await until(() => enteredLater);
+    const active = runtime.snapshot().graph!.runs.find(run => run.requestId === "original-request")!;
+    const stillRunning = runtime.requestStatus("original-request")!;
+    assert.equal(active.status, "running");
+    assert.notEqual(active.nodeId, running.nodeId, "ordinary canvas controls follow the branch tip");
+    assert.equal(active.requestNodeId, running.nodeId, "the delegated request keeps its own node");
+    assert.equal(stillRunning.status, "running");
+    assert.equal(stillRunning.nodeId, running.nodeId);
+    assert.equal(stillRunning.leafId, active.requestLeafId);
+    const runningEntries = JSON.stringify(runtime.branchWindow(stillRunning.leafId!, 10).entries);
+    assert.match(runningEntries, /The delegated result/);
+    assert.doesNotMatch(runningEntries, /later follow-up/);
+    await runtime.control({ action: "branchAbort", branchId: active.branchId, runId: active.runId });
+    await until(() => !runtime.busy);
+
+    const original = runtime.requestStatus("original-request");
+    assert.equal(original?.status, "settled");
+    assert.equal(original?.resultKnown, true);
+    assert.equal(original.runId, running?.runId);
+    assert.equal(original.nodeId, runtime.snapshot().projection.nodes.find(node => node.title === "original-request")?.id);
+    assert.ok(original.leafId);
+    assert.ok(runtime.fullEntries().some(entry => entry.customType === PROMPT_DISPLAY_CUSTOM_TYPE
+      && JSON.stringify(entry.data) === '{"requestId":"original-request"}'), "plain prompts persist identity without duplicating text");
+    assert.ok(runtime.snapshot().projection.nodes.some(node => node.title === "later follow-up"));
+    const originalEntries = JSON.stringify(runtime.branchWindow(original.leafId, 10).entries);
+    assert.match(originalEntries, /The delegated result/);
+    assert.doesNotMatch(originalEntries, /A later queued result/);
+
+    let enteredBranch = false;
+    faux.setResponses([async () => { enteredBranch = true; await blockedBranch; return fauxAssistantMessage("The first branch result"); }]);
+    await submit("branch-first", original.nodeId!, true);
+    await until(() => enteredBranch);
+    const liveBranch = runtime.requestStatus("branch-first")!;
+    assert.ok(liveBranch.leafId && runtime.entryById(liveBranch.leafId));
+    const branchRun = runtime.snapshot().graph!.runs.find(run => run.requestId === "branch-first")!;
+    assert.equal(liveBranch.status, "running");
+    assert.ok(liveBranch.nodeId?.startsWith(`turn:${branchRun.branchId}:`));
+    assert.equal(liveBranch.nodeId, branchRun.requestNodeId);
+    assert.equal(liveBranch.leafId, branchRun.requestLeafId);
+    releaseBranch();
+    await until(() => !runtime.busy);
+    const branch = runtime.requestStatus("branch-first");
+    assert.equal(branch?.status, "settled");
+    assert.ok(branch.nodeId && branch.leafId);
+    faux.setResponses([fauxAssistantMessage("The next branch result")]);
+    await submit("branch-next", branch.nodeId);
+    await until(() => !runtime.busy);
+    assert.equal(runtime.requestStatus("branch-next")?.branchId, branch.branchId);
+    assert.notEqual(runtime.requestStatus("branch-next")?.runId, branch.runId);
+    assert.ok(!runtime.snapshot().graph?.runs.some(run => run.requestId === "branch-first"), "only the latest run is shown for the branch");
+
+    await runtime.close();
+    const names = readdirSync(cold.dir).sort();
+    assert.ok(!names.includes("owner.json"));
+    assert.deepEqual(cold.requestStatus("original-request"), original);
+    assert.deepEqual(cold.requestStatus("branch-first"), branch);
+    assert.equal(cold.requestStatus("never-admitted"), undefined);
+    assert.deepEqual(readdirSync(cold.dir).sort(), names, "cold lookups never acquire ownership or write");
+
+    await runtime.open(path);
+    assert.ok(!runtime.snapshot().graph?.runs.some(run => run.requestId === "original-request"));
+    assert.deepEqual(runtime.requestStatus("original-request"), original);
+    assert.deepEqual(runtime.requestStatus("branch-first"), branch);
+
+    // An interrupted preflight left its marker but never appended a user.
+    // A later untracked prompt cannot become its result.
+    assert.ok(runtime.graph && runtime.main.runtime);
+    const manager = runtime.main.runtime.session.sessionManager;
+    manager.appendCustomEntry(PROMPT_DISPLAY_CUSTOM_TYPE, { requestId: "orphan" });
+    runtime.graph.saveRequest({ requestId: "orphan", state: "prepared", branchId: "main", text: "orphaned input" });
+    await runtime.control({ action: "setModel", provider: "faux", modelId: "test" });
+    faux.setResponses([fauxAssistantMessage("Untracked reply")]);
+    await runtime.control({ action: "prompt", text: "untracked input" });
+    const orphan = runtime.requestStatus("orphan");
+    assert.equal(orphan?.status, "interrupted");
+    assert.equal(orphan.nodeId, undefined);
+    assert.equal(orphan.leafId, undefined);
+
+    const next = runtime.requestStatus("branch-next")!;
+    await runtime.control({ action: "deleteNode", graphId: path, nodeId: next.nodeId! });
+    assert.equal(runtime.requestStatus("branch-next")?.status, "cancelled");
+    assert.deepEqual(runtime.requestStatus("branch-first"), branch, "deleting a later turn preserves the earlier receipt");
+    assert.ok(runtime.fullEntries().every(entry => (entry.data as { requestId?: string } | undefined)?.requestId !== "branch-next"),
+      "deleting a plain prompt also removes its request marker");
+  } finally {
+    release();
+    releaseLater();
+    releaseBranch();
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a recycled owner PID does not leave a cold request pending", t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-reused-owner-pid-")));
+  const graph = new GraphFiles(join(home, "session.jsonl"));
+  const spawn = t.mock.method(childProcess, "spawnSync", () => ({ status: 0, stdout: "unrelated-app" }));
+  syncBuiltinESMExports();
+  try {
+    mkdirSync(graph.dir);
+    const owner = join(graph.dir, "owner.json");
+    const lock = JSON.stringify({ pid: process.pid, host: hostname() });
+    writeFileSync(owner, lock);
+    graph.saveRequest({ requestId: "saved-input", state: "prepared", text: "Run task" });
+    assert.equal(graph.requestStatus("saved-input")?.status, "interrupted");
+    assert.equal(spawn.mock.callCount(), 1);
+    assert.equal(readFileSync(owner, "utf8"), lock, "cold status reads never change graph ownership");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
     rmSync(home, { recursive: true, force: true });
   }
 });

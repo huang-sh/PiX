@@ -1,15 +1,28 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { hostname } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { GIT_BRANCH_CUSTOM_TYPE, NODE_FOOTER_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE, type RawSessionEntry, type PromptImage, type PromptOverrideInput } from "../shared/types.js";
 import { FILE_CHANGE_CUSTOM_TYPE } from "../shared/file-changes.js";
 import { debugLog } from "./debug-log.js";
-import { projectSession, promptDisplayTextMap } from "../shared/session.js";
+import { projectSession, promptDisplayTextMap, windowEntries } from "../shared/session.js";
+import type { GraphRequestStatus } from "../shared/request-status.js";
 
 export interface SessionData { header: Record<string, unknown>; entries: RawSessionEntry[] }
+export interface GraphRequestReceipt {
+  requestId: string;
+  state: "queued" | "prepared" | "settled" | "interrupted" | "cancelled" | "rejected";
+  nodeId?: string | null;
+  text?: string;
+  images?: PromptImage[];
+  kind?: "steer" | "followUp";
+  branchId?: string;
+  runId?: string;
+  result?: Pick<GraphRequestStatus, "nodeId" | "leafId" | "error">;
+}
+type LiveRequest = Pick<GraphRequestStatus, "nodeId" | "leafId"> & { status: "queued" | "running" | "idle" };
 export interface BranchRecord {
   id: string;
   parentId: string;
@@ -24,6 +37,44 @@ export interface BranchRecord {
   error?: string;
 }
 export const encodeSession = (data: SessionData) => [data.header, ...data.entries].map(e => JSON.stringify(e)).join("\n") + "\n";
+
+function requestTurn(entries: RawSessionEntry[], receipt: GraphRequestReceipt) {
+  const role = (entry: RawSessionEntry) => entry.type === "message"
+    ? (entry.message as { role?: string } | undefined)?.role : undefined;
+  const isPromptMarker = (entry: RawSessionEntry) => entry.type === "custom" && entry.customType === PROMPT_DISPLAY_CUSTOM_TYPE;
+  const markerIndex = entries.findIndex(entry => isPromptMarker(entry)
+    && (entry.data as { requestId?: string } | undefined)?.requestId === receipt.requestId);
+  if (markerIndex < 0) return;
+  const marker = entries[markerIndex]!;
+  const targetId = (marker.data as { targetId?: unknown }).targetId;
+  const ancestors = new Set([marker.id]);
+  const userAt = entries.findIndex((entry, index) => {
+    // Older records name their user directly. A preflight marker owns the
+    // first descendant user reached before the next request's marker.
+    if (typeof targetId === "string") return entry.id === targetId && role(entry) === "user";
+    if (index <= markerIndex || !entry.parentId || !ancestors.has(entry.parentId) || isPromptMarker(entry)) return false;
+    if (role(entry) === "user") return true;
+    ancestors.add(entry.id);
+    return false;
+  });
+  if (userAt < 0) return;
+  const user = entries[userAt]!;
+  const turn = new Set([user.id]);
+  let leafId = user.id;
+  let assistant: { stopReason?: string; errorMessage?: string } | undefined;
+  for (let i = userAt + 1; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (!entry.parentId || !turn.has(entry.parentId) || role(entry) === "user") continue;
+    turn.add(entry.id);
+    if (isPromptMarker(entry) || (entry.type === "custom" && entry.customType === PROMPT_OVERRIDE_CUSTOM_TYPE)) continue;
+    leafId = entry.id;
+    if (role(entry) === "assistant") assistant = entry.message as typeof assistant;
+  }
+  const prefix = !receipt.branchId || receipt.branchId === "main" ? "" : `${receipt.branchId}:`;
+  return { nodeId: `turn:${prefix}${user.id}`, leafId: prefix + leafId, aborted: assistant?.stopReason === "aborted",
+    ...(assistant?.stopReason === "error" || assistant?.stopReason === "aborted"
+      ? { error: assistant.errorMessage ?? (assistant.stopReason === "aborted" ? "Execution stopped" : "Model request failed") } : {}) };
+}
 
 // Pi persists JSON, which omits optional undefined fields retained by providers
 // in memory. Compare that representation without changing either source.
@@ -82,6 +133,15 @@ export function parseStrict(raw: string, positions?: Map<string, EntryPosition>)
   return { header, entries };
 }
 export const readStrict = (file: string, positions?: Map<string, EntryPosition>) => parseStrict(readFileSync(file, "utf8"), positions);
+
+/** Graph read routes accept regular files beneath the canonical session path. */
+export function regularGraphFile(file: string): boolean {
+  try { return lstatSync(file).isFile() && resolve(realpathSync(file)) === resolve(file); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
 
 /**
  * Parsed sidecar values memoized by file identity (inode/mtime/size). Reopening
@@ -216,6 +276,11 @@ function holderLooksLikePi(pid: number): boolean {
   if (probe.error) return true;
   return probe.status === 0 && /pix|electron|node/i.test(String(probe.stdout ?? ""));
 }
+function localGraphOwnerIsLive(pid: number) {
+  try { process.kill(pid, 0); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
+  return holderLooksLikePi(pid);
+}
 
 /** Canonicalized clones keyed by source entry: branch entries are shared
  * through the parse cache, so unchanged branches reuse identical clones. */
@@ -239,6 +304,76 @@ export class GraphFiles {
   }
   private origin(id: string) { return `${this.path(id)}.origin.json`; }
   checkpointPath(id: string) { return `${this.path(id)}.checkpoint`; }
+  requestFile(requestId: string) {
+    if (!/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) throw new Error("Invalid request ID");
+    return join(this.dir, `request-${requestId}.json`);
+  }
+  saveRequest(receipt: GraphRequestReceipt) {
+    durableWrite(this.requestFile(receipt.requestId), JSON.stringify(receipt) + "\n");
+  }
+  finishRequest(receipt: GraphRequestReceipt, state: "settled" | "interrupted", entries: RawSessionEntry[], error?: string) {
+    const { aborted, ...result } = requestTurn(entries, receipt) ?? {};
+    this.saveRequest({ ...receipt, state: aborted ? "interrupted" : state, result: { ...result, ...(error ? { error } : {}) } });
+  }
+  /** Consult one receipt without loading, locking or repairing the session tree. */
+  requestStatus(requestId: string, live?: (branchId?: string) => LiveRequest): GraphRequestStatus | undefined {
+    const file = this.requestFile(requestId);
+    let receipt: GraphRequestReceipt;
+    try {
+      if (!regularGraphFile(file)) return existsSync(file) ? { requestId, status: "unknown" } : undefined;
+      receipt = JSON.parse(readFileSync(file, "utf8"));
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      return { requestId, status: "unknown" };
+    }
+    if (receipt?.requestId !== requestId || existsSync(join(this.dir, "delete-pending.json"))
+      || (receipt.branchId !== undefined && (typeof receipt.branchId !== "string" || !/^[a-zA-Z0-9-]+$/.test(receipt.branchId)))
+      || (receipt.runId !== undefined && typeof receipt.runId !== "string"))
+      return { requestId, status: "unknown" };
+    const { state, branchId, runId, result } = receipt;
+    const identity = { requestId, ...(branchId ? { branchId } : {}), ...(runId ? { runId } : {}) };
+    if (state === "cancelled") return { ...identity, status: state };
+    let status: GraphRequestStatus["status"];
+    if (state === "settled" || state === "interrupted" || state === "rejected") status = state;
+    else if (state === "queued" || state === "prepared") {
+      const activity = live?.(branchId);
+      if (activity && activity.status !== "idle") return { ...identity, ...activity, status: activity.status };
+      status = activity?.status === "idle" || !this.mayHaveWriter() ? "interrupted" : "unknown";
+    } else status = "unknown";
+    if (status === "unknown") return { ...identity, status };
+    // Older receipts can recover the exact result from a tagged transcript.
+    // A previously settled receipt with an error may represent a stopped turn.
+    let output = result;
+    if ((!output && (state === "prepared" || typeof receipt.text === "string"))
+      || (state === "settled" && typeof output?.error === "string")) {
+      try {
+        const source = branchId && branchId !== "main" ? this.path(branchId) : this.main;
+        if (regularGraphFile(source)) {
+          const turn = requestTurn(readParsed(source, () => readStrict(source)).entries, receipt);
+          if (turn?.aborted && status === "settled") status = "interrupted";
+          output ??= turn;
+        }
+      } catch { /* Unavailable source is not evidence of a different turn. */ }
+    }
+    const error = typeof output?.error === "string" ? output.error
+      : status === "interrupted" ? "Execution interrupted; saved input retained." : undefined;
+    return { ...identity, status, ...(output ? { resultKnown: true } : {}),
+      ...(typeof output?.nodeId === "string" ? { nodeId: output.nodeId } : {}),
+      ...(typeof output?.leafId === "string" ? { leafId: output.leafId } : {}), ...(error ? { error } : {}) };
+  }
+  private mayHaveWriter() {
+    let owner: { pid?: unknown; host?: unknown };
+    try {
+      const file = join(this.dir, "owner.json");
+      if (!regularGraphFile(file)) return existsSync(file);
+      owner = JSON.parse(readFileSync(file, "utf8"));
+    }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
+    if (owner?.host !== hostname() || typeof owner.pid !== "number" || !Number.isSafeInteger(owner.pid)
+      || owner.pid <= 0 || owner.pid > 0x7fffffff) return true;
+    return localGraphOwnerIsLive(owner.pid);
+  }
   private saveJson(file: string, value: unknown) {
     if (existsSync(file)) {
       const previous = readFileSync(file, "utf8");
@@ -260,6 +395,39 @@ export class GraphFiles {
       return value;
     }
   }
+  private readOrigin(name: string, readOnly: boolean): BranchRecord {
+    const file = join(this.dir, name);
+    // The baseline can be shared, while a writer updates status on its own copy.
+    const record = { ...readParsed(file, () => this.readJson(file, readOnly)) } as BranchRecord;
+    if (basename(this.origin(record.id)) !== name || !record.inherited || typeof record.request?.text !== "string"
+      || !inheritsConsistently(record) || !["prepared", "running", "idle", "interrupted"].includes(record.status))
+      throw new Error("Invalid branch origin");
+    validateSessionData({ header: record.header, entries: record.baseline });
+    return record;
+  }
+
+  /** Read the one transcript containing the saved leaf, including its inherited prefix. */
+  readRequestWindow(leafId: string, limit: number, bytes: number) {
+    const separator = leafId.indexOf(":");
+    if (separator < 0) {
+      if (!regularGraphFile(this.main)) throw new Error("Task transcript is unavailable");
+      const text = readFileSync(this.main, "utf8");
+      // Pi can append the next turn in another process while this history is read.
+      const { entries } = parseStrict(text.endsWith("\n") ? text : text.slice(0, text.lastIndexOf("\n") + 1));
+      if (!entries.some(entry => entry.id === leafId)) throw new Error("Task result leaf is unavailable");
+      return windowEntries(entries, leafId, limit, bytes);
+    }
+    const branchId = leafId.slice(0, separator), origin = this.origin(branchId);
+    for (const file of [origin, `${origin}.bak`, this.path(branchId), this.checkpointPath(branchId)]) {
+      if (existsSync(file) && !regularGraphFile(file)) throw new Error("Expected a regular graph file");
+    }
+    const record = this.readOrigin(basename(origin), true);
+    const { entries } = this.readBranch(record, { readOnly: true });
+    const leaf = entries.find(entry => this.canonical(record, entry.id) === leafId);
+    if (!leaf) throw new Error("Task result leaf is unavailable");
+    const page = windowEntries(entries, leaf.id, limit, bytes);
+    return { ...page, entries: page.entries.map(entry => this.canonicalEntry(record, entry)) };
+  }
   acquire() {
     mkdirSync(this.dir, { recursive: true });
     const file = join(this.dir, "owner.json");
@@ -275,11 +443,8 @@ export class GraphFiles {
           + `If this is an independent copy, remove only the copied lock file "${file}", then reopen the session. `
           + "Keep the session file and all other branch files.");
       } else {
-        let alive = true;
-        try { process.kill(owner.pid, 0); } catch (e) { alive = (e as NodeJS.ErrnoException).code !== "ESRCH"; }
-        if (alive && holderLooksLikePi(owner.pid))
+        if (localGraphOwnerIsLive(owner.pid))
           throw new Error("Session graph is already open in another PiX process");
-        if (alive) debugLog("graph lock: holder pid no longer a Pi process; taking over", { pid: owner.pid });
         rmSync(file, { force: true });
       }
     }
@@ -316,14 +481,7 @@ export class GraphFiles {
     for (const name of origins) {
       let record: BranchRecord;
       try {
-        const file = join(this.dir, name);
-        // Shallow-copy the shell: instances mutate status/error locally while
-        // the immutable baseline entries stay shared through the parse cache.
-        record = { ...readParsed(file, () => this.readJson(file, readOnly)) } as BranchRecord;
-        if (basename(this.origin(record.id)) !== name || !record.inherited || typeof record.request?.text !== "string"
-          || !inheritsConsistently(record)
-          || !["prepared", "running", "idle", "interrupted"].includes(record.status)) throw new Error("Invalid branch origin");
-        validateSessionData({ header: record.header, entries: record.baseline });
+        record = this.readOrigin(name, readOnly);
       }
       catch {
         this.unavailableBranchMetadata.push(name);
@@ -348,7 +506,9 @@ export class GraphFiles {
     for (const name of readdirSync(this.dir).filter(n => /^request-[a-zA-Z0-9-]+\.json$/.test(n))) {
       try {
         const input = this.readJson(join(this.dir, name), readOnly);
-        if ((input.state === "prepared" || input.state === "queued") && typeof input.text === "string")
+        const uncommitted = input.state === "prepared" || input.state === "queued"
+          || (input.state === "interrupted" && typeof input.result?.nodeId !== "string");
+        if (uncommitted && typeof input.text === "string")
           this.recoveredInputs.push({ requestId: input.requestId, text: input.text, nodeId: input.nodeId, images: input.images });
       } catch { this.recoveryMessages.push(`Saved input unavailable; original retained: ${name}`); }
     }
@@ -423,7 +583,7 @@ export class GraphFiles {
     const displayParent = root.parentId ? entries.get(root.parentId) : undefined;
     const displayData = displayParent?.type === "custom" && displayParent.customType === PROMPT_DISPLAY_CUSTOM_TYPE
       ? displayParent.data as { targetId?: unknown; text?: unknown; requestId?: unknown } | undefined : undefined;
-    if (displayParent && typeof displayData?.text === "string"
+    if (displayParent && (typeof displayData?.text === "string" || typeof displayData?.requestId === "string")
       && (displayData.targetId === undefined || displayData.targetId === userEntryId)) removed.add(displayParent.id);
     const pending = [userEntryId];
     while (pending.length) {
@@ -512,16 +672,19 @@ export class GraphFiles {
     }
     for (const name of names.filter(name => /^request-[a-zA-Z0-9-]+\.json$/.test(name))) {
       const request = JSON.parse(readFileSync(join(this.dir, name), "utf8"));
+      if (request.state === "rejected") continue;
       const targetRemoved = removed.has(String(request.nodeId ?? "").replace(/^turn:/, ""));
-      const unfinished = request.state === "queued" || request.state === "prepared";
-      const deletedInput = request.state === "prepared"
+      const resultRemoved = removed.has(String(request.result?.nodeId ?? "").replace(/^turn:/, ""));
+      const unfinished = ["queued", "prepared", "interrupted"].includes(request.state);
+      const deletedInput = (request.state === "prepared" || request.state === "interrupted")
         && deletedInputs.has(JSON.stringify([request.nodeId ?? null, request.text, request.images ?? []]));
       // Keep independent unfinished inputs, even when their source file was pruned.
-      if (targetRemoved || deletedRequestIds.has(String(request.requestId ?? ""))
-        || ((request.branchId ? affected.has(request.branchId) : mainChanged) && (!unfinished || deletedInput))) {
+      if (targetRemoved || resultRemoved || deletedRequestIds.has(String(request.requestId ?? ""))
+        || ((request.branchId && request.branchId !== "main" ? affected.has(request.branchId) : mainChanged)
+          && ((!request.result?.nodeId && !unfinished) || deletedInput))) {
         // Retain only the deduplication receipt, never deleted prompt text or images.
         // Otherwise retrying an acknowledged request can execute its tools again.
-        writes[name] = JSON.stringify({ requestId: name.slice(8, -5), state: unfinished ? "cancelled" : "settled" }) + "\n";
+        writes[name] = JSON.stringify({ requestId: name.slice(8, -5), state: unfinished || resultRemoved ? "cancelled" : "settled" }) + "\n";
         for (const copy of names) if (copy.startsWith(`${name}.`)) removes.add(copy);
       }
     }
@@ -646,6 +809,19 @@ export class GraphFiles {
     return disk;
   }
   canonical(record: BranchRecord, id: string) { return Object.hasOwn(record.inherited, id) ? record.inherited[id]! : `${record.id}:${id}`; }
+  private canonicalEntry(record: BranchRecord, entry: RawSessionEntry) {
+    const copy = structuredClone(entry);
+    copy.id = this.canonical(record, entry.id);
+    copy.parentId = entry.parentId !== null ? this.canonical(record, entry.parentId)
+      : Object.hasOwn(record.inherited, entry.id) ? null : record.forkEntryId || null;
+    for (const key of ["targetId", "firstKeptEntryId", "fromId"])
+      if (typeof copy[key] === "string" && copy[key] !== "root") copy[key] = this.canonical(record, copy[key] as string);
+    if (copy.type === "custom" && copy.customType === PROMPT_DISPLAY_CUSTOM_TYPE) {
+      const data = copy.data as { targetId?: unknown; text?: unknown } | undefined;
+      if (typeof data?.targetId === "string") copy.data = { ...data, targetId: this.canonical(record, data.targetId) };
+    }
+    return copy;
+  }
   delta(record: BranchRecord, data: SessionData, reuse = false) {
     const byId = new Map(data.entries.map(e => [e.id, e]));
     for (const entry of record.baseline)
@@ -655,15 +831,7 @@ export class GraphFiles {
     return data.entries.filter(e => !base.has(e.id)).map(entry => {
       const previous = cached?.get(entry);
       if (previous) return previous;
-      const copy = structuredClone(entry);
-      copy.id = this.canonical(record, entry.id);
-      copy.parentId = entry.parentId === null ? record.forkEntryId || null : this.canonical(record, entry.parentId);
-      for (const key of ["targetId", "firstKeptEntryId", "fromId"])
-        if (typeof copy[key] === "string" && copy[key] !== "root") copy[key] = this.canonical(record, copy[key] as string);
-      if (copy.type === "custom" && copy.customType === PROMPT_DISPLAY_CUSTOM_TYPE) {
-        const data = copy.data as { targetId?: unknown; text?: unknown } | undefined;
-        if (typeof data?.targetId === "string") copy.data = { ...data, targetId: this.canonical(record, data.targetId) };
-      }
+      const copy = this.canonicalEntry(record, entry);
       // Session names and labels on copied history are session-wide SDK state.
       // Keep their provenance without overwriting the main session's metadata.
       if (copy.type === "session_info" || (copy.type === "label" && typeof entry.targetId === "string" && entry.targetId in record.inherited)) {

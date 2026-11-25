@@ -5,6 +5,7 @@ import { VueFlow } from "@vue-flow/core";
 import { createPinia, setActivePinia } from "pinia";
 import { expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
+import { useCanvasStore } from "../../src/renderer/stores/canvas";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { i18n } from "../../src/renderer/i18n";
@@ -85,6 +86,63 @@ it("resumes the remembered viewport and manual card positions when a session is 
     expect(setViewport).toHaveBeenCalledWith({ x: 123, y: 45, zoom: 0.5 }, { duration: 1 });
     expect(setCenter).not.toHaveBeenCalled();
     expect(flow.findNode("turn:alpha-root").position).toEqual({ x: 900, y: 700 });
+  } finally {
+    wrapper.unmount();
+    gates.length = 0;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the Pixie preview closed during inspection and restores each visible viewport", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const { session, wrapper } = mountPanel();
+  const layout = useLayoutStore();
+  const canvas = useCanvasStore();
+  try {
+    session.applySnapshot(snapshot("alpha"));
+    await flushPromises();
+    const flow = exposedFlow(wrapper);
+    const canvasViewport = { x: -2300, y: -1700, zoom: 1.1 };
+    flow.dimensions.value = { width: 1100, height: 600 };
+    const setCenter = vi.spyOn(flow, "setCenter").mockResolvedValue(true);
+    const setViewport = vi.spyOn(flow, "setViewport").mockImplementation(async viewport => {
+      flow.viewport.value = viewport;
+      return true;
+    });
+    releaseGates();
+    await vi.waitFor(() => expect(setCenter).toHaveBeenCalled());
+    setCenter.mockClear();
+    flow.viewport.value = canvasViewport;
+
+    layout.mode = "pixie";
+    flow.dimensions.value = { width: 260, height: 600 };
+    await flushPromises();
+    expect(layout.pixiePreviewOpen).toBe(false);
+    expect(setCenter).not.toHaveBeenCalled();
+    const { context } = await canvas.execute({ action: "inspect" }) as { context: string };
+    expect(layout.pixiePreviewOpen).toBe(false);
+    await expect(canvas.execute({ action: "center", context: "outdated" })).rejects.toThrow("canvas session changed");
+    expect(layout.pixiePreviewOpen).toBe(false);
+    await canvas.execute({ action: "center", context });
+    expect(layout.pixiePreviewOpen).toBe(true);
+    await vi.waitFor(() => expect(setCenter).toHaveBeenCalled());
+    expect(setCenter.mock.lastCall?.[2].zoom).toBeCloseTo((260 - 24) / 320);
+
+    setCenter.mockClear();
+    const previewViewport = { x: 20, y: 10, zoom: 0.7 };
+    flow.viewport.value = previewViewport;
+    layout.setPixiePreviewOpen(false);
+    expect(flow.viewport.value).toEqual(previewViewport);
+    layout.setPixiePreviewOpen(true);
+    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(previewViewport, { duration: 1 }));
+    expect(setCenter).not.toHaveBeenCalled();
+
+    layout.mode = "canvas";
+    flow.dimensions.value = { width: 1100, height: 600 };
+    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(canvasViewport, { duration: 1 }));
+    expect(setCenter).not.toHaveBeenCalled();
+    expect(flow.viewport.value).toEqual(canvasViewport);
   } finally {
     wrapper.unmount();
     gates.length = 0;

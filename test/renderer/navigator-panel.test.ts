@@ -3,7 +3,7 @@ import { DropdownMenuRoot } from "reka-ui";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ActivityBar from "../../src/renderer/features/workbench/ActivityBar.vue";
+import AppTitlebar from "../../src/renderer/features/workbench/AppTitlebar.vue";
 import Workbench from "../../src/renderer/features/workbench/Workbench.vue";
 import SessionNavigator from "../../src/renderer/features/navigator/SessionNavigator.vue";
 import NavigatorMenu from "../../src/renderer/features/navigator/NavigatorMenu.vue";
@@ -11,6 +11,8 @@ import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
+import { projectSession } from "../../src/shared/session";
+import type { SessionSnapshot } from "../../src/shared/types";
 
 vi.mock("../../src/renderer/features/graph/GraphPanel.vue", () => ({ default: { template: '<div class="graph-test" tabindex="0" />' } }));
 vi.mock("../../src/renderer/features/branch-context/BranchContextPanel.vue", () => ({ default: { template: '<div />' } }));
@@ -36,7 +38,7 @@ describe("session panel controls", () => {
     useSessionStore().activeProjectId = "local:/project";
     layout = useLayoutStore();
     layout.hydrated = true;
-    wrapper = mount({ components: { ActivityBar, Workbench }, setup: () => ({ layout }), template: '<ActivityBar @sessions="layout.toggle(&quot;navigator&quot;)" /><Workbench />' }, {
+    wrapper = mount({ components: { AppTitlebar, Workbench }, template: '<AppTitlebar /><Workbench />' }, {
       attachTo: document.body,
       global: {
         plugins: [pinia, i18n],
@@ -45,6 +47,8 @@ describe("session panel controls", () => {
           SplitterPanel: { template: '<div><slot /></div>', methods: { collapse() {}, expand() {}, resize() {} } },
           SplitterResizeHandle: true,
           GraphPanel: { template: '<div class="graph-test" tabindex="0" />' },
+          GitBranchPicker: true,
+          PixieSessionPanel: true,
           BranchContextPanel: true,
           ToolPanel: true,
         },
@@ -232,5 +236,67 @@ describe("session panel controls", () => {
     wrapper.unmount();
     await vi.advanceTimersByTimeAsync(5000);
     expect(layout.layout.collapsed.navigator).toBe(false);
+  });
+
+  it("floats Pixie's task list inside chat without showing or changing the Canvas navigator", async () => {
+    const graph = wrapper.get(".graph-test").element;
+    const card = () => wrapper.find("#pixie-chat-panel [data-pixie-tasks]");
+    const cardVisible = () => card().exists() && card().isVisible();
+    expect(layout.layout.collapsed.navigator).toBe(true);
+    layout.mode = "pixie";
+    await nextTick();
+
+    expect(wrapper.find('[data-action="navigator-panel"]').exists()).toBe(false);
+    expect(panel().isVisible()).toBe(false);
+    expect(cardVisible()).toBe(false);
+    const tasks = wrapper.get('[data-action="pixie-tasks"]');
+    await tasks.trigger("click");
+    expect(cardVisible()).toBe(true);
+    expect(panel().isVisible()).toBe(false);
+    expect(tasks.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get(".graph-test").element).toBe(graph);
+    await card().trigger("keydown", { key: "Escape" });
+    expect(cardVisible()).toBe(false);
+    expect(layout.mode).toBe("pixie");
+    expect(document.activeElement).toBe(tasks.element);
+    await tasks.trigger("click");
+    expect(cardVisible()).toBe(true);
+    await tasks.trigger("click");
+    expect(cardVisible()).toBe(false);
+    expect(tasks.attributes("aria-expanded")).toBe("false");
+
+    layout.mode = "canvas";
+    await nextTick();
+    expect(wrapper.findComponent(SessionNavigator).exists()).toBe(true);
+    expect(button().attributes("aria-expanded")).toBe("false");
+    expect(panel().isVisible()).toBe(false);
+    expect(wrapper.get(".graph-test").element).toBe(graph);
+  });
+
+  it("keeps Canvas pinned branches mounted and out of the Pixie overlay", async () => {
+    const entries = ["a", "b"].map(id => ({ type: "message", id, parentId: null, timestamp: "2026-10-27T00:00:00Z",
+      message: { role: "user", content: id } }));
+    useSessionStore().current = {
+      session: { id: "pinned-branches", path: "/project/pinned.jsonl", cwd: "/project", created: "",
+        modified: "", messageCount: entries.length, firstMessage: "a" },
+      entries, projection: projectSession(entries, "a"),
+      runtime: { available: true },
+    } as SessionSnapshot;
+    await nextTick();
+    layout.chatColumns = ["turn:a", "turn:b"];
+    await layout.setCollapsed("chat", false);
+    await nextTick();
+    const columns = wrapper.findAll("#chat-panel .chat");
+    expect(columns).toHaveLength(3);
+
+    layout.mode = "pixie";
+    await layout.setCollapsed("chat", false);
+    await nextTick();
+    expect(columns.map(column => column.isVisible())).toEqual([true, false, false]);
+
+    layout.mode = "canvas";
+    await nextTick();
+    expect(wrapper.findAll("#chat-panel .chat").map(column => column.element)).toEqual(columns.map(column => column.element));
+    expect(columns.every(column => column.isVisible())).toBe(true);
   });
 });

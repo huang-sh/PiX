@@ -27,7 +27,7 @@ export function useDraftSubmit() {
       parentId,
       knownNodeIds: new Set(session.current?.projection.nodes.map((node) => node.id)),
     };
-    if (layout.layout.collapsed.chat) void layout.setCollapsed("chat", false);
+    if (layout.chatCollapsed) void layout.setCollapsed("chat", false);
     try {
       const nodeId = await session.promptAt(parentId, text, model, thinkingLevel, images, options);
       return { nodeId };

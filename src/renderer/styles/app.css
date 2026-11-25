@@ -206,7 +206,38 @@ kbd {
 
 .shell, .workbench-splitter { width: 100%; height: 100%; }
 .shell { display: flex; position: relative; overflow: clip; background: var(--surface); }
-.shell > .workbench-splitter { flex: 1; min-width: 0; }
+.canvas-region { position: relative; display: flex; flex: 1; min-width: 0; }
+.canvas-region > .workbench-splitter { flex: 1; min-width: 0; }
+.pixie-session-sidebar { flex: 0 0 auto; }
+.canvas-panels { position: relative; }
+.pixie-work-area { display: flex; position: relative; }
+.pixie-work-area > .canvas-panels { flex: 1; min-width: 0; }
+.pixie-work-area > .pixie-preview-hidden {
+  position: absolute;
+  inset: var(--panel-header-height) 0 0 auto;
+  height: auto;
+  visibility: hidden;
+  /* Vue Flow can set visibility on individual measured nodes. */
+  opacity: 0;
+}
+.pixie-canvas-preview { display: flex; flex-direction: column; }
+.pixie-canvas-header { justify-content: flex-start; gap: 4px; padding: 0 8px; }
+.pixie-canvas-header > strong { flex: 1; color: var(--muted); font-weight: 600; }
+.pixie-canvas-preview > :is(.graph, .welcome) { flex: 1 1 0; min-height: 0; }
+.pixie-canvas-preview .session-flow .graph-overview { width: 120px; height: 84px; }
+.pixie-canvas-empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; font-size: var(--font-size-ui); }
+.shell #chat-panel.branch-overlay {
+  position: absolute;
+  inset: var(--panel-header-height) 0 0 auto;
+  z-index: 20;
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 24px #0002;
+  opacity: 1;
+}
+.shell #chat-panel.branch-overlay[data-open="false"] { visibility: hidden; }
 .navigator-container { position: relative; flex: 0 0 auto; height: 100%; max-width: 100%; border-right: 1px solid var(--border); }
 .navigator-container.floating { position: absolute; inset: 0 auto 0 0; z-index: 30; box-shadow: 8px 0 24px #0002; }
 .navigator-container > .navigator-resize { position: absolute; top: 0; right: -1px; bottom: 0; width: 1px; touch-action: none; }
@@ -1526,4 +1557,3 @@ button.load-earlier-status:hover { color: var(--muted); }
 .activity-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .activity-button:disabled { opacity: .35; cursor: default; }
 .activity-spacer { flex: 1; }
-.activity-pin { position: absolute; right: 6px; bottom: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }

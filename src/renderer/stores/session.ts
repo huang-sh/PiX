@@ -810,6 +810,9 @@ export const useSessionStore = defineStore("session", {
           if (this.current && canReuse(this.current)) return;
         }
       }
+      await this.createFresh();
+    },
+    async createFresh() {
       const snapshot = await this.applyCreate();
       if (!snapshot) return;
       const createdPath = snapshot.session.path;
@@ -832,6 +835,7 @@ export const useSessionStore = defineStore("session", {
           return true;
         },
       });
+      return snapshot;
     },
     async applyCreate(): Promise<SessionSnapshot | null> {
       if (this.creating) return null;

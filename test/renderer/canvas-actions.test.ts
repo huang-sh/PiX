@@ -9,7 +9,7 @@ import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 import { i18n } from "../../src/renderer/i18n";
 import { projectSession, searchGraphNodeIds } from "../../src/shared/session";
 import type { SessionSnapshot } from "../../src/shared/types";
-import type { CanvasCommand } from "../../src/shared/canvas";
+import type { CanvasCommand } from "../../src/shared/pixie-tools";
 
 vi.mock("../../src/renderer/lib/frame", () => ({
   nextFrame: async () => {}, whenVisible: async () => {}, whenTransitionsSettle: async () => {},

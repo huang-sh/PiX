@@ -4,7 +4,7 @@ import type { MemoryRead, ProjectMemoryIndex } from "./pixie-prompt.js";
 import type { ProviderBalance } from "./provider-balances.js";
 import type { UsageFilters, UsageRange, UsageOverview } from "./usage.js";
 import type { AgentControl, BrokerModel, DirectoryListing, ExtensionDialog, FileDocument, FileNode, GitStatus, ImageReference,
-  PixiePromptCustomization, ProjectGroup, ProjectInfo, PromptImage, SessionHistoryWindow, SessionSnapshot,
+  PixiePromptCustomization, PixieTaskRow, ProjectGroup, ProjectInfo, PromptImage, SessionHistoryWindow, SessionSnapshot,
   SessionSummary, SettingsBundle, ShellResult, TerminalSession, WslDistribution } from "./types.js";
 type SettingsScope = "app" | "project" | "global";
 type LibraryResult = { sessions?: SessionSummary[]; projects: ProjectGroup[] };
@@ -23,6 +23,7 @@ import { INSTALLABLE_PACKAGE_SOURCES } from "./extensions.js";
 import { validatePromptImages } from "./images.js";
 import { MAX_SKILL_BYTES } from "./skills.js";
 import type { ThemePreference } from "./theme.js";
+import type { GraphRequestStatus } from "./request-status.js";
 import { usageDateBounds } from "./usage.js";
 const obj = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -525,18 +526,18 @@ export const desktopRoutes = {
   "pixie.sessions": route<undefined, { sessions: SessionSummary[] }>()("desktop", "app", empty),
   "pixie.stop": route<undefined, void>()("host", "app", empty),
   "pixie.switchSession": route<{ path: string }, SessionSnapshot>()("desktop", "app", pathInput),
-  "pixie.tasks": route<undefined, { tasks: Array<{ id: string; state: string; revision: number; parentTaskId?: string; nodeId?: string;
-      error?: string; notification?: string; purpose: string; createdAt: string; updatedAt: string }> }>()("host", "app", empty),
+  "pixie.tasks": route<{ conversationId: string } | undefined, { tasks: PixieTaskRow[] }>()("host", "app", v =>
+    ({ conversationId: v.conversationId === undefined ? undefined : str(v.conversationId, "conversationId") })),
   "remote.cancel": route<undefined, { cancelled: boolean }>()("desktop", "app", empty),
   "remote.deployed": route<undefined, DeployedWorkspace[]>()("desktop", "app", empty),
   "remote.directories": route<{ path: string }, DirectoryListing>()("desktop", "app", pathInput),
   "remote.disconnect": route<undefined, BootstrapData>()("desktop", "app", empty),
   "remote.openProject": route<{ path: string }, BootstrapData>()("desktop", "app", pathInput),
   "remote.revoke": route<{ id: string }, { revoked: string[] }>()("desktop", "app", idInput),
-  "session.branchWindow": remoteRoute<{ session: string; leafId?: string; limit: number; bytes: number }, SessionHistoryWindow>()("forward", "app", (v) => {
+  "session.branchWindow": remoteRoute<{ session: string; leafId?: string; limit: number; bytes: number; cold?: true }, SessionHistoryWindow>()("forward", "app", (v) => {
     const leafId = str(v.leafId, "leafId", true);
     return { session: str(v.session, "session"), leafId, limit: integer(v.limit, "limit", 1, 500),
-      bytes: integer(v.bytes, "bytes", 4 << 20, 64 << 20) };
+      bytes: integer(v.bytes, "bytes", 4 << 20, 64 << 20), ...(v.cold === true ? { cold: true as const } : {}) };
   }),
   "session.delete": remoteRoute<{ path: string; confirmed?: boolean; pristineOnly?: boolean }, { sessions: SessionSummary[]; cancelled?: true; skipped?: true }>()("forward", "project", (v) => {
     return {
@@ -560,6 +561,9 @@ export const desktopRoutes = {
     return { path: str(v.path, "path"), ...(v.projectOnly === true ? { projectOnly: true } : {}) };
   }),
   "session.prepare": remoteRoute<{ path: string }, { path: string }>()("forward", "localProject", pathInput),
+  "session.requestStatus": remoteRoute<{ session: string; requestId: string }, GraphRequestStatus | undefined>()("forward", "localProject", v => ({
+    session: str(v.session, "session"), requestId: str(v.requestId, "requestId"),
+  })),
   "session.prompts": remoteRoute<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => {
     return { session: str(v.session, "session") };
   }),
@@ -596,8 +600,12 @@ export const desktopRoutes = {
     return { scope: settingsScope(v.scope), patch };
   }),
   "shell.abort": remoteRoute<{ id: string }, { aborted: boolean }>()("forward", "project", idInput),
-  "shell.run": remoteRoute<{ command: string }, ShellResult>()("forward", "project", (v) => {
-    return { command: str(v.command, "command") };
+  "shell.run": remoteRoute<{ command: string; confirmed?: boolean }, ShellResult>()("forward", "project", (v) => {
+    return {
+      command: str(v.command, "command"),
+      // The desktop's decision, for a host that has nobody to ask.
+      ...(v.confirmed === true ? { confirmed: true } : {}),
+    };
   }),
   "ssh.connect": route<{ host: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => {
     return {
@@ -690,6 +698,9 @@ export type RemoteDesktopRoute = {
   [R in DesktopRoute]: typeof desktopRoutes[R]["remote"] extends true ? R : never
 }[DesktopRoute];
 export type HostRoute = Exclude<DesktopRoute, RoutesFor<"client">>;
+export type RouteHandlers = {
+  [R in HostRoute]: (input: ValidatedInput<R>, request: number, sessionPath?: string) => Promise<WireContract<R>["output"]>
+};
 export function runsOnHost(request: RouteRequest): request is RouteRequest<HostRoute> {
   return desktopRoutes[request.route].target !== "client";
 }

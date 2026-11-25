@@ -1,7 +1,6 @@
 import { refreshesSessionSnapshot } from "./agent-event-forwarder.js";
 import { confirmDeletion, requireTerminalTrust, shellRefusal } from "./route-confirmation.js";
 import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "./project-memory.js";
-import { pixieProjectMemory, type ProjectMemoryIndex } from "../shared/pixie-prompt.js";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, parse, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,18 +19,18 @@ import type {
 } from "../shared/types.js";
 import { projectId } from "../shared/types.js";
 import { isPromptImage } from "../shared/images.js";
-import { desktopRoutes, parseRoute, runsOnHost, shouldForward, type HostRoute, type RouteRequest, type ValidatedInput, type WireContract } from "../shared/contracts.js";
+import { desktopRoutes, parseRoute, runsOnHost, shouldForward, type HostRoute, type RouteHandlers, type RouteRequest } from "../shared/contracts.js";
 import { canonicalPath, pixieSessionDirs } from "./paths.js";
 import { HostContext, taskHistoryWindow } from "./host-context.js";
 import { createHash } from "node:crypto";
 import { isSessionRunning, parseSessionJsonl, projectSession, promptRecall, searchGraphNodeIds, validateHistoryWindow, windowEntries } from "../shared/session.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
-import { headlessCanvas } from "./pixie-headless-canvas.js";
 import type { UsageRange, UsageFilters } from "../shared/usage.js";
+import { PromptAdmissionRejected, type GraphRequestStatus } from "../shared/request-status.js";
 import { catalogPolicy, isCatalogControl } from "./catalog-control.js";
 import { PiRuntime } from "./pi-runtime.js";
-import { pixieWorkspace } from "./pixie-runtime.js";
-import type { CanvasCommand } from "../shared/canvas.js";
+import { createPixieRoutes, selectPixieProject } from "./pixie-routes.js";
+import type { CanvasCommand } from "../shared/pixie-tools.js";
 import { GraphRuntime } from "./graph-runtime.js";
 import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { ProgressLedger } from "./progress-ledger.js";
@@ -40,7 +39,7 @@ import { SessionRegistry, type SessionEntry } from "./session-registry.js";
 import { LibraryService } from "./library.js";
 import { readFileChange } from "./file-changes.js";
 import { WslHostClient } from "./wsl-host-client.js";
-import { durableWrite, GraphFiles, sessionModifiedAt } from "./graph-files.js";
+import { GraphFiles, sessionModifiedAt } from "./graph-files.js";
 import { listSshHosts } from "./ssh-host-installer.js";
 import {
   configuredSessionDir,
@@ -73,9 +72,6 @@ export interface Platform {
   showItemInFolder(path: string): void | Promise<void>;
   quit(): void | Promise<void>;
 }
-type RouteHandlers = {
-  [R in HostRoute]: (input: ValidatedInput<R>, request: number, sessionPath?: string) => Promise<WireContract<R>["output"]>
-};
 
 export class MainController {
   readonly host: HostContext;
@@ -183,41 +179,27 @@ export class MainController {
     this.detachTaskHost = this.pixie.registerTaskHost({
       available: target => !!target.project.remote && Boolean(this.pool.slot(projectId(target.project))?.client.connected),
       snapshot: target => this.pool.slot(projectId(target.project))!.client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session),
+      requestStatus: target => {
+        const client = this.pool.slot(projectId(target.project))?.client;
+        if (!client?.hello?.requestStatus) return;
+        return requestId => client.request<GraphRequestStatus | undefined>("session.requestStatus", { session: target.session, requestId });
+      },
       control: async (target, input) => {
         const slot = this.pool.slot(projectId(target.project));
         if (!slot?.client.connected) throw new Error("Remote task host is disconnected");
         slot.lastActivity = Date.now();
-        const result = await slot.client.request<SessionSnapshot>("agent.control", input, undefined, target.session);
-        this.pixie.tasks.observe(target.project, result);
-        return result;
+        return slot.client.request<SessionSnapshot>("agent.control", input, undefined, target.session);
       },
       read: async (target, leafId, limit = 40) => {
-        const page = await this.pool.slot(projectId(target.project))!.client.request<SessionHistoryWindow>("session.branchWindow", {
+        const client = this.pool.slot(projectId(target.project))?.client;
+        if (!client?.connected) throw new Error("Remote task host is disconnected");
+        const page = await client.request<SessionHistoryWindow>("session.branchWindow", {
           session: target.session, leafId, limit, bytes: 4 << 20,
+          ...(client.hello?.requestStatus ? { cold: true } : {}),
         }, undefined, target.session);
         return taskHistoryWindow(target.session, leafId, limit, page);
       },
     });
-  }
-
-  /** A headless canvas for terminal-driven Pixie turns: this project's session tree, no view. */
-  private headlessCanvas(conversation: SessionSnapshot) {
-    const stateFile = conversation.session.path + ".canvas";
-    const project = this.project && projectId(this.project);
-    let path: string | undefined;
-    try {
-      const saved = JSON.parse(readFileSync(stateFile, "utf8"));
-      if (saved?.project === project && typeof saved.path === "string") path = saved.path;
-    } catch (error) {
-      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    return headlessCanvas({
-      project: () => this.project,
-      listSessions: () => this.project ? this.invoke("session.list") as Promise<SessionSummary[]> : Promise.resolve([]),
-      openSession: path => this.invoke("session.open", { path, projectOnly: true }) as Promise<SessionSnapshot>,
-      createSession: () => this.invoke("agent.control", { action: "newSession" }) as Promise<SessionSnapshot>,
-      control: (path, input) => this.invoke("agent.control", input, path) as Promise<SessionSnapshot>,
-    }, path, selected => durableWrite(stateFile, JSON.stringify({ project, path: selected })));
   }
 
   /**
@@ -241,7 +223,6 @@ export class MainController {
     if (pushed.type !== "agent") {
       if (pushed.type === "sessions") {
         const current = pushed.payload.current;
-        if (current) this.host.pixie?.tasks.observe(entry.project, current);
         if (current && !this.registry.isActive(entry)) {
           // A background session settled: refresh history and the list, never the view.
           this.progress.noteEpoch(current);
@@ -275,7 +256,7 @@ export class MainController {
         const snapshot = entry.runtime.snapshot();
         if (this.registry.isActive(entry)) {
           // Task state follows lifecycle events at once; only its history write waits.
-          if (p.type !== "entry_appended") this.host.pixie?.tasks.observe(entry.project, snapshot);
+          if (p.type !== "entry_appended") this.host.publishSnapshot(entry.project, snapshot);
           this.current = snapshot;
           this.emit({ type: "sessions", payload: { current: snapshot } });
         }
@@ -540,8 +521,8 @@ export class MainController {
     return this.projectGroups();
   }
   rememberSnapshot(project: ProjectInfo | null, snapshot: SessionSnapshot) {
-    if (project) this.host.pixie?.tasks.observe(project, snapshot);
     if (!project) return;
+    this.host.publishSnapshot(project, snapshot);
     const old = this.settings.projectHistory().find(
       (record) => record.id === projectId(project),
     )?.sessions ?? [];
@@ -727,25 +708,8 @@ export class MainController {
     const previous = this.project;
     this.project = project;
     if ((previous && projectId(previous)) !== (project && projectId(project))) {
-      this.selectPixieProject(previous !== null, true);
+      selectPixieProject(this, previous !== null, true);
     }
-  }
-
-  private selectPixieProject(switched = false, viewChange = false) {
-    const project = this.project;
-    this.host.pixie?.selectProject(project, async () => {
-      if (project && (!this.project || projectId(this.project) !== projectId(project))) throw new Error("Project changed");
-      const indexes = project ? await this.invoke("memory.indexes") as ProjectMemoryIndex[] : [];
-      return pixieProjectMemory(indexes, Boolean(project?.remote));
-    }, switched, async input => {
-      if (!project || !this.project || projectId(project) !== projectId(this.project)) throw new Error("Project changed");
-      return this.invoke("memory.read", input) as Promise<string>;
-    }, this, viewChange, async path => {
-      if (!project || project !== this.project) throw new Error("Project changed");
-      const prepared = await this.invoke("session.prepare", { path }) as { path: string };
-      if (project !== this.project) throw new Error("Project changed");
-      return { project, session: prepared.path };
-    });
   }
 
   invoke(route: DesktopRoute, raw?: unknown, sessionPath?: string): Promise<unknown> {
@@ -1051,6 +1015,10 @@ export class MainController {
     },
     "session.branchWindow": async (v) => {
       const leafId = v.leafId ?? null;
+      if (v.cold) {
+        if (!this.project || !leafId) throw new Error("A project and branch leaf are required for a persisted history read");
+        return this.host.taskHistoryPage(this.project, v.session, leafId, v.limit);
+      }
       const entry = this.entryFor(v.session)?.entry
         ?? (this.current?.session.path === resolve(v.session) ? this.activeEntry() : undefined);
       const byteLimit = v.bytes;
@@ -1107,6 +1075,7 @@ export class MainController {
       await this.registry.openBackground(project, dirname(path), path);
       return { path };
     },
+    "session.requestStatus": async (v) => this.host.taskRequestStatus(this.project!, v.session, v.requestId),
     "session.open": async (v, request) => {
       const project = this.project!;
       const files = this.files;
@@ -1208,10 +1177,11 @@ export class MainController {
     },
     "agent.control": async (v, request, sessionPath) => {
       const target = sessionPath ? this.entryFor(sessionPath)?.entry : undefined;
-      if (sessionPath && !target) throw new Error("Target session is not open");
+      const AdmissionError = v.action === "promptAt" ? PromptAdmissionRejected : Error;
+      if (sessionPath && !target) throw new AdmissionError("Target session is not open");
       const owner = target ? projectId(target.project) : this.project ? projectId(this.project) : "";
       const startsWork = ["prompt", "promptAt", "steer", "followUp", "bash", "compact"].includes(v.action);
-      if (startsWork && this.host.gitSwitches.has(owner)) throw new Error("Wait for the Git branch switch to finish");
+      if (startsWork && this.host.gitSwitches.has(owner)) throw new AdmissionError("Wait for the Git branch switch to finish");
       if (startsWork) this.host.pendingAgentControls.set(owner, (this.host.pendingAgentControls.get(owner) ?? 0) + 1);
       try {
         const { result: r, entry } = await this.controlAgent(v, sessionPath);
@@ -1275,54 +1245,7 @@ export class MainController {
     },
   } satisfies Partial<RouteHandlers>;
 
-  private readonly pixieRoutes = {
-    "pixie.ensure": async (v) => {
-      return this.pixie.ensureForProject(this.project, () => this.selectPixieProject(), v.prewarm === true);
-    },
-    "pixie.send": async (v) => {
-      // Live turns drive the desktop's visible canvas; headless turns (the
-      // terminal) address the host's session tree without one.
-      const { canvas: mode, ...input } = v;
-      return this.pixie.send(input, mode === "headless" ? { forSession: snapshot => this.headlessCanvas(snapshot) } : command => {
-        if (!this.platform.canvas) throw new Error("This client has no canvas");
-        return this.platform.canvas(command);
-      }, () => this.selectPixieProject());
-    },
-    "pixie.stop": async () => {
-      return this.pixie.stop();
-    },
-    "pixie.newSession": async () => {
-      return this.pixie.newSession(() => this.selectPixieProject());
-    },
-    "pixie.sessions": async () => {
-      return { sessions: await this.pixie.sessions() };
-    },
-    "pixie.switchSession": async (v) => {
-      return this.pixie.switchSession(v.path, () => this.selectPixieProject());
-    },
-    "pixie.tasks": async () => {
-      return { tasks: this.pixie.tasks.list().reverse().map(({ id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt }) =>
-      ({ id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt })) };
-    },
-    "pixie.previewPrompt": async (v) => {
-      return { text: await this.pixie.promptPreview(v) };
-    },
-    "pixie.reveal": async () => {
-      this.platform.showItemInFolder(pixieWorkspace());
-      return;
-    },
-    "pixie.clearHistory": async () => {
-      if (
-        this.settings.bundle().app.confirmDestructiveActions &&
-        !(await this.platform.confirm("Delete every Pixie conversation and cancel its pending follow-ups?", pixieWorkspace()))
-      )
-        return { cancelled: true };
-      return this.pixie.clearHistory(() => this.selectPixieProject());
-    },
-    "pixie.reload": async () => {
-      return this.pixie.reload();
-    },
-  } satisfies Partial<RouteHandlers>;
+  private readonly pixieRoutes = createPixieRoutes(this);
 
   private readonly settingsRoutes = {
     "usage.balances": async (v) => {
@@ -1444,7 +1367,7 @@ export class MainController {
     },
     "shell.run": async (v) => {
       const command = v.command;
-      const refused = await shellRefusal(this.platform, this.settings.bundle(), command);
+      const refused = await shellRefusal(this.platform, this.settings.bundle(), command, false, v.confirmed === true);
       if (refused) return refused;
       return this.shell.run(command);
     },

@@ -9,7 +9,7 @@ import { connectLocalHost, localHostStatus, restartLocalHost, type HostClient } 
 import { debugLog, logFile } from "../core/debug-log.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { canvasCommand, type CanvasCommand } from "../shared/canvas.js";
+import { canvasCommand, type CanvasCommand } from "../shared/pixie-tools.js";
 
 /** Packaged clients keep their existing identity; dev worktrees own separate views. */
 export function desktopClientId(userData: string, appPath: string, isPackaged: boolean) {

@@ -1,6 +1,6 @@
 import { refreshesSessionSnapshot } from "./agent-event-forwarder.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Worker as ExportWorker } from "node:worker_threads";
 import { sessionModifiedAt } from "./graph-files.js";
@@ -10,10 +10,11 @@ import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { descendantIds } from "./graph-export.js";
 import { requestConversationArchive } from "./conversation-archive-client.js";
 import { BackgroundArchive, pixConversationArchiveExtension } from "./extensions/conversation-archive.js";
-import { GraphFiles, durableWrite, encodeSession, parseStrict, readStrict, validateSessionData, type BranchRecord, type SessionData } from "./graph-files.js";
+import { GraphFiles, durableWrite, encodeSession, parseStrict, readStrict, validateSessionData, type BranchRecord, type GraphRequestReceipt, type SessionData } from "./graph-files.js";
 import { projectSession, promptRecall, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, windowEntries } from "../shared/session.js";
-import type { AgentControl, DesktopEvent, RawSessionEntry, RuntimeModel, RuntimeState, SessionSnapshot } from "../shared/types.js";
-import { PROMPT_OVERRIDE_CUSTOM_TYPE } from "../shared/types.js";
+import { PromptAdmissionRejected, type GraphRequestStatus } from "../shared/request-status.js";
+import type { AgentControl, DesktopEvent, GraphNode, RawSessionEntry, RuntimeModel, RuntimeState, SessionProjection, SessionSnapshot } from "../shared/types.js";
+import { PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../shared/types.js";
 
 type PromptAt = Extract<AgentControl, { action: "promptAt" }> & { timestamp?: string };
 // Internal correlation only; the public agent.control validator intentionally
@@ -113,6 +114,7 @@ export class GraphRuntime {
   private rootBefore = new Set<string>();
   private rootRequest?: PromptAt;
   private snapshotCache = new GraphSnapshotCache();
+  private requestNodes = new WeakMap<SessionProjection, { requestId: string; node?: GraphNode }>();
 
   private exclusive<T>(job: () => Promise<T>): Promise<T> {
     const result = this.admission.then(job, job);
@@ -153,10 +155,10 @@ export class GraphRuntime {
     const record = graph.records.get(branchId);
     message.nodeId ??= this.snapshot().graph?.runs.find(run => run.branchId === branchId)?.nodeId ?? null;
     const storedState = state === "interrupted" ? "prepared" : state;
-    const receipt = state === "settled" || state === "cancelled" ? { requestId: message.id, state }
+    const receipt: GraphRequestReceipt = state === "settled" || state === "cancelled" ? { requestId: message.id, state }
       : { requestId: message.id, nodeId: message.nodeId, text: message.text, images: message.images,
         kind: message.kind, branchId, runId: record?.runId ?? this.rootRunId, state: storedState };
-    this.persist(() => durableWrite(join(graph.dir, `request-${message.id}.json`), JSON.stringify(receipt) + "\n"));
+    this.persist(() => graph.saveRequest(receipt));
     if (state === "interrupted" && !graph.recoveredInputs.some(input => input.requestId === message.id))
       graph.recoveredInputs.push({ requestId: message.id, text: message.text, nodeId: message.nodeId, images: message.images });
   }
@@ -383,6 +385,51 @@ export class GraphRuntime {
   entryById(id: string): RawSessionEntry | undefined {
     return (this.graph ? this.snapshotCache.entriesById.get(id) : undefined) ?? this.main.entryById(id);
   }
+  private requestEvidence(pi: PiRuntime, projection: SessionProjection, requestId: string, record?: BranchRecord) {
+    const canonical = (id: string) => record ? this.graph!.canonical(record, id) : id;
+    let cached = this.requestNodes.get(projection);
+    if (cached?.requestId !== requestId) {
+      let node: GraphNode | undefined;
+      for (let i = projection.nodes.length - 1; i >= 0; i--) {
+        const candidate = projection.nodes[i]!;
+        if (record && Object.hasOwn(record.inherited, candidate.userEntryId)) continue;
+        if (candidate.rawEntryIds.some(id => {
+          const entry = pi.entryById(id) ?? this.snapshotCache.entriesById.get(canonical(id));
+          return entry?.type === "custom" && entry.customType === PROMPT_DISPLAY_CUSTOM_TYPE
+            && (entry.data as { requestId?: string } | undefined)?.requestId === requestId;
+        })) { node = candidate; break; }
+      }
+      cached = { requestId, node };
+      this.requestNodes.set(projection, cached);
+    }
+    const node = cached.node;
+    return node ? { nodeId: `turn:${canonical(node.userEntryId)}`, leafId: canonical(node.leafEntryId) } : {};
+  }
+  requestStatus(requestId: string): GraphRequestStatus | undefined {
+    const graph = this.graph;
+    if (!graph) return;
+    const running = (pi: PiRuntime, worker?: Worker, record?: BranchRecord) => {
+      if (!pi.runtime) return { status: "running" as const };
+      const snapshot = pi.snapshot();
+      const evidence = this.requestEvidence(pi, snapshot.projection, requestId, record);
+      // Entry events are deferred. Make an exact live leaf readable even if
+      // this status query precedes the event that would refresh its history.
+      if (evidence.leafId && !this.snapshotCache.entriesById.has(evidence.leafId)) {
+        if (worker) worker.snapshot = snapshot;
+        this.snapshot();
+      }
+      return { status: "running" as const, ...evidence };
+    };
+    return graph.requestStatus(requestId, this.writeFailure ? undefined : branchId => {
+      if (branchId && branchId !== "main") {
+        const record = graph.records.get(branchId);
+        const worker = this.workers.get(branchId);
+        if (record?.requestId === requestId && worker && (worker.work || this.preparations.has(record.runId)))
+          return running(worker.pi, worker, record);
+      } else if (this.rootRequest?.requestId === requestId && this.mainWork) return running(this.main);
+      return { status: this.accepted.has(graph.requestFile(requestId)) ? "queued" : "idle" };
+    });
+  }
   fullEntries(): RawSessionEntry[] {
     return this.graph ? this.historyEntries() : this.main.fullEntries();
   }
@@ -409,7 +456,9 @@ export class GraphRuntime {
     const runs: NonNullable<SessionSnapshot["graph"]>["runs"] = [];
     const mainNode = main.projection.nodes.find(n => n.id === main.projection.activeNodeId);
     const mainPending = Boolean(this.mainWork && (!mainNode || this.rootBefore.has(mainNode.userEntryId)));
+    const mainRequest = this.rootRequest && this.requestEvidence(this.main, main.projection, this.rootRequest.requestId);
     runs.push({ branchId: "main", runId: this.rootRunId, requestId: this.rootRequest?.requestId, nodeId: mainPending ? null : main.projection.activeNodeId,
+      ...(mainRequest && { requestNodeId: mainRequest.nodeId ?? null, requestLeafId: mainRequest.leafId }),
       ...(mainPending && this.rootRequest ? { pending: pendingPrompt(this.rootRequest, this.rootRequest.nodeId, main.runtime) } : {}),
       status: this.mainWork || main.runtime.isStreaming ? "running" : "idle", error: this.rootError, runtime: main.runtime });
     const active = new Set<string>();
@@ -423,7 +472,8 @@ export class GraphRuntime {
       if (!snap) continue;
       const error = this.snapshotCache.error(record.id);
       if (error) {
-        runs.push({ branchId: record.id, runId: record.runId, nodeId: null, status: "interrupted", error });
+        runs.push({ branchId: record.id, runId: record.runId, requestId: record.requestId, nodeId: null,
+          ...(record.requestId && { requestNodeId: null }), status: "interrupted", error });
         continue;
       }
       const node = snap.projection.activeNodeId;
@@ -432,7 +482,9 @@ export class GraphRuntime {
       const nodeId = ownNode ? `turn:${this.graph.canonical(record, node!.slice(5))}` : null;
       const running = Boolean(worker?.work || record.status === "prepared");
       if (running && nodeId) active.add(nodeId);
+      const request = record.requestId && this.requestEvidence(worker.pi, snap.projection, record.requestId, record);
       runs.push({ branchId: record.id, runId: record.runId, requestId: record.requestId, nodeId,
+        ...(request && { requestNodeId: request.nodeId ?? null, requestLeafId: request.leafId }),
         ...(!nodeId && running ? { pending: pendingPrompt(record.request, record.request.nodeId ?? (record.forkEntryId ? snapshotParent(record.forkEntryId, entries) : null), snap.runtime) } : {}),
         status: running ? "running" : record.status === "interrupted" ? "interrupted" : "idle",
         error: record.error, runtime: snap.runtime });
@@ -465,7 +517,7 @@ export class GraphRuntime {
       this.archive?.cancel();
       return Promise.resolve();
     }
-    if (this.writeFailure && !["abort", "branchAbort", "newSession", "getModels", "getProviders", "commands"].includes(input.action))
+    if (this.writeFailure && !["abort", "branchAbort", "newSession", "getModels", "getProviders", "commands", "promptAt"].includes(input.action))
       return Promise.reject(new Error(this.writeFailure));
     if (this.deleting) return Promise.reject(new Error("Node deletion is in progress"));
     if (this.deletionRecovery && input.action !== "newSession")
@@ -482,7 +534,7 @@ export class GraphRuntime {
       return Promise.resolve(this.snapshot());
     }
     if (input.action === "newSession") return this.create();
-    if (this.stopping && this.main.runtime && !["abort", "branchAbort"].includes(input.action))
+    if (this.stopping && this.main.runtime && !["abort", "branchAbort", "promptAt"].includes(input.action))
       return Promise.reject(new Error("Session is closing"));
     if (input.action === "steer" || input.action === "followUp" || input.action === "clearQueue" || input.action === "updateQueuedMessage")
       return this.exclusive(async () => {
@@ -516,7 +568,7 @@ export class GraphRuntime {
       const worker = this.workers.get(record.id);
       if (!worker) return Promise.resolve(this.snapshot());
       this.preparations.get(input.runId)?.abort(new Error("Session operation cancelled"));
-      const settled = worker.work ?? this.accepted.get(join(this.graph!.dir, `request-${record.requestId}.json`));
+      const settled = worker.work ?? (record.requestId ? this.accepted.get(this.graph!.requestFile(record.requestId)) : undefined);
       const abort = worker.pi.runtime ? worker.pi.control({ action: "abort" }) : Promise.resolve();
       return abort.then(async () => {
         await settled?.catch(() => {});
@@ -600,21 +652,25 @@ export class GraphRuntime {
   }
   private acceptAt(input: PromptAt): Promise<SessionSnapshot> {
     try {
-      if (!/^[a-zA-Z0-9-]{1,100}$/.test(input.requestId)) throw new Error("Invalid request ID");
       const graph = this.graph;
-      if (this.stopping || !graph) throw new Error("Open a writable graph first");
-      if (this.writeFailure) throw new Error(this.writeFailure);
-      const file = join(graph.dir, `request-${input.requestId}.json`);
+      if (!graph) throw new Error("Open a writable graph first");
+      const file = graph.requestFile(input.requestId);
       const pending = this.accepted.get(file);
+      if (this.stopping || this.writeFailure) {
+        const reason = this.stopping ? "Session is closing" : this.writeFailure!;
+        if (!pending && graph.requestStatus(input.requestId) === undefined) throw new PromptAdmissionRejected(reason);
+        throw new Error(reason);
+      }
       if (pending) return pending;
       input = { ...input, timestamp: new Date().toISOString() };
       if (existsSync(file)) {
         const saved = JSON.parse(readFileSync(file, "utf8"));
+        if (saved.state === "rejected") throw new PromptAdmissionRejected(saved.result?.error ?? "Prompt was rejected before admission");
         if (saved.state !== "queued") return Promise.resolve(this.snapshot());
         // A retry must preserve the input already acknowledged on disk.
         input = { ...saved, action: "promptAt", timestamp: saved.timestamp ?? input.timestamp };
       } else {
-        this.persist(() => durableWrite(file, JSON.stringify({ ...input, state: "queued" }) + "\n"));
+        this.persist(() => graph.saveRequest({ ...input, state: "queued" }));
       }
       const request = this.exclusive(async () => {
         if (this.graph !== graph) throw new Error("Session changed; submitted input has been retained");
@@ -692,32 +748,33 @@ export class GraphRuntime {
     return this.snapshot();
   }
   private async startAt(input: PromptAt) {
-    if (!/^[a-zA-Z0-9-]{1,100}$/.test(input.requestId)) throw new Error("Invalid request ID");
     if (this.stopping || !this.graph || !this.main.runtime) throw new Error("Open a writable graph first");
     if (this.writeFailure) throw new Error(this.writeFailure);
     const graph = this.graph;
     const duplicate = [...graph.records.values()].find(r => r.requestId === input.requestId);
-    const intentFile = join(graph.dir, `request-${input.requestId}.json`);
     if (duplicate) return this.snapshot();
+    const rejectAdmission = (error: string): never => {
+      this.persist(() => graph.saveRequest({ requestId: input.requestId, state: "rejected", result: { error } }));
+      throw new PromptAdmissionRejected(error);
+    };
     const snapshot = this.snapshot();
-    if (input.requireEmptySession && (snapshot.projection.nodes.length || snapshot.graph?.runs.some(run => run.status === "running"))) {
-      // Admission has not started: do not recover a rejected root as interrupted work.
-      this.persist(() => rmSync(intentFile, { force: true }));
-      throw new Error("This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.");
-    }
+    if (input.requireEmptySession && (snapshot.projection.nodes.length || snapshot.graph?.runs.some(run => run.status === "running")))
+      rejectAdmission("This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.");
     const node = input.nodeId ? snapshot.projection.nodes.find(n => n.id === input.nodeId) : undefined;
-    if (input.nodeId && (!node || !node.forkable)) throw new Error("Choose a node that is not running to branch from");
-    if (input.forceFork && !node) throw new Error("Choose an existing node to create a branch");
+    if (input.nodeId && (!node || !node.forkable)) rejectAdmission("Choose a node that is not running to branch from");
+    if (input.forceFork && !node) rejectAdmission("Choose an existing node to create a branch");
     const limit = Math.min(64, Math.max(1, Number.parseInt(process.env.PIX_MAX_PARALLEL_RUNS ?? "8", 10) || 8));
     if ([...this.workers.values()].filter(w => w.work).length + (this.mainWork ? 1 : 0) >= limit)
-      throw new Error(`${limit} branches are running. Stop one before starting another.`);
+      rejectAdmission(`${limit} branches are running. Stop one before starting another.`);
     const root = this.main.snapshot();
     const onMain = !input.forceFork && !this.mainWork && !root.runtime.isStreaming && (input.nodeId === root.projection.activeNodeId || (!input.nodeId && !root.entries.some(e => e.type === "message")));
     if (onMain) {
-      this.persist(() => durableWrite(intentFile, JSON.stringify({ ...input, state: "prepared" }) + "\n"));
       this.rootRunId = randomUUID();
       this.rootRequest = input;
-      this.rootBefore = new Set(this.main.runtime.session.sessionManager.getEntries().map((entry: RawSessionEntry) => entry.id));
+      const before = this.main.fullEntries();
+      this.rootBefore = new Set(before.map(entry => entry.id));
+      const receipt = { ...input, branchId: "main", runId: this.rootRunId, state: "prepared" as const };
+      this.persist(() => graph.saveRequest(receipt));
       this.main.eventScope = { graphId: graph.main, branchId: "main", runId: this.rootRunId };
       this.rootError = undefined;
       const abort = new AbortController();
@@ -730,15 +787,20 @@ export class GraphRuntime {
       catch (error) {
         this.mainWork = undefined;
         this.rootError = String(error);
+        this.persist(() => graph.finishRequest(receipt, "interrupted", this.main.fullEntries(), this.rootError));
         this.notify();
         throw error;
       } finally { this.preparations.delete(this.rootRunId); }
       const work = this.main.control({ action: "prompt", text: input.text, images: input.images,
         submittedAt: input.timestamp, requestId: input.requestId } as CorrelatedPrompt);
       const settled = work.then(() => {
-        this.persist(() => graph.sealMain(this.data(this.main)));
-        this.persist(() => durableWrite(intentFile, JSON.stringify({ ...input, state: "settled" }) + "\n"));
-      }, error => { this.rootError = String(error); }).finally(() => {
+        const data = this.data(this.main);
+        this.persist(() => graph.sealMain(data));
+        this.persist(() => graph.finishRequest(receipt, "settled", data.entries));
+      }, error => {
+        this.rootError = String(error);
+        this.persist(() => graph.finishRequest(receipt, "interrupted", this.main.fullEntries(), this.rootError));
+      }).finally(() => {
         try {
           if (this.main.runtime) this.persist(() => graph.saveLeaf(this.main.runtime.session.sessionManager.getLeafId()));
         } finally {
@@ -757,7 +819,7 @@ export class GraphRuntime {
       if (source) this.hydrate(source);
     }
     const parent = parentId === "main" ? root : this.workers.get(parentId)?.snapshot;
-    if (!parent) throw new Error("Branch source is unavailable");
+    if (!parent) return rejectAdmission("Branch source is unavailable");
     const parentRecord = graph.records.get(parentId);
     // The fork point can sit beyond the snapshot's bounded window; scan and
     // copy the parent's full transcript, not the window the wire carries.
@@ -768,7 +830,7 @@ export class GraphRuntime {
       return this.launchBranch(parentRecord, input, node?.footer?.model ?? parent.runtime.model, node?.footer?.thinkingLevel ?? parent.runtime.thinkingLevel);
     }
     const localLeaf = node ? parentEntries.find(e => (parentRecord ? graph.canonical(parentRecord, e.id) : e.id) === node.leafEntryId)?.id : null;
-    if (node && !localLeaf) throw new Error("Branch point was not found in source session");
+    if (node && !localLeaf) rejectAdmission("Branch point was not found in source session");
     const pi = await this.main.pi();
     const sourceData: SessionData = parentId === "main" ? this.data(this.main) : {
       header: { type: "session", version: 3, id: parent.session.id, cwd: this.main.cwd, timestamp: parent.session.created }, entries: parentEntries,
@@ -809,8 +871,8 @@ export class GraphRuntime {
     const child = worker.pi;
     record.status = "prepared";
     this.persist(() => graph.save(record));
-    const intentFile = join(graph.dir, `request-${input.requestId}.json`);
-    this.persist(() => durableWrite(intentFile, JSON.stringify({ ...input, branchId: record.id, runId: record.runId, state: "prepared" }) + "\n"));
+    const receipt = { ...input, branchId: record.id, runId: record.runId, state: "prepared" as const };
+    this.persist(() => graph.saveRequest(receipt));
     const abort = new AbortController();
     this.preparations.set(record.runId, abort);
     try {
@@ -823,12 +885,13 @@ export class GraphRuntime {
       abort.signal.throwIfAborted();
       worker.before = new Set(child.runtime.session.sessionManager.getEntries().map((e: RawSessionEntry) => e.id));
       record.status = "running"; this.persist(() => graph.save(record));
-      worker.work = this.executeBranch(worker, record);
+      worker.work = this.executeBranch(worker, record, receipt);
       void worker.work.catch(error => { if (!this.writeFailure) this.storageError = String(error); this.notify(); });
       return this.snapshot();
     } catch (error) {
       try { await child.close(); } catch (e) { debugLog("graph-runtime: worker close after start failure", e); }
       record.status = "interrupted"; record.error = String(error); this.persist(() => graph.save(record));
+      this.persist(() => graph.finishRequest(receipt, "interrupted", [], record.error));
       this.notify();
       throw error;
     } finally { this.preparations.delete(record.runId); }
@@ -852,7 +915,7 @@ export class GraphRuntime {
       signal.throwIfAborted();
     }
   }
-  private async executeBranch(worker: Worker, record: BranchRecord) {
+  private async executeBranch(worker: Worker, record: BranchRecord, receipt: GraphRequestReceipt) {
     const graph = this.graph!;
     try {
       await worker.pi.control({ action: "prompt", text: record.request.text, images: record.request.images,
@@ -866,8 +929,7 @@ export class GraphRuntime {
       const data = this.persist(() => graph.seal(record, structuredClone({ header: manager.getHeader(), entries: manager.getEntries() })));
       worker.snapshot = this.fileSnapshot(record, data);
       record.status = "idle";
-      this.persist(() => durableWrite(join(graph.dir, `request-${record.requestId}.json`), JSON.stringify({ ...record.request, requestId: record.requestId,
-        branchId: record.id, runId: record.runId, state: "settled" }) + "\n"));
+      this.persist(() => graph.finishRequest(receipt, "settled", data.entries));
     } catch (error) {
       record.status = "interrupted"; record.error = String(error);
       try {
@@ -878,6 +940,8 @@ export class GraphRuntime {
         await worker.pi.close();
         worker.snapshot = this.fileSnapshot(record, data);
       } catch (e) { debugLog("graph-runtime: worker close after failure", e); }
+      if (!this.writeFailure)
+        this.persist(() => graph.finishRequest(receipt, "interrupted", worker.snapshot?.entries ?? [], record.error));
     } finally {
       worker.work = undefined;
       try { this.persist(() => graph.save(record)); }

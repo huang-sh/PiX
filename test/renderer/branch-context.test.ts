@@ -52,7 +52,7 @@ it("shows localized context-status icons without changing history and clears the
   } finally { wrapper.unmount(); i18n.global.locale.value = locale; }
 });
 
-it.each(["one", "all"] as const)("preserves focus when restoring %s temporary folds, but focuses an explicit reopen", async mode => {
+it("preserves focus when switching modes, and focuses an explicitly reopened Canvas chat", async () => {
   const pinia = createPinia(); setActivePinia(pinia);
   const layout = useLayoutStore();
   layout.layout.collapsed.chat = false;
@@ -68,13 +68,15 @@ it.each(["one", "all"] as const)("preserves focus when restoring %s temporary fo
     await flushPromises();
     const editor = wrapper.get("textarea").element;
     expect(document.activeElement).toBe(editor);
-    await layout.collapseForSpace("chat");
+    layout.mode = "pixie";
+    await flushPromises();
     other.focus();
-    await layout.restoreSpacePanels(mode === "one" ? ["chat"] : undefined);
+    layout.mode = "canvas";
     await flushPromises();
     expect(document.activeElement).toBe(other);
     expect(layout.layout.collapsed.chat).toBe(false);
-    await layout.collapseForSpace("chat");
+    await layout.setCollapsed("chat", true);
+    await flushPromises();
     await layout.setCollapsed("chat", false);
     await flushPromises();
     expect(document.activeElement).toBe(editor);

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { CANVAS_SKILLS, canvasToolName } from "../shared/canvas.js";
+import { CANVAS_SKILLS, canvasToolName } from "../shared/pixie-tools.js";
 import { resolveBuiltinSkills } from "./builtin-skills.js";
 
 /** Pixie-only resources sit beside general skills, so executor agents do not discover them. */

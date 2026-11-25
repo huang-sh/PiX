@@ -27,6 +27,14 @@ test("explicit idle quit stops the shared host after detaching its own desktop",
   assert.deepEqual(calls, ["disconnect", "stop:inspected-host:false:true"]);
 });
 
+test("quitting while an idle host cleans up proceeds without confirmation", async () => {
+  const state = idle();
+  state.host!.stopping = true;
+  const { calls, deps } = fixture(state);
+  assert.equal(await quitWithHost(deps), true);
+  assert.deepEqual(calls, ["disconnect", "stop:inspected-host:false:true"]);
+});
+
 for (const busy of [false, true])
 test(`quit reinspects a host published during initial startup (busy=${busy})`, async t => {
   const previous = process.env.PIX_HOME;
@@ -47,7 +55,7 @@ test(`quit reinspects a host published during initial startup (busy=${busy})`, a
 });
 
 test("cancelled quit preserves tasks, shells, terminals, remote work and other clients", async () => {
-  for (const active of [{ stopping: true }, { running: 1 }, { pending: true }, { commands: 1 }, { terminals: 1 }, { remoteConnections: 1 }, { clients: 2 }]) {
+  for (const active of [{ stopping: true, running: 1 }, { running: 1 }, { pending: true }, { commands: 1 }, { terminals: 1 }, { remoteConnections: 1 }, { clients: 2 }]) {
     const state = idle(); Object.assign(state.host!, active);
     const { calls, deps } = fixture(state, [0]);
     assert.equal(await quitWithHost(deps), false);

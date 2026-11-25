@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieRuntime, pixieWorkspace } from "../src/core/pixie-runtime.js";
+import { PixieRuntime } from "../src/core/pixie-runtime.js";
+import { pixieWorkspace } from "../src/core/paths.js";
 import type { DesktopEvent } from "../src/shared/types.js";
 
 const line = (value: unknown) => JSON.stringify(value) + "\n";
@@ -84,6 +85,43 @@ test("switchSession repoints the runtime at a listed conversation", async t => {
   // Every attached surface follows the switch, not just the caller.
   assert.deepEqual(events, [{ type: "pixie", payload: { type: "snapshot", payload: marker } }]);
   assert.equal(runtime.busy, false);
+});
+
+test("returning to the restored conversation's project keeps the same chat and restores its tools", async t => {
+  const { runtime, paths, events } = fixture(t, [
+    { name: "a.jsonl", id: "a-chat", text: "first prompt", modified: new Date("2026-01-01T00:00:00Z") },
+  ]);
+  const path = paths.get("a-chat")!;
+  runtime.selectProject({ name: "B", path: "/b" }, async () => "");
+  Object.defineProperty(runtime["rpc"], "running", { get: () => true });
+  const requests: string[] = [];
+  let active = "a-chat";
+  t.mock.method(runtime["rpc"], "request", async ({ type }: { type: string }) => {
+    requests.push(type);
+    if (type === "new_session") active = "new-chat";
+    if (type === "get_entries") return { entries: active === "a-chat" ? [{
+      type: "message", id: "system", parentId: null, timestamp: "2026-01-01T00:00:00.000Z",
+      message: { role: "system", content: "", timestamp: 0,
+        sections: { project_host: "<project_host>\nlocal\n</project_host>", cwd: "<cwd>\n/a\n</cwd>" } },
+    }] : [] };
+    return { sessionId: active, sessionFile: path };
+  });
+  assert.ok((await runtime.switchSession(path)).toolWarning);
+
+  runtime.selectProject({ name: "C", path: "/c" }, async () => "", true, undefined, undefined, true);
+  const unmatched = await runtime.ensure();
+  assert.equal(unmatched.session.id, "a-chat");
+  assert.ok(unmatched.toolWarning);
+
+  runtime.selectProject({ name: "A", path: "/a" }, async () => "", true, undefined, undefined, true);
+  const restored = await runtime.ensure();
+  assert.equal(restored.session.id, "a-chat");
+  assert.equal(restored.toolWarning, undefined);
+  assert.ok(!requests.includes("new_session"));
+  assert.deepEqual(events.at(-1), { type: "pixie", payload: { type: "snapshot", payload: restored } });
+
+  runtime.selectProject({ name: "B", path: "/b" }, async () => "", true, undefined, undefined, true);
+  assert.equal((await runtime.ensure()).session.id, "new-chat");
 });
 
 test("a busy Pixie defers host changes and opens only the final project's session", async t => {

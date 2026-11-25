@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { pixHome } from "./paths.js";
 import { isPathInside } from "./skill-files.js";
 
@@ -14,13 +14,15 @@ import { isPathInside } from "./skill-files.js";
  * needed on remote hosts, so the same tree ships everywhere unchanged.
  */
 export function resolveBuiltinSkills(moduleDir: string): string[] {
-  return [
-    // <resources>/skills shipped by electron-builder next to the packaged
-    // app's asar (dist/core -> ../../../skills),
-    resolve(moduleDir, "..", "..", "..", "skills"),
-    // Standalone host or npm package (dist/core -> ../../skills).
-    resolve(moduleDir, "..", "..", "skills"),
-  ].filter((candidate) => existsSync(candidate)).slice(0, 1);
+  const path = resolve(moduleDir);
+  const archive = (path + sep).lastIndexOf(`${sep}app.asar${sep}`);
+  // Electron ships skills beside the archive, regardless of the chunk depth.
+  const candidates = archive >= 0 ? [resolve(path.slice(0, archive + 1), "skills")] : [
+    resolve(path, "..", "..", "..", "skills"),
+    resolve(path, "..", "..", "skills"),
+  ];
+  const root = candidates.find(existsSync);
+  return root ? [root] : [];
 }
 
 /** True for a markdown file inside the bundled skills roots. */

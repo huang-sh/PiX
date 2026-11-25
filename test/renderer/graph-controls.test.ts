@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, onMounted, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
+import { useCanvasStore } from "../../src/renderer/stores/canvas";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
@@ -30,7 +31,7 @@ function setup() {
   const viewport = { x: 0, y: 0, zoom: 0.4 };
   const setCenter = vi.fn(async () => true);
   const findNode = vi.fn<() => { dimensions: { width: number; height: number }; handleBounds: { source: []; target: [] } } | undefined>(() => undefined);
-  const store = { getViewport: () => viewport, setCenter, findNode,
+  const store = { getViewport: () => viewport, setViewport: vi.fn(async () => true), setCenter, findNode,
     dimensions: ref({ width: 800, height: 600 }) };
   const VueFlow = defineComponent({
     name: "VueFlow", emits: ["paneReady"], setup(_, { emit }) { onMounted(() => emit("paneReady", store)); },
@@ -43,6 +44,52 @@ function setup() {
 
 describe("graph viewport controls", () => {
   beforeEach(() => { vi.mocked(window.pix!.invoke).mockReset().mockResolvedValue({}); });
+
+  it("keeps Pixie input focus when restoring the viewport of an empty canvas", async () => {
+    const { layout, setCenter } = setup();
+    useSessionStore().current!.projection = projectSession([], null);
+    await flushPromises();
+    setCenter.mockClear();
+    const surface = document.body.appendChild(document.createElement("div"));
+    const pixieInput = surface.appendChild(document.createElement("textarea"));
+    const draft = surface.appendChild(document.createElement("div"));
+    draft.className = "draft-node";
+    draft.appendChild(document.createElement("textarea"));
+    try {
+      pixieInput.focus();
+      layout.mode = "pixie";
+      await flushPromises();
+      expect(setCenter).not.toHaveBeenCalled();
+      layout.setPixiePreviewOpen(true);
+      await flushPromises();
+      expect(setCenter).toHaveBeenCalled();
+      expect(document.activeElement).toBe(pixieInput);
+    } finally {
+      surface.remove();
+    }
+  });
+
+  it("opens the Pixie branch overlay without pinning or closing Canvas columns", async () => {
+    const { layout } = setup();
+    const session = useSessionStore();
+    const nodeId = session.current!.projection.nodes[0]!.id;
+    session.current!.graph = { id: "C:/tmp/controls.jsonl", epoch: "test", revision: 1, branchCount: 0, runs: [] };
+    layout.chatColumns = [nodeId];
+    layout.layout.widths.chat = 640;
+    layout.mode = "pixie";
+    await flushPromises();
+    const canvas = useCanvasStore();
+    const { context } = await canvas.execute({ action: "inspect" }) as { context: string };
+
+    await expect(canvas.execute({ action: "openPanel", context, nodeId })).resolves.toMatchObject({ chatColumns: [] });
+    expect(layout.chatCollapsed).toBe(false);
+    expect(session.focusedNode).toBe(nodeId);
+    expect(layout.layout.collapsed.chat).toBe(true);
+    await canvas.execute({ action: "closePanel", context, nodeId });
+    expect(layout.chatCollapsed).toBe(true);
+    expect(layout.chatColumns).toEqual([nodeId]);
+    expect(layout.layout.widths.chat).toBe(640);
+  });
 
   it("generates an archive for the current graph from the toolbar", async () => {
     const { wrapper } = setup();
@@ -116,6 +163,36 @@ describe("graph viewport controls", () => {
     await button.trigger("click"); await flushPromises();
     expect(layout.layout.minimap).toBe(false);
     expect(wrapper.find('.test-minimap').exists()).toBe(false);
+  });
+
+  it.each([false, true])("shows the compact minimap in Pixie without changing Canvas preference (%s)", async canvasMinimap => {
+    const { wrapper, layout } = setup();
+    layout.layout.minimap = canvasMinimap;
+    layout.mode = "pixie";
+    await flushPromises();
+    const canvas = useCanvasStore();
+    const { context, minimap } = await canvas.execute({ action: "inspect", include: ["layout"] }) as
+      { context: string; minimap: boolean };
+    expect(minimap).toBe(false);
+    await expect(canvas.execute({ action: "minimap", context, enabled: false })).resolves.toMatchObject({ enabled: false });
+    expect(layout.pixiePreviewOpen).toBe(false);
+
+    await expect(canvas.execute({ action: "minimap", context, enabled: true })).resolves.toMatchObject({ enabled: true });
+    expect(layout.pixiePreviewOpen).toBe(true);
+    expect(wrapper.get(".test-minimap").attributes("width")).toBe("120");
+    await expect(canvas.execute({ action: "inspect", include: ["layout"] })).resolves.toMatchObject({ minimap: true });
+    await expect(canvas.execute({ action: "minimap", context, enabled: false })).resolves.toMatchObject({ enabled: false });
+    expect(wrapper.find(".test-minimap").exists()).toBe(false);
+
+    await canvas.execute({ action: "minimap", context, enabled: true });
+    layout.setPixiePreviewOpen(false);
+    await canvas.execute({ action: "inspect", include: ["layout"] });
+    expect(layout.minimapEnabled).toBe(false);
+    layout.mode = "canvas";
+    await flushPromises();
+    expect(wrapper.find(".test-minimap").exists()).toBe(canvasMinimap);
+    expect(layout.layout.minimap).toBe(canvasMinimap);
+    expect(window.pix!.invoke).not.toHaveBeenCalledWith("layout.save", expect.anything());
   });
 
   it("colors running minimap nodes with the standalone running token, not an accent shade", async () => {

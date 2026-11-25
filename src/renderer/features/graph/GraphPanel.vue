@@ -15,7 +15,7 @@ import {
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { MiniMap } from "@vue-flow/minimap";
 import GraphOverview from "./GraphOverview.vue";
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
 import type { ComposerDraft } from "../../components/PromptComposer.vue";
@@ -44,6 +44,7 @@ type RenderNode = Node & { dimensions?: Dimensions; handleBounds?: FlowNode["han
 const nodes = shallowRef<RenderNode[]>([]);
 const edges = shallowRef<Edge[]>([]);
 const flow = shallowRef<VueFlowStore>();
+const graphVisible = computed(() => layout.mode === "canvas" || layout.pixiePreviewOpen);
 // Vue Flow updates computedPosition in mounted node components only. Keep
 // offscreen nodes in sync too, so visibility checks and edges use the new layout.
 watch(nodes, items => {
@@ -99,7 +100,11 @@ const DRAFT_SIZE = { width: 440, height: 320 };
 const booted = ref(false);
 const deleteError = ref("");
 const reopenError = ref("");
-const graphFilter = ref<GraphFilter>("all");
+const graphFilters = reactive<Record<typeof layout.mode, GraphFilter>>({ canvas: "all", pixie: "all" });
+const graphFilter = computed({
+  get: () => graphFilters[layout.mode],
+  set: (filter: GraphFilter) => { graphFilters[layout.mode] = filter; },
+});
 const filterIds = computed(() => graphFilterIds(projection.value?.nodes ?? [], graphFilter.value));
 const filterCount = computed(() => (projection.value?.nodes ?? []).filter(node => matchesGraphFilter(node, graphFilter.value)).length);
 const labelTarget = ref<{ entryId: string; path: string }>();
@@ -107,7 +112,7 @@ const labelText = ref("");
 const labelError = ref("");
 const labelSaving = ref(false);
 function labelKeydown(event: KeyboardEvent) {
-  if (layout.screen !== "workbench" || shortcutForEvent(event, layout.settings?.app.keyboardShortcuts) !== "editLabel") return;
+  if (!graphVisible.value || layout.screen !== "workbench" || shortcutForEvent(event, layout.settings?.app.keyboardShortcuts) !== "editLabel") return;
   const node = session.selectedNode;
   if (!node || !canEditLabel(node)) return;
   event.preventDefault();
@@ -136,7 +141,11 @@ async function saveLabel() {
   } catch (error) { labelError.value = String(error instanceof Error ? error.message : error); }
   finally { labelSaving.value = false; }
 }
-watch(sessionKey, () => { labelTarget.value = undefined; graphFilter.value = "all"; });
+watch(sessionKey, () => {
+  labelTarget.value = undefined;
+  graphFilters.canvas = "all";
+  graphFilters.pixie = "all";
+});
 const searchOpen = ref(false);
 const searchQuery = ref("");
 // A plain click highlights a card without rebinding the chat panel — only a
@@ -668,16 +677,18 @@ async function select(id: string, openChat = false) {
   const request = ++selectionRequest;
   centerRequest++;
   const current = session.current?.session.path;
+  const mode = layout.mode;
   await session.selectNode(id);
+  if (mode !== layout.mode || !graphVisible.value) return;
   if (openChat && graphFilter.value !== "all" && !filterIds.value.has(id)) graphFilter.value = "all";
-  const openingChat = openChat && layout.layout.collapsed.chat;
+  const openingChat = openChat && layout.chatCollapsed;
   if (openingChat) {
     void layout.setCollapsed("chat", false);
     await nextTick();
     await whenTransitionsSettle(isPanelElement);
   }
   if (request !== selectionRequest || current !== session.current?.session.path || session.focusedNode !== id) return;
-  if (!focusNodeVisible()) await center(id, false, false);
+  if (!focusNodeVisible()) await center(id, { animate: false });
 }
 
 async function deleteNode(id: string, propagate = false) {
@@ -691,7 +702,7 @@ async function deleteNode(id: string, propagate = false) {
     // the surviving focus moved out of view, and yield to navigation during IO.
     await nextTick();
     if (request === centerRequest && view === session.viewRequest && key === sessionKey.value && !focusNodeVisible())
-      await center(defaultFocusId(), false, false);
+      await center(defaultFocusId(), { animate: false });
   } catch (error) { deleteError.value = String(error); if (propagate) throw error; }
 }
 
@@ -760,7 +771,7 @@ async function reopenSession() {
   finally { reopeningSession.value = false; }
 }
 
-async function compose(id: string | null, direction?: BranchDirection) {
+async function compose(id: string | null, direction?: BranchDirection, focusDraft = true) {
   ++retryRequest;
   if (draftParent.value !== id) resetDraft();
   draftOrder = direction === "up" ? -++orderSequence : direction === "down" ? ++orderSequence : 0;
@@ -769,7 +780,7 @@ async function compose(id: string | null, direction?: BranchDirection) {
   draftModel.value = node?.footer?.model ?? session.current?.runtime.model ?? null;
   draftThinking.value = undefined;
   rebuild();
-  await center(`draft:${id ?? "root"}`, true);
+  await center(`draft:${id ?? "root"}`, { ensureReadable: true, focusDraft });
 }
 
 async function setDraftModel(model: RuntimeModel) {
@@ -788,7 +799,7 @@ function setDraftThinking(level: string, explicit: boolean) {
 // submitting grows a sibling branch and the failed turn stays untouched. A
 // failed root turn has no earlier parent; its draft attaches to itself, which
 // continues that branch — the failure remains visible in the history either way.
-async function retryTurn(id: string) {
+async function retryTurn(id: string, focusDraft = true) {
   const node = projection.value?.nodes.find((item) => item.id === id);
   if (!node) return;
   const graph = session.current?.graph;
@@ -830,7 +841,7 @@ async function retryTurn(id: string) {
   draftThinking.value = undefined;
   draftState.value = { ...emptyDraft(), text: content.user, images };
   rebuild();
-  await center(`draft:${parent}`, true);
+  await center(`draft:${parent}`, { ensureReadable: true, focusDraft });
 }
 
 async function toggleSearch() {
@@ -912,13 +923,13 @@ async function submitDraft(text: string, images?: PromptImage[]) {
   }
   if (session.current?.graph) {
     resetDraft(); rebuild();
-    await center(session.focusedNode ?? undefined, true);
+    await center(session.focusedNode ?? undefined, { ensureReadable: true });
     return true;
   }
   const acceptedId = acceptSubmittedNode();
   if (acceptedId) {
     rebuild();
-    await center(acceptedId, true);
+    await center(acceptedId, { ensureReadable: true });
   }
   return true;
 }
@@ -941,7 +952,7 @@ async function tidy() {
   // Reset coordinates while retaining the original turn's identity and order.
   for (const submission of submissions.values()) delete submission.position;
   rebuild();
-  await center(defaultFocusId(), true);
+  await center(defaultFocusId(), { ensureReadable: true });
 }
 
 function defaultFocusId() {
@@ -952,10 +963,13 @@ function defaultFocusId() {
 }
 
 const isPanelElement = (target: Element) => target.matches(".workbench-splitter > [data-panel], .navigator-container");
+const viewportKey = (key: string, mode = layout.mode) => `${mode}:${key}`;
 
-async function center(id = defaultFocusId(), ensureReadable = false, animate = true) {
+async function center(id = defaultFocusId(), options: { ensureReadable?: boolean; animate?: boolean; focusDraft?: boolean } = {}) {
+  const mode = layout.mode;
+  const { ensureReadable = false, animate = true, focusDraft = mode === "canvas" } = options;
   const request = ++centerRequest;
-  if (!flow.value || !id) return;
+  if (!graphVisible.value || !flow.value || !id) return;
   await nextTick();
   await nextFrame();
   if (ensureReadable) await whenTransitionsSettle(isPanelElement);
@@ -967,37 +981,41 @@ async function center(id = defaultFocusId(), ensureReadable = false, animate = t
   // size when centering, rather than falling back to an inaccurate card estimate.
   const size = node?.dimensions ?? cached?.dimensions;
   if (!position) return;
-  const zoom = flow.value.getViewport().zoom;
   const viewport = flow.value.getViewport();
   const pane = flow.value.dimensions.value;
-  const distant = Math.hypot(position.x * zoom + viewport.x - pane.width / 2,
-    position.y * zoom + viewport.y - pane.height / 2) > Math.hypot(pane.width, pane.height) * 2;
+  const nodeWidth = size?.width || (id.startsWith("draft:") ? DRAFT_SIZE.width : 320);
+  const nodeHeight = size?.height || (id.startsWith("draft:") ? DRAFT_SIZE.height : 146);
+  let zoom = ensureReadable ? Math.max(viewport.zoom, readableZoom) : viewport.zoom;
+  if (layout.mode === "pixie" && pane.width > 0 && pane.height > 0) {
+    const fitZoom = Math.max(0.25, Math.min((pane.width - 24) / nodeWidth, (pane.height - 24) / nodeHeight));
+    zoom = Math.min(zoom, fitZoom);
+  }
+  const distant = Math.hypot(position.x * viewport.zoom + viewport.x - pane.width / 2,
+    position.y * viewport.zoom + viewport.y - pane.height / 2) > Math.hypot(pane.width, pane.height) * 2;
   await flow.value.setCenter(
-    position.x + (size?.width || (id.startsWith("draft:") ? DRAFT_SIZE.width : 320)) / 2,
-    position.y + (size?.height || (id.startsWith("draft:") ? DRAFT_SIZE.height : 146)) / 2,
+    position.x + nodeWidth / 2,
+    position.y + nodeHeight / 2,
     // D3's zoom interpolation zooms far out between distant nodes, transiently
     // mounting thousands of cards. Jump directly across large branches.
-    { zoom: ensureReadable ? Math.max(zoom, readableZoom) : zoom, duration: animate && !distant ? 280 : 0 },
+    { zoom, duration: animate && !distant ? 280 : 0 },
   );
-  if (request !== centerRequest) return;
-  if (id.startsWith("draft:"))
+  if (request !== centerRequest || mode !== layout.mode) return;
+  if (focusDraft && id.startsWith("draft:"))
     document.querySelector<HTMLTextAreaElement>(".draft-node textarea")?.focus({ preventScroll: true });
 }
 
-watch(graphFilter, async mode => {
-  if (mode === "all") return;
-  const target = projection.value?.nodes.find(node => matchesGraphFilter(node, mode));
-  if (target) await center(target.id, true, false);
+watch([graphFilter, () => layout.mode], async ([filter, mode], [, previousMode]) => {
+  if (mode !== previousMode || filter === "all") return;
+  const target = projection.value?.nodes.find(node => matchesGraphFilter(node, filter));
+  if (target) await center(target.id, { ensureReadable: true, animate: false });
 }, { flush: "post" });
 
 // A session switch resumes that session's remembered viewport instead of
 // re-centering; sessions seen for the first time still focus their active node.
 async function restoreView() {
-  const saved = rememberedViewports.get(sessionKey.value);
-  if (!saved) {
-    void center(defaultFocusId(), true);
-    return;
-  }
+  if (!graphVisible.value) return;
+  const saved = rememberedViewports.get(viewportKey(sessionKey.value));
+  if (!saved) return center(defaultFocusId(), { ensureReadable: true });
   // Cancel any in-flight centering so it cannot override the restore. A 1ms
   // transition is visually instant, but it interrupts a running 280ms center
   // animation (d3 same-name transitions), so the restore is the final word.
@@ -1006,6 +1024,24 @@ async function restoreView() {
   if (request !== centerRequest || !flow.value) return;
   await flow.value.setViewport(saved, { duration: 1 });
 }
+
+let restoringModeViewport: number | undefined;
+watch([() => layout.mode, graphVisible], async ([, visible], [previous, wasVisible]) => {
+  const request = ++centerRequest;
+  const view = flow.value;
+  const key = sessionKey.value;
+  if (!view || !session.current) return;
+  // Store only viewports the user could see. A hidden preview still measures.
+  if (wasVisible && restoringModeViewport === undefined) rememberedViewports.set(viewportKey(key, previous), view.getViewport());
+  if (!visible) return;
+  restoringModeViewport = request;
+  try {
+    await whenTransitionsSettle(isPanelElement);
+    if (request === centerRequest && view === flow.value && key === sessionKey.value) await restoreView();
+  } finally {
+    if (restoringModeViewport === request) restoringModeViewport = undefined;
+  }
+}, { flush: "sync" });
 
 // The minimap colors nodes by the same running flag the pane cards use.
 // Only prompt nodes carry the flag, so gate on the node type: draft nodes
@@ -1027,15 +1063,14 @@ function navigateMinimap({ position }: { position: { x: number; y: number } }) {
   void flow.value.setCenter(position.x, position.y, { zoom: flow.value.getViewport().zoom });
 }
 
-function focusNodeVisible(id = defaultFocusId()) {
-  if (!id || !flow.value) return true;
+function focusNodeVisible(id = defaultFocusId(), pane = flow.value?.dimensions.value) {
+  if (!graphVisible.value || !id || !flow.value || !pane) return true;
   const node = flow.value.findNode(id);
   const cached = nodes.value.find(node => node.id === id);
   const position = node?.computedPosition ?? cached?.position;
   const size = node?.dimensions ?? cached?.dimensions;
   if (!position || !size?.width || !size.height) return false;
   const viewport = flow.value.getViewport();
-  const pane = flow.value.dimensions.value;
   const left = position.x * viewport.zoom + viewport.x;
   const top = position.y * viewport.zoom + viewport.y;
   const right = left + size.width * viewport.zoom;
@@ -1052,14 +1087,15 @@ let recenterPending = false;
 watch(
   () => flow.value?.dimensions.value,
   (size, previous) => {
-    if (!booted.value || !size || !previous) return;
+    if (!graphVisible.value || !booted.value || !size || !previous) return;
     if (Math.abs(size.width - previous.width) < 1 && Math.abs(size.height - previous.height) < 1) return;
-    if (recenterPending) return;
+    if (restoringModeViewport !== undefined || recenterPending || !focusNodeVisible(defaultFocusId(), previous)) return;
     recenterPending = true;
+    const request = centerRequest;
     void whenTransitionsSettle(isPanelElement).then(() => {
       recenterPending = false;
-      if (focusNodeVisible()) return;
-      void center(defaultFocusId(), false, false);
+      if (request !== centerRequest || restoringModeViewport !== undefined || focusNodeVisible()) return;
+      void center(defaultFocusId(), { animate: false });
     });
   },
 );
@@ -1080,11 +1116,12 @@ async function ready(store: VueFlowStore) {
         new Promise<void>((resolve) => setTimeout(resolve, 2000)),
       ]);
     }
+    if (!graphVisible.value) return;
     // A remount (project switch) re-enters the remembered viewport instead of
     // resetting to the active node; first views still center on it.
-    const remembered = rememberedViewports.get(sessionKey.value);
+    const remembered = rememberedViewports.get(viewportKey(sessionKey.value));
     if (remembered) await store.setViewport(remembered);
-    else await center(defaultFocusId(), true, false);
+    else await center(defaultFocusId(), { ensureReadable: true, animate: false });
   } finally {
     booted.value = true;
   }
@@ -1102,6 +1139,7 @@ function holdsPanelModifier(event: NodeMouseEvent) {
 
 function openChatColumn(id: string) {
   if (id.startsWith("draft:") || id.startsWith("pending:") || !session.current?.graph) return;
+  if (layout.mode === "pixie") return select(id, true);
   // One panel per branch: a column pinned to another node on the same
   // root-to-node path shows a subset of this node's history, so retarget it
   // instead of opening a redundant column beside it.
@@ -1124,7 +1162,7 @@ function nodeClicked(event: NodeMouseEvent) {
   // Any single click, Ctrl held or not, only highlights — the Ctrl gesture
   // for side columns lives on the double-click.
   session.highlightedNode = event.node.id;
-  if (!focusNodeVisible(event.node.id)) void center(event.node.id, false, false);
+  if (!focusNodeVisible(event.node.id)) void center(event.node.id, { animate: false });
 }
 
 // A plain double-click reveals the node in the primary chat panel; holding
@@ -1193,19 +1231,22 @@ watch(
     // carry at least the draft card, so empty means torn down.
     if (changedSession && activeSession !== undefined && nodes.value.length) {
       const viewport = flow.value?.getViewport();
-      if (viewport) rememberedViewports.set(activeSession, viewport);
+      if (viewport && graphVisible.value) rememberedViewports.set(viewportKey(activeSession), viewport);
       rememberedLayouts.set(activeSession, new Map(dragged));
       rememberedGeometry.set(activeSession, new Map(layoutGeometry));
     }
     const submittedNode = acceptSubmittedNode();
     rebuild();
-    if (submittedNode) void center(submittedNode, true);
+    if (submittedNode) void center(submittedNode, { ensureReadable: true });
     else if (changedSession) void restoreView();
   },
   { immediate: true },
 );
 
-const revealNode = (id: string) => select(id, true);
+const revealNode = (id: string, openChat = true) => {
+  if (!filterIds.value.has(id)) graphFilter.value = "all";
+  return select(id, openChat);
+};
 const unregisterCanvas = useCanvasStore().register(createCanvasActions({
   context: () => canvasContext.value,
   draft: () => ({ visible: nodes.value.some(node => node.type === "draft"), parentId: draftParent.value ?? null,
@@ -1215,7 +1256,8 @@ const unregisterCanvas = useCanvasStore().register(createCanvasActions({
   positions: () => nodes.value.map(node => ({ id: node.id, ...node.position })),
   filter: () => graphFilter.value,
   search: () => ({ text: searchQuery.value, hits: searchHits.value }),
-  compose, rebuild, model: setDraftModel, thinking: level => setDraftThinking(level, true), cancel: cancelDraft,
+  compose: (id, direction) => compose(id, direction, layout.mode === "canvas"),
+  rebuild, model: setDraftModel, thinking: level => setDraftThinking(level, true), cancel: cancelDraft,
   submit: async () => {
     const draft = draftState.value;
     const { text, images } = composerSubmission(draft);
@@ -1223,7 +1265,7 @@ const unregisterCanvas = useCanvasStore().register(createCanvasActions({
     try { return await submitDraft(text, images); }
     finally { draft.busy = false; }
   },
-  retry: retryTurn, select: revealNode, openPanel: openChatColumn,
+  retry: id => retryTurn(id, layout.mode === "canvas"), select: revealNode, openPanel: openChatColumn,
   delete: id => deleteNode(id, true), export: id => exportSession(id, "descendants", true),
   canLabel: id => { const node = projection.value?.nodes.find(node => node.id === id); return Boolean(node && canEditLabel(node)); },
   setFilter: filter => { graphFilter.value = filter; },
@@ -1236,9 +1278,10 @@ const unregisterCanvas = useCanvasStore().register(createCanvasActions({
   },
   setViewport: async viewport => {
     if (!flow.value) throw new Error("The canvas viewport is not ready");
+    centerRequest++;
     return flow.value.setViewport(viewport);
   },
-  center: id => center(id, true), tidy,
+  center: id => center(id, { ensureReadable: true }), tidy,
 }), revealNode);
 onBeforeUnmount(unregisterCanvas);
 </script>
@@ -1251,15 +1294,16 @@ onBeforeUnmount(unregisterCanvas);
         {{ t('graph.reopenSession') }}
       </Button>
     </div>
-    <div v-if="!session.current && !preparingSession" class="graph-empty">
-      <div aria-hidden="true"><Network :size="64" :stroke-width="1.6" /></div>
-      <span>
-        {{ t("graph.empty") }}
-      </span>
-      <Button :disabled="session.loading" :aria-busy="session.loading" @click="emit('newSession')">
-        {{ t(session.loading ? "graph.startingSession" : "graph.newSession") }}
-      </Button>
-    </div>
+    <template v-if="!session.current && !preparingSession">
+      <p v-if="layout.mode === 'pixie'" class="pixie-canvas-empty">{{ t("pixie.canvasPreviewEmpty") }}</p>
+      <div v-else class="graph-empty">
+        <div aria-hidden="true"><Network :size="64" :stroke-width="1.6" /></div>
+        <span>{{ t("graph.empty") }}</span>
+        <Button :disabled="session.loading" :aria-busy="session.loading" @click="emit('newSession')">
+          {{ t(session.loading ? "graph.startingSession" : "graph.newSession") }}
+        </Button>
+      </div>
+    </template>
 
     <VueFlow
       v-else
@@ -1287,62 +1331,66 @@ onBeforeUnmount(unregisterCanvas);
         <PromptNode v-bind="props" :selected="(session.highlightedNode || session.focusedNode) === props.id" />
       </template>
       <template #node-draft="props">
-        <DraftNode v-bind="props" />
+        <DraftNode v-bind="props" :autofocus="layout.mode === 'canvas'" />
       </template>
       <MiniMap
-        v-if="layout.layout.minimap && nodes.length < 500"
+        v-if="layout.minimapEnabled && graphVisible && nodes.length < 500"
         pannable
         zoomable
+        :width="layout.mode === 'pixie' ? 120 : undefined"
+        :height="layout.mode === 'pixie' ? 90 : undefined"
         :node-color="minimapNodeColor"
         mask-color="color-mix(in srgb, var(--surface) 72%, transparent)"
         :aria-label="t('graph.minimapLabel')"
         @click="navigateMinimap"
       />
-      <GraphOverview v-if="layout.layout.minimap && nodes.length >= 500" :nodes="filteredGraph.nodes" :highlight="searchHitIds.size ? searchHitIds : undefined" />
+      <GraphOverview v-if="layout.minimapEnabled && graphVisible && nodes.length >= 500" :nodes="filteredGraph.nodes" :highlight="searchHitIds.size ? searchHitIds : undefined" />
     </VueFlow>
 
     <p v-if="graphFilter !== 'all' && !filterCount" class="graph-filter-empty" role="status">{{ t("graph.filterEmpty") }}</p>
-    <nav class="graph-controls">
-      <Button variant="ghost" size="icon" data-action="archive-conversation"
+    <nav v-if="layout.mode === 'canvas' || graphFilter !== 'all'" class="graph-controls">
+      <Button v-if="layout.mode === 'canvas'" variant="ghost" size="icon" data-action="archive-conversation"
         :disabled="!session.current?.graph || !session.current.runtime.available || archiveBusy || session.deletingNode"
         :aria-label="t('graph.archive.generate')" :title="t('graph.archive.generate')" @click="generateArchive"
       ><BookOpen :size="15" /></Button>
       <select v-model="graphFilter" data-action="graph-filter" :aria-label="t('graph.filterLabel')" class="graph-filter">
         <option v-for="mode in GRAPH_FILTERS" :key="mode" :value="mode">{{ t(`graph.filters.${mode}`) }}</option>
       </select>
-      <div v-if="searchOpen" class="graph-search nodrag nowheel" @mousedown.stop @wheel.stop>
-        <input
-          ref="searchInput"
-          v-model="searchQuery"
-          type="text"
-          data-action="graph-search-input"
-          :placeholder="t('graph.searchPlaceholder')"
-          :title="t('graph.searchNavigate')"
-          @keydown.enter.prevent="stepSearch($event.shiftKey)"
-          @keydown.esc.stop.prevent="toggleSearch"
-        />
-        <span class="graph-search-count">{{ searchCount }}</span>
-      </div>
-      <Button
-        variant="ghost"
-        size="icon"
-        :aria-expanded="searchOpen"
-        :aria-label="t('graph.searchLabel')"
-        :title="t('graph.searchLabel')"
-        @click="toggleSearch"
-      ><Search :size="15" /></Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        :aria-pressed="layout.layout.minimap"
-        :aria-label="t('graph.toggleMinimap')"
-        :title="t('graph.toggleMinimap')"
-        @click="layout.toggleMinimap()"
-      ><MapIcon :size="15" /></Button>
-      <Button variant="ghost" size="icon" :aria-label="t('graph.tidyLayout')" :title="t('graph.tidyLayout')" @click="tidy()"><Focus :size="15" /></Button>
+      <template v-if="layout.mode === 'canvas'">
+        <div v-if="searchOpen" class="graph-search nodrag nowheel" @mousedown.stop @wheel.stop>
+          <input
+            ref="searchInput"
+            v-model="searchQuery"
+            type="text"
+            data-action="graph-search-input"
+            :placeholder="t('graph.searchPlaceholder')"
+            :title="t('graph.searchNavigate')"
+            @keydown.enter.prevent="stepSearch($event.shiftKey)"
+            @keydown.esc.stop.prevent="toggleSearch"
+          />
+          <span class="graph-search-count">{{ searchCount }}</span>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          :aria-expanded="searchOpen"
+          :aria-label="t('graph.searchLabel')"
+          :title="t('graph.searchLabel')"
+          @click="toggleSearch"
+        ><Search :size="15" /></Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          :aria-pressed="layout.minimapEnabled"
+          :aria-label="t('graph.toggleMinimap')"
+          :title="t('graph.toggleMinimap')"
+          @click="layout.toggleMinimap()"
+        ><MapIcon :size="15" /></Button>
+        <Button variant="ghost" size="icon" :aria-label="t('graph.tidyLayout')" :title="t('graph.tidyLayout')" @click="tidy()"><Focus :size="15" /></Button>
+      </template>
     </nav>
 
-    <footer class="graph-footer">
+    <footer v-if="layout.mode === 'canvas'" class="graph-footer">
       <span v-if="graphFilter !== 'all'">{{ t("graph.filterCount", { n: filterCount }) }}</span>
       <span>{{ t("graph.turnsLinks", { turns: projection?.nodes.length ?? 0, links: projection?.edges.length ?? 0 }) }}</span>
       <span>{{ t("graph.activeBranch", { n: projection?.activeBranchNodeIds.length ?? 0 }) }}</span>

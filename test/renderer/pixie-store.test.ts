@@ -52,6 +52,35 @@ describe("pixie store", () => {
     expect(pixie.error).toMatch(/invalid session snapshot/i);
   });
 
+  it("ignores a late task list from the previous Pixie conversation", async () => {
+    const pixie = usePixieStore();
+    const first = snapshot("a1");
+    pixie.applySnapshot(first);
+    const row = { id: "task", purpose: "Run checks", state: "running", revision: 1,
+      createdAt: first.session.created, updatedAt: first.session.modified,
+      destination: { taskId: "task", projectId: "local:/work", sessionPath: "/work/task.jsonl", purpose: "Run checks" } } as const;
+    let finishEarlier!: () => void;
+    const invoke = vi.spyOn(desktop, "invoke")
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finishEarlier = () => resolve({ tasks: [{ ...row, id: "old-task" }] });
+      }))
+      .mockResolvedValueOnce({ tasks: [row, { ...row, id: "unscoped", destination: undefined }] });
+    const earlier = pixie.loadTasks();
+
+    const second = snapshot("b1");
+    second.session.id = "another-conversation";
+    pixie.applySnapshot(second);
+    expect(pixie.tasks).toEqual([]);
+    await pixie.loadTasks();
+    finishEarlier();
+    await earlier;
+
+    expect(invoke).toHaveBeenNthCalledWith(1, "pixie.tasks", { conversationId: first.session.id });
+    expect(invoke).toHaveBeenNthCalledWith(2, "pixie.tasks", { conversationId: second.session.id });
+    expect(pixie.tasks).toEqual([row]);
+    expect(pixie.tasksLoading).toBe(false);
+  });
+
   beforeEach(() => setActivePinia(createPinia()));
   afterEach(() => vi.restoreAllMocks());
 
@@ -236,7 +265,7 @@ describe("pixie store", () => {
     expect(pixie.snapshot).toBeUndefined();
   });
 
-  it("keeps a listing failure inside the picker and clears it on the next load", async () => {
+  it("keeps a listing failure inside the sidebar and clears it on the next load", async () => {
     const pixie = usePixieStore();
     vi.spyOn(desktop, "invoke").mockImplementation(async route => {
       if (route === "pixie.sessions") throw new Error("listing down");
@@ -245,7 +274,7 @@ describe("pixie store", () => {
 
     await pixie.loadSessions();
 
-    // The conversation itself stays usable: the card's error strip is untouched.
+    // The conversation itself stays usable: the chat error strip is untouched.
     expect(pixie.sessionsError).toBe("listing down");
     expect(pixie.error).toBe("");
 
@@ -260,5 +289,25 @@ describe("pixie store", () => {
     expect(pixie.sessionsError).toBe("");
     expect(pixie.sessions).toHaveLength(1);
     expect(pixie.sessions[0]!.active).toBe(true);
+  });
+
+  it("keeps the latest sidebar list when an earlier refresh finishes late", async () => {
+    const pixie = usePixieStore();
+    const row = { ...snapshot("a1").session, active: true };
+    let finishEarlier!: () => void;
+    vi.spyOn(desktop, "invoke")
+      .mockImplementationOnce(() => new Promise(resolve => {
+        finishEarlier = () => resolve({ sessions: [] });
+      }))
+      .mockResolvedValueOnce({ sessions: [row] });
+
+    const earlier = pixie.loadSessions();
+    expect(pixie.sessionsLoading).toBe(true);
+    await pixie.loadSessions();
+    expect(pixie.sessionsLoading).toBe(false);
+    finishEarlier();
+    await earlier;
+
+    expect(pixie.sessions).toEqual([row]);
   });
 });

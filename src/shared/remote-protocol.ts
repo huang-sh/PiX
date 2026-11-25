@@ -1,11 +1,10 @@
 import { desktopRoutes, type RemoteDesktopRoute } from "./contracts.js";
-import type { DesktopEvent, DesktopRoute } from "./types.js";
+import type { HostEvent } from "./host-protocol.js";
+import type { DesktopRoute } from "./types.js";
 
 // Installers compare protocol and product version so outdated hosts are upgraded.
 export const PIX_REMOTE_PROTOCOL = 24;
 export const PIX_HOST_VERSION = "0.1.0";
-// Session snapshots and broker contexts include base64 images from prior turns.
-export const MAX_REMOTE_PAYLOAD = 128 * 1024 * 1024;
 
 const hostRoutes = ["host.activity", "host.shutdown"] as const;
 export type ProjectRoute = RemoteDesktopRoute | typeof hostRoutes[number];
@@ -50,6 +49,8 @@ export interface HostHello {
   workActivity?: boolean;
   /** Acknowledges idle shutdown only after workspace resources have been released. */
   shutdownAck?: boolean;
+  /** Supports persisted request status and cold branch-window reads. */
+  requestStatus?: boolean;
 }
 
 export interface HostActivity {
@@ -62,12 +63,6 @@ export interface HostActivity {
 
 export function hasHostWork(activity: HostActivity) {
   return Boolean(activity.running || activity.pending || activity.commands || activity.terminalUnknown);
-}
-
-export interface HostEvent {
-  type: "event";
-  sequence: number;
-  event: DesktopEvent;
 }
 
 export type ModelOperation = "stream" | "streamSimple" | "generateImages" | "classify";

@@ -7,7 +7,7 @@ import {
   KeybindingsManager, TUI_KEYBINDINGS, matchesKey,
 } from "@earendil-works/pi-tui";
 import type { HostClient } from "../host/client.js";
-import type { SessionSnapshot, SessionSummary } from "../shared/types.js";
+import type { PixieTaskRow, SessionSnapshot, SessionSummary } from "../shared/types.js";
 import { Conversation, getMarkdownTheme, getSelectListTheme, initTheme, UserMessageComponent } from "./tui.js";
 
 export interface PixieOptions { json?: boolean; liveCanvas?: boolean; cwd?: string }
@@ -22,11 +22,6 @@ export function pixieEvents(client: HostClient, handle: (event: PixieEvent) => v
 }
 
 const canvasMode = (options: PixieOptions) => options.liveCanvas ? "live" : "headless";
-
-interface PixieTaskRow {
-  id: string; state: string; revision: number; parentTaskId?: string; nodeId?: string;
-  error?: string; notification?: string; purpose: string; createdAt: string; updatedAt: string;
-}
 
 export async function pixieTasks(client: HostClient, json?: boolean) {
   const { tasks } = await client.invoke<{ tasks: PixieTaskRow[] }>("pixie.tasks");

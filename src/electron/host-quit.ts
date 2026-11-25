@@ -41,7 +41,7 @@ export async function quitWithHost(options: HostQuitOptions): Promise<boolean> {
       if (host && !host.verified) throw new Error(state.error ?? (zh ? "无法验证后台，请稍后重试。" : "Cannot verify the host. Try again later."));
       let force = false;
       const others = Math.max(0, (host?.clients ?? 0) - (state.connected ? 1 : 0));
-      if (host && (host.stopping || host.running || host.pending || host.remoteConnections || host.commands || host.terminals || others)) {
+      if (host && (host.running || host.pending || host.remoteConnections || host.commands || host.terminals || others)) {
         const response = await options.show({ type: "warning", title: "PiX",
           message: zh ? "终止任务并完全退出 PiX？" : "Interrupt work and quit PiX completely?",
           detail: zh ? `${host.stopping ? "后台正在退出，清理尚未完成。\n" : ""}运行中的任务：${host.running ?? 0}\n等待中的任务：${host.pending ? "有" : "无"}\n终端命令：${host.commands ?? 0}\n终端会话：${host.terminals ?? 0}\n其他客户端：${others}\n远程连接：${host.remoteConnections ?? 0}\n\n退出会停止本机后台，中断本地任务和终端命令，并关闭其他 PiX 窗口、断开客户端。已保存的会话保留，未保存内容可能丢失。远程任务可能继续运行。\n\n如需等待任务完成，请取消，完成后再退出。`

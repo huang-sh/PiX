@@ -24,7 +24,7 @@ export const NOTICE_AUTO_DISMISS_MS = 6000;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
 const defaultLayout = (): LayoutState => ({
-  version: 4,
+  version: 5,
   navigatorPinned: false,
   activityBarPinned: true,
   widths: { navigator: 248, chat: 356, content: 320, settings: 260 },
@@ -37,9 +37,11 @@ export const useLayoutStore = defineStore("layout", {
   state: () => ({
     hydrated: false,
     panelsSettled: false,
-    // Space-driven folds are temporary; explicit panel actions cancel restoration.
-    spaceCollapsed: [] as PanelId[],
     screen: "workbench" as "workbench" | "settings",
+    mode: "canvas" as "canvas" | "pixie",
+    pixiePreviewOpen: false,
+    pixiePreviewMinimap: false,
+    pixieBranchCollapsed: true,
     settingsCategory: "general",
     settings: undefined as SettingsBundle | undefined,
     themeSaving: false,
@@ -63,6 +65,14 @@ export const useLayoutStore = defineStore("layout", {
     imagePreview: undefined as { src: string; alt: string; error?: string } | undefined,
     notice: undefined as { level: string; message: string } | undefined,
   }),
+  getters: {
+    chatCollapsed(state): boolean {
+      return state.mode === "pixie" ? state.pixieBranchCollapsed : state.layout.collapsed.chat;
+    },
+    minimapEnabled(state): boolean {
+      return state.mode === "pixie" ? state.pixiePreviewMinimap : state.layout.minimap;
+    },
+  },
   actions: {
     applySettings(settings: SettingsBundle) {
       this.settings = settings;
@@ -109,11 +119,12 @@ export const useLayoutStore = defineStore("layout", {
     hydrate(settings: SettingsBundle, layout?: LayoutState) {
       this.applySettings(settings);
       // Callers may pass reactive store state; toRaw keeps structuredClone happy.
-      this.spaceCollapsed = [];
       this.layout = structuredClone(toRaw(layout ?? defaultLayout()));
+      const version = this.layout.version ?? 0;
       // The chat panel opens on demand (node double-click, prompt submit) and is
       // never restored expanded: every boot/workspace reload starts with it closed.
       this.layout.collapsed.chat = true;
+      this.setPixiePreviewOpen(false);
       // Composer expansion is per-column ephemeral state; saved layouts may
       // still carry the old global flag.
       delete (this.layout as { composer?: unknown }).composer;
@@ -130,8 +141,10 @@ export const useLayoutStore = defineStore("layout", {
       // Layouts saved before the settings sidebar became resizable carry no
       // width for it; the default restores the fixed width it used to have.
       if (typeof this.layout.widths.settings !== "number") this.layout.widths.settings = 260;
-      if (!Number.isFinite(this.layout.widths.pixie) || (this.layout.widths.pixie ?? 0) <= 0)
-        this.layout.widths.pixie = 380;
+      const pixieWidth = this.layout.widths.pixie;
+      // Version 4 wrote 380px for anyone without a width preference.
+      if (!Number.isFinite(pixieWidth) || (pixieWidth ?? 0) <= 0 || (version < 5 && pixieWidth === 380))
+        delete this.layout.widths.pixie;
       const sprite = this.layout.pixieSprite;
       if (!sprite || !Number.isFinite(sprite.left) || !Number.isFinite(sprite.top))
         this.layout.pixieSprite = undefined;
@@ -139,8 +152,8 @@ export const useLayoutStore = defineStore("layout", {
       if (!pixieSize || !Number.isFinite(pixieSize.width) || !Number.isFinite(pixieSize.height)
         || pixieSize.width <= 0 || pixieSize.height <= 0) this.layout.pixieSize = undefined;
       if (!this.layout.navigatorPinned) this.layout.collapsed.navigator = true;
-      if ((this.layout.version ?? 0) < 4) {
-        this.layout.version = 4;
+      if (version < 5) {
+        this.layout.version = 5;
         void this.save();
       }
       if (!this.contentTabs.length) this.layout.collapsed.content = true;
@@ -160,28 +173,24 @@ export const useLayoutStore = defineStore("layout", {
       clearTimeout(noticeTimer);
       this.notice = undefined;
     },
+    setPixiePreviewOpen(open: boolean) {
+      this.pixiePreviewOpen = open;
+      if (!open) {
+        this.pixieBranchCollapsed = true;
+        this.pixiePreviewMinimap = false;
+      }
+    },
     async setCollapsed(panel: PanelId, collapsed: boolean) {
-      this.spaceCollapsed = this.spaceCollapsed.filter(id => id !== panel);
+      if (panel === "chat" && this.mode === "pixie") {
+        if (!collapsed) this.setPixiePreviewOpen(true);
+        this.pixieBranchCollapsed = collapsed;
+        return;
+      }
       this.layout.collapsed[panel] = collapsed;
       await this.save();
     },
-    async collapseForSpace(panel: PanelId) {
-      if (this.layout.collapsed[panel]) return;
-      if (!this.spaceCollapsed.includes(panel)) this.spaceCollapsed.push(panel);
-      this.layout.collapsed[panel] = true;
-      await this.save();
-    },
-    async restoreSpacePanels(panels?: PanelId[]) {
-      const restored = this.spaceCollapsed.filter(panel => !panels || panels.includes(panel));
-      if (!restored.length) return;
-      // Keep the reason visible to synchronous collapse watchers. Automatic
-      // restoration must not inherit focus behavior from an explicit open.
-      for (const panel of restored) this.layout.collapsed[panel] = false;
-      this.spaceCollapsed = this.spaceCollapsed.filter(panel => !restored.includes(panel));
-      await this.save();
-    },
     async toggle(panel: PanelId) {
-      await this.setCollapsed(panel, !this.layout.collapsed[panel]);
+      await this.setCollapsed(panel, !(panel === "chat" ? this.chatCollapsed : this.layout.collapsed[panel]));
     },
     async setActivityBarPinned(pinned: boolean) {
       this.layout.activityBarPinned = pinned;
@@ -197,6 +206,10 @@ export const useLayoutStore = defineStore("layout", {
       await this.save();
     },
     async toggleMinimap() {
+      if (this.mode === "pixie") {
+        this.pixiePreviewMinimap = !this.pixiePreviewMinimap;
+        return;
+      }
       this.layout.minimap = !this.layout.minimap;
       await this.save();
     },
@@ -253,6 +266,7 @@ export const useLayoutStore = defineStore("layout", {
       if (this.chatColumns.length) this.chatColumns = [];
       this.chatColumnParents = {};
       this.chatColumnComposers = {};
+      this.pixieBranchCollapsed = true;
       this.settleChatWidth();
     },
     // A pinned column that submitted follows its branch to the new node.
@@ -312,7 +326,6 @@ export const useLayoutStore = defineStore("layout", {
     },
     async save() {
       const layout = structuredClone(toRaw(this.layout));
-      for (const panel of this.spaceCollapsed) layout.collapsed[panel] = false;
       await desktop.invoke("layout.save", { layout });
     },
   },

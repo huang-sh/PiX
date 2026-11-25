@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 const root = resolve(process.cwd(), "src");
 const walk = (d: string): string[] =>
   readdirSync(d).flatMap((n: string) => {
@@ -14,9 +14,16 @@ test("Pi execution stays in runtime adapters; the terminal imports only Pi prese
   );
   assert.deepEqual(
     hits.map((p) => p.replace(root, "").replaceAll("\\", "/")),
-    ["/cli/tui.ts", "/core/conversation-archive-model.ts", "/core/conversation-archive-service.ts", "/core/conversation-archive.ts", "/core/extensions/conversation-archive.ts", "/core/extensions/file-changes.ts", "/core/extensions/git-branch.ts", "/core/extensions/prompt-override.ts", "/core/pi-runtime.ts", "/core/pi-settings-sdk.ts", "/core/pixie-extension.ts"],
+    ["/cli/tui.ts", "/core/conversation-archive-model.ts", "/core/conversation-archive-service.ts", "/core/conversation-archive.ts", "/core/extensions/conversation-archive.ts", "/core/extensions/file-changes.ts", "/core/extensions/git-branch.ts", "/core/extensions/prompt-override.ts", "/core/pi-runtime.ts", "/core/pi-settings-sdk.ts", "/core/pixie-extension.ts", "/core/pixie-runtime.ts", "/core/pixie-sdk.ts"],
   );
   assert.doesNotMatch(readFileSync(join(root, "cli/tui.ts"), "utf8"), /\b(?:createAgentSession|AgentSessionRuntime|SessionManager|createCodingTools|InteractiveMode)\b/);
+});
+test("only Pixie's own modules observe its tasks or build its session", () => {
+  const others = walk(join(root, "core")).filter((p) => !basename(p).startsWith("pixie-"));
+  const text = (p: string) => readFileSync(p, "utf8");
+  // The delegation journal subscribes to the host's session snapshots; nothing pushes to it.
+  assert.deepEqual(others.filter((p) => text(p).includes("tasks.observe(")).map((p) => basename(p)), ["host-context.ts"]);
+  assert.doesNotMatch(others.map(text).join("\n"), /runPixieSdk|composePixieSystemPrompt|openPixieTaskDestination/);
 });
 test("the standalone host declares PiX's YAML runtime dependency", () => {
   const server = JSON.parse(readFileSync(resolve(process.cwd(), "server/package.json"), "utf8"));

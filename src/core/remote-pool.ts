@@ -994,7 +994,10 @@ export class RemoteWorkspacePool {
       }
       return remoteSettings();
     }
-    const result = await client.request(route, v, undefined, sessionPath);
+    // The desktop collected every confirmation these routes need. A remote
+    // host has nobody to ask and refuses what arrives without one.
+    const approved = route === "session.delete" || route === "shell.run";
+    const result = await client.request(route, approved ? { ...v, confirmed: true } : v, undefined, sessionPath);
     if (this.remotePool.get(projectId(project)) !== slot) return result;
     if (route === "session.list" && Array.isArray(result))
       this.host.rememberProject(result as SessionSummary[], project);

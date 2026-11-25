@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { markRaw } from "vue";
 import type {
   AgentActivity,
+  PixieTaskRow,
   PromptImage,
   RuntimeModel,
   SessionSnapshot,
@@ -10,6 +11,7 @@ import type {
 import { reduceAgentActivity } from "../../shared/agent-stream";
 import { deliversPendingTurn } from "../../shared/session";
 import { desktop } from "../api";
+import { useLayoutStore } from "./layout";
 
 // The chat panel registers its DOM handle here: focus moves and the
 // focus-state check behind Ctrl+E belong to whichever panel is mounted, while
@@ -35,11 +37,16 @@ export interface PixieDraft {
 
 export const usePixieStore = defineStore("pixie", {
   state: () => ({
-    visible: false,
     snapshot: undefined as SessionSnapshot | undefined,
-    /** Saved Pixie conversations for the history picker. */
+    tasks: [] as PixieTaskRow[],
+    tasksLoading: false,
+    tasksError: "",
+    tasksRequest: 0,
+    /** Saved Pixie conversations for the session sidebar. */
     sessions: [] as SessionSummary[],
-    /** Listing failure, kept in the picker: the conversation itself stays usable. */
+    sessionsLoading: false,
+    sessionsRequest: 0,
+    /** Listing failure, kept in the sidebar so the conversation stays usable. */
     sessionsError: "",
     activity: undefined as AgentActivity | undefined,
     /** Optimistic user turn, shown until the send reply carries the real entry. */
@@ -54,6 +61,9 @@ export const usePixieStore = defineStore("pixie", {
     initFlight: undefined as Promise<void> | undefined,
   }),
   getters: {
+    visible(): boolean {
+      return useLayoutStore().mode === "pixie";
+    },
     ready(state): boolean {
       return Boolean(state.snapshot);
     },
@@ -65,15 +75,17 @@ export const usePixieStore = defineStore("pixie", {
   },
   actions: {
     show() {
-      this.visible = true;
+      useLayoutStore().mode = "pixie";
       panel?.focus();
       void this.ensure();
     },
     hide() {
-      this.visible = false;
+      const layout = useLayoutStore();
+      layout.mode = "canvas";
+      layout.setPixiePreviewOpen(false);
     },
     // Ctrl+E: hidden → show; visible but focus elsewhere → focus the input;
-    // focus already inside → collapse. One key never both closes and reopens.
+    // focus already inside → return to the canvas.
     activate() {
       if (!this.visible) this.show();
       else if (panel?.containsFocus()) this.hide();
@@ -101,6 +113,24 @@ export const usePixieStore = defineStore("pixie", {
     async loadModels() {
       this.models = await desktop.invoke<RuntimeModel[]>("agent.control", { action: "getModels" });
     },
+    async loadTasks() {
+      const conversationId = this.snapshot?.session.id;
+      if (!conversationId) return;
+      const request = ++this.tasksRequest;
+      this.tasksLoading = true;
+      try {
+        const { tasks } = await desktop.invoke("pixie.tasks", { conversationId });
+        if (request !== this.tasksRequest) return;
+        // Older hosts return global rows without destinations.
+        this.tasks = tasks.filter(task => task.destination);
+        this.tasksError = "";
+      } catch (error) {
+        if (request !== this.tasksRequest) return;
+        this.tasksError = error instanceof Error ? error.message : String(error);
+      } finally {
+        if (request === this.tasksRequest) this.tasksLoading = false;
+      }
+    },
     applySnapshot(snapshot: SessionSnapshot) {
       // The reply crosses two process boundaries (host, then the Pixie
       // subprocess); a stale or mismatched peer must report itself instead of
@@ -110,9 +140,14 @@ export const usePixieStore = defineStore("pixie", {
       snapshot.entries = markRaw(snapshot.entries);
       snapshot.projection = markRaw(snapshot.projection);
       if (this.snapshot?.session.id !== snapshot.session.id) {
+        if (this.snapshot) useLayoutStore().setPixiePreviewOpen(false);
         this.model = undefined;
         this.thinking = undefined;
         this.activity = undefined;
+        this.tasksRequest++;
+        this.tasks = [];
+        this.tasksError = "";
+        this.tasksLoading = false;
       }
       this.snapshot = snapshot;
       // Match only entries the send never saw: repeating a sent text must not
@@ -177,11 +212,18 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async loadSessions() {
+      const request = ++this.sessionsRequest;
+      this.sessionsLoading = true;
       try {
-        this.sessions = (await desktop.invoke("pixie.sessions")).sessions;
+        const { sessions } = await desktop.invoke("pixie.sessions");
+        if (request !== this.sessionsRequest) return;
+        this.sessions = sessions;
         this.sessionsError = "";
       } catch (error) {
+        if (request !== this.sessionsRequest) return;
         this.sessionsError = error instanceof Error ? error.message : String(error);
+      } finally {
+        if (request === this.sessionsRequest) this.sessionsLoading = false;
       }
     },
     async switchSession(path: string) {

@@ -11,11 +11,11 @@ Loading this skill enables its independent tools for this turn. Use `canvas_insp
 | --- | --- | --- |
 | canvas_select | nodeId | Select the node and show its conversation. |
 | canvas_highlight | nodeId | Highlight without changing the conversation. |
-| canvas_open_panel | nodeId | Open the branch in a side-by-side chat column. |
-| canvas_close_panel | nodeId | Close its column. |
+| canvas_open_panel | nodeId | Pin the branch in Canvas mode or show it in the Pixie branch inspector. |
+| canvas_close_panel | nodeId | Close the pinned column in Canvas mode or close the Pixie inspector when it shows this branch. |
 | canvas_label | nodeId, text | Set a label; empty text clears it. Requires an idle, writable branch. |
 | canvas_search | text | Search node contents; empty text closes search. |
-| canvas_filter | filter | One of all, labeled, running, errors. |
+| canvas_filter | filter | Filter the current mode using all, labeled, running, or errors. |
 | canvas_move | nodeId, x, y; optional branch | Canvas coordinates; branch:true also moves descendants. |
 | canvas_viewport | optional x, y, zoom | Pan/zoom; zoom is 0.25–1.6. Omitted values are preserved. |
 | canvas_center | optional nodeId | Center at a readable zoom. |

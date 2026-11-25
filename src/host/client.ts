@@ -3,13 +3,13 @@ import { spawn } from "node:child_process";
 import { chownSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import WebSocket from "ws";
+import type WebSocket from "ws";
 import { pixHome } from "../core/paths.js";
 import { isNewerVersion } from "../core/update-check.js";
-import { PendingRequests } from "../core/pending-requests.js";
+import { PeerRejected, WebSocketPeer } from "../core/websocket-peer.js";
 import type { Platform } from "../core/controller.js";
-import { PIX_HOST_VERSION, MAX_REMOTE_PAYLOAD } from "../shared/remote-protocol.js";
-import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostConnectionState, type LocalMessage, type LocalRequest } from "../shared/host-protocol.js";
+import { PIX_HOST_VERSION } from "../shared/remote-protocol.js";
+import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostConnectionState, type LocalMessage, type LocalRequest, type PlatformCall } from "../shared/host-protocol.js";
 import { sessionEventDecoder } from "../shared/session-updates.js";
 import type { DesktopEvent, DesktopRoute } from "../shared/types.js";
 
@@ -43,90 +43,67 @@ export function localHostEntry() {
   return entry;
 }
 
+/**
+ * A refused or reset port, or one that a normal HTTP page or missing endpoint
+ * answers, has been reused by another service: no host is there, so its
+ * address may be replaced. A 401 is a live host refusing this caller.
+ */
+function unreachable(error: unknown) {
+  const code = (error as NodeJS.ErrnoException).code;
+  const stale = error instanceof PeerRejected ? error.status === 200 || error.status === 404
+    : code === "ECONNREFUSED" || code === "ECONNRESET";
+  return stale ? new StaleHostAddress(error instanceof Error ? error.message : String(error), { cause: error }) : error;
+}
+
 export class HostClient {
-  private replies = new PendingRequests(() => randomUUID());
-  private listeners = new Set<(event: DesktopEvent) => void>();
-  private closeListeners = new Set<(error: Error) => void>();
   /** Created by the first subscriber that renders full state; a relay never needs it. */
   private decode?: (event: DesktopEvent) => DesktopEvent | undefined;
   private shutdownEvent?: DesktopEvent;
+  private peer: WebSocketPeer<LocalMessage>;
   readonly address: HostAddress;
-  private constructor(private socket: WebSocket, address: HostAddress, private platform?: Platform) {
+  private constructor(socket: WebSocket, address: HostAddress, private platform?: Platform) {
     this.address = address;
-    socket.on("message", data => {
-      try {
-        const message = JSON.parse(data.toString()) as LocalMessage;
+    this.peer = new WebSocketPeer(socket, {
+      ids: () => randomUUID(),
+      closed: () => new Error("PiX host disconnected. Reconnect to inspect the saved session before retrying a task."),
+      event: event => {
+        // Quit is terminal: a repeated request must not start another quit flow.
+        if (event.type !== "host.shutdown") return event;
+        if (this.shutdownEvent) return;
+        this.shutdownEvent = event;
+        return event;
+      },
+      receive: (message, peer) => {
         if (message.type === "reply") {
-          if (message.error) this.replies.reject(message.id, new Error(message.error));
-          else this.replies.resolve(message.id, message.result);
-        } else if (message.type === "event") {
-          const event = message.event;
-          if (event?.type === "host.shutdown") {
-            if (this.shutdownEvent) return;
-            this.shutdownEvent = event;
-          }
-          for (const listener of this.listeners) listener(event);
-        } else if (message.type === "platform") {
-          void (async () => {
-            try {
-              const method = this.platform?.[message.method as keyof Platform];
-              if (typeof method !== "function" || !Object.hasOwn(this.platform!, message.method)) throw new Error("Desktop capability is unavailable");
-              const result = await (method as (...args: unknown[]) => unknown)(...message.args);
-              this.send({ type: "platform.reply", id: message.id, result });
-            } catch (error) {
-              this.send({ type: "platform.reply", id: message.id, error: error instanceof Error ? error.message : String(error) });
-            }
-          })();
-        }
-      } catch (error) { this.replies.fail(error instanceof Error ? error : new Error(String(error))); }
-    });
-    socket.on("error", () => {});
-    socket.once("close", () => {
-      const error = new Error("PiX host disconnected. Reconnect to inspect the saved session before retrying a task.");
-      this.replies.fail(error);
-      for (const listener of this.closeListeners) listener(error);
+          if (message.error) peer.reject(message.id, new Error(message.error));
+          else peer.resolve(message.id, message.result);
+        } else void this.callPlatform(message, peer);
+      },
     });
   }
-  get connected() { return this.socket.readyState === WebSocket.OPEN; }
+  /** Answers a desktop capability the host asked for with its result or failure. */
+  private async callPlatform(call: PlatformCall, peer: WebSocketPeer<LocalMessage>) {
+    try {
+      const method = this.platform?.[call.method as keyof Platform];
+      if (typeof method !== "function" || !Object.hasOwn(this.platform!, call.method)) throw new Error("Desktop capability is unavailable");
+      const result = await (method as (...args: unknown[]) => unknown)(...call.args);
+      peer.send({ type: "platform.reply", id: call.id, result });
+    } catch (error) {
+      peer.send({ type: "platform.reply", id: call.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  get connected() { return this.peer.connected; }
   get shutdownRequested() { return Boolean(this.shutdownEvent); }
-  private send(message: unknown) {
-    if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
-  }
+  private get socket() { return this.peer.socket; }
   /** Authenticated management connection; does not attach a desktop or project. */
   static async open(address: HostAddress, platform?: Platform, signal?: AbortSignal) {
-    signal?.throwIfAborted();
-    const socket = new WebSocket(`ws://127.0.0.1:${address.port}/?token=${encodeURIComponent(address.token)}`, { maxPayload: MAX_REMOTE_PAYLOAD });
-    const abort = () => socket.terminate();
-    signal?.addEventListener("abort", abort, { once: true });
     try {
-      const client = await new Promise<HostClient>((resolve, reject) => {
-        const timer = setTimeout(() => { socket.terminate(); reject(new Error("PiX host connection timed out")); }, 5000);
-        socket.once("open", () => {
-          clearTimeout(timer);
-          // Handshake data may already contain events. Bind before yielding.
-          resolve(new HostClient(socket, address, platform));
-        });
-        socket.once("error", error => {
-          clearTimeout(timer);
-          const code = (error as NodeJS.ErrnoException).code;
-          reject(code === "ECONNREFUSED" || code === "ECONNRESET" ? new StaleHostAddress(error.message, { cause: error }) : error);
-        });
-        socket.once("unexpected-response", (_request, response) => {
-          clearTimeout(timer);
-          response.resume();
-          const message = `Unexpected server response: ${response.statusCode}`;
-          // PiX rejects failed authentication with 401. A normal HTTP page or
-          // missing endpoint means this port has been reused by another service.
-          reject(response.statusCode === 200 || response.statusCode === 404 ? new StaleHostAddress(message) : new Error(message));
-          socket.terminate();
-        });
-      });
-      signal?.throwIfAborted();
-      return client;
+      const socket = await WebSocketPeer.open(address.port, address.token, { timeoutMs: 5000, timedOut: "PiX host connection timed out", signal });
+      return new HostClient(socket, address, platform);
     } catch (error) {
       signal?.throwIfAborted();
-      throw error;
-    } finally { signal?.removeEventListener("abort", abort); }
+      throw unreachable(error);
+    }
   }
   static async stopOutdated(address: HostAddress, signal?: AbortSignal) {
     const client = await HostClient.open(address, undefined, signal);
@@ -190,8 +167,8 @@ export class HostClient {
   request<T = unknown>(request: Omit<LocalRequest, "id" | "type">, timeoutMs = 300_000): Promise<T> {
     if (this.shutdownRequested && request.method !== "status" && request.method !== "shutdown")
       return Promise.reject(new Error("PiX host is shutting down"));
-    if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("PiX host is disconnected"));
-    return this.replies.request<T>(id => this.send({ type: "request", id, ...request }), { ms: timeoutMs,
+    if (!this.connected) return Promise.reject(new Error("PiX host is disconnected"));
+    return this.peer.request<T>(id => ({ type: "request", id, ...request }), { ms: timeoutMs,
       message: "PiX host request timed out; execution may still be running. Inspect the session before retrying." });
   }
   invoke<T = unknown>(route: DesktopRoute, input?: unknown, sessionPath?: string) {
@@ -211,27 +188,16 @@ export class HostClient {
       const decode = this.decode, full = listener;
       listener = wire => { const event = decode(wire); if (event) full(event); };
     }
-    this.listeners.add(listener);
+    const unsubscribe = this.peer.onEvent(listener);
     let subscribed = true;
     const shutdown = this.shutdownEvent;
     // Quit is terminal state: a client subscribing after attach must still see
     // it. Defer delivery until the caller has initialized its unsubscribe handle.
-    if (shutdown) queueMicrotask(() => {
-      if (!subscribed) return;
-      try { listener(shutdown); }
-      catch (error) { this.replies.fail(error instanceof Error ? error : new Error(String(error))); }
-    });
-    return () => { subscribed = false; this.listeners.delete(listener); };
+    if (shutdown) queueMicrotask(() => { if (subscribed) listener(shutdown); });
+    return () => { subscribed = false; unsubscribe(); };
   }
-  onDisconnect(listener: (error: Error) => void) { this.closeListeners.add(listener); return () => { this.closeListeners.delete(listener); }; }
-  async close() {
-    if (this.socket.readyState === WebSocket.CLOSED) return;
-    await new Promise<void>(resolve => {
-      const timer = setTimeout(() => this.socket.terminate(), 1000);
-      this.socket.once("close", () => { clearTimeout(timer); resolve(); });
-      this.socket.close();
-    });
-  }
+  onDisconnect(listener: (error: Error) => void) { return this.peer.onDisconnect(listener); }
+  close() { return this.peer.close(); }
 }
 
 const hostId = (address: HostAddress) => createHash("sha256").update(JSON.stringify(address)).digest("hex");

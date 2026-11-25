@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, Folder, MessageSquare, MonitorUp, PanelRight, Unplug } from "@lucide/vue";
+import { ChevronDown, Folder, MessageSquare, MonitorUp, PanelLeft, PanelRight, Unplug } from "@lucide/vue";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
@@ -106,12 +106,28 @@ function disconnectRemote() {
       <template v-if="layout.screen === 'workbench'">
         <GitBranchPicker />
         <Button
+          v-if="layout.mode === 'canvas'"
+          data-action="navigator-panel"
+          :class="!layout.layout.collapsed.navigator ? 'active' : ''"
+          variant="ghost"
+          size="icon"
+          :disabled="!layout.hydrated"
+          :title="shortcutTitle('titlebar.toggleNavigator', 'navigator')"
+          :aria-label="t('titlebar.toggleNavigator')"
+          :aria-expanded="!layout.layout.collapsed.navigator"
+          aria-controls="navigator-panel"
+          @click="layout.toggle('navigator')"
+        >
+          <PanelLeft :size="17" />
+        </Button>
+        <Button
+          v-if="layout.mode === 'canvas' || layout.pixiePreviewOpen"
           data-action="chat-panel"
-          :class="!layout.layout.collapsed.chat ? 'active' : ''"
+          :class="!layout.chatCollapsed ? 'active' : ''"
           variant="ghost"
           size="icon"
           :title="t('titlebar.toggleBranchContext')"
-          :aria-expanded="!layout.layout.collapsed.chat"
+          :aria-expanded="!layout.chatCollapsed"
           @click="layout.toggle('chat')"
         >
           <MessageSquare :size="17" />

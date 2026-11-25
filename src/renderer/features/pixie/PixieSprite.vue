@@ -197,7 +197,7 @@ onBeforeUnmount(() => {
   reducedMotion.removeEventListener("change", onReducedMotionChange);
 });
 
-// A finished run celebrates — unless it failed — and summoning the card greets;
+// A finished run celebrates unless it failed. Entering Pixie mode greets,
 // a new or ongoing run always thinks.
 watch(() => pixie.running, (running, wasRunning) => {
   if (running) {
@@ -232,7 +232,7 @@ watch(() => pixie.visible, visible => {
       <ContextMenuPortal>
         <ContextMenuContent class="menu-content" data-pixie-menu>
           <ContextMenuItem class="menu-item" data-action="pixie-menu-toggle" @select="toggle">
-            <MessageSquare :size="14" /> {{ layout.screen === 'workbench' && pixie.visible ? t("pixie.collapse") : t("pixie.menuOpen") }}
+            <MessageSquare :size="14" /> {{ layout.screen === 'workbench' && pixie.visible ? t("pixie.returnToCanvas") : t("pixie.menuOpen") }}
           </ContextMenuItem>
           <ContextMenuItem
             class="menu-item"
@@ -255,7 +255,7 @@ watch(() => pixie.visible, visible => {
 </template>
 
 <style scoped>
-/* Above workbench panels, under the Pixie card (140), dialogs, and toasts. */
+/* Above workbench panels and below dialogs and toasts. */
 .pixie-sprite {
   position: fixed;
   right: 18px;

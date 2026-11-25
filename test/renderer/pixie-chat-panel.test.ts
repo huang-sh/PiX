@@ -6,16 +6,13 @@ import type { RawSessionEntry, SessionSnapshot, SettingsBundle } from "../../src
 import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import PixieChatPanel from "../../src/renderer/features/pixie/PixieChatPanel.vue";
-import ActivityBar from "../../src/renderer/features/workbench/ActivityBar.vue";
 import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
-import { revealWorkbenchKey } from "../../src/renderer/lib/workbench-navigation";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { usePixieStore } from "../../src/renderer/stores/pixie";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
-  vi.stubGlobal("innerWidth", 1280);
   setActivePinia(createPinia());
   i18n.global.locale.value = "en";
   vi.mocked(desktop.invoke).mockReset().mockImplementation(async (route, input) => {
@@ -41,7 +38,7 @@ async function panel(text?: string, realComposer = false) {
   layout.settings = { app: { openLinksInApp: true } } as SettingsBundle;
   useWorkspaceStore().project = { name: "demo", path: "/demo" };
   usePixieStore().snapshot = snapshot(text);
-  usePixieStore().visible = true;
+  layout.mode = "pixie";
   const wrapper = mount(PixieChatPanel, { attachTo: document.body, global: {
     plugins: [i18n], stubs: { PromptComposer: !realComposer },
   } });
@@ -84,7 +81,18 @@ async function scrollingHarness() {
   };
 }
 
-it("resizes with pointer and keyboard, saves the preference, and temporarily clamps to the window", async () => {
+it("toggles the canvas preview from the chat header", async () => {
+  const { wrapper, layout } = await panel();
+  const toggle = wrapper.get('[data-action="pixie-toggle-preview"]');
+  expect(toggle.attributes("aria-expanded")).toBe("false");
+  await toggle.trigger("click");
+  expect(layout.pixiePreviewOpen).toBe(true);
+  expect(toggle.attributes("aria-expanded")).toBe("true");
+  await toggle.trigger("click");
+  expect(layout.pixiePreviewOpen).toBe(false);
+});
+
+it("resizes with pointer and keyboard, clamps the preference, and resets to the responsive default", async () => {
   const { wrapper, layout } = await panel();
   const handle = wrapper.get("[data-pixie-resize]");
   (handle.element as HTMLElement).setPointerCapture = vi.fn();
@@ -98,14 +106,10 @@ it("resizes with pointer and keyboard, saves the preference, and temporarily cla
   expect(desktop.invoke).toHaveBeenCalledWith("layout.save", expect.objectContaining({ layout: expect.objectContaining({ widths: expect.objectContaining({ pixie: 500 }) }) }));
   await handle.trigger("keydown", { key: "ArrowRight" });
   expect(layout.layout.widths.pixie).toBe(510);
-  vi.stubGlobal("innerWidth", 700);
-  window.dispatchEvent(new Event("resize"));
-  await flushPromises();
+  await wrapper.setProps({ maxWidth: 372 });
   expect(handle.attributes("aria-valuenow")).toBe("372");
   expect(layout.layout.widths.pixie).toBe(510);
-  vi.stubGlobal("innerWidth", 1280);
-  window.dispatchEvent(new Event("resize"));
-  await flushPromises();
+  await wrapper.setProps({ maxWidth: 800, defaultWidth: 580 });
   expect(handle.attributes("aria-valuenow")).toBe("510");
   // Drag releases may generate dblclick; they must not reset the width.
   await handle.trigger("dblclick");
@@ -115,46 +119,20 @@ it("resizes with pointer and keyboard, saves the preference, and temporarily cla
     handle.element.dispatchEvent(new MouseEvent("pointerup", { button: 0 }));
   }
   await handle.trigger("dblclick");
-  expect(layout.layout.widths.pixie).toBe(380);
-});
-
-it("updates the resize limit when the activity bar hides without losing the preferred width", async () => {
-  vi.stubGlobal("innerWidth", 900);
-  const { wrapper, layout } = await panel();
-  layout.layout.widths.pixie = 700;
-  await flushPromises();
-  const handle = wrapper.get("[data-pixie-resize]");
-  expect(handle.attributes("aria-valuemax")).toBe("572");
-  expect(handle.attributes("aria-valuenow")).toBe("572");
-  await layout.setActivityBarPinned(false);
-  await flushPromises();
-  expect(handle.attributes("aria-valuemax")).toBe("620");
+  expect(layout.layout.widths).not.toHaveProperty("pixie");
+  expect(handle.attributes("aria-valuenow")).toBe("580");
+  await wrapper.setProps({ defaultWidth: 620 });
   expect(handle.attributes("aria-valuenow")).toBe("620");
-  expect(layout.layout.widths.pixie).toBe(700);
-  await layout.setActivityBarPinned(true);
-  await flushPromises();
-  expect(handle.attributes("aria-valuemax")).toBe("572");
-  expect(handle.attributes("aria-valuenow")).toBe("572");
-  expect(layout.layout.widths.pixie).toBe(700);
-});
-
-it("temporarily makes room for Tools without discarding the preferred Pixie width", async () => {
-  const { wrapper, layout } = await panel();
-  layout.layout.widths.pixie = 800;
-  await flushPromises();
-  expect(wrapper.get("[data-pixie-resize]").attributes("aria-valuenow")).toBe("800");
-  await layout.openTool("files");
-  await flushPromises();
-  expect(wrapper.get("[data-pixie-resize]").attributes("aria-valuenow")).toBe("631");
-  expect(layout.layout.widths.pixie).toBe(800);
-  await layout.setCollapsed("content", true);
-  expect(wrapper.get("[data-pixie-resize]").attributes("aria-valuenow")).toBe("800");
+  await wrapper.setProps({ maxWidth: 450 });
+  expect(handle.attributes("aria-valuenow")).toBe("450");
+  await wrapper.setProps({ maxWidth: 1_200, defaultWidth: 950 });
+  expect(handle.attributes("aria-valuenow")).toBe("950");
 });
 
 it("keeps one manually anchored scroll root throughout an empty streaming activity gap", async () => {
   const pixie = usePixieStore();
   pixie.snapshot = snapshot("", true);
-  pixie.visible = true;
+  useLayoutStore().mode = "pixie";
   const wrapper = mount(PixieChatPanel, { attachTo: document.body, global: {
     plugins: [i18n], stubs: { PromptComposer: true },
   } });
@@ -216,6 +194,19 @@ it("follows delayed growth, preserves older output, and ignores its own scroll e
   expect(top).toBe(700);
 });
 
+it("keeps following when a shorter layout's scroll clamp arrives after new output", async () => {
+  const { root, top, setTop, grow, render } = await scrollingHarness();
+  render();
+  expect(top()).toBe(400);
+
+  grow(1436);
+  setTop(35);
+  root.dispatchEvent(new Event("scroll"));
+  render();
+
+  expect(top()).toBe(1336);
+});
+
 it.each([
   ["wheel", () => new WheelEvent("wheel", { deltaY: -100, bubbles: true })],
   ["scrollbar pointer", () => new Event("pointerdown", { bubbles: true })],
@@ -253,6 +244,18 @@ it.each([
   resized();
   render();
   expect(top).toBe(250);
+});
+
+it.each([399.5, 410])("keeps following when layout moves the scroll top to %s during growth", async position => {
+  const { root, top, setTop, grow, render } = await scrollingHarness();
+  render();
+  expect(top()).toBe(400);
+
+  grow(700);
+  setTop(position);
+  root.dispatchEvent(new Event("scroll"));
+  render();
+  expect(top()).toBe(600);
 });
 
 it("keeps following when a bottom touch continues toward newer output", async () => {
@@ -329,7 +332,7 @@ it("opens historical Markdown file links in Tools and offers this conversation's
   expect(layout.layout.collapsed.content).toBe(false);
 });
 
-it("hides Pixie in Settings without losing its width, draft, or prior visibility", async () => {
+it("preserves Pixie mode, chat width and draft while visiting Settings", async () => {
   const { wrapper, layout } = await panel();
   const pixie = usePixieStore();
   pixie.draft.text = "unfinished prompt";
@@ -351,33 +354,8 @@ it("hides Pixie in Settings without losing its width, draft, or prior visibility
   expect(wrapper.get("[data-pixie-card]").isVisible()).toBe(false);
 });
 
-it("honors Settings cancellation before opening Pixie from the activity bar", async () => {
-  const layout = useLayoutStore();
-  layout.hydrated = true;
-  layout.screen = "settings";
-  const pixie = usePixieStore();
-  pixie.visible = true;
-  const show = vi.spyOn(pixie, "show").mockImplementation(() => {});
-  const reveal = vi.fn(async () => false);
-  const wrapper = mount(ActivityBar, { global: {
-    plugins: [i18n], provide: { [revealWorkbenchKey as symbol]: reveal },
-  } });
-  const button = wrapper.get('[data-action="activity-pixie"]');
-  expect(button.attributes("aria-expanded")).toBe("false");
-  await button.trigger("click");
-  await flushPromises();
-  expect(reveal).toHaveBeenCalledOnce();
-  expect(show).not.toHaveBeenCalled();
-  expect(pixie.visible).toBe(true);
-  reveal.mockImplementation(async () => { layout.screen = "workbench"; return true; });
-  await button.trigger("click");
-  await flushPromises();
-  expect(show).toHaveBeenCalledOnce();
-  expect(button.attributes("aria-expanded")).toBe("true");
-});
-
-it.each([false, true])("returns focus after the previous panel restores, respecting newer focus (%s)", async redirect => {
-  const { wrapper, layout } = await panel(undefined, true);
+it.each([false, true])("returns focus to the prior control when switching to Canvas, respecting newer focus (%s)", async redirect => {
+  const { wrapper } = await panel(undefined, true);
   const pixie = usePixieStore();
   vi.spyOn(pixie, "ensure").mockResolvedValue(undefined);
   const previousPanel = document.createElement("section");
@@ -392,15 +370,8 @@ it.each([false, true])("returns focus after the previous panel restores, respect
     pixie.show();
     await flushPromises();
     expect(document.activeElement).toBe(wrapper.get("textarea").element);
-    previousPanel.setAttribute("inert", "");
-    layout.layout.collapsed.chat = true;
-    layout.spaceCollapsed = ["chat"];
     pixie.hide();
-    await flushPromises();
-    expect(document.activeElement).not.toBe(previous);
     if (redirect) other.focus();
-    previousPanel.removeAttribute("inert");
-    await layout.restoreSpacePanels();
     await flushPromises();
     expect(document.activeElement).toBe(redirect ? other : previous);
   } finally { previousPanel.remove(); other.remove(); }

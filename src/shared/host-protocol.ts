@@ -51,4 +51,7 @@ export type LocalRequest = {
 };
 export type LocalReply = { type: "reply"; id: string; result?: unknown; error?: string };
 export type PlatformCall = { type: "platform"; id: string; method: string; args: unknown[] };
-export type LocalMessage = LocalReply | PlatformCall | { type: "event"; sequence: number; event: DesktopEvent };
+export type PlatformReply = { type: "platform.reply"; id: string; result?: unknown; error?: string };
+/** A host streams its events to its clients; both host links carry them in this envelope. */
+export interface HostEvent { type: "event"; sequence: number; event: DesktopEvent }
+export type LocalMessage = LocalReply | PlatformCall | HostEvent;

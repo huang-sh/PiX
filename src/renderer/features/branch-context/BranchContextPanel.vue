@@ -42,7 +42,7 @@ const liveCompactions = computed<CompactionRecord[] | undefined>(() => {
   return run.runtime?.isCompacting ? [{ status: "running" }] : undefined;
 });
 // Every branch's store updates immediately; only the visible view is frame-paced.
-const latestActivity = computed(() => layout.layout.collapsed.chat ? undefined : session.activityFor(panelNodeId.value));
+const latestActivity = computed(() => layout.chatCollapsed ? undefined : session.activityFor(panelNodeId.value));
 const activity = shallowRef<AgentActivity>();
 let activityFrame: number | undefined;
 const { submitDraft } = useDraftSubmit();
@@ -229,16 +229,9 @@ async function openComposer() {
 function closeComposer() {
   composerState.open = false;
 }
-// An explicit reopen focuses the primary composer. Space-driven restoration
-// preserves the user's current input/resize target, as do pinned columns.
-let focusOnExpand = false;
-watch(() => layout.layout.collapsed.chat, (collapsed) => {
-  focusOnExpand = !collapsed && !props.nodeId && !layout.spaceCollapsed.includes("chat");
-}, { flush: "sync" });
-// Capture the reason before restoration clears it, but focus only after the
-// parent splitter has removed inert from the expanded panel.
-watch(() => layout.layout.collapsed.chat, (collapsed) => {
-  if (!collapsed && focusOnExpand) void composer.value?.focus();
+// Focus an explicitly opened primary composer once the panel is interactive.
+watch(() => [layout.chatCollapsed, layout.mode] as const, ([collapsed, mode], [, previousMode]) => {
+  if (!collapsed && mode === previousMode && !props.nodeId) void composer.value?.focus();
 }, { flush: "post" });
 
 const showingActivity = computed(() => Boolean(

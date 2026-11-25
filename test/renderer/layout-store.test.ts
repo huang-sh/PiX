@@ -41,38 +41,24 @@ describe("layout store", () => {
     expect(layout.layout.activityBarPinned).toBe(false);
   });
 
-  it("restores space-driven folds without persisting them or undoing explicit closes", async () => {
+  it("opens Pixie branch context in the preview and closes both without changing Canvas panels", async () => {
     const layout = useLayoutStore();
-    const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue(undefined);
     await layout.setCollapsed("chat", false);
-    await layout.setCollapsed("content", false);
-    await layout.collapseForSpace("chat");
-    await layout.collapseForSpace("content");
-    expect(layout.layout.collapsed.chat).toBe(true);
-    const saved = invoke.mock.calls.filter(([route]) => route === "layout.save").at(-1)?.[1] as { layout: LayoutState };
-    expect(saved.layout.collapsed.chat).toBe(false);
-    expect(saved.layout.collapsed.content).toBe(false);
-    await layout.setCollapsed("content", true);
-    await layout.restoreSpacePanels();
-    expect(layout.layout.collapsed.chat).toBe(false);
-    expect(layout.layout.collapsed.content).toBe(true);
-    expect(layout.spaceCollapsed).toEqual([]);
-  });
+    expect(layout.chatCollapsed).toBe(false);
+    layout.mode = "pixie";
+    expect(layout.pixiePreviewOpen).toBe(false);
+    expect(layout.chatCollapsed).toBe(true);
 
-  it("restores only the selected temporary folds", async () => {
-    const layout = useLayoutStore();
-    await layout.setCollapsed("chat", false);
-    await layout.setCollapsed("content", false);
-    await layout.collapseForSpace("chat");
-    await layout.collapseForSpace("content");
-    await layout.restoreSpacePanels(["chat"]);
+    await layout.toggle("chat");
+    expect(layout.pixiePreviewOpen).toBe(true);
+    expect(layout.chatCollapsed).toBe(false);
+    layout.setPixiePreviewOpen(false);
+    expect(layout.chatCollapsed).toBe(true);
+    expect(layout.pixiePreviewOpen).toBe(false);
+
+    layout.mode = "canvas";
+    expect(layout.chatCollapsed).toBe(false);
     expect(layout.layout.collapsed.chat).toBe(false);
-    expect(layout.layout.collapsed.content).toBe(true);
-    expect(layout.spaceCollapsed).toEqual(["content"]);
-    await layout.setCollapsed("content", true);
-    await layout.restoreSpacePanels(["content"]);
-    expect(layout.layout.collapsed.content).toBe(true);
-    expect(layout.spaceCollapsed).toEqual([]);
   });
 
   it("folds an app-settings write back so the form's full save keeps the key", async () => {
@@ -179,9 +165,21 @@ describe("layout store", () => {
       utility: { open: false, collapsed: false, height: 250, activeTab: "terminal" },
     } as LayoutState);
 
-    expect(layout.layout.version).toBe(4);
-    expect(layout.layout.widths).toEqual({ navigator: 248, chat: 356, content: 320, settings: 260, pixie: 380 });
+    expect(layout.layout.version).toBe(5);
+    expect(layout.layout.widths).toEqual({ navigator: 248, chat: 356, content: 320, settings: 260 });
     expect(layout.layout.collapsed.chat).toBe(true);
+  });
+
+  it.each([[380, undefined], [562, 562]])("migrates the old Pixie width %s without losing custom widths", (pixie, expected) => {
+    const layout = useLayoutStore();
+    const saved = structuredClone(toRaw(layout.layout));
+    saved.version = 4;
+    saved.widths.pixie = pixie;
+
+    layout.hydrate(settings, saved);
+
+    expect(layout.layout.version).toBe(5);
+    expect(layout.layout.widths.pixie).toBe(expected);
   });
 
   it("collapses the chat panel on hydrate even when it was saved expanded", () => {

@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { CANVAS_CORE_TOOLS, CANVAS_SKILLS, CANVAS_TOOLS, canvasToolName } from "../src/shared/canvas.js";
+import { CANVAS_CORE_TOOLS, CANVAS_SKILLS, CANVAS_TOOLS, canvasToolName } from "../src/shared/pixie-tools.js";
 import { readPixieSkill } from "../src/core/pixie-skills.js";
 import { parseSkillDocument } from "../src/core/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError } from "../src/shared/skills.js";

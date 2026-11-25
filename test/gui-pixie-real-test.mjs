@@ -154,9 +154,17 @@ async function testOrderWorkflow() {
     await ask(question); assert.equal(journal()[0].state,'running');
   }
   result.checks.threeOtherConversationsWhileRunning = true; progress('other-conversations-complete');
-  await cdp.click('[data-action="navigator-panel"]');
+  await cdp.click('[data-action="activity-canvas"]');
+  const canvasNavigator = '[data-action="navigator-panel"]';
+  await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-mode="canvas"]') && document.querySelector('${canvasNavigator}'))`));
+  if (!await cdp.evaluate(`document.querySelector('${canvasNavigator}').getAttribute('aria-expanded') === 'true'`))
+    await cdp.click(canvasNavigator);
+  await until(() => cdp.evaluate(`document.querySelector('#navigator-panel')?.dataset.state === 'expanded'`));
   await cdp.click('[data-action="create-project-session"]');
   const changed = await until(async () => { const x=await state(); return x.current && x.current!==original.target.session ? x : null; });
+  assert.ok(existsSync(changed.current), 'Canvas mode created a separate session file');
+  await cdp.click('[data-action="activity-pixie"]');
+  assert.equal((await state()).current, changed.current);
   result.checks.switchedVisibleSession = true;
   writeFileSync(join(workspace,'input.json'),JSON.stringify(input)); progress('input-released-no-more-user-prompts');
   await until(async () => {
@@ -179,8 +187,21 @@ async function testOrderWorkflow() {
   assert.ok(!completed.snapshot.projection.messages.some(m=>m.role==='user'&&m.text.includes('<delegation_event>')));
   result.checks.contextRestoredViaHiddenEvent=true;
   await delay(500); result.completedScreenshot=await cdp.shot('02-completed');
-  await cdp.evaluate(`window.__pixTest.openSession(${JSON.stringify(original.target.session)})`);
-  await until(async()=> (await state()).nodes?.length >= 2);
+  if (!await cdp.evaluate(`document.querySelector('[data-pixie-tasks]')?.checkVisibility()`))
+    await cdp.click('[data-action="pixie-tasks"]');
+  await until(() => cdp.evaluate(`(() => {
+    const identifiers = Array.from(document.querySelectorAll('[data-pixie-tasks] [data-pixie-task]'),
+      row => row.getAttribute('data-pixie-task'));
+    const expected = ${JSON.stringify(tasks.map(task => task.id))};
+    return identifiers.length === expected.length && expected.every(id => identifiers.includes(id));
+  })()`));
+  await cdp.click(`[data-pixie-task=${JSON.stringify(original.id)}]`);
+  await until(async () => {
+    const x = await state();
+    return x.current === original.target.session && x.nodes?.length >= 2
+      && await cdp.evaluate(`${pinia}._s.get('session').focusedNode`) === tasks[0].nodeId;
+  });
+  result.checks.taskListOpensExactDelegation = true;
   const graph = await cdp.evaluate(`JSON.parse(JSON.stringify(${pinia}._s.get('session').current))`); save('graph.json',graph);
   const { entries: executionEntries, calls: toolCalls } = graphToolEvidence(graph);
   save('tool-calls.json',toolCalls);
@@ -226,12 +247,14 @@ async function testOrderWorkflow() {
   assert.equal(view.nodes.find(node=>node.id===tasks[0].nodeId)?.label,'订单执行');
   assert.equal(view.selectedNodeId,tasks[0].nodeId);
   assert.equal(view.minimap,true); assert.equal(view.search.text,'result.json'); assert.equal(view.filter,'all');
+  await until(() => cdp.evaluate(`document.querySelector('[data-pixie-preview] .vue-flow__minimap')?.checkVisibility() === true`));
+  assert.equal(await cdp.evaluate(`${pinia}._s.get('layout').layout.minimap`), false);
   assert.equal(view.draft.visible,false); assert.equal(view.totalNodes,graph.projection.nodes.length);
   assert.ok(!view.runs.some(run=>run.status==='running'));
   result.checks.basicCanvasControls=true;
   result.checks.zeroCanvasErrors=true;
   result.canvasCalls=canvasCalls(controls.snapshot).map(call=>({name:call.name,arguments:call.arguments}));
-  await cdp.click('[data-action="pixie-collapse"]'); await delay(300); result.graphScreenshot=await cdp.shot('03-graph');
+  await cdp.click('[data-action="activity-canvas"]'); await delay(300); result.graphScreenshot=await cdp.shot('03-graph');
   result.finalReply=completed.snapshot.projection.messages.findLast(m=>m.role==='assistant')?.text;
   result.tasks=tasks; result.rendererExceptions=cdp.errors; assert.deepEqual(cdp.errors,[]);
   result.checks.noExternalTmpFilesObserved = !toolCalls.some(call => call.name === 'bash' && /\/(?:private\/)?tmp\//.test(call.arguments.command ?? ''));

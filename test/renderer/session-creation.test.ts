@@ -50,6 +50,22 @@ it("reuses the current empty session on repeated create clicks without reopening
   expect(session.sessions).toHaveLength(1);
 });
 
+it("creates a fresh session for Pixie while another empty session is visible", async () => {
+  const session = setup();
+  session.applySnapshot(snapshot("empty.jsonl"));
+  const created = snapshot("new.jsonl");
+  const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    if (route === "agent.control") return created;
+    if (route === "session.list") return [snapshot("empty.jsonl").session, created.session];
+    return [];
+  });
+
+  expect((await session.createFresh())?.session.path).toBe(created.session.path);
+  expect(session.current?.session.path).toBe(created.session.path);
+  expect(invoke).toHaveBeenCalledWith("agent.control", { action: "newSession" });
+  expect(invoke).not.toHaveBeenCalledWith("session.open", expect.anything());
+});
+
 it("opens an existing empty session in the active project even when search hides it", async () => {
   const session = setup();
   const empty = snapshot("empty.jsonl");

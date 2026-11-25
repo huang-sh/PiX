@@ -6,7 +6,7 @@ import {
   DialogRoot,
   DialogTitle,
 } from "reka-ui";
-import { nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { i18n } from "./i18n";
 import { sessionEventDecoder } from "../shared/session-updates";
@@ -19,7 +19,6 @@ import { desktop } from "./api";
 import Button from "./components/ui/Button.vue";
 import CommandPalette from "./features/commands/CommandPalette.vue";
 import { createRunCommand, runCommandKey } from "./features/commands/runCommand";
-import PixieChatPanel from "./features/pixie/PixieChatPanel.vue";
 import { revealWorkbenchKey } from "./lib/workbench-navigation";
 import PixieSprite from "./features/pixie/PixieSprite.vue";
 import ImagePreview from "./components/ImagePreview.vue";
@@ -52,13 +51,6 @@ const {
 } = useWorkspaceConnection();
 const settingsPage = ref<InstanceType<typeof SettingsPage>>();
 function closeSettings() { return settingsPage.value?.close() ?? Promise.resolve(false); }
-async function toggleSessionPanel() {
-  const wasSettings = layout.screen === "settings";
-  if (wasSettings && !await closeSettings()) return;
-  if (layout.screen === "workbench")
-    await layout.setCollapsed("navigator", wasSettings ? false : !layout.layout.collapsed.navigator);
-}
-
 const session = useSessionStore();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
@@ -71,6 +63,7 @@ async function activatePixie() {
 }
 const pixie = usePixieStore();
 const canvas = useCanvasStore();
+const pendingDelegation = shallowRef<{ conversationId: string; destination: DelegationDestination }>();
 const { t } = useI18n();
 let unsubscribe: (() => void) | undefined;
 const renameOpen = ref(false);
@@ -106,21 +99,62 @@ async function openProjectSession(record: ProjectGroup, path: string) {
   await inProject(record, () => session.open(path));
 }
 
-async function openDelegation(destination: DelegationDestination) {
+async function openDelegation(destination: DelegationDestination, follow = false) {
+  if (!follow) pendingDelegation.value = undefined;
+  const conversationId = pixie.snapshot?.session.id;
+  const stillOnConversation = () => pixie.visible && layout.screen === "workbench" && pixie.snapshot?.session.id === conversationId;
   const record = session.projects.find(project => project.id === destination.projectId);
   if (!record) return layout.showNotice(t("pixie.missingProject"), "warning");
   await inProject(record, async () => {
+    if (follow && !stillOnConversation()) return;
     if (session.loading || session.current?.session.path !== destination.sessionPath)
       await session.open(destination.sessionPath, undefined, true);
     await nextTick();
+    if ((follow || pixie.visible) && !stillOnConversation()) return;
     if (session.activeProjectId !== record.id || session.current?.session.path !== destination.sessionPath) return;
     const current = session.current;
-    const nodeId = current?.graph?.runs.find(run => run.requestId === destination.taskId)?.nodeId ?? destination.nodeId;
-    if (!canvas.revealNode || !nodeId || !current?.projection.nodes.some(node => node.id === nodeId))
-      return layout.showNotice(t("pixie.missingNode"), "warning");
-    await canvas.revealNode(nodeId);
+    const run = current?.graph?.runs.find(run => run.requestId === destination.taskId);
+    const nodeId = destination.nodeId ?? (run?.requestNodeId !== undefined ? run.requestNodeId : run?.nodeId);
+    const target = nodeId && current?.projection.nodes.some(node => node.id === nodeId) ? nodeId
+      : run?.status === "running" && run.pending ? `pending:${run.runId}` : undefined;
+    if (pixie.visible) {
+      if (!layout.chatCollapsed) void layout.setCollapsed("chat", true);
+      layout.setPixiePreviewOpen(true);
+    }
+    if (canvas.revealNode && target) await canvas.revealNode(target, layout.mode === "canvas");
+    else if (!follow && nodeId) layout.showNotice(t("pixie.missingNode"), "warning");
   });
 }
+
+// Follow admissions for the open conversation once. Later progress and
+// settlement update the canvas through its ordinary session event stream.
+watch(() => {
+  const pending = pendingDelegation.value;
+  if (layout.screen !== "workbench" || !pixie.visible || !pending ||
+    pixie.snapshot?.session.id !== pending.conversationId ||
+    session.activeProjectId !== pending.destination.projectId ||
+    !session.projects.some(project => project.id === pending.destination.projectId)) return;
+  return pending;
+}, pending => {
+  if (!pending) return;
+  pendingDelegation.value = undefined;
+  void openDelegation(pending.destination, true);
+}, { flush: "post" });
+
+watch(() => pixie.snapshot?.session.id, (id, previous) => {
+  if (previous && id !== previous && pendingDelegation.value?.conversationId === previous)
+    pendingDelegation.value = undefined;
+});
+watch(() => session.activeProjectId, id => {
+  if (pendingDelegation.value && pendingDelegation.value.destination.projectId !== id)
+    pendingDelegation.value = undefined;
+});
+
+const visiblePixieConversation = () => pixie.visible && layout.screen === "workbench"
+  ? pixie.snapshot?.session.id : undefined;
+watch(visiblePixieConversation, conversationId => {
+  if (conversationId) void pixie.loadTasks();
+});
 
 async function renameProjectSession(record: ProjectGroup, path: string, current: string) {
   await inProject(record, () => requestRename(path, current));
@@ -214,7 +248,12 @@ function onEvent(wireEvent: DesktopEvent) {
   // Pixie events are already scoped to their own runtime; they must not
   // reach the graph session store's decoder.
   if (wireEvent.type === "pixie") {
-    pixie.onEvent(wireEvent.payload);
+    if (wireEvent.payload.type === "delegation") {
+      if (wireEvent.payload.payload.destination.projectId === session.activeProjectId)
+        pendingDelegation.value = wireEvent.payload.payload;
+    } else if (wireEvent.payload.type === "tasksChanged") {
+      if (wireEvent.payload.payload.conversationId === visiblePixieConversation()) void pixie.loadTasks();
+    } else pixie.onEvent(wireEvent.payload);
     return;
   }
   const event = decodeSessionEvent(wireEvent);
@@ -282,7 +321,7 @@ function keydown(event: KeyboardEvent) {
       case "pixie": void activatePixie(); break;
       case "commands": layout.commandOpen = true; break;
       case "terminal": void layout.openTool("terminal"); break;
-      case "navigator": void layout.toggle("navigator"); break;
+      case "navigator": if (!pixie.visible) void layout.toggle("navigator"); break;
       case "tools": void layout.toggle("content"); break;
       case "settings": openSettings(); break;
       case "history": togglePanel(); break;
@@ -346,8 +385,7 @@ onBeforeUnmount(() => {
       @disconnect-remote="disconnectRemote"
     />
     <div class="app-body">
-      <ActivityBar v-if="!hostRecovery" @sessions="toggleSessionPanel" />
-      <PixieChatPanel v-if="!hostRecovery" @open-delegation="openDelegation" />
+      <ActivityBar v-if="!hostRecovery" />
       <div class="app-content">
         <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />
         <div v-show="!hostRecovery" class="contents">
@@ -363,6 +401,7 @@ onBeforeUnmount(() => {
               @rename="renameProjectSession"
               @remove-project-session="removeProjectSession"
               @forget-project="forgetProject"
+              @open-delegation="openDelegation"
             />
           </KeepAlive>
           <WelcomeScreen

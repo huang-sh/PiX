@@ -52,8 +52,7 @@ const props = defineProps<{
   commands?: RuntimeCommand[];
   // Prompt recall list, newest first; hosts that omit it keep native arrows.
   history?: string[];
-  // Fit the editor's height to its text (clamped by CSS min/max-height);
-  // the graph draft node opts in, the chat composer stays manually resizable.
+  // Let the graph draft fit the editor to its text within the CSS height limits.
   autoGrow?: boolean;
   onModel: (model: RuntimeModel) => void;
   // explicit=true marks a user pick from the thinking menu; explicit=false marks a

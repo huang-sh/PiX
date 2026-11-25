@@ -15,7 +15,8 @@ import { logFile } from "../src/core/debug-log.js";
 import { MainController } from "../src/core/controller.js";
 import { PiRuntime } from "../src/core/pi-runtime.js";
 import { PIX_REMOTE_PROTOCOL, hasHostWork } from "../src/shared/remote-protocol.js";
-import { projectId, type ProjectInfo } from "../src/shared/types.js";
+import { PromptAdmissionRejected } from "../src/shared/request-status.js";
+import { projectId, type ProjectInfo, type SessionSummary, type ShellResult } from "../src/shared/types.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
 import { sessionEventEncoder, type SessionUpdate } from "../src/shared/session-updates.js";
@@ -65,6 +66,19 @@ test("remote task requests carry a stable session target on the wire", async t =
   assert.equal(request.sessionPath, "/sessions/background.jsonl");
   socket.emit("message", JSON.stringify({ type: "response", id: request.id, ok: true, result: { original: true } }));
   assert.deepEqual(await result, { original: true });
+});
+
+test("an explicit remote admission rejection stays distinct from a transport loss", async t => {
+  const { client, socket } = transport(t);
+  const send = () => client.request("agent.control", { action: "promptAt" });
+  const rejected = send();
+  socket.emit("message", JSON.stringify({ type: "response", id: socket.sent.at(-1)!.id, ok: false,
+    error: { code: PromptAdmissionRejected.code, message: "Wait for the Git branch switch to finish" } }));
+  await assert.rejects(rejected, error => error instanceof PromptAdmissionRejected && error.message === "Wait for the Git branch switch to finish");
+
+  const lost = send();
+  socket.terminate();
+  await assert.rejects(lost, error => error instanceof Error && !(error instanceof PromptAdmissionRejected));
 });
 
 test("remote activity requires an advertised capability and validates its response", async t => {
@@ -1464,13 +1478,13 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
     await client.request("terminal.write", { id, data: command + "\r" });
   } else {
     client.onEvent(event => { if (event.type === "shell") id = (event.payload as { id: string }).id; });
-    // Batch the frames so shutdown is inspected while shell.run is still
-    // awaiting its default trust confirmation, before a process exists.
+    // Batch the frames so shutdown is inspected while the confirmed shell.run
+    // is still pending, before a process exists.
     const transport = Reflect.get(Reflect.get(client, "socket"), "_socket") as { cork(): void; uncork(): void };
     if (source === "queued shell") transport.cork();
     let stopping: Promise<boolean> | undefined;
     try {
-      void client.request("shell.run", { command: (process.platform === "win32" ? "Write-Output started; " : "printf started; ") + command }).catch(() => {});
+      void client.request("shell.run", { command: (process.platform === "win32" ? "Write-Output started; " : "printf started; ") + command, confirmed: true }).catch(() => {});
       if (source === "queued shell") stopping = client.shutdownIfIdle();
     } finally { if (source === "queued shell") transport.uncork(); }
     if (stopping) assert.equal(await stopping, false, "accepted shell work must block shutdown before it starts");
@@ -1497,6 +1511,68 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
   assert.equal(saved()[key], undefined, "only confirmed cleanup can delete discovery information");
   await wait(() => child.exitCode !== null);
   assert.equal(child.exitCode, 0, "an idle host still shuts down normally");
+});
+
+/** A real host with a fresh profile: it asks before it runs or deletes, and has no desktop of its own to ask. */
+function confirmingHost(t: TestContext) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-remote-confirm-")));
+  const project = join(home, "project");
+  mkdirSync(join(project, ".pi", "sessions"), { recursive: true });
+  writeFileSync(join(project, ".pi", "sessions", "saved.jsonl"), JSON.stringify({
+    type: "session", version: 3, id: "saved", timestamp: "2026-09-03T00:00:00.000Z", cwd: project,
+  }) + "\n");
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/server/index.js", import.meta.url)),
+    "serve", "--cwd", project], { env: { ...process.env, HOME: home, ZDOTDIR: home, PIX_HOME: home,
+    PI_CODING_AGENT_DIR: join(home, "agent"), PI_OFFLINE: "1" }, stdio: "pipe" });
+  const clients: WslHostClient[] = [];
+  t.after(async () => {
+    await Promise.all(clients.map(client => client.abandon()));
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise(resolve => child.once("exit", resolve));
+      child.kill("SIGTERM"); await exited;
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+  return {
+    project,
+    /** Attaches without a launcher; the lingering host is no transport child a client may terminate. */
+    async attach(ready: { port: number; token: string }) {
+      const { socket, hello } = await (WslHostClient as any).openSocket(ready, 15_000);
+      const client = Reflect.construct(WslHostClient, [undefined, socket, hello,
+        { ...ready, kind: "ssh", target: "fixture" }, false, true]) as WslHostClient;
+      clients.push(client);
+      return client;
+    },
+    ready: (WslHostClient as any).waitForReady(child, 15_000) as Promise<{ port: number; token: string }>,
+  };
+}
+
+test("a remote host refuses what nobody confirmed and runs what the desktop confirmed", { timeout: 30_000 }, async t => {
+  const host = confirmingHost(t);
+  const client = await host.attach(await host.ready);
+  const refused = await client.request<ShellResult>("shell.run", { command: "echo refused" });
+  assert.equal(refused.cancelled, true, "the host cannot approve a command on its own");
+  const path = (await client.request<SessionSummary[]>("session.list"))[0]!.path;
+  assert.equal((await client.request<{ cancelled?: true }>("session.delete", { path })).cancelled, true);
+  assert.equal(existsSync(path), true);
+
+  const approved = await client.request<ShellResult>("shell.run", { command: "echo approved", confirmed: true });
+  assert.notEqual(approved.cancelled, true);
+  assert.match(approved.output, /approved/);
+  await client.request("session.delete", { path, confirmed: true });
+  assert.equal(existsSync(path), false);
+});
+
+test("a command the desktop approved runs on the remote host instead of being asked again", { timeout: 30_000 }, async t => {
+  const { controller } = controllerFixture(t);
+  const host = confirmingHost(t);
+  const ready = await host.ready;
+  t.mock.method(WslHostClient, "connectSsh", async () => host.attach(ready));
+  await controller.connectSsh("fixture", host.project);
+  // The fixture's desktop approves every request the pool asks it about.
+  const result = await controller.invoke("shell.run", { command: "echo approved" }) as ShellResult;
+  assert.notEqual(result.cancelled, true);
+  assert.match(result.output, /approved/);
 });
 
 test("idle remote cleanup does not dispose a desktop that reconnected during the liveness probe", async t => {
@@ -1902,6 +1978,10 @@ for (const kind of ["ssh", "wsl"] as const) {
     assert.equal(original.hello.piVersion,
       JSON.parse(readFileSync("server/package.json", "utf8")).dependencies["@earendil-works/pi-coding-agent"],
       "hello reports the installed SDK version");
+    assert.equal(original.hello.requestStatus, true);
+    assert.equal(await original.request("session.requestStatus", {
+      session: join(canonical, ".pi", "sessions", "saved.jsonl").split(sep).join("/"), requestId: "missing-request",
+    }), undefined, "the remote host can look up a receipt for an unopened session");
     assert.equal(first.project.path, canonical);
     assert.equal((await controller.invoke("session.list") as unknown[]).length, 1,
       "sessions created through the alias remain visible");

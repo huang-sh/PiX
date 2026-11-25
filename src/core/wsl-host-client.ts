@@ -4,10 +4,9 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { debugLog } from "./debug-log.js";
-import { PendingRequests } from "./pending-requests.js";
+import { WebSocketPeer } from "./websocket-peer.js";
 import {
   PIX_REMOTE_PROTOCOL,
-  MAX_REMOTE_PAYLOAD,
   type HostHandle,
   type HostHello,
   type HostMessage,
@@ -15,7 +14,9 @@ import {
   type ProjectRoute,
   type HostActivity,
 } from "../shared/remote-protocol.js";
+import type { HostEvent } from "../shared/host-protocol.js";
 import type { DesktopEvent, WslDistribution } from "../shared/types.js";
+import { PromptAdmissionRejected } from "../shared/request-status.js";
 import { brokerEvent } from "./model-broker.js";
 import { sessionEventDecoder } from "../shared/session-updates.js";
 import {
@@ -118,13 +119,10 @@ export function launcherScript(v: {
 }
 
 export class WslHostClient {
+  private readonly peer: WebSocketPeer<HostMessage>;
   private decodeSessionEvent = sessionEventDecoder(() => this.request("session.snapshot"));
-  private readonly replies = new PendingRequests();
-  private readonly listeners = new Set<(event: DesktopEvent) => void>();
   private readonly modelRequests = new Map<string, AbortController>();
   private modelBroker?: ModelBroker;
-  private readonly disconnectListeners = new Set<(error: Error) => void>();
-  private disconnectError?: Error;
   private intentionalDisconnect = false;
   private shutdownConfirmed = false;
   private shutdownPending?: Promise<boolean>;
@@ -142,9 +140,14 @@ export class WslHostClient {
     /** True when this client attached to a host an earlier link started. */
     readonly reattached = false,
   ) {
-    socket.on("message", (data) => this.receive(data.toString()));
-    socket.on("close", () => this.disconnected(new Error("Remote host disconnected")));
-    socket.on("error", (error) => this.disconnected(error));
+    this.peer = new WebSocketPeer(socket, {
+      closed: () => new Error("Remote host disconnected"),
+      event: event => this.decodeSessionEvent(event),
+      receive: (frame, peer) => this.receive(frame, peer),
+    });
+    // First subscriber: the transport and its child are released before anybody else learns of the loss.
+    this.peer.onDisconnect(() => this.release());
+    socket.on("error", (error) => this.peer.disconnect(error));
     if (child) {
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk: string) => {
@@ -152,7 +155,7 @@ export class WslHostClient {
       });
       if (childIsTransport) {
         child.on("exit", (code) =>
-          this.disconnected(new Error(`SSH transport exited with code ${code ?? "unknown"}`)),
+          this.peer.disconnect(new Error(`SSH transport exited with code ${code ?? "unknown"}`)),
         );
       } else {
         // The launcher wrapper exits once the detached host is running; its
@@ -164,7 +167,7 @@ export class WslHostClient {
             debugLog("wsl-host-client: stderr tail", this.stderrTail.trim().slice(-1_024));
         });
       }
-      child.on("error", (error) => this.disconnected(error));
+      child.on("error", (error) => this.peer.disconnect(error));
     }
     // Two missed pongs (~30s) match the SSH tunnel's ServerAliveCountMax=2:
     // the host legitimately blocks its event loop on synchronous session
@@ -173,12 +176,12 @@ export class WslHostClient {
     socket.on("pong", () => { missedPongs = 0; });
     this.heartbeat = setInterval(() => {
       if (missedPongs >= 2 || socket.readyState !== WebSocket.OPEN) {
-        this.disconnected(new Error("Remote host heartbeat timed out"));
+        this.peer.disconnect(new Error("Remote host heartbeat timed out"));
         return;
       }
       missedPongs++;
       socket.ping(undefined, undefined, (error) => {
-        if (error) this.disconnected(error);
+        if (error) this.peer.disconnect(error);
       });
     }, 15_000);
     this.heartbeat.unref();
@@ -511,50 +514,20 @@ export class WslHostClient {
   }
 
   private static async openSocket(ready: Pick<HostReady, "port" | "token">, timeoutMs: number, signal?: AbortSignal) {
-    const url = `ws://127.0.0.1:${ready.port}/?token=${encodeURIComponent(ready.token)}`;
     const deadline = Date.now() + timeoutMs;
     let lastError: unknown;
     let refusedSince: number | undefined;
     while (Date.now() < deadline) {
-      signal?.throwIfAborted();
       try {
-        return await new Promise<{ socket: WebSocket; hello: HostHello }>(
-          (accept, reject) => {
-          const socket = new WebSocket(url, {
-            handshakeTimeout: Math.min(2_000, timeoutMs),
-            maxPayload: MAX_REMOTE_PAYLOAD,
-          });
-          const timer = setTimeout(
-            () => fail(new Error("Timed out waiting for remote host handshake")),
-            Math.min(2_000, timeoutMs),
-          );
-          const fail = (error: Error) => {
-            clearTimeout(timer);
-            signal?.removeEventListener("abort", onAbort);
-            socket.terminate();
-            reject(error);
-          };
-          const onAbort = () => fail(new Error("Remote connection cancelled"));
-          signal?.addEventListener("abort", onAbort, { once: true });
-          socket.once("error", fail);
-          socket.once("message", (data) => {
-            clearTimeout(timer);
-            signal?.removeEventListener("abort", onAbort);
-            try {
-              const message = JSON.parse(data.toString()) as HostMessage;
-              if (message?.type !== "hello" || !Number.isSafeInteger(message.protocol) || message.protocol <= 0)
-                throw new Error("Invalid remote host handshake");
-              if (message.protocol !== PIX_REMOTE_PROTOCOL) throw new RemoteHostIncompatible(message.protocol);
-              accept({ socket, hello: message });
-              socket.off("error", fail);
-              // Keep errors handled until the client takes ownership next tick.
-              socket.on("error", () => {});
-            } catch (error) {
-              fail(error instanceof Error ? error : new Error(String(error)));
-            }
-          });
-        },
-        );
+        return await WebSocketPeer.open(ready.port, ready.token, {
+          timeoutMs: Math.min(2_000, timeoutMs), timedOut: "Timed out waiting for remote host handshake", signal,
+          greeting: (message: HostMessage) => {
+            if (message?.type !== "hello" || !Number.isSafeInteger(message.protocol) || message.protocol <= 0)
+              throw new Error("Invalid remote host handshake");
+            if (message.protocol !== PIX_REMOTE_PROTOCOL) throw new RemoteHostIncompatible(message.protocol);
+            return message;
+          },
+        });
       } catch (error) {
         signal?.throwIfAborted();
         if (error instanceof RemoteHostIncompatible) throw error;
@@ -576,30 +549,16 @@ export class WslHostClient {
       : new Error("Unable to connect to remote host WebSocket");
   }
 
-  private receive(raw: string) {
-    if (this.disconnectError) return;
-    let message: HostMessage;
-    try {
-      message = JSON.parse(raw) as HostMessage;
-    } catch {
-      return;
+  private receive(frame: Exclude<HostMessage, HostEvent>, peer: WebSocketPeer<HostMessage>) {
+    if (frame.type === "model.request") {
+      void this.runModelRequest(frame).catch(e => debugLog("wsl-host-client: model request", e));
+    } else if (frame.type === "model.cancel") {
+      this.modelRequests.get(frame.id)?.abort();
+    } else if (frame.type === "response") {
+      if (frame.ok) peer.resolve(frame.id, frame.result);
+      else peer.reject(frame.id, frame.error.code === PromptAdmissionRejected.code
+        ? new PromptAdmissionRejected(frame.error.message) : new Error(frame.error.message));
     }
-    if (message.type === "model.request") {
-      void this.runModelRequest(message).catch(e => debugLog("wsl-host-client: model request", e));
-      return;
-    }
-    if (message.type === "model.cancel") {
-      this.modelRequests.get(message.id)?.abort();
-      return;
-    }
-    if (message.type === "event") {
-      const event = this.decodeSessionEvent(message.event);
-      if (event) this.listeners.forEach((listener) => listener(event));
-      return;
-    }
-    if (message.type !== "response") return;
-    if (message.ok) this.replies.resolve(message.id, message.result);
-    else this.replies.reject(message.id, new Error(message.error.message));
   }
 
   request<T = unknown>(route: ProjectRoute, input?: unknown, timeoutMs?: number, sessionPath?: string): Promise<T> {
@@ -610,14 +569,12 @@ export class WslHostClient {
     const action = (input as { action?: string } | undefined)?.action;
     timeoutMs ??= route === "shell.run" || route === "session.stop" || (route === "agent.control" &&
       ["prompt", "promptAt", "abort", "branchAbort", "compact", "archiveConversation", "bash", "navigateTree", "reload", "newSession"].includes(action ?? "")) ? 0 : 30_000;
-    return this.replies.request<T>(id => this.socket.send(
-      JSON.stringify({ type: "request", id, route, input, ...(sessionPath ? { sessionPath } : {}) }),
-      (error) => { if (error) this.disconnected(error); }),
+    return this.peer.request<T>(id => ({ type: "request", id, route, input, ...(sessionPath ? { sessionPath } : {}) }),
       timeoutMs ? { ms: timeoutMs, message: `Remote request timed out (${route}). The operation may still be running; check its state before retrying.` } : undefined);
   }
 
   get connected() {
-    return !this.disconnectError && this.socket.readyState === WebSocket.OPEN;
+    return this.peer.connected;
   }
 
   async activity(): Promise<HostActivity | undefined> {
@@ -647,16 +604,12 @@ export class WslHostClient {
   }
 
   onDisconnect(listener: (error: Error) => void) {
-    this.disconnectListeners.add(listener);
-    if (this.disconnectError) listener(this.disconnectError);
-    return () => this.disconnectListeners.delete(listener);
+    return this.peer.onDisconnect(listener);
   }
 
-  private disconnected(error: Error) {
-    if (this.disconnectError) return;
-    this.disconnectError = error;
+  /** The link is gone. It is the peer's first subscriber, so the transport and its child are released before anybody else is told. */
+  private release() {
     clearInterval(this.heartbeat);
-    this.replies.fail(error);
     for (const request of this.modelRequests.values()) request.abort();
     this.modelRequests.clear();
     // An intentional close lets a queued shutdown message flush before the
@@ -685,12 +638,10 @@ export class WslHostClient {
       timer.unref();
       child.once("exit", finish);
     });
-    this.disconnectListeners.forEach((listener) => listener(error));
   }
 
   onEvent(listener: (event: DesktopEvent) => void) {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.peer.onEvent(listener);
   }
 
   setModelBroker(broker: ModelBroker) {
@@ -704,26 +655,20 @@ export class WslHostClient {
       if (!this.modelBroker) throw new Error("Desktop model broker is unavailable");
       const result = await this.modelBroker(request, controller.signal);
       if (request.operation === "generateImages" || request.operation === "classify") {
-        if (this.socket.readyState === WebSocket.OPEN)
-          this.socket.send(JSON.stringify({ type: "model.event", id: request.id, event: { type: "result", result } }));
+        this.peer.send({ type: "model.event", id: request.id, event: { type: "result", result } });
         return;
       }
       const stream = result as AsyncIterable<unknown>;
       for await (const event of stream) {
         if (this.socket.readyState !== WebSocket.OPEN) break;
-        this.socket.send(JSON.stringify({
-          type: "model.event",
-          id: request.id,
-          event: brokerEvent(event),
-        }));
+        this.peer.send({ type: "model.event", id: request.id, event: brokerEvent(event) });
       }
     } catch (error) {
-      if (this.socket.readyState === WebSocket.OPEN)
-        this.socket.send(JSON.stringify({
-          type: "model.failure",
-          id: request.id,
-          error: error instanceof Error ? error.message : String(error),
-        }));
+      this.peer.send({
+        type: "model.failure",
+        id: request.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       this.modelRequests.delete(request.id);
     }
@@ -732,9 +677,9 @@ export class WslHostClient {
   /** Closes the connection; true confirms the host released its workspace resources. */
   async dispose() {
     // Cleanup after a failure must not relabel that failure as a requested exit.
-    if (!this.disconnectError) this.intentionalDisconnect = true;
+    if (!this.peer.failed) this.intentionalDisconnect = true;
     try {
-      if (!this.disconnectError && this.socket.readyState === WebSocket.OPEN) {
+      if (this.connected) {
         if (this.hello.shutdownAck) await this.shutdownIfIdle();
         else {
           // Legacy shutdown has no acknowledgement. Its handle must survive
@@ -746,18 +691,14 @@ export class WslHostClient {
         }
       }
     } catch (error) { debugLog("remote client: shutdown not confirmed", error); }
-    this.disconnected(new Error("Remote host client disposed"));
+    this.peer.disconnect(new Error("Remote host client disposed"));
     await this.stopping;
-    this.listeners.clear();
-    this.disconnectListeners.clear();
     return this.shutdownConfirmed;
   }
 
   /** Ends the link but leaves a lingering host running for a later reattach. */
   async abandon() {
-    this.disconnected(new Error("Remote connection abandoned"));
+    this.peer.disconnect(new Error("Remote connection abandoned"));
     await this.stopping;
-    this.listeners.clear();
-    this.disconnectListeners.clear();
   }
 }

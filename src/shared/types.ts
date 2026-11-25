@@ -211,6 +211,19 @@ export interface DelegationDestination {
   nodeId?: string;
   purpose: string;
 }
+export interface PixieTaskRow {
+  id: string;
+  state: "submitting" | "running" | "settled" | "interrupted" | "uncertain" | "cancelled";
+  revision: number;
+  parentTaskId?: string;
+  nodeId?: string;
+  error?: string;
+  notification?: "pending" | "delivering" | "delivered";
+  purpose: string;
+  createdAt: string;
+  updatedAt: string;
+  destination?: DelegationDestination;
+}
 export interface BranchMessage {
   delegation?: DelegationDestination;
   compaction?: CompactionRecord;
@@ -344,6 +357,9 @@ export interface SessionSnapshot {
       runId: string;
       requestId?: string;
       nodeId: string | null;
+      /** The original request's turn, independent of the moving branch tip. */
+      requestNodeId?: string | null;
+      requestLeafId?: string;
       pending?: {
         text: string; parentNodeId: string | null; images?: PromptImage[];
         timestamp?: string; model?: RuntimeModel | null; thinkingLevel?: string;
@@ -704,8 +720,13 @@ export type AgentControl =
 export type DesktopRoute = keyof typeof import("./contracts.js").desktopRoutes;
 interface DesktopEventPayloads {
   agent: Record<string, unknown> & { type?: string; graphId?: string; branchId?: string };
-  pixie: { type: string; payload: unknown };
-  "canvas.request": { id: string; command: import("./canvas.js").CanvasCommand };
+  pixie:
+    | { type: "agent"; payload: unknown }
+    | { type: "snapshot"; payload: SessionSnapshot }
+    | { type: "notice"; payload: { level: string; message: string } }
+    | { type: "delegation"; payload: { conversationId: string; destination: DelegationDestination } }
+    | { type: "tasksChanged"; payload: { conversationId: string } };
+  "canvas.request": { id: string; command: import("./pixie-tools.js").CanvasCommand };
   shell: { id: string; chunk: string };
   terminal: TerminalEvent;
   sessions: import("./session-updates.js").SessionUpdate & { sessions?: SessionSummary[]; projects?: ProjectGroup[]; deletedPath?: string };

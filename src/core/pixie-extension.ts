@@ -2,7 +2,7 @@ import type { ExtensionAPI, SessionManager, ToolDefinition } from "@earendil-wor
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CANVAS_TOOLS, CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_DEFAULT_TOOLS, canvasToolCommand, type CanvasCommand } from "../shared/canvas.js";
+import { CANVAS_TOOLS, CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_DEFAULT_TOOLS, canvasToolCommand, type CanvasCommand } from "../shared/pixie-tools.js";
 import { readPixieSkill } from "./pixie-skills.js";
 
 /** The private Node IPC channel is inherited only by Pixie's own Pi subprocess. */

@@ -79,6 +79,13 @@ used by the UI and retain their runtime/read-only restrictions. Pixie does not
 rewrite session files to manipulate the graph. Remote workspaces use the same
 renderer actions and existing SSH/WSL dispatch; Pixie itself stays local.
 
+Pixie reconciles delegations by request ID on the execution host. The request
+receipt carries the execution state and, when recorded, the exact result leaf.
+A restarted host can read the receipt and its transcript without opening the
+session. Missing evidence or an unavailable host leaves the delegation
+pending. The recorded request ID also prevents resubmitting the original work
+during recovery. Older remote hosts continue to report their live run state.
+
 ## Provider balances
 
 Settings → Usage separates session token/cost statistics and provider balances

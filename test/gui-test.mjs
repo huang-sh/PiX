@@ -1804,8 +1804,8 @@ try {
       throw new Error(`Empty tool panel did not close: ${JSON.stringify(value)}`);
   });
   result.emptyToolPanelClosed = true;
-  // Pixie: the app-level assistant overlay opens from the sprite, prepares
-  // its own Pi session in the background, and Cmd/Ctrl+E and Escape collapse it.
+  // The sprite selects Pixie mode as its session prepares. Cmd/Ctrl+E and
+  // Escape switch back to the Canvas mode.
   await cdp.evaluate("document.querySelector('[data-pixie-sprite]').click()");
   await retry(async () => {
     const value = await cdp.evaluate(`(() => {
@@ -1817,7 +1817,7 @@ try {
       };
     })()`);
     if (!value.visible || !value.composer || !value.compact)
-      throw new Error(`Pixie card did not open: ${JSON.stringify(value)}`);
+      throw new Error(`Pixie chat did not open: ${JSON.stringify(value)}`);
   });
   await retry(async () => {
     if (await cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea')?.disabled)`))
@@ -1826,17 +1826,17 @@ try {
   await cdp.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', metaKey: /Mac/i.test(navigator.platform), ctrlKey: !/Mac/i.test(navigator.platform) }))");
   await retry(async () => {
     if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== false`))
-      throw new Error("Cmd/Ctrl+E did not collapse the focused assistant card");
+      throw new Error("Cmd/Ctrl+E did not return the focused Pixie chat to Canvas");
   });
   await cdp.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', metaKey: /Mac/i.test(navigator.platform), ctrlKey: !/Mac/i.test(navigator.platform) }))");
   await retry(async () => {
     if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== true`))
-      throw new Error("Cmd/Ctrl+E did not summon the assistant card back");
+      throw new Error("Cmd/Ctrl+E did not return to Pixie");
   });
   await cdp.evaluate(`document.querySelector('[data-pixie-card] textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`);
   await retry(async () => {
     if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== false`))
-      throw new Error("Escape did not collapse the assistant card");
+      throw new Error("Escape did not switch from Pixie chat to Canvas");
   });
   result.pixie = true;
   // A synthetic stream in the isolated GUI profile exercises the timer's layout.

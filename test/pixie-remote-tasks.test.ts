@@ -52,8 +52,10 @@ test("a connected remote project serves delegation, control and reads over the p
   const requests: Array<{ route: string; input: unknown; session: string | undefined }> = [];
   let current = snapshot("pixie-t1", "running");
   let connected = true;
+  let durableStatus = false;
   const client = {
     get connected() { return connected; },
+    get hello() { return { requestStatus: durableStatus }; },
     request: async (route: string, input: unknown, _signal: unknown, session?: string) => {
       requests.push({ route, input, session });
       if (route === "session.snapshot") return current;
@@ -64,6 +66,8 @@ test("a connected remote project serves delegation, control and reads over the p
       }
       if (route === "session.branchWindow")
         return { entries: current.entries, hasEarlier: false, leafId: "a" };
+      if (route === "session.requestStatus") return { requestId: (input as { requestId: string }).requestId,
+        status: "settled", branchId: "main", runId: "run-r", nodeId: "turn:u", leafId: "a" };
       throw new Error(`unexpected route ${route}`);
     },
   };
@@ -105,4 +109,15 @@ test("a connected remote project serves delegation, control and reads over the p
   connected = false;
   await journal.reconcile();
   assert.equal(journal.get(task.id).state, "running", "offline targets retain their durable state");
+
+  connected = true;
+  durableStatus = true;
+  requests.length = 0;
+  await journal.reconcile();
+  assert.equal(journal.get(task.id).state, "settled");
+  await journal.read(task.id, 5);
+  assert.deepEqual(requests, [
+    { route: "session.requestStatus", input: { session: target.session, requestId: task.requestId }, session: undefined },
+    { route: "session.branchWindow", input: { session: target.session, leafId: "a", limit: 5, bytes: 4 << 20, cold: true }, session: target.session },
+  ]);
 });

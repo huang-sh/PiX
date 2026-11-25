@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionFiles } from "../src/core/services.js";
-import { PixieRuntime, pixieWorkspace } from "../src/core/pixie-runtime.js";
-import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieReviewWorkspace, pixSessionDir } from "../src/core/paths.js";
+import { PixieRuntime } from "../src/core/pixie-runtime.js";
+import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieReviewWorkspace, pixSessionDir, pixieWorkspace } from "../src/core/paths.js";
 
 const slug = (cwd: string) => `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 

@@ -42,7 +42,7 @@ const merge = (
 };
 
 export const DEFAULT_LAYOUT: LayoutState = {
-  version: 4,
+  version: 5,
   navigatorPinned: false,
   activityBarPinned: true,
   widths: { navigator: 248, chat: 356, content: 320, settings: 260 },

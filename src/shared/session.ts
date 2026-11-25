@@ -105,20 +105,21 @@ function text(e: RawSessionEntry) {
 function promptDisplayState(entries: RawSessionEntry[]) {
   const byId = new Map(entries.map(entry => [entry.id, entry]));
   const markerIds = new Set<string>();
-  const markerTexts = new Map<string, string>();
+  const markerTexts = new Map<string, string | undefined>();
   const texts = new Map<string, string>();
   const owners = new Map<string, string>();
   for (const entry of entries) {
     if (entry.type !== "custom" || entry.customType !== PROMPT_DISPLAY_CUSTOM_TYPE) continue;
     markerIds.add(entry.id);
     const data = rec(entry.data);
-    if (typeof data?.text !== "string") continue;
-    markerTexts.set(entry.id, data.text);
+    if (typeof data?.text !== "string" && typeof data?.requestId !== "string") continue;
+    const displayText = typeof data.text === "string" ? data.text : undefined;
+    markerTexts.set(entry.id, displayText);
     // Target-linked records remain readable for sessions written by the earlier post-run format.
     if (typeof data.targetId === "string") {
       const target = byId.get(data.targetId);
       if (target?.type === "message" && role(target) === "user") {
-        texts.set(data.targetId, data.text);
+        if (displayText !== undefined) texts.set(data.targetId, displayText);
         owners.set(entry.id, data.targetId);
       }
     }
@@ -144,7 +145,8 @@ function promptDisplayState(entries: RawSessionEntry[]) {
     if (entry.type !== "message" || role(entry) !== "user" || texts.has(entry.id)) continue;
     const marker = nearestMarker(entry.parentId);
     if (!marker || !markerTexts.has(marker) || owners.has(marker)) continue;
-    texts.set(entry.id, markerTexts.get(marker)!);
+    const displayText = markerTexts.get(marker);
+    if (displayText !== undefined) texts.set(entry.id, displayText);
     owners.set(marker, entry.id);
   }
   return { texts, owners, markerIds };
@@ -179,7 +181,7 @@ export function needsPromptDisplayBoundary(entries: RawSessionEntry[], leafId: s
     if (!entry) return false;
     if (entry.type === "custom" && entry.customType === PROMPT_DISPLAY_CUSTOM_TYPE) {
       const data = rec(entry.data);
-      return typeof data?.text === "string" && typeof data.targetId !== "string";
+      return (typeof data?.text === "string" || typeof data?.requestId === "string") && typeof data.targetId !== "string";
     }
     // Reaching a user proves any older marker already acquired its owner.
     if (entry.type === "message" && role(entry) === "user") return false;

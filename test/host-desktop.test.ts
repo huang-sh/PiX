@@ -9,6 +9,7 @@ import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { HostClient, localHostStatus, stopLocalHost } from "../src/host/client.js";
+import { WebSocketPeer } from "../src/core/websocket-peer.js";
 import { desktopClientId, DesktopHostController } from "../src/electron/desktop.js";
 import { quitWithHost } from "../src/electron/host-quit.js";
 import { headlessPlatform, hostAddressFile, serveLocalHost } from "../src/host/local-host.js";
@@ -566,10 +567,11 @@ test("power-release failures cannot prevent desktop reconnection or detachment",
 test("clients without the optional power capability receive no unsupported callbacks", async t => {
   const { host, connect } = await fixture(t);
   const replies: unknown[] = [];
-  const send = Reflect.get(HostClient.prototype, "send");
-  t.mock.method(HostClient.prototype as any, "send", function(this: HostClient, message: { type: string; error?: string }) {
+  // Host and client frames both cross the transport in this process; only a client answers with platform.reply.
+  const send = Reflect.get(WebSocketPeer.prototype, "send");
+  t.mock.method(WebSocketPeer.prototype as any, "send", function(this: HostClient, message: { type: string; error?: string }, delivered?: (error?: Error) => void) {
     if (message.type === "platform.reply" && message.error) replies.push(message);
-    return send.call(this, message);
+    return send.call(this, message, delivered);
   });
   const { setKeepAwake: _, ...platform } = headlessPlatform;
   const client = await connect(platform, "legacy-desktop");

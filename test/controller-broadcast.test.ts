@@ -365,7 +365,11 @@ test("Pixie delegations keep their original session when another local or remote
     graph: { id: path, revision: 1, runs: [] } } as unknown as SessionSnapshot;
   const calls: any[] = [];
   controller.createSessionRuntime = () => ({ open: async () => {}, close: async () => {}, state: () => current.runtime,
+    entryById: (id: string) => current.entries.find(entry => entry.id === id),
     branchWindow: () => ({ entries: current.entries, hasEarlier: false }),
+    requestStatus: (requestId: string) => current.graph?.runs[0]?.status === "idle"
+      ? { requestId, status: "settled", branchId: "main", runId: "delegated-run", nodeId: "turn:task-user", leafId: "task-result" }
+      : { requestId, status: "running" },
     snapshot: () => current, control: async (input: any) => {
       calls.push(input);
       current = { ...current, graph: { ...current.graph!, runs: [{ requestId: input.requestId, runId: "delegated-run",
@@ -393,6 +397,7 @@ test("Pixie delegations keep their original session when another local or remote
     runs: current.graph!.runs.map(run => ({ ...run, nodeId: "turn:task-user", status: "idle" })) } };
   const runtime = controller.registry.entry(path)!.runtime as unknown as { emit(event: unknown): void };
   runtime.emit({ type: "sessions", payload: { current } });
+  await controller.pixie.tasks.reconcile();
   assert.equal(controller.pixie.tasks.pending()?.id, task.id, "background completion reaches the durable queue before view filtering");
   assert.equal(controller.current, visible);
   const { output } = await controller.pixie.tasks.read(task.id, 1) as { output: { messages: Array<{ text: string }>; hasEarlier: boolean } };

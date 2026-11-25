@@ -28,7 +28,7 @@ const closeProxy = installHttpProxy(
 );
 try {
   const options = JSON.parse(process.argv[2] ?? "{}") as PixieWorkerOptions;
-  const { runPixieSdk } = await import("./pi-runtime.js");
+  const { runPixieSdk } = await import("./pixie-sdk.js");
   await runPixieSdk(options, async url => { await requestHost("openExternal", url); }, () => requestHost("projectContext") as Promise<PixieProjectContext | undefined>,
     input => requestHost("readMemory", undefined, input) as Promise<string>);
 } catch (error) {

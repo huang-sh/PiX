@@ -6,7 +6,9 @@ import { dirname, join, resolve } from "node:path";
 import { MainController, type Platform } from "../src/core/controller.js";
 import { projectId, type RawSessionEntry, type SessionSnapshot, type SettingsBundle } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
-import { GraphFiles, durableWrite, encodeSession } from "../src/core/graph-files.js";
+import { headlessCanvasFor } from "../src/core/pixie-routes.js";
+import { GraphFiles, durableWrite, encodeSession, type BranchRecord } from "../src/core/graph-files.js";
+import type { GraphRequestStatus } from "../src/shared/request-status.js";
 import { archiveProjectDirectories } from "../src/core/conversation-archive.js";
 import { SessionFiles } from "../src/core/services.js";
 
@@ -56,6 +58,52 @@ test("remote project hosts run project operations without local coordination", a
     await controller.invoke("settings.reset", { scope: "project" });
     assert.notEqual(controller.files.dir, join(project, "sessions"));
   } finally {
+    await controller.closeAll();
+  }
+});
+
+test("a cold task status and result page use the project transcript without taking ownership", async () => {
+  const project = join(home, "cold-task-project");
+  mkdirSync(project);
+  const controller = new MainController(project, platform, "remote-project");
+  const session = join(controller.files.dir!, "task.jsonl");
+  const graph = new GraphFiles(session);
+  const header = { type: "session", version: 3, id: "task", cwd: project, timestamp: "2026-01-01T00:00:00Z" };
+  const message = (id: string, parentId: string | null, role: string, content: string): RawSessionEntry =>
+    ({ type: "message", id, parentId, timestamp: header.timestamp, message: { role, content } });
+  const baseline = [message("root", null, "user", "Parent"), message("root-result", "root", "assistant", "Parent result")];
+  const branch: BranchRecord = { id: "branch", parentId: "main", forkEntryId: "root-result", requestId: "task-id",
+    request: { text: "Delegation" }, inherited: { root: "root", "root-result": "root-result" }, baseline,
+    header: { ...header, id: "branch" }, status: "idle", runId: "run-id" };
+  try {
+    writeFileSync(session, encodeSession({ header, entries: baseline }));
+    graph.acquire();
+    graph.create(branch, { header: branch.header, entries: [...baseline, message("work", "root-result", "user", "Delegation"),
+      message("answer", "work", "assistant", "Saved task result")] });
+    graph.saveRequest({ requestId: "task-id", state: "settled", branchId: branch.id, runId: branch.runId,
+      result: { nodeId: "turn:branch:work", leafId: "branch:answer" } });
+    const ownerFile = join(graph.dir, "owner.json"), owner = readFileSync(ownerFile);
+
+    const status = await controller.invoke("session.requestStatus", { session, requestId: "task-id" }) as GraphRequestStatus;
+    assert.deepEqual(status, { requestId: "task-id", status: "settled", branchId: "branch", runId: "run-id",
+      nodeId: "turn:branch:work", leafId: "branch:answer", resultKnown: true });
+    const page = await controller.invoke("session.branchWindow", { session, leafId: status.leafId, limit: 2, bytes: 4 << 20,
+      cold: true }) as { entries: RawSessionEntry[] };
+    assert.deepEqual(page.entries.map(entry => [entry.id, entry.parentId]), [
+      ["root", null], ["root-result", "root"], ["branch:work", "root-result"], ["branch:answer", "branch:work"],
+    ]);
+    assert.equal(projectSession(page.entries, status.leafId!).messages.at(-1)?.text, "Saved task result");
+    assert.deepEqual(readFileSync(ownerFile), owner);
+    assert.equal(controller.current, undefined);
+    assert.equal(controller.registry.liveEntries().length, 0);
+
+    const foreign = join(controller.files.dir!, "another-project.jsonl");
+    writeFileSync(foreign, encodeSession({ header: { ...header, cwd: join(home, "another-project") }, entries: baseline }));
+    await assert.rejects(controller.invoke("session.requestStatus", { session: foreign, requestId: "task-id" }), /does not belong/);
+    await assert.rejects(controller.invoke("session.branchWindow", { session: foreign, leafId: "root", limit: 1, bytes: 4 << 20,
+      cold: true }), /does not belong/);
+  } finally {
+    graph.release();
     await controller.closeAll();
   }
 });
@@ -343,11 +391,11 @@ test("headless Pixie keeps the chosen session across turns and resets it on a pr
     return viewOf(path, false);
   });
   const chat = viewOf(join(first, "pixie.jsonl"), false);
-  const firstTurn = controller["headlessCanvas"](chat);
+  const firstTurn = headlessCanvasFor(chat, controller);
   const initial = await firstTurn({ action: "sessions" }) as { context: string };
   const selected = await firstTurn({ action: "openSession", sessionPath: older, context: initial.context }) as { context: string };
   const inspect = async (host: MainController, conversation: SessionSnapshot) =>
-    host["headlessCanvas"](conversation)({ action: "inspect" }) as Promise<{ context: string; session: { path: string } }>;
+    headlessCanvasFor(conversation, host)({ action: "inspect" }) as Promise<{ context: string; session: { path: string } }>;
   assert.equal((await inspect(controller, chat)).context, selected.context);
   const reconnect = new MainController(first, platform, controller.host);
   t.after(() => reconnect.detach());

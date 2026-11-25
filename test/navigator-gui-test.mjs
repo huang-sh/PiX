@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
@@ -8,15 +8,21 @@ import { electronBinary } from './lib/electron-binary.mjs';
 
 const root = process.cwd();
 const home = mkdtempSync(join(root, 'artifacts', 'navigator-ui-'));
+const project = join(home, 'project');
+const fixtureSessions = join(project, '.pi', 'sessions');
 mkdirSync(join(home, '.pix'), { recursive: true });
-mkdirSync(join(home, 'project'));
-mkdirSync(join(home, 'project', '.pi'));
-cpSync(join(root, 'test', 'workspace', '.pi', 'sessions'), join(home, 'project', '.pi', 'sessions'), { recursive: true });
+mkdirSync(join(project, '.pi'), { recursive: true });
+cpSync(join(root, 'test', 'workspace', '.pi', 'sessions'), fixtureSessions, { recursive: true });
+for (const filename of readdirSync(fixtureSessions).filter(name => name.endsWith('.jsonl'))) {
+  const file = join(fixtureSessions, filename);
+  const [header, ...entries] = readFileSync(file, 'utf8').split('\n');
+  writeFileSync(file, [JSON.stringify({ ...JSON.parse(header), cwd: project }), ...entries].join('\n'));
+}
 writeFileSync(join(home, '.pix', 'gui.settings.json'), JSON.stringify({ language: 'zh-CN', closeToTray: false, openLastSessionOnStartup: true }));
 const port = 10000 + Math.floor(Math.random() * 1000);
 const child = spawn(electronBinary(root), ['--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${join(home, 'electron')}`, root], {
   cwd: root, windowsHide: true,
-  env: { ...process.env, PIX_HOME: home, PIX_PROJECT: join(home, 'project'), PI_OFFLINE: '1', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' },
+  env: { ...process.env, PIX_HOME: home, PIX_PROJECT: project, PI_OFFLINE: '1', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' },
   stdio: ['ignore', 'ignore', 'pipe'],
 });
 let stderr = '';
@@ -64,6 +70,8 @@ async function click(selector, twice = false) {
 }
 const button = '[data-action="navigator-panel"]';
 const pinButton = '[data-action="navigator-pin"]';
+const canvasMode = '[data-action="activity-canvas"]';
+const pixieMode = '[data-action="activity-pixie"]';
 const expanded = `document.querySelector('${button}').getAttribute('aria-expanded')==='true'`;
 const pinned = `document.querySelector('${pinButton}').getAttribute('aria-pressed')==='true'`;
 async function togglePin() {
@@ -407,6 +415,41 @@ try {
   await until(`!document.querySelector('#navigator-panel.navigator-enter-active,#navigator-panel.navigator-leave-active') && document.querySelector('#navigator-panel').getBoundingClientRect().left===document.querySelector('.activity-bar').getBoundingClientRect().right`);
   await move(await point('.session-search input'));
   await until(`${expanded} && !(${pinned})`);
+  await togglePin();
+  if (!await evaluate(`document.querySelector('.project-main').getAttribute('aria-expanded')==='true'`))
+    await click('.project-main');
+  const modeShortcut = await evaluate('/Mac/i.test(navigator.platform)') ? 4 : 2;
+  report.modeSwitchClosesNavigatorMenus = [];
+  for (const [menu, trigger] of [['project', '.project-actions button'], ['session', '.session-item']]) {
+    await until(`(() => {
+      const trigger = document.querySelector('${trigger}');
+      if (!trigger?.checkVisibility() || document.querySelector('#navigator-panel.navigator-enter-active')) return false;
+      const r = trigger.getBoundingClientRect();
+      return trigger.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+    })()`);
+    if (menu === 'project') await click('.project-actions button');
+    else {
+      const row = await point(trigger);
+      await move(row);
+      await send('Input.dispatchMouseEvent', {type:'mousePressed',button:'right',pointerType:'mouse',clickCount:1,...row});
+      await send('Input.dispatchMouseEvent', {type:'mouseReleased',button:'right',pointerType:'mouse',clickCount:1,...row});
+    }
+    await until(`!!document.activeElement.closest('[data-navigator-menu][data-state="open"]')`);
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', {type,key:'e',code:'KeyE',windowsVirtualKeyCode:69,modifiers:modeShortcut});
+    }
+    await until(`document.querySelector('.shell')?.dataset.mode==='pixie'
+      && !document.querySelector('[data-navigator-menu]') && document.body.style.pointerEvents!=='none'
+      && !document.querySelector('.app-frame').closest('[aria-hidden="true"]')
+      && document.activeElement.matches('#pixie-chat-panel textarea')`);
+    await click(canvasMode);
+    await until(`document.querySelector('.shell')?.dataset.mode==='canvas'
+      && document.querySelector('.project-main')?.getAttribute('aria-expanded')==='true'
+      && document.querySelector('.session-item')?.checkVisibility()`);
+    report.modeSwitchClosesNavigatorMenus.push(menu);
+  }
+  await togglePin();
+  await until(`!(${pinned}) && !document.querySelector('#navigator-panel.navigator-enter-active')`);
   await click('.project-actions button');
   await until(`!!document.querySelector('[data-navigator-menu]')`);
   await evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('session').projects=[]`);
@@ -451,42 +494,9 @@ try {
   await click('[data-action="chat-panel"]');
   assert.ok(await evaluate(`getComputedStyle(document.querySelector('#chat-panel')).transitionDuration.split(',').every(value=>parseFloat(value)<0.001)`), 'reduced motion disables panel animation');
   assert.equal(errors.length,0);
-  // A docked Pixie must not permanently change the user's panel layout.
   const stores = `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s`;
   const layoutStore = `${stores}.get('layout')`;
   const initialLayout = await evaluate(`JSON.parse(JSON.stringify(${layoutStore}.layout))`);
-  await send('Emulation.setDeviceMetricsOverride', { width:1080, height:800, deviceScaleFactor:1, mobile:false });
-  await evaluate(`(() => { const l=${layoutStore}; l.layout.widths.navigator=248; l.layout.widths.chat=356; l.layout.widths.content=320; l.layout.navigatorPinned=true; l.layout.collapsed.navigator=false; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
-  await sleep(600);
-  const originalChatWidth = await evaluate(`document.querySelector('#chat-panel').getBoundingClientRect().width`);
-  await evaluate(`${stores}.get('pixie').visible=true`);
-  await until(`${layoutStore}.layout.collapsed.chat`);
-  assert.ok(await evaluate(`${layoutStore}.spaceCollapsed.includes('chat')`), 'space-driven collapse is temporary');
-  await evaluate(`${stores}.get('pixie').hide()`);
-  await until(`!${layoutStore}.layout.collapsed.chat && document.querySelector('#chat-panel').getBoundingClientRect().width > 300`);
-  await sleep(400);
-  assert.ok(Math.abs(await evaluate(`document.querySelector('#chat-panel').getBoundingClientRect().width`) - originalChatWidth) < 2, 'closing Pixie restores the chat width');
-  for (const panel of ['chat', 'content'])
-    await until(`document.querySelector('#${panel}-panel').getAttribute('data-state')==='expanded' && Number(document.querySelector('#${panel}-panel').getAttribute('data-panel-size'))>0`);
-  // The reported regressions sit in the width band where no auto-collapse
-  // fired: at 1280 the dock must still leave the canvas a node-card-wide
-  // column, and releasing it must give the chat panel its saved width back.
-  await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
-  await evaluate(`(() => { const l=${layoutStore}; l.layout.widths.chat=356; l.layout.widths.content=320; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
-  await sleep(600);
-  await evaluate(`${stores}.get('pixie').visible=true`);
-  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
-  await until(`document.querySelector('[data-pixie-card]').getBoundingClientRect().width > 300`);
-  await until(`document.querySelector('#graph-panel').getBoundingClientRect().width >= 250`);
-  assert.ok(await evaluate(`!${layoutStore}.layout.collapsed.content`), 'the 1280 band keeps the tool panel open');
-  assert.equal(await evaluate(`${layoutStore}.layout.widths.chat`), 356, 'the dock never overwrites the preferred chat width');
-  await evaluate(`${stores}.get('pixie').hide()`);
-  await until(`!${layoutStore}.layout.collapsed.chat && document.querySelector('#chat-panel').getBoundingClientRect().width > 300`);
-  await sleep(400);
-  assert.equal(await evaluate(`${layoutStore}.layout.widths.chat`), 356, 'releasing the dock restores the saved chat width');
-  assert.ok(Math.abs(await evaluate(`document.querySelector('#chat-panel').getBoundingClientRect().width`) - 356) < 2, 'the chat panel renders its preferred width again');
-  // A CSS flex-basis can look restored while Reka still has a zero-sized
-  // panel. Use a user-resized width and exercise the real splitter afterwards.
   await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
   async function dragPanel(panel, delta) {
     const before = await evaluate(`${layoutStore}.layout.widths.${panel}`);
@@ -498,65 +508,33 @@ try {
     await until(`Math.abs(${layoutStore}.layout.widths.${panel}-${before+delta})<2`);
     await until(`Math.abs(document.querySelector('#${panel}-panel').getBoundingClientRect().width-${layoutStore}.layout.widths.${panel})<2`);
   }
-  await dragPanel('chat', 40);
-  assert.equal(await evaluate(`${layoutStore}.layout.widths.chat`), 396);
-  await click('[data-action="activity-pixie"]');
-  await until(`${layoutStore}.spaceCollapsed.includes('chat') && document.querySelector('#chat-panel').getAttribute('data-state')==='collapsed'`);
-  await click('[data-action="activity-pixie"]');
-  await until(`!${layoutStore}.spaceCollapsed.length && document.querySelector('#chat-panel').getAttribute('data-state')==='expanded' && Number(document.querySelector('#chat-panel').getAttribute('data-panel-size'))>0`);
-  await until(`Math.abs(document.querySelector('#chat-panel').getBoundingClientRect().width-396)<2`);
-  await dragPanel('chat', 20);
-  await click(button);
-  await click('[data-action="tool-panel"]');
-  await sleep(400);
-  await click('[data-action="activity-pixie"]');
-  await sleep(400);
-  await dragPanel('chat', 50);
-  const restoredWidth = await evaluate(`${layoutStore}.layout.widths.chat`);
-  await evaluate(`document.querySelector('.resize-handle:has(+ #chat-panel)').focus()`);
-  await send('Input.dispatchKeyEvent', {type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
-  await send('Input.dispatchKeyEvent', {type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
-  await until(`${layoutStore}.layout.widths.chat<${restoredWidth}`);
-  await until(`Math.abs(document.querySelector('#chat-panel').getBoundingClientRect().width-${layoutStore}.layout.widths.chat)<2`);
-  await click('[data-action="activity-pixie"]');
-  await sleep(400);
-  await dragPanel('chat', 20);
-  report.restoredSplitterInteraction = 'passed';
-  // KeepAlive can retain stale splitter percentages even for a panel that
-  // never folded. Exercise settings returns with and without temporary folds,
-  // and with Pixie still open. Also open a previously closed pinned navigator
-  // on return: its animation must not overwrite preferred widths. Resize both
-  // panels using native input afterwards.
+
+  // Returning to Canvas restores the user's panel widths and splitter interaction.
   report.settingsSplitterRestore = [];
-  for (const [viewport, closeDock, navigatorClosed, closeDuringReturn] of [[1280, true, false, false], [1280, true, true, false], [1280, false, true, true], [1800, true, false, false], [1800, false, false, false]]) {
-    await send('Emulation.setDeviceMetricsOverride', {width:viewport,height:900,deviceScaleFactor:1,mobile:false});
-    await evaluate(`(() => { const l=${layoutStore}; l.layout.navigatorPinned=true; l.layout.collapsed.navigator=${navigatorClosed}; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; l.layout.widths.chat=396; l.layout.widths.content=320; })()`);
+  await send('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  for (const [showPixie, navigatorClosed] of [[true, false], [false, true]]) {
+    await evaluate(`(() => { const l=${layoutStore}; l.layout.navigatorPinned=true; l.layout.collapsed.navigator=${navigatorClosed}; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; l.layout.widths.navigator=248; l.layout.widths.chat=356; l.layout.widths.content=320; })()`);
     await sleep(400);
     await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
     await sleep(400);
-    await click('[data-action="activity-pixie"]');
-    await sleep(400);
-    assert.equal(await evaluate(`${layoutStore}.spaceCollapsed.includes('chat')`), viewport===1280);
+    if (showPixie) {
+      await click(pixieMode);
+      await until(`${layoutStore}.mode==='pixie' && document.querySelector('#pixie-session-panel')?.checkVisibility()
+        && !document.querySelector('#navigator-panel')?.checkVisibility()`);
+    }
     await click('[data-action="activity-settings"]');
     await until(`${layoutStore}.screen==='settings'`);
-    // Settings hides the dock visually; the activity button now navigates
-    // back to it. Set its remembered state here to exercise a closed return.
-    if (closeDock) await evaluate(`${stores}.get('pixie').hide()`);
-    await sleep(400);
-    await click(button);
-    await until(`${layoutStore}.screen==='workbench'`);
-    if (closeDuringReturn) await click('[data-action="activity-pixie"]');
-    await until(`!${layoutStore}.spaceCollapsed.length`);
+    await click(canvasMode);
+    await until(`${layoutStore}.screen==='workbench' && ${layoutStore}.mode==='canvas'`);
+    assert.equal(await evaluate(`${layoutStore}.layout.collapsed.navigator`), navigatorClosed);
     await sleep(400);
     for (const panel of ['content', 'chat']) {
-      const preferred = panel==='content' ? 320 : 396;
-      assert.equal(await evaluate(`${layoutStore}.layout.widths.${panel}`), preferred, 'settings return preserves preferred widths');
+      const preferred = panel==='content' ? 320 : 356;
+      assert.equal(await evaluate(`${layoutStore}.layout.widths.${panel}`), preferred, 'Canvas restores preferred widths');
       await until(`(() => { const e=document.querySelector('#${panel}-panel'); return e.getAttribute('data-state')==='expanded' && Math.abs(Number(e.getAttribute('data-panel-size'))/100*e.parentElement.clientWidth-${preferred})<2; })()`);
       await dragPanel(panel, 20);
     }
-    report.settingsSplitterRestore.push({viewport, closeDock, navigatorClosed, closeDuringReturn, result:'passed'});
-    if (!closeDock && !closeDuringReturn) await click('[data-action="activity-pixie"]');
-    await sleep(400);
+    report.settingsSplitterRestore.push({showPixie, navigatorClosed, result:'passed'});
   }
   // A preferred width can become impossible while the cached workbench is
   // hidden. Apply final constraints after restoration so it cannot starve
@@ -569,7 +547,7 @@ try {
   await click('[data-action="activity-settings"]');
   await until(`${layoutStore}.screen==='settings'`);
   await send('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
-  await click(button);
+  await click(canvasMode);
   await until(`${layoutStore}.screen==='workbench' && ${layoutStore}.layout.widths.chat<700`);
   await sleep(400);
   assert.ok(await evaluate(`document.querySelector('#graph-panel').getBoundingClientRect().width>100`), 'narrowing in Settings leaves a usable canvas');
@@ -585,19 +563,18 @@ try {
   await until(`document.querySelector('[data-shortcut-discard]')`);
   await evaluate(`document.querySelector('[data-shortcut-discard]').parentElement.querySelector('button').click()`);
   await until(`!document.querySelector('[data-shortcut-discard]')`);
-  assert.ok(await evaluate(`${layoutStore}.screen==='settings' && !document.querySelector('[data-pixie-card]').checkVisibility()`), 'cancelling Pixie navigation keeps full-width Settings');
+  assert.ok(await evaluate(`${layoutStore}.screen==='settings' && !document.querySelector('[data-pixie-card]')?.checkVisibility()`), 'cancelling Pixie navigation keeps full-width Settings');
   assert.equal(await evaluate(`${stores}.get('pixie').visible`), rememberedPixie, 'cancel preserves the remembered Pixie state');
-  await click(button);
+  await click(canvasMode);
   await until(`document.querySelector('[data-shortcut-discard]')`);
   await evaluate(`document.querySelector('[data-shortcut-discard]').click()`);
-  await until(`${layoutStore}.screen==='workbench' && !${layoutStore}.layout.collapsed.navigator`);
+  await until(`${layoutStore}.screen==='workbench' && ${layoutStore}.mode==='canvas'`);
   // CDP delivers native key events. Synthetic dispatch/VTU trigger keeps one
   // JS stack and misses Chromium's microtask checkpoint between listeners.
   await send('Emulation.setDeviceMetricsOverride', { width:1800, height:900, deviceScaleFactor:1, mobile:false });
   await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.navigator=true; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; })()`);
   await sleep(400);
-  await evaluate(`${stores}.get('pixie').visible=true`);
-  report.dockedKeyboardResize = [];
+  report.canvasKeyboardResize = [];
   for (const panel of ['chat', 'content']) {
     await evaluate(`${layoutStore}.setCollapsed('${panel}', false)`);
     await until(`document.querySelector('#${panel}-panel').getBoundingClientRect().width >= 300`);
@@ -614,106 +591,12 @@ try {
       const saved = await evaluate(`${layoutStore}.layout.widths.${panel}`);
       const rendered = await evaluate(`document.querySelector('#${panel}-panel').getBoundingClientRect().width`);
       assert.ok(Math.abs(rendered-saved)<2, `${panel} renders native keyboard resize`);
-      report.dockedKeyboardResize.push({panel, key, start, saved});
+      report.canvasKeyboardResize.push({panel, key, start, saved});
     }
     assert.ok(Math.abs(await evaluate(`${layoutStore}.layout.widths.${panel}`)-before)<2, `${panel} reverse key restores width`);
     await evaluate(`${layoutStore}.setCollapsed('${panel}', true)`);
     await sleep(400);
   }
-  await evaluate(`${stores}.get('pixie').hide()`);
-  await sleep(400);
-  // Expanding Pixie folds panels temporarily. Reducing it must restore only
-  // those folds that fit, and leave deliberate closes alone.
-  await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
-  await evaluate(`(() => {
-    const l=${layoutStore}; l.spaceCollapsed=[];
-    l.layout.widths.chat=356; l.layout.widths.navigator=248; l.layout.widths.pixie=310;
-    l.layout.navigatorPinned=true;
-    l.layout.collapsed={navigator:false,chat:false,content:true};
-  })()`);
-  await sleep(500);
-  await evaluate(`${stores}.get('pixie').visible=true`);
-  await until(`document.querySelector('#chat-panel').getBoundingClientRect().width>350`);
-  async function resizePixieTo(width) {
-    // A previous drag can leave the pointer over a graph node. Its interactive
-    // hover card may cover the dock after keyboard resizing, so leave it first.
-    await move({x:50,y:20});
-    await until(`!document.querySelector('.node-hover-card')`);
-    const before=await evaluate(`document.querySelector('[data-pixie-card]').getBoundingClientRect().width`);
-    const h=await point('[data-pixie-resize]');
-    await move(h);
-    await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,...h});
-    await send('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:h.x+width-before,y:h.y});
-    await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:h.x+width-before,y:h.y});
-    await until(`Math.abs(document.querySelector('[data-pixie-card]').getBoundingClientRect().width-${width})<2`);
-  }
-  await resizePixieTo(760);
-  await until(`${layoutStore}.spaceCollapsed.includes('chat') && ${layoutStore}.spaceCollapsed.includes('navigator')`);
-  await resizePixieTo(600);
-  await until(`!${layoutStore}.layout.collapsed.navigator && ${layoutStore}.layout.collapsed.chat`);
-  await resizePixieTo(310);
-  await until(`!${layoutStore}.layout.collapsed.chat && ${layoutStore}.spaceCollapsed.length===0`);
-  await sleep(500);
-  await dragPanel('chat',20);
-  await resizePixieTo(760);
-  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
-  await evaluate(`${layoutStore}.setCollapsed('chat',true)`);
-  await resizePixieTo(310);
-  await sleep(500);
-  assert.ok(await evaluate(`${layoutStore}.layout.collapsed.chat`), 'shrinking Pixie preserves explicit closes');
-  report.pixieResizeRestoresTemporaryFolds = 'passed';
-  // Automatic restores must not inherit Chat's explicit-open autofocus.
-  await evaluate(`${layoutStore}.setCollapsed('chat',false)`);
-  await evaluate(`document.querySelector('#chat-panel .composer-collapsed')?.click()`);
-  await until(`document.querySelector('#chat-panel textarea')`);
-  await resizePixieTo(760);
-  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
-  await evaluate(`document.querySelector('[data-pixie-resize]').focus()`);
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Home',code:'Home',windowsVirtualKeyCode:36});
-  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Home',code:'Home',windowsVirtualKeyCode:36});
-  await until(`!${layoutStore}.layout.collapsed.chat && ${layoutStore}.layout.widths.pixie===310`);
-  await sleep(400);
-  assert.ok(await evaluate(`document.activeElement===document.querySelector('[data-pixie-resize]')`), 'restoring Chat preserves Pixie separator focus');
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
-  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
-  await until(`${layoutStore}.layout.widths.pixie===320`);
-  await until(`Math.abs(document.querySelector('[data-pixie-card]').getBoundingClientRect().width-320)<1`);
-  await resizePixieTo(760);
-  await until(`${layoutStore}.spaceCollapsed.includes('chat')`);
-  const chatDraft = await evaluate(`document.querySelector('#chat-panel textarea').value`);
-  const pixieDraft = await evaluate(`document.querySelector('[data-pixie-card] textarea').value`);
-  await evaluate(`document.querySelector('[data-pixie-card] textarea').focus()`);
-  assert.ok(await evaluate(`document.activeElement===document.querySelector('[data-pixie-card] textarea')`));
-  await send('Emulation.setDeviceMetricsOverride',{width:1800,height:900,deviceScaleFactor:1,mobile:false});
-  await until(`!${layoutStore}.layout.collapsed.chat && !${layoutStore}.spaceCollapsed.length`);
-  await sleep(400);
-  assert.ok(await evaluate(`document.activeElement===document.querySelector('[data-pixie-card] textarea')`), 'window growth preserves Pixie input focus');
-  await send('Input.insertText',{text:' focus remains in Pixie'});
-  assert.equal(await evaluate(`document.querySelector('[data-pixie-card] textarea').value`), pixieDraft+' focus remains in Pixie');
-  assert.equal(await evaluate(`document.querySelector('#chat-panel textarea').value`), chatDraft);
-  await evaluate(`${layoutStore}.setCollapsed('chat',true)`);
-  await evaluate(`${layoutStore}.setCollapsed('chat',false)`);
-  await until(`document.activeElement===document.querySelector('#chat-panel textarea')`);
-  report.automaticRestorePreservesFocus = 'passed';
-  await evaluate(`${stores}.get('pixie').hide()`);
-  await sleep(400);
-  await send('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
-  await sleep(400);
-  for (const redirect of [false,true]) {
-    await evaluate(`document.querySelector('#chat-panel textarea').focus()`);
-    await evaluate(`${stores}.get('pixie').show()`);
-    await until(`${layoutStore}.layout.collapsed.chat && document.activeElement===document.querySelector('[data-pixie-card] textarea')`);
-    if (redirect) {
-      await evaluate(`(() => {${stores}.get('pixie').hide();document.querySelector('[data-action="activity-settings"]').focus();})()`);
-    } else {
-      await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-      await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-    }
-    await until(`!${stores}.get('pixie').visible && !${layoutStore}.layout.collapsed.chat`);
-    await sleep(400);
-    assert.ok(await evaluate(`document.activeElement===document.querySelector(${JSON.stringify(redirect ? '[data-action="activity-settings"]' : '#chat-panel textarea')})`), 'closing Pixie restores prior focus unless the user moved it elsewhere');
-  }
-  report.pixieCloseRestoresFocus = 'passed';
   report.activityBarRegressions = 'passed';
   await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
   await evaluate(`${layoutStore}.layout=${JSON.stringify(initialLayout)}`);

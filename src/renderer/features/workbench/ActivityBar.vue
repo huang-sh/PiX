@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { ContextMenuContent, ContextMenuItemIndicator, ContextMenuPortal, ContextMenuRadioGroup, ContextMenuRadioItem, ContextMenuRoot, ContextMenuTrigger } from "reka-ui";
-import { Check, FolderGit2, Settings, Sparkles } from "@lucide/vue";
+import { Check, Network, Settings, Sparkles } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { useLayoutStore } from "../../stores/layout";
 import { usePixieStore } from "../../stores/pixie";
 import { useRevealWorkbench } from "../../lib/workbench-navigation";
 
-const emit = defineEmits<{ sessions: [] }>();
 const layout = useLayoutStore();
 const pixie = usePixieStore();
 const revealWorkbench = useRevealWorkbench();
@@ -21,11 +20,10 @@ function setDisplayMode(mode: unknown) {
   if (mode !== "pinned" && mode !== "auto-hide") return;
   void layout.setActivityBarPinned(mode === "pinned");
 }
-async function togglePixie() {
-  if (layout.screen === "settings") {
-    if (await revealWorkbench()) pixie.show();
-  } else if (pixie.visible) pixie.hide();
-  else pixie.show();
+async function selectMode(mode: "canvas" | "pixie") {
+  if (!await revealWorkbench()) return;
+  if (mode === "pixie") pixie.show();
+  else pixie.hide();
 }
 </script>
 
@@ -35,34 +33,36 @@ async function togglePixie() {
       <div class="activity-bar-shell" :class="{ 'auto-hide': layout.layout.activityBarPinned === false, 'menu-open': menuOpen }">
         <nav class="activity-bar" :aria-label="t('activity.label')">
           <button
+            type="button"
             class="activity-button"
             :class="{ active: layout.screen === 'workbench' && pixie.visible }"
             data-action="activity-pixie"
             :title="t('activity.pixie')"
             :aria-label="t('activity.pixie')"
-            :aria-expanded="layout.screen === 'workbench' && pixie.visible"
-            aria-controls="pixie-chat-panel"
+            :aria-pressed="layout.screen === 'workbench' && pixie.visible"
+            aria-controls="pixie-session-panel pixie-chat-panel"
             :disabled="!layout.hydrated"
-            @click="togglePixie"
+            @click="selectMode('pixie')"
           >
             <Sparkles :size="22" />
           </button>
           <button
+            type="button"
             class="activity-button"
-            data-action="navigator-panel"
-            :class="{ active: layout.screen === 'workbench' && !layout.layout.collapsed.navigator }"
-            :title="t('nav.projects')"
-            :aria-label="t('titlebar.toggleNavigator')"
-            :aria-expanded="layout.screen === 'workbench' && !layout.layout.collapsed.navigator"
-            aria-controls="navigator-panel"
+            data-action="activity-canvas"
+            :class="{ active: layout.screen === 'workbench' && layout.mode === 'canvas' }"
+            :title="t('activity.canvas')"
+            :aria-label="t('activity.canvas')"
+            :aria-pressed="layout.screen === 'workbench' && layout.mode === 'canvas'"
+            aria-controls="graph-panel"
             :disabled="!layout.hydrated"
-            @click="emit('sessions')"
+            @click="selectMode('canvas')"
           >
-            <FolderGit2 :size="22" />
-            <span v-if="layout.layout.navigatorPinned" class="activity-pin" />
+            <Network :size="22" />
           </button>
           <div class="activity-spacer" />
           <button
+            type="button"
             class="activity-button"
             data-action="activity-settings"
             :class="{ active: layout.screen === 'settings' }"

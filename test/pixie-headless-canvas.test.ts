@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { headlessCanvas, type HeadlessCanvasDeps } from "../src/core/pixie-headless-canvas.js";
-import { canvasCommand } from "../src/shared/canvas.js";
-import { desktopRoutes } from "../src/shared/contracts.js";
+import { canvasCommand } from "../src/shared/pixie-tools.js";
+import { desktopRoutes, validateRouteInput } from "../src/shared/contracts.js";
 import { projectSession } from "../src/shared/session.js";
 import type { AgentControl, ProjectInfo, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
 
@@ -103,6 +103,12 @@ test("client routes expose the conversational Pixie surface only", () => {
     assert.equal(desktopRoutes[route].target, "host", `${route} is a local host operation`);
   for (const route of ["pixie.clearHistory", "pixie.reload", "pixie.previewPrompt", "pixie.reveal"] as const)
     assert.equal(desktopRoutes[route].target, "desktop", `${route} stays desktop-only`);
+});
+
+test("the Pixie task list accepts an optional non-empty conversation ID", () => {
+  assert.equal(validateRouteInput("pixie.tasks", undefined).conversationId, undefined);
+  assert.equal(validateRouteInput("pixie.tasks", { conversationId: "pixie-chat" }).conversationId, "pixie-chat");
+  assert.throws(() => validateRouteInput("pixie.tasks", { conversationId: " " }), /conversationId must be a non-empty string/);
 });
 
 test("session discovery is compact and opening a listed session changes subsequent reads", async () => {

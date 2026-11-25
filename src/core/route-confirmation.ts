@@ -6,10 +6,11 @@ export function confirmDeletion(platform: Platform, settings: SettingsBundle, pa
     || platform.confirm(remote ? "Delete this Pi session in WSL?" : "Delete this Pi session?", path);
 }
 
-export async function shellRefusal(platform: Platform, settings: SettingsBundle, command: string, remote = false): Promise<ShellResult | undefined> {
+/** `confirmed` is a decision the desktop already collected, for a host that has nobody to ask. */
+export async function shellRefusal(platform: Platform, settings: SettingsBundle, command: string, remote = false, confirmed = false): Promise<ShellResult | undefined> {
   const trust = settings.effective.defaultProjectTrust;
   if (trust === "never") throw new Error(remote ? "Shell is disabled for this WSL project" : "Shell is disabled for this project");
-  if (trust !== "always" && !await platform.confirm(remote ? "Run this command in WSL?" : "Run this command?", command))
+  if (trust !== "always" && !confirmed && !await platform.confirm(remote ? "Run this command in WSL?" : "Run this command?", command))
     return { id: "", command, output: "", exitCode: null, cancelled: true, truncated: false };
 }
 

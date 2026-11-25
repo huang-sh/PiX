@@ -25,7 +25,10 @@ export interface DraftNodeData {
   onSubmit: (text: string, images?: PromptImage[]) => Promise<boolean>;
 }
 
-defineProps<{ id: string; data: DraftNodeData }>();
+const props = withDefaults(defineProps<{ id: string; data: DraftNodeData; autofocus?: boolean }>(), { autofocus: true });
+// An existing draft stays mounted across modes. Only its initial mode decides
+// whether mounting the editor claims focus.
+const autofocusOnMount = props.autofocus;
 const { t } = useI18n();
 </script>
 
@@ -49,7 +52,7 @@ const { t } = useI18n();
       :personas="data.personas"
       :prompt-override="data.promptOverride"
       :placeholder="data.initializing ? t('graph.preparingSession') : data.runnable || data.creationError ? t('draft.placeholder') : t('graph.blockedReadonly')"
-      autofocus
+      :autofocus="autofocusOnMount"
       auto-grow
       :on-model="data.onModel"
       :on-thinking="data.onThinking"

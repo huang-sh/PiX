@@ -447,6 +447,25 @@ test("WSL shell commands keep the local main-process approval boundary", async (
   assert.equal(controller.hasPendingWork, false);
 });
 
+test("an approved remote command or deletion reaches its host marked as confirmed", async () => {
+  // The host has nobody to ask and refuses what was not confirmed, so the
+  // desktop's decision has to travel with the request.
+  const controller = new MainController(root, { ...denied, async confirm() { return true; } });
+  const forwarded: { route: string; input: unknown }[] = [];
+  attachRemote(controller, async (route: string, input?: unknown) => {
+    forwarded.push({ route, input });
+    return [];
+  }, { defaultProjectTrust: "ask" });
+  const shell = await controller.invoke("shell.run", { command: "uname -a" });
+  assert.notEqual((shell as { cancelled?: boolean }).cancelled, true);
+  const deletion = await controller.invoke("session.delete", { path: "/remote/session.jsonl" });
+  assert.notEqual((deletion as { cancelled?: boolean }).cancelled, true);
+  assert.deepEqual(forwarded, [
+    { route: "shell.run", input: { command: "uname -a", confirmed: true } },
+    { route: "session.delete", input: { path: "/remote/session.jsonl", confirmed: true } },
+  ]);
+});
+
 test("remote interactive terminals open without a second confirmation", async () => {
   const controller = new MainController(root, denied);
   const calls: string[] = [];

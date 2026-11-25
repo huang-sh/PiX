@@ -205,6 +205,24 @@ try {
   await continued.rpc.evaluate("void window.pix.invoke('app.quit'); true").catch(() => {});
   await until(() => continued.child.exitCode !== null && !alive(hostPid) && !existsSync(addressFile));
 
+  rmSync(drainingMarker);
+  const closing = await launch('quit-during-cleanup', drainingEntry);
+  hostPid = address().pid;
+  const closingManager = await new Rpc(`ws://127.0.0.1:${address().port}/?token=${encodeURIComponent(address().token)}`).open();
+  connections.push(closingManager);
+  await closingManager.send('shutdown', { force: true }, true);
+  closingManager.close();
+  await until(() => existsSync(drainingMarker));
+  const idleCleanup = await status();
+  assert.ok(idleCleanup.stopping && !idleCleanup.running.length && !idleCleanup.pending
+    && !idleCleanup.commands && !idleCleanup.terminals && !idleCleanup.remoteConnections && idleCleanup.clients === 2);
+  await closing.rpc.evaluate("void window.pix.invoke('app.quit'); true");
+  await until(() => {
+    assert.equal(existsSync(join(closing.dir, '1.prompt.json')), false, 'idle cleanup needs no quit confirmation');
+    return closing.child.exitCode !== null && !alive(hostPid) && !existsSync(addressFile);
+  });
+  assert.equal(closing.child.exitCode, 0);
+
   // Cleanup finishes just after Quit times out. Waiting for the user's retry
   // decision must not restart the stopped host or reconnect the desktop.
   const delayedQuitEntry = join(home, 'delayed-quit-host.mjs'), delayedQuitMarker = join(home, 'delayed-quit-started');
@@ -310,7 +328,7 @@ try {
   assert.equal(existsSync(installing), true, 'the GUI must not release the native installer reservation');
   rmSync(installing, { recursive: true });
   assert.equal(existsSync(addressFile), false);
-  console.log(JSON.stringify({ passed: true, peerQuitRounds, cancelPreservesWindowAndCommand: true, fullQuitClosesBothWindows: true, peerQuitPromptDismissed: true, hostProcessExited: true, noHostRespawn: true, idleCleanupContinuesAutomatically: true, failedQuitRetryWithoutRespawn: true, slowShutdownRemainsRecoverable: true, forcedRecoveryFromStuckCleanup: true, idleRecoveryQuitDuringInstall: true }));
+  console.log(JSON.stringify({ passed: true, peerQuitRounds, cancelPreservesWindowAndCommand: true, fullQuitClosesBothWindows: true, peerQuitPromptDismissed: true, hostProcessExited: true, noHostRespawn: true, idleCleanupContinuesAutomatically: true, idleQuitDuringCleanup: true, failedQuitRetryWithoutRespawn: true, slowShutdownRemainsRecoverable: true, forcedRecoveryFromStuckCleanup: true, idleRecoveryQuitDuringInstall: true }));
 } finally {
   for (const rpc of connections) rpc.close();
   for (const child of processes) if (child.exitCode === null) child.kill('SIGKILL');

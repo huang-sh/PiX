@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { debugLog } from "./debug-log.js";
 import { fileURLToPath } from "node:url";
 import { PendingRequests } from "./pending-requests.js";
-import { canvasCommand, type CanvasCommand } from "../shared/canvas.js";
+import { canvasCommand, type CanvasCommand } from "../shared/pixie-tools.js";
 
 import type { MemoryRead } from "../shared/pixie-prompt.js";
 

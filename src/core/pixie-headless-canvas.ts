@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canvasSessionPage, type CanvasCommand } from "../shared/canvas.js";
+import { canvasSessionPage, type CanvasCommand } from "../shared/pixie-tools.js";
 import { projectId } from "../shared/types.js";
 import type { AgentControl, ProjectInfo, SessionSnapshot, SessionSummary } from "../shared/types.js";
 

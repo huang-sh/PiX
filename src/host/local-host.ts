@@ -1,23 +1,25 @@
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import WebSocket, { WebSocketServer } from "ws";
+import WebSocket from "ws";
 import { HostContext } from "../core/host-context.js";
 import { MainController, type Platform } from "../core/controller.js";
 import { pixHome, canonicalPath } from "../core/paths.js";
 import { bootstrapPixProfile } from "../core/settings.js";
 import { installHttpProxy } from "../core/http-proxy.js";
 import { setConversationArchiveProxyResolver } from "../core/conversation-archive-client.js";
-import { PIX_HOST_VERSION, MAX_REMOTE_PAYLOAD } from "../shared/remote-protocol.js";
-import { LOCAL_HOST_PROTOCOL, type HostAddress, type LocalRequest } from "../shared/host-protocol.js";
+import { eventStream, listen, WebSocketPeer } from "../core/websocket-peer.js";
+import { PIX_HOST_VERSION } from "../shared/remote-protocol.js";
+import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostEvent, type LocalRequest, type PlatformReply } from "../shared/host-protocol.js";
 import type { DesktopEvent } from "../shared/types.js";
 import { sessionImageEncoder } from "../shared/session-images.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
 import { debugLog, monitorLoopDelay } from "../core/debug-log.js";
-import { PendingRequests } from "../core/pending-requests.js";
 
 export const hostRunDir = () => join(pixHome(), ".pix", "run");
 export const hostAddressFile = () => join(hostRunDir(), "host.json");
+/** A desktop or terminal client of this host. */
+type HostPeer = WebSocketPeer<LocalRequest | PlatformReply | HostEvent>;
 
 export const headlessPlatform: Platform = {
   async canvas() { throw new Error("This operation needs a desktop canvas"); },
@@ -60,18 +62,10 @@ export async function serveLocalHost() {
   const closeProxy = installHttpProxy(() => owner.settings.bundle().piGlobal.httpProxy, undefined, process.env,
     url => owner.platform.resolveProxy!(url));
   setConversationArchiveProxyResolver(url => owner.platform.resolveProxy!(url));
-  const token = randomBytes(32).toString("base64url");
-  const wss = new WebSocketServer({
-    host: "127.0.0.1", port: 0, maxPayload: MAX_REMOTE_PAYLOAD,
-    verifyClient: ({ req }, done) => {
-      const value = new URL(req.url ?? "/", "http://localhost").searchParams.get("token") ?? "";
-      const a = Buffer.from(value), b = Buffer.from(token);
-      // Browsers cannot connect through a malicious page with the user's token.
-      done(!req.headers.origin && a.length === b.length && timingSafeEqual(a, b), 401);
-    },
-  });
+  const { wss, token, port } = await listen();
   const controllers = new Set<MainController>();
   const attached = new Set<WebSocket>();
+  const peers = new Map<WebSocket, HostPeer>();
   // Session, graph and settings work runs synchronously on this loop: while
   // messages flow, the sampled delay shows what a busy host postpones.
   const loop = monitorLoopDelay(line => debugLog("host: event loop delay", line));
@@ -99,7 +93,7 @@ export async function serveLocalHost() {
         remoteRunning: counts.remoteRunning + remote.running, remoteUnknown: counts.remoteUnknown + remoteUnknown };
     }, { commands: 0, terminals: 0, terminalUnknown: 0, remoteRunning: 0, remoteUnknown: 0 });
   };
-  let sequence = 0;
+  const frame = eventStream();
   let lastLive = Date.now();
   let stopping = false;
   const keepAwake = new Map<WebSocket, "screen" | "system" | false>();
@@ -128,12 +122,12 @@ export async function serveLocalHost() {
     powerSyncQueued = true;
     queueMicrotask(() => { powerSyncQueued = false; syncKeepAwake(); });
   };
-  const send = (socket: WebSocket, message: unknown) => {
+  const send = (peer: HostPeer, message: unknown) => {
     loop.work();
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    peer.send(message);
   };
   const broadcast = (event: DesktopEvent) => {
-    for (const socket of wss.clients) send(socket, { type: "event", sequence: ++sequence, event });
+    for (const peer of peers.values()) send(peer, frame(event));
   };
   const stopOwnerEvents = owner.onEvent(event => {
     scheduleKeepAwake(event);
@@ -167,12 +161,23 @@ export async function serveLocalHost() {
     let imageReferences = false;
     const encodeImages = sessionImageEncoder();
     let stopEvents: (() => void) | undefined;
-    const replies = new PendingRequests(() => randomUUID());
-    const callPlatform = (method: string, args: unknown[]) => socket.readyState !== WebSocket.OPEN
+    const peer = new WebSocketPeer<LocalRequest | PlatformReply | HostEvent>(socket, {
+      ids: () => randomUUID(),
+      closed: () => new Error("Desktop client disconnected"),
+      receive: message => {
+        loop.work();
+        if (message.type === "platform.reply") {
+          if (message.error) peer.reject(message.id, new Error(String(message.error)));
+          else peer.resolve(message.id, message.result);
+        } else void serve(message);
+      },
+    });
+    peers.set(socket, peer);
+    const callPlatform = (method: string, args: unknown[]) => !peer.connected
       ? Promise.reject(new Error("Desktop client disconnected"))
-      : replies.request(id => send(socket, { type: "platform", id, method, args }), { ms: 300_000, message: "Desktop interaction timed out" });
-    socket.on("error", () => {});
-    socket.on("close", () => {
+      : peer.request(id => send(peer, { type: "platform", id, method, args }), { ms: 300_000, message: "Desktop interaction timed out" });
+    peer.onDisconnect(() => {
+      peers.delete(socket);
       attached.delete(socket);
       stopEvents?.();
       platforms.delete(socket);
@@ -186,21 +191,11 @@ export async function serveLocalHost() {
         void controller.pool.closeAllRemote().catch(error => console.error("PiX host client cleanup", error))
           .finally(() => controllers.delete(controller!));
       }
-      replies.fail(new Error("Desktop client disconnected"));
       lastLive = Date.now();
     });
-    socket.on("message", async data => {
-      loop.work();
-      let request: LocalRequest | undefined;
+    const serve = async (request: LocalRequest) => {
       try {
-        const value = JSON.parse(data.toString());
-        if (value.type === "platform.reply") {
-          if (value.error) replies.reject(value.id, new Error(String(value.error)));
-          else replies.resolve(value.id, value.result);
-          return;
-        }
-        request = value;
-        if (!request || request.type !== "request" || typeof request.id !== "string") throw new Error("Invalid host request");
+        if (request.type !== "request" || typeof request.id !== "string") throw new Error("Invalid host request");
         if (stopping && request.method !== "status" && request.method !== "shutdown")
           throw new Error("PiX host is shutting down. Reconnect to start a new host.");
         let result: unknown;
@@ -244,8 +239,7 @@ export async function serveLocalHost() {
             const encodeEvent = sessionEventEncoder();
             stopEvents = controller.onEvent(event => {
               scheduleKeepAwake(event);
-              send(socket, { type: "event", sequence: ++sequence,
-                event: encodeEvent(imageReferences ? encodeImages(event) : event) });
+              send(peer, frame(encodeEvent(imageReferences ? encodeImages(event) : event)));
             });
             result = { protocol: LOCAL_HOST_PROTOCOL, version: PIX_HOST_VERSION, pid: process.pid };
             break;
@@ -282,27 +276,26 @@ export async function serveLocalHost() {
             if (!stopping && request.force !== true && request.install !== true && [...attached].some(client => client !== socket && client.readyState === WebSocket.OPEN))
               throw new Error("Close other PiX windows and terminal clients before stopping the host");
             result = { stopped: true };
-            send(socket, { type: "reply", id: request.id, result });
+            send(peer, { type: "reply", id: request.id, result });
             if (request.quitClients === true) broadcast({ type: "host.shutdown", payload: {} });
             void shutdown();
             return;
           }
           default: throw new Error("Unknown host method");
         }
-        send(socket, { type: "reply", id: request.id,
+        send(peer, { type: "reply", id: request.id,
           result: imageReferences && request.route !== "session.image" ? encodeImages(result) : result });
       } catch (error) {
-        send(socket, { type: "reply", id: request?.id ?? "", error: error instanceof Error ? error.message : String(error) });
+        send(peer, { type: "reply", id: request.id ?? "", error: error instanceof Error ? error.message : String(error) });
       } finally {
-        if (request?.method === "attach" || (request?.method === "invoke"
+        if (request.method === "attach" || (request.method === "invoke"
           && ["agent.control", "session.stop", "settings.update", "settings.reset"].includes(request.route ?? "")))
           syncKeepAwake();
       }
-    });
+    };
   });
-  await new Promise<void>((resolve, reject) => { wss.once("listening", resolve); wss.once("error", reject); });
   const address: HostAddress = { protocol: LOCAL_HOST_PROTOCOL, version: PIX_HOST_VERSION,
-    pid: process.pid, port: (wss.address() as { port: number }).port, token, desktopViewMigration: true, pixieRpc: true };
+    pid: process.pid, port, token, desktopViewMigration: true, pixieRpc: true };
   mkdirSync(hostRunDir(), { recursive: true, mode: 0o700 });
   writeFileSync(hostAddressFile(), JSON.stringify(address), { mode: 0o600 });
   let maintaining = false;

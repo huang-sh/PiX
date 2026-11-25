@@ -8,7 +8,7 @@ import { pixieProjectMemory } from "../src/shared/pixie-prompt.js";
 import { PixieRpc } from "../src/core/pixie-rpc.js";
 import { PixieRuntime } from "../src/core/pixie-runtime.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
-import { CANVAS_ACTIONS, CANVAS_TOOLS, CANVAS_SKILLS, PIXIE_DEFAULT_TOOLS, canvasToolName, canvasToolCommand, canvasCommand, type CanvasAction, type CanvasCommand } from "../src/shared/canvas.js";
+import { CANVAS_ACTIONS, CANVAS_TOOLS, CANVAS_SKILLS, PIXIE_DEFAULT_TOOLS, canvasToolName, canvasToolCommand, canvasCommand, type CanvasAction, type CanvasCommand } from "../src/shared/pixie-tools.js";
 
 test("each canvas operation has a scoped native schema and cannot be redirected by arguments", () => {
   assert.equal(CANVAS_TOOLS.length, Object.keys(CANVAS_ACTIONS).length);

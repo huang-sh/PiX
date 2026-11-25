@@ -38,13 +38,13 @@ export default pi => {
     const state = last ? JSON.parse(last.content.find(part => part.type === "text").text) : undefined;
     if (json.includes("PIXIE-GUI-FLOW")) {
       if (state?.task) { taskId = state.task.id; return fauxAssistantMessage("GUI delegation dispatched."); }
-      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { newSession: true, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { newSession: true, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
     }
     if (json.includes("PIXIE-CLI-FLOW")) {
       if (state?.output) {
         const found = JSON.stringify(state).match(/SENTINEL-[0-9a-f]+/);
         globalThis.sentinel = found?.[0] ?? "missing";
-        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId, branch: true, text: "Read input.txt again and quote it.", purpose: "Second quote from the CLI line", acceptance: "Quoted again" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId, branch: true, text: "Read input.txt again and quote it.", purpose: "Second quote from the CLI line", acceptance: "Quoted again", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
       }
       if (state?.task) return fauxAssistantMessage("CLI continuation dispatched; sentinel seen: " + (globalThis.sentinel ?? "none"));
       if (state?.tasks) { taskId = state.tasks[0].id; return fauxAssistantMessage([fauxToolCall("canvas_read", { taskId, limit: 6 })], { stopReason: "toolUse" }); }

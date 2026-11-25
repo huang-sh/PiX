@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, onMounted, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
+import { useCanvasStore } from "../../src/renderer/stores/canvas";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
@@ -62,6 +63,7 @@ function mountGraph() {
       steeringMode: "all", followUpMode: "all", pendingMessageCount: 0 },
   } satisfies SessionSnapshot;
   const store = { getViewport: () => ({ x: 0, y: 0, zoom: 0.4 }), setCenter: vi.fn(async () => true),
+    setViewport: vi.fn(async () => true),
     findNode: vi.fn(() => undefined), dimensions: ref({ width: 800, height: 600 }) };
   const VueFlow = defineComponent({
     name: "VueFlow", emits: ["paneReady"], setup(_, { emit }) { onMounted(() => emit("paneReady", store)); },
@@ -149,6 +151,31 @@ describe("graph labels and task filters", () => {
     expect(wrapper.get('[role="status"]').text()).toContain("No matching tasks");
     await wrapper.get('[data-action="graph-filter"]').setValue("all"); await flushPromises();
     expect(setupState.filteredGraph.nodes.filter((node: { type: string }) => node.type === "prompt")).toHaveLength(2);
+  });
+
+  it("keeps filters local to each mode and lets the user clear a Pixie tool filter", async () => {
+    const { wrapper, setupState } = mountGraph();
+    const layout = useLayoutStore();
+    const filter = '[data-action="graph-filter"]';
+    await wrapper.get(filter).setValue("errors");
+    expect(setupState.filteredGraph.nodes).toHaveLength(0);
+
+    layout.mode = "pixie";
+    await flushPromises();
+    expect(wrapper.find(filter).exists()).toBe(false);
+    expect(setupState.filteredGraph.nodes).toHaveLength(2);
+    const canvas = useCanvasStore();
+    const { context } = await canvas.execute({ action: "inspect" }) as { context: string };
+    await canvas.execute({ action: "filter", context, filter: "running" });
+    expect((wrapper.get(filter).element as HTMLSelectElement).value).toBe("running");
+    await wrapper.get(filter).setValue("all");
+    expect(wrapper.find(filter).exists()).toBe(false);
+    expect(setupState.filteredGraph.nodes).toHaveLength(2);
+
+    layout.mode = "canvas";
+    await flushPromises();
+    expect((wrapper.get(filter).element as HTMLSelectElement).value).toBe("errors");
+    expect(setupState.filteredGraph.nodes).toHaveLength(0);
   });
 
   it("saves a node label through the shared control and keeps failures editable", async () => {

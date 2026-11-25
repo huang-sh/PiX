@@ -1,11 +1,18 @@
 import { nextTick } from "vue";
-import { canvasSessionPage, type CanvasCommand } from "../../../shared/canvas";
+import { canvasSessionPage, type CanvasCommand } from "../../../shared/pixie-tools";
 import { GRAPH_FILTERS } from "../../../shared/graph-filter";
 import type { GraphFilter, GraphNode, RuntimeModel } from "../../../shared/types";
 import type { ComposerDraft } from "../../components/PromptComposer.vue";
 import { useSessionStore } from "../../stores/session";
 import { useLayoutStore } from "../../stores/layout";
 import { useWorkspaceStore } from "../../stores/workspace";
+
+const previewBefore = new Set<CanvasCommand["action"]>([
+  "select", "openPanel", "compose", "send", "submit", "retry", "viewport", "center", "tidy",
+]);
+const previewAfter = new Set<CanvasCommand["action"]>([
+  "openSession", "highlight", "draft", "label", "delete", "recover", "search", "filter", "move", "minimap",
+]);
 
 export interface CanvasView {
   context(): string;
@@ -22,7 +29,7 @@ export interface CanvasView {
   submit(): Promise<boolean>;
   retry(id: string): Promise<void>;
   select(id: string): Promise<void>;
-  openPanel(id: string): void;
+  openPanel(id: string): void | Promise<void>;
   delete(id: string): Promise<void>;
   export(id: string): Promise<unknown>;
   canLabel(id: string): boolean;
@@ -37,6 +44,10 @@ export interface CanvasView {
 /** Agent and pointer actions share the actual canvas/store operations. */
 export function createCanvasActions(view: CanvasView) {
   const session = useSessionStore(), layout = useLayoutStore(), workspace = useWorkspaceStore();
+  const chatColumns = () => layout.mode === "canvas" ? layout.chatColumns : [];
+  function showPreview() {
+    if (layout.mode === "pixie" && !layout.pixiePreviewOpen) layout.setPixiePreviewOpen(true);
+  }
   const nodeSummary = (node: GraphNode) => ({ id: node.id, parentId: node.parentId, title: node.title,
     label: node.label, preview: node.preview.slice(0, 240), ...(node.preview.length > 240 ? { previewTruncated: true } : {}),
     running: node.running, hasError: node.hasError,
@@ -69,9 +80,9 @@ export function createCanvasActions(view: CanvasView) {
       ...(include.has("models") ? { models: session.models.map(({ provider, id, name, input, thinkingLevels, reasoning, contextWindow }) =>
         ({ provider, id, name, input, thinkingLevels, reasoning, contextWindow })) } : {}),
       ...(include.has("personas") ? { personas: (layout.settings?.app.personas ?? []).map(({ name }) => ({ name })) } : {}),
-      ...(include.has("layout") ? { focusedNodeId: session.focusedNode, chatColumns: layout.chatColumns,
+      ...(include.has("layout") ? { focusedNodeId: session.focusedNode, chatColumns: chatColumns(),
         viewport: view.viewport(), positions: view.positions().slice(offset, offset + limit),
-        filter: view.filter(), filters: GRAPH_FILTERS, search: view.search(), minimap: layout.layout.minimap } : {}),
+        filter: view.filter(), filters: GRAPH_FILTERS, search: view.search(), minimap: layout.minimapEnabled } : {}),
     };
   }
   function node(id: string | null | undefined) {
@@ -126,6 +137,11 @@ export function createCanvasActions(view: CanvasView) {
       return inspect(command);
     }
     if (command.action !== "sessions" || command.context) checkContext(command);
+    if (previewBefore.has(command.action) && layout.mode === "pixie" && !layout.pixiePreviewOpen) {
+      showPreview();
+      await nextTick();
+      checkContext(command);
+    }
     let result: unknown;
     switch (command.action) {
       case "sessions": case "openSession": {
@@ -142,16 +158,28 @@ export function createCanvasActions(view: CanvasView) {
           throw new Error("The session changed while opening; inspect again");
         break;
       }
-      case "newSession":
-        if (!workspace.project) throw new Error("Open a project before creating a session");
+      case "newSession": {
+        const project = workspace.project;
+        if (!project) throw new Error("Open a project before creating a session");
         if (session.creating) throw new Error("A new session is already being prepared");
-        await session.create(); break;
+        const created = await session.createFresh();
+        await nextTick();
+        if (!created || workspace.project !== project || session.current?.session.path !== created.session.path)
+          throw new Error("The session changed while creating it; inspect again");
+        showPreview();
+        return { ok: true, action: command.action, ...scope() };
+      }
       case "select": await view.select(node(command.nodeId).id); break;
       case "highlight": session.highlightedNode = node(command.nodeId).id; break;
       case "openPanel":
         if (!session.current?.graph) throw new Error("Side panels require a graph session");
-        view.openPanel(node(command.nodeId).id); break;
-      case "closePanel": layout.closeChatColumn(node(command.nodeId).id); break;
+        await view.openPanel(node(command.nodeId).id); break;
+      case "closePanel": {
+        const id = node(command.nodeId).id;
+        if (layout.mode === "canvas") layout.closeChatColumn(id);
+        else if (session.focusedNode === id) await layout.setCollapsed("chat", true);
+        break;
+      }
       case "compose": case "send":
         if (view.draft().state.busy) throw new Error("The draft is being submitted");
         if (command.action === "send" && !command.text?.trim() && !command.images?.length) throw new Error("Provide text or images to send");
@@ -230,21 +258,24 @@ export function createCanvasActions(view: CanvasView) {
       case "tidy": await view.tidy(); break;
       case "minimap":
         if (command.enabled === undefined) throw new Error("enabled is required");
-        if (layout.layout.minimap !== command.enabled) await layout.toggleMinimap(); break;
+        if (command.enabled && layout.mode === "pixie" && !session.current) throw new Error("Open a canvas session before showing the minimap");
+        if (layout.minimapEnabled !== command.enabled) await layout.toggleMinimap(); break;
     }
+    if (previewAfter.has(command.action) && (command.action !== "search" || command.text)
+      && (command.action !== "minimap" || command.enabled)) showPreview();
     await nextTick();
     const reply = { ok: true, context: view.context(), action: command.action, nodeId: command.nodeId ?? undefined };
     switch (command.action) {
-      case "openSession": case "newSession": case "recover": return { ...reply, ...scope() };
+      case "openSession": case "recover": return { ...reply, ...scope() };
       case "compose": case "draft": case "retry": case "cancelDraft": return { ...reply, draft: draftSummary() };
       case "send": case "submit": case "export": return { ...reply, result };
       case "select": case "highlight": return { ...reply, selectedNodeId: session.highlightedNode || session.focusedNode };
-      case "openPanel": case "closePanel": return { ...reply, chatColumns: layout.chatColumns };
+      case "openPanel": case "closePanel": return { ...reply, chatColumns: chatColumns() };
       case "search": return { ...reply, search: view.search() };
       case "filter": return { ...reply, filter: view.filter() };
       case "viewport": case "center": case "tidy": return { ...reply, viewport: view.viewport() };
       case "move": return { ...reply, position: view.positions().find(item => item.id === command.nodeId), branch: command.branch ?? false };
-      case "minimap": return { ...reply, enabled: layout.layout.minimap };
+      case "minimap": return { ...reply, enabled: layout.minimapEnabled };
       case "label": return { ...reply, label: node(command.nodeId).label ?? "" };
       case "editQueued": case "removeQueued": case "steerQueued": return { ...reply, queueId: command.queueId };
       default: return reply;
