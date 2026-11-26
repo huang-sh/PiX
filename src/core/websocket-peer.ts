@@ -41,7 +41,11 @@ export function eventStream() {
   return (event: DesktopEvent): HostEvent => ({ type: "event", sequence: ++sequence, event });
 }
 
-/** What a link keeps for itself: the transport routes, correlates and notifies; it never reads an envelope. */
+/**
+ * What a link keeps for itself. The transport correlates requests and
+ * delivers the event envelope every host link shares; it never reads a
+ * request or a reply.
+ */
 export interface PeerLink<Frame extends { type: string }> {
   /** Decodes a frame of this link: a reply settles its request through the peer, the rest is the link's own. */
   receive(frame: Exclude<Frame, HostEvent>, peer: WebSocketPeer<Frame>): void;
@@ -57,8 +61,9 @@ export interface PeerLink<Frame extends { type: string }> {
 const unsettled = new WeakMap<WebSocket, { frames: RawData[]; release: () => void }>();
 
 /**
- * One end of a host link's WebSocket: framing, request correlation, events and
- * disconnects. The frames themselves belong to the link.
+ * One end of a host link's WebSocket: framing, request correlation, the
+ * shared event envelope and disconnects. Request and reply frames belong to
+ * the link.
  */
 export class WebSocketPeer<Frame extends { type: string }> {
   private readonly events = new Set<(event: DesktopEvent) => void>();

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import type WebSocket from "ws";
@@ -21,7 +20,7 @@ import {
 } from "../shared/remote-protocol.js";
 import type { HostEvent } from "../shared/host-protocol.js";
 import { PromptAdmissionRejected } from "../shared/request-status.js";
-import { brokerOptions, BrokerModelStream } from "../core/model-broker.js";
+import { HostModelBridge } from "../core/host-model-bridge.js";
 import { piSdkVersion } from "../core/pi-sdk.js";
 
 const READY_MARKER = "PIX_AGENT_HOST_READY ";
@@ -138,46 +137,16 @@ async function serve() {
   };
 
   wss.on("connection", (socket) => {
-    const modelStreams = new Map<string, BrokerModelStream>();
     const peer = new WebSocketPeer<ClientMessage | HostEvent>(socket, {
       closed: () => new Error("Desktop client disconnected"),
       receive: message => void serve(message),
     });
+    const models = new HostModelBridge(peer);
     if (shuttingDown) { socket.close(); return; }
     lastLive = Date.now();
     peers.set(socket, peer);
     brokerOwner = socket;
-    controller.projectRuntime.setModelBroker((model, context, options, operation = "streamSimple") => {
-      const id = randomBytes(16).toString("hex");
-      const stream = new BrokerModelStream(model);
-      // A lingering host serves sessions between desktop connections; a
-      // brokered call with no live socket must fail fast instead of hanging.
-      if (!peer.connected) {
-        stream.fail("Desktop model broker is not connected");
-        return operation === "generateImages" || operation === "classify" ? stream.result() : stream;
-      }
-      const abort = () => {
-        peer.send({ type: "model.cancel", id });
-        stream.fail("Model request aborted", true);
-      };
-      modelStreams.set(id, stream);
-      options?.signal?.addEventListener("abort", abort, { once: true });
-      void stream.result().finally(() => {
-        modelStreams.delete(id);
-        options?.signal?.removeEventListener("abort", abort);
-      });
-      peer.send({
-        type: "model.request",
-        id,
-        provider: String(model.provider),
-        modelId: String(model.id),
-        operation,
-        context,
-        options: brokerOptions(options),
-      });
-      if (options?.signal?.aborted) abort();
-      return operation === "generateImages" || operation === "classify" ? stream.result() : stream;
-    });
+    controller.projectRuntime.setModelBroker(models.broker);
     peer.send({
       type: "hello",
       protocol: PIX_REMOTE_PROTOCOL,
@@ -198,9 +167,7 @@ async function serve() {
         brokerOwner = undefined;
         controller.projectRuntime.setModelBroker(undefined);
       }
-      for (const stream of modelStreams.values())
-        stream.fail("Desktop model broker disconnected");
-      modelStreams.clear();
+      models.release();
       // The host lingers on: unplanned disconnects leave running work alive,
       // and the idle check below reaps it once nothing runs and nobody
       // reconnects within the linger window.
@@ -208,12 +175,8 @@ async function serve() {
     const serve = async (message: ClientMessage) => {
       let request: HostRequest | undefined;
       try {
-        if (message.type === "model.event") {
-          modelStreams.get(message.id)?.push(message.event);
-          return;
-        }
-        if (message.type === "model.failure") {
-          modelStreams.get(message.id)?.fail(message.error);
+        if (message.type === "model.event" || message.type === "model.failure") {
+          models.receive(message);
           return;
         }
         if (message.type === "shutdown") {

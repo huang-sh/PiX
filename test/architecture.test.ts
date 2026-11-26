@@ -72,6 +72,19 @@ test("no module needs another that needs it back at runtime", () => {
   assert.deepEqual(valueCycles(), []);
 });
 
+test("the WebSocket transport is a leaf, and only host links and their model halves dial it", () => {
+  assert.deepEqual(imports(join(root, "core", "websocket-peer.ts")).values, ["/core/pending-requests"]);
+  assert.deepEqual(importersOf("/core/websocket-peer"), [
+    "/core/host-launcher",
+    "/core/host-model-bridge",
+    "/core/host-model-relay",
+    "/core/wsl-host-client",
+    "/host/client",
+    "/host/local-host",
+    "/server/index",
+  ]);
+});
+
 test("only Pixie's own modules observe its tasks or build its session", () => {
   const others = walk(join(root, "core")).filter((p) => !basename(p).startsWith("pixie-"));
   const text = (p: string) => readFileSync(p, "utf8");
