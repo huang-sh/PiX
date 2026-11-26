@@ -1,13 +1,13 @@
 // GUI regression for running-task input: Follow-up queueing, per-message Steer
 // editing and removal, send/stop controls, cancellation, and following the next turn.
 // Spawns gui-parallel-fixture.mjs (local deterministic model).
+import { Cdp } from "./lib/gui-cdp.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import WebSocket from 'ws';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const debugPort = 9861;
@@ -41,29 +41,9 @@ const pages = await (async () => {
     await new Promise(resolve => setTimeout(resolve, 250));
   }
 })();
-const socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
-await new Promise(resolve => socket.once('open', resolve));
-let sequence = 0;
-const pending = new Map();
-socket.on('message', bytes => {
-  const message = JSON.parse(bytes);
-  const request = pending.get(message.id);
-  if (!request) return;
-  pending.delete(message.id); clearTimeout(request.timer);
-  message.error ? request.reject(message.error) : request.resolve(message.result);
-});
-function send(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++sequence;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 30000);
-    pending.set(id, { resolve, reject, timer }); socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-async function evaluate(expression) {
-  const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
-  return result.result.value;
-}
+const cdp = await new Cdp(pages.find(page => page.type === 'page').webSocketDebuggerUrl, { timeoutMs: 30_000 }).open();
+const send = (method, params) => cdp.send(method, params);
+const evaluate = (expression) => cdp.evaluate(expression);
 async function until(expression) {
   const deadline = Date.now() + 30000;
   while (!await evaluate(expression)) {
@@ -211,6 +191,6 @@ try {
       await closed;
     }
   }
-  socket.terminate();
+  await cdp.close();
   rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

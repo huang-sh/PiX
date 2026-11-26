@@ -1,5 +1,7 @@
+import { spawnElectron } from "./lib/gui-electron.mjs";
 // Real main-process quit flow. Only the native dialog response is controlled;
 // both windows, host, shell command and shutdown signals run normally.
+import { Cdp } from "./lib/gui-cdp.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -9,7 +11,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { electronBinary } from './lib/electron-binary.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const peerQuitRounds = Number(process.env.PIX_QUIT_TEST_ROUNDS ?? 1);
@@ -23,7 +24,7 @@ async function until(check, timeout = 25000) {
   while (Date.now() < deadline) { if (await check()) return; await delay(50); }
   throw new Error('Timed out waiting for full PiX quit');
 }
-class Rpc {
+class HostRpc {
   constructor(url) {
     this.socket = new WebSocket(url); this.id = 0; this.pending = new Map();
     this.socket.on('error', () => {});
@@ -36,17 +37,12 @@ class Rpc {
     this.socket.on('close', () => { for (const job of this.pending.values()) job.reject(new Error('Closed')); this.pending.clear(); });
   }
   async open() { await once(this.socket, 'open'); return this; }
-  send(method, params = {}, host = false) {
-    const id = host ? String(++this.id) : ++this.id;
+  send(method, params = {}) {
+    const id = String(++this.id);
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify(host ? { type: 'request', id, method, ...params } : { id, method, params }));
+      this.socket.send(JSON.stringify({ type: 'request', id, method, ...params }));
     });
-  }
-  async evaluate(expression) {
-    const result = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    return result.result?.value;
   }
   close() { this.socket.close(); }
 }
@@ -54,8 +50,8 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch { return
 const address = () => JSON.parse(readFileSync(addressFile, 'utf8'));
 async function status() {
   const host = address();
-  const rpc = await new Rpc(`ws://127.0.0.1:${host.port}/?token=${encodeURIComponent(host.token)}`).open();
-  try { return await rpc.send('status', {}, true); }
+  const rpc = await new HostRpc(`ws://127.0.0.1:${host.port}/?token=${encodeURIComponent(host.token)}`).open();
+  try { return await rpc.send('status', {}); }
   finally { rpc.close(); }
 }
 
@@ -86,7 +82,7 @@ async function launch(name, hostEntry = '', recovery = false, ready = true) {
   const dir = join(home, name); mkdirSync(dir);
   const probe = createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening');
   const port = probe.address().port; await new Promise(resolve => probe.close(resolve));
-  const child = spawn(electronBinary(root), [wrapper, '--no-sandbox', '--disable-gpu', `--user-data-dir=${dir}`, `--remote-debugging-port=${port}`], {
+  const child = spawnElectron(root, { entry: wrapper, userDataDir: dir, port,
     env: { ...process.env, PIX_HOME: home, PIX_PROJECT: root, PI_CODING_AGENT_DIR: join(home, '.pix/agent'), PI_OFFLINE: '1', PIX_QUIT_TEST_DIR: dir, ELECTRON_RENDERER_URL: '', PIX_HOST_ENTRY: hostEntry },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
@@ -97,7 +93,7 @@ async function launch(name, hostEntry = '', recovery = false, ready = true) {
     if (child.exitCode !== null) throw new Error(`PiX test main exited: ${errors}`);
     try { page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page'); return Boolean(page); } catch { return false; }
   });
-  const rpc = await new Rpc(page.webSocketDebuggerUrl).open(); connections.push(rpc);
+  const rpc = await new Cdp(page.webSocketDebuggerUrl).open(); connections.push(rpc);
   if (!ready) {
     await until(() => rpc.evaluate('Boolean(window.pix) && document.readyState === "complete"'));
     return { child, rpc, dir };
@@ -193,9 +189,9 @@ try {
   });
   processes.push(draining);
   await until(() => existsSync(addressFile));
-  const drainingManager = await new Rpc(`ws://127.0.0.1:${address().port}/?token=${encodeURIComponent(address().token)}`).open();
+  const drainingManager = await new HostRpc(`ws://127.0.0.1:${address().port}/?token=${encodeURIComponent(address().token)}`).open();
   connections.push(drainingManager);
-  await drainingManager.send('shutdown', {}, true);
+  await drainingManager.send('shutdown', {});
   await until(() => existsSync(drainingMarker));
   const continued = await launch('normal-cleanup', drainingEntry);
   hostPid = address().pid;
@@ -208,9 +204,9 @@ try {
   rmSync(drainingMarker);
   const closing = await launch('quit-during-cleanup', drainingEntry);
   hostPid = address().pid;
-  const closingManager = await new Rpc(`ws://127.0.0.1:${address().port}/?token=${encodeURIComponent(address().token)}`).open();
+  const closingManager = await new HostRpc(`ws://127.0.0.1:${address().port}/?token=${encodeURIComponent(address().token)}`).open();
   connections.push(closingManager);
-  await closingManager.send('shutdown', { force: true }, true);
+  await closingManager.send('shutdown', { force: true });
   closingManager.close();
   await until(() => existsSync(drainingMarker));
   const idleCleanup = await status();
@@ -317,8 +313,8 @@ try {
   const installing = join(home, '.pix/run/starting');
   mkdirSync(installing);
   writeFileSync(join(installing, 'pid'), String(process.pid));
-  const manager = await new Rpc(`ws://127.0.0.1:${address().port}/?token=${encodeURIComponent(address().token)}`).open();
-  await manager.send('shutdown', {}, true); manager.close();
+  const manager = await new HostRpc(`ws://127.0.0.1:${address().port}/?token=${encodeURIComponent(address().token)}`).open();
+  await manager.send('shutdown', {}); manager.close();
   await until(() => !existsSync(addressFile) && !alive(hostPid));
   writeFileSync(join(installing, 'installer'), '00000000-0000-4000-8000-000000000001');
   if (process.platform === 'linux') fourth.child.kill('SIGTERM');

@@ -51,7 +51,7 @@ extraResources:
     to: pixie-skills
 
 win:
-  icon: build/icon.png
+  icon: resources/icon.png
   # The pi-computer-use helper prebuilts for other OSes are dead weight;
   # scripts/ stays because the extension runs its setup script at runtime.
   extraResources:
@@ -89,7 +89,7 @@ win:
 # Unsigned CI builds: identity null keeps electron-builder from discovering a
 # signing identity (none exists on GitHub runners) and failing the build.
 mac:
-  icon: build/icon.png
+  icon: resources/icon.png
   category: public.app-category.developer-tools
   identity: null
   artifactName: PiX-${version}-${arch}.${ext}
@@ -132,7 +132,7 @@ dmg:
       name: 安装说明 - Install PiX.txt
 
 linux:
-  icon: build/icon.png
+  icon: resources/icon.png
   category: Development
   executableName: pix-desktop
   syncDesktopName: true

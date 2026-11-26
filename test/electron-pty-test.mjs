@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { electronBinary } from "./lib/electron-binary.mjs";
 
 const file = fileURLToPath(import.meta.url);

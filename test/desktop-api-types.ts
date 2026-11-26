@@ -1,7 +1,7 @@
 import type { DesktopRouteMap } from "../src/shared/desktop-routes.js";
 import type { DesktopApi, DesktopRoute, PromptImage, RuntimeModel, SessionHistoryWindow, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
 
-// Checked by tsc in npm test; never executed. Invalid calls must remain compile errors.
+// Checked by npm run typecheck; never executed. Invalid calls must remain compile errors.
 async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
   const opened: SessionSnapshot = await api.invoke("session.open", { path: "session.jsonl" });
   const sessions: SessionSummary[] = await api.invoke("session.list");

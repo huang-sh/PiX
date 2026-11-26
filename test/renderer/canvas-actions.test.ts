@@ -131,7 +131,7 @@ it("controls selection, panels, search, filters and manual layout through the li
   vi.mocked(window.pix!.invoke).mockImplementation(((route: string, input: { query?: string }) => {
     const current = route === "session.search" ? useSessionStore().current : null;
     return current ? { nodeIds: searchGraphNodeIds(current.projection, current.entries, String(input.query)) } : [];
-  }) as unknown as typeof window.pix!.invoke);
+  }) as unknown as NonNullable<typeof window.pix>["invoke"]);
   await execute({ action: "search", text: "child" });
   expect((await inspect()).search.hits).toContain("turn:child");
   await execute({ action: "filter", filter: "errors" });

@@ -1,12 +1,12 @@
+import { Cdp } from "./lib/gui-cdp.mjs";
+import { spawnElectron } from "./lib/gui-electron.mjs";
 // Real Electron check with an isolated profile and local billing endpoints.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { electronBinary } from "./lib/electron-binary.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const home = mkdtempSync(join(tmpdir(), "pix-balances-gui-"));
@@ -54,11 +54,10 @@ mkdirSync(join(workspace, ".pi", "sessions"), { recursive: true });
 mkdirSync(pixieDir, { recursive: true });
 writeFileSync(join(workspace, ".pi", "sessions", "canvas.jsonl"), sessionJsonl("11111111-1111-4111-8111-111111111111", workspace, { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 1 } }));
 writeFileSync(join(pixieDir, "pixie.jsonl"), sessionJsonl("22222222-2222-4222-8222-222222222222", join(agent, "pixie"), { input: 40, output: 5, cacheRead: 0, cacheWrite: 0, cost: { total: 0.25 } }));
-const child = spawn(electronBinary(root), ["--no-sandbox", "--disable-gpu", `--user-data-dir=${join(home, "electron")}`, `--remote-debugging-port=${port}`, root], {
+const child = spawnElectron(root, { userDataDir: join(home, "electron"), port,
   cwd: root, env: { ...process.env, PIX_HOME: home, PIX_PROJECT: workspace, PI_OFFLINE: "1", ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
 });
-let stderr = "", socket, id = 0;
-const pending = new Map();
+let stderr = "", cdp;
 child.stderr.on("data", chunk => { stderr += String(chunk); });
 async function retry(fn) {
   const deadline = Date.now() + 30000;
@@ -70,33 +69,16 @@ async function retry(fn) {
   } while (Date.now() < deadline);
   throw last;
 }
-function send(method, params = {}) {
-  const requestId = ++id;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(`CDP timeout: ${method}`)); }, 15000);
-    pending.set(requestId, { resolve: result => { clearTimeout(timer); resolve(result); }, reject: error => { clearTimeout(timer); reject(error); } });
-    socket.send(JSON.stringify({ id: requestId, method, params }));
-  });
-}
-async function evaluate(expression) {
-  const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-  return result.result.value;
-}
+const send = (method, params) => cdp.send(method, params);
+const evaluate = (expression) => cdp.evaluate(expression);
 try {
   const target = await retry(async () => {
     const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     const page = pages.find(page => page.type === "page" && page.webSocketDebuggerUrl);
     assert.ok(page); return page;
   });
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.addEventListener("open", resolve, { once: true }); socket.addEventListener("error", reject, { once: true }); });
-  socket.addEventListener("message", event => {
-    const message = JSON.parse(String(event.data)), request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    if (message.error) request.reject(new Error(message.error.message)); else request.resolve(message.result);
-  });
+  cdp = new Cdp(target.webSocketDebuggerUrl, { timeoutMs: 15_000 });
+  await cdp.open();
   await retry(async () => assert.equal(await evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))"), true));
   await evaluate("window.__pixTest.settings()");
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-settings-category=usage]'))"), true));
@@ -187,15 +169,15 @@ try {
   });
   console.log(JSON.stringify({ passed: true, calls, screenshots: ["provider-balances-light.png", "provider-balances-dark.png"] }));
 } catch (error) {
-  if (socket?.readyState === WebSocket.OPEN) {
+  if (cdp?.socket.readyState === WebSocket.OPEN) {
     console.error(await evaluate("document.body.innerText.slice(-3000)").catch(() => ""));
     const screenshot = await send("Page.captureScreenshot", { format: "png" }).catch(() => null);
     if (screenshot) writeFileSync(join(artifacts, "provider-balances-failure.png"), Buffer.from(screenshot.data, "base64"));
   }
   throw error;
 } finally {
-  if (socket?.readyState === WebSocket.OPEN) await evaluate("window.pix.invoke('app.quit')").catch(() => {});
-  socket?.close();
+  if (cdp?.socket.readyState === WebSocket.OPEN) await evaluate("window.pix.invoke('app.quit')").catch(() => {});
+  await cdp?.close();
   if (child.exitCode === null) {
     const exited = new Promise(resolve => child.once("exit", resolve));
     child.kill("SIGTERM"); await exited;

@@ -1,12 +1,11 @@
+import { Cdp } from "./lib/gui-cdp.mjs";
+import { spawnElectron } from "./lib/gui-electron.mjs";
 // Run after `npm run build`: verify a same-project session switch cannot
 // rehydrate the workspace (which would collapse an open chat panel).
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import WebSocket from "ws";
-import { electronBinary } from "./lib/electron-binary.mjs";
 
 const root = process.cwd();
 mkdirSync(join(root, "artifacts"), { recursive: true });
@@ -32,7 +31,7 @@ for (const name of readdirSync(legacySessions)) {
 }
 writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({ openLastSessionOnStartup: true, closeToTray: false }));
 const port = 11000 + Math.floor(Math.random() * 1000);
-const child = spawn(electronBinary(root), ["--no-sandbox", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${join(home, "electron")}`, root], {
+const child = spawnElectron(root, { userDataDir: join(home, "electron"), port,
   cwd: root,
   windowsHide: true,
   env: { ...process.env, ELECTRON_RENDERER_URL: "", PIX_HOME: home, PIX_PROJECT: project, PI_OFFLINE: "1", ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
@@ -40,22 +39,9 @@ const child = spawn(electronBinary(root), ["--no-sandbox", "--disable-gpu", `--r
 });
 let stderr = "";
 child.stderr.on("data", data => (stderr += String(data)));
-let socket;
-let sequence = 0;
-const pending = new Map();
-function send(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++sequence;
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 15000);
-    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-async function evaluate(expression) {
-  const value = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-  if (value.exceptionDetails) throw new Error(value.exceptionDetails.exception?.description ?? value.exceptionDetails.text);
-  return value.result.value;
-}
+let cdp;
+const send = (method, params) => cdp.send(method, params);
+const evaluate = (expression) => cdp.evaluate(expression);
 async function until(expression) {
   const deadline = Date.now() + 20000;
   while (!await evaluate(expression)) {
@@ -77,15 +63,8 @@ try {
     catch { await sleep(100); }
   }
   assert.ok(page, `Electron page did not open: ${stderr}`);
-  socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise(resolve => socket.once("open", resolve));
-  socket.on("message", data => {
-    const message = JSON.parse(data);
-    const request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    message.error ? request.reject(new Error(message.error.message)) : request.resolve(message.result);
-  });
+  cdp = new Cdp(page.webSocketDebuggerUrl, { timeoutMs: 15_000 });
+  await cdp.open();
   await until(`window.__pixTest && !__pixTest.state().loading && __pixTest.state().current`);
   await click('[data-action="chat-panel"]');
   await until(`!__pixTest.state().layout.collapsed.chat`);
@@ -197,7 +176,7 @@ try {
     "reusing an empty session must keep chat expanded");
   console.log("Session switches, creation and empty-session reuse keep selection, files, drafts and chat state consistent");
 } finally {
-  socket?.terminate();
+  await cdp?.close();
   child.kill("SIGTERM");
   await Promise.race([
     new Promise(resolve => child.once("close", resolve)),

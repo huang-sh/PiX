@@ -14,8 +14,10 @@ The desktop app, standalone CLI, and SSH/WSL deployments share the runtime compi
 Before opening a pull request, run:
 
 ```bash
+npm run lint
+npm run format:check
 npm run typecheck
-npm run test
+npm test
 ```
 
 For larger changes, run `npm run verify` for full verification.
@@ -35,6 +37,18 @@ Also:
 - Follow [AGENTS.md](AGENTS.md): fix root causes, and remove obsolete code and outdated comments.
 
 ## Testing Notes
+
+`npm run build:test` incrementally emits the Node test runtime to `out-test`.
+`npm run test:node` and `npm run test:renderer` can run independently.
+`npm run typecheck` also checks the Node test sources. CI runs it in the quality job.
+
+ESLint checks TypeScript, Vue and JavaScript and enforces imports around the renderer,
+preload and shared modules. Use `npm run format` to format the repository or
+`npx prettier --write <files>` for individual changes. CI checks formatting on the
+tooling files covered by `npm run format:check`.
+
+See [manual test scenarios](test/manual/README.md) for live-model runs, benchmarks
+and desktop reproduction scripts.
 
 ### VueFlow viewport animations in jsdom
 

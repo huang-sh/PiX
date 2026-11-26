@@ -318,11 +318,6 @@ export class PiRuntime {
     }
   }
 
-  async configuredProviderIds() {
-    const modelRuntime = await this.modelRuntime();
-    return [...new Set((await modelRuntime.getAllAvailable()).map((model: any) => String(model.provider)))];
-  }
-
   async refreshModelCatalog(provider?: string) {
     const signal = AbortSignal.timeout(15_000);
     const modelRuntime = await this.modelRuntime();

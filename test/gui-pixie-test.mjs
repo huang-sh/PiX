@@ -1,3 +1,4 @@
+import { launchElectron } from "./lib/gui-electron.mjs";
 // Focused GUI check for the floating Pixie sprite: boot presence above the
 // graph controls, greeting→idle and the card-summon wave, click toggling,
 // drag pinning without accidental card opens, the cancelled-drag click guard,
@@ -5,7 +6,7 @@
 // hiding/restoring the sprite, the right-click function menu (open, settings
 // jump, hide entry), and a pinned position surviving a restart via the
 // layout state, workbench modes, chat width persistence, and Markdown links opening Tools.
-import { spawn } from "node:child_process";
+import { Cdp } from "./lib/gui-cdp.mjs";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,38 +84,7 @@ const retry = async (fn, timeout = 15_000) => {
   throw error;
 };
 
-class Cdp {
-  constructor(url) {
-    this.socket = new WebSocket(url);
-    this.id = 0;
-    this.pending = new Map();
-  }
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.socket.addEventListener("open", resolve, { once: true });
-      this.socket.addEventListener("error", reject, { once: true });
-    });
-    this.socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result);
-    });
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails)
-      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    return result.result?.value;
-  }
+class PixieCdp extends Cdp {
   async mouse(type, x, y, extra = {}) {
     await this.send("Input.dispatchMouseEvent", { type, x, y, button: "left", pointerType: "mouse", ...extra });
   }
@@ -131,49 +101,39 @@ class Cdp {
     await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", pointerType: "mouse", clickCount: 1 });
   }
   async shot(name) {
-    const result = await this.send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(artifacts, name), Buffer.from(result.data, "base64"));
-  }
-  async close() {
-    if (this.socket.readyState >= WebSocket.CLOSING) return;
-    await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 500);
-      this.socket.addEventListener("close", () => { clearTimeout(timeout); resolve(); }, { once: true });
-      this.socket.close();
-    });
+    await this.screenshot(join(artifacts, name));
   }
 }
 
 let stderr = "";
 async function launch() {
   const port = 9900 + Math.floor(Math.random() * 90);
-  const child = spawn(electron, [
-    "--no-sandbox",
-    "--disable-gpu",
-    `--user-data-dir=${join(testHome, "electron")}`,
-    `--remote-debugging-port=${port}`,
-    root,
-  ], {
+  const { child, stop } = launchElectron(root, { userDataDir: join(testHome, "electron"), port, binary: electron,
     cwd: root,
     env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: canvasWorkspace, PI_OFFLINE: "1" },
     windowsHide: true,
   });
   child.stderr.on("data", (chunk) => (stderr += String(chunk)));
-  const cdp = await retry(async () => {
-    const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-    const page = list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
-    if (!page) throw new Error("no page target yet");
-    const cdp = new Cdp(page.webSocketDebuggerUrl);
-    await cdp.open();
-    await cdp.send("Runtime.enable");
-    await cdp.send("Page.enable");
-    return cdp;
-  });
-  await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(window.__pixTest && document.querySelector("[data-pixie-sprite]"))`)))
-      throw new Error("sprite not ready");
-  });
-  return { child, cdp };
+  try {
+    const cdp = await retry(async () => {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
+      if (!page) throw new Error("no page target yet");
+      const cdp = new PixieCdp(page.webSocketDebuggerUrl);
+      await cdp.open();
+      await cdp.send("Runtime.enable");
+      await cdp.send("Page.enable");
+      return cdp;
+    });
+    await retry(async () => {
+      if (!(await cdp.evaluate(`Boolean(window.__pixTest && document.querySelector("[data-pixie-sprite]"))`)))
+        throw new Error("sprite not ready");
+    });
+    return { child, cdp, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 
 const spriteRect = (cdp) => cdp.evaluate(`(() => {
@@ -544,11 +504,7 @@ try {
 
   // Restart: the pinned position comes back from the layout state.
   await cdp.close();
-  await new Promise((resolve) => {
-    first.child.once("exit", resolve);
-    first.child.kill();
-    setTimeout(resolve, 5000);
-  });
+  await first.stop();
   const second = await launch();
   try {
     const restored = await retry(async () => {
@@ -878,11 +834,11 @@ try {
     results.tallInputRemainsScrollable = true;
     await second.cdp.close();
   } finally {
-    second.child.kill();
+    await second.stop();
   }
 } finally {
   writeFileSync(join(artifacts, "gui-pixie-stderr.log"), stderr);
-  if (first) first.child.kill();
+  await first?.stop();
 }
 
 const failed = Object.entries(results).filter(([, ok]) => !ok);

@@ -1,11 +1,11 @@
+import { Cdp } from "./lib/gui-cdp.mjs";
+import { launchElectron } from "./lib/gui-electron.mjs";
 // Real Chromium CSS/layout checks. Run after npm run build; no user data or API calls.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { electronBinary } from "./lib/electron-binary.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const home = mkdtempSync(join(tmpdir(), "pix-typography-"));
@@ -115,16 +115,11 @@ writeFileSync(footerSessionFile, [
   } },
 ].map(entry => JSON.stringify(entry)).join("\n") + "\n");
 const port = 10000 + Math.floor(Math.random() * 1000);
-const args = ["--no-sandbox", "--disable-gpu", `--user-data-dir=${join(home, "electron")}`, `--remote-debugging-port=${port}`, root];
 const env = { ...process.env, PIX_HOME: home, PIX_PROJECT: workspace, PI_OFFLINE: "1", ELECTRON_DISABLE_SECURITY_WARNINGS: "true" };
-const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
-const xvfb = process.platform === "linux" && String(spawnSync("which", ["xvfb-run"], { encoding: "utf8" }).stdout).trim();
-const child = xvfb ? spawn(xvfb, ["-a", electron, ...args], { cwd: root, env }) : spawn(electron, args, { cwd: root, env, windowsHide: true });
+const { child, stop } = launchElectron(root, { binary: process.env.ELECTRON_BINARY, userDataDir: join(home, "electron"), port, env, xvfb: true });
 let stderr = "";
 child.stderr.on("data", chunk => { stderr += String(chunk); });
-let socket;
-let id = 0;
-const pending = new Map();
+let cdp;
 async function retry(fn) {
   const deadline = Date.now() + 30000;
   let error;
@@ -135,34 +130,16 @@ async function retry(fn) {
   } while (Date.now() < deadline);
   throw error;
 }
-function send(method, params = {}) {
-  const requestId = ++id;
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { pending.delete(requestId); reject(new Error(`CDP timeout: ${method}`)); }, 30000);
-    pending.set(requestId, { resolve: value => { clearTimeout(timeout); resolve(value); }, reject: error => { clearTimeout(timeout); reject(error); } });
-    socket.send(JSON.stringify({ id: requestId, method, params }));
-  });
-}
-async function evaluate(expression) {
-  const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-  return result.result.value;
-}
+const send = (method, params) => cdp.send(method, params);
+const evaluate = (expression) => cdp.evaluate(expression);
 try {
   const target = await retry(async () => {
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
     const page = targets.find(item => item.type === "page" && item.webSocketDebuggerUrl);
     assert.ok(page); return page;
   });
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.addEventListener("open", resolve, { once: true }); socket.addEventListener("error", reject, { once: true }); });
-  socket.addEventListener("message", event => {
-    const message = JSON.parse(String(event.data));
-    const request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    if (message.error) request.reject(new Error(message.error.message)); else request.resolve(message.result);
-  });
+  cdp = new Cdp(target.webSocketDebuggerUrl, { timeoutMs: 30_000 });
+  await cdp.open();
   await send("Page.enable");
   await send("Page.bringToFront");
   await retry(async () => assert.equal(await evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))"), true));
@@ -448,7 +425,7 @@ try {
   writeFileSync(join(artifacts, "typography-checks.json"), JSON.stringify({ passed: true, report, footerReport, fonts }, null, 2));
   console.log(JSON.stringify({ passed: true, combinations: report.length, footerCombinations: footerReport.length, fonts }, null, 2));
 } catch (error) {
-  if (socket?.readyState === WebSocket.OPEN) {
+  if (cdp?.socket.readyState === WebSocket.OPEN) {
     const diagnostics = await evaluate("({ state: window.__pixTest?.state(), html: document.querySelector('.chat')?.outerHTML, text: document.body.innerText.slice(-4000) })").catch(() => null);
     writeFileSync(join(artifacts, 'typography-failure.json'), JSON.stringify(diagnostics, null, 2));
     const screenshot = await send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
@@ -456,24 +433,14 @@ try {
   }
   throw error;
 } finally {
-  if (socket?.readyState === WebSocket.OPEN && child.exitCode === null) {
+  if (cdp?.socket.readyState === WebSocket.OPEN && child.exitCode === null) {
     const exited = new Promise(resolve => child.once('exit', resolve));
     await evaluate("setTimeout(() => window.pix.invoke('app.quit'), 50)").catch(() => {});
     let timer;
     await Promise.race([exited, new Promise(resolve => { timer = setTimeout(resolve, 5000); })]);
     clearTimeout(timer);
   }
-  socket?.close();
-  for (const request of pending.values()) request.reject(new Error("Test ended"));
-  pending.clear();
-  if (child.exitCode === null) {
-    const exited = new Promise(resolve => child.once("exit", resolve));
-    if (process.platform === "win32") {
-      const killed = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, encoding: 'utf8', timeout: 5000 });
-      if (killed.status !== 0) throw new Error(killed.error?.message || killed.stderr || 'Failed to stop test Electron');
-    }
-    else child.kill("SIGTERM");
-    await exited;
-  }
+  await cdp?.close();
+  await stop();
   rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

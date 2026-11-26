@@ -5,9 +5,6 @@
     "outDir": "server/dist",
     "sourceMap": false
   },
-  "include": [
-    "types/**/*.d.ts"
-  ],
   "files": [
     "src/cli/index.ts",
     "src/host/index.ts",

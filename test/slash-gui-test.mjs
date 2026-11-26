@@ -1,7 +1,8 @@
+import { launchElectron } from "./lib/gui-electron.mjs";
 // Focused GUI check for the composer slash menu: opens the graph draft node,
 // types a pending "/query", and verifies listing, keyboard selection, dynamic
 // prompt-template commands, and builtin dispatch against the real renderer.
-import { spawn } from "node:child_process";
+import { Cdp } from "./lib/gui-cdp.mjs";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,62 +46,13 @@ writeFileSync(
 );
 
 const port = 9900 + Math.floor(Math.random() * 90);
-const args = [
-  "--no-sandbox",
-  "--disable-gpu",
-  `--user-data-dir=${join(testHome, "electron")}`,
-  `--remote-debugging-port=${port}`,
-  root,
-];
-const child = spawn(electron, args, {
+const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port,
   cwd: root,
   env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: join(root, "test", "workspace") },
   windowsHide: true,
 });
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
-
-class Cdp {
-  constructor(url) {
-    this.socket = new WebSocket(url);
-    this.id = 0;
-    this.pending = new Map();
-  }
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.socket.addEventListener("open", resolve, { once: true });
-      this.socket.addEventListener("error", reject, { once: true });
-    });
-    this.socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result);
-    });
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails)
-      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    return result.result?.value;
-  }
-  async close() {
-    if (this.socket.readyState >= WebSocket.CLOSING) return;
-    await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 500);
-      this.socket.addEventListener("close", () => { clearTimeout(timeout); resolve(); }, { once: true });
-      this.socket.close();
-    });
-  }
-}
 
 async function retry(fn, attempts = 100, delay = 150) {
   let error;
@@ -326,7 +278,7 @@ try {
 
   await cdp.close();
 } finally {
-  child.kill();
+  await stop();
 }
 const failed = Object.entries(results).filter(([, ok]) => !ok);
 console.log(JSON.stringify(results, null, 2));

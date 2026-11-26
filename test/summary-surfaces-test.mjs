@@ -1,3 +1,5 @@
+import { Cdp } from "./lib/gui-cdp.mjs";
+import { spawnElectron } from "./lib/gui-electron.mjs";
 // Real CLI and Electron processes, isolated profile, local HTTP model transport.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -6,8 +8,6 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, exist
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import WebSocket from 'ws';
-import { electronBinary } from './lib/electron-binary.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const home = realpathSync(mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'pix-summary-surfaces-')));
@@ -17,7 +17,7 @@ for (const path of [project, agent, artifacts]) mkdirSync(path, { recursive: tru
 const env = { ...process.env, PIX_HOME: home, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', PIX_HOST_LINGER_MS: '60000' };
 const calls = [], report = { checks: [], fixture: 'local deterministic HTTP model; real SDK, CLI, host and Electron' };
 const projectSummaryHref = ['.pix', 'memory', `--${project.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`, 'index.md'].map(encodeURIComponent).join('/');
-let gui, socket, client;
+let gui, debuggerClient, client;
 const server = createServer(async (req, res) => {
   try {
     let raw = ''; for await (const chunk of req) raw += chunk;
@@ -82,17 +82,8 @@ function verifyLinks(directory) {
   }
   return links;
 }
-let sequence = 0; const pending = new Map();
-function cdp(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++sequence; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-async function evaluate(expression) {
-  const result = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-  if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
-  return result.result?.value;
-}
+const cdp = (method, params) => debuggerClient.send(method, params);
+const evaluate = (expression) => debuggerClient.evaluate(expression);
 async function click(expression) {
   await cdp('Page.bringToFront');
   await sleep(250);
@@ -154,16 +145,14 @@ try {
   console.log('GUI: launch rebuilt Electron and exercise summary navigation');
   const portServer = createServer(); await new Promise(resolve => portServer.listen(0, '127.0.0.1', resolve));
   const port = portServer.address().port; await new Promise(resolve => portServer.close(resolve));
-  gui = spawn(electronBinary(root), ['--no-sandbox', '--disable-gpu', `--user-data-dir=${join(home, 'electron')}`, `--remote-debugging-port=${port}`, root],
-    { cwd: root, env: { ...env, PIX_PROJECT: project, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true', ELECTRON_RENDERER_URL: '' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  gui = spawnElectron(root, { userDataDir: join(home, 'electron'), port, cwd: root, env: { ...env, PIX_PROJECT: project, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true', ELECTRON_RENDERER_URL: '' }, stdio: ['ignore', 'ignore', 'pipe'] });
   let errors = ''; gui.stderr.on('data', data => errors += data);
   const target = await until(async () => {
     if (gui.exitCode !== null) throw new Error(errors);
     try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page' && !page.url.startsWith('devtools:')); } catch { return null; }
   }, 'Electron debugger');
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
-  socket.on('message', raw => { const msg=JSON.parse(raw); const p=pending.get(msg.id); if (p) { pending.delete(msg.id); msg.error ? p.reject(new Error(JSON.stringify(msg.error))) : p.resolve(msg.result); } });
+  debuggerClient = new Cdp(target.webSocketDebuggerUrl);
+  await debuggerClient.open();
   await until(() => evaluate('window.__pixTest?.state().loading === false'), 'renderer ready');
   await evaluate(`document.addEventListener('click', e => { window.__lastClick={tag:e.target.tagName,text:e.target.textContent,href:e.target.closest('a')?.getAttribute('href'),prevented:e.defaultPrevented,trusted:e.isTrusted}; })`);
   await evaluate(`window.__pixTest.openSession(${JSON.stringify(first.session)})`);
@@ -384,7 +373,7 @@ try {
   rmSync(join(artifacts, 'failure.png'), { force: true });
 } catch (error) {
   report.error = String(error.stack ?? error);
-  if (socket?.readyState === WebSocket.OPEN) {
+  if (debuggerClient?.socket.readyState === WebSocket.OPEN) {
     report.screen = await evaluate('document.body.innerText'); await screenshot('failure');
     report.state = await evaluate('({click:window.__lastClick,state:window.__pixTest.state()})');
   }
@@ -392,7 +381,7 @@ try {
 }
 finally {
   writeFileSync(join(artifacts, 'report.json'), JSON.stringify(report, null, 2));
-  socket?.close();
+  await debuggerClient?.close();
   if (gui && gui.exitCode === null && gui.signalCode === null) {
     const stopped = new Promise(resolve => gui.once('close', resolve));
     const force = setTimeout(() => gui.kill('SIGKILL'), 5000);

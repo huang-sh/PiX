@@ -6,7 +6,6 @@
     "sourceMap": true
   },
   "include": [
-    "test/*.ts",
-    "types/**/*.d.ts"
+    "test/*.ts"
   ]
 }

@@ -83,7 +83,7 @@ describe("graph search panel", () => {
     return current ? { nodeIds: searchGraphNodeIds(current.projection, current.entries, String(input.query)) } : { nodeIds: [] };
   };
   beforeEach(() => {
-    vi.mocked(window.pix!.invoke).mockReset().mockImplementation(((route: string, input: { query?: string }) => searchRoute(route, input)) as unknown as typeof window.pix!.invoke);
+    vi.mocked(window.pix!.invoke).mockReset().mockImplementation(((route: string, input: { query?: string }) => searchRoute(route, input)) as unknown as NonNullable<typeof window.pix>["invoke"]);
   });
 
   it("highlights matching cards and shows the hit count while typing", async () => {

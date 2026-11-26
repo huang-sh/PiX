@@ -1,10 +1,12 @@
+import { spawnElectron } from "./lib/gui-electron.mjs";
 // Dual-surface consistency: one host, one Pixie, two surfaces. The GUI (live
 // canvas through the renderer) dispatches a delegation whose graph agent runs
 // the REAL read tool; the CLI (headless canvas) then continues the SAME task
 // line. Asserts shared conversation, shared journal lineage, real tool data
 // flowing across surfaces, and identical delivery semantics.
+import { Cdp } from "./lib/gui-cdp.mjs";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { electronBinary } from "./lib/electron-binary.mjs";
@@ -74,31 +76,6 @@ const until = async (check, timeout = 90_000, what = "condition") => {
   throw new Error(`timeout waiting for ${what}`);
 };
 
-class Cdp {
-  constructor(url) { this.socket = new WebSocket(url); this.id = 0; this.pending = new Map(); }
-  async open() {
-    await new Promise((res, rej) => { this.socket.addEventListener("open", res, { once: true }); this.socket.addEventListener("error", rej, { once: true }); });
-    this.socket.addEventListener("message", event => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result);
-    });
-  }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    return result.result?.value;
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-}
 const cli = args => new Promise(resolve => {
   const child = spawn(process.execPath, [join(root, "bin/pixie.mjs"), "--cwd", cwd, ...args],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -115,8 +92,7 @@ try {
   // --- GUI surface: live canvas through the renderer -------------------------
   const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
   const port = 9963;
-  desktop = spawn(electron, ["--no-sandbox", "--disable-gpu", `--user-data-dir=${join(home, "electron")}`,
-    `--remote-debugging-port=${port}`, root], { cwd: root, env: { ...env, PIX_PROJECT: cwd }, windowsHide: true });
+  desktop = spawnElectron(root, { userDataDir: join(home, "electron"), port, binary: electron, cwd: root, env: { ...env, PIX_PROJECT: cwd }, windowsHide: true });
   cdp = await until(async () => {
     if (desktop.exitCode !== null) throw new Error(`desktop exited ${desktop.exitCode}`);
     const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();

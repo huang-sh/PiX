@@ -1,9 +1,10 @@
+import { launchElectron } from "./lib/gui-electron.mjs";
 // GUI verification for the openLinksInApp feature: a real (CDP-trusted) click
 // on a chat markdown link must open the URL in the built-in Browser tool
 // instead of the OS browser. Runs against an isolated throwaway project so it
 // never disturbs the shared test/workspace fixtures (session lists sort by
 // file mtime, so dropping a session there would hijack gui-test.mjs).
-import { spawn, spawnSync } from "node:child_process";
+import { Cdp } from "./lib/gui-cdp.mjs";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, parse } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -184,14 +185,7 @@ writeFileSync(
 );
 
 const port = 9900 + Math.floor(Math.random() * 100);
-const args = [
-  "--no-sandbox",
-  "--disable-gpu",
-  `--user-data-dir=${join(testHome, "electron")}`,
-  `--remote-debugging-port=${port}`,
-  root,
-];
-const child = spawn(electron, args, {
+const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port,
   cwd: root,
   env: {
     ...process.env,
@@ -220,64 +214,6 @@ async function retry(fn, timeout = 20_000) {
     }
   }
   throw error;
-}
-
-class Cdp {
-  constructor(url) {
-    this.socket = new WebSocket(url);
-    this.id = 0;
-    this.pending = new Map();
-  }
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.socket.addEventListener("open", resolve, { once: true });
-      this.socket.addEventListener("error", reject, { once: true });
-    });
-    this.socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error
-        ? pending.reject(new Error(message.error.message))
-        : pending.resolve(message.result);
-    });
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (result.exceptionDetails)
-      throw new Error(
-        result.exceptionDetails.exception?.description ??
-          result.exceptionDetails.text,
-      );
-    return result.result?.value;
-  }
-  async close() {
-    if (this.socket.readyState >= WebSocket.CLOSING) return;
-    await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 500);
-      this.socket.addEventListener(
-        "close",
-        () => {
-          clearTimeout(timeout);
-          resolve();
-        },
-        { once: true },
-      );
-      this.socket.close();
-    });
-  }
 }
 
 let cdp;
@@ -613,17 +549,5 @@ try {
   console.log(JSON.stringify(result, null, 2));
 } finally {
   await cdp?.close();
-  if (process.platform === "win32" && child.pid)
-    spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
-      stdio: "ignore",
-    });
-  else child.kill("SIGTERM");
-  if (child.exitCode === null)
-    await Promise.race([
-      new Promise((resolve) => child.once("close", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 1_000)),
-    ]);
-  child.stdout?.destroy();
-  child.stderr?.destroy();
-  child.unref();
+  await stop();
 }

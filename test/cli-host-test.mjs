@@ -1,3 +1,5 @@
+import { Cdp } from "./lib/gui-cdp.mjs";
+import { spawnElectron } from "./lib/gui-electron.mjs";
 // End-to-end: real CLI processes, WebSocket transport, Pi SDK and filesystem tools.
 // A deterministic HTTP model controls scheduling; no external credentials needed.
 import assert from 'node:assert/strict';
@@ -8,8 +10,6 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, realpa
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import WebSocket from 'ws';
-import { electronBinary } from './lib/electron-binary.mjs';
 import { terminalScreen } from './lib/terminal-screen.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -117,7 +117,7 @@ writeFileSync(guiWrapper, `
 async function openGui() {
   const portServer = createServer(); await new Promise(resolve => portServer.listen(0, '127.0.0.1', resolve));
   const port = portServer.address().port; await new Promise(resolve => portServer.close(resolve));
-  desktop = spawn(electronBinary(root), ['--no-sandbox', '--disable-gpu', `--user-data-dir=${join(home, 'electron')}`, `--remote-debugging-port=${port}`, guiWrapper], {
+  desktop = spawnElectron(root, { userDataDir: join(home, 'electron'), port, entry: guiWrapper,
     cwd: root, env: { ...env, PIX_PROJECT: cwd, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true', ELECTRON_RENDERER_URL: '' }, stdio: ['ignore', 'ignore', 'pipe'],
   });
   let errors = ''; desktop.stderr.on('data', x => errors += x);
@@ -125,28 +125,9 @@ async function openGui() {
     if (desktop.exitCode !== null) throw new Error(`Electron exited: ${errors}`);
     try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(page => page.type === 'page' && !page.url.startsWith('devtools:')); } catch { return; }
   });
-  const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.once('open', resolve); socket.once('error', reject); });
-  let id = 0; const pending = new Map();
-  socket.on('message', data => {
-    const message = JSON.parse(data);
-    if (message.id) { const handler = pending.get(message.id); pending.delete(message.id); handler?.(message); }
-  });
-  const evaluate = expression => new Promise((resolve, reject) => {
-    const key = ++id;
-    pending.set(key, message => {
-      if (message.error || message.result?.exceptionDetails) reject(new Error(JSON.stringify(message.error ?? message.result.exceptionDetails)));
-      else resolve(message.result.result?.value);
-    });
-    socket.send(JSON.stringify({ id: key, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
-  });
-  await until(() => evaluate('Boolean(window.pix) && document.readyState === "complete" && Boolean(document.querySelector("#app")?.children.length)'));
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const key = ++id;
-    pending.set(key, message => message.error ? reject(new Error(JSON.stringify(message.error))) : resolve(message.result));
-    socket.send(JSON.stringify({ id: key, method, params }));
-  });
-  return { evaluate, send, close: () => socket.close() };
+  const cdp = await new Cdp(page.webSocketDebuggerUrl).open();
+  await until(() => cdp.evaluate('Boolean(window.pix) && document.readyState === "complete" && Boolean(document.querySelector("#app")?.children.length)'));
+  return cdp;
 }
 try {
   console.error('Concurrent cold starts');
@@ -428,7 +409,7 @@ try {
   await until(() => held.has('HOLD GUI quit'));
   const guiQuit = async () => {
     desktop.kill('SIGKILL');
-    gui?.close(); gui = undefined;
+    await gui?.close(); gui = undefined;
   };
   const exited = new Promise(resolve => desktop.once('exit', resolve));
   await guiQuit(); await exited; desktop = undefined;
@@ -466,7 +447,7 @@ try {
   hostPid = (await cli(['host', 'status'])).events[0].pid;
   const guiExit = new Promise(resolve => desktop.once('exit', resolve));
   await gui.evaluate("void window.pix.invoke('app.quit'); true");
-  gui.close(); gui = undefined;
+  await gui.close(); gui = undefined;
   await guiExit; desktop = undefined;
   await until(() => !existsSync(join(home, '.pix', 'run', 'host.json')));
   await until(() => { try { process.kill(hostPid, 0); return false; } catch { return true; } });
@@ -511,7 +492,7 @@ try {
     writeFileSync(join(root, 'artifacts/cli-tui-last-screen.txt'), screen.viewport);
     writeFileSync(join(root, 'artifacts/cli-tui-last.raw'), screen.raw);
   }
-  screen?.dispose(); terminal?.kill(); gui?.close(); desktop?.kill('SIGTERM');
+  screen?.dispose(); terminal?.kill(); await gui?.close(); desktop?.kill('SIGTERM');
   for (const child of children) child.kill('SIGTERM');
   for (const release of held.values()) release();
   if (hostPid) {

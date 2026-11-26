@@ -1,4 +1,5 @@
-import { spawn, spawnSync } from "node:child_process";
+import { launchElectron } from "./lib/gui-electron.mjs";
+import { Cdp } from "./lib/gui-cdp.mjs";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,13 +20,6 @@ writeFileSync(
 );
 
 const port = 9900 + Math.floor(Math.random() * 90);
-const args = [
-  "--no-sandbox",
-  "--disable-gpu",
-  `--user-data-dir=${join(testHome, "electron")}`,
-  `--remote-debugging-port=${port}`,
-  root,
-];
 const env = {
   ...process.env,
   PIX_HOME: testHome,
@@ -33,13 +27,7 @@ const env = {
   PI_OFFLINE: "1",
   ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
 };
-const xvfb =
-  process.platform === "linux"
-    ? String(spawnSync("which", ["xvfb-run"], { encoding: "utf8" }).stdout).trim()
-    : "";
-const child = xvfb
-  ? spawn(xvfb, ["-a", electron, ...args], { cwd: root, env })
-  : spawn(electron, args, { cwd: root, env, windowsHide: true });
+const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port, env, xvfb: true });
 
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
@@ -58,56 +46,6 @@ async function retry(fn, timeout = 30_000) {
     }
   }
   throw error;
-}
-
-class Cdp {
-  constructor(url) {
-    this.socket = new WebSocket(url);
-    this.id = 0;
-    this.pending = new Map();
-  }
-
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.socket.addEventListener("open", resolve, { once: true });
-      this.socket.addEventListener("error", reject, { once: true });
-    });
-    this.socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error
-        ? pending.reject(new Error(message.error.message))
-        : pending.resolve(message.result);
-    });
-  }
-
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (result.exceptionDetails)
-      throw new Error(
-        result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
-      );
-    return result.result?.value;
-  }
-
-  async close() {
-    if (this.socket.readyState >= WebSocket.CLOSING) return;
-    this.socket.close();
-  }
 }
 
 async function typeCommand(cdp, command) {
@@ -262,17 +200,7 @@ try {
   throw error;
 } finally {
   await cdp?.close();
-  if (process.platform === "win32" && child.pid)
-    spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
-  else child.kill("SIGTERM");
-  if (child.exitCode === null)
-    await Promise.race([
-      new Promise((resolve) => child.once("close", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 1_000)),
-    ]);
-  child.stdout?.destroy();
-  child.stderr?.destroy();
-  child.unref();
+  await stop();
   try {
     rmSync(testHome, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   } catch {}

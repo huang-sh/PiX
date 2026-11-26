@@ -1,4 +1,6 @@
-import { spawn, spawnSync } from "node:child_process";
+import { launchElectron } from "./lib/gui-electron.mjs";
+import { Cdp } from "./lib/gui-cdp.mjs";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,24 +77,7 @@ writeFileSync(
 );
 
 const port = 9700 + Math.floor(Math.random() * 200);
-const args = [
-  "--no-sandbox",
-  "--disable-gpu",
-  `--user-data-dir=${join(testHome, "electron")}`,
-  `--remote-debugging-port=${port}`,
-  root,
-];
-const xvfb =
-  process.platform === "linux"
-    ? String(spawnSync("which", ["xvfb-run"], { encoding: "utf8" }).stdout).trim()
-    : "";
-// A stalled vite close leaves watchers and sockets holding the event loop
-// open on Linux; run the wrapper as its own group so teardown can reap the
-// whole tree, and exit explicitly once the script is done.
-const grouped = Boolean(xvfb);
-const child = xvfb
-  ? spawn(xvfb, ["-a", electron, ...args], { cwd: root, env: testEnv(), detached: grouped })
-  : spawn(electron, args, { cwd: root, env: testEnv(), windowsHide: true });
+const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port, env: testEnv(), xvfb: true });
 
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
@@ -123,64 +108,6 @@ async function retry(fn, timeout = 20_000) {
     }
   }
   throw error;
-}
-
-class Cdp {
-  constructor(url) {
-    this.socket = new WebSocket(url);
-    this.id = 0;
-    this.pending = new Map();
-  }
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.socket.addEventListener("open", resolve, { once: true });
-      this.socket.addEventListener("error", reject, { once: true });
-    });
-    this.socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error
-        ? pending.reject(new Error(message.error.message))
-        : pending.resolve(message.result);
-    });
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (result.exceptionDetails)
-      throw new Error(
-        result.exceptionDetails.exception?.description ??
-          result.exceptionDetails.text,
-      );
-    return result.result?.value;
-  }
-  async close() {
-    if (this.socket.readyState >= WebSocket.CLOSING) return;
-    await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 500);
-      this.socket.addEventListener(
-        "close",
-        () => {
-          clearTimeout(timeout);
-          resolve();
-        },
-        { once: true },
-      );
-      this.socket.close();
-    });
-  }
 }
 
 let cdp;
@@ -1900,26 +1827,7 @@ try {
     try { signalWslTestHost(wslStoppedPid, "CONT"); } catch (error) { console.error(error); }
   }
   await bounded(cdp?.close(), 2_000);
-  if (process.platform === "win32" && child.pid)
-    spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
-      stdio: "ignore",
-    });
-  else {
-    const signalTree = (signal) => {
-      if (!child.pid) return;
-      if (grouped) process.kill(-child.pid, signal);
-      else child.kill(signal);
-    };
-    signalTree("SIGTERM");
-    await Promise.race([
-      new Promise((resolve) => child.once("close", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 1_000)),
-    ]);
-    if (child.exitCode === null) signalTree("SIGKILL");
-  }
-  child.stdout?.destroy();
-  child.stderr?.destroy();
-  child.unref();
+  await stop();
   if (sshWorkspace)
     spawnSync("ssh", [...sshTestArgs, `test "$(readlink -f '${sshWorkspace}')" = '${sshWorkspace}' && rm -rf -- '${sshWorkspace}'`], { stdio: "ignore", windowsHide: true });
   if (wslWorkspace)

@@ -1,0 +1,15 @@
+.pi/
+.pix/
+.zcode/
+node_modules/
+artifacts/
+out/
+out-test/
+output/
+release/
+build/generated/
+server/dist/
+server/pixie-skills/
+server/skills/
+test/workspace/
+package-lock.json

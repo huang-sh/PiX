@@ -1,10 +1,9 @@
+import { Cdp } from "./lib/gui-cdp.mjs";
+import { spawnElectron } from "./lib/gui-electron.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import WebSocket from 'ws';
-import { electronBinary } from './lib/electron-binary.mjs';
 
 const root = process.cwd();
 const home = mkdtempSync(join(root, 'artifacts', 'navigator-ui-'));
@@ -20,7 +19,7 @@ for (const filename of readdirSync(fixtureSessions).filter(name => name.endsWith
 }
 writeFileSync(join(home, '.pix', 'gui.settings.json'), JSON.stringify({ language: 'zh-CN', closeToTray: false, openLastSessionOnStartup: true }));
 const port = 10000 + Math.floor(Math.random() * 1000);
-const child = spawn(electronBinary(root), ['--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${join(home, 'electron')}`, root], {
+const child = spawnElectron(root, { userDataDir: join(home, 'electron'), port,
   cwd: root, windowsHide: true,
   env: { ...process.env, PIX_HOME: home, PIX_PROJECT: project, PI_OFFLINE: '1', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' },
   stdio: ['ignore', 'ignore', 'pipe'],
@@ -28,9 +27,7 @@ const child = spawn(electronBinary(root), ['--no-sandbox', '--disable-gpu', `--r
 let stderr = '';
 child.stderr.on('data', data => stderr += data);
 child.on('exit', (code) => console.log('Test Electron exited:', code, stderr.slice(-2000)));
-let socket;
-let sequence = 0;
-const pending = new Map();
+let cdp;
 const errors = [];
 async function retry(fn, timeout = 15000) {
   const deadline = Date.now() + timeout;
@@ -41,19 +38,8 @@ async function retry(fn, timeout = 15000) {
   } while (Date.now() < deadline);
   throw error;
 }
-function send(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const id = ++sequence;
-    const timer = setTimeout(() => { pending.delete(id); reject(Error(`CDP timeout: ${method}`)); }, 15000);
-    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-async function evaluate(expression) {
-  const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-  if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
-  return result.result.value;
-}
+const send = (method, params) => cdp.send(method, params);
+const evaluate = (expression) => cdp.evaluate(expression);
 const until = expression => retry(async () => assert.ok(await evaluate(expression), expression));
 async function point(selector) {
   return evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
@@ -89,15 +75,10 @@ try {
     const page = targets.find(page => page.type === 'page');
     assert.ok(page); return page;
   });
-  socket = new WebSocket(page.webSocketDebuggerUrl);
-  await new Promise(resolve => socket.once('open', resolve));
-  socket.on('message', data => {
-    const message = JSON.parse(data);
-    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails);
-    const request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    message.error ? request.reject(message.error) : request.resolve(message.result);
+  cdp = new Cdp(page.webSocketDebuggerUrl, { timeoutMs: 15_000 });
+  await cdp.open();
+  cdp.on("notification", (message) => {
+    if (message.method === "Runtime.exceptionThrown") errors.push(message.params.exceptionDetails);
   });
   await send('Runtime.enable');
   await until(`window.__pixTest && !__pixTest.state().loading && document.querySelector('#navigator-panel')`);
@@ -604,11 +585,11 @@ try {
   report.result = 'passed';
   console.log(JSON.stringify({home,...report},null,2));
 } catch(error) {
-  if(socket?.readyState === WebSocket.OPEN) console.log('Failure state', await evaluate(`({state:window.__pixTest?.state(),rects:${rects}})`).catch(String));
+  if(cdp?.socket.readyState === WebSocket.OPEN) console.log('Failure state', await evaluate(`({state:window.__pixTest?.state(),rects:${rects}})`).catch(String));
   console.error(stderr.slice(-1500));
   throw error;
 } finally {
   writeFileSync(join(home,'report.json'),JSON.stringify({...report,errors},null,2));
-  socket?.close();
+  await cdp?.close();
   child.kill();
 }

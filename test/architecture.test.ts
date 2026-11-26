@@ -30,15 +30,6 @@ test("the standalone host declares PiX's YAML runtime dependency", () => {
   const server = JSON.parse(readFileSync(resolve(process.cwd(), "server/package.json"), "utf8"));
   assert.ok(server.dependencies?.yaml, "host imports yaml from skill-files.ts; Pi's transitive copy is not sufficient");
 });
-test("renderer has no Node, Electron, or Pi authority", () => {
-  const text = walk(join(root, "renderer"))
-    .map((p) => readFileSync(p, "utf8"))
-    .join("\n");
-  assert.doesNotMatch(
-    text,
-    /(?:node:fs|node:child_process|from\s*["']electron["']|pi-coding-agent)/,
-  );
-});
 test("sessions are dynamic and no demo session array is embedded", () => {
   const text = readFileSync(join(root, "renderer", "stores", "session.ts"), "utf8");
   assert.equal(text.includes("demoEntries"), false);

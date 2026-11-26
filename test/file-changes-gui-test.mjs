@@ -1,15 +1,15 @@
+import { launchElectron } from "./lib/gui-electron.mjs";
 // Per-turn file changes end to end: a real session (faux provider) writes three
 // files, then the built app renders the file card, its saved diff and its
 // narrow-dock layout.
 //
-// Needs `tsc -p tsconfig.test.json` (out-test/) and `npm run build` (out/); the
+// Needs `npm run build:test` (out-test/) and `npm run build` (out/); the
 // npm script below does both.
-import { spawn, spawnSync } from "node:child_process";
+import { Cdp } from "./lib/gui-cdp.mjs";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
-import WebSocket from "ws";
 import { electronBinary } from "./lib/electron-binary.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -19,7 +19,7 @@ const artifacts = join(root, "artifacts");
 const testHome = join(artifacts, "gui-home-changes");
 const project = join(artifacts, "gui-changes-workspace");
 if (!existsSync(join(root, "out/main/index.js")) || !existsSync(join(root, "out-test/src/core/pi-runtime.js")))
-  throw new Error("Build the app first: npx tsc -p tsconfig.test.json && npm run build");
+  throw new Error("Build the app first: npm run build:test && npm run build");
 const { PiRuntime } = await import("../out-test/src/core/pi-runtime.js");
 const { fauxAssistantMessage, fauxProvider, fauxToolCall } = await import("@earendil-works/pi-ai/providers/faux");
 
@@ -66,72 +66,12 @@ assert.equal(snapshot.projection.nodes[0].fileChanges.length, 3, "the turn shoul
 await runtime.close();
 
 const port = 9900 + Math.floor(Math.random() * 80);
-const args = [
-  "--no-sandbox",
-  "--disable-gpu",
-  `--user-data-dir=${join(testHome, "electron")}`,
-  `--remote-debugging-port=${port}`,
-  root,
-];
-const xvfb = process.platform === "linux" ? String(spawnSync("which", ["xvfb-run"], { encoding: "utf8" }).stdout).trim() : "";
-const child = xvfb
-  ? spawn(xvfb, ["-a", electron, ...args], { cwd: root, env: testEnv() })
-  : spawn(electron, args, { cwd: root, env: testEnv(), windowsHide: true });
+const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port, env: testEnv(), xvfb: true });
 function testEnv() {
   return { ...process.env, PIX_HOME: testHome, PIX_PROJECT: project, PI_OFFLINE: "1", ELECTRON_DISABLE_SECURITY_WARNINGS: "true" };
 }
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
-
-class Cdp {
-  constructor(url) {
-    this.socket = new WebSocket(url);
-    this.id = 0;
-    this.pending = new Map();
-  }
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.socket.addEventListener("open", resolve, { once: true });
-      this.socket.addEventListener("error", reject, { once: true });
-    });
-    this.socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error
-        ? pending.reject(new Error(message.error.message))
-        : pending.resolve(message.result);
-    });
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (result.exceptionDetails)
-      throw new Error(
-        result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
-      );
-    return result.result?.value;
-  }
-  async close() {
-    if (this.socket.readyState >= WebSocket.CLOSING) return;
-    await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 500);
-      this.socket.addEventListener("close", () => { clearTimeout(timeout); resolve(); }, { once: true });
-      this.socket.close();
-    });
-  }
-}
 
 async function retry(fn, timeout = 20_000) {
   const start = Date.now();
@@ -284,16 +224,5 @@ try {
   console.log(JSON.stringify({ passed: true, statuses: card.statuses, naturalCardWidth: card.naturalWidth, tab: diff.tab, wide: layout.wide, narrow: layout.narrow }, null, 2));
 } finally {
   await cdp?.close();
-  if (child.pid) {
-    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
-    else child.kill("SIGTERM");
-  }
-  if (child.exitCode === null)
-    await Promise.race([
-      new Promise((resolve) => child.once("close", resolve)),
-      new Promise((resolve) => setTimeout(resolve, 1_000)),
-    ]);
-  child.stdout?.destroy();
-  child.stderr?.destroy();
-  child.unref();
+  await stop();
 }
