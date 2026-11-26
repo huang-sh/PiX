@@ -376,7 +376,7 @@ test("remote OpenRouter refresh and login preserve personalized limits/prices an
     remoteCalls.push({ route, input });
     return { ok: true };
   });
-  const brokerModels = () => controller.pool.brokerModelsFor(controller.pool.active()!.client);
+  const brokerModels = () => controller.pool.models.brokered(controller.pool.active()!.client);
   for (const model of [first, second]) {
     models = [model]; localCalls.length = 0; remoteCalls.length = 0;
     const input = model === first ? { action: "refreshModels" }

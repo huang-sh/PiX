@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitService } from "../src/core/services.js";
+import { GitService } from "../src/core/git-service.js";
 import { MainController, type Platform } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { validateRouteInput } from "../src/shared/contracts.js";

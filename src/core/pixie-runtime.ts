@@ -8,7 +8,7 @@ import { projectId } from "../shared/types.js";
 import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
 import { parseSessionJsonl, projectSession, summarizeSession } from "../shared/session.js";
 import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../shared/pixie-prompt.js";
-import { durableWrite } from "./graph-files.js";
+import { durableWrite } from "./durable-write.js";
 import { debugLog } from "./debug-log.js";
 import { canonicalPath, legacyPixieWorkspace, matchesSessionCwd, pixAgentDir, pixieWorkspace, pixieReviewWorkspace } from "./paths.js";
 import { composeSystemPrompt } from "./extensions/prompt-override.js";

@@ -28,7 +28,9 @@ import { resolveBuiltinPackages } from "./builtin-packages.js";
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { SkillControls } from "./skill-controls.js";
 import { canonicalPath, matchesSessionCwd, pixAgentDir } from "./paths.js";
-import { durableWrite, encodeSession, sessionModifiedAt } from "./graph-files.js";
+import { sessionModifiedAt } from "./graph-files.js";
+import { durableWrite } from "./durable-write.js";
+import { encodeSession } from "./session-codec.js";
 import { validatePromptImages } from "../shared/images.js";
 import { collectAgentCommands } from "../shared/commands.js";
 import type {

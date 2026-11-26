@@ -3,7 +3,7 @@ import { projectId } from "../shared/types.js";
 import type { MainController } from "./controller.js";
 import { readFileChange } from "./file-changes.js";
 import { requireTerminalTrust, shellRefusal } from "./route-confirmation.js";
-import { GitService } from "./services.js";
+import { GitService } from "./git-service.js";
 
 /** Workspace files, Git, shell commands and terminals of the project in view. */
 export function createWorkspaceRoutes(view: Pick<MainController, "activeEntry" | "configure" | "git" | "host" | "platform" | "project" | "registry" | "settings" | "shell" | "workspace">) {

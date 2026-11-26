@@ -9,10 +9,12 @@ import { HostContext } from "../src/core/host-context.js";
 import { projectId, type DesktopEvent, type ExtensionDialog, type RawSessionEntry, type SessionSnapshot, type SettingsBundle } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
 import { headlessCanvasFor } from "../src/core/pixie-routes.js";
-import { GraphFiles, durableWrite, encodeSession, type BranchRecord } from "../src/core/graph-files.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
+import { durableWrite } from "../src/core/durable-write.js";
+import { encodeSession } from "../src/core/session-codec.js";
 import type { GraphRequestStatus } from "../src/shared/request-status.js";
 import { archiveProjectDirectories } from "../src/core/conversation-archive.js";
-import { SessionFiles } from "../src/core/services.js";
+import { SessionFiles } from "../src/core/session-files.js";
 
 // Settled sessions are remembered into PIX_HOME's settings.json, so without an
 // isolated home these tests would enroll their temp workspaces in the real
@@ -446,13 +448,19 @@ test("remote memory reads use the host even when the same absolute path exists l
   await assert.rejects(controller.invoke("memory.read", { path }), /unavailable/);
   await assert.rejects(controller.invoke("session.prepare", { path }), /unavailable/);
   t.mock.getter(controller, "wsl", () => ({} as NonNullable<typeof controller.wsl>));
-  t.mock.method(controller.pool, "invokeWsl", async ({ route, input }: Parameters<typeof controller.pool.invokeWsl>[0]) => {
-    assert.ok("path" in input);
-    assert.equal(input.path, path);
-    if (route === "session.prepare") return { path };
-    assert.equal(route, "memory.read");
-    return "remote";
-  });
+  // The pooled workspace in view, with a host that answers the forwarded routes itself.
+  const remote = {
+    project: controller.project!, settings: controller.settings.bundle(),
+    client: { request: async (route: string, input: unknown) => {
+      assert.ok(typeof input === "object" && input && "path" in input);
+      assert.equal((input as { path: string }).path, path);
+      if (route === "session.prepare") return { path };
+      assert.equal(route, "memory.read");
+      return "remote";
+    } },
+  };
+  t.mock.method(controller.pool, "active", () => remote as never);
+  t.mock.method(controller.pool, "slot", () => remote as never);
   assert.equal(await controller.invoke("memory.read", { path }), "remote");
   assert.deepEqual(await controller.invoke("session.prepare", { path }), { path });
 });

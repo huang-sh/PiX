@@ -10,7 +10,8 @@ import { HostContext } from "../src/core/host-context.js";
 import { projectId, type DesktopEvent, type ProjectInfo, type SessionSnapshot } from "../src/shared/types.js";
 import { SessionStore, SessionRegistry } from "../src/core/session-registry.js";
 import { fallback } from "../src/core/session-routes.js";
-import { GraphFiles, encodeSession, type BranchRecord, type SessionData } from "../src/core/graph-files.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
+import { encodeSession, type SessionData } from "../src/core/session-codec.js";
 
 // Sessions are remembered into PIX_HOME's settings.json, so without an
 // isolated home these tests would enroll their temp workspaces in the

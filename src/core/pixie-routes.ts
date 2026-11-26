@@ -4,7 +4,7 @@ import { projectId } from "../shared/types.js";
 import type { RouteHandlers } from "../shared/contracts.js";
 import { pixieProjectMemory, type ProjectMemoryIndex } from "../shared/pixie-prompt.js";
 import type { MainController } from "./controller.js";
-import { durableWrite } from "./graph-files.js";
+import { durableWrite } from "./durable-write.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
 import { pixieWorkspace } from "./paths.js";
 

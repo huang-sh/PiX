@@ -5,7 +5,7 @@ import type { UsageFilters, UsageRange } from "../shared/usage.js";
 import type { MainController } from "./controller.js";
 import { canonicalPath, pixieSessionDirs } from "./paths.js";
 import { debugLog } from "./debug-log.js";
-import { configuredSessionDir, historySessionDir, sessionReadDirs, SessionFiles } from "./services.js";
+import { configuredSessionDir, historySessionDir, sessionReadDirs, SessionFiles } from "./session-files.js";
 
 /** App settings, the library and the usage panel of the desktop's view. */
 export function createSettingsRoutes(view: Pick<MainController, "current" | "files" | "host" | "library" | "pool" | "project" | "projectGroups" | "projectRuntime" | "registry" | "remotePool" | "restoreCurrent" | "sessions" | "settings">) {

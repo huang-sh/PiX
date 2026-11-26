@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { copyFile, open, mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { formatPatch, structuredPatch } from "diff";
-import { durableWrite } from "./graph-files.js";
+import { durableWrite } from "./durable-write.js";
 import { fileChange, type FileChange } from "../shared/file-changes.js";
 import type { RawSessionEntry } from "../shared/types.js";
 

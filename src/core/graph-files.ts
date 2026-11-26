@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { hostname } from "node:os";
-import { isDeepStrictEqual } from "node:util";
 import { GIT_BRANCH_CUSTOM_TYPE, NODE_FOOTER_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE, type RawSessionEntry, type PromptImage, type PromptOverrideInput } from "../shared/types.js";
 import { FILE_CHANGE_CUSTOM_TYPE } from "../shared/file-changes.js";
 import { debugLog } from "./debug-log.js";
 import { projectSession, promptDisplayTextMap, windowEntries } from "../shared/session.js";
 import type { GraphRequestStatus } from "../shared/request-status.js";
+import { durableWrite } from "./durable-write.js";
+import { encodeSession, parseStrict, readStrict, regularGraphFile, samePersistedValue, validateSessionData, type SessionData } from "./session-codec.js";
 
-export interface SessionData { header: Record<string, unknown>; entries: RawSessionEntry[] }
 export interface GraphRequestReceipt {
   requestId: string;
   state: "queued" | "prepared" | "settled" | "interrupted" | "cancelled" | "rejected";
@@ -36,7 +36,6 @@ export interface BranchRecord {
   runId: string;
   error?: string;
 }
-export const encodeSession = (data: SessionData) => [data.header, ...data.entries].map(e => JSON.stringify(e)).join("\n") + "\n";
 
 function requestTurn(entries: RawSessionEntry[], receipt: GraphRequestReceipt) {
   const role = (entry: RawSessionEntry) => entry.type === "message"
@@ -76,73 +75,6 @@ function requestTurn(entries: RawSessionEntry[], receipt: GraphRequestReceipt) {
       ? { error: assistant.errorMessage ?? (assistant.stopReason === "aborted" ? "Execution stopped" : "Model request failed") } : {}) };
 }
 
-// Pi persists JSON, which omits optional undefined fields retained by providers
-// in memory. Compare that representation without changing either source.
-export function samePersistedValue(a: unknown, b: unknown): boolean {
-  return isDeepStrictEqual(a, b) || (a !== undefined && b !== undefined
-    && isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b))));
-}
-
-/**
- * Structural validation of already-parsed session data: the same checks
- * parseStrict runs on raw text, without a serialize-and-reparse round trip.
- */
-export function validateSessionData(data: SessionData): void {
-  const { header, entries } = data;
-  if (!header || header.type !== "session" || typeof header.id !== "string" || !header.id || header.version !== 3)
-    throw new Error("Expected a Pi v3 session header");
-  const byId = new Map<string, RawSessionEntry>();
-  const types = new Set(["message", "model_change", "thinking_level_change", "usage", "compaction", "branch_summary", "custom", "custom_message", "context_edit", "label", "session_info"]);
-  for (const entry of entries) {
-    if (!entry || !types.has(entry.type) || typeof entry.id !== "string" || !entry.id || byId.has(entry.id)
-      || (entry.parentId !== null && typeof entry.parentId !== "string") || typeof entry.timestamp !== "string")
-      throw new Error("Invalid or duplicate session entry");
-    // Pi's append-only format always writes a parent before its children. Multiple roots are valid.
-    if (entry.parentId !== null && !byId.has(entry.parentId)) throw new Error(`Missing or cyclic parent of ${entry.id}`);
-    if (entry.type === "message" && (!entry.message || typeof (entry.message as { role?: unknown }).role !== "string"))
-      throw new Error(`Invalid message ${entry.id}`);
-    byId.set(entry.id, entry);
-  }
-  for (const entry of entries) {
-    const hasTarget = entry.type === "label" || entry.type === "context_edit";
-    const ref = hasTarget ? entry.targetId : entry.type === "compaction" ? entry.firstKeptEntryId : undefined;
-    if ((hasTarget || entry.type === "compaction") && (typeof ref !== "string" || !byId.has(ref))) throw new Error(`Missing reference in ${entry.id}`);
-    // branch_summary.fromId may name the abandoned path outside an SDK-extracted session.
-  }
-}
-
-export interface EntryPosition { byte: number; line: number; sessionId: string }
-
-/** Validate before asking the SDK to interpret a file: its parser deliberately skips bad lines. */
-export function parseStrict(raw: string, positions?: Map<string, EntryPosition>): SessionData {
-  const values = [];
-  let byte = 0, line = 0;
-  for (const row of raw.split("\n")) {
-    line++;
-    if (row.trim()) {
-      let entry;
-      try { entry = JSON.parse(row); } catch { throw new Error(`Invalid session JSON at line ${line}`); }
-      if (positions && values.length) positions.set(entry.id, { byte, line, sessionId: values[0].id });
-      values.push(entry);
-    }
-    if (positions) byte += Buffer.byteLength(row) + 1;
-  }
-  const header = values.shift() as SessionData["header"];
-  const entries = values as RawSessionEntry[];
-  validateSessionData({ header, entries });
-  return { header, entries };
-}
-export const readStrict = (file: string, positions?: Map<string, EntryPosition>) => parseStrict(readFileSync(file, "utf8"), positions);
-
-/** Graph read routes accept regular files beneath the canonical session path. */
-export function regularGraphFile(file: string): boolean {
-  try { return lstatSync(file).isFile() && resolve(realpathSync(file)) === resolve(file); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-}
-
 /**
  * Parsed sidecar values memoized by file identity (inode/mtime/size). Reopening
  * an unchanged graph skips re-reading and re-parsing its branch files; every
@@ -179,34 +111,6 @@ function readParsed<T>(file: string, read: () => T): T {
       dropParsed(parsedFiles.keys().next().value!);
   }
   return value;
-}
-
-/**
- * Replacing an existing file is refused while another process still holds it:
- * Windows reports EPERM/EACCES/EBUSY when antivirus, cloud sync or the indexer
- * has the destination or the fresh temp file open. Those holds last well under
- * a second, so retry instead of failing a write that will succeed next try.
- */
-const renameRetryDelays = [10, 20, 50, 100, 200, 400];
-const retryCell = new Int32Array(new SharedArrayBuffer(4));
-
-/** Same-directory replacement; never truncate the sole good copy. */
-export function durableWrite(file: string, text: string) {
-  const temp = `${file}.${randomUUID()}.tmp`;
-  const fd = openSync(temp, "wx");
-  try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
-  for (let attempt = 0; ; attempt++) {
-    try { renameSync(temp, file); return; }
-    catch (error) {
-      const locked = ["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "");
-      if (!locked || attempt === renameRetryDelays.length) {
-        // A temp nobody renames is litter; the caller's original error wins.
-        try { rmSync(temp, { force: true }); } catch { /* report the rename failure */ }
-        throw error;
-      }
-      Atomics.wait(retryCell, 0, 0, renameRetryDelays[attempt]!);
-    }
-  }
 }
 
 /** Branch sidecar next to the session file; removed together with it. */

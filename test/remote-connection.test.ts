@@ -10,7 +10,8 @@ import { delimiter, join, sep } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
-import { WslHostClient, RemoteHostIncompatible, RemoteHostUnreachable, HostStarted, launcherScript } from "../src/core/wsl-host-client.js";
+import { WslHostClient } from "../src/core/wsl-host-client.js";
+import { HostStarted, RemoteHostIncompatible, RemoteHostUnreachable, availableLocalPort, launcherScript, openSocket, waitForReady } from "../src/core/host-launcher.js";
 import { logFile } from "../src/core/debug-log.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
@@ -379,12 +380,12 @@ for (const failure of ["ENOENT", "EACCES", "ELOOP", "file"] as const) {
 
 test("startup accepts a handshake split across chunks and can be cancelled", async () => {
   const child = new FakeChild();
-  const ready = (WslHostClient as any).waitForReady(child, 1_000);
+  const ready = waitForReady(child as never, 1_000);
   child.stdout.write('login output\nPIX_AGENT_HOST_READY {"protocol":');
   child.stdout.write(`${PIX_REMOTE_PROTOCOL},"port":40000,"token":"secret","pid":1}\n`);
   assert.equal((await ready).port, 40000);
   const abort = new AbortController();
-  const cancelled = assert.rejects((WslHostClient as any).waitForReady(new FakeChild(), 30_000, abort.signal), /cancelled/);
+  const cancelled = assert.rejects(waitForReady(new FakeChild() as never, 30_000, abort.signal), /cancelled/);
   abort.abort();
   await cancelled;
 });
@@ -399,7 +400,7 @@ test("cancelling the WebSocket handshake closes the real socket promptly", async
   const port = (server.address() as { port: number }).port;
   const abort = new AbortController();
   const connection = new Promise<WebSocket>((resolve) => server.once("connection", resolve));
-  const rejected = assert.rejects((WslHostClient as any).openSocket({ port, token: "test" }, 30_000, abort.signal), /abort|cancel/i);
+  const rejected = assert.rejects(openSocket({ port, token: "test" }, 30_000, abort.signal), /abort|cancel/i);
   const socket = await connection;
   const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
   abort.abort();
@@ -861,7 +862,7 @@ test("the SSH launcher stays alive after READY until its input closes", {
   timeout: 30_000,
 }, async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pix-ssh-launcher-")));
-  const port = await (WslHostClient as any).availableLocalPort();
+  const port = await availableLocalPort();
   const child = spawn("sh", ["-c", launcherScript({
     exe: `${process.execPath} ${fileURLToPath(new URL("../src/server/index.js", import.meta.url))}`,
     cwd: root,
@@ -875,7 +876,7 @@ test("the SSH launcher stays alive after READY until its input closes", {
     try {
       if (!client?.connected && ready) {
         await client?.dispose();
-        const { socket, hello } = await (WslHostClient as any).openSocket(ready, 2_000);
+        const { socket, hello } = await openSocket(ready, 2_000);
         client = Reflect.construct(WslHostClient, [undefined, socket, hello]) as WslHostClient;
       }
       await client?.dispose();
@@ -884,11 +885,11 @@ test("the SSH launcher stays alive after READY until its input closes", {
       rmSync(root, { recursive: true, force: true });
     }
   });
-  ready = await (WslHostClient as any).waitForReady(child, 15_000);
+  ready = await waitForReady(child, 15_000);
   // Give a short-lived launcher time to exit before the desktop handshakes.
   await new Promise(resolve => setTimeout(resolve, 250));
   assert.equal(child.exitCode, null, "the SSH forward must survive READY");
-  const { socket, hello } = await (WslHostClient as any).openSocket(ready, 2_000);
+  const { socket, hello } = await openSocket(ready, 2_000);
   client = Reflect.construct(WslHostClient, [child, socket, hello,
     { kind: "ssh", target: "test", ...ready }, true]) as WslHostClient;
   assert.equal(client.connected, true);
@@ -1494,10 +1495,10 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
     }
     rmSync(home, { recursive: true, force: true });
   });
-  const ready = await (WslHostClient as any).waitForReady(child, 15_000);
+  const ready = await waitForReady(child, 15_000);
   const handle = { ...ready, kind: "ssh", target: "fixture" };
   const connect = async (reattached = false) => {
-    const { socket, hello } = await (WslHostClient as any).openSocket(ready, 15_000);
+    const { socket, hello } = await openSocket(ready, 15_000);
     // The real SSH launcher has already exited; the lingering host is not
     // the transport child that a disconnected client is allowed to terminate.
     const client = Reflect.construct(WslHostClient, [undefined, socket, hello, handle, false, reattached]) as WslHostClient;
@@ -1597,13 +1598,13 @@ function confirmingHost(t: TestContext) {
     project,
     /** Attaches without a launcher; the lingering host is no transport child a client may terminate. */
     async attach(ready: { port: number; token: string }) {
-      const { socket, hello } = await (WslHostClient as any).openSocket(ready, 15_000);
+      const { socket, hello } = await openSocket(ready, 15_000);
       const client = Reflect.construct(WslHostClient, [undefined, socket, hello,
         { ...ready, kind: "ssh", target: "fixture" }, false, true]) as WslHostClient;
       clients.push(client);
       return client;
     },
-    ready: (WslHostClient as any).waitForReady(child, 15_000) as Promise<{ port: number; token: string }>,
+    ready: waitForReady(child, 15_000) as Promise<{ port: number; token: string }>,
   };
 }
 
@@ -1691,7 +1692,7 @@ test(`${cleanup} preserves the live transport when atomic shutdown is ${outcome}
   });
   const run = () => cleanup === "closeIdleRemote" ? controller.pool.closeIdleRemote()
     : cleanup === "forgetProject" ? controller.invoke("app.forgetProject", { id })
-    : Reflect.get(controller.pool, "recycleRemote").call(controller.pool) as Promise<void>;
+    : Reflect.get(controller.pool, "recycle").run() as Promise<void>;
   try {
     if (cleanup === "forgetProject") await assert.rejects(run(), /confirm.*shutdown/i);
     else await run();
@@ -1720,7 +1721,7 @@ test(`${cleanup} serializes workspace selection with pending shutdown (${outcome
   const fresh = candidate(controller); fresh.hello.cwd = outcome === "browse" ? "/browse" : project.path;
   const connect = t.mock.method(WslHostClient, "connectSsh", async () => fresh as any);
   const cleaning = cleanup === "closeIdleRemote" ? controller.pool.closeIdleRemote()
-    : Reflect.get(controller.pool, "recycleRemote").call(controller.pool) as Promise<void>;
+    : Reflect.get(controller.pool, "recycle").run() as Promise<void>;
   let selecting: Promise<unknown> | undefined;
   try {
     await shuttingDown;
@@ -1861,7 +1862,7 @@ test(`remote recycling preserves a workspace ${change} during its idle check`, a
     scanned(); await gate;
     return { running: 0, pending: false, commands: 0, terminals: 0, terminalUnknown: 0 };
   };
-  const recycling = Reflect.get(controller.pool, "recycleRemote").call(controller.pool) as Promise<void>;
+  const recycling = Reflect.get(controller.pool, "recycle").run() as Promise<void>;
   let selection: Promise<unknown> | undefined;
   let resumeSelection = () => {};
   try {
@@ -1885,7 +1886,7 @@ test(`remote recycling preserves a workspace ${change} during its idle check`, a
     await recycling;
     if (change === "selection pending") {
       controller.pool.slot(id)!.lastActivity = 0;
-      await Reflect.get(controller.pool, "recycleRemote").call(controller.pool);
+      await Reflect.get(controller.pool, "recycle").run();
     }
     assert.equal(old.disposed, false, "a stale idle sample must not disconnect a workspace that changed");
     assert.equal(controller.pool.slot(id)?.client, old);
@@ -2016,8 +2017,8 @@ for (const kind of ["ssh", "wsl"] as const) {
       ], { env: { ...process.env, PIX_HOME: join(root, "home"),
         PI_CODING_AGENT_DIR: join(root, "home", "agent") }, stdio: "pipe" });
       try {
-        const ready = await (WslHostClient as any).waitForReady(child, 15_000);
-        const { socket, hello } = await (WslHostClient as any).openSocket(ready, 15_000);
+        const ready = await waitForReady(child, 15_000);
+        const { socket, hello } = await openSocket(ready, 15_000);
         const client = Reflect.construct(WslHostClient, [child, socket, hello]) as WslHostClient;
         clients.push(client);
         return client;

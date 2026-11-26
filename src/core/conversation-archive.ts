@@ -4,7 +4,7 @@ import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs
 import { basename, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createRequire } from "node:module";
-import { type EntryPosition, type SessionData } from "./graph-files.js";
+import { type EntryPosition, type SessionData } from "./session-codec.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { projectSession } from "../shared/session.js";

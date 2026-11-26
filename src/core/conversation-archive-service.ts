@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { GraphFiles, readStrict, type EntryPosition, type SessionData } from "./graph-files.js";
+import { GraphFiles } from "./graph-files.js";
+import { readStrict, type EntryPosition, type SessionData } from "./session-codec.js";
 import { archiveConversationTree, type ArchiveEntrySource } from "./conversation-archive.js";
 import { archiveSummarizer } from "./conversation-archive-model.js";
 import { projectSession } from "../shared/session.js";

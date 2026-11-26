@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { pixAgentDir, pixSessionDir } from "../src/core/paths.js";
-import { configuredSessionDir, historySessionDir, SessionFiles } from "../src/core/services.js";
+import { configuredSessionDir, historySessionDir, SessionFiles } from "../src/core/session-files.js";
 import { SettingsService } from "../src/core/settings.js";
 import { PiRuntime } from "../src/core/pi-runtime.js";
 

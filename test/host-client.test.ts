@@ -12,7 +12,7 @@ import { connectLocalHost, HostClient, localHostInstallInProgress, localHostStat
 import { headlessPlatform, serveLocalHost } from "../src/host/local-host.js";
 import { RemoteWorkspacePool } from "../src/core/remote-pool.js";
 import { WslHostClient } from "../src/core/wsl-host-client.js";
-import { GitService } from "../src/core/services.js";
+import { GitService } from "../src/core/git-service.js";
 import { offerMacInstall } from "../src/electron/mac-install.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress } from "../src/shared/host-protocol.js";
 import { PIX_HOST_VERSION } from "../src/shared/remote-protocol.js";

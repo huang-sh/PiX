@@ -108,7 +108,7 @@ export const log = {
 | `graph-files.ts:346` 会话严格解析失败走恢复路径 | warn | 会话文件损坏，用户资产风险 |
 | `graph-files.ts:109` `.bak` 写失败 | warn | 备份缺失但主写继续 |
 | `graph-files.ts:386` 恢复尝试失败 | warn | 同 346 |
-| `services.ts:124` 损坏设置隔离失败 | error | 用户设置可能丢失 |
+| `settings.ts:79` 损坏设置隔离失败 | error | 用户设置可能丢失 |
 | `ssh-host-installer.ts:54` 非法 host 行 | warn | 用户可自行修复的配置问题 |
 | `pi-runtime.ts:320` 事件转发失败 | debug | 高频路径，仅 debug |
 | `index.ts:241/250` 既有 console.error | 改走 log | 统一出口 |

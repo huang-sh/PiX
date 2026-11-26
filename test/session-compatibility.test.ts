@@ -7,8 +7,8 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/provid
 import { MainController, type Platform } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { pixSessionDir } from "../src/core/paths.js";
-import { SessionFiles, sessionReadDirs } from "../src/core/services.js";
-import { encodeSession } from "../src/core/graph-files.js";
+import { SessionFiles, sessionReadDirs } from "../src/core/session-files.js";
+import { encodeSession } from "../src/core/session-codec.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 
 const platform: Platform = {

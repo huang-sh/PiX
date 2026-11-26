@@ -9,7 +9,7 @@ import { GraphRuntime } from "./graph-runtime.js";
 import { GraphFiles } from "./graph-files.js";
 import { PromptAdmissionRejected } from "../shared/request-status.js";
 import { projectSessionFile } from "./project-memory.js";
-import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./services.js";
+import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./session-files.js";
 import { pixHome } from "./paths.js";
 import { ProgressLedger } from "./progress-ledger.js";
 import { ProviderBalanceService } from "./provider-balances.js";

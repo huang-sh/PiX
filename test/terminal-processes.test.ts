@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ShellService } from "../src/core/services.js";
+import { ShellService } from "../src/core/shell-service.js";
 
 async function terminalFixture(job: (shell: ShellService, id: string, untilOutput: (text: string) => Promise<void>) => Promise<void>) {
   const home = mkdtempSync(join(tmpdir(), "pix-terminal-processes-"));

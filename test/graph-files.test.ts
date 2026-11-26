@@ -6,7 +6,9 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
-import { GraphFiles, durableWrite, encodeSession, parseStrict, readStrict, type BranchRecord, type SessionData } from "../src/core/graph-files.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
+import { durableWrite } from "../src/core/durable-write.js";
+import { encodeSession, parseStrict, readStrict, type SessionData } from "../src/core/session-codec.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE } from "../src/shared/types.js";
 
 const header = { type: "session", version: 3, id: "test", cwd: "/test", timestamp: "2026-01-01" };

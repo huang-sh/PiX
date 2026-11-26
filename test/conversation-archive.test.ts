@@ -13,7 +13,8 @@ import { archiveSummarizer } from "../src/core/conversation-archive-model.js";
 import { projectSession } from "../src/shared/session.js";
 import { PiRuntime } from "../src/core/pi-runtime.js";
 import { GraphRuntime } from "../src/core/graph-runtime.js";
-import { GraphFiles, type SessionData } from "../src/core/graph-files.js";
+import { GraphFiles } from "../src/core/graph-files.js";
+import type { SessionData } from "../src/core/session-codec.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
 

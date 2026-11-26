@@ -1,23 +1,32 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { createServer, connect as netConnect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { debugLog } from "./debug-log.js";
+import { HostModelRelay, type ModelBroker } from "./host-model-relay.js";
+import {
+  HostStarted,
+  RemoteHostIncompatible,
+  RemoteHostUnreachable,
+  acceptsConnections,
+  availableLocalPort,
+  launcherScript,
+  openSocket,
+  waitForReady,
+} from "./host-launcher.js";
+import { remoteRequestTimeout } from "./remote-request-timeout.js";
 import { WebSocketPeer } from "./websocket-peer.js";
 import {
   PIX_REMOTE_PROTOCOL,
   type HostHandle,
   type HostHello,
   type HostMessage,
-  type HostModelRequest,
   type ProjectRoute,
   type HostActivity,
 } from "../shared/remote-protocol.js";
 import type { HostEvent } from "../shared/host-protocol.js";
 import type { DesktopEvent, WslDistribution } from "../shared/types.js";
 import { PromptAdmissionRejected } from "../shared/request-status.js";
-import { brokerEvent } from "./model-broker.js";
 import { sessionEventDecoder } from "../shared/session-updates.js";
 import {
   SSH_UNATTENDED_OPTIONS,
@@ -29,13 +38,6 @@ import {
   type RemoteConnectOptions,
 } from "./ssh-host-installer.js";
 
-interface HostReady {
-  protocol: number;
-  port: number;
-  token: string;
-  pid: number;
-}
-
 export interface WslHostOptions extends RemoteConnectOptions {
   distro?: string;
   cwd: string;
@@ -43,12 +45,6 @@ export interface WslHostOptions extends RemoteConnectOptions {
   connectTimeoutMs?: number;
 }
 
-type ModelBroker = (
-  request: HostModelRequest,
-  signal: AbortSignal,
-) => Promise<AsyncIterable<unknown> | import("@earendil-works/pi-ai").AssistantImages | import("@earendil-works/pi-ai").ClassifierResult> | AsyncIterable<unknown>;
-
-const READY_MARKER = "PIX_AGENT_HOST_READY ";
 /** The options of every ssh that carries a connection: the launcher's session and a reattach tunnel. */
 const SSH_TRANSPORT_OPTIONS = [
   ...SSH_UNATTENDED_OPTIONS,
@@ -60,67 +56,11 @@ const SSH_TRANSPORT_OPTIONS = [
   "ExitOnForwardFailure=yes",
 ] as const;
 
-/** Reattachment failed because the server itself cannot be reached; a lingering host there must be left alone. */
-export class RemoteHostUnreachable extends Error {}
-
-export class RemoteHostIncompatible extends Error {
-  constructor(readonly protocol: number) {
-    super(`Remote host protocol ${protocol} is incompatible with this PiX client (protocol ${PIX_REMOTE_PROTOCOL}). Use a matching PiX version to reconnect. After its tasks finish, quit the old remote host and try again.`);
-  }
-}
-
-/**
- * The host started and reported READY, but the link to it died before the
- * WebSocket handshake (e.g. an SSH reset between the two). The host is
- * alive and listening; carrying its handle lets the caller redial instead
- * of wasting it.
- */
-export class HostStarted extends Error {
-  constructor(
-    message: string,
-    readonly hostHandle: HostHandle,
-  ) {
-    super(message);
-  }
-}
-
-/**
- * The launcher script that starts a host as a detached process and reports
- * readiness on stdout: the host survives the ssh/wsl session that launched
- * it, so unplanned disconnects leave its running work alive.
- */
-export function launcherScript(v: {
-  exe: string;
-  cwd: string;
-  port: number;
-  base: string;
-  deployCredentials?: boolean;
-  /** Keeps the SSH session carrying the local forward alive until stdin closes. */
-  keepAlive?: boolean;
-}) {
-  const flags = `--cwd ${v.cwd} --port ${v.port} --ready-file "$F"` +
-    (v.deployCredentials ? " --allow-credential-deploy" : "");
-  return [
-    `B=${v.base}; F=$B/host-${v.port}.ready; L=$B/host-${v.port}.log`,
-    `C="${v.exe} serve ${flags}"`,
-    // Newlines, not semicolons: a ";" right after the backgrounding "&" is a
-    // POSIX shell syntax error, and dash enforces it.
-    "(command -v setsid >/dev/null 2>&1 && setsid $C || nohup $C) </dev/null >>$L 2>&1 &",
-    "i=0; while [ ! -s \"$F\" ] && [ \"$i\" -lt 140 ]; do sleep 0.2; i=$((i+1)); done",
-    "if [ ! -s \"$F\" ]; then echo pix-agent-host failed to start; tail -n 5 \"$L\" 2>/dev/null; fi",
-    // The host removes its own ready file shortly after; the wrapper must
-    // not (a blocking rm on a network filesystem pins this shell, and a
-    // backgrounded one dies with the session that spawned it).
-    "cat \"$F\" 2>/dev/null || exit 1",
-    ...(v.keepAlive ? ["exec cat >/dev/null"] : []),
-  ].join("\n");
-}
-
+/** The desktop's link to one remote execution host: requests, events, liveness and teardown. */
 export class WslHostClient {
   private readonly peer: WebSocketPeer<HostMessage>;
   private decodeSessionEvent = sessionEventDecoder(() => this.request("session.snapshot"));
-  private readonly modelRequests = new Map<string, AbortController>();
-  private modelBroker?: ModelBroker;
+  private readonly models: HostModelRelay;
   private intentionalDisconnect = false;
   private shutdownConfirmed = false;
   private shutdownPending?: Promise<boolean>;
@@ -143,6 +83,7 @@ export class WslHostClient {
       event: event => this.decodeSessionEvent(event),
       receive: (frame, peer) => this.receive(frame, peer),
     });
+    this.models = new HostModelRelay(socket, this.peer);
     // First subscriber: the transport and its child are released before anybody else learns of the loss.
     this.peer.onDisconnect(() => this.release());
     socket.on("error", (error) => this.peer.disconnect(error));
@@ -274,7 +215,7 @@ export class WslHostClient {
     const timeout = options.connectTimeoutMs ?? 30_000;
     let handle: HostHandle | undefined;
     try {
-      const ready = await this.waitForReady(child, timeout, options.signal);
+      const ready = await waitForReady(child, timeout, options.signal);
       if (ready.port !== port)
         throw new Error("WSL host listened on an unexpected port");
       handle = { kind: "wsl", target: distro, port: ready.port, token: ready.token, pid: ready.pid };
@@ -282,7 +223,7 @@ export class WslHostClient {
         throw new HostStarted(new RemoteHostIncompatible(ready.protocol).message, handle);
       options.onProgress?.("handshake");
       try {
-        const { socket, hello } = await this.openSocket(ready, timeout, options.signal);
+        const { socket, hello } = await openSocket(ready, timeout, options.signal);
         return new WslHostClient(child, socket, hello, handle);
       } catch (error) {
         // The host is up and listening; only the link to it died.
@@ -299,7 +240,7 @@ export class WslHostClient {
     await ensureSshHostInstalled(host, false, options);
     const remoteCwd = sshProjectPath(cwd);
     const timeout = 30_000;
-    const localPort = await this.availableLocalPort();
+    const localPort = await availableLocalPort();
     const start = async () => {
       options.signal?.throwIfAborted();
       options.onProgress?.("starting");
@@ -329,7 +270,7 @@ export class WslHostClient {
         return {
           child,
           remotePort,
-          ready: await this.waitForReady(child, timeout, options.signal),
+          ready: await waitForReady(child, timeout, options.signal),
         };
       } catch (error) {
         child.kill();
@@ -356,7 +297,7 @@ export class WslHostClient {
         throw new HostStarted(new RemoteHostIncompatible(ready.protocol).message, handle);
       options.onProgress?.("handshake");
       try {
-        const { socket, hello } = await this.openSocket(
+        const { socket, hello } = await openSocket(
           { ...ready, port: localPort },
           timeout,
           options.signal,
@@ -377,10 +318,10 @@ export class WslHostClient {
     options.onProgress?.("handshake");
     const timeout = options.connectTimeoutMs ?? 15_000;
     if (handle.kind === "wsl") {
-      const { socket, hello } = await this.openSocket(handle, timeout, options.signal);
+      const { socket, hello } = await openSocket(handle, timeout, options.signal);
       return new WslHostClient(undefined, socket, hello, handle, false, true);
     }
-    const localPort = await this.availableLocalPort();
+    const localPort = await availableLocalPort();
     const child = spawn(
       "ssh",
       ["-N", "-T", ...SSH_TRANSPORT_OPTIONS, "-L", `127.0.0.1:${localPort}:127.0.0.1:${handle.port}`, handle.target],
@@ -395,12 +336,12 @@ export class WslHostClient {
       // proxy that outlasts the dial's patience for refused connections, so
       // the listener is awaited instead of raced.
       const deadline = Date.now() + timeout;
-      while (!(await this.acceptsConnections(localPort))) {
+      while (!(await acceptsConnections(localPort))) {
         if (gone()) throw new Error(`SSH transport exited with code ${child.exitCode ?? "unknown"}`);
         if (Date.now() >= deadline) throw new Error(`SSH tunnel to ${handle.target} did not open within ${timeout} ms`);
         await delay(200, undefined, { signal: options.signal });
       }
-      const { socket, hello } = await this.openSocket(
+      const { socket, hello } = await openSocket(
         { ...handle, port: localPort },
         Math.max(deadline - Date.now(), 1_000),
         options.signal,
@@ -454,124 +395,10 @@ export class WslHostClient {
     }
   }
 
-  private static availableLocalPort() {
-    return new Promise<number>((accept, reject) => {
-      const server = createServer();
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        const address = server.address();
-        const port = typeof address === "object" && address ? address.port : 0;
-        server.close((error) => (error ? reject(error) : accept(port)));
-      });
-    });
-  }
-
-  /** True once something accepts connections on the port, as an ssh forward does once it has authenticated. */
-  private static acceptsConnections(port: number) {
-    return new Promise<boolean>(accept => {
-      const probe = netConnect({ port, host: "127.0.0.1" });
-      probe.once("connect", () => { probe.destroy(); accept(true); });
-      probe.once("error", () => accept(false));
-    });
-  }
-
-  private static waitForReady(
-    child: ChildProcessWithoutNullStreams,
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ): Promise<HostReady> {
-    signal?.throwIfAborted();
-    return new Promise((accept, reject) => {
-      let stdout = "";
-      let stderr = "";
-      const onStderr = (chunk: string) => { stderr = (stderr + chunk).slice(-16_384); };
-      const cleanup = () => {
-        clearTimeout(timer);
-        child.stdout.off("data", onData);
-        child.stderr.off("data", onStderr);
-        child.off("error", fail);
-        child.off("exit", onExit);
-        signal?.removeEventListener("abort", onAbort);
-      };
-      const fail = (error: Error) => { cleanup(); reject(error); };
-      const onAbort = () => fail(new Error("Remote connection cancelled"));
-      const onExit = (code: number | null) => fail(new Error(
-        `Remote host exited before startup (${code ?? "unknown"}): ${stderr.trim()}`,
-      ));
-      const timer = setTimeout(() => fail(new Error(`Timed out starting remote host: ${stderr.trim()}`)), timeoutMs);
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", onStderr);
-      child.stdout.setEncoding("utf8");
-      const onData = (chunk: string) => {
-        stdout += chunk;
-        let newline: number;
-        while ((newline = stdout.indexOf("\n")) >= 0) {
-          const line = stdout.slice(0, newline).trimEnd();
-          stdout = stdout.slice(newline + 1);
-          if (!line.startsWith(READY_MARKER)) continue;
-          try {
-            const ready = JSON.parse(line.slice(READY_MARKER.length)) as HostReady;
-            if (!Number.isSafeInteger(ready.protocol) || ready.protocol <= 0 || !Number.isInteger(ready.port)
-              || ready.port < 1 || ready.port > 65_535 || typeof ready.token !== "string" || !ready.token)
-              throw new Error("Invalid remote host startup response");
-            cleanup();
-            accept(ready);
-          } catch (error) {
-            fail(error instanceof Error ? error : new Error(String(error)));
-          }
-          return;
-        }
-        stdout = stdout.slice(-65_536);
-      };
-      child.stdout.on("data", onData);
-      child.once("error", fail);
-      child.once("exit", onExit);
-      signal?.addEventListener("abort", onAbort, { once: true });
-    });
-  }
-
-  private static async openSocket(ready: Pick<HostReady, "port" | "token">, timeoutMs: number, signal?: AbortSignal) {
-    const deadline = Date.now() + timeoutMs;
-    let lastError: unknown;
-    let refusedSince: number | undefined;
-    while (Date.now() < deadline) {
-      try {
-        return await WebSocketPeer.open(ready.port, ready.token, {
-          timeoutMs: Math.min(2_000, timeoutMs), timedOut: "Timed out waiting for remote host handshake", signal,
-          greeting: (message: HostMessage) => {
-            if (message?.type !== "hello" || !Number.isSafeInteger(message.protocol) || message.protocol <= 0)
-              throw new Error("Invalid remote host handshake");
-            if (message.protocol !== PIX_REMOTE_PROTOCOL) throw new RemoteHostIncompatible(message.protocol);
-            return message;
-          },
-        });
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (error instanceof RemoteHostIncompatible) throw error;
-        lastError = error;
-        if (/ECONNREFUSED/u.test(String(error))) {
-          // The SSH forward binds before READY, and the WSL relay appears
-          // within moments: sustained instant refusals mean the tunnel is
-          // gone, and the caller can redial far sooner than the full timeout.
-          refusedSince ??= Date.now();
-          if (Date.now() - refusedSince > 3_000) throw error;
-        } else {
-          refusedSince = undefined;
-        }
-        await delay(200, undefined, { signal });
-      }
-    }
-    throw lastError instanceof Error
-      ? lastError
-      : new Error("Unable to connect to remote host WebSocket");
-  }
-
   private receive(frame: Exclude<HostMessage, HostEvent>, peer: WebSocketPeer<HostMessage>) {
-    if (frame.type === "model.request") {
-      void this.runModelRequest(frame).catch(e => debugLog("wsl-host-client: model request", e));
-    } else if (frame.type === "model.cancel") {
-      this.modelRequests.get(frame.id)?.abort();
-    } else if (frame.type === "response") {
+    if (frame.type === "model.request") this.models.serve(frame);
+    else if (frame.type === "model.cancel") this.models.cancel(frame.id);
+    else if (frame.type === "response") {
       if (frame.ok) peer.resolve(frame.id, frame.result);
       else peer.reject(frame.id, frame.error.code === PromptAdmissionRejected.code
         ? new PromptAdmissionRejected(frame.error.message) : new Error(frame.error.message));
@@ -581,11 +408,7 @@ export class WslHostClient {
   request<T = unknown>(route: ProjectRoute, input?: unknown, timeoutMs?: number, sessionPath?: string): Promise<T> {
     if (!this.connected)
       return Promise.reject(new Error("Remote host is not connected"));
-    // Work and its cancellation are monitored by the transport heartbeat; timing them out
-    // would leave an ambiguous operation running on the host.
-    const action = (input as { action?: string } | undefined)?.action;
-    timeoutMs ??= route === "shell.run" || route === "session.stop" || (route === "agent.control" &&
-      ["prompt", "promptAt", "abort", "branchAbort", "compact", "archiveConversation", "bash", "navigateTree", "reload", "newSession"].includes(action ?? "")) ? 0 : 30_000;
+    timeoutMs ??= remoteRequestTimeout(route, input);
     return this.peer.request<T>(id => ({ type: "request", id, route, input, ...(sessionPath ? { sessionPath } : {}) }),
       timeoutMs ? { ms: timeoutMs, message: `Remote request timed out (${route}). The operation may still be running; check its state before retrying.` } : undefined);
   }
@@ -627,8 +450,7 @@ export class WslHostClient {
   /** The link is gone. It is the peer's first subscriber, so the transport and its child are released before anybody else is told. */
   private release() {
     clearInterval(this.heartbeat);
-    for (const request of this.modelRequests.values()) request.abort();
-    this.modelRequests.clear();
+    this.models.release();
     // An intentional close lets a queued shutdown message flush before the
     // close frame; anything else tears the transport down right away.
     if (this.intentionalDisconnect && this.socket.readyState === WebSocket.OPEN)
@@ -662,33 +484,7 @@ export class WslHostClient {
   }
 
   setModelBroker(broker: ModelBroker) {
-    this.modelBroker = broker;
-  }
-
-  private async runModelRequest(request: HostModelRequest) {
-    const controller = new AbortController();
-    this.modelRequests.set(request.id, controller);
-    try {
-      if (!this.modelBroker) throw new Error("Desktop model broker is unavailable");
-      const result = await this.modelBroker(request, controller.signal);
-      if (request.operation === "generateImages" || request.operation === "classify") {
-        this.peer.send({ type: "model.event", id: request.id, event: { type: "result", result } });
-        return;
-      }
-      const stream = result as AsyncIterable<unknown>;
-      for await (const event of stream) {
-        if (this.socket.readyState !== WebSocket.OPEN) break;
-        this.peer.send({ type: "model.event", id: request.id, event: brokerEvent(event) });
-      }
-    } catch (error) {
-      this.peer.send({
-        type: "model.failure",
-        id: request.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      this.modelRequests.delete(request.id);
-    }
+    this.models.setBroker(broker);
   }
 
   /** Closes the connection; true confirms the host released its workspace resources. */

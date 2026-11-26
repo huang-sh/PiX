@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { ensureHostInstalled } from "../server/dist/core/ssh-host-installer.js";
-import { WslHostClient, HostStarted } from "../server/dist/core/wsl-host-client.js";
+import { WslHostClient } from "../server/dist/core/wsl-host-client.js";
+import { HostStarted } from "../server/dist/core/host-launcher.js";
 import { PIX_HOST_VERSION, PIX_REMOTE_PROTOCOL } from "../server/dist/shared/remote-protocol.js";
 import { piSdkVersion } from "../server/dist/core/pi-runtime.js";
 

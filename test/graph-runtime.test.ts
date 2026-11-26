@@ -32,7 +32,9 @@ function allRuntimeEntries(runtime: GraphRuntime): RawSessionEntry[] {
   }
   return [...merged.values()];
 }
-import { GraphFiles, durableWrite, encodeSession, parseStrict, type BranchRecord } from "../src/core/graph-files.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
+import { durableWrite } from "../src/core/durable-write.js";
+import { encodeSession, parseStrict } from "../src/core/session-codec.js";
 import { readFileChange } from "../src/core/file-changes.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE } from "../src/shared/types.js";

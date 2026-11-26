@@ -2,7 +2,7 @@ import type { DesktopEvent, ProjectInfo, SessionSnapshot } from "../shared/types
 import { projectId } from "../shared/types.js";
 import { GraphRuntime } from "./graph-runtime.js";
 import { debugLog } from "./debug-log.js";
-import { managedSessionFile } from "./services.js";
+import { managedSessionFile } from "./session-files.js";
 
 /** A cold open in flight; its project is kept so disposal can drain exactly the opens it races. */
 interface PendingOpen {

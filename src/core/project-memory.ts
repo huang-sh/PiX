@@ -4,7 +4,7 @@ import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { archiveProjectDirectories, type ArchiveCursor } from "./conversation-archive.js";
 import { matchesSessionCwd } from "./paths.js";
-import type { SessionFiles } from "./services.js";
+import type { SessionFiles } from "./session-files.js";
 import type { MemoryRead, ProjectMemoryIndex } from "../shared/pixie-prompt.js";
 
 async function openRegularFile(path: string) {

@@ -5,7 +5,7 @@ import type { AgentControl, DelegationDestination, PixieTaskRow, ProjectInfo, Se
 import { projectId } from "../shared/types.js";
 import type { CanvasCommand } from "../shared/pixie-tools.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../shared/request-status.js";
-import { durableWrite } from "./graph-files.js";
+import { durableWrite } from "./durable-write.js";
 import { debugLog } from "./debug-log.js";
 
 export interface PixieTaskTarget { project: ProjectInfo; session: string }

@@ -21,7 +21,7 @@ import type { GraphRequestStatus } from "../shared/request-status.js";
 import { PiRuntime } from "./pi-runtime.js";
 import { createPixieRoutes, selectPixieProject } from "./pixie-routes.js";
 import { createAppRoutes } from "./app-routes.js";
-import { createRemoteRoutes } from "./remote-routes.js";
+import { createRemoteRoutes, forwardRemoteRoute } from "./remote-routes.js";
 import { createSessionRoutes } from "./session-routes.js";
 import { createSettingsRoutes } from "./settings-routes.js";
 import { createWorkspaceRoutes } from "./workspace-routes.js";
@@ -32,15 +32,11 @@ import { RemoteWorkspacePool } from "./remote-pool.js";
 import { SessionRegistry, type SessionEntry } from "./session-registry.js";
 import { LibraryService } from "./library.js";
 import { WslHostClient } from "./wsl-host-client.js";
-import {
-  configuredSessionDir,
-  GitService,
-  sessionReadDirs,
-  SessionFiles,
-  ShellService,
-  WorkspaceService,
-} from "./services.js";
+import { GitService } from "./git-service.js";
+import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./session-files.js";
 import { SettingsService } from "./settings.js";
+import { ShellService } from "./shell-service.js";
+import { WorkspaceService } from "./workspace-service.js";
 export interface Platform {
   canvas?(command: CanvasCommand): Promise<unknown>;
   pickProject(): Promise<string | undefined>;
@@ -137,7 +133,6 @@ export class MainController {
 
     this.remotePool = new RemoteWorkspacePool({
       emit: e => this.emit(e),
-      platform,
       projectRuntime: this.projectRuntime,
       settings: this.settings,
       projectGroups: () => this.projectGroups(),
@@ -447,7 +442,7 @@ export class MainController {
       || (parsed.route === "agent.control" && parsed.input.action === "newSession") ? ++this.viewRequest : this.viewRequest;
     if (this.wsl && route === "session.import") throw new Error("Importing sessions into a remote host is not available yet");
     if (this.wsl && shouldForward(parsed)) {
-      const result = await this.pool.invokeWsl(parsed, request, sessionPath);
+      const result = await forwardRemoteRoute(this, parsed, request, sessionPath);
       if ((parsed.route === "settings.update" || parsed.route === "settings.reset") && parsed.input.scope === "app"
         && (parsed.route === "settings.reset" || Object.hasOwn(parsed.input.patch, "promptCustomization")))
         await this.pool.syncPromptCustomization();

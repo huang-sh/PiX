@@ -13,9 +13,10 @@ import { GraphFiles, sessionModifiedAt } from "./graph-files.js";
 import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { canonicalPath } from "./paths.js";
 import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "./project-memory.js";
-import { unavailable, migratesSession } from "./remote-pool.js";
+import { unavailable } from "./remote-pool.js";
+import { forwardRemoteRoute, migratesSession } from "./remote-routes.js";
 import { confirmDeletion } from "./route-confirmation.js";
-import { managedSessionFile, SessionFiles } from "./services.js";
+import { managedSessionFile, SessionFiles } from "./session-files.js";
 import type { SessionEntry } from "./session-registry.js";
 import type { WslHostClient } from "./wsl-host-client.js";
 
@@ -128,9 +129,9 @@ export function createSessionRoutes(view: SessionView) {
       };
       item = { bytes: 0, promise: Promise.resolve(undefined) };
       const pending = item;
-      item.promise = view.pool.invokeWsl({ route: "session.branchWindow", input: {
+      item.promise = forwardRemoteRoute(view, { route: "session.branchWindow", input: {
         session: snapshot.session.path, leafId: entryId, limit: 1, bytes: 4 << 20,
-      } }).then(value => {
+      } }, view.viewRequest).then(value => {
         const page = value as SessionHistoryWindow;
         validateHistoryWindow(page, snapshot.session.path, snapshot.graph?.epoch);
         if (!valid())

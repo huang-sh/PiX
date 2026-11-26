@@ -15,14 +15,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import {
-  GitService,
-  MAX_BINARY_PREVIEW_BYTES,
-  SessionFiles,
-  ShellService,
-  WorkspaceService,
-} from "../src/core/services.js";
+import { GitService } from "../src/core/git-service.js";
 import { bootstrapPixProfile, SettingsService } from "../src/core/settings.js";
+import { SessionFiles } from "../src/core/session-files.js";
+import { ShellService } from "../src/core/shell-service.js";
+import { MAX_BINARY_PREVIEW_BYTES, WorkspaceService } from "../src/core/workspace-service.js";
 import { readJson } from "../src/core/json-file.js";
 import { projectId } from "../src/shared/types.js";
 import { PiRuntime } from "../src/core/pi-runtime.js";

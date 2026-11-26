@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { GIT_BRANCH_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE, type RawSessionEntry } from "../shared/types.js";
 import { promptDisplayTextMap } from "../shared/session.js";
-import { encodeSession, parseStrict, type SessionData } from "./graph-files.js";
+import { encodeSession, parseStrict, type SessionData } from "./session-codec.js";
 import { latestPromptOverride } from "./extensions/prompt-override.js";
 
 export function descendantIds(entries: readonly { id: string; parentId: string | null }[], rootId: string): Set<string> {
