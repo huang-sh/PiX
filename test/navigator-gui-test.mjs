@@ -1,9 +1,8 @@
 import { Cdp } from "./lib/gui-cdp.mjs";
 import { spawnElectron } from "./lib/gui-electron.mjs";
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 const root = process.cwd();
 const home = mkdtempSync(join(root, 'artifacts', 'navigator-ui-'));
@@ -29,20 +28,78 @@ child.stderr.on('data', data => stderr += data);
 child.on('exit', (code) => console.log('Test Electron exited:', code, stderr.slice(-2000)));
 let cdp;
 const errors = [];
+// This suite's clock only runs while its window is on screen. A switch to another Space puts the
+// window off screen and hides the page, and the app holds its layout restore until it is back:
+// waiting or judging in the meantime measures the desktop, not the app.
+const OFF_SCREEN_LIMIT = 60_000;
+const pause = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+/** How long the page was hidden before it came back on screen. */
+async function offScreenTime() {
+  // Before the page exists, and while a reload replaces it, there is nothing to ask.
+  if (cdp?.socket.readyState !== WebSocket.OPEN) return 0;
+  const started = Date.now();
+  while (await evaluate(`document.visibilityState`).catch(() => 'visible') !== 'visible') {
+    if (Date.now() - started > OFF_SCREEN_LIMIT)
+      throw new Error('The test window has been off screen for a minute: another Space is in front of it');
+    await pause(200);
+  }
+  return Date.now() - started;
+}
+async function sleep(ms) {
+  for (let left = ms; left > 0; left -= Math.min(100, left)) {
+    await offScreenTime();
+    await pause(Math.min(100, left));
+  }
+}
 async function retry(fn, timeout = 15000) {
-  const deadline = Date.now() + timeout;
-  let error;
+  const started = Date.now();
+  let offScreen = 0, error;
   do {
     try { return await fn(); } catch (e) { error = e; }
-    await sleep(50);
-  } while (Date.now() < deadline);
+    offScreen += await offScreenTime();
+    await pause(50);
+  } while (Date.now() - started - offScreen < timeout);
   throw error;
 }
 const send = (method, params) => cdp.send(method, params);
 const evaluate = (expression) => cdp.evaluate(expression);
 const until = expression => retry(async () => assert.ok(await evaluate(expression), expression));
+// A target still in motion (a panel transition, a reflow landing late) is pressed where it was, not where it is.
 async function point(selector) {
-  return evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+  await offScreenTime();
+  return retry(() => evaluate(`new Promise((resolve, reject) => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    if (!element) return reject(new Error('missing ' + ${JSON.stringify(selector)}));
+    let last = '', stable = 0;
+    const finish = action => { clearTimeout(deadline); action(); };
+    // A timer, not a frame count, bounds the wait: a page that stops producing frames must not hold the click.
+    const deadline = setTimeout(() => finish(() => reject(new Error('still moving: ' + ${JSON.stringify(selector)}))), 1500);
+    const sample = () => {
+      const r = element.getBoundingClientRect(), place = [r.x, r.y, r.width, r.height].join();
+      stable = place === last ? stable + 1 : 0; last = place;
+      if (stable >= 3 && r.width && r.height) finish(() => resolve({ x: r.x + r.width / 2, y: r.y + r.height / 2 }));
+      else requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  })`));
+}
+// A viewport override reaches the renderer some time after CDP answers (200–400 ms when the
+// workbench is busy), and the reflow it starts moves every panel: a fixed wait races the layout.
+async function setViewport(width, height) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await retry(async () => assert.ok(await evaluate(`new Promise(resolve => {
+    const width = id => Math.round(document.getElementById(id)?.getBoundingClientRect().width ?? -1);
+    let last = '', stable = 0;
+    const finish = value => { clearTimeout(deadline); resolve(value); };
+    const deadline = setTimeout(() => finish(false), 1500);
+    const sample = () => {
+      const place = ['navigator-panel', 'graph-panel', 'chat-panel', 'content-panel'].map(width).join();
+      stable = place === last ? stable + 1 : 0; last = place;
+      if (innerWidth === ${width} && innerHeight === ${height} && stable >= 6) finish(true);
+      else requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  })`), `viewport ${width}x${height} did not settle`));
 }
 async function move(p) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...p }); }
 async function click(selector, twice = false) {
@@ -83,7 +140,7 @@ try {
   await send('Runtime.enable');
   await until(`window.__pixTest && !__pixTest.state().loading && document.querySelector('#navigator-panel')`);
   await until(`__pixTest.state().current && document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').panelsSettled`);
-  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await setViewport(1280, 800);
   const activityRight = await evaluate(`document.querySelector('.activity-bar').getBoundingClientRect().right`);
   // The welcome screen must share the workbench instead of covering its navigator.
   await evaluate(`(() => {
@@ -302,7 +359,7 @@ try {
   await until(`__pixTest.state().current && document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').panelsSettled`);
   assert.ok(await evaluate(`${pinned} && ${expanded}`), 'reload restores the pinned panel');
   // Reload can reset device emulation; give drag checks their intended viewport.
-  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await setViewport(1280, 800);
   await click('[data-action="chat-panel"]');
   await click('[data-action="tool-panel"]');
   await sleep(800);
@@ -335,7 +392,7 @@ try {
       navOnTop:!!document.elementFromPoint(document.querySelector('.activity-bar').getBoundingClientRect().right+20,header.bottom+20)?.closest('#navigator-panel')};
   })()`);
   for (const viewport of [1280,1080]) {
-    await send('Emulation.setDeviceMetricsOverride', {width:viewport,height:800,deviceScaleFactor:1,mobile:false});
+    await setViewport(viewport, 800);
     await sleep(500);
     for (const width of [210,420]) {
       const previousWidth=await evaluate(`document.querySelector('#navigator-panel').getBoundingClientRect().width`);
@@ -492,7 +549,7 @@ try {
 
   // Returning to Canvas restores the user's panel widths and splitter interaction.
   report.settingsSplitterRestore = [];
-  await send('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  await setViewport(1280, 900);
   for (const [showPixie, navigatorClosed] of [[true, false], [false, true]]) {
     await evaluate(`(() => { const l=${layoutStore}; l.layout.navigatorPinned=true; l.layout.collapsed.navigator=${navigatorClosed}; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; l.layout.widths.navigator=248; l.layout.widths.chat=356; l.layout.widths.content=320; })()`);
     await sleep(400);
@@ -520,14 +577,14 @@ try {
   // A preferred width can become impossible while the cached workbench is
   // hidden. Apply final constraints after restoration so it cannot starve
   // the canvas or leave a stale drag baseline.
-  await send('Emulation.setDeviceMetricsOverride', {width:1800,height:900,deviceScaleFactor:1,mobile:false});
+  await setViewport(1800, 900);
   await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; l.layout.widths.chat=700; l.layout.widths.content=400; })()`);
   await sleep(400);
   await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.chat=false; l.layout.collapsed.content=false; })()`);
   await sleep(400);
   await click('[data-action="activity-settings"]');
   await until(`${layoutStore}.screen==='settings'`);
-  await send('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
+  await setViewport(1280, 900);
   await click(canvasMode);
   await until(`${layoutStore}.screen==='workbench' && ${layoutStore}.layout.widths.chat<700`);
   await sleep(400);
@@ -552,7 +609,7 @@ try {
   await until(`${layoutStore}.screen==='workbench' && ${layoutStore}.mode==='canvas'`);
   // CDP delivers native key events. Synthetic dispatch/VTU trigger keeps one
   // JS stack and misses Chromium's microtask checkpoint between listeners.
-  await send('Emulation.setDeviceMetricsOverride', { width:1800, height:900, deviceScaleFactor:1, mobile:false });
+  await setViewport(1800, 900);
   await evaluate(`(() => { const l=${layoutStore}; l.layout.collapsed.navigator=true; l.layout.collapsed.chat=true; l.layout.collapsed.content=true; })()`);
   await sleep(400);
   report.canvasKeyboardResize = [];
@@ -579,7 +636,7 @@ try {
     await sleep(400);
   }
   report.activityBarRegressions = 'passed';
-  await send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false });
+  await setViewport(1280, 800);
   await evaluate(`${layoutStore}.layout=${JSON.stringify(initialLayout)}`);
   await sleep(600);
   report.result = 'passed';
@@ -591,5 +648,12 @@ try {
 } finally {
   writeFileSync(join(home,'report.json'),JSON.stringify({...report,errors},null,2));
   await cdp?.close();
-  child.kill();
+  // The app keeps writing into its home until it is gone; a removal that races it leaves the home behind.
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill();
+    await Promise.race([exited, pause(5000)]);
+  }
+  // A passing run has printed its report; a failing one keeps its home, screenshots and profile for inspection.
+  if (report.result === 'passed') rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
