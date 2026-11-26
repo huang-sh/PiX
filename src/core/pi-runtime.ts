@@ -1,7 +1,6 @@
 import { isCatalogControl, runCatalogControl } from "./catalog-control.js";
 import { scanSessionUsage } from "./session-usage.js";
 import type { UsageRange, UsageProjectRef, UsageFilters, UsageOverview } from "../shared/usage.js";
-import { isOwnedPixieTranscript, pixieHistoryWorkspace } from "./pixie-session-files.js";
 import { statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, basename, join, resolve } from "node:path";
@@ -527,13 +526,12 @@ export class PiRuntime {
     // canonicalizing that directory once spells every row without a realpath
     // per file.
     const root = all.length ? canonicalPath(dirname(String(all[0].path))) : "";
-    const coordinator = root ? pixieHistoryWorkspace(root) : undefined;
     // The SDK lists sessions in creation order; the panel's contract is newest
     // modification first, matching the SessionFiles fallback list(). Modified
     // is the mtime side of the session tree (branch sidecars included), so a
     // branch run floats its session here too.
     return all
-      .filter((s: { path: string; cwd?: unknown }) => matchesSessionCwd(cwd, s.cwd) && (!coordinator || !isOwnedPixieTranscript(s.path, coordinator)))
+      .filter((s: { path: string; cwd?: unknown }) => matchesSessionCwd(cwd, s.cwd))
       .map((s: any) => {
         const path = root ? join(root, basename(String(s.path))) : String(s.path);
         return {

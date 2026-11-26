@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgentControl, DelegationDestination, PixieTaskRow, ProjectInfo, SessionSnapshot } from "../shared/types.js";
+import type { AgentControl, DelegationDestination, PixieTaskRow, ProjectInfo, SessionHistoryWindow, SessionSnapshot } from "../shared/types.js";
 import { projectId } from "../shared/types.js";
 import type { CanvasCommand } from "../shared/pixie-tools.js";
+import { projectSession } from "../shared/session.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../shared/request-status.js";
 import { durableWrite } from "./durable-write.js";
 import { debugLog } from "./debug-log.js";
@@ -18,6 +19,22 @@ export interface PixieTaskHost {
   requestStatus?(target: PixieTaskTarget): ((requestId: string) => Promise<GraphRequestStatus | undefined>) | undefined;
   control(target: PixieTaskTarget, input: AgentControl): Promise<SessionSnapshot>;
   read(target: PixieTaskTarget, leafId: string, limit?: number): Promise<unknown>;
+}
+/**
+ * What a task's follow-up may read of its target session: the last `limit`
+ * messages up to `leafId`, oldest first, within one character budget.
+ */
+export function taskHistoryWindow(session: string, leafId: string, limit: number, page: Pick<SessionHistoryWindow, "entries" | "hasEarlier">) {
+  let remaining = 24_000;
+  const history = projectSession(page.entries, leafId).messages;
+  const messages = history.slice(-limit).reverse().map(message => {
+    const text = message.text.slice(-Math.max(0, remaining));
+    const bounded = remaining > 0 ? text : "";
+    remaining -= bounded.length;
+    return { entryId: message.entryId, turnId: message.turnId, role: message.role, text: bounded, toolName: message.toolName,
+      isError: message.isError, truncated: bounded.length !== message.text.length };
+  });
+  return { session, leafId, messages: messages.reverse(), hasEarlier: page.hasEarlier || history.length > limit };
 }
 export interface PixieTask extends Omit<PixieTaskRow, "destination"> {
   key: string;

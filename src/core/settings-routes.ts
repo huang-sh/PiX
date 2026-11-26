@@ -1,26 +1,13 @@
-import { existsSync } from "node:fs";
 import type { RouteHandlers } from "../shared/contracts.js";
 import { projectId, type SettingsBundle } from "../shared/types.js";
 import type { UsageFilters, UsageRange } from "../shared/usage.js";
 import type { MainController } from "./controller.js";
-import { canonicalPath, pixieSessionDirs } from "./paths.js";
+import { pixieUsageScans } from "./pixie-routes.js";
 import { debugLog } from "./debug-log.js";
 import { configuredSessionDir, historySessionDir, sessionReadDirs, SessionFiles } from "./session-files.js";
 
 /** App settings, the library and the usage panel of the desktop's view. */
 export function createSettingsRoutes(view: Pick<MainController, "current" | "files" | "host" | "library" | "pool" | "project" | "projectGroups" | "projectRuntime" | "registry" | "remotePool" | "restoreCurrent" | "sessions" | "settings">) {
-  /**
-   * Pixie's own session directories, appended to every usage scan: the
-   * coordinator's usage is counted as its own agent category in both scopes,
-   * separate from the canvas execution sessions of any project.
-   */
-  const pixieUsageScans = (): Array<{ dir: string }> => {
-    if (!view.host.pixie) return [];
-    return pixieSessionDirs()
-      .map(dir => canonicalPath(dir))
-      .filter(dir => existsSync(dir))
-      .map(dir => ({ dir }));
-  };
   /**
    * Session directories behind the usage panel's all-projects scope: every
    * local project in the history, the project in view first, plus Pixie's own
@@ -43,7 +30,7 @@ export function createSettingsRoutes(view: Pick<MainController, "current" | "fil
         project: { id: projectId(project), name: project.name, path: project.path },
         dir,
       })));
-    return [...projectScans, ...pixieUsageScans()];
+    return [...projectScans, ...pixieUsageScans(view.host)];
   };
   const libraryResult = async () => {
     return {
@@ -107,7 +94,7 @@ export function createSettingsRoutes(view: Pick<MainController, "current" | "fil
                   path: project.path,
                 },
                 dir,
-              })), ...pixieUsageScans()]
+              })), ...pixieUsageScans(view.host)]
             : undefined;
       return view.projectRuntime.usageOverview(
         v.range as UsageRange,

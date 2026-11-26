@@ -7,19 +7,17 @@ import type {
   DesktopRoute,
   ProjectGroup,
   ProjectInfo,
-  SessionHistoryWindow,
   SessionSnapshot,
   SessionSummary,
 } from "../shared/types.js";
 import { projectId } from "../shared/types.js";
 import { desktopRoutes, parseRoute, runsOnHost, shouldForward, type HostRoute, type RouteHandlers, type RouteRequest } from "../shared/contracts.js";
 import type { BootstrapData } from "../shared/desktop-routes.js";
-import { HostContext, taskHistoryWindow } from "./host-context.js";
+import { HostContext } from "./host-context.js";
 import { isSessionRunning } from "../shared/session.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
-import type { GraphRequestStatus } from "../shared/request-status.js";
 import { PiRuntime } from "./pi-runtime.js";
-import { createPixieRoutes, selectPixieProject } from "./pixie-routes.js";
+import { createPixieRoutes, registerRemotePixieTasks, selectPixieProject } from "./pixie-routes.js";
 import { createAppRoutes } from "./app-routes.js";
 import { createRemoteRoutes, forwardRemoteRoute } from "./remote-routes.js";
 import { createSessionRoutes } from "./session-routes.js";
@@ -33,7 +31,7 @@ import { SessionRegistry, type SessionEntry } from "./session-registry.js";
 import { LibraryService } from "./library.js";
 import { WslHostClient } from "./wsl-host-client.js";
 import { GitService } from "./git-service.js";
-import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./session-files.js";
+import { configuredSessionDir, projectHistoryFilter, sessionReadDirs, SessionFiles } from "./session-files.js";
 import { SettingsService } from "./settings.js";
 import { ShellService } from "./shell-service.js";
 import { WorkspaceService } from "./workspace-service.js";
@@ -138,30 +136,7 @@ export class MainController {
         },
       },
     });
-    this.detachTaskHost = this.pixie.registerTaskHost({
-      available: target => !!target.project.remote && Boolean(this.pool.slot(projectId(target.project))?.client.connected),
-      snapshot: target => this.pool.slot(projectId(target.project))!.client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session),
-      requestStatus: target => {
-        const client = this.pool.slot(projectId(target.project))?.client;
-        if (!client?.hello?.requestStatus) return;
-        return requestId => client.request<GraphRequestStatus | undefined>("session.requestStatus", { session: target.session, requestId });
-      },
-      control: async (target, input) => {
-        const slot = this.pool.slot(projectId(target.project));
-        if (!slot?.client.connected) throw new Error("Remote task host is disconnected");
-        slot.lastActivity = Date.now();
-        return slot.client.request<SessionSnapshot>("agent.control", input, undefined, target.session);
-      },
-      read: async (target, leafId, limit = 40) => {
-        const client = this.pool.slot(projectId(target.project))?.client;
-        if (!client?.connected) throw new Error("Remote task host is disconnected");
-        const page = await client.request<SessionHistoryWindow>("session.branchWindow", {
-          session: target.session, leafId, limit, bytes: 4 << 20,
-          ...(client.hello?.requestStatus ? { cold: true } : {}),
-        }, undefined, target.session);
-        return taskHistoryWindow(target.session, leafId, limit, page);
-      },
-    });
+    this.detachTaskHost = registerRemotePixieTasks(this);
   }
 
   /**
@@ -388,7 +363,8 @@ export class MainController {
     };
     const lists = await Promise.all(files.dirs.filter(dir => existsSync(dir)).map(async dir => {
       try {
-        return await this.projectRuntime.list(dir);
+        const inHistory = projectHistoryFilter(dir);
+        return (await this.projectRuntime.list(dir)).filter(session => inHistory(session.path));
       } catch { /* Fall back per directory so one failure does not hide other history. */ }
       return files.listDirectory(dir);
     }));

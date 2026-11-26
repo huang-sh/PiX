@@ -1,12 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { pixAgentDir, pixSessionDir } from "../src/core/paths.js";
-import { configuredSessionDir, historySessionDir, SessionFiles } from "../src/core/session-files.js";
+import { pixAgentDir, pixSessionDir, pixieWorkspace } from "../src/core/paths.js";
+import { configuredSessionDir, historySessionDir, projectHistoryFilter, SessionFiles } from "../src/core/session-files.js";
 import { SettingsService } from "../src/core/settings.js";
 import { PiRuntime } from "../src/core/pi-runtime.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
+import { HostContext } from "../src/core/host-context.js";
+
+const platform: Platform = {
+  async pickProject() { return undefined; },
+  async pickSession() { return undefined; },
+  async confirm() { return false; },
+  async openExternal() {},
+  async openPath() {},
+  async openWith() {},
+  async openWithApps() { return []; },
+  async openWithApp() {},
+  showItemInFolder() {},
+  quit() {},
+};
 
 test("default sessions use Pi's profile layout and remain discoverable by the SDK", async t => {
   const home = mkdtempSync(join(tmpdir(), "pix-session-paths-"));
@@ -55,4 +71,49 @@ test("default sessions use Pi's profile layout and remain discoverable by the SD
   mkdirSync(join(project, ".pi"), { recursive: true });
   writeFileSync(join(project, ".pi", "settings.json"), JSON.stringify({ sessionDir: "project-sessions" }));
   assert.equal(historySessionDir({ name: "project", path: project }, bundle), join(project, "project-sessions"));
+});
+
+test("a directory and cwd shared with Pixie list only the project's own history, however the rows are read", async t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-shared-history-")));
+  const previous = { PIX_HOME: process.env.PIX_HOME, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
+  Object.assign(process.env, { PIX_HOME: home, PI_CODING_AGENT_DIR: join(home, ".pix", "agent") });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+  // Opening Pixie's own workspace as a project shares its session directory and its cwd.
+  const project = pixieWorkspace();
+  const dir = pixSessionDir(project);
+  mkdirSync(dir, { recursive: true });
+  const header = (id: string, cwd: string, extra: object = {}) =>
+    ({ type: "session", version: 3, id, cwd, timestamp: "2026-11-01T00:00:00.000Z", ...extra });
+  const message = (id: string, role: string, content: unknown, extra: object = {}) =>
+    ({ type: "message", id, parentId: null, timestamp: "2026-11-01T00:00:01.000Z", message: { role, content, timestamp: 1, ...extra } });
+  const save = (...entries: object[]) => {
+    const path = join(dir, `${(entries[0] as { id: string }).id}.jsonl`);
+    writeFileSync(path, entries.map(entry => JSON.stringify(entry)).join("\n") + "\n");
+    return path;
+  };
+  save(header("canvas", project), message("c1", "user", "a canvas turn"));
+  // An older SDK release declared the coordinator through the tools it added.
+  save(header("coordinator", project), message("s1", "system", "", { toolsAdded: [{ name: "canvas_inspect" }, { name: "canvas_delegate" }] }));
+  // Canvas metadata outranks a Pixie marker in the same transcript.
+  save(header("marked", project, { pixOwner: "canvas" }), { type: "custom", id: "x1", customType: "pixie.owner" },
+    message("m1", "user", "still a canvas turn"));
+  save(header("elsewhere", join(home, "other")), message("e1", "user", "another project's turn"));
+
+  // The SDK's listing is the raw directory; which rows are the view's history is one filter.
+  const runtime = new PiRuntime(project, dir, () => {}, async () => {});
+  const ids = (sessions: Array<{ id: string }>) => sessions.map(session => session.id).sort();
+  assert.deepEqual(ids(await runtime.list(dir)), ["canvas", "coordinator", "marked"]);
+  const inHistory = projectHistoryFilter(dir);
+  assert.deepEqual(ids((await runtime.list(dir)).filter(session => inHistory(session.path))), ["canvas", "marked"]);
+  // The scan that stands in for the SDK applies the same filter.
+  assert.deepEqual(ids(new SessionFiles(project, dir).list()), ["canvas", "marked"]);
+
+  const controller = new MainController(project, platform, new HostContext(platform));
+  t.after(() => controller.closeAll());
+  assert.deepEqual(ids(await controller.sessions()), ["canvas", "marked"]);
 });

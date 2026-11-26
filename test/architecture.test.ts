@@ -85,6 +85,35 @@ test("the WebSocket transport is a leaf, and only host links and their model hal
   ]);
 });
 
+test("PiRuntime sits below the host and does not know Pixie or a transport", () => {
+  const above = /^\/core\/(?:controller|host-context|websocket-peer|pixie-)/;
+  assert.deepEqual(imports(join(root, "core", "pi-runtime.ts")).all.filter((path) => above.test(path)), []);
+});
+
+test("Pixie's runtime is named only by its own modules and the hosts that own it, and reaches no host layer itself", () => {
+  const isPixie = (p: string) => basename(p).startsWith("pixie-");
+  const sources = coreSources();
+  assert.deepEqual(
+    sources.filter((p) => !isPixie(p) && /pixie-runtime\.js|PixieRuntime\b|host\.pixie\b/.test(readFileSync(p, "utf8"))).map(srcPath),
+    ["/core/controller", "/core/host-context"],
+  );
+  const hostLayer = /^\/core\/(?:controller|graph-runtime|host-context|pi-runtime|remote-pool|session-registry|websocket-peer)$/;
+  assert.deepEqual(
+    sources.filter(isPixie).flatMap((p) => imports(p).values.filter((path) => hostLayer.test(path)).map((path) => `${srcPath(p)} -> ${path}`)),
+    [],
+  );
+});
+
+test("inside the core, only the route tables name the controller", () => {
+  assert.deepEqual(importersOf("/core/controller").filter((path) => path.startsWith("/core/")), [
+    "/core/app-routes",
+    "/core/pixie-routes",
+    "/core/remote-routes",
+    "/core/session-routes",
+    "/core/settings-routes",
+    "/core/workspace-routes",
+  ]);
+});
 test("only Pixie's own modules observe its tasks or build its session", () => {
   const others = walk(join(root, "core")).filter((p) => !basename(p).startsWith("pixie-"));
   const text = (p: string) => readFileSync(p, "utf8");

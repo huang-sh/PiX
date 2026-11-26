@@ -4,6 +4,7 @@ import { projectId, type DesktopEvent, type ProjectInfo, type PromptCustomizatio
 import { isSessionRunning, projectSession } from "../shared/session.js";
 import type { Platform } from "./platform.js";
 import { ExtensionDialogs } from "./extension-dialogs.js";
+import { taskHistoryWindow } from "./pixie-tasks.js";
 import { PixieRuntime } from "./pixie-runtime.js";
 import { GraphRuntime } from "./graph-runtime.js";
 import { GraphFiles } from "./graph-files.js";
@@ -150,17 +151,4 @@ export class HostContext {
     return { ...new GraphFiles(path).readRequestWindow(leafId, limit, 64 * 1024), session: path };
   }
 
-}
-
-export function taskHistoryWindow(session: string, leafId: string, limit: number, page: Pick<SessionHistoryWindow, "entries" | "hasEarlier">) {
-  let remaining = 24_000;
-  const history = projectSession(page.entries, leafId).messages;
-  const messages = history.slice(-limit).reverse().map(message => {
-    const text = message.text.slice(-Math.max(0, remaining));
-    const bounded = remaining > 0 ? text : "";
-    remaining -= bounded.length;
-    return { entryId: message.entryId, turnId: message.turnId, role: message.role, text: bounded, toolName: message.toolName,
-      isError: message.isError, truncated: bounded.length !== message.text.length };
-  });
-  return { session, leafId, messages: messages.reverse(), hasEarlier: page.hasEarlier || history.length > limit };
 }

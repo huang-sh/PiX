@@ -12,6 +12,7 @@ import { debugLog } from "./debug-log.js";
 import { GraphFiles, sessionModifiedAt } from "./graph-files.js";
 import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { canonicalPath } from "./paths.js";
+import { reloadPixie } from "./pixie-routes.js";
 import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "./project-memory.js";
 import { unavailable } from "./remote-pool.js";
 import { forwardRemoteRoute, migratesSession } from "./remote-routes.js";
@@ -173,12 +174,12 @@ export function createSessionRoutes(view: SessionView) {
     for (const entry of view.registry.liveEntries())
       await entry.runtime?.adoptBroker(view.projectRuntime);
   };
-  /** Re-reads the project runtime's catalog change into every open session. */
+  /** Re-reads the project runtime's catalog change into every open session, Pixie's worker included. */
   const pushCatalogs = async (input: AgentControl) => {
     for (const entry of view.registry.liveEntries())
       // Best-effort per session: one stale runtime must not fail the settings reply.
       try { await entry.runtime?.adoptCatalog(input); } catch (e) { debugLog("controller: adoptCatalog", e); }
-    try { await view.host.pixie?.reload(); } catch (e) { debugLog("controller: pixie reload", e); }
+    await reloadPixie(view.host);
   };
   /** Routes project defaults and catalogs independently of the selected session. */
   const controlAgent = async (input: AgentControl, sessionPath?: string): Promise<{ result: unknown; entry?: SessionEntry }> => {

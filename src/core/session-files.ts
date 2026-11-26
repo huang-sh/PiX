@@ -51,6 +51,16 @@ export function managedSessionFile(dir: string | null, p: string) {
     throw new Error("Session path escapes the configured session directory");
   return target;
 }
+/**
+ * The project's history filter for one session directory: a directory and a
+ * cwd can both be shared with Pixie, whose own transcripts are then not the
+ * project's history. Every listing of the directory applies it, whichever
+ * way the rows were read.
+ */
+export function projectHistoryFilter(dir: string) {
+  const coordinator = pixieHistoryWorkspace(dir);
+  return (path: string) => !coordinator || !isOwnedPixieTranscript(path, coordinator);
+}
 export class SessionFiles {
   cwd: string | null;
   dir: string | null;
@@ -79,7 +89,7 @@ export class SessionFiles {
     // spells every row without a realpath per file; reading through the
     // canonical spelling also skips the junction on every stat and read.
     const root = canonicalPath(dir);
-    const coordinator = pixieHistoryWorkspace(root);
+    const inHistory = projectHistoryFilter(root);
     let names: string[];
     try { names = readdirSync(root); }
     catch (error) { debugLog("session-files: session directory scan", error); return []; }
@@ -90,7 +100,7 @@ export class SessionFiles {
         try {
           const s = statSync(p),
             x = parseSessionJsonl(readFileSync(p, "utf8"));
-          if (!matchesSessionCwd(this.cwd, x.header?.cwd) || (coordinator && isOwnedPixieTranscript(p, coordinator))) return [];
+          if (!matchesSessionCwd(this.cwd, x.header?.cwd) || !inHistory(p)) return [];
           return [
             summarizeSession(p, x.header, x.entries, sessionModifiedAt(p, s.mtime.toISOString())),
           ];

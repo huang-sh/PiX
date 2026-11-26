@@ -92,7 +92,7 @@ test("returning to the restored conversation's project keeps the same chat and r
     { name: "a.jsonl", id: "a-chat", text: "first prompt", modified: new Date("2026-01-01T00:00:00Z") },
   ]);
   const path = paths.get("a-chat")!;
-  runtime.selectProject({ name: "B", path: "/b" }, async () => "");
+  runtime.selectProject({ name: "B", path: "/b" }, { memory: async () => "" });
   Object.defineProperty(runtime["rpc"], "running", { get: () => true });
   const requests: string[] = [];
   let active = "a-chat";
@@ -108,19 +108,19 @@ test("returning to the restored conversation's project keeps the same chat and r
   });
   assert.ok((await runtime.switchSession(path)).toolWarning);
 
-  runtime.selectProject({ name: "C", path: "/c" }, async () => "", true, undefined, undefined, true);
+  runtime.selectProject({ name: "C", path: "/c" }, { memory: async () => "", switched: true, viewChange: true });
   const unmatched = await runtime.ensure();
   assert.equal(unmatched.session.id, "a-chat");
   assert.ok(unmatched.toolWarning);
 
-  runtime.selectProject({ name: "A", path: "/a" }, async () => "", true, undefined, undefined, true);
+  runtime.selectProject({ name: "A", path: "/a" }, { memory: async () => "", switched: true, viewChange: true });
   const restored = await runtime.ensure();
   assert.equal(restored.session.id, "a-chat");
   assert.equal(restored.toolWarning, undefined);
   assert.ok(!requests.includes("new_session"));
   assert.deepEqual(events.at(-1), { type: "pixie", payload: { type: "snapshot", payload: restored } });
 
-  runtime.selectProject({ name: "B", path: "/b" }, async () => "", true, undefined, undefined, true);
+  runtime.selectProject({ name: "B", path: "/b" }, { memory: async () => "", switched: true, viewChange: true });
   assert.equal((await runtime.ensure()).session.id, "new-chat");
 });
 
@@ -128,7 +128,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
   const { runtime, events } = fixture(t, []);
   const path = "/srv/project";
   const select = (host: string) => runtime.selectProject({ name: "project", path, remote: { kind: "ssh", host } },
-    async () => `Archive on ${host}`);
+    { memory: async () => `Archive on ${host}` });
   select("first");
   Object.defineProperty(runtime["rpc"], "running", { get: () => true });
   const requests: string[] = [];
@@ -151,7 +151,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
 test("another window's project change waits for the active turn and rejects a stale follow-up", async t => {
   const { runtime, events } = fixture(t, []);
   const a = {}, b = {};
-  runtime.selectProject({ name: "A", path: "/a" }, async () => "A", false, undefined, a);
+  runtime.selectProject({ name: "A", path: "/a" }, { memory: async () => "A", view: a });
   Object.defineProperty(runtime["rpc"], "running", { get: () => true });
   const requests: string[] = [];
   t.mock.method(runtime["rpc"], "request", async ({ type }: { type: string }) => {
@@ -159,7 +159,7 @@ test("another window's project change waits for the active turn and rejects a st
     return type === "get_entries" ? { entries: [] } : { sessionId: "b-chat" };
   });
   runtime["sending"] = true;
-  runtime.selectProject({ name: "B", path: "/b" }, async () => "B", true, undefined, b, true);
+  runtime.selectProject({ name: "B", path: "/b" }, { memory: async () => "B", view: b, switched: true, viewChange: true });
   assert.equal((await runtime["rpc"]["platform"].projectContext?.())?.cwd, "/a");
   runtime["sending"] = false;
   await runtime["checkTasks"]();

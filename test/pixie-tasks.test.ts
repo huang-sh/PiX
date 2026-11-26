@@ -98,7 +98,7 @@ test("explicit new-session dispatch reuses this conversation’s pristine canvas
   const events: DesktopEvent[] = [];
   const runtime = new PixieRuntime(event => events.push(event), () => ({}));
   runtime["taskJournal"] = f.journal;
-  runtime.selectProject(project, async () => "");
+  runtime.selectProject(project, { memory: async () => "" });
   runtime["turnProject"] = runtime["project"];
   runtime["source"] = source;
   const actions: string[] = [];
@@ -207,7 +207,7 @@ test("Pixie invalidates only the owning task list after each durable public tran
 test("architecture and model follow-ups require explicit targets across reviews and journal reloads", async t => {
   const { file } = setup(t);
   const runtime = new PixieRuntime(() => {}, () => ({}));
-  runtime.selectProject(project, async () => "");
+  runtime.selectProject(project, { memory: async () => "" });
   runtime["turnProject"] = runtime["project"];
   const sessions = new Map<string, SessionSnapshot>();
   let visible = "";
@@ -1041,7 +1041,7 @@ test("origin chat consumes batched reports after switching projects; notify and 
   runtime.registerTaskHost({ available: () => true, snapshot: async () => current,
     control: async (_target, input) => current = snapshot((input as { requestId: string }).requestId),
     read: async () => ({ messages: [{role: "assistant", text: "simulated execution report: " + evidence}] }) });
-  runtime.selectProject(project, async () => "A index");
+  runtime.selectProject(project, { memory: async () => "A index" });
   const origin = await runtime.send({ text: "origin-only goal" });
   const request = { ...source, sessionId: origin.session.id, sessionFile: origin.session.path };
   async function finishTask(text: string, completion?: "notify") {
@@ -1051,7 +1051,7 @@ test("origin chat consumes batched reports after switching projects; notify and 
     return task;
   }
   const first = await finishTask("first"), second = await finishTask("second");
-  runtime.selectProject({ name: "B", path: "/B" }, async () => "B index");
+  runtime.selectProject({ name: "B", path: "/B" }, { memory: async () => "B index" });
   const b = await runtime.send({ text: "B-only secret" });
   const bTurn = runtime.send({ text: "hold B open" });
   for (let i = 0; i < 400 && !existsSync(join(dir, "B-started")); i++) await new Promise(r => setTimeout(r, 15));
