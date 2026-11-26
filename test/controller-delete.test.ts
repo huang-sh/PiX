@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { MainController } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import type { DesktopEvent, ExtensionDialog } from "../src/shared/types.js";
 
 for (const streaming of [false, true]) {
@@ -18,7 +19,7 @@ for (const streaming of [false, true]) {
     const realCwd = join(home, "real-ws");
     mkdirSync(realCwd);
     symlinkSync(realCwd, cwd, process.platform === "win32" ? "junction" : "dir");
-    const controller = new MainController(cwd, {
+    const host = new HostContext({
       pickProject: async () => undefined,
       pickSession: async () => undefined,
       confirm: async () => false,
@@ -32,14 +33,15 @@ for (const streaming of [false, true]) {
       showItemInFolder() {},
       quit() {},
     });
+    const controller = new MainController(cwd, host.platform, host);
     // Headless tests cannot answer optional native-extension permission dialogs.
-    controller.onEvent(event => {
-      if (event.type === "ui.request") controller.dialogs.respond((event.payload as ExtensionDialog).id);
+    host.onEvent(event => {
+      if (event.type === "ui.request") host.dialogs.respond((event.payload as ExtensionDialog).id);
     });
     try {
       const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 128_000 }] });
-      const injectFaux = controller.createSessionRuntime.bind(controller);
-      controller.createSessionRuntime = entry => {
+      const injectFaux = host.createSessionRuntime.bind(host);
+      host.createSessionRuntime = entry => {
         const runtime = injectFaux(entry);
         const factory = runtime.main.factory.bind(runtime.main);
         runtime.main.factory = (pi: unknown) => async (args: unknown) => {

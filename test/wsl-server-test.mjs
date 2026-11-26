@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MainController } from "../out-test/src/core/controller.js";
+import { HostContext } from "../out-test/src/core/host-context.js";
 import { WslHostClient } from "../out-test/src/core/wsl-host-client.js";
 
 if (process.platform !== "win32") {
@@ -47,7 +48,7 @@ const platform = {
   async openExternal() {},
   quit() {},
 };
-const controller = new MainController(localProject, platform);
+const controller = new MainController(localProject, platform, new HostContext(platform));
 try {
   const connected = await controller.invoke("wsl.connect", { distro, cwd });
   assert.deepEqual(connected.project.remote, { kind: "wsl", distro });

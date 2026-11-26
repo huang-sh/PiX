@@ -8,6 +8,7 @@ import { projectSession } from "../src/shared/session.js";
 import { validatePromptImages } from "../src/shared/images.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { MainController } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 
@@ -65,7 +66,7 @@ test("on-demand reads return exact original bytes and reject stale references or
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
   const cwd = join(home, "project"); mkdirSync(cwd);
-  const controller = new MainController(cwd, headlessPlatform);
+  const controller = new MainController(cwd, headlessPlatform, new HostContext(headlessPlatform));
   try {
     controller.current = snapshot();
     const request = { session: "/session.jsonl", entryId: "user", index: 1, epoch: "epoch" };
@@ -101,7 +102,7 @@ test("image references preserve Windows, UNC and WSL paths without local filesys
   const home = mkdtempSync(join(tmpdir(), "pix-image-paths-"));
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
-  const controller = new MainController(null, headlessPlatform);
+  const controller = new MainController(null, headlessPlatform, new HostContext(headlessPlatform));
   try {
     // A current snapshot must be sufficient even if its host is disconnected.
     Object.defineProperty(controller, "entryFor", { value: () => assert.fail("Current images must not probe the local filesystem") });

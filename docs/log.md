@@ -100,8 +100,8 @@ export const log = {
 
 | 站点 | 级别 | 理由 |
 | --- | --- | --- |
-| `controller.ts:125` 事件后快照刷新/推送失败 | **error** | 界面停更的元凶，必须最高可见 |
-| `controller.ts:699` import 前 validate 失败 | debug | best-effort 预检，后续 import 自会报错 |
+| `controller.ts:246` 事件后快照刷新/推送失败 | **error** | 界面停更的元凶，必须最高可见 |
+| `session-routes.ts:383` import 前 validate 失败 | debug | best-effort 预检，后续 import 自会报错 |
 | `graph-runtime.ts:113` 分支事件 emit 失败 | warn | 监听器抛异常 = renderer bug 信号 |
 | `graph-runtime.ts:50/117` notify/snapshot 刷新 | debug | best-effort 通知 |
 | `graph-runtime.ts:395/424` worker 清理 | debug | 已失败路径上的收尾 |

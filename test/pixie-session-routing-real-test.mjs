@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { getCurrentSystemMessage, getSystemMessageText } from '@earendil-works/pi-ai';
 import { pixSessionDir } from '../out-test/src/core/paths.js';
 import { MainController } from '../out-test/src/core/controller.js';
+import { HostContext } from '../out-test/src/core/host-context.js';
 import { archiveProjectDirectory } from '../out-test/src/core/conversation-archive.js';
 const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error('Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls');
@@ -53,7 +54,7 @@ try {
   writeFileSync(join(home, '.pix', 'gui.settings.json'), JSON.stringify({ pixie: { defaultModel: `${provider}/${model}`, restoreLastConversation: false } }));
   process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = agent;
   const platform = { async pickProject() {}, async pickSession() {}, async confirm() { return false; }, async openExternal() {}, async openPath() {}, async openWith() {}, async openWithApps() { return []; }, async openWithApp() {}, showItemInFolder() {}, quit() {} };
-  controller = new MainController(workspace, platform);
+  controller = new MainController(workspace, platform, new HostContext(platform));
   if (memoryOnly) await testMemoryBehavior();
   else await testSessionRouting();
 } catch (error) { report.errors.push(String(error)); console.error(String(error)); process.exitCode = 1; }

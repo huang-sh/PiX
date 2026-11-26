@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { projectId, type DesktopEvent, type ProjectInfo, type SessionSnapshot } from "../src/shared/types.js";
 import { SessionStore, SessionRegistry } from "../src/core/session-registry.js";
+import { fallback } from "../src/core/session-routes.js";
 import { GraphFiles, encodeSession, type BranchRecord, type SessionData } from "../src/core/graph-files.js";
 
 // Sessions are remembered into PIX_HOME's settings.json, so without an
@@ -57,7 +59,7 @@ const workspace = () => realpathSync(mkdtempSync(join(tmpdir(), "pix-registry-ws
 
 test("opening an owned graph read-only retains sibling and nested branches without changing the owner's files", async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const controller = new MainController(ws, platform, new HostContext(platform));
   const owner = new GraphFiles(join(controller.files.dir!, "owned.jsonl"));
   const header = { type: "session", version: 3, id: "owned", cwd: ws, timestamp: "2026-01-01" };
   const entry = (id: string, parentId: string | null, role = "user") => ({
@@ -70,7 +72,7 @@ test("opening an owned graph read-only retains sibling and nested branches witho
   });
   try {
     writeFileSync(owner.main, encodeSession({ header, entries: [...baseline, entry("main", "answer")] }));
-    assert.equal(controller.fallback(owner.main).projection.nodes.length, 2, "plain sessions still load without a sidecar");
+    assert.equal(fallback(owner.main, controller.files).projection.nodes.length, 2, "plain sessions still load without a sidecar");
     assert.equal(existsSync(owner.dir), false, "read-only viewing creates no sidecar");
     owner.acquire();
     owner.saveLeaf("answer");
@@ -98,7 +100,8 @@ test("opening an owned graph read-only retains sibling and nested branches witho
 
     const viewer = spawnSync(process.execPath, ["--input-type=module", "-e", `
       import { MainController } from ${JSON.stringify(new URL("../src/core/controller.js", import.meta.url).href)};
-      const controller = new MainController(process.argv[1], {});
+      import { HostContext } from ${JSON.stringify(new URL("../src/core/host-context.js", import.meta.url).href)};
+      const controller = new MainController(process.argv[1], {}, new HostContext({}));
       try {
         const current = await controller.invoke("session.open", { path: process.argv[2] });
         console.log(JSON.stringify({ available: current.runtime.available, ids: current.projection.nodes.map(node => node.id).sort() }));
@@ -162,7 +165,8 @@ test("opening an owned graph read-only retains sibling and nested branches witho
 
 test("an invalid branch sidecar does not prevent read-only access to the main transcript", async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   const path = join(controller.files.dir!, "invalid-sidecar.jsonl");
   const graph = new GraphFiles(path);
   const source = encodeSession({ header: { type: "session", version: 3, id: "invalid-sidecar", cwd: ws, timestamp: "2026-01-01" },
@@ -177,7 +181,7 @@ test("an invalid branch sidecar does not prevent read-only access to the main tr
     assert.equal(readFileSync(graph.dir, "utf8"), "unexpected file");
 
     let rejectOpen!: (error: Error) => void;
-    controller.createSessionRuntime = () => ({
+    host.createSessionRuntime = () => ({
       open: () => new Promise<void>((_, reject) => { rejectOpen = reject; }),
       state: () => ({}), close: async () => {},
     }) as never;
@@ -197,12 +201,13 @@ test("an invalid branch sidecar does not prevent read-only access to the main tr
 
 test("late local opens keep the latest selection, including a project switch", async () => {
   const ws = workspace(), other = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   const project = controller.project!;
   const paths = ["A", "B", "C"].map(name => join(controller.files.dir!, name + ".jsonl"));
   for (const path of paths) writeFileSync(path, "");
   const release = new Map<string, () => void>();
-  controller.createSessionRuntime = entry => ({
+  host.createSessionRuntime = entry => ({
     open: () => new Promise<void>(resolve => release.set(entry.path, resolve)),
     snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }),
     state: () => ({}), close: async () => {},
@@ -233,10 +238,11 @@ test("late local opens keep the latest selection, including a project switch", a
 
 test("late read-only opens and new-session creation cannot undo a later selection", async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   let fail!: (error: Error) => void, create!: (path: string) => void;
   const snapshot = (path: string) => ({ session: { path }, entries: [], projection: { nodes: [] } }) as unknown as SessionSnapshot;
-  controller.createSessionRuntime = entry => ({
+  host.createSessionRuntime = entry => ({
     open: () => entry.path === "failed" ? new Promise<void>((_, reject) => { fail = reject; }) : Promise.resolve(),
     snapshot: () => snapshot(entry.path), state: () => ({}), close: async () => {},
   }) as never;
@@ -253,10 +259,11 @@ test("late read-only opens and new-session creation cannot undo a later selectio
 
 test("a background session's notices never reach the view", async () => {
   const ws = workspace(), other = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   const path = join(controller.files.dir!, "A.jsonl");
   writeFileSync(path, "");
-  controller.createSessionRuntime = entry => ({
+  host.createSessionRuntime = entry => ({
     open: () => Promise.resolve(),
     snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }),
     state: () => ({}), close: async () => {},
@@ -281,9 +288,9 @@ test("a background session's notices never reach the view", async () => {
   }
 });
 
-function injectFaux(controller: MainController, faux: ReturnType<typeof fauxProvider>) {
-  const original = controller.createSessionRuntime.bind(controller);
-  controller.createSessionRuntime = entry => {
+function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
+  const original = host.createSessionRuntime.bind(host);
+  host.createSessionRuntime = entry => {
     const runtime = original(entry);
     const factory = runtime.main.factory.bind(runtime.main);
     runtime.main.factory = (pi: unknown) => async (args: unknown) => {
@@ -326,10 +333,11 @@ async function startGatedRun(controller: MainController, faux: ReturnType<typeof
 
 test("switching sessions keeps a background run alive and returns its full answer", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const first = await startGatedRun(controller, faux, "the background answer");
 
     await controller.invoke("agent.control", { action: "newSession" });
@@ -349,12 +357,13 @@ test("switching sessions keeps a background run alive and returns its full answe
 
 test("creating a session is silent and never interrupts the running one", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const notices: unknown[] = [];
     controller.onEvent(event => { if ((event as { type: string }).type === "notice") notices.push(event); });
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const first = await startGatedRun(controller, faux, "settled later");
 
     await controller.invoke("agent.control", { action: "newSession" });
@@ -371,10 +380,11 @@ test("creating a session is silent and never interrupts the running one", { time
 
 test("background completions refresh history and the list without touching the view", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const first = await startGatedRun(controller, faux, "background output");
     await controller.invoke("agent.control", { action: "newSession" });
     const viewPath = controller.current!.session.path;
@@ -404,10 +414,11 @@ test("background completions refresh history and the list without touching the v
 
 test("a background run keeps its history in its own project across project switches", { timeout: 30000 }, async () => {
   const first = workspace(), second = workspace();
-  const controller = new MainController(first, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(first, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const run = await startGatedRun(controller, faux, "cross project answer");
 
     controller.configure(second);
@@ -435,10 +446,11 @@ test("a background run keeps its history in its own project across project switc
 
 test("session.stop aborts a background run and preserves its file", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const first = await startGatedRun(controller, faux, "never delivered");
     await controller.invoke("agent.control", { action: "newSession" });
 
@@ -458,10 +470,11 @@ test("session.stop aborts a background run and preserves its file", { timeout: 3
 
 test("session.stop reports a failed save instead of claiming the run stopped cleanly", { timeout: 30000 }, async (t) => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     await controller.invoke("agent.control", { action: "newSession" });
     await controller.invoke("agent.control", { action: "setModel", provider: "faux", modelId: "faux-1" });
     const path = controller.current!.session.path;
@@ -490,17 +503,18 @@ test("session.stop reports a failed save instead of claiming the run stopped cle
 
 test("concurrent opens of a cold session share one runtime", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     await controller.invoke("agent.control", { action: "newSession" });
     const path = controller.current!.session.path;
     await controller.registry.dispose(path);
 
     let builds = 0;
-    const original = controller.createSessionRuntime.bind(controller);
-    controller.createSessionRuntime = entry => { builds++; return original(entry); };
+    const original = host.createSessionRuntime.bind(host);
+    host.createSessionRuntime = entry => { builds++; return original(entry); };
     const [a, b] = await Promise.all([
       controller.invoke("session.open", { path }),
       controller.invoke("session.open", { path }),
@@ -517,10 +531,11 @@ test("concurrent opens of a cold session share one runtime", { timeout: 30000 },
 
 test("deleting a running session is refused", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const first = await startGatedRun(controller, faux, "protected answer");
     await controller.invoke("agent.control", { action: "newSession" });
 
@@ -536,10 +551,11 @@ test("deleting a running session is refused", { timeout: 30000 }, async () => {
 
 test("background sessions stay operable while another project is in view", { timeout: 30000 }, async () => {
   const first = workspace(), second = workspace();
-  const controller = new MainController(first, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(first, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const run = await startGatedRun(controller, faux, "cross project work");
     controller.configure(second);
 
@@ -569,7 +585,8 @@ test("background sessions stay operable while another project is in view", { tim
 
 test("closeSessions drains an open that is still in flight", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     let closed = false;
     const runtime = {
@@ -578,7 +595,7 @@ test("closeSessions drains an open that is still in flight", { timeout: 30000 },
       state: () => ({}),
       snapshot: () => ({}) as never,
     };
-    controller.createSessionRuntime = () => runtime as never;
+    host.createSessionRuntime = () => runtime as never;
     const opening = controller.registry.open(controller.project!, null, "in-flight.jsonl");
     await controller.closeSessions();
     await opening;
@@ -592,7 +609,8 @@ test("closeSessions drains an open that is still in flight", { timeout: 30000 },
 
 test("background bookkeeping coalesces a burst of activity into one refresh", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const snapshot = { session: { path: "bg.jsonl" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
     const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void } = {
@@ -600,7 +618,7 @@ test("background bookkeeping coalesces a burst of activity into one refresh", { 
       snapshot: () => snapshot,
       state: () => ({}),
     };
-    controller.createSessionRuntime = () => runtime as never;
+    host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "bg.jsonl");
     controller.registry.viewProject("");   // the entry goes background
     let pushes = 0;
@@ -624,7 +642,8 @@ test("background bookkeeping coalesces a burst of activity into one refresh", { 
 
 test("the session in view writes its history once per burst and drives its row through snapshots only", { timeout: 15000 }, async t => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const snapshot = { session: { path: "view.jsonl", firstMessage: "in view" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
     const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void } = {
@@ -632,7 +651,7 @@ test("the session in view writes its history once per burst and drives its row t
       snapshot: () => snapshot,
       state: () => ({}),
     };
-    controller.createSessionRuntime = () => runtime as never;
+    host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "view.jsonl");
     assert.ok(controller.registry.isActive(controller.registry.entry("view.jsonl")!));
     const writes = t.mock.method(controller.settings, "rememberProject");
@@ -663,7 +682,8 @@ test("the session in view writes its history once per burst and drives its row t
 
 test("a disposed entry's coalesced refresh publishes nothing", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const snapshot = { session: { path: "bg.jsonl" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
     const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; close(): Promise<void>; emit?(event: unknown): void } = {
@@ -672,7 +692,7 @@ test("a disposed entry's coalesced refresh publishes nothing", { timeout: 15000 
       state: () => ({}),
       close: async () => {},
     };
-    controller.createSessionRuntime = () => runtime as never;
+    host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "bg.jsonl");
     controller.registry.viewProject("");   // background: refreshes are coalesced, not immediate
     runtime.emit!({ type: "sessions", payload: { current: snapshot } });
@@ -694,7 +714,8 @@ test("a disposed entry's coalesced refresh publishes nothing", { timeout: 15000 
 
 test("quitting flushes the pending background history write", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const snapshot = { session: { path: "late.jsonl", firstMessage: "late" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
     const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; close(): Promise<void>; emit?(event: unknown): void } = {
@@ -703,7 +724,7 @@ test("quitting flushes the pending background history write", { timeout: 15000 }
       state: () => ({}),
       close: async () => {},
     };
-    controller.createSessionRuntime = () => runtime as never;
+    host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "late.jsonl");
     controller.registry.viewProject("");
     runtime.emit!({ type: "agent", payload: { type: "message_end", graphId: "late.jsonl", branchId: "main", runId: "r" } });
@@ -720,10 +741,11 @@ test("quitting flushes the pending background history write", { timeout: 15000 }
 
 test("the session list and project groups carry running markers that flip back to idle", { timeout: 30000 }, async () => {
   const first = workspace(), second = workspace();
-  const controller = new MainController(first, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(first, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const run = await startGatedRun(controller, faux, "marked answer");
     await controller.invoke("agent.control", { action: "newSession" });
 
@@ -765,10 +787,11 @@ test("the session list and project groups carry running markers that flip back t
 
 test("forgetting a local project refuses while it runs and disposes its entries otherwise", { timeout: 30000 }, async () => {
   const first = workspace(), second = workspace();
-  const controller = new MainController(first, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(first, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const run = await startGatedRun(controller, faux, "kept alive by the guard");
     controller.configure(second);
     await controller.invoke("session.list");
@@ -792,7 +815,8 @@ test("forgetting a local project refuses while it runs and disposes its entries 
 
 test("dispose waits for an in-flight open instead of settling it afterwards", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     let closed = false;
     const runtime = {
@@ -801,7 +825,7 @@ test("dispose waits for an in-flight open instead of settling it afterwards", { 
       state: () => ({}),
       snapshot: () => ({}) as never,
     };
-    controller.createSessionRuntime = () => runtime as never;
+    host.createSessionRuntime = () => runtime as never;
     const opening = controller.registry.open(controller.project!, null, "in-flight.jsonl");
 
     await controller.registry.dispose("in-flight.jsonl");
@@ -822,16 +846,17 @@ test("dispose waits for an in-flight open instead of settling it afterwards", { 
 
 test("forgetting a project during an in-flight open disposes the late runtime", { timeout: 30000 }, async () => {
   const first = workspace(), second = workspace();
-  const controller = new MainController(first, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(first, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     await controller.invoke("agent.control", { action: "newSession" });
     const path = controller.current!.session.path;
     await controller.registry.dispose(path);   // the file stays behind; only the runtime goes
 
-    const original = controller.createSessionRuntime.bind(controller);
-    controller.createSessionRuntime = entry => {
+    const original = host.createSessionRuntime.bind(host);
+    host.createSessionRuntime = entry => {
       const runtime = original(entry);
       const open = runtime.open.bind(runtime);
       runtime.open = async (p: string) => { await new Promise(resolve => setTimeout(resolve, 100)); return open(p); };
@@ -858,13 +883,14 @@ test("forgetting a project during an in-flight open disposes the late runtime", 
 
 test("deleting a session drains an open that is still in flight", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
     const path = join(dir, "pending-delete.jsonl");
     writeFileSync(path, "");
     let release!: () => void;
-    controller.createSessionRuntime = entry => ({
+    host.createSessionRuntime = entry => ({
       open: () => new Promise<void>(resolve => { release = resolve; }),
       snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as never,
       state: () => ({}),
@@ -891,7 +917,8 @@ test("deleting a session drains an open that is still in flight", { timeout: 150
 
 test("reopening a dead cached entry cannot outlive the disposal that raced it", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
     const path = join(dir, "dead-cache.jsonl");
@@ -899,7 +926,7 @@ test("reopening a dead cached entry cannot outlive the disposal that raced it", 
     let broken = 0, release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     let closes = 0, serial = 0;
-    controller.createSessionRuntime = entry => {
+    host.createSessionRuntime = entry => {
       const id = ++serial;
       return {
         open: async () => {},
@@ -935,13 +962,14 @@ test("reopening a dead cached entry cannot outlive the disposal that raced it", 
 
 test("a failed open drained by a deletion settles no read-only fallback", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
     const path = join(dir, "failing.jsonl");
     writeFileSync(path, "");
     let failOpen!: (error: Error) => void;
-    controller.createSessionRuntime = () => ({
+    host.createSessionRuntime = () => ({
       open: () => new Promise<void>((_resolve, reject) => { failOpen = reject; }),
       snapshot: () => ({ session: { path }, entries: [], projection: { nodes: [] } }) as never,
       state: () => ({}),
@@ -967,7 +995,7 @@ test("a failed open drained by a deletion settles no read-only fallback", { time
 
 test("forgetting a project during an in-flight create never resurrects it", { timeout: 15000 }, async () => {
   const first = workspace(), second = workspace();
-  const controller = new MainController(first, platform);
+  const controller = new MainController(first, platform, new HostContext(platform));
   try {
     const project = controller.project!;
     const dir = controller.files.dir!;
@@ -1003,7 +1031,7 @@ test("forgetting a project during an in-flight create never resurrects it", { ti
 
 test("session.open never publishes a snapshot the registry no longer owns", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const controller = new MainController(ws, platform, new HostContext(platform));
   try {
     const dir = controller.files.dir!;
     mkdirSync(dir, { recursive: true });
@@ -1025,10 +1053,11 @@ test("session.open never publishes a snapshot the registry no longer owns", { ti
 
 test("switching the view away shrinks the idle pool", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const runtime = { open: async () => {}, close: async () => {}, state: () => ({}), snapshot: () => ({}) as never };
-    controller.createSessionRuntime = () => runtime as never;
+    host.createSessionRuntime = () => runtime as never;
     const live = () => ["s0", "s1", "s2", "s3", "s4", "s5", "s6"]
       .filter(name => controller.registry.entry(`${name}.jsonl`)).length;
     for (const name of ["s0", "s1", "s2", "s3", "s4", "s5", "s6"])
@@ -1046,7 +1075,8 @@ test("switching the view away shrinks the idle pool", { timeout: 15000 }, async 
 
 test("deletion recovery rekeys the entry to the session the runtime moved to", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  // Only a remote project host reuses the recovering runtime; a desktop view creates a new entry.
+  const controller = new MainController(ws, platform, "remote-project");
   try {
     const dir = controller.files.dir!;
     const old = join(dir, "old.jsonl"), next = join(dir, "new.jsonl");
@@ -1083,10 +1113,11 @@ test("deletion recovery rekeys the entry to the session the runtime moved to", {
 
 test("a failed open closes the runtime it half-built", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     let closed = false;
-    controller.createSessionRuntime = () => ({
+    host.createSessionRuntime = () => ({
       open: () => Promise.reject(new Error("corrupt session")),
       snapshot: () => ({}) as never,
       state: () => ({}),
@@ -1103,13 +1134,14 @@ test("a failed open closes the runtime it half-built", { timeout: 15000 }, async
 
 test("one refused abort does not fail the stop of the remaining runs", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
     const path = join(dir, "two-runs.jsonl");
     writeFileSync(path, "");
     const actions: unknown[] = [];
-    controller.createSessionRuntime = () => ({
+    host.createSessionRuntime = () => ({
       async open() {},
       snapshot: () => ({ session: { path }, graph: { runs: [
         { branchId: "a", runId: "1", status: "running" },
@@ -1135,14 +1167,15 @@ test("one refused abort does not fail the stop of the remaining runs", { timeout
 
 test("changing the session directory disposes every entry before repointing the view", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
     const a = join(dir, "a.jsonl"), b = join(dir, "b.jsonl");
     writeFileSync(a, "");
     writeFileSync(b, "");
     const closed: string[] = [];
-    controller.createSessionRuntime = entry => ({
+    host.createSessionRuntime = entry => ({
       async open() {},
       snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as never,
       state: () => ({}),
@@ -1165,7 +1198,7 @@ test("changing the session directory disposes every entry before repointing the 
 
 test("deleting still succeeds when the viewed session file is already gone", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const controller = new MainController(ws, platform, new HostContext(platform));
   try {
     const dir = controller.files.dir!;
     const keep = join(dir, "keep.jsonl");
@@ -1185,13 +1218,14 @@ test("deleting still succeeds when the viewed session file is already gone", { t
 
 test("a persisted model choice is written to the profile defaults a new session starts from", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const faux = fauxProvider({ models: [
       { id: "faux-1", name: "Faux One", reasoning: false, contextWindow: 128_000 },
       { id: "faux-2", name: "Faux Two", reasoning: false, contextWindow: 128_000 },
     ] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     await controller.invoke("agent.control", { action: "newSession" });
     // The desktop's "set as default" (Settings writes these keys directly) and
     // the SDK's persist option are the same profile defaults: a fresh session
@@ -1213,7 +1247,8 @@ test("a persisted model choice is written to the profile defaults a new session 
 for (const action of ["fork", "clone"] as const) {
   test(`${action} rekeys the entry to the session the runtime moved to`, { timeout: 15000 }, async () => {
     const ws = workspace();
-    const controller = new MainController(ws, platform);
+    // Only a remote project host moves the runtime in place; a desktop view forks into a new entry.
+    const controller = new MainController(ws, platform, "remote-project");
     try {
       const dir = controller.files.dir!;
       const old = join(dir, "old.jsonl"), next = join(dir, "next.jsonl");
@@ -1249,7 +1284,8 @@ for (const action of ["fork", "clone"] as const) {
 
 test("a cached runtime that died reopens instead of surfacing its error", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
     const path = join(dir, "dying.jsonl");
@@ -1257,7 +1293,7 @@ test("a cached runtime that died reopens instead of surfacing its error", { time
     let builds = 0, broken = false, needsReopen = false;
     const snapshot = (): SessionSnapshot =>
       ({ session: { path }, entries: [], projection: { nodes: [] } }) as never;
-    controller.createSessionRuntime = () => {
+    host.createSessionRuntime = () => {
       const instance = ++builds;
       return {
         async open() {},
@@ -1286,12 +1322,13 @@ test("a cached runtime that died reopens instead of surfacing its error", { time
 
 test("a failed open never leaks a superseded winner's dead runtime error", { timeout: 15000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
     const path = join(dir, "superseded.jsonl");
     writeFileSync(path, "");
-    controller.createSessionRuntime = () => ({
+    host.createSessionRuntime = () => ({
       async open() { throw new Error("launch failed"); },
       snapshot: () => { throw new Error("runtime died"); },
       state: () => ({}),
@@ -1319,7 +1356,7 @@ test("a failed open never leaks a superseded winner's dead runtime error", { tim
 
 test("a catalog change reaches the sessions that are already open", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const controller = new MainController(ws, platform, new HostContext(platform));
   try {
     await controller.invoke("agent.control", { action: "newSession" });
     const entry = controller.registry.entry(controller.current!.session.path)!;
@@ -1343,7 +1380,7 @@ test("a catalog change reaches the sessions that are already open", { timeout: 3
 
 test("a custom model reaches the session that was already open", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const controller = new MainController(ws, platform);
+  const controller = new MainController(ws, platform, new HostContext(platform));
   const definition = {
     provider: "acme", modelId: "acme-1", name: "Acme 1", api: "openai-completions",
     baseUrl: "https://api.acme.test/v1", contextWindow: 1000, maxTokens: 100, apiKey: "test-key",
@@ -1378,10 +1415,11 @@ test("a junctioned project keeps one canonical history row and its running marke
   const real = workspace();
   const link = `${real}-link`;
   symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
-  const controller = new MainController(link, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(link, platform, host);
   try {
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(controller, faux);
+    injectFaux(host, faux);
     const run = await startGatedRun(controller, faux, "junction answer");
     const id = controller.current!.session.id;
 
@@ -1448,8 +1486,8 @@ test("eviction never disposes an entry that became active while it was closing a
 
 test("a newly attached client replays the owner's live progress without waiting for another token", async () => {
   const ws = workspace();
-  const owner = new MainController(null, platform);
-  const first = new MainController(ws, platform, owner.host);
+  const owner = new HostContext(platform);
+  const first = new MainController(ws, platform, owner);
   let second: MainController | undefined;
   const path = join(first.files.dir!, "live.jsonl");
   const snapshot = { session: { path }, entries: [], projection: { nodes: [], messages: [], edges: [] },
@@ -1462,7 +1500,7 @@ test("a newly attached client replays the owner's live progress without waiting 
       message: { role: "assistant", content: [{ type: "text", text: "Already streamed" }] } } };
     owner.registry.entry(path)!.runtime!.emit(progress);
     first.detach();
-    second = new MainController(ws, platform, owner.host);
+    second = new MainController(ws, platform, owner);
     await second.registry.open(second.project!, second.files.dir, path);
     const received: unknown[] = [];
     second.onEvent(event => { if (event.type === "agent") received.push(event); });
@@ -1476,9 +1514,9 @@ test("a newly attached client replays the owner's live progress without waiting 
 
 test("host clients share runtimes while selection, explicit reads and detachment remain independent", { timeout: 30000 }, async () => {
   const ws = workspace();
-  const owner = new MainController(null, platform);
-  const a = new MainController(ws, platform, owner.host);
-  const b = new MainController(ws, platform, owner.host);
+  const owner = new HostContext(platform);
+  const a = new MainController(ws, platform, owner);
+  const b = new MainController(ws, platform, owner);
   const previousLimit = process.env.PIX_MAX_LIVE_SESSIONS;
   process.env.PIX_MAX_LIVE_SESSIONS = "1";
   try {
@@ -1503,7 +1541,7 @@ test("host clients share runtimes while selection, explicit reads and detachment
     assert.ok(owner.registry.entry(run.path)?.runtime, "cloning leaves the source runtime and lock intact");
     assert.ok(JSON.stringify(clone).includes("survived client detach"));
     // An idle session being viewed by another client must survive LRU eviction.
-    const c = new MainController(ws, platform, owner.host);
+    const c = new MainController(ws, platform, owner);
     try {
       await c.invoke("session.open", { path: run.path });
       for (let i = 0; i < 4; i++) await b.invoke("agent.control", { action: "newSession" });

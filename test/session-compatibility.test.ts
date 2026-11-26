@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { pixSessionDir } from "../src/core/paths.js";
 import { SessionFiles, sessionReadDirs } from "../src/core/services.js";
 import { encodeSession } from "../src/core/graph-files.js";
@@ -40,7 +41,8 @@ test("new and legacy sessions list, resume and mutate in place while new session
   }));
   const project = join(home, "project");
   mkdirSync(project);
-  const controller = new MainController(project, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(project, platform, host);
   t.after(async () => {
     await controller.closeAll();
     if (oldHome === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = oldHome;
@@ -80,8 +82,8 @@ test("new and legacy sessions list, resume and mutate in place while new session
   }
 
   const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-  const create = controller.createSessionRuntime.bind(controller);
-  controller.createSessionRuntime = entry => {
+  const create = host.createSessionRuntime.bind(host);
+  host.createSessionRuntime = entry => {
     const runtime = create(entry), factory = runtime.main.factory.bind(runtime.main);
     runtime.main.factory = pi => async args => {
       const created = await factory(pi)(args);

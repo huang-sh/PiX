@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitService } from "../src/core/services.js";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { isProjectRoute } from "../src/shared/remote-protocol.js";
-import type { GitStatus } from "../src/shared/types.js";
+import type { GitStatus, SessionSnapshot } from "../src/shared/types.js";
 
 const platform: Platform = {
   pickProject: async () => undefined, pickSession: async () => undefined,
@@ -29,7 +30,8 @@ function fixture(t: test.TestContext) {
   });
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args],
     { cwd: root, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim();
-  return { root, home, git, controller: new MainController(root, platform) };
+  const host = new HostContext(platform);
+  return { root, home, git, host, controller: new MainController(root, platform, host) };
 }
 
 test("switching local branches preserves edits, rejects unsafe targets and respects linked worktrees", async t => {
@@ -65,7 +67,7 @@ test("switching local branches preserves edits, rejects unsafe targets and respe
 });
 
 test("branch switching and task admission exclude each other, including background runs", async t => {
-  const { root, controller } = fixture(t);
+  const { root, host, controller } = fixture(t);
   const input = { branch: "feature", cwd: root };
   const busy = t.mock.method(controller.registry, "hasBusy", () => true);
   await assert.rejects(controller.invoke("git.switch", input), /Stop running tasks/);
@@ -78,8 +80,15 @@ test("branch switching and task admission exclude each other, including backgrou
   await assert.rejects(controller.invoke("agent.control", { action: "prompt", text: "go" }), /Wait for/);
   finishSwitch(status); await switching;
 
+  // A prompt that stays in flight keeps its session counted as admitted work.
   let finishPrompt!: (value: unknown) => void;
-  t.mock.method(controller as any, "controlAgent", () => new Promise(resolve => { finishPrompt = resolve; }));
+  const path = join(controller.files.dir!, "pending.jsonl");
+  writeFileSync(path, "");
+  const snapshot = { session: { path }, entries: [], projection: { nodes: [], messages: [], edges: [] } } as unknown as SessionSnapshot;
+  host.createSessionRuntime = () => ({ open: async () => snapshot, snapshot: () => snapshot, state: () => ({ sessionFile: path }),
+    control: async (input: { action: string }) => { if (input.action === "prompt") return new Promise(resolve => { finishPrompt = resolve; }); return null; },
+    close: async () => {} }) as never;
+  await controller.invoke("session.open", { path });
   const starting = controller.invoke("agent.control", { action: "prompt", text: "go" });
   await assert.rejects(controller.invoke("git.switch", input), /Stop running tasks/);
   finishPrompt({ result: null }); await starting;
@@ -92,7 +101,7 @@ test("Git switching is routed to the active remote workspace", async t => {
   const project = { name: "remote", path: "/remote", remote: { kind: "ssh" as const, host: "test" } };
   controller.project = project;
   const requests: unknown[] = [];
-  controller.installSlot({ request: async (route: string, input: unknown) => { requests.push([route, input]); return status; },
+  controller.pool.installSlot({ request: async (route: string, input: unknown) => { requests.push([route, input]); return status; },
     onEvent: () => () => {}, onDisconnect: () => () => {}, connected: true } as never, project, controller.settings.bundle());
   const input = { branch: "feature", cwd: "/remote" };
   assert.deepEqual(await controller.invoke("git.switch", input), status);

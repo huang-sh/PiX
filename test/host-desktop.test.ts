@@ -1048,7 +1048,7 @@ for (const kind of ["ssh", "wsl"] as const) test(`desktop ${recovery} retains ${
   controller.project = project;
   controller.current = snapshot;
   controller.settings.rememberProject(project, [{ path, running: true } as never]);
-  controller.installSlot(remote as never, project, controller.settings.bundle()).activePath = path;
+  controller.pool.installSlot(remote as never, project, controller.settings.bundle()).activePath = path;
   const initial = await desktop.invoke("app.bootstrap");
   const reference = initial.current.projection.messages[0].images[0].reference;
   assert.equal(reference.session, path);

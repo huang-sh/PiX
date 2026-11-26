@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import type { ExtensionDialog, SessionSnapshot } from "../src/shared/types.js";
 import type { SessionUpdate } from "../src/shared/session-updates.js";
 import { projectSession } from "../src/shared/session.js";
@@ -40,7 +41,7 @@ const platform: Platform = {
 };
 
 test("resync replays current live progress for every branch even when no more tokens arrive", async () => {
-  const controller = new MainController(null, platform);
+  const controller = new MainController(null, platform, new HostContext(platform));
   const current = { session: { path: "s" }, entries: [], projection: projectSession([], null), runtime: {},
     graph: { id: "s", epoch: "e", revision: 1, runs: [] } } as unknown as SessionSnapshot;
   controller.current = current;
@@ -71,13 +72,14 @@ test("resync replays current live progress for every branch even when no more to
 });
 
 test("switching sessions keeps the other session's live progress for its return", async () => {
-  const controller = new MainController(root, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(root, platform, host);
   const snapshotOf = (path: string): SessionSnapshot => ({
     session: { path }, entries: [], projection: projectSession([], null), runtime: {} as never,
     graph: { id: path, epoch: "e", revision: 1, runs: [] },
   }) as unknown as SessionSnapshot;
   const runtimes = new Map<string, { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void }>();
-  controller.createSessionRuntime = entry => {
+  host.createSessionRuntime = entry => {
     const runtime = { open: async () => {}, snapshot: () => snapshotOf(entry.path), state: () => ({}) };
     runtimes.set(entry.path, runtime);
     return runtime as never;
@@ -124,12 +126,13 @@ test("switching sessions keeps the other session's live progress for its return"
 // are covered unit-level in progress-ledger.test.ts; this wiring check only
 // verifies the controller feeds the ledger the live set from both paths.
 test("epoch records follow the registry's live set", async () => {
-  const controller = new MainController(root, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(root, platform, host);
   const snapshotOf = (path: string): SessionSnapshot => ({
     session: { path }, entries: [], projection: projectSession([], null), runtime: {} as never,
     graph: { id: path, epoch: "e", revision: 1, runs: [] },
   }) as unknown as SessionSnapshot;
-  controller.createSessionRuntime = entry =>
+  host.createSessionRuntime = entry =>
     ({ open: async () => {}, snapshot: () => snapshotOf(entry.path), state: () => ({}), close: async () => {} }) as never;
   const epochs = () => controller.progress.epochs;
   const note = (path: string) => controller.emit({ type: "sessions", payload: { current: snapshotOf(path) } });
@@ -148,12 +151,13 @@ test("epoch records follow the registry's live set", async () => {
 });
 
 test("a disposed runtime's late events record no baseline and reach no listener", async () => {
-  const controller = new MainController(root, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(root, platform, host);
   const snapshotOf = (path: string): SessionSnapshot => ({
     session: { path }, entries: [], projection: projectSession([], null), runtime: {} as never,
     graph: { id: path, epoch: "e", revision: 1, runs: [] },
   }) as unknown as SessionSnapshot;
-  controller.createSessionRuntime = entry =>
+  host.createSessionRuntime = entry =>
     ({ open: async () => {}, snapshot: () => snapshotOf(entry.path), state: () => ({}), close: async () => {} }) as never;
   const seen: string[] = [];
   controller.onEvent(event => seen.push((event as { type: string }).type));
@@ -173,7 +177,7 @@ test("a disposed runtime's late events record no baseline and reach no listener"
 });
 
 test("IPC subscribers get deltas and session.snapshot publishes a full resync without reopening", async () => {
-  const controller = new MainController(null, platform);
+  const controller = new MainController(null, platform, new HostContext(platform));
   const before = { session: { path: "s" }, entries: [], projection: projectSession([], null), runtime: {},
     graph: { id: "s", epoch: "e", revision: 1, runs: [] } } as unknown as SessionSnapshot;
   const after = { ...before, graph: { ...before.graph!, revision: 2 } };
@@ -192,7 +196,7 @@ test("IPC subscribers get deltas and session.snapshot publishes a full resync wi
 });
 
 test("agent control broadcasts snapshots written after the last agent event", async () => {
-  const controller = new MainController(root, platform);
+  const controller = new MainController(root, platform, new HostContext(platform));
   const snapshot = {
     session: { path: "session.jsonl" },
     projection: { nodes: [] },
@@ -213,7 +217,7 @@ test("agent control broadcasts snapshots written after the last agent event", as
 });
 
 test("agent control actions without a projection response do not broadcast", async () => {
-  const controller = new MainController(root, platform);
+  const controller = new MainController(root, platform, new HostContext(platform));
   controller.projectRuntime.control = async () => [{ provider: "zai", id: "glm-5.3" }];
   const events: { type: string; payload: unknown }[] = [];
   controller.onEvent((event) => events.push(event as { type: string; payload: unknown }));
@@ -224,10 +228,10 @@ test("agent control actions without a projection response do not broadcast", asy
 });
 
 test("remote agent events of background host sessions stay off the view", () => {
-  const controller = new MainController(root, platform);
+  const controller = new MainController(root, platform, new HostContext(platform));
   try {
     controller.project = { name: "remote", path: "/remote", remote: { kind: "ssh", host: "host" } };
-    controller.installSlot({
+    controller.pool.installSlot({
       connected: true, onEvent: () => () => {}, onDisconnect: () => () => {}, dispose: async () => {},
     } as never, controller.project, controller.settings.bundle()).activePath = "r.jsonl";
     const current = { session: { path: "r.jsonl" }, entries: [], projection: projectSession([], null), runtime: {},
@@ -242,22 +246,23 @@ test("remote agent events of background host sessions stay off the view", () => 
       type: "message_update", graphId, message: { role: "assistant", content: [{ type: "text", text: "x" }] },
     } } as never);
 
-    controller.remoteEvent(message("other.jsonl"));
+    controller.pool.remoteEvent(message("other.jsonl"));
     assert.deepEqual(seen, [], "a background host session's events are recorded, not forwarded");
-    controller.remoteEvent(message("r.jsonl"));
+    controller.pool.remoteEvent(message("r.jsonl"));
     assert.deepEqual(seen, ["agent:r.jsonl"], "the viewed remote session's events pass");
   } finally { controller.dispose(); }
 });
 
 test("child lifecycle events use the graph owner's fresh snapshot without duplicating it", async () => {
-  const controller = new MainController(root, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(root, platform, host);
   const snapshot = { session: { path: "session.jsonl" }, projection: { nodes: [] } } as unknown as SessionSnapshot;
   let snapshots = 0;
   const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; emit?(event: unknown): void } = {
     open: async () => {},
     snapshot: () => { snapshots++; return snapshot; },
   };
-  controller.createSessionRuntime = () => runtime as never;
+  host.createSessionRuntime = () => runtime as never;
   await controller.registry.open(controller.project!, null, "session.jsonl");
   snapshots = 0;   // the open reply itself takes one snapshot
   const events: string[] = [];
@@ -277,7 +282,8 @@ test("child lifecycle events use the graph owner's fresh snapshot without duplic
 });
 
 test("compaction lifecycle events refresh and broadcast the snapshot", async () => {
-  const controller = new MainController(root, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(root, platform, host);
   const snapshot = {
     session: { path: "session.jsonl" },
     projection: { nodes: [] },
@@ -286,7 +292,7 @@ test("compaction lifecycle events refresh and broadcast the snapshot", async () 
     open: async () => {},
     snapshot: () => snapshot,
   };
-  controller.createSessionRuntime = () => runtime as never;
+  host.createSessionRuntime = () => runtime as never;
   await controller.registry.open(controller.project!, null, "session.jsonl");
   const events: { type: string; payload?: { current?: SessionSnapshot } }[] = [];
   controller.onEvent((event) => events.push(event as { type: string; payload?: { current?: SessionSnapshot } }));
@@ -307,14 +313,15 @@ test("a page attached mid-run receives the settled node footer via broadcast", a
   });
   const dir = mkdtempSync(join(tmpdir(), "pix-broadcast-"));
   mkdirSync(join(dir, "ws"), { recursive: true });
-  const controller = new MainController(join(dir, "ws"), platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(join(dir, "ws"), platform, host);
   // Headless tests cannot answer optional native-extension permission dialogs.
-  controller.onEvent(event => {
+  host.onEvent(event => {
     if (event.type === "ui.request") controller.dialogs.respond((event.payload as ExtensionDialog).id);
   });
   try {
-    const original = controller.createSessionRuntime.bind(controller);
-    controller.createSessionRuntime = entry => {
+    const original = host.createSessionRuntime.bind(host);
+    host.createSessionRuntime = entry => {
       const runtime = original(entry);
       const factory = runtime.main.factory.bind(runtime.main);
       runtime.main.factory = (pi: unknown) => async (args: unknown) => {
@@ -355,7 +362,8 @@ test("a page attached mid-run receives the settled node footer via broadcast", a
 
 
 test("Pixie delegations keep their original session when another local or remote project is viewed", async t => {
-  const controller = new MainController(root, platform);
+  const host = new HostContext(platform);
+  const controller = new MainController(root, platform, host);
   t.after(async () => controller.closeAll());
   const project = controller.project!;
   const file = join(home, "delegated.jsonl");
@@ -364,7 +372,7 @@ test("Pixie delegations keep their original session when another local or remote
   let current = { session: { path }, entries: [], projection: projectSession([], null), runtime: { available: true },
     graph: { id: path, revision: 1, runs: [] } } as unknown as SessionSnapshot;
   const calls: any[] = [];
-  controller.createSessionRuntime = () => ({ open: async () => {}, close: async () => {}, state: () => current.runtime,
+  host.createSessionRuntime = () => ({ open: async () => {}, close: async () => {}, state: () => current.runtime,
     entryById: (id: string) => current.entries.find(entry => entry.id === id),
     branchWindow: () => ({ entries: current.entries, hasEarlier: false }),
     requestStatus: (requestId: string) => current.graph?.runs[0]?.status === "idle"

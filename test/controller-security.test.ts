@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import type { ProjectGroup, ProjectInfo, SettingsBundle } from "../src/shared/types.js";
 
 // Deletion and rename flows rewrite the project history in the app settings,
@@ -41,7 +42,7 @@ test("file links resolve line suffixes without changing file-tree paths or liter
   const project = mkdtempSync(join(home, "open-links-"));
   writeFileSync(join(project, "My Report.md"), "report");
   const opened: string[] = [];
-  const controller = new MainController(project, { ...denied, openPath: async path => { opened.push(path); } });
+  const controller = new MainController(project, { ...denied, openPath: async path => { opened.push(path); } }, new HostContext({ ...denied, openPath: async path => { opened.push(path); } }));
   await controller.invoke("app.openFileLink", { href: "./My%20Report.md:12" });
   assert.deepEqual(opened, [join(project, "My Report.md")]);
   await controller.invoke("app.openPath", { path: "My Report.md" });
@@ -78,7 +79,7 @@ test("explicit file links preserve outside absolute paths while workspace action
     writeFileSync(`${shadow}:12`, "different literal file");
   }
   const opened: string[] = [];
-  const controller = new MainController(project, { ...denied, openPath: async path => { opened.push(path); } });
+  const controller = new MainController(project, { ...denied, openPath: async path => { opened.push(path); } }, new HostContext({ ...denied, openPath: async path => { opened.push(path); } }));
   const initial = controller.project;
   await controller.invoke("app.openFileLink", { href: document });
   assert.equal(opened.at(-1), document);
@@ -110,10 +111,11 @@ test("a missing explicit file URL never opens a project file with the same name"
   const absolute = resolve(project, "/", name);
   assert.equal(existsSync(absolute), false);
   const opened: string[] = [];
-  const controller = new MainController(project, { ...denied, openPath: async path => {
+  const platform: Platform = { ...denied, openPath: async path => {
     if (!existsSync(path)) throw new Error(`Missing file: ${path}`);
     opened.push(path);
-  } });
+  } };
+  const controller = new MainController(project, platform, new HostContext(platform));
   await controller.invoke("app.openFileLink", { href: `/${name}` });
   assert.deepEqual(opened, [join(project, name)]);
   for (const suffix of ["", ":12", ":12#section"]) {
@@ -131,13 +133,13 @@ function attachRemote(
   const project: ProjectInfo = { name: "remote", path: "/remote", remote: { kind: "ssh", host: "remote" } };
   controller.project = project;
   const bundle = controller.settings.bundle();
-  controller.installSlot({ request, onEvent: () => () => {}, onDisconnect: () => () => {} } as never, project,
+  controller.pool.installSlot({ request, onEvent: () => () => {}, onDisconnect: () => () => {} } as never, project,
     effective ? { ...bundle, effective: { ...bundle.effective, ...effective } } : bundle);
 }
 
 test("revealing a session uses its project history without opening the project", async () => {
   const shown: string[] = [];
-  const controller = new MainController(root, { ...denied, showItemInFolder: path => { shown.push(path); } });
+  const controller = new MainController(root, { ...denied, showItemInFolder: path => { shown.push(path); } }, new HostContext({ ...denied, showItemInFolder: path => { shown.push(path); } }));
   const session = controller.files.list()[0]!;
   const record: ProjectGroup = { id: "other-project", project: { name: "other", path: root },
     sessions: [session], lastOpened: session.modified, connected: false };
@@ -163,7 +165,7 @@ test("revealing a session uses its project history without opening the project",
 });
 
 test("shell commands require main-process approval", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   let ran = false;
   controller.shell.run = async () => {
     ran = true;
@@ -180,12 +182,12 @@ test("shell confirmations remain pending across views until every request settle
   const project = mkdtempSync(join(home, "pending-shell-"));
   const approvals: Array<{ resolve(value: boolean): void; reject(error: Error): void }> = [];
   const platform = { ...denied, confirm: () => new Promise<boolean>((resolve, reject) => { approvals.push({ resolve, reject }); }) };
-  const owner = new MainController(project, platform);
-  const first = new MainController(project, platform, owner.host);
-  const second = new MainController(project, platform, owner.host);
+  const owner = new HostContext(platform);
+  const first = new MainController(project, platform, owner);
+  const second = new MainController(project, platform, owner);
   t.after(async () => {
-    await Promise.all([first, second, owner].map(controller => controller.closeAll()));
-    for (const controller of [first, second, owner]) { controller.projectRuntime.dispose(); controller.shell.dispose(); }
+    await Promise.all([first.closeAll(), second.closeAll(), owner.closeAll()]);
+    for (const controller of [first, second]) { controller.projectRuntime.dispose(); controller.shell.dispose(); }
   });
   for (const controller of [first, second])
     t.mock.method(controller.shell, "run", async () => { throw new Error("an unapproved command must not start"); });
@@ -204,7 +206,7 @@ test("shell confirmations remain pending across views until every request settle
 
 test("shell execution and startup failures release pending work", async t => {
   const project = mkdtempSync(join(home, "shell-lifecycle-"));
-  const controller = new MainController(project, { ...denied, confirm: async () => true });
+  const controller = new MainController(project, { ...denied, confirm: async () => true }, new HostContext({ ...denied, confirm: async () => true }));
   t.after(async () => { await controller.closeAll(); controller.projectRuntime.dispose(); controller.shell.dispose(); });
   const result = { id: "command", command: "fixture", output: "done", exitCode: 0, cancelled: false, truncated: false };
   let finish!: (value: typeof result) => void;
@@ -224,7 +226,7 @@ test("shell execution and startup failures release pending work", async t => {
 });
 
 test("interactive terminals open without a second confirmation", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   let ran = false;
   controller.shell.create = () => {
     ran = true;
@@ -238,7 +240,7 @@ test("interactive terminals open without a second confirmation", async () => {
 });
 
 test("session deletion requires main-process approval", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const session = controller.files.list()[0]!;
   let deleted = false;
   controller.files.deleteAt = () => {
@@ -253,7 +255,7 @@ test("session deletion requires main-process approval", async () => {
 });
 
 test("renderer-confirmed session deletion skips the native prompt", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const session = controller.files.list()[0]!;
   let deleted = false;
   controller.files.deleteAt = () => {
@@ -269,7 +271,7 @@ test("renderer-confirmed session deletion skips the native prompt", async () => 
 });
 
 test("local session rename reaches the local runtime", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const session = controller.files.list()[0]!;
   let renamed: { path: string; name: string } | undefined;
   controller.projectRuntime.rename = async (path, name) => {
@@ -282,7 +284,7 @@ test("local session rename reaches the local runtime", async () => {
 });
 
 test("remote session rename is forwarded to the remote host", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const calls: Array<{ route: string; input: unknown }> = [];
   attachRemote(controller, async (route, input) => {
     calls.push({ route, input });
@@ -300,7 +302,7 @@ test("remote session rename is forwarded to the remote host", async () => {
 });
 
 test("recommended extension package actions run on the active remote host", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const localCalls: unknown[] = [];
   const remoteCalls: Array<{ route: string; input: unknown }> = [];
   controller.projectRuntime.control = async (input) => {
@@ -328,7 +330,7 @@ test("recommended extension package actions run on the active remote host", asyn
   ]);
 });
 
-test("remote OAuth login runs on the desktop and only syncs models", async () => {  const controller = new MainController(root, denied);
+test("remote OAuth login runs on the desktop and only syncs models", async () => {  const controller = new MainController(root, denied, new HostContext(denied));
   const localCalls: unknown[] = [];
   const remoteCalls: Array<{ route: string; input: unknown }> = [];
   controller.projectRuntime.control = async (input) => {
@@ -359,7 +361,7 @@ test("remote OAuth login runs on the desktop and only syncs models", async () =>
 });
 
 test("remote OpenRouter refresh and login preserve personalized limits/prices and revoke old models", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const localCalls: unknown[] = [];
   const remoteCalls: Array<{ route: string; input: unknown }> = [];
   const first = { provider: "openrouter", id: "allowed-a", api: "openai-completions", contextWindow: 75000, maxTokens: 4096,
@@ -374,6 +376,7 @@ test("remote OpenRouter refresh and login preserve personalized limits/prices an
     remoteCalls.push({ route, input });
     return { ok: true };
   });
+  const brokerModels = () => controller.pool.brokerModelsFor(controller.pool.active()!.client);
   for (const model of [first, second]) {
     models = [model]; localCalls.length = 0; remoteCalls.length = 0;
     const input = model === first ? { action: "refreshModels" }
@@ -381,13 +384,13 @@ test("remote OpenRouter refresh and login preserve personalized limits/prices an
     await controller.invoke("agent.control", input);
     assert.deepEqual(localCalls, [input, { action: "getModels", broker: true }]);
     assert.deepEqual(remoteCalls, [{ route: "agent.control", input: { action: "setBrokerProviders", providers: ["openrouter"], models } }]);
-    assert.ok(controller.remoteBrokerModels.has(`openrouter\0${model.id}`));
+    assert.ok(brokerModels()?.has(`openrouter\0${model.id}`));
   }
-  assert.equal(controller.remoteBrokerModels.has("openrouter\0allowed-a"), false, "the previous key's model cannot remain broker-enabled");
+  assert.equal(brokerModels()?.has("openrouter\0allowed-a"), false, "the previous key's model cannot remain broker-enabled");
 });
 
 test("adding a remote custom model saves credentials on the desktop only", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const localCalls: unknown[] = [];
   const remoteCalls: unknown[] = [];
   const model = { provider: "local-llm", id: "custom-model", api: "openai-completions" };
@@ -431,7 +434,7 @@ test("adding a remote custom model saves credentials on the desktop only", async
 });
 
 test("WSL shell commands keep the local main-process approval boundary", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const calls: string[] = [];
   attachRemote(controller, async (route: string) => {
     calls.push(route);
@@ -450,7 +453,7 @@ test("WSL shell commands keep the local main-process approval boundary", async (
 test("an approved remote command or deletion reaches its host marked as confirmed", async () => {
   // The host has nobody to ask and refuses what was not confirmed, so the
   // desktop's decision has to travel with the request.
-  const controller = new MainController(root, { ...denied, async confirm() { return true; } });
+  const controller = new MainController(root, { ...denied, async confirm() { return true; } }, new HostContext({ ...denied, async confirm() { return true; } }));
   const forwarded: { route: string; input: unknown }[] = [];
   attachRemote(controller, async (route: string, input?: unknown) => {
     forwarded.push({ route, input });
@@ -467,7 +470,7 @@ test("an approved remote command or deletion reaches its host marked as confirme
 });
 
 test("remote interactive terminals open without a second confirmation", async () => {
-  const controller = new MainController(root, denied);
+  const controller = new MainController(root, denied, new HostContext(denied));
   const calls: string[] = [];
   attachRemote(controller, async (route: string) => {
     calls.push(route);
@@ -481,12 +484,8 @@ test("remote interactive terminals open without a second confirmation", async ()
 });
 
 test("remote terminals reject an invalid host response", async () => {
-  const controller = new MainController(root, {
-    ...denied,
-    async confirm() {
-      return true;
-    },
-  });
+  const platform = { ...denied, async confirm() { return true; } };
+  const controller = new MainController(root, platform, new HostContext(platform));
   attachRemote(controller, async () => undefined, { defaultProjectTrust: "always" });
 
   await assert.rejects(

@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { projectSession } from "../src/shared/session.js";
 import { projectId } from "../src/shared/types.js";
 import type { ProjectInfo, SessionSnapshot } from "../src/shared/types.js";
@@ -42,7 +43,7 @@ test("a connected remote project serves delegation, control and reads over the p
   const home = mkdtempSync(join(tmpdir(), "pix-remote-pixie-"));
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
-  const controller = new MainController(null, platform);
+  const controller = new MainController(null, platform, new HostContext(platform));
   t.after(async () => {
     await controller.pixie.close();
     if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;

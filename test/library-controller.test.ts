@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import type { ProjectGroup, ProjectInfo, SessionSummary } from "../src/shared/types.js";
 
 // Library routes write the profile sidecar and the remembered project history,
@@ -51,7 +52,7 @@ interface LibraryReply {
 }
 
 test("a remote workspace keeps the session list it already holds when a mark changes", async () => {
-  const controller = new MainController(null, platform);
+  const controller = new MainController(null, platform, new HostContext(platform));
   const remote: ProjectInfo = { name: "proj", path: "/remote/proj", remote: { kind: "ssh", host: "h" } };
   const remoteSession = summary("remote-1", "/remote/proj");
   controller.settings.rememberProject(remote, [remoteSession]);
@@ -72,7 +73,7 @@ test("a remote workspace keeps the session list it already holds when a mark cha
 });
 
 test("a local project still answers with the decorated live list", async () => {
-  const controller = new MainController(home, platform);
+  const controller = new MainController(home, platform, new HostContext(platform));
   const local = controller.project!;
   const localSession = summary("local-1", local.path);
   controller.settings.rememberProject(local, [localSession]);

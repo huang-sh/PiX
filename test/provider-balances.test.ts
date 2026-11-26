@@ -8,6 +8,7 @@ import { ProviderBalanceService, type BalanceProvider } from "../src/core/provid
 import { balanceQuery, type ProviderBalance } from "../src/shared/provider-balances.js";
 import { SettingsService } from "../src/core/settings.js";
 import { MainController } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import { isProjectRoute } from "../src/shared/remote-protocol.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
@@ -240,7 +241,7 @@ test("saving one provider's query preserves another window's provider query", t 
 test("controller balances work without a project, isolate auth failures and refresh only one provider", async t => {
   const home = mkdtempSync(join(tmpdir(), "pix-balance-controller-"));
   const previous = process.env.PIX_HOME; process.env.PIX_HOME = home;
-  const controller = new MainController(null, { ...headlessPlatform });
+  const controller = new MainController(null, { ...headlessPlatform }, new HostContext({ ...headlessPlatform }));
   t.after(async () => { await controller.closeAll(); if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous; rmSync(home, { recursive: true, force: true }); });
   const providers = ["configured", "unconfigured", "broken"];
   const modelRuntime = {
@@ -267,7 +268,7 @@ test("controller balances work without a project, isolate auth failures and refr
 test("a stalled SDK auth check times out without blocking healthy balance cards", async t => {
   const home = mkdtempSync(join(tmpdir(), "pix-balance-auth-timeout-"));
   const previous = process.env.PIX_HOME; process.env.PIX_HOME = home;
-  const controller = new MainController(null, { ...headlessPlatform });
+  const controller = new MainController(null, { ...headlessPlatform }, new HostContext({ ...headlessPlatform }));
   t.after(async () => { await controller.closeAll(); if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous; rmSync(home, { recursive: true, force: true }); });
   const runtime = createModels();
   let release!: () => void;

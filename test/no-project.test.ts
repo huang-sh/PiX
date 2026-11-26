@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MainController, type Platform } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 
 // Project-less controllers still construct the settings service against the
 // real home; keep every construction off the developer's profile.
@@ -36,7 +37,7 @@ const platform: Platform = {
 test("first run boots project-less and refuses project-scoped routes", async () => {
   const home = mkdtempSync(join(tmpdir(), "pix-noproject-"));
   try {
-    const controller = new MainController(null, platform);
+    const controller = new MainController(null, platform, new HostContext(platform));
     controller.settings.appPath = join(home, "settings.json");
     const boot = (await controller.invoke("app.bootstrap", {})) as {
       project: unknown;
@@ -95,7 +96,7 @@ test("picking a project opens it and records it as the last project", async () =
       async pickProject() {
         return project;
       },
-    });
+    }, new HostContext(platform));
     controller.settings.appPath = join(home, "settings.json");
     controller.sessions = async () => [];
     const boot = (await controller.invoke("app.pickProject", {})) as {
@@ -127,12 +128,12 @@ test("restoring the last project still works on later runs", async () => {
       async pickProject() {
         return project;
       },
-    });
+    }, new HostContext(platform));
     opening.settings.appPath = join(home, "settings.json");
     opening.sessions = async () => [];
     await opening.invoke("app.pickProject", {});
     // A fresh controller (next launch) restores the chosen project.
-    const next = new MainController(null, platform);
+    const next = new MainController(null, platform, new HostContext(platform));
     next.settings.appPath = join(home, "settings.json");
     next.sessions = async () => [];
     const boot = (await next.invoke("app.bootstrap", {})) as {

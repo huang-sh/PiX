@@ -9,6 +9,7 @@ import { getSystemMessageText, type SystemMessage } from "@earendil-works/pi-ai"
 import { GraphRuntime } from "../src/core/graph-runtime.js";
 import { PiRuntime } from "../src/core/pi-runtime.js";
 import { MainController } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { composeSystemPrompt, latestPromptOverride } from "../src/core/extensions/prompt-override.js";
@@ -240,7 +241,7 @@ test("controller defaults reach background projects, future sessions and shared 
   const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home;
   process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const controller = new MainController(cwd, { ...headlessPlatform });
+  const controller = new MainController(cwd, { ...headlessPlatform }, new HostContext({ ...headlessPlatform }));
   const view = new MainController(cwd, { ...headlessPlatform }, controller.host);
   t.after(async () => {
     await controller.closeAll(); view.detach(); controller.detach();

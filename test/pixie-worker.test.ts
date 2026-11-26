@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { getCurrentSystemPrompt, type Message } from "@earendil-works/pi-ai";
 import { PixieRpc, type PixiePlatform } from "../src/core/pixie-rpc.js";
 import { MainController } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { archiveProjectDirectory } from "../src/core/conversation-archive.js";
@@ -155,7 +156,7 @@ test("project switches start an isolated Pixie conversation with the SDK cwd and
   mkdirSync(skill, { recursive: true });
   writeFileSync(join(skill, "SKILL.md"), "---\nname: fixture-unreadable\ndescription: Local SDK skill fixture\n---\nPrivate instructions");
   const alpha = createProject("alpha"), beta = createProject("beta");
-  let controller = new MainController(alpha, headlessPlatform);
+  let controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
   t.after(async () => {
     await controller.closeAll();
     if (previous === undefined) delete process.env.PIX_HOME;
@@ -215,11 +216,11 @@ test("project switches start an isolated Pixie conversation with the SDK cwd and
   const newer = new Date(Date.now() + 60000);
   utimesSync(a.session.path, newer, newer); // A late review touches the inactive transcript.
   await controller.closeAll();
-  controller = new MainController(null, headlessPlatform);
+  controller = new MainController(null, headlessPlatform, new HostContext(headlessPlatform));
   controller.configure(beta);
   assert.equal((await send()).session.id, b.session.id, "same-project restart restores the last conversation");
   await controller.closeAll();
-  controller = new MainController(alpha, headlessPlatform);
+  controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
   assert.notEqual((await send()).session.id, b.session.id, "starting on another project begins fresh");
   await controller.invoke("pixie.switchSession", { path: b.session.path });
   assert.equal(prompt(await send()), prompt(b), "explicit history restore preserves the recorded cwd and index");
@@ -256,7 +257,7 @@ test("Pixie can retry an unavailable index, restore offline, and start after a t
   process.env.PIX_HOME = f.home;
   const project = join(f.home, "work");
   mkdirSync(project);
-  let controller = new MainController(project, headlessPlatform);
+  let controller = new MainController(project, headlessPlatform, new HostContext(headlessPlatform));
   t.after(async () => {
     await controller.closeAll();
     if (previous === undefined) delete process.env.PIX_HOME;
@@ -275,11 +276,11 @@ test("Pixie can retry an unavailable index, restore offline, and start after a t
   writeFileSync(original.session.path + ".canvas", "{");
   assert.equal((await send()).session.id, original.session.id);
   await controller.closeAll();
-  controller = new MainController(project, headlessPlatform);
+  controller = new MainController(project, headlessPlatform, new HostContext(headlessPlatform));
   unavailable();
   assert.equal((await send()).session.id, original.session.id);
   await controller.closeAll();
-  controller = new MainController(f.cwd, headlessPlatform);
+  controller = new MainController(f.cwd, headlessPlatform, new HostContext(headlessPlatform));
   const coldOffline = unavailable();
   const restored = await controller.invoke("pixie.switchSession", { path: original.session.path }) as SessionSnapshot;
   assert.equal(restored.session.id, original.session.id);
@@ -297,7 +298,7 @@ test("Pixie can retry an unavailable index, restore offline, and start after a t
   await controller.closeAll();
   appendFileSync(original.session.path, '{"type":');
   for (const route of ["pixie.ensure", "pixie.newSession"] as const) {
-    controller = new MainController(project, headlessPlatform);
+    controller = new MainController(project, headlessPlatform, new HostContext(headlessPlatform));
     const fresh = await controller.invoke(route) as SessionSnapshot;
     assert.notEqual(fresh.session.id, original.session.id);
     assert.ok(existsSync(original.session.path));

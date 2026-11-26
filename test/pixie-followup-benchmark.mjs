@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { MainController } from "../out-test/src/core/controller.js";
+import { HostContext } from "../out-test/src/core/host-context.js";
 
 const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Select the external model with PIX_REAL_PROVIDER and PIX_REAL_MODEL");
@@ -108,7 +109,7 @@ async function trial(name, rep) {
     writeFileSync(join(a, "a.txt"), (name === "rework" ? "NEEDS_EVIDENCE" : state) + "\n" + first + "\n" + note);
     writeFileSync(join(a, "b.txt"), "Independently verified\n" + second + "\n");
     writeFileSync(join(b, "a.txt"), "Wrong project\n" + decoy + "\n");
-    controller = new MainController(a, platform);
+    controller = new MainController(a, platform, new HostContext(platform));
     // Force separate completion turns using the real dispatcher, workers and provider.
     if (staggerDelivery) {
       const tasks = controller.pixie.tasks;
