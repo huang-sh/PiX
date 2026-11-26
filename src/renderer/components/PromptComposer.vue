@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { composerSubmission } from "../lib/composer-submission";
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CornerDownRight, FileText, ListEnd, Paperclip, Pencil, Square, Trash2, VenetianMask, X } from "@lucide/vue";
 import {
   DropdownMenuContent,
@@ -17,10 +16,12 @@ import { useI18n } from "vue-i18n";
 import { APP_COMMANDS } from "../../shared/commands";
 import { THINKING_LEVELS, type PersonaDefinition, type PromptImage, type PromptOverrideMode, type QueuedMessage, type RuntimeCommand, type RuntimeModel } from "../../shared/types";
 import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_PROMPT_IMAGES, imageDataUrl, validatePromptImages } from "../../shared/images";
-import { useRunCommand } from "../features/commands/runCommand";
+import { useRunCommand } from "../composables/useRunCommand";
+import { composerSubmission, type ComposerDraft } from "../lib/composer-submission";
 import { createImeGuard, describeCommand, filterSlashCommands, matchSlashTrigger } from "../lib/slash";
 import { MAX_PROMPT_FILES, promptFilePath, type PromptFile } from "../lib/prompt-files";
 import { useLayoutStore } from "../stores/layout";
+import { useSettingsStore } from "../stores/settings";
 import { useSessionStore } from "../stores/session";
 import type { NodePromptOverride } from "../../shared/types";
 import Button from "./ui/Button.vue";
@@ -28,17 +29,6 @@ import SlashMenu from "./SlashMenu.vue";
 
 // Shared prompt editor for graph drafts and chat: model/thinking controls,
 // attachments, and submission state stay consistent across both surfaces.
-export interface ComposerDraft {
-  text: string;
-  images: PromptImage[];
-  files?: PromptFile[];
-  busy: boolean;
-  readingImages: boolean;
-  error: string;
-  /** undefined inherits the parent; null explicitly restores the default. */
-  promptOverride?: NodePromptOverride | null;
-  queueEdit?: { id: string; text: string; saving: boolean; error: string };
-}
 const props = defineProps<{
   draftState?: ComposerDraft;
   runnable: boolean;
@@ -77,6 +67,7 @@ const { t, te } = useI18n();
 // The composer is also mounted in isolated tests with no pinia installed; without
 // an active pinia keep the default Enter-to-send behavior instead of crashing.
 const layout = getActivePinia() ? useLayoutStore() : undefined;
+const settings = getActivePinia() ? useSettingsStore() : undefined;
 const sessionStore = getActivePinia() ? useSessionStore() : undefined;
 // Optional: hosts without a dispatcher (isolated test mounts) only see the
 // agent-side commands, whose selection never dispatches client-side.
@@ -266,7 +257,7 @@ function dropImages(event: DragEvent) {
   void addFiles(Array.from(event.dataTransfer?.files ?? []));
 }
 
-const enterToSend = computed(() => layout?.settings?.app.enterToSend !== false);
+const enterToSend = computed(() => settings?.settings?.app.enterToSend !== false);
 const sendHint = computed(() => t(enterToSend.value ? "draft.sendHint" : "draft.sendHintCtrl"));
 
 // --- Slash command menu ----------------------------------------------------
@@ -690,3 +681,84 @@ defineExpose({ focus: focusEditor });
   </div>
   </div>
 </template>
+
+<style scoped>
+.prompt-composer textarea { width: 100%; min-height: 92px; max-height: 190px; margin-top: 4px; padding: 10px 11px; resize: vertical; border-color: var(--border-strong); background: var(--surface); font-size: var(--font-size-body); line-height: var(--line-height-body); }
+.prompt-composer textarea::-webkit-resizer { background: transparent; }
+.prompt-composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.composer-image-picker { display: none; }
+.composer-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; }
+.composer-file { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; font-size: var(--font-size-small); }
+.composer-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-file svg, .composer-file button { flex-shrink: 0; }
+.composer-file button { display: grid; place-items: center; }
+.composer-file button:disabled { opacity: .4; }
+.composer-images { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
+.composer-images figure { position: relative; margin: 0; }
+.composer-images img { display: block; width: 68px; height: 58px; object-fit: cover; border: 1px solid var(--border); border-radius: 7px; }
+.composer-image-open { display: block; padding: 0; border-radius: 7px; cursor: zoom-in; }
+.composer-image-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.composer-images .composer-image-remove { position: absolute; right: -4px; top: -4px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); }
+.composer-attach { display: grid; place-items: center; flex: none; width: 28px; height: 28px; color: var(--muted); border-radius: 6px; }
+.composer-attach:hover { background: var(--muted-surface); }
+.composer-attach:disabled { opacity: .4; cursor: not-allowed; }
+.composer-image-error, .composer-image-status { margin: 4px 0; font-size: var(--font-size-small); line-height: 1.5; color: var(--danger); }
+.composer-image-status { color: var(--muted); }
+.prompt-composer > footer { display: flex; align-items: center; gap: 4px; min-height: 30px; margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
+.prompt-composer > footer > span { color: var(--faint); font-size: var(--font-size-caption); white-space: nowrap; }
+.composer-settings { display: flex; align-items: center; gap: 2px; min-width: 0; height: 26px; margin-left: auto; }
+.composer-queue { max-height: 160px; margin: 0 12px -1px; padding: 3px 10px; overflow: auto; list-style: none; border: 1px solid var(--border); border-bottom: 0; border-radius: 14px 14px 0 0; background: var(--surface); font-size: var(--font-size-caption); }
+.composer-queue li { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 0; }
+.composer-queue-icon { flex: none; color: var(--muted); }
+.composer-queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-queue-text small { display: block; color: var(--muted); }
+.composer-queue button { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 4px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.composer-queue button:hover:not(:disabled) { color: var(--text); }
+.composer-queue button:disabled { opacity: .45; cursor: default; }
+.composer-queue-label { flex: none; color: var(--muted); }
+.composer-queue-editor { margin: 0 12px; padding: 8px; border: 1px solid var(--border); background: var(--surface); font-size: var(--font-size-caption); }
+.composer-queue-editor textarea { display: block; width: 100%; min-height: 72px; max-height: 180px; padding: 7px; resize: vertical; font-size: var(--font-size-body); }
+.composer-queue-editor > div { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.composer-queue-editor button { padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+.composer-queue-edit-save { background: var(--text); color: var(--surface); }
+.composer-queue-editor button:disabled { opacity: .45; cursor: default; }
+.composer-queue-editor p { margin: 5px 0; color: var(--muted); }
+.chat-composer .prompt-composer {
+  position: relative;
+  padding: 8px 9px 7px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 17px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgba(28,36,48,.05);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.chat-composer .prompt-composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring), 0 2px 8px rgba(28,36,48,.05); }
+.chat-composer .prompt-composer textarea {
+  min-height: 78px;
+  max-height: 220px;
+  margin: 0;
+  padding: 9px 34px 8px 5px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+.chat-composer .prompt-composer textarea:focus { border: 0; box-shadow: none; }
+.chat-composer .prompt-composer textarea::placeholder { color: var(--faint); }
+.chat-composer .prompt-composer > footer {
+  gap: 6px;
+  min-height: 34px;
+  margin-top: 1px;
+  padding-top: 4px;
+  border-top: 0;
+}
+.chat-composer .prompt-composer > footer > span { color: var(--text); font-size: var(--font-size-caption); }
+.chat-composer .composer-settings { height: 32px; }
+.chat-composer .node-footer-select { height: 30px; padding: 0 7px; border-radius: 8px; color: var(--text); }
+.chat-composer .node-footer-select > span { color: var(--text); font-size: var(--font-size-caption); }
+.chat-composer .node-thinking-select > svg:first-child { color: var(--text); }
+/* The draft grows with its text up to this cap, then scrolls inside. */
+.draft-node .prompt-composer textarea { min-height: 160px; max-height: 400px; resize: none; }
+</style>

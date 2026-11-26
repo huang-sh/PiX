@@ -3,12 +3,13 @@ import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { reactive } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
-import PromptComposer, { type ComposerDraft } from "../../src/renderer/components/PromptComposer.vue";
+import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
+import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
 import SystemPromptSection from "../../src/renderer/features/settings/SystemPromptSection.vue";
 import PersonasPanel from "../../src/renderer/features/settings/PersonasPanel.vue";
 import BranchContextPanel from "../../src/renderer/features/branch-context/BranchContextPanel.vue";
 import { useSessionStore } from "../../src/renderer/stores/session";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import { projectSession } from "../../src/shared/session";
@@ -24,7 +25,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 function setup() {
-  const session = useSessionStore(), layout = useLayoutStore();
+  const session = useSessionStore();
   const entries = [
     { type: "message", id: "u1", parentId: null, timestamp: "", message: { role: "user", content: "first" } },
     { type: "message", id: "u2", parentId: "u1", timestamp: "", message: { role: "user", content: "second" } },
@@ -34,8 +35,8 @@ function setup() {
   projection.activePromptOverride = { mode: "replace", name: "reviewer" };
   session.current = { session: { id: "review", path: "review.jsonl" }, entries, projection,
     runtime: { available: true, isStreaming: false }, graph: { id: "review.jsonl", epoch: "one", revision: 1, runs: [] } } as SessionSnapshot;
-  layout.settings = { app: { personas: [{ name: "reviewer", text: "Review code" }] } } as SettingsBundle;
-  return { session, layout };
+  useSettingsStore().settings = { app: { personas: [{ name: "reviewer", text: "Review code" }] } } as SettingsBundle;
+  return { session };
 }
 
 it("keeps the persona picker on main, historical and side-branch drafts with correct inheritance", async () => {
@@ -113,11 +114,10 @@ it("snapshots explicit personas in promptAt and distinguishes inherit from off",
 });
 
 it("renders each editable section once and refreshes the effective preview after saving", async () => {
-  const layout = useLayoutStore();
-  layout.settings = { app: { promptCustomization: { preamble: "Custom preamble" } } } as SettingsBundle;
+  useSettingsStore().settings = { app: { promptCustomization: { preamble: "Custom preamble" } } } as SettingsBundle;
   const value: SystemPromptPreview = { text: "Custom preamble", preamble: "Custom preamble", sections: [{ name: "rules", content: "<docs>\nExample\n</docs>" }] };
   const preview = vi.spyOn(useSessionStore(), "promptPreview").mockResolvedValue(value);
-  const save = vi.spyOn(layout, "updateAppSettings").mockResolvedValue();
+  const save = vi.spyOn(useSettingsStore(), "update").mockResolvedValue();
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } });
   await flushPromises();
   expect(wrapper.findAll('[data-prompt-block="preamble"]')).toHaveLength(1);
@@ -125,7 +125,7 @@ it("renders each editable section once and refreshes the effective preview after
   await wrapper.get('[data-prompt-block="rules"] button').trigger("click");
   await wrapper.get("textarea").setValue("New rules");
   await wrapper.get("form").trigger("submit"); await flushPromises();
-  expect(save).toHaveBeenCalledWith({ promptCustomization: { preamble: "Custom preamble", rules: "New rules" } });
+  expect(save).toHaveBeenCalledWith("app", { promptCustomization: { preamble: "Custom preamble", rules: "New rules" } });
   expect(preview).toHaveBeenCalledTimes(2);
 });
 
@@ -149,7 +149,7 @@ it.each(["preamble", "rules", "docs"])("opens the %s editor inside its section a
 
 it("surfaces synchronization failures from saving settings", async () => {
   vi.spyOn(useSessionStore(), "promptPreview").mockResolvedValue({ text: "Stock", preamble: "Stock", sections: [] });
-  vi.spyOn(useLayoutStore(), "updateAppSettings").mockRejectedValue(new Error("remote sync failed"));
+  vi.spyOn(useSettingsStore(), "update").mockRejectedValue(new Error("remote sync failed"));
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } });
   await flushPromises();
   await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
@@ -163,7 +163,7 @@ it.each(["prompt", "persona"])("does not submit a %s twice while its save is pen
   vi.spyOn(useSessionStore(), "promptPreview").mockResolvedValue({ text: "Stock", preamble: "Stock", sections: [] });
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
-  const save = vi.spyOn(useLayoutStore(), "updateAppSettings").mockReturnValue(pending);
+  const save = vi.spyOn(useSettingsStore(), "update").mockReturnValue(pending);
   const wrapper = mount(kind === "prompt" ? SystemPromptSection : PersonasPanel, { global: { plugins: [i18n] } });
   await flushPromises();
   if (kind === "prompt") await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
@@ -182,12 +182,12 @@ it.each(["prompt", "persona"])("does not submit a %s twice while its save is pen
 });
 
 it("does not replace the saved prompt preview with an older pending response", async () => {
-  useLayoutStore().settings = { app: { promptCustomization: { preamble: "Original" } } } as SettingsBundle;
+  useSettingsStore().settings = { app: { promptCustomization: { preamble: "Original" } } } as SettingsBundle;
   let finish!: (value: SystemPromptPreview) => void;
   const pending = new Promise<SystemPromptPreview>(resolve => { finish = resolve; });
   vi.spyOn(useSessionStore(), "promptPreview").mockReturnValueOnce(pending)
     .mockResolvedValue({ text: "New", preamble: "New", sections: [] });
-  vi.spyOn(useLayoutStore(), "updateAppSettings").mockResolvedValue();
+  vi.spyOn(useSettingsStore(), "update").mockResolvedValue();
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } });
   await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
   await wrapper.get('textarea').setValue("New");
@@ -198,10 +198,10 @@ it("does not replace the saved prompt preview with an older pending response", a
 });
 
 it("copies an Agent prompt into the preamble editor and saves only that section", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.promptCustomization = { rules: "Keep rules", docs: "Keep docs" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.promptCustomization = { rules: "Keep rules", docs: "Keep docs" };
   const preview = vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Stock", preamble: "Stock", sections: [] });
-  const save = vi.spyOn(layout, "updateAppSettings").mockResolvedValue();
+  const save = vi.spyOn(useSettingsStore(), "update").mockResolvedValue();
   const wrapper = mount(SystemPromptSection, { attachTo: document.body, global: { plugins: [i18n] } });
   await flushPromises();
   expect(wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text).toBe("Default preamble");
@@ -214,17 +214,17 @@ it("copies an Agent prompt into the preamble editor and saves only that section"
   await wrapper.get('textarea').setValue("Review code carefully");
   expect(wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text).toBe("Custom preamble");
   await wrapper.get('form').trigger("submit"); await flushPromises();
-  expect(save).toHaveBeenCalledWith({ promptCustomization: { preamble: "Review code carefully", preamblePersona: null, rules: "Keep rules", docs: "Keep docs" } });
-  expect(layout.settings!.app.personas).toEqual([{ name: "reviewer", text: "Review code" }]);
+  expect(save).toHaveBeenCalledWith("app", { promptCustomization: { preamble: "Review code carefully", preamblePersona: null, rules: "Keep rules", docs: "Keep docs" } });
+  expect(useSettingsStore().settings!.app.personas).toEqual([{ name: "reviewer", text: "Review code" }]);
   expect(preview).toHaveBeenCalledTimes(2);
 });
 
 it("updates the preamble choices with the library and preserves other unsaved sections", async () => {
-  const { layout, session } = setup();
+  const { session } = setup();
   vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Stock", preamble: "Stock", sections: [] });
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } });
   await flushPromises();
-  layout.settings!.app.personas!.push({ name: "writer", text: "Write prose" });
+  useSettingsStore().settings!.app.personas!.push({ name: "writer", text: "Write prose" });
   await flushPromises();
   expect(wrapper.get('[data-prompt-persona]').findAll('option').map(option => option.text())).toContain("writer");
   await wrapper.get('[data-prompt-block="rules"] button').trigger("click");
@@ -236,14 +236,14 @@ it("updates the preamble choices with the library and preserves other unsaved se
 });
 
 it("keeps the selected prompt name after saving and shows custom or default state accurately", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.promptCustomization = { rules: "Keep rules", docs: "Keep docs" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.promptCustomization = { rules: "Keep rules", docs: "Keep docs" };
   vi.spyOn(session, "promptPreview").mockImplementation(async () => {
-    const preamble = layout.settings!.app.promptCustomization?.preamble ?? "Stock";
+    const preamble = useSettingsStore().settings!.app.promptCustomization?.preamble ?? "Stock";
     return { text: preamble, preamble, sections: [] };
   });
-  vi.spyOn(layout, "updateAppSettings").mockImplementation(async patch => {
-    Object.assign(layout.settings!.app, patch);
+  vi.spyOn(useSettingsStore(), "update").mockImplementation(async (_scope, patch) => {
+    Object.assign(useSettingsStore().settings!.app, patch);
   });
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } });
   await flushPromises();
@@ -265,31 +265,31 @@ it("keeps the selected prompt name after saving and shows custom or default stat
   await flushPromises();
   expect(select().selectedOptions[0]?.text).toBe("Default preamble");
   expect(wrapper.get('[data-prompt-block="preamble"] pre').text()).toBe("Stock");
-  expect(layout.settings!.app.promptCustomization).toEqual({ rules: "Keep rules", docs: "Keep docs" });
+  expect(useSettingsStore().settings!.app.promptCustomization).toEqual({ rules: "Keep rules", docs: "Keep docs" });
 });
 
 it("restores the default from a custom draft even when the prompt library is empty", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.personas = [];
-  layout.settings!.app.promptCustomization = { preamble: "Saved custom persona", rules: "Keep rules" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.personas = [];
+  useSettingsStore().settings!.app.promptCustomization = { preamble: "Saved custom persona", rules: "Keep rules" };
   vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Stock", preamble: "Stock", sections: [] });
-  const save = vi.spyOn(layout, "updateAppSettings").mockImplementation(async patch => { Object.assign(layout.settings!.app, patch); });
+  const save = vi.spyOn(useSettingsStore(), "update").mockImplementation(async (_scope, patch) => { Object.assign(useSettingsStore().settings!.app, patch); });
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } });
   await flushPromises();
   await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
   await wrapper.get('textarea').setValue("Unsaved custom persona");
   expect(wrapper.get('[data-prompt-persona]').attributes('disabled')).toBeUndefined();
   await wrapper.get('[data-prompt-persona]').setValue(""); await flushPromises();
-  expect(save).toHaveBeenCalledWith({ promptCustomization: { rules: "Keep rules" } });
+  expect(save).toHaveBeenCalledWith("app", { promptCustomization: { rules: "Keep rules" } });
   expect(wrapper.find('textarea').exists()).toBe(false);
   expect(wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text).toBe("Default preamble");
 });
 
 it("keeps the selected persona when restoring default fails", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.promptCustomization = { preamble: "Review code" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.promptCustomization = { preamble: "Review code" };
   vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Review code", preamble: "Review code", sections: [] });
-  vi.spyOn(layout, "updateAppSettings").mockRejectedValue(new Error("remote sync failed"));
+  vi.spyOn(useSettingsStore(), "update").mockRejectedValue(new Error("remote sync failed"));
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } });
   await flushPromises();
   await wrapper.get('[data-prompt-persona]').setValue(""); await flushPromises();
@@ -298,14 +298,14 @@ it("keeps the selected persona when restoring default fails", async () => {
 });
 
 it("preserves the chosen name for identical prompt texts through save, reopening and cancel", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.personas = [{ name: "first", text: "Same body" }, { name: "second", text: "Same body" }];
-  layout.settings!.app.promptCustomization = { rules: "Keep rules" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.personas = [{ name: "first", text: "Same body" }, { name: "second", text: "Same body" }];
+  useSettingsStore().settings!.app.promptCustomization = { rules: "Keep rules" };
   vi.spyOn(session, "promptPreview").mockImplementation(async () => {
-    const preamble = layout.settings!.app.promptCustomization?.preamble ?? "Stock";
+    const preamble = useSettingsStore().settings!.app.promptCustomization?.preamble ?? "Stock";
     return { text: preamble, preamble, sections: [] };
   });
-  const save = vi.spyOn(layout, "updateAppSettings").mockImplementation(async patch => { Object.assign(layout.settings!.app, patch); });
+  const save = vi.spyOn(useSettingsStore(), "update").mockImplementation(async (_scope, patch) => { Object.assign(useSettingsStore().settings!.app, patch); });
   const create = () => mount(SystemPromptSection, { global: { plugins: [i18n] } });
   let wrapper = create(); await flushPromises();
   const selected = () => wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text;
@@ -313,7 +313,7 @@ it("preserves the chosen name for identical prompt texts through save, reopening
   expect(selected()).toBe("second");
   expect(wrapper.get('[data-prompt-persona]').findAll('option').map(option => option.text())).toEqual(["Default preamble", "first", "second"]);
   await wrapper.get('form').trigger("submit"); await flushPromises();
-  expect(save).toHaveBeenCalledWith({ promptCustomization: { preamble: "Same body", preamblePersona: "second", rules: "Keep rules" } });
+  expect(save).toHaveBeenCalledWith("app", { promptCustomization: { preamble: "Same body", preamblePersona: "second", rules: "Keep rules" } });
   wrapper.unmount(); wrapper = create(); await flushPromises();
   expect(selected()).toBe("second");
   await wrapper.get('[data-prompt-persona]').setValue("persona:first"); await flushPromises();
@@ -324,14 +324,14 @@ it("preserves the chosen name for identical prompt texts through save, reopening
   await wrapper.get('textarea').setValue("Handwritten text");
   expect(selected()).toBe("Custom preamble");
   await wrapper.get('form').trigger("submit"); await flushPromises();
-  expect(layout.settings!.app.promptCustomization).toEqual({ preamble: "Handwritten text", preamblePersona: null, rules: "Keep rules" });
+  expect(useSettingsStore().settings!.app.promptCustomization).toEqual({ preamble: "Handwritten text", preamblePersona: null, rules: "Keep rules" });
 });
 
 it("keeps an untouched default dynamic while editing and saving", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.promptCustomization = { rules: "Keep rules" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.promptCustomization = { rules: "Keep rules" };
   const preview = vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Stock", preamble: "Stock", sections: [] });
-  const save = vi.spyOn(layout, "updateAppSettings").mockImplementation(async patch => { Object.assign(layout.settings!.app, patch); });
+  const save = vi.spyOn(useSettingsStore(), "update").mockImplementation(async (_scope, patch) => { Object.assign(useSettingsStore().settings!.app, patch); });
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } }); await flushPromises();
   const selected = () => wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text;
   await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
@@ -343,67 +343,66 @@ it("keeps an untouched default dynamic while editing and saving", async () => {
   expect(selected()).toBe("Default preamble");
   expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe("Stock");
   await wrapper.get('form').trigger("submit"); await flushPromises();
-  expect(save).toHaveBeenCalledWith({ promptCustomization: { rules: "Keep rules" } });
+  expect(save).toHaveBeenCalledWith("app", { promptCustomization: { rules: "Keep rules" } });
   expect(wrapper.get('[data-prompt-block="preamble"] pre').text()).toBe("New stock");
 });
 
 it("keeps a removed source custom after saving, reopening and later library changes", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.personas = [{ name: "first", text: "Same body" }, { name: "second", text: "Same body" }];
-  layout.settings!.app.promptCustomization = { preamble: "Same body", preamblePersona: "second" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.personas = [{ name: "first", text: "Same body" }, { name: "second", text: "Same body" }];
+  useSettingsStore().settings!.app.promptCustomization = { preamble: "Same body", preamblePersona: "second" };
   vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Same body", preamble: "Same body", sections: [] });
-  vi.spyOn(layout, "updateAppSettings").mockImplementation(async patch => { Object.assign(layout.settings!.app, patch); });
+  vi.spyOn(useSettingsStore(), "update").mockImplementation(async (_scope, patch) => { Object.assign(useSettingsStore().settings!.app, patch); });
   const create = () => mount(SystemPromptSection, { global: { plugins: [i18n] } });
   let wrapper = create(); await flushPromises();
   const selected = () => wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text;
   expect(selected()).toBe("second");
   await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
-  layout.settings!.app.personas.pop(); await flushPromises();
+  useSettingsStore().settings!.app.personas.pop(); await flushPromises();
   expect(selected()).toBe("Custom preamble");
   expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe("Same body");
   await wrapper.get('form').trigger("submit"); await flushPromises();
   expect(selected()).toBe("Custom preamble");
-  expect(layout.settings!.app.promptCustomization).toEqual({ preamble: "Same body", preamblePersona: null });
+  expect(useSettingsStore().settings!.app.promptCustomization).toEqual({ preamble: "Same body", preamblePersona: null });
   wrapper.unmount(); wrapper = create(); await flushPromises();
   expect(selected()).toBe("Custom preamble");
-  layout.settings!.app.personas.push({ name: "second", text: "Same body" }); await flushPromises();
+  useSettingsStore().settings!.app.personas.push({ name: "second", text: "Same body" }); await flushPromises();
   expect(selected()).toBe("Custom preamble");
   await wrapper.get('[data-prompt-persona]').setValue("persona:first"); await flushPromises();
   await wrapper.get('form').trigger("submit"); await flushPromises();
   expect(selected()).toBe("first");
-  expect(layout.settings!.app.promptCustomization.preamblePersona).toBe("first");
+  expect(useSettingsStore().settings!.app.promptCustomization.preamblePersona).toBe("first");
   await wrapper.get('[data-prompt-persona]').setValue(""); await flushPromises();
   expect(selected()).toBe("Default preamble");
-  expect(layout.settings!.app.promptCustomization).toEqual({});
+  expect(useSettingsStore().settings!.app.promptCustomization).toEqual({});
 });
 
 it("does not infer a persona for explicitly custom text that matches a library prompt", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.promptCustomization = { preamble: "Handwritten text", preamblePersona: null };
+  const { session } = setup();
+  useSettingsStore().settings!.app.promptCustomization = { preamble: "Handwritten text", preamblePersona: null };
   vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Handwritten text", preamble: "Handwritten text", sections: [] });
-  vi.spyOn(layout, "updateAppSettings").mockImplementation(async patch => { Object.assign(layout.settings!.app, patch); });
+  vi.spyOn(useSettingsStore(), "update").mockImplementation(async (_scope, patch) => { Object.assign(useSettingsStore().settings!.app, patch); });
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } }); await flushPromises();
   await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
   await wrapper.get('textarea').setValue("Review code");
   await wrapper.get('form').trigger("submit"); await flushPromises();
   expect(wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text).toBe("Custom preamble");
-  expect(layout.settings!.app.promptCustomization).toEqual({ preamble: "Review code", preamblePersona: null });
+  expect(useSettingsStore().settings!.app.promptCustomization).toEqual({ preamble: "Review code", preamblePersona: null });
 });
 
 it("still recognizes an unambiguous legacy preamble without provenance", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.promptCustomization = { preamble: "Review code" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.promptCustomization = { preamble: "Review code" };
   vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Review code", preamble: "Review code", sections: [] });
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } }); await flushPromises();
   expect(wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text).toBe("reviewer");
 });
 
 it("sends cloneable prompt libraries when creating, editing and deleting among multiple entries", async () => {
-  const layout = useLayoutStore();
   const stored = { app: { language: "en", theme: "light", density: "comfortable", personas: [
     { name: "first", text: "First body" }, { name: "second", text: "Second body" },
   ] }, piGlobal: {}, piProject: {}, effective: {}, paths: {} } as SettingsBundle;
-  layout.settings = structuredClone(stored);
+  useSettingsStore().settings = structuredClone(stored);
   vi.mocked(desktop.invoke).mockImplementation(async (route, raw) => {
     if (route !== "settings.update") return {};
     // Electron's IPC rejects Vue proxies, even when nested inside a plain array.
@@ -416,31 +415,31 @@ it("sends cloneable prompt libraries when creating, editing and deleting among m
   await wrapper.get('[data-persona-text]').setValue("Edited body");
   await wrapper.get('form').trigger("submit"); await flushPromises();
   expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-  expect(layout.settings!.app.personas).toEqual([{ name: "first", text: "Edited body" }, { name: "second", text: "Second body" }]);
+  expect(useSettingsStore().settings!.app.personas).toEqual([{ name: "first", text: "Edited body" }, { name: "second", text: "Second body" }]);
   await wrapper.get('[data-persona-new]').trigger("click");
   await wrapper.get('[data-persona-name]').setValue("third");
   await wrapper.get('[data-persona-text]').setValue("Third body");
   await wrapper.get('form').trigger("submit"); await flushPromises();
   expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-  expect(layout.settings!.app.personas?.map(persona => persona.name)).toEqual(["first", "second", "third"]);
+  expect(useSettingsStore().settings!.app.personas?.map(persona => persona.name)).toEqual(["first", "second", "third"]);
   await wrapper.get('[data-persona-delete="second"]').trigger("click");
   await wrapper.get('[data-persona-delete="second"]').trigger("click"); await flushPromises();
   expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-  expect(layout.settings!.app.personas).toEqual([{ name: "first", text: "Edited body" }, { name: "third", text: "Third body" }]);
+  expect(useSettingsStore().settings!.app.personas).toEqual([{ name: "first", text: "Edited body" }, { name: "third", text: "Third body" }]);
 });
 
 it("retains the chosen duplicate prompt draft after a failed save", async () => {
-  const { layout, session } = setup();
-  layout.settings!.app.personas = [{ name: "first", text: "Same body" }, { name: "second", text: "Same body" }];
-  layout.settings!.app.promptCustomization = { preamble: "Same body", preamblePersona: "first" };
+  const { session } = setup();
+  useSettingsStore().settings!.app.personas = [{ name: "first", text: "Same body" }, { name: "second", text: "Same body" }];
+  useSettingsStore().settings!.app.promptCustomization = { preamble: "Same body", preamblePersona: "first" };
   vi.spyOn(session, "promptPreview").mockResolvedValue({ text: "Same body", preamble: "Same body", sections: [] });
-  vi.spyOn(layout, "updateAppSettings").mockRejectedValue(new Error("save failed"));
+  vi.spyOn(useSettingsStore(), "update").mockRejectedValue(new Error("save failed"));
   const wrapper = mount(SystemPromptSection, { global: { plugins: [i18n] } }); await flushPromises();
   await wrapper.get('[data-prompt-persona]').setValue("persona:second"); await flushPromises();
   await wrapper.get('form').trigger("submit"); await flushPromises();
   expect(wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text).toBe("second");
   expect(wrapper.get('[role="alert"]').text()).toContain("save failed");
-  expect(layout.settings!.app.promptCustomization.preamblePersona).toBe("first");
+  expect(useSettingsStore().settings!.app.promptCustomization.preamblePersona).toBe("first");
   await wrapper.get('form button[type="button"]').trigger("click");
   expect(wrapper.get<HTMLSelectElement>('[data-prompt-persona]').element.selectedOptions[0]?.text).toBe("first");
 });

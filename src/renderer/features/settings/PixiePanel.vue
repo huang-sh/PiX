@@ -7,7 +7,8 @@ import type { PixiePromptCustomization } from "../../../shared/types";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
 import { usePixieStore } from "../../stores/pixie";
-import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 import type { Row } from "./use-settings-draft";
 import SettingRow from "./SettingRow.vue";
@@ -15,7 +16,8 @@ import SettingRow from "./SettingRow.vue";
 const { t } = useI18n();
 const pixie = usePixieStore();
 const session = useSessionStore();
-const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 const clearing = ref(false);
 // The prompt is fully customizable: the identity line, optional <rules>/<docs>
 // sections, or the entire text verbatim in full-replacement mode. Empty fields
@@ -47,7 +49,7 @@ function cancelEdit() {
 // draft resets only when the saved prompt itself changed — unsaved edits
 // survive anything else. A local save adopts the normalized result.
 let adopted: PixiePromptCustomization | undefined;
-watch(() => layout.settings?.app.pixie?.prompt, saved => {
+watch(() => settings.settings?.app.pixie?.prompt, saved => {
   if (saved?.identity === adopted?.identity && saved?.rules === adopted?.rules
     && saved?.docs === adopted?.docs && saved?.full === adopted?.full) return;
   adopted = saved;
@@ -65,7 +67,7 @@ const fullMode = computed({
     void startEdit(on ? "full" : "identity", backup);
   },
 });
-const personas = computed(() => layout.settings?.app.personas ?? []);
+const personas = computed(() => settings.settings?.app.personas ?? []);
 
 function seedIdentity(event: Event) {
   const select = event.target as HTMLSelectElement;
@@ -134,13 +136,13 @@ async function savePrompt() {
           docs: draft.value.docs?.trim() && draft.value.docs.trim() !== PIXIE_DOCS.trim() ? draft.value.docs.trim() : null,
           full: null,
         };
-    await layout.updateAppSettings({ pixie: { prompt } });
+    await settings.update("app", { pixie: { prompt } });
     await desktop.invoke("pixie.reload");
-    draft.value = { ...layout.settings?.app.pixie?.prompt };
+    draft.value = { ...settings.settings?.app.pixie?.prompt };
     editing.value = null;
-    layout.showNotice(t("settings.pixiePromptApplied"));
+    notice.showNotice(t("settings.pixiePromptApplied"));
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   } finally {
     promptSaving.value = false;
   }
@@ -196,9 +198,9 @@ async function clearHistory() {
     const result = await desktop.invoke("pixie.clearHistory");
     if (result && "projection" in result) pixie.applySnapshot(result);
     else if (result?.cancelled) return;
-    layout.showNotice(t("settings.pixieCleared"));
+    notice.showNotice(t("settings.pixieCleared"));
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   } finally {
     clearing.value = false;
   }
@@ -234,12 +236,12 @@ async function clearHistory() {
         <article v-for="name in sections" :key="name" class="prompt-block" :data-pixie-prompt-block="name">
           <header>
             <strong>{{ t(`settings.${labels[name]}`) }}</strong>
-            <span class="prompt-badge" :class="{ 'is-dynamic': !layout.settings?.app.pixie?.prompt?.[name] }">
-              {{ t(layout.settings?.app.pixie?.prompt?.[name] ? "settings.promptCustomized" : "settings.pixiePromptBuiltin") }}
+            <span class="prompt-badge" :class="{ 'is-dynamic': !settings.settings?.app.pixie?.prompt?.[name] }">
+              {{ t(settings.settings?.app.pixie?.prompt?.[name] ? "settings.promptCustomized" : "settings.pixiePromptBuiltin") }}
             </span>
             <span class="prompt-block-actions">
               <Button v-if="!editing" variant="ghost" size="icon" :title="t('settings.promptCustomize')" :disabled="promptSaving" :data-pixie-edit="name" @click="startEdit(name)"><Pencil :size="13" /></Button>
-              <Button v-if="layout.settings?.app.pixie?.prompt?.[name]" variant="ghost" size="icon" :title="t('settings.promptReset')" :disabled="promptSaving || !!editing" :data-pixie-reset="name" @click="resetPrompt(name)"><RotateCcw :size="13" /></Button>
+              <Button v-if="settings.settings?.app.pixie?.prompt?.[name]" variant="ghost" size="icon" :title="t('settings.promptReset')" :disabled="promptSaving || !!editing" :data-pixie-reset="name" @click="resetPrompt(name)"><RotateCcw :size="13" /></Button>
             </span>
           </header>
           <label v-if="name === 'identity' && personas.length" class="prompt-persona-picker">

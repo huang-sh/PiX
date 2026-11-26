@@ -2,6 +2,7 @@
 import { Check, Copy, CircleAlert } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { copyText } from "../api";
 
 const props = defineProps<{ text: string }>();
 const { t } = useI18n();
@@ -15,8 +16,7 @@ async function copy() {
   clearTimeout(reset);
   busy.value = true;
   try {
-    if (window.pix?.copy) await window.pix.copy(props.text);
-    else await navigator.clipboard.writeText(props.text);
+    await copyText(props.text);
     status.value = "copied";
   } catch {
     status.value = "copyFailed";

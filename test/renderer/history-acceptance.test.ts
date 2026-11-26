@@ -40,8 +40,8 @@ async function boot() {
   setActivePinia(createPinia());
   const history = await import("../../src/renderer/experimental/history/store");
   const session = await import("../../src/renderer/stores/session");
-  const { useLayoutStore } = await import("../../src/renderer/stores/layout");
-  useLayoutStore().settings = { app: { experimentalHistory: true } } as never;
+  const { useSettingsStore } = await import("../../src/renderer/stores/settings");
+  useSettingsStore().settings = { app: { experimentalHistory: true } } as never;
   return { history, store: session.useSessionStore() };
 }
 

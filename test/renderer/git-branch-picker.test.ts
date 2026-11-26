@@ -6,7 +6,7 @@ import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 import { useSessionStore } from "../../src/renderer/stores/session";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import type { FileDocument, GitStatus, SessionSnapshot } from "../../src/shared/types";
 
 const git: GitStatus = { available: true, branch: "main", changes: [], ahead: 0, behind: 0, clean: true };
@@ -64,7 +64,7 @@ it("blocks running tasks and unsaved editors, and reports Git failures without c
   await wrapper.get("button").trigger("click"); await flushPromises();
   (document.querySelector('[data-git-branch="feature/Next"]') as HTMLElement).click();
   await flushPromises();
-  expect(useLayoutStore().notice?.message).toContain("would be overwritten");
+  expect(useNoticeStore().notice?.message).toContain("would be overwritten");
   expect(workspace.git.branch).toBe("main");
   expect(workspace.gitSwitching).toBe(false);
   wrapper.unmount();

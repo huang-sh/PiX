@@ -1,10 +1,10 @@
 import { computed } from "vue";
-import { useLayoutStore } from "../../stores/layout";
+import { useSettingsStore } from "../../stores/settings";
 
 /**
  * Runtime switch for the experimental operation-history module. Reads the
  * persisted setting so a save in the settings page applies immediately.
  */
 export const historyEnabled = computed(
-  () => useLayoutStore().settings?.app.experimentalHistory === true,
+  () => useSettingsStore().settings?.app.experimentalHistory === true,
 );

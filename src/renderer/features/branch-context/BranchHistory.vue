@@ -139,4 +139,10 @@ const { t } = useI18n();
 <style scoped>
 .nested-tools { margin: 8px 0 0 16px; padding-left: 10px; border-left: 1px solid var(--border); }
 .nested-tools small { color: var(--muted); }
+
+.branch-message.user > .copy-button { display: flex; margin-left: auto; }
+.message-actions { display: flex; align-items: center; gap: 2px; }
+.branch-message.user > .message-actions { justify-content: flex-end; }
+.chat-turn { margin-bottom: 4px; }
+.chat-turn:has(> .file-changes) + .chat-turn { margin-top: 24px; }
 </style>

@@ -1,43 +1,20 @@
 import { createPinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { toRaw } from "vue";
-import type { LayoutState, SettingsBundle } from "../../src/shared/types";
-import { desktop } from "../../src/renderer/api";
-import { NOTICE_AUTO_DISMISS_MS, useLayoutStore } from "../../src/renderer/stores/layout";
-
-const settings = {
-  app: {
-    language: "system",
-    theme: "system",
-    density: "comfortable",
-    confirmDestructiveActions: true,
-    browserHome: "https://pi.dev",
-    openLastSessionOnStartup: false,
-    enterToSend: true,
-    openLinksInApp: true,
-    closeToTray: true,
-    canvasDotGrid: true,
-    canvasDotGridSpacing: 24,
-    canvasDotGridDotSize: 4,
-  },
-  piGlobal: {},
-  piProject: {},
-  effective: {},
-  paths: { app: "", global: "", project: "" },
-} satisfies SettingsBundle;
+import type { LayoutState } from "../../src/shared/types";
+import { useLayoutStore } from "../../src/renderer/stores/layout";
 
 describe("layout store", () => {
   beforeEach(() => setActivePinia(createPinia()));
-  afterEach(() => vi.useRealTimers());
 
   it("restores activity bar mode and defaults older layouts to pinned", async () => {
     const layout = useLayoutStore();
     const saved = structuredClone(toRaw(layout.layout));
     delete saved.activityBarPinned;
-    layout.hydrate(settings, saved);
+    layout.hydrate(saved);
     expect(layout.layout.activityBarPinned).toBe(true);
     await layout.setActivityBarPinned(false);
-    layout.hydrate(settings, structuredClone(toRaw(layout.layout)));
+    layout.hydrate(structuredClone(toRaw(layout.layout)));
     expect(layout.layout.activityBarPinned).toBe(false);
   });
 
@@ -61,21 +38,16 @@ describe("layout store", () => {
     expect(layout.layout.collapsed.chat).toBe(false);
   });
 
-  it("folds an app-settings write back so the form's full save keeps the key", async () => {
+  it("leaves Pixie mode together with its canvas preview", () => {
     const layout = useLayoutStore();
-    layout.hydrate(settings);
-    vi.spyOn(desktop, "invoke").mockResolvedValue({
-      ...settings,
-      app: { ...settings.app, updateSkippedVersion: "9.9.9" },
-    });
+    layout.setMode("pixie");
+    layout.setPixiePreviewOpen(true);
+    expect(layout.pixiePreviewOpen).toBe(true);
 
-    await layout.updateAppSettings({ updateSkippedVersion: "9.9.9" });
+    layout.setMode("canvas");
 
-    expect(desktop.invoke).toHaveBeenCalledWith("settings.update", {
-      scope: "app",
-      patch: { updateSkippedVersion: "9.9.9" },
-    });
-    expect(layout.settings?.app.updateSkippedVersion).toBe("9.9.9");
+    expect(layout.mode).toBe("canvas");
+    expect(layout.pixiePreviewOpen).toBe(false);
   });
 
   it("keeps graph outside the collapsible panel state", async () => {
@@ -115,7 +87,7 @@ describe("layout store", () => {
         const saved = structuredClone({ ...toRaw(layout.layout), navigatorPinned: pinned,
           widths: { navigator: 312, chat: 356, content: 320 },
           collapsed: { navigator: collapsed, chat: true, content: true } });
-        layout.hydrate(settings, saved);
+        layout.hydrate(saved);
         expect(layout.layout.navigatorPinned).toBe(pinned);
         expect(layout.layout.collapsed.navigator).toBe(pinned ? collapsed : true);
         expect(layout.layout.widths.navigator).toBe(312);
@@ -132,7 +104,7 @@ describe("layout store", () => {
       utility: { open: false, collapsed: false, height: 250, activeTab: "terminal" },
     };
 
-    layout.hydrate(settings, savedLayout);
+    layout.hydrate(savedLayout);
 
     expect(layout.contentTabs).toEqual([]);
     expect(layout.layout.collapsed.content).toBe(true);
@@ -149,7 +121,7 @@ describe("layout store", () => {
       composer: { open: true },
     } as LayoutState;
 
-    layout.hydrate(settings, savedLayout);
+    layout.hydrate(savedLayout);
 
     // Composer expansion is per-column ephemeral state; a saved flag must not
     // survive hydration only to be written back forever.
@@ -158,7 +130,7 @@ describe("layout store", () => {
 
   it("migrates inflated legacy side-panel widths once", () => {
     const layout = useLayoutStore();
-    layout.hydrate(settings, {
+    layout.hydrate({
       widths: { navigator: 390, chat: 547, content: 320 },
       collapsed: { navigator: false, chat: false, content: true },
       minimap: false,
@@ -176,7 +148,7 @@ describe("layout store", () => {
     saved.version = 4;
     saved.widths.pixie = pixie;
 
-    layout.hydrate(settings, saved);
+    layout.hydrate(saved);
 
     expect(layout.layout.version).toBe(5);
     expect(layout.layout.widths.pixie).toBe(expected);
@@ -184,7 +156,7 @@ describe("layout store", () => {
 
   it("collapses the chat panel on hydrate even when it was saved expanded", () => {
     const layout = useLayoutStore();
-    layout.hydrate(settings, {
+    layout.hydrate({
       version: 3,
       widths: { navigator: 248, chat: 356, content: 320 },
       collapsed: { navigator: false, chat: false, content: true },
@@ -220,39 +192,5 @@ describe("layout store", () => {
     await layout.closeTool("browser");
     expect(layout.contentSection).toBe("home");
     expect(layout.layout.collapsed.content).toBe(true);
-  });
-
-  it("auto-dismisses info and warning notices but keeps errors until clicked", () => {
-    vi.useFakeTimers();
-    const layout = useLayoutStore();
-
-    layout.showNotice("Copied last Pi response");
-    expect(layout.notice?.level).toBe("info");
-    vi.advanceTimersByTime(NOTICE_AUTO_DISMISS_MS - 1);
-    expect(layout.notice?.message).toBe("Copied last Pi response");
-    vi.advanceTimersByTime(1);
-    expect(layout.notice).toBeUndefined();
-
-    layout.showNotice("No assistant response to copy", "warning");
-    vi.advanceTimersByTime(NOTICE_AUTO_DISMISS_MS);
-    expect(layout.notice).toBeUndefined();
-
-    layout.showNotice("boom", "error");
-    vi.advanceTimersByTime(NOTICE_AUTO_DISMISS_MS * 10);
-    expect(layout.notice?.message).toBe("boom");
-
-    layout.dismissNotice();
-    expect(layout.notice).toBeUndefined();
-  });
-
-  it("replaces the pending auto-dismiss timer when a new notice arrives", () => {
-    vi.useFakeTimers();
-    const layout = useLayoutStore();
-
-    layout.showNotice("first");
-    vi.advanceTimersByTime(NOTICE_AUTO_DISMISS_MS / 2);
-    layout.showNotice("boom", "error");
-    vi.advanceTimersByTime(NOTICE_AUTO_DISMISS_MS * 10);
-    expect(layout.notice?.message).toBe("boom");
   });
 });

@@ -54,3 +54,9 @@ const tabs = [
     </TabsContent>
   </TabsRoot>
 </template>
+
+<style scoped>
+.agent-settings-card-head { padding: 18px; border-bottom: 1px solid var(--border); }
+.agent-settings-card-head h2 { margin: 0 0 4px; font-size: var(--font-size-ui); font-weight: 650; }
+.agent-settings-card-head p { margin: 0; color: var(--muted); font-size: var(--font-size-caption); }
+</style>

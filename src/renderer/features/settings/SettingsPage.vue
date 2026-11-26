@@ -131,7 +131,7 @@ watch(
 <template>
   <div class="settings-page" :class="{ 'has-details-panel': (layout.settingsCategory === 'extensions' && selectedExtension) || (layout.settingsCategory === 'models' && selectedProvider) }" :style="{ '--settings-sidebar-width': `${layout.layout.widths.settings}px` }" v-if="draft">
     <aside>
-      <Button variant="ghost" class="justify-start" @click="close">
+      <Button variant="ghost" class="settings-back" @click="close">
         <ArrowLeft :size="16" />{{ t("settings.back") }}
       </Button>
       <nav>
@@ -193,3 +193,37 @@ watch(
     <ExtensionInspector v-if="layout.settingsCategory === 'extensions'" />
   </div>
 </template>
+
+<style scoped>
+.settings-back { justify-content: flex-start; }
+
+.settings-page { --settings-section-gap: 20px; display: grid; grid-template-columns: var(--settings-sidebar-width, 260px) minmax(0,1fr); width: 100%; height: 100%; background: var(--background); }
+.settings-page > aside { position: relative; display: flex; flex-direction: column; padding: 14px 10px; border-right: 1px solid var(--border); background: var(--navigator); }
+.settings-page > aside > .settings-resize { position: absolute; top: 0; right: -1px; bottom: 0; width: 1px; touch-action: none; }
+.settings-page > aside > nav { display: grid; gap: 3px; margin-top: 12px; }
+.settings-page > aside > nav button { display: flex; align-items: center; gap: 10px; height: 39px; padding: 0 10px; border-radius: 8px; color: var(--text); text-align: left; }
+.settings-page > aside > nav button svg { flex: 0 0 auto; }
+.settings-page > aside > nav button:hover { background: color-mix(in srgb,var(--surface) 65%,transparent); }
+.settings-page > aside > nav button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(28,36,48,.04); }
+.settings-page > aside > footer { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin-top: auto; padding: 11px 8px; border-top: 1px solid var(--border); }
+.settings-page > aside > footer strong, .settings-page > aside > footer small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-page > aside > footer small { color: var(--faint); font-size: var(--font-size-caption); }
+.settings-page > main { min-width: 0; overflow: auto; padding: 32px clamp(24px,4vw,64px) 70px; }
+.settings-page > main > * { max-width: 1440px; margin-inline: auto; }
+.settings-page > main > header { display: flex; align-items: center; justify-content: space-between; margin: 0 auto var(--settings-section-gap); }
+.settings-page h1 { margin: 4px 0 0; font-size: 30px; line-height: 1.15; letter-spacing: -.035em; }
+.settings-page > main > header p { margin: 7px 0 0; color: var(--muted); font-size: var(--font-size-small); }
+.settings-page > main > header small { color: var(--accent-strong); font-size: var(--font-size-caption); font-weight: 800; text-transform: uppercase; letter-spacing: .12em; }
+.settings-page > main > header nav { display: flex; gap: 7px; }
+.settings-page.has-details-panel { position: relative; grid-template-columns: var(--settings-sidebar-width, 260px) minmax(0,1fr) clamp(340px,32vw,460px); }
+.settings-page.has-details-panel > main { padding-left: 24px; padding-right: 24px; }
+.settings-page > .settings-inspector { min-width: 0; min-height: 0; overflow: hidden; padding: 0; border-right: 0; border-left: 1px solid var(--border); background: var(--surface); }
+@media (max-width: 1100px) {
+  .settings-page.has-details-panel { grid-template-columns: var(--settings-sidebar-width, 260px) minmax(0,1fr); }
+  .settings-page > .settings-inspector { position: absolute; inset: 0 0 0 auto; z-index: 50; width: min(440px,100%); box-shadow: -12px 0 32px rgba(14,38,31,.14); }
+}
+@media (max-width: 1180px) {
+  .settings-page { grid-template-columns: 220px minmax(0,1fr); }
+  .settings-page > main { padding-left: 24px; padding-right: 24px; }
+}
+</style>

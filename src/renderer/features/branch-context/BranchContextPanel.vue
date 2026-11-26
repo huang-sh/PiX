@@ -10,9 +10,12 @@ import CopyButton from "../../components/CopyButton.vue";
 import GitBranchPicker from "../../components/GitBranchPicker.vue";
 import BranchHistory, { type HistoryTurn as Turn } from "./BranchHistory.vue";
 import LiveActivity from "./LiveActivity.vue";
-import PromptComposer, { type ComposerDraft } from "../../components/PromptComposer.vue";
+import PromptComposer from "../../components/PromptComposer.vue";
 import { useDraftSubmit } from "../../composables/useDraftSubmit";
+import type { ComposerDraft } from "../../lib/composer-submission";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 
 // A pinned column binds every view to one node; the primary column (no nodeId)
@@ -20,6 +23,8 @@ import { useSessionStore } from "../../stores/session";
 const props = defineProps<{ nodeId?: string | null }>();
 const session = useSessionStore();
 const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 const panelNodeId = computed(() => {
   const pending = props.nodeId && session.currentPendingPrompts.find(prompt => prompt.columnId === props.nodeId
     && prompt.columnDraft === layout.chatColumnComposers[props.nodeId!]?.draft);
@@ -168,7 +173,7 @@ async function stopComposer() {
   try {
     await session.control(run ? { action: "branchAbort", branchId: run.branchId, runId: run.runId } : { action: "abort" });
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 const composerTarget = computed(() =>
@@ -664,7 +669,7 @@ onBeforeUnmount(() => {
           :model="composerModelValue"
           :thinking-level="composerThinkingValue"
           :models="session.models"
-          :personas="layout.settings?.app.personas ?? []"
+          :personas="settings.settings?.app.personas ?? []"
           :prompt-override="session.promptOverrideAt(props.nodeId ?? panelNode?.id ?? null)"
           :placeholder="composerPlaceholder"
           :running="composerRunning"
@@ -688,3 +693,62 @@ onBeforeUnmount(() => {
     </footer>
   </section>
 </template>
+
+<style scoped>
+.branch-panel { background: var(--context); }
+.branch-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-left: 4px;
+  border: none;
+  border-radius: 6px;
+  color: var(--faint);
+  background: transparent;
+  cursor: pointer;
+}
+.branch-close:hover, .branch-close:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.graph-storage-state { padding: 6px 16px; color: var(--faint); font-size: var(--font-size-small); }
+.graph-storage-state small { display: block; overflow-wrap: anywhere; }
+.graph-storage-state button { margin-left: 8px; color: var(--accent); cursor: pointer; }
+.branch-panel .panel-header { background: var(--context); }
+.branch-panel .branch-title { flex: 1; min-width: 0; }
+.branch-title small { max-width: 250px; overflow: hidden; color: var(--faint); font-size: var(--font-size-caption); text-overflow: ellipsis; white-space: nowrap; }
+.branch-messages { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 18px 10px 96px; }
+.load-earlier-status { margin: 0 0 8px; color: var(--faint); font-size: var(--font-size-caption); text-align: center; }
+button.load-earlier-status { width: 100%; background: none; border: 0; padding: 0; cursor: pointer; }
+button.load-earlier-status:hover { color: var(--muted); }
+.branch-messages:has(.agent-process.live[open]) { padding-bottom: max(96px, 32vh); }
+/* Content wrapper observed by ResizeObserver: typewriter/smooth-streaming growth
+   re-pins the bottom while following, keeping .branch-messages the scroll root. */
+.branch-messages-inner { display: block; }
+.composer-bar { display: flex; gap: 8px; width: 100%; }
+.composer-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--font-size-ui);
+  text-align: left;
+  box-shadow: 0 2px 6px rgba(28,36,48,.03);
+  transition: border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+.composer-collapsed:hover, .composer-collapsed:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); color: var(--text); }
+.composer-collapsed > svg:first-child { flex: 0 0 auto; color: var(--accent); }
+.composer-collapsed > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-collapsed > svg:last-child { flex: 0 0 auto; color: var(--faint); }
+.composer-collapsed-stop { align-self: center; }
+.composer-expanded { position: relative; }
+.composer-head { position: absolute; z-index: 2; top: 9px; right: 9px; }
+.composer-head button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--faint); }
+.composer-head button:hover { background: var(--muted-surface); color: var(--text); }
+</style>

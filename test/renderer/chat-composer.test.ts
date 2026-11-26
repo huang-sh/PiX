@@ -6,7 +6,7 @@ import type { ProjectGroup, ProjectInfo, RawSessionEntry, SessionSnapshot, Setti
 import { desktop } from "../../src/renderer/api";
 import BranchContextPanel from "../../src/renderer/features/branch-context/BranchContextPanel.vue";
 import { i18n } from "../../src/renderer/i18n";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { useSessionStore } from "../../src/renderer/stores/session";
 
 const first: RawSessionEntry[] = [
@@ -418,7 +418,7 @@ describe("chat panel composer", () => {
   });
 
   it("moves sending to Ctrl+Enter when the enterToSend setting is off", async () => {
-    useLayoutStore().settings = { app: { enterToSend: false } } as unknown as SettingsBundle;
+    useSettingsStore().settings = { app: { enterToSend: false } } as unknown as SettingsBundle;
     const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue({} as never);
     const { panel } = await mountComposer(invoke);
     invoke.mockClear();

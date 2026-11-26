@@ -6,7 +6,7 @@ import { projectSession } from "../../src/shared/session";
 import SessionNavigator from "../../src/renderer/features/navigator/SessionNavigator.vue";
 import { i18n } from "../../src/renderer/i18n";
 import { useSessionStore } from "../../src/renderer/stores/session";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 
 const summary = (id: string): SessionSummary => ({
   id,
@@ -92,7 +92,7 @@ describe("session project navigator", () => {
         document.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click();
         await flushPromises();
         expect(window.pix!.copy).toHaveBeenLastCalledWith(value);
-        expect(useLayoutStore().notice?.message).toBe(i18n.global.t("common.copied"));
+        expect(useNoticeStore().notice?.message).toBe(i18n.global.t("common.copied"));
       }
       await row.trigger("contextmenu", { button: 2 });
       await flushPromises();
@@ -105,13 +105,13 @@ describe("session project navigator", () => {
       await flushPromises();
       document.querySelector<HTMLElement>('[data-action="session-copy-id"]')!.click();
       await flushPromises();
-      expect(useLayoutStore().notice).toEqual({ message: i18n.global.t("common.copyFailed"), level: "error" });
+      expect(useNoticeStore().notice).toEqual({ message: i18n.global.t("common.copyFailed"), level: "error" });
       vi.mocked(window.pix!.invoke).mockRejectedValueOnce(new Error("file not found"));
       await row.trigger("contextmenu", { button: 2 });
       await flushPromises();
       document.querySelector<HTMLElement>('[data-action="session-reveal"]')!.click();
       await flushPromises();
-      expect(useLayoutStore().notice).toEqual({ message: i18n.global.t("nav.revealFailed"), level: "error" });
+      expect(useNoticeStore().notice).toEqual({ message: i18n.global.t("nav.revealFailed"), level: "error" });
       useSessionStore().projects[0]!.project.remote = { kind: "ssh", host: "server" };
       await row.trigger("contextmenu", { button: 2 });
       await flushPromises();

@@ -5,6 +5,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import { useI18n } from "vue-i18n";
 import { usePixieStore } from "../../stores/pixie";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 import { useRevealWorkbench } from "../../lib/workbench-navigation";
 
 // Moods map 1:1 onto resources/pixie (built from assets/pixie/animations-v1):
@@ -20,6 +22,8 @@ const SLEEP_AFTER_MS = 10 * 60_000;
 
 const pixie = usePixieStore();
 const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 const revealWorkbench = useRevealWorkbench();
 const { t } = useI18n();
 
@@ -38,7 +42,7 @@ let lastActivity = Date.now();
 let drag: { id: number; grabX: number; grabY: number; startX: number; startY: number; moved: boolean } | undefined;
 let suppressClick = false;
 
-const enabled = computed(() => layout.hydrated && layout.settings?.app.pixie?.sprite !== false);
+const enabled = computed(() => layout.hydrated && settings.settings?.app.pixie?.sprite !== false);
 // Relative on purpose: the built page loads over file://, where an absolute
 // /pixie/… would resolve to the drive root instead of the renderer directory
 // (same reason WelcomeScreen binds "icon.png" at runtime).
@@ -144,8 +148,8 @@ function openPixieSettings() {
   layout.screen = "settings";
 }
 function hideSprite() {
-  layout.updateAppSettings({ pixie: { sprite: false } }).catch(error =>
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error"));
+  settings.update("app", { pixie: { sprite: false } }).catch(error =>
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error"));
 }
 // Panels can move the controls box under a pinned sprite; it must lift clear.
 function reClamp() {

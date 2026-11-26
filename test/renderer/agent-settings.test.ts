@@ -6,7 +6,9 @@ import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import { applyDiff } from "../../src/renderer/lib/settings-diff";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
-import { SETTINGS_RELOAD_QUIET_MS, useSessionStore } from "../../src/renderer/stores/session";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
+import { useSessionStore } from "../../src/renderer/stores/session";
+import { SETTINGS_RELOAD_QUIET_MS } from "../../src/renderer/stores/session-submission";
 import type { SessionSnapshot, SettingsBundle } from "../../src/shared/types";
 
 enableAutoUnmount(afterEach);
@@ -33,7 +35,7 @@ it("saves queue and connection settings while preserving an unsaved prompt acros
     return [];
   });
   const layout = useLayoutStore();
-  layout.applySettings(structuredClone(stored));
+  useSettingsStore().applySettings(structuredClone(stored));
   layout.settingsCategory = "agent";
   const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
   await flushPromises();
@@ -102,7 +104,7 @@ it.each(["no session", "idle", "streaming"])("refreshes the content-style addend
       }
       return [];
     });
-    const layout = useLayoutStore(); layout.applySettings(structuredClone(stored)); layout.settingsCategory = "agent";
+    const layout = useLayoutStore(); useSettingsStore().applySettings(structuredClone(stored)); layout.settingsCategory = "agent";
     wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } }); await flushPromises();
     const addendum = () => wrapper!.get('[data-prompt-block="addendum"] pre').text();
     expect(addendum()).toBe("Default format rules");

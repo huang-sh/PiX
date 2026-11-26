@@ -2,6 +2,7 @@ import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { NodePromptOverride, PromptImage, RuntimeModel } from "../../shared/types";
 import { useLayoutStore } from "../stores/layout";
+import { useNoticeStore } from "../stores/notice";
 import { useSessionStore } from "../stores/session";
 
 // Legacy sessions identify a submitted turn from the next projection. Graph
@@ -11,6 +12,7 @@ const submitted = ref<{ parentId: string | null; knownNodeIds: Set<string> }>();
 export function useDraftSubmit() {
   const session = useSessionStore();
   const layout = useLayoutStore();
+  const notice = useNoticeStore();
   const { t } = useI18n();
   const submitError = ref("");
 
@@ -35,7 +37,7 @@ export function useDraftSubmit() {
       submitted.value = undefined;
       const message = error instanceof Error ? error.message : String(error);
       submitError.value = message;
-      layout.showNotice(
+      notice.showNotice(
         message.includes("No API key found")
           ? t("graph.noApiKeyNotice")
           : message,

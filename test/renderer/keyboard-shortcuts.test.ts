@@ -8,6 +8,7 @@ import { desktop } from "../../src/renderer/api";
 import SettingsPage from "../../src/renderer/features/settings/SettingsPage.vue";
 import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 
 const key = (value: string, modifiers: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ctrlKey: true, ...modifiers });
 
@@ -83,7 +84,7 @@ describe("keyboard shortcuts settings", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(structuredClone(persisted));
+    useSettingsStore().applySettings(structuredClone(persisted)); layout.hydrate();
     layout.screen = "settings";
     layout.settingsCategory = "shortcuts";
     wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
@@ -155,10 +156,10 @@ describe("keyboard shortcuts settings", () => {
     await flushPromises();
     await dom("[data-shortcut-confirm]").trigger("click");
     expect(wrapper.get('[data-shortcut="commands"]').text()).toContain("Ctrl+Shift+M");
-    expect(shortcutBindings("commands", layout.settings?.app.keyboardShortcuts)[0]).toBe("Mod+k");
+    expect(shortcutBindings("commands", useSettingsStore().settings?.app.keyboardShortcuts)[0]).toBe("Mod+k");
     await wrapper.get("[data-shortcut-save]").trigger("click");
     await flushPromises();
-    expect(layout.settings?.app.keyboardShortcuts?.commands).toEqual(["Mod+Shift+m", "Mod+Shift+p"]);
+    expect(useSettingsStore().settings?.app.keyboardShortcuts?.commands).toEqual(["Mod+Shift+m", "Mod+Shift+p"]);
     expect(vi.mocked(desktop.invoke).mock.calls.find(([route]) => route === "settings.update")?.[1]).toEqual({ scope: "app", patch: { keyboardShortcuts: { commands: ["Mod+Shift+m", "Mod+Shift+p"] } } });
     expect(persisted.app.theme).toBe("dark");
   });
@@ -177,7 +178,7 @@ describe("keyboard shortcuts settings", () => {
     await wrapper.get("[data-shortcut-save]").trigger("click");
     await flushPromises();
     expect(persisted.app.keyboardShortcuts).toEqual({});
-    expect(layout.settings?.app.keyboardShortcuts?.navigator).toEqual([]);
+    expect(useSettingsStore().settings?.app.keyboardShortcuts).toEqual({});
   });
 
   it("blocks a single reset that would collide with a reassigned default", async () => {
@@ -198,7 +199,7 @@ describe("keyboard shortcuts settings", () => {
     vi.mocked(desktop.invoke).mockRejectedValue(new Error("Disk full"));
     await wrapper.get("[data-shortcut-save]").trigger("click");
     await flushPromises();
-    expect(shortcutBindings("navigator", layout.settings?.app.keyboardShortcuts)).toEqual(["Mod+b"]);
+    expect(shortcutBindings("navigator", useSettingsStore().settings?.app.keyboardShortcuts)).toEqual(["Mod+b"]);
     expect(wrapper.text()).toContain("Disk full");
     await wrapper.get("aside > button").trigger("click");
     await flushPromises();

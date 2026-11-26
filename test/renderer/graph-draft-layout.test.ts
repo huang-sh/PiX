@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import { projectSession } from "../../src/shared/session";
@@ -99,7 +100,7 @@ describe("draft placement", () => {
     const savedSession = session.current!;
     wrapper.unmount();
     const fresh = createPinia(); setActivePinia(fresh);
-    useLayoutStore().hydrate({ app: { theme: "light", density: "comfortable" } } as SettingsBundle, savedLayout!);
+    useSettingsStore().applySettings({ app: { theme: "light", density: "comfortable" } } as SettingsBundle); useLayoutStore().hydrate(savedLayout!);
     useSessionStore().applySnapshot(savedSession);
     const reopened = mount(GraphPanel, { global: { plugins: [fresh, i18n], stubs: { VueFlow: true } } });
     const restored = (reopened.vm as any).$.setupState;

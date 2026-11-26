@@ -5,11 +5,13 @@ import { useI18n } from "vue-i18n";
 import type { FileChange } from "../../../shared/file-changes";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
 
 const props = defineProps<{ changes: FileChange[]; sessionPath: string }>();
 const { t } = useI18n();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
+const notice = useNoticeStore();
 const busy = ref<string | null>(null);
 const totals = computed(() => props.changes.reduce((sum, file) => ({
   added: sum.added + (file.added ?? 0), removed: sum.removed + (file.removed ?? 0),
@@ -25,7 +27,7 @@ async function open(change: FileChange, review: boolean) {
     else await workspace.openFile(change.path);
     if (workspace.project === project) await layout.openTool(review ? "changes" : "files");
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   } finally { busy.value = null; }
 }
 </script>

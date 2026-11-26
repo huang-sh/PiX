@@ -65,7 +65,7 @@ function restart() {
       <template v-if="!confirming">
         <p class="host-recovery-hint">{{ t(state.host?.verified ? "hostRecovery.autoRetry" : "hostRecovery.unverifiedHint") }}</p>
         <div class="host-recovery-actions">
-          <Button data-action="host-retry" :disabled="busy" @click="emit('retry')"><RefreshCw :size="15" :class="{ 'host-recovery-spin': busy }" />{{ t(busy ? "hostRecovery.connecting" : "hostRecovery.retry") }}</Button>
+          <Button data-action="host-retry" :disabled="busy" @click="emit('retry')"><RefreshCw :size="15" :class="{ spin: busy }" />{{ t(busy ? "hostRecovery.connecting" : "hostRecovery.retry") }}</Button>
           <Button data-action="host-force" variant="outline" :disabled="busy || !state.host?.verified" @click="confirmRestart">{{ t(hasWork ? "hostRecovery.restart" : "hostRecovery.idleRestart") }}</Button>
         </div>
       </template>
@@ -106,6 +106,5 @@ h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 0 0 
 .host-recovery-details summary { cursor: pointer; }
 .host-recovery-details pre { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; }
 .host-recovery-footer { display: flex; gap: 4px; margin: 24px 0 0 -12px; }
-.host-recovery-spin { animation: host-spin 1s linear infinite; } @keyframes host-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .host-recovery-spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .host-recovery button .spin { animation: none; } }
 </style>

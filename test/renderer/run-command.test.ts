@@ -7,15 +7,16 @@ import { desktop } from "../../src/renderer/api";
 import { createRunCommand } from "../../src/renderer/features/commands/runCommand";
 import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 afterEach(() => vi.restoreAllMocks());
 
 it("keeps the command injection key stable across module reloads", async () => {
-  const before = (await import("../../src/renderer/features/commands/runCommand")).runCommandKey;
+  const before = (await import("../../src/renderer/composables/useRunCommand")).runCommandKey;
   vi.resetModules();
-  const after = (await import("../../src/renderer/features/commands/runCommand")).runCommandKey;
+  const after = (await import("../../src/renderer/composables/useRunCommand")).runCommandKey;
   expect(after).toBe(before);
 });
 
@@ -63,7 +64,7 @@ it("dispatches every app command and sends dynamic commands to the selected chat
   expect(layout.layout.collapsed.chat).toBe(false);
   control.mockRejectedValueOnce(new Error("reload failed"));
   await run("reload");
-  expect(layout.notice).toEqual({ level: "error", message: "reload failed" });
+  expect(useNoticeStore().notice).toEqual({ level: "error", message: "reload failed" });
   workspace.record({ type: "notice", payload: { source: "extension", message: "Full command output\nSecond line" } });
   expect(workspace.utilityOutput).toContain("Full command output\nSecond line");
   wrapper.unmount();

@@ -200,3 +200,15 @@ function toggle(event: Event, node: FileNode) {
     </ContextMenuRoot>
   </template>
 </template>
+
+<style scoped>
+.file-tree details > summary, .tree-file { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; border-radius: 7px; color: var(--text); font-size: var(--font-size-small); font-weight: 450; text-align: left; list-style: none; transition: background 140ms ease,color 140ms ease; }
+.file-tree details > summary::-webkit-details-marker { display: none; }
+.file-tree details > summary:hover, .tree-file:hover { background: var(--surface-subtle); color: var(--accent-strong); }
+.file-tree .tree-file.active { background: var(--muted-surface); color: var(--text); }
+.file-tree details > summary span, .tree-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-tree details > summary svg:not(.tree-chevron), .tree-file > svg { color: var(--muted); }
+.file-tree details > summary .tree-chevron { flex: 0 0 auto; color: var(--faint); transition: transform 120ms ease; }
+.file-tree details[open] > summary .tree-chevron { transform: rotate(90deg); }
+.tree-file > svg { flex: 0 0 13px; margin-left: 19px; }
+</style>

@@ -2,7 +2,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { reactive } from "vue";
 import { expect, it } from "vitest";
-import PromptComposer, { type ComposerDraft } from "../../src/renderer/components/PromptComposer.vue";
+import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
+import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
 import { i18n } from "../../src/renderer/i18n";
 
 it.each(["success", "rejected", "error"])("settles a %s submission on its original draft after the editor changes", async outcome => {

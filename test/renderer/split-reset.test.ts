@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Workbench from "../../src/renderer/features/workbench/Workbench.vue";
 import { equalSplitWidth } from "../../src/renderer/lib/split";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { i18n } from "../../src/renderer/i18n";
 import { desktop } from "../../src/renderer/api";
 import type { SettingsBundle } from "../../src/shared/types";
@@ -86,7 +87,7 @@ describe("Workbench canvas/chat splitter reset", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     // Boot restore never reopens chat; the tests expand it so the handle is live.
     layout.layout.collapsed.chat = false;
     layout.layout.widths.chat = chatWidth;

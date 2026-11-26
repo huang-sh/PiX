@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
-import { runCommandKey } from "../../src/renderer/features/commands/runCommand";
+import { runCommandKey } from "../../src/renderer/composables/useRunCommand";
 import { i18n } from "../../src/renderer/i18n";
 import { filterSlashCommands, matchSlashTrigger } from "../../src/renderer/lib/slash";
 import { useSessionStore } from "../../src/renderer/stores/session";

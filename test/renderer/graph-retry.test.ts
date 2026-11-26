@@ -4,6 +4,7 @@ import { defineComponent, onMounted, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
 import { projectSession } from "../../src/shared/session";
@@ -191,7 +192,7 @@ describe("retrying a windowed-out turn", () => {
     useSessionStore().current!.entries = entries.slice(0, 2);
     setupState.draftState.text = "keep my draft";
     vi.mocked(window.pix!.invoke).mockRejectedValue(new Error("network unavailable"));
-    const notice = vi.spyOn(useLayoutStore(), "showNotice");
+    const notice = vi.spyOn(useNoticeStore(), "showNotice");
     await setupState.retryTurn("turn:u2");
     expect(setupState.draftState.text).toBe("keep my draft");
     expect(notice).toHaveBeenCalledWith(expect.stringContaining("complete prompt"), "error");

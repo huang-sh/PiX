@@ -5,7 +5,7 @@ import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRo
 import { useI18n } from "vue-i18n";
 import type { DesktopEvent, ExtensionDialog } from "../../shared/types";
 import { desktop } from "../api";
-import { useLayoutStore } from "../stores/layout";
+import { useNoticeStore } from "../stores/notice";
 import Button from "./ui/Button.vue";
 import MarkdownRenderer from "./MarkdownRenderer.vue";
 
@@ -69,7 +69,7 @@ async function respond(cancel = false, request = current.value, value = answer.v
       value: cancel ? undefined : request.kind === "confirm" ? "yes" : value });
     queue.value = queue.value.filter(item => item.id !== request.id);
   } catch (error) {
-    useLayoutStore().showNotice(error instanceof Error ? error.message : String(error), "error");
+    useNoticeStore().showNotice(error instanceof Error ? error.message : String(error), "error");
   } finally { busy.value = false; }
 }
 onMounted(() => { mounted = true; unsubscribe = desktop.onEvent(onEvent); void restore(); });

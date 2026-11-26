@@ -3,11 +3,13 @@ import { useI18n } from "vue-i18n";
 import { slugifySkillName } from "../../../shared/skills";
 import type { RuntimeSkill, RuntimeSkillDocument } from "../../../shared/types";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
 import { useSessionStore } from "../../stores/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 export function useSkills() {
   const layout = useLayoutStore();
+  const notice = useNoticeStore();
   const session = useSessionStore();
   const workspace = useWorkspaceStore();
   const { t } = useI18n();
@@ -106,7 +108,7 @@ export function useSkills() {
     // Reveal what was just written instead of leaving it behind a filter.
     if (created && scope && skillScope.value !== "all" && skillScope.value !== scope) skillScope.value = scope;
     await loadSkills();
-    layout.showNotice(t(created ? "settings.skillCreated" : "settings.skillSaved"));
+    notice.showNotice(t(created ? "settings.skillCreated" : "settings.skillSaved"));
   }
 
   // The frontmatter toggle is Pi's own "manual only" flag: the model stops
@@ -118,7 +120,7 @@ export function useSkills() {
     try {
       await session.control({ action: "setSkillManualOnly", path: skill.path, manualOnly: !skill.disableModelInvocation });
       await loadSkills();
-      layout.showNotice(t(skill.disableModelInvocation ? "settings.skillAutoEnabled" : "settings.skillManualEnabled", { name: skill.name }));
+      notice.showNotice(t(skill.disableModelInvocation ? "settings.skillAutoEnabled" : "settings.skillManualEnabled", { name: skill.name }));
     } catch (error) {
       // Reload first so the switch snaps back to what the disk actually says.
       const message = error instanceof Error ? error.message : String(error);
@@ -146,7 +148,7 @@ export function useSkills() {
     try {
       await session.control({ action: "deleteSkill", path: skill.path });
       await loadSkills();
-      layout.showNotice(t("settings.skillDeleted", { name: skill.name }));
+      notice.showNotice(t("settings.skillDeleted", { name: skill.name }));
     } catch (error) {
       skillError.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -167,7 +169,7 @@ export function useSkills() {
       await session.control({ action: "importSkill", scope, name, content: await file.text() });
       if (skillScope.value !== "all" && skillScope.value !== scope) skillScope.value = scope;
       await loadSkills();
-      layout.showNotice(t("settings.skillImported", { name }));
+      notice.showNotice(t("settings.skillImported", { name }));
     } catch (error) {
       skillError.value = error instanceof Error ? error.message : String(error);
     } finally {

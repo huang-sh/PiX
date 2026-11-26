@@ -161,3 +161,8 @@ onBeforeUnmount(() => {
     <div ref="host" class="terminal-host" />
   </div>
 </template>
+
+<style scoped>
+.terminal-view { background: var(--surface); color: var(--text); overflow: hidden; }
+.terminal-host { width: 100%; height: 100%; padding: 18px 24px; }
+</style>

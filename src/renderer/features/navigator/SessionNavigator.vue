@@ -33,7 +33,8 @@ import Button from "../../components/ui/Button.vue";
 import NavigatorMenu from "./NavigatorMenu.vue";
 import { useSessionStore } from "../../stores/session";
 import { useLayoutStore } from "../../stores/layout";
-import { desktop } from "../../api";
+import { useNoticeStore } from "../../stores/notice";
+import { copyText, desktop } from "../../api";
 import { relativeTimeUnit } from "../../lib/relative-time";
 
 const emit = defineEmits<{
@@ -48,6 +49,7 @@ const emit = defineEmits<{
 }>();
 const session = useSessionStore();
 const layout = useLayoutStore();
+const notice = useNoticeStore();
 const { t } = useI18n();
 const expanded = ref(new Set<string>());
 const collapsed = ref(new Set<string>());
@@ -95,11 +97,10 @@ function remoteLabel(record: ProjectGroup) {
 
 async function copy(value: string) {
   try {
-    if (window.pix?.copy) await window.pix.copy(value);
-    else await navigator.clipboard.writeText(value);
-    layout.showNotice(t("common.copied"));
+    await copyText(value);
+    notice.showNotice(t("common.copied"));
   } catch {
-    layout.showNotice(t("common.copyFailed"), "error");
+    notice.showNotice(t("common.copyFailed"), "error");
   }
 }
 
@@ -107,7 +108,7 @@ async function revealSession(record: ProjectGroup, path: string) {
   try {
     await desktop.invoke("app.revealSession", { id: record.id, path });
   } catch {
-    layout.showNotice(t("nav.revealFailed"), "error");
+    notice.showNotice(t("nav.revealFailed"), "error");
   }
 }
 
@@ -121,7 +122,7 @@ async function revealSession(record: ProjectGroup, path: string) {
         data-action="navigator-pin"
         variant="ghost"
         size="icon"
-        :class="layout.layout.navigatorPinned ? 'text-[var(--accent)]' : ''"
+        :class="{ 'is-pinned': layout.layout.navigatorPinned }"
         :title="t(layout.layout.navigatorPinned ? 'nav.unpinPanel' : 'nav.pinPanel')"
         :aria-label="t('nav.pinPanel')"
         :aria-pressed="layout.layout.navigatorPinned"
@@ -133,7 +134,7 @@ async function revealSession(record: ProjectGroup, path: string) {
     </header>
 
     <div class="navigator-actions">
-      <Button class="grow justify-start" variant="ghost" @click="session.create()">
+      <Button class="navigator-new-session" variant="ghost" @click="session.create()">
         <Plus :size="16" />{{ t("nav.newSession") }}
       </Button>
       <Button variant="ghost" size="icon" :title="t('nav.importSession')" :disabled="!session.activeProjectId" @click="session.importSession()">
@@ -292,8 +293,8 @@ async function revealSession(record: ProjectGroup, path: string) {
       <Button
         data-action="navigator-show-archived"
         variant="ghost"
-        class="justify-start"
-        :class="session.showArchived ? 'text-[var(--accent)]' : ''"
+        class="navigator-archived-toggle"
+        :class="{ 'is-active': session.showArchived }"
         :aria-pressed="session.showArchived"
         @click="session.showArchived = !session.showArchived"
       >
@@ -302,3 +303,68 @@ async function revealSession(record: ProjectGroup, path: string) {
     </footer>
   </aside>
 </template>
+
+<style scoped>
+.navigator-new-session { flex-grow: 1; justify-content: flex-start; }
+.navigator-archived-toggle { justify-content: flex-start; }
+/* The accent marks the pressed state and yields to the hover colour. */
+.is-pinned:not(:hover), .navigator-archived-toggle.is-active:not(:hover) { color: var(--accent); }
+
+.navigator-panel { background: var(--navigator); }
+.navigator-panel .panel-header { background: var(--navigator); }
+.navigator-actions { display: flex; gap: 3px; padding: 10px 9px 6px; }
+.session-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  margin: 2px 10px 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.session-search input { flex: 1; min-width: 0; height: 34px; border: 0; background: transparent; box-shadow: none; }
+.project-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 7px 12px; }
+.project-group { margin-bottom: 9px; }
+.project-row { display: flex; align-items: center; min-height: 42px; border-radius: 9px; }
+.project-row:hover, .project-row.active { background: color-mix(in srgb,var(--surface) 65%,transparent); }
+.project-main { display: flex; align-items: center; flex: 1; min-width: 0; gap: 9px; padding: 0 8px; text-align: left; }
+.project-main svg { flex: 0 0 auto; color: var(--muted); }
+.project-main strong { overflow: hidden; font-size: var(--font-size-ui); text-overflow: ellipsis; white-space: nowrap; }
+.project-main small { overflow: hidden; margin-left: auto; color: var(--faint); font-size: var(--font-size-caption); text-overflow: ellipsis; white-space: nowrap; }
+.project-connection { flex: 0 0 8px; width: 8px; height: 8px; margin: 0 7px; border-radius: 50%; background: var(--border-strong); }
+.project-connection.connected { background: #31a24c; box-shadow: 0 0 0 3px rgba(49,162,76,.1); }
+.project-actions { display: flex; flex: 0 0 auto; opacity: 0; }
+.project-row:hover .project-actions, .project-row:focus-within .project-actions { opacity: 1; }
+.project-row:hover .project-connection, .project-row:focus-within .project-connection { display: none; }
+.project-sessions { padding-left: 28px; }
+.session-item {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  margin: 1px 0;
+  padding: 5px 7px 5px 11px;
+  border-radius: 9px;
+  text-align: left;
+}
+.session-item:hover { background: color-mix(in srgb, var(--surface) 74%, transparent); }
+.session-item.active { background: var(--muted-surface); }
+.session-item > i { width: 7px; height: 7px; border-radius: 50%; }
+.session-item > i.current { background: #5b7cfa; box-shadow: 0 0 0 3px rgba(91,124,250,.1); }
+.session-item > i.running { border: 2px solid var(--border-strong); border-top-color: var(--muted); background: transparent; animation: spin .8s linear infinite; }
+.session-item > span { display: flex; align-items: baseline; min-width: 0; gap: 8px; padding-right: 8px; }
+.session-item strong { overflow: hidden; font-size: var(--font-size-ui); text-overflow: ellipsis; white-space: nowrap; }
+.session-item small { flex-shrink: 0; margin-left: auto; color: var(--faint); font-size: var(--font-size-caption); white-space: nowrap; }
+.session-item .session-pin { flex-shrink: 0; color: var(--accent); }
+.session-item .archived-tag { border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; color: var(--muted); }
+.session-item.archived strong { color: var(--muted); }
+.show-more { min-height: 34px; padding: 0 11px; color: var(--faint); font-size: var(--font-size-small); text-align: left; }
+.show-more:hover { color: var(--muted); }
+.project-empty { margin: 4px 11px 10px; color: var(--faint); font-size: var(--font-size-caption); }
+.navigator-footer { display: grid; gap: 2px; padding: 8px; border-top: 1px solid var(--border); }
+.navigator-footer > button { width: 100%; }
+</style>

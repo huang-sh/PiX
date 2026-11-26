@@ -1,7 +1,11 @@
 import { defineStore } from "pinia";
 import { markRaw, nextTick } from "vue";
 import { canvasCommand, type CanvasCommand } from "../../shared/pixie-tools";
+import type { DesktopEvent } from "../../shared/types";
+import { desktop } from "../api";
 import { useLayoutStore } from "./layout";
+
+type CanvasRequest = Extract<DesktopEvent, { type: "canvas.request" }>["payload"];
 
 export const useCanvasStore = defineStore("canvas", {
   state: () => ({
@@ -29,6 +33,13 @@ export const useCanvasStore = defineStore("canvas", {
         if (!this.handler) throw new Error("The canvas is not available yet");
         return await this.handler(command);
       } finally { this.executing = false; }
+    },
+    // Runs a host request and reports its outcome back under the same id.
+    respond(request: CanvasRequest) {
+      return this.execute(request.command).then(
+        result => desktop.invoke("canvas.respond", { id: request.id, result: JSON.parse(JSON.stringify(result)) }),
+        error => desktop.invoke("canvas.respond", { id: request.id, error: error instanceof Error ? error.message : String(error) }),
+      );
     },
   },
 });

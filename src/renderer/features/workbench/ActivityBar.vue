@@ -89,3 +89,23 @@ async function selectMode(mode: "canvas" | "pixie") {
     </ContextMenuPortal>
   </ContextMenuRoot>
 </template>
+
+<style scoped>
+.activity-bar-shell { z-index: 40; flex: 0 0 48px; display: flex; }
+.activity-bar-shell.auto-hide { position: absolute; inset: 0 auto 0 0; width: 4px; }
+.activity-bar-shell.auto-hide .activity-bar { transform: translateX(-100%); transition: transform 150ms ease; }
+.activity-bar-shell.auto-hide:is(:hover, :has(:focus-visible), .menu-open) { width: 48px; }
+.activity-bar-shell.auto-hide:is(:hover, :has(:focus-visible), .menu-open) .activity-bar { transform: translateX(0); box-shadow: 4px 0 12px #0002; }
+.activity-menu-check { display: flex; width: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  .activity-bar-shell.auto-hide .activity-bar { transition: none; }
+}
+.activity-bar { display: flex; flex: 0 0 48px; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-right: 1px solid var(--border); background: var(--navigator); }
+.activity-button { position: relative; display: flex; align-items: center; justify-content: center; flex: 0 0 40px; width: 40px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--faint); cursor: pointer; }
+.activity-button:hover:not(:disabled) { background: var(--muted-surface); color: var(--text); }
+.activity-button.active { background: var(--accent-soft); color: var(--accent); }
+.activity-button.active::before { position: absolute; left: -4px; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--accent); content: ""; }
+.activity-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.activity-button:disabled { opacity: .35; cursor: default; }
+.activity-spacer { flex: 1; }
+</style>

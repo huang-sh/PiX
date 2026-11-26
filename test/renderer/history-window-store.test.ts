@@ -230,3 +230,53 @@ it(`rejects history pages from a different identity ${JSON.stringify(identity)}`
   expect(users(store, node, 40)).toHaveLength(40);
   expect(store.windowPlanFor(node, 80)!.request).not.toBeNull();
 });
+
+// A snapshot's entries follow the active branch. A column pinned elsewhere
+// reads its own history, and must not blank while that read is in flight.
+function stalledHistory(all: RawSessionEntry[]) {
+  const leaves: string[] = [];
+  let release!: () => void;
+  vi.mocked(desktop.invoke).mockImplementation(async (route, input) => {
+    if (route !== "session.branchWindow") return {};
+    leaves.push((validateRouteInput(route, input) as { leafId: string }).leafId);
+    await new Promise<void>(resolve => { release = resolve; });
+    return windowEntries(all, (input as { leafId: string }).leafId, 40);
+  });
+  return { leaves, arrive: async () => { release(); await flushPromises(); } };
+}
+const texts = (store: ReturnType<typeof useSessionStore>, node: string) =>
+  store.messageWindowFor(node, 40).messages.map(message => message.text);
+
+it("keeps a column's history on screen while the node's newest entry is still being read", async () => {
+  const { store, entries, node } = setup(2);
+  const shown = texts(store, node);
+  const all = [...entries, { type: "message", id: "late", parentId: "a1", timestamp: "9",
+    message: { role: "assistant", content: "late answer" } } as RawSessionEntry];
+  const read = stalledHistory(all);
+  // The run appended an entry that the snapshot window does not carry.
+  store.applySnapshot({ ...store.current!, entries: windowEntries(entries, "a1", 40).entries,
+    projection: projectSession(all, "late"), graph: { ...store.current!.graph!, revision: 2, runs: [] } } as SessionSnapshot);
+  expect(texts(store, node)).toEqual(shown);
+  expect(read.leaves).toEqual(["late"]);
+  await read.arrive();
+  expect(texts(store, node)).toEqual([...shown, "late answer"]);
+});
+
+it("keeps the submitted turn in a column that followed its pending run to a forked node", async () => {
+  const { store, entries } = setup(2);
+  const all = [...entries,
+    { type: "message", id: "f0", parentId: "a0", timestamp: "9", message: { role: "user", content: "fork question" } },
+    { type: "message", id: "f1", parentId: "f0", timestamp: "9", message: { role: "assistant", content: "fork answer" } }] as RawSessionEntry[];
+  const forked = { branchId: "F", runId: "f", requestId: "req-f", status: "running" };
+  store.applySnapshot({ ...store.current!, graph: { ...store.current!.graph!, revision: 2,
+    runs: [{ ...forked, nodeId: null, pending: { text: "fork question", parentNodeId: "turn:u0" } }] } } as SessionSnapshot);
+  expect(texts(store, "pending:f").at(-1)).toBe("fork question");
+  // The run created its node. Its entries sit beside the active branch, outside the window.
+  const read = stalledHistory(all);
+  store.applySnapshot({ ...store.current!, entries: windowEntries(entries, "a1", 40).entries, projection: projectSession(all, "a1"),
+    graph: { ...store.current!.graph!, revision: 3, runs: [{ ...forked, nodeId: "turn:f0" }] } } as SessionSnapshot);
+  expect(texts(store, "turn:f0")).toEqual(["fork question"]);
+  expect(read.leaves).toEqual(["f1"]);
+  await read.arrive();
+  expect(texts(store, "turn:f0").slice(-2)).toEqual(["fork question", "fork answer"]);
+});

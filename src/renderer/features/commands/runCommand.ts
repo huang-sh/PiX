@@ -1,34 +1,18 @@
-import { inject, type InjectionKey } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AppCommandName } from "../../../shared/commands";
-import { desktop } from "../../api";
+import { copyText, desktop } from "../../api";
+import type { AppCommandDeps, CommandHandler } from "../../composables/useRunCommand";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
 import { useSessionStore } from "../../stores/session";
 import { useWorkspaceStore } from "../../stores/workspace";
-
-export type CommandHandler = () => void | Promise<void>;
-
-// Behaviors the command handlers need that live on App.vue's local UI state.
-export interface AppCommandDeps {
-  requestRename(path: string, current: string): Promise<void>;
-  requestCompact(): void;
-  closeSettings(): void;
-}
-
-// Keep providers and remounted composers connected across Vite module reloads.
-export const runCommandKey: InjectionKey<(name: string) => Promise<void>> = Symbol.for("pix.run-command");
-
-// Optional by design: the composer (and isolated test mounts) work without a
-// dispatcher and simply hide the builtin commands they could not run.
-export function useRunCommand() {
-  return inject(runCommandKey, undefined);
-}
 
 // Executes a command by name: builtin/app commands run client-side handlers;
 // anything else is sent as literal "/name" text so the agent expands prompt
 // templates, skills, and extension commands server-side (Pi TUI semantics).
 export function createRunCommand(deps: AppCommandDeps) {
   const layout = useLayoutStore();
+  const notice = useNoticeStore();
   const session = useSessionStore();
   const workspace = useWorkspaceStore();
   const { t } = useI18n();
@@ -40,7 +24,7 @@ export function createRunCommand(deps: AppCommandDeps) {
 
   async function exportSession() {
     const result = await session.control<{ path?: string }>({ action: "exportHtml" });
-    if (result.path) layout.showNotice(t("notice.exportedTo", { path: result.path }));
+    if (result.path) notice.showNotice(t("notice.exportedTo", { path: result.path }));
   }
 
   const commandHandlers = {
@@ -59,10 +43,9 @@ export function createRunCommand(deps: AppCommandDeps) {
       const generation = session.poolGeneration;
       const text = await session.lastAssistantText();
       if (generation !== session.poolGeneration) return;
-      if (!text) { layout.showNotice(t("notice.noAssistantMessage"), "warning"); return; }
-      if (window.pix?.copy) await window.pix.copy(text);
-      else await navigator.clipboard.writeText(text);
-      layout.showNotice(t("notice.copiedLast"));
+      if (!text) { notice.showNotice(t("notice.noAssistantMessage"), "warning"); return; }
+      await copyText(text);
+      notice.showNotice(t("notice.copiedLast"));
     },
     name: async () => {
       const current = session.current;
@@ -84,7 +67,7 @@ export function createRunCommand(deps: AppCommandDeps) {
     fork: async () => {
       const node = session.selectedNode;
       if (node) await session.control({ action: "fork", entryId: node.userEntryId });
-      else layout.showNotice(t("branch.noNodeSelected"), "warning");
+      else notice.showNotice(t("branch.noNodeSelected"), "warning");
     },
     clone: async () => {
       await session.control({ action: "clone" });
@@ -101,7 +84,7 @@ export function createRunCommand(deps: AppCommandDeps) {
       // Reload swaps extensions, skills, and prompt templates — refresh the
       // command list so menus immediately reflect the new set.
       await session.loadCommands();
-      layout.showNotice(t("notice.resourcesReloaded"));
+      notice.showNotice(t("notice.resourcesReloaded"));
     },
     quit: async () => {
       await desktop.invoke("app.quit");
@@ -120,7 +103,7 @@ export function createRunCommand(deps: AppCommandDeps) {
         await session.promptAt(session.selectedNode?.id ?? null, `/${name}`);
       }
     } catch (error) {
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     }
   }
 

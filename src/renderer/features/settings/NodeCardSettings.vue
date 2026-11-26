@@ -62,3 +62,14 @@ function move(field: NodeCardField, offset: number) {
     </ol>
   </section>
 </template>
+
+<style scoped>
+.node-card-settings-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-right: 14px; }
+.node-card-settings-header > button { flex: none; margin-top: 12px; }
+.node-card-settings-header p { margin: 0; padding: 0 18px 14px; color: var(--muted); font-size: var(--font-size-caption); line-height: 1.6; }
+.node-card-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(240px,1fr)); gap: 6px 18px; margin: 0; padding: 0 18px 18px; list-style: none; }
+.node-card-fields li { display: flex; align-items: center; justify-content: space-between; min-height: 40px; gap: 12px; }
+.node-card-fields label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.node-card-fields input { accent-color: var(--accent); }
+.node-card-field-order { display: flex; }
+</style>

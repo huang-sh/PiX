@@ -44,7 +44,7 @@ export function startTheme(initial: ThemePreference) {
 }
 
 // Root-level appearance controls beyond theme: UI density and the canvas dot
-// grid drawn by .session-flow/.welcome/.graph-empty in app.css. Fallbacks
+// grid drawn by .session-flow/.welcome/.graph-empty in styles/shell.css. Fallbacks
 // there must match the defaults used here.
 export function applyAppearance(app: { density?: "comfortable" | "compact"; canvasDotGrid?: boolean; canvasDotGridSpacing?: number; canvasDotGridDotSize?: number }) {
   const root = document.documentElement;

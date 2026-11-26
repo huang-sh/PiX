@@ -11,6 +11,7 @@ import type {
 import { reduceAgentActivity } from "../../shared/agent-stream";
 import { deliversPendingTurn } from "../../shared/session";
 import { desktop } from "../api";
+import type { ComposerDraft } from "../lib/composer-submission";
 import { useLayoutStore } from "./layout";
 
 // The chat panel registers its DOM handle here: focus moves and the
@@ -27,13 +28,7 @@ export function registerPixiePanel(handle?: PixiePanelHandle) {
 
 // Composer draft shape shared with PromptComposer's draftState, so the text
 // (and attachments) survive hiding the card.
-export interface PixieDraft {
-  text: string;
-  images: PromptImage[];
-  busy: boolean;
-  readingImages: boolean;
-  error: string;
-}
+export type PixieDraft = Pick<ComposerDraft, "text" | "images" | "busy" | "readingImages" | "error">;
 
 export const usePixieStore = defineStore("pixie", {
   state: () => ({
@@ -75,14 +70,12 @@ export const usePixieStore = defineStore("pixie", {
   },
   actions: {
     show() {
-      useLayoutStore().mode = "pixie";
+      useLayoutStore().setMode("pixie");
       panel?.focus();
       void this.ensure();
     },
     hide() {
-      const layout = useLayoutStore();
-      layout.mode = "canvas";
-      layout.setPixiePreviewOpen(false);
+      useLayoutStore().setMode("canvas");
     },
     // Ctrl+E: hidden → show; visible but focus elsewhere → focus the input;
     // focus already inside → return to the canvas.

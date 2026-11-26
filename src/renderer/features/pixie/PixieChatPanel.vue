@@ -10,7 +10,7 @@ import LiveActivity from "../branch-context/LiveActivity.vue";
 import { useLayoutStore } from "../../stores/layout";
 import MessageImages from "../../components/MessageImages.vue";
 import PromptComposer from "../../components/PromptComposer.vue";
-import { useRunCommand } from "../commands/runCommand";
+import { useRunCommand } from "../../composables/useRunCommand";
 import BranchHistory, { type HistoryTurn as Turn } from "../branch-context/BranchHistory.vue";
 import PixieTaskList from "./PixieTaskList.vue";
 import { registerPixiePanel, usePixieStore } from "../../stores/pixie";

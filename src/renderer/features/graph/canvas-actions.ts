@@ -2,9 +2,10 @@ import { nextTick } from "vue";
 import { canvasSessionPage, type CanvasCommand } from "../../../shared/pixie-tools";
 import { GRAPH_FILTERS } from "../../../shared/graph-filter";
 import type { GraphFilter, GraphNode, RuntimeModel } from "../../../shared/types";
-import type { ComposerDraft } from "../../components/PromptComposer.vue";
+import type { ComposerDraft } from "../../lib/composer-submission";
 import { useSessionStore } from "../../stores/session";
 import { useLayoutStore } from "../../stores/layout";
+import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 const previewBefore = new Set<CanvasCommand["action"]>([
@@ -43,7 +44,7 @@ export interface CanvasView {
 
 /** Agent and pointer actions share the actual canvas/store operations. */
 export function createCanvasActions(view: CanvasView) {
-  const session = useSessionStore(), layout = useLayoutStore(), workspace = useWorkspaceStore();
+  const session = useSessionStore(), layout = useLayoutStore(), settings = useSettingsStore(), workspace = useWorkspaceStore();
   const chatColumns = () => layout.mode === "canvas" ? layout.chatColumns : [];
   function showPreview() {
     if (layout.mode === "pixie" && !layout.pixiePreviewOpen) layout.setPixiePreviewOpen(true);
@@ -79,7 +80,7 @@ export function createCanvasActions(view: CanvasView) {
       ...(include.has("draft") ? { draft: draftSummary() } : {}),
       ...(include.has("models") ? { models: session.models.map(({ provider, id, name, input, thinkingLevels, reasoning, contextWindow }) =>
         ({ provider, id, name, input, thinkingLevels, reasoning, contextWindow })) } : {}),
-      ...(include.has("personas") ? { personas: (layout.settings?.app.personas ?? []).map(({ name }) => ({ name })) } : {}),
+      ...(include.has("personas") ? { personas: (settings.settings?.app.personas ?? []).map(({ name }) => ({ name })) } : {}),
       ...(include.has("layout") ? { focusedNodeId: session.focusedNode, chatColumns: chatColumns(),
         viewport: view.viewport(), positions: view.positions().slice(offset, offset + limit),
         filter: view.filter(), filters: GRAPH_FILTERS, search: view.search(), minimap: layout.minimapEnabled } : {}),
@@ -123,7 +124,7 @@ export function createCanvasActions(view: CanvasView) {
     }
     if (command.thinkingLevel !== undefined) view.thinking(command.thinkingLevel);
     if (command.promptOverride !== undefined) {
-      if (command.promptOverride && !layout.settings?.app.personas?.some(persona => persona.name === command.promptOverride?.name))
+      if (command.promptOverride && !settings.settings?.app.personas?.some(persona => persona.name === command.promptOverride?.name))
         throw new Error("Choose an existing persona from inspect");
       draft.state.promptOverride = command.promptOverride;
     }

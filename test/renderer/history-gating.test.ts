@@ -7,12 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 async function boot(enabled: boolean) {
   vi.resetModules();
   setActivePinia(createPinia());
-  const { useLayoutStore } = await import("../../src/renderer/stores/layout");
-  const layout = useLayoutStore();
-  layout.settings = { app: { experimentalHistory: enabled } } as never;
+  const { useSettingsStore } = await import("../../src/renderer/stores/settings");
+  const settings = useSettingsStore();
+  settings.settings = { app: { experimentalHistory: enabled } } as never;
   const history = await import("../../src/renderer/experimental/history");
   const session = await import("../../src/renderer/stores/session");
-  return { history, layout, store: session.useSessionStore() };
+  return { history, settings, store: session.useSessionStore() };
 }
 
 let lib: ReturnType<typeof vi.fn>;
@@ -60,13 +60,13 @@ describe("experimental history gating", () => {
   });
 
   it("flipping the setting at runtime applies immediately", async () => {
-    const { history, layout, store } = await boot(false);
+    const { history, settings, store } = await boot(false);
     lib.mockResolvedValue({ projects: [] });
 
     await store.pin("s.jsonl", true);
     expect(history.history.entries).toHaveLength(0);
 
-    layout.settings = { app: { experimentalHistory: true } } as never;
+    settings.settings = { app: { experimentalHistory: true } } as never;
     await store.pin("s.jsonl", false);
     expect(history.history.entries).toHaveLength(1);
   });

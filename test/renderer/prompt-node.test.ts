@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import type { GraphNode, SettingsBundle } from "../../src/shared/types";
 import { i18n } from "../../src/renderer/i18n";
 import DraftNode, { type DraftNodeData } from "../../src/renderer/features/graph/DraftNode.vue";
@@ -9,7 +10,7 @@ import PromptNode, { type PromptNodeData } from "../../src/renderer/features/gra
 
 beforeEach(() => {
   setActivePinia(createPinia());
-  useLayoutStore().settings = { app: { nodeCardFields: ["branch", "context"] } } as SettingsBundle;
+  useSettingsStore().settings = { app: { nodeCardFields: ["branch", "context"] } } as SettingsBundle;
 });
 
 function nodeData(overrides: Partial<PromptNodeData> = {}): PromptNodeData {
@@ -39,7 +40,7 @@ describe("PromptNode information", () => {
   it("uses the global priority, shows complete details, and honors subscription billing", async () => {
     vi.useFakeTimers();
     const layout = useLayoutStore();
-    delete layout.settings!.app.nodeCardFields;
+    delete useSettingsStore().settings!.app.nodeCardFields;
     const data = nodeData();
     data.node.gitBranch = "main";
     data.node.metrics = {
@@ -56,7 +57,7 @@ describe("PromptNode information", () => {
       expect((wrapper.get(".node-footer").element as HTMLElement).style.gridTemplateColumns).toBe("auto minmax(0,1fr) minmax(0,auto) auto");
       expect(wrapper.get("[data-node-info=\"model\"]").find("svg").exists()).toBe(false);
       expect(wrapper.find(".node-info-more").exists()).toBe(false);
-      layout.settings!.app.nodeCardFields = ["duration", "cost"];
+      useSettingsStore().settings!.app.nodeCardFields = ["duration", "cost"];
       await flushPromises();
       expect(wrapper.get('[data-node-info="duration"]').text()).toBe("1m 23s");
       expect(wrapper.get('[data-node-info="cost"]').text()).toBe("≈$0.0123");
@@ -69,18 +70,18 @@ describe("PromptNode information", () => {
       expect(details.textContent).toContain("Context usage41,000 / 128,000 (32%)");
       expect(document.querySelector('.node-hover-card .agent-markdown')).toBeNull();
 
-      layout.settings!.app.nodeCardFields = ["cost", "tokens"];
-      layout.settings!.app.usage = { unbilledProviders: ["OpenAI"] };
+      useSettingsStore().settings!.app.nodeCardFields = ["cost", "tokens"];
+      useSettingsStore().settings!.app.usage = { unbilledProviders: ["OpenAI"] };
       await flushPromises();
       expect(wrapper.findAll('[data-node-info]').map(item => item.attributes('data-node-info'))).toEqual(["cost", "tokens", "model", "thinking"]);
       expect(wrapper.get('[data-node-info="cost"]').text()).toBe("$0.0000");
       expect(wrapper.get('[data-node-info="tokens"]').text()).toBe("2.4K");
 
       await wrapper.setProps({ data: { ...data, node: { ...data.node, metrics: { usage: data.node.metrics.usage, costs: { openai: null } } } } });
-      delete layout.settings!.app.usage;
+      delete useSettingsStore().settings!.app.usage;
       await flushPromises();
       expect(wrapper.get('[data-node-info="cost"]').text()).toBe("—");
-      layout.settings!.app.nodeCardFields = [];
+      useSettingsStore().settings!.app.nodeCardFields = [];
       await flushPromises();
       expect(wrapper.findAll('[data-node-info]').map(item => item.attributes('data-node-info'))).toEqual(["model", "thinking"]);
       await wrapper.get('.node-footer').trigger('focus');
@@ -102,7 +103,7 @@ describe("PromptNode information", () => {
       disconnect() {}
     });
     const layout = useLayoutStore();
-    layout.settings!.app.nodeCardFields = ["duration", "tokens", "model"];
+    useSettingsStore().settings!.app.nodeCardFields = ["duration", "tokens", "model"];
     const data = nodeData({ running: true });
     const wrapper = mount(PromptNode, {
       props: { id: "turn:1", data },
@@ -139,7 +140,7 @@ describe("PromptNode information", () => {
 describe("PromptNode branch action", () => {
   it("shows the recorded Git branch and commit, preserves legacy branches and hides missing history", async () => {
     const data = nodeData();
-    useLayoutStore().settings!.app.nodeCardShowCommit = true;
+    useSettingsStore().settings!.app.nodeCardShowCommit = true;
     const branch = "feature/Case-Sensitive-Long-Branch-Name";
     const commit = "0123456789abcdef0123456789abcdef01234567";
     const wrapper = mount(PromptNode, {
@@ -148,12 +149,12 @@ describe("PromptNode branch action", () => {
     });
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(`${branch} · ${commit.slice(0, 7)}`);
     expect(wrapper.get('[data-node-info="branch"]').attributes("title")).toContain(commit);
-    useLayoutStore().settings!.app.nodeCardShowCommit = false;
+    useSettingsStore().settings!.app.nodeCardShowCommit = false;
     await flushPromises();
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(branch);
     expect(wrapper.find('.node-git-commit').exists()).toBe(false);
     expect(wrapper.get('[data-node-info="branch"]').attributes("title")).toContain(commit);
-    useLayoutStore().settings!.app.nodeCardShowCommit = true;
+    useSettingsStore().settings!.app.nodeCardShowCommit = true;
     await flushPromises();
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(`${branch} · ${commit.slice(0, 7)}`);
     await wrapper.setProps({ data: { ...data, node: { ...data.node, gitBranch: branch } } });

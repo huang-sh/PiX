@@ -5,6 +5,7 @@ import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import { useCanvasStore } from "../../src/renderer/stores/canvas";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 import { i18n } from "../../src/renderer/i18n";
 import { projectSession, searchGraphNodeIds } from "../../src/shared/session";
@@ -157,7 +158,7 @@ it("rejects overlapping tool operations and unregisters a destroyed canvas", asy
 it("keeps mutation receipts small and loads catalogs only on request", async () => {
   const { canvas, execute, session, layout } = await setup();
   session.models = Array.from({ length: 54 }, (_, i) => ({ provider: "fixture", id: `model-${i}`, name: `Model ${i}` }));
-  layout.settings = { app: { personas: [{ name: "review", text: "private persona text" }] } } as any;
+  useSettingsStore().settings = { app: { personas: [{ name: "review", text: "private persona text" }] } } as any;
   const summary = await canvas.execute({ action: "inspect" }) as any;
   expect(summary.models).toBeUndefined();
   expect(summary.draft).toBeUndefined();

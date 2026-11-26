@@ -134,6 +134,9 @@ export const useWorkspaceStore = defineStore("workspace", {
         if (this.project === project && this.gitRequest === request) this.git = unavailableGit();
       }
     },
+    async loadBranches(): Promise<string[]> {
+      return desktop.invoke("git.branches");
+    },
     async switchGitBranch(branch: string) {
       const project = this.project;
       if (!project || this.gitSwitching) return;

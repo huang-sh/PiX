@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import type { HistoryKind } from "../../src/renderer/experimental/history/store";
 import { redoSteps, resetForTest, track, undoSteps } from "../../src/renderer/experimental/history/store";
 import { handleHistoryKeys } from "../../src/renderer/experimental/history/keys";
@@ -34,7 +34,7 @@ describe("handleHistoryKeys", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     // The module is experimental: the key handler only runs while enabled.
-    useLayoutStore().settings = { app: { experimentalHistory: true } } as never;
+    useSettingsStore().settings = { app: { experimentalHistory: true } } as never;
     resetForTest();
     vi.useFakeTimers();
   });

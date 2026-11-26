@@ -2,8 +2,9 @@ import { computed, reactive, ref } from "vue";
 import type { Ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { CustomModelInput, RuntimeModel, RuntimeProvider, SettingsBundle } from "../../../shared/types";
-import { desktop } from "../../api";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 import type { InspectorFocus } from "./inspector-focus";
 import type { Scope } from "./use-settings-draft";
@@ -15,6 +16,8 @@ export function useModels(
   save: (scope: Scope) => void,
 ) {
   const layout = useLayoutStore();
+  const notice = useNoticeStore();
+  const settings = useSettingsStore();
   const session = useSessionStore();
   const { t } = useI18n();
 
@@ -186,7 +189,7 @@ export function useModels(
     try {
       if (refresh) await session.control({ action: "refreshModels" });
       await loadRuntimeCatalog();
-      if (refresh) layout.showNotice(t("settings.modelCatalogRefreshed"));
+      if (refresh) notice.showNotice(t("settings.modelCatalogRefreshed"));
     } catch (error) {
       runtimeError.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -209,7 +212,7 @@ export function useModels(
         editingProvider.value = model ? "" : provider;
         expandedProvider.value = model ? provider : "";
       }
-      layout.showNotice(t(edited ? "settings.customModelUpdated" : "settings.customModelSaved"));
+      notice.showNotice(t(edited ? "settings.customModelUpdated" : "settings.customModelSaved"));
     } catch (error) {
       runtimeError.value = error instanceof Error ? error.message : String(error);
     }
@@ -270,14 +273,10 @@ export function useModels(
     const model = models.value.find((item) => modelKey(item) === selectedModel.value);
     if (!model || !isChatModel(model)) return;
     try {
-      const settings = await desktop.invoke("settings.update", {
-        scope: "global",
-        patch: { defaultProvider: model.provider, defaultModel: model.id },
-      });
-      layout.applySettings(settings);
-      layout.showNotice(t("settings.defaultModelSet", { model: `${model.provider}/${model.id}` }));
+      await settings.update("global", { defaultProvider: model.provider, defaultModel: model.id });
+      notice.showNotice(t("settings.defaultModelSet", { model: `${model.provider}/${model.id}` }));
     } catch (error) {
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     }
   }
 
@@ -290,11 +289,11 @@ export function useModels(
       keyDrafts[provider.id] = "";
       editingProvider.value = "";
       await loadRuntimeCatalog();
-      layout.showNotice(result.catalogError
+      notice.showNotice(result.catalogError
         ? t("settings.credentialsSavedCatalogFailed", { error: result.catalogError })
         : t("settings.apiKeySaved", { name: provider.name }), result.catalogError ? "warning" : "info");
     } catch (error) {
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     } finally {
       providerBusy.value = "";
     }
@@ -308,11 +307,11 @@ export function useModels(
       if (!providers.value.find((item) => item.id === provider.id)?.status)
         throw new Error(`${provider.name} login did not produce a usable credential.`);
       editingProvider.value = "";
-      layout.showNotice(result.catalogError
+      notice.showNotice(result.catalogError
         ? t("settings.credentialsSavedCatalogFailed", { error: result.catalogError })
         : t("settings.signedIn", { name: provider.name }), result.catalogError ? "warning" : "info");
     } catch (error) {
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     } finally {
       providerBusy.value = "";
     }
@@ -324,9 +323,9 @@ export function useModels(
       await session.control({ action: "logout", provider: provider.id });
       editingProvider.value = "";
       await loadRuntimeCatalog();
-      layout.showNotice(t("settings.credentialsRemoved", { name: provider.name }));
+      notice.showNotice(t("settings.credentialsRemoved", { name: provider.name }));
     } catch (error) {
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     } finally {
       providerBusy.value = "";
     }

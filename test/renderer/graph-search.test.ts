@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import { useCanvasStore } from "../../src/renderer/stores/canvas";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
 import { projectSession } from "../../src/shared/session";
@@ -223,13 +224,13 @@ describe("graph label shortcut", () => {
   it("honors custom bindings, disabling, settings and protected input", async () => {
     const { setupState } = mountGraph(); await flushPromises();
     const layout = useLayoutStore();
-    layout.settings = { app: { keyboardShortcuts: { editLabel: ["Mod+Shift+m"] } } } as SettingsBundle;
+    useSettingsStore().settings = { app: { keyboardShortcuts: { editLabel: ["Mod+Shift+m"] } } } as SettingsBundle;
     expect(press().defaultPrevented).toBe(false);
     expect(press({ key: "M" }).defaultPrevented).toBe(true);
     setupState.labelTarget = undefined; await flushPromises();
-    layout.settings.app.keyboardShortcuts = { editLabel: [] };
+    useSettingsStore().settings.app.keyboardShortcuts = { editLabel: [] };
     expect(press({ key: "M" }).defaultPrevented).toBe(false);
-    layout.settings.app.keyboardShortcuts = {};
+    useSettingsStore().settings.app.keyboardShortcuts = {};
     layout.screen = "settings";
     expect(press().defaultPrevented).toBe(false);
     layout.screen = "workbench";

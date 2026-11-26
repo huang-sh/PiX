@@ -15,6 +15,7 @@ for (const path of [artifacts, join(home, ".pix", "agent"), join(home, ".pix"), 
   mkdirSync(path, { recursive: true });
 writeFileSync(join(home, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({ language: "zh-CN", openLastSessionOnStartup: false }));
+writeFileSync(join(workspace, "typography.txt"), "中文注释 English comment\nconst value = 1;\n");
 const text = "中文阅读应该清晰舒适，English text should feel natural. PiX 支持分支会话、文件编辑和工具调用。";
 const numberedLists = `## 编号空间
 
@@ -170,6 +171,15 @@ try {
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.final-response .paragraph-node') && document.querySelector('.final-response pre code'))"), true));
   await evaluate("document.querySelector('.composer-collapsed')?.click()");
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true));
+  await evaluate("window.__pixTest.state().layout.collapsed.content ? window.__pixTest.toggle('content') : undefined");
+  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-tool-section=files]'))"), true));
+  await evaluate("document.querySelector('[data-tool-section=files]').click()");
+  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-file-path=\"typography.txt\"]'))"), true));
+  await evaluate("document.querySelector('[data-file-path=\"typography.txt\"]').click()");
+  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.code-editor .file-editor'))"), true));
+  // Clone the mounted editor so its scoped styles apply to the narrow fixture.
+  await evaluate("window.typographyEditor = document.querySelector('.code-editor').cloneNode(true); undefined");
+  await evaluate("window.__pixTest.toggle('content')");
 
   const report = [];
   for (const theme of ['light', 'dark', 'teal', 'peach', 'paper', 'graphite']) {
@@ -225,6 +235,10 @@ try {
         // check the hover/process overrides and narrow layouts without touching Vue state.
         const host = document.createElement('div');
         host.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px';
+        const copyScope = (source, target) => {
+          for (const name of source.getAttributeNames())
+            if (name.startsWith('data-v-')) target.setAttribute(name, '');
+        };
         document.body.append(host);
         try {
           // scrollWidth misses markers clipped to the left by content-visibility.
@@ -233,6 +247,7 @@ try {
           result.numberedLists = [];
           for (const variant of ['', 'process-item', 'node-hover-card']) {
             host.className = variant;
+            if (variant === 'node-hover-card') copyScope(document.querySelector('.prompt-node'), host);
             host.replaceChildren(document.querySelector('.final-response .agent-markdown').cloneNode(true));
             for (const width of [320, 420, 560]) {
               host.style.width = width + 'px';
@@ -255,9 +270,8 @@ try {
           }
           host.style.width = '320px';
           host.className = '';
-          const editor = document.createElement('div');
-          editor.className = 'code-editor';
-          editor.innerHTML = '<pre>9999\\n10000</pre><textarea class="file-editor">中文注释 English comment\\nconst value = 1;</textarea>';
+          const editor = window.typographyEditor.cloneNode(true);
+          editor.firstChild.textContent = '9999\\n10000';
           host.replaceChildren(editor);
           result.gutter = { size: parseFloat(getComputedStyle(editor.firstChild).fontSize), line: getComputedStyle(editor.firstChild).lineHeight, width: editor.firstChild.getBoundingClientRect().width };
           result.editor = { size: parseFloat(getComputedStyle(editor.lastChild).fontSize), line: getComputedStyle(editor.lastChild).lineHeight, family: getComputedStyle(editor.lastChild).fontFamily };
@@ -290,7 +304,9 @@ try {
                 if (working) {
                   const status = document.createElement('span');
                   status.textContent = working;
-                  composer.querySelector('.prompt-composer > footer').prepend(status);
+                  const footer = composer.querySelector('.prompt-composer > footer');
+                  copyScope(footer, status);
+                  footer.prepend(status);
                 }
                 composer.querySelector('.node-model-select > span').textContent = 'Anthropic / Claude Sonnet with a very long model name';
                 composer.querySelector('.node-thinking-select > span').textContent = 'xhigh';
@@ -395,10 +411,16 @@ try {
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount });
   };
-  const footerPoint = await evaluate(`(() => {
-    const box = document.querySelector('.prompt-node .node-footer').getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-  })()`);
+  const footerPoint = await retry(async () => {
+    const point = await evaluate(`(() => {
+      const footer = document.querySelector('.prompt-node .node-footer');
+      const box = footer.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      return footer.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+    })()`);
+    assert.ok(point, "the graph footer must be ready to receive pointer input");
+    return point;
+  });
   await click(footerPoint);
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.node-info-details'))"), true));
   assert.equal(await evaluate("document.activeElement.matches('.node-footer')"), true, 'clicking the footer must focus it');

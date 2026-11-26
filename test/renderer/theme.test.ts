@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activeTheme, applyTheme, colorScheme, startTheme } from "../../src/renderer/theme";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { desktop } from "../../src/renderer/api";
 import { normalizeTheme, themeColors, type ThemeId } from "../../src/shared/theme";
 import { validateRouteInput } from "../../src/shared/contracts";
@@ -68,11 +69,11 @@ describe("theme lifecycle", () => {
 
   it("persists only the theme without changing panels, tabs or settings identity", async () => {
     const layout = useLayoutStore();
-    layout.hydrate(bundle());
+    useSettingsStore().applySettings(bundle()); layout.hydrate();
     layout.layout.collapsed.chat = false;
     layout.contentTabs = ["terminal"];
     layout.layout.collapsed.content = false;
-    const panels = layout.layout, settings = layout.settings;
+    const panels = layout.layout, settings = useSettingsStore().settings;
     let finish!: (value: SettingsBundle) => void;
     let themeWrites = 0;
     // applyTheme also fires theme.syncOverlay; keep it off the settings.write
@@ -83,21 +84,21 @@ describe("theme lifecycle", () => {
         return new Promise(resolve => { finish = resolve; });
       return Promise.resolve(structuredClone(bundle()));
     });
-    const saving = layout.setTheme("dark");
+    const saving = useSettingsStore().setTheme("dark");
     expect(colorScheme.value).toBe("dark");
-    expect(layout.themeSaving).toBe(true);
-    await layout.setTheme("light");
+    expect(useSettingsStore().themeSaving).toBe(true);
+    await useSettingsStore().setTheme("light");
     const updates = vi.mocked(desktop.invoke).mock.calls.filter(([route]) => route === "settings.update");
     expect(updates).toHaveLength(1);
     expect(updates[0]).toEqual(["settings.update", { scope: "app", patch: { theme: "dark" } }]);
     const saved = bundle(); saved.app.theme = "dark";
     finish(saved); await saving;
-    expect(layout.settings).toBe(settings);
+    expect(useSettingsStore().settings).toBe(settings);
     expect(layout.layout).toBe(panels);
     expect(layout.layout.collapsed.chat).toBe(false);
     expect(layout.contentTabs).toEqual(["terminal"]);
-    expect(layout.themeSaving).toBe(false);
-    layout.applySettings(saved);
+    expect(useSettingsStore().themeSaving).toBe(false);
+    useSettingsStore().applySettings(saved);
     expect(layout.layout).toBe(panels);
     expect(layout.layout.collapsed.chat).toBe(false);
   });
@@ -105,15 +106,15 @@ describe("theme lifecycle", () => {
   it("rolls back a failed save to the current system appearance", async () => {
     const layout = useLayoutStore(), initial = bundle();
     initial.app.theme = "system";
-    layout.hydrate(initial);
+    useSettingsStore().applySettings(initial); layout.hydrate();
     vi.mocked(desktop.invoke).mockImplementation((route) =>
       route === "theme.syncOverlay" ? Promise.resolve(null) : Promise.reject(new Error("Disk full")));
-    const saving = layout.setTheme("light");
+    const saving = useSettingsStore().setTheme("light");
     expect(colorScheme.value).toBe("light");
     await expect(saving).rejects.toThrow("Disk full");
-    expect(layout.settings?.app.theme).toBe("system");
+    expect(useSettingsStore().settings?.app.theme).toBe("system");
     expect(colorScheme.value).toBe("dark");
-    expect(layout.themeSaving).toBe(false);
+    expect(useSettingsStore().themeSaving).toBe(false);
   });
 
   it("asks the main process to resync the caption overlay after every theme application", () => {
@@ -124,7 +125,7 @@ describe("theme lifecycle", () => {
 
   it.each(["dark", "teal"] as const)("auto-saves %s without discarding other concurrent edits or overwriting the theme", async (theme) => {
     const layout = useLayoutStore(), saved = bundle();
-    layout.hydrate(structuredClone(saved));
+    useSettingsStore().applySettings(structuredClone(saved)); layout.hydrate();
     layout.settingsCategory = "appearance";
     layout.layout.collapsed.chat = false;
     vi.mocked(desktop.invoke).mockImplementation(async (route, input) => {

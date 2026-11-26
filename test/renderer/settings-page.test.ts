@@ -6,7 +6,10 @@ import { desktop } from "../../src/renderer/api";
 import SettingsPage from "../../src/renderer/features/settings/SettingsPage.vue";
 import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
-import { SETTINGS_RELOAD_QUIET_MS, useSessionStore } from "../../src/renderer/stores/session";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
+import { useSessionStore } from "../../src/renderer/stores/session";
+import { SETTINGS_RELOAD_QUIET_MS } from "../../src/renderer/stores/session-submission";
 import { version } from "../../package.json";
 import { appendOutputStyle } from "../../src/core/output-style";
 
@@ -85,7 +88,7 @@ describe("SettingsPage auto-save", () => {
       return structuredClone(stored);
     });
     const pinia = createPinia(); setActivePinia(pinia);
-    const layout = useLayoutStore(); layout.hydrate(stored); layout.settingsCategory = "sessions";
+    const layout = useLayoutStore(); useSettingsStore().applySettings(stored); layout.hydrate(); layout.settingsCategory = "sessions";
     const session = openSession(true);
     const reload = vi.spyOn(session, "scheduleSettingsReload");
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
@@ -111,7 +114,7 @@ describe("SettingsPage auto-save", () => {
       return structuredClone(stored);
     });
     const pinia = createPinia(); setActivePinia(pinia);
-    const layout = useLayoutStore(); layout.hydrate(stored); layout.settingsCategory = "sessions";
+    const layout = useLayoutStore(); useSettingsStore().applySettings(stored); layout.hydrate(); layout.settingsCategory = "sessions";
     const session = openSession(true); session.models = models;
     const reload = vi.spyOn(session, "scheduleSettingsReload");
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
@@ -136,7 +139,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(stored);
+    useSettingsStore().applySettings(stored); layout.hydrate();
     layout.settingsCategory = "general";
     openSession(true);
     const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
@@ -152,13 +155,13 @@ describe("SettingsPage auto-save", () => {
       await row.get('input').setValue(false);
       await flushPromises();
       expect(updateCalls().at(-1)).toMatchObject({ scope: 'app', patch: { preventSleepDuringTasks: false } });
-      expect(layout.settings?.app.preventSleepDuringTasks).toBe(false);
+      expect(useSettingsStore().settings?.app.preventSleepDuringTasks).toBe(false);
       const screen = wrapper.get('[data-setting-path="keepScreenOnDuringTasks"] input');
       expect((screen.element as HTMLInputElement).checked).toBe(false);
       await screen.setValue(true);
       await flushPromises();
       expect(updateCalls().at(-1)).toMatchObject({ scope: 'app', patch: { keepScreenOnDuringTasks: true } });
-      expect(layout.settings?.app.keepScreenOnDuringTasks).toBe(true);
+      expect(useSettingsStore().settings?.app.keepScreenOnDuringTasks).toBe(true);
       expect(row.text()).not.toContain('Windows limitation:');
       expect(reloadCalls()).toHaveLength(0);
     } finally { wrapper.unmount(); platform.mockRestore(); }
@@ -173,7 +176,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(stored);
+    useSettingsStore().applySettings(stored); layout.hydrate();
     layout.settingsCategory = "appearance";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
@@ -190,20 +193,20 @@ describe("SettingsPage auto-save", () => {
       await commitToggle.setValue(false);
       await flushPromises();
       expect(updateCalls().at(-1)?.patch).toEqual({ nodeCardShowCommit: false });
-      expect(layout.settings?.app.nodeCardShowCommit).toBe(false);
+      expect(useSettingsStore().settings?.app.nodeCardShowCommit).toBe(false);
       await wrapper.get('[data-node-card-field="tokens"] input').setValue(true);
       await flushPromises();
       expect(updateCalls().at(-1)?.patch).toEqual({ nodeCardFields: ["branch", "context", "tokens"] });
       await wrapper.get('[data-node-card-field="tokens"] [data-move="up"]').trigger('click');
       await flushPromises();
-      expect(layout.settings?.app.nodeCardFields).toEqual(["branch", "tokens", "context"]);
+      expect(useSettingsStore().settings?.app.nodeCardFields).toEqual(["branch", "tokens", "context"]);
       await wrapper.get('[data-node-card-field="branch"] input').setValue(false);
       await flushPromises();
-      expect(layout.settings?.app.nodeCardFields).toEqual(["tokens", "context"]);
+      expect(useSettingsStore().settings?.app.nodeCardFields).toEqual(["tokens", "context"]);
       await wrapper.get('[data-node-card-reset]').trigger('click');
       await flushPromises();
-      expect(layout.settings?.app.nodeCardFields).toEqual(["branch", "context"]);
-      expect(layout.settings?.app.nodeCardShowCommit).toBe(false);
+      expect(useSettingsStore().settings?.app.nodeCardFields).toEqual(["branch", "context"]);
+      expect(useSettingsStore().settings?.app.nodeCardShowCommit).toBe(false);
     } finally { wrapper.unmount(); }
   });
 
@@ -211,7 +214,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
     const handle = wrapper.get(".settings-resize");
@@ -259,7 +262,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     const previousLocale = i18n.global.locale.value;
     try {
@@ -297,7 +300,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
     await wrapper.get('[data-setting-path="language"] select').setValue("zh-CN");
@@ -317,14 +320,14 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
     // A committed change writes its own diff — there is no save button.
     await wrapper.get('[data-setting-path="enterToSend"] input').setValue(false);
     await flushPromises();
     expect(updateCalls().at(-1)).toMatchObject({ scope: "app", patch: { enterToSend: false } });
-    expect(layout.settings?.app.enterToSend).toBe(false);
+    expect(useSettingsStore().settings?.app.enterToSend).toBe(false);
 
     // A failed write puts the control back to what is on disk and says why.
     // applyTheme's overlay sync must not soak up the rejection meant for the
@@ -336,8 +339,8 @@ describe("SettingsPage auto-save", () => {
     await wrapper.get('[data-setting-path="closeToTray"] input').setValue(false);
     await flushPromises();
     expect((wrapper.get('[data-setting-path="closeToTray"] input').element as HTMLInputElement).checked).toBe(true);
-    expect(layout.notice?.level).toBe("error");
-    expect(layout.notice?.message).toBe("disk full");
+    expect(useNoticeStore().notice?.level).toBe("error");
+    expect(useNoticeStore().notice?.message).toBe("disk full");
     wrapper.unmount();
   });
 
@@ -360,7 +363,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
     // The first write hangs; the second edit lands while it is in flight.
@@ -373,7 +376,7 @@ describe("SettingsPage auto-save", () => {
       { scope: "app", patch: { enterToSend: false } },
       { scope: "app", patch: { closeToTray: false } },
     ]);
-    expect(layout.settings?.app).toMatchObject({ enterToSend: false, closeToTray: false });
+    expect(useSettingsStore().settings?.app).toMatchObject({ enterToSend: false, closeToTray: false });
     wrapper.unmount();
   });
 
@@ -394,7 +397,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "shell";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
@@ -416,7 +419,7 @@ describe("SettingsPage auto-save", () => {
       { scope: "global", patch: { shellPath: "/a" } },
       { scope: "global", patch: { npmCommand: ["pnpm", "dlx"] } },
     ]);
-    expect(layout.settings?.piGlobal.npmCommand).toEqual(["pnpm", "dlx"]);
+    expect(useSettingsStore().settings?.piGlobal.npmCommand).toEqual(["pnpm", "dlx"]);
     wrapper.unmount();
   });
 
@@ -437,7 +440,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
     // enterToSend's write fails while closeToTray is edited behind it: the
@@ -452,7 +455,7 @@ describe("SettingsPage auto-save", () => {
     ]);
     expect((wrapper.get('[data-setting-path="enterToSend"] input').element as HTMLInputElement).checked).toBe(true);
     expect((wrapper.get('[data-setting-path="closeToTray"] input').element as HTMLInputElement).checked).toBe(false);
-    expect(layout.notice?.message).toBe("disk full");
+    expect(useNoticeStore().notice?.message).toBe("disk full");
     wrapper.unmount();
   });
 
@@ -477,7 +480,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "appearance";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
@@ -521,7 +524,7 @@ describe("SettingsPage auto-save", () => {
       const pinia = createPinia();
       setActivePinia(pinia);
       const layout = useLayoutStore();
-      layout.hydrate(stored);
+      useSettingsStore().applySettings(stored); layout.hydrate();
       const session = openSession(true);
       layout.settingsCategory = "agent";
       wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
@@ -589,7 +592,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(stored);
+    useSettingsStore().applySettings(stored); layout.hydrate();
     layout.settingsCategory = "agent";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
@@ -606,7 +609,7 @@ describe("SettingsPage auto-save", () => {
       expect((select().element as HTMLSelectElement).value).toBe("");
       expect(stored.piProject.outputStyle).toBe(scope === "project" ? "" : undefined);
       expect(stored.piGlobal.outputStyle).toBe(scope === "project" ? "sample-style" : undefined);
-      if (failFirst) expect(layout.notice?.message).toBe("disk full");
+      if (failFirst) expect(useNoticeStore().notice?.message).toBe("disk full");
       await select().setValue("other-style");
       await flushPromises();
       expect(updateCalls().at(-1)).toEqual({ scope, patch: { outputStyle: "other-style" } });
@@ -648,7 +651,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(stored);
+    useSettingsStore().applySettings(stored); layout.hydrate();
     layout.settingsCategory = "agent";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
@@ -701,7 +704,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(stored);
+    useSettingsStore().applySettings(stored); layout.hydrate();
     layout.settingsCategory = "agent";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
@@ -740,7 +743,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate({ ...structuredClone(settings), piGlobal: { outputStyle: "missing-style" } });
+    useSettingsStore().applySettings({ ...structuredClone(settings), piGlobal: { outputStyle: "missing-style" } }); layout.hydrate();
     layout.settingsCategory = "agent";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
@@ -765,7 +768,7 @@ describe("SettingsPage auto-save", () => {
       const pinia = createPinia();
       setActivePinia(pinia);
       const layout = useLayoutStore();
-      layout.hydrate(settings);
+      useSettingsStore().applySettings(settings); layout.hydrate();
       openSession(false);
       layout.settingsCategory = "agent";
       const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
@@ -792,7 +795,7 @@ describe("SettingsPage auto-save", () => {
       const pinia = createPinia();
       setActivePinia(pinia);
       const layout = useLayoutStore();
-      layout.hydrate(settings);
+      useSettingsStore().applySettings(settings); layout.hydrate();
       const session = openSession(true);
       layout.settingsCategory = "agent";
       const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
@@ -821,7 +824,7 @@ describe("SettingsPage auto-save", () => {
       const pinia = createPinia();
       setActivePinia(pinia);
       const layout = useLayoutStore();
-      layout.hydrate(settings);
+      useSettingsStore().applySettings(settings); layout.hydrate();
       const session = openSession(true);
       layout.settingsCategory = "agent";
       const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
@@ -852,7 +855,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(withTools);
+    useSettingsStore().applySettings(withTools); layout.hydrate();
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     layout.settingsCategory = "tools";
     await flushPromises();
@@ -875,7 +878,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "shell";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
@@ -917,7 +920,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -965,7 +968,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1008,7 +1011,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1043,7 +1046,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1061,7 +1064,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1094,7 +1097,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1127,7 +1130,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(initial);
+    useSettingsStore().applySettings(initial); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1200,7 +1203,7 @@ describe("SettingsPage auto-save", () => {
       return [];
     });
     const pinia = createPinia(); setActivePinia(pinia);
-    const layout = useLayoutStore(); layout.hydrate(settings); layout.settingsCategory = "models";
+    const layout = useLayoutStore(); useSettingsStore().applySettings(settings); layout.hydrate(); layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
       await flushPromises();
@@ -1253,7 +1256,7 @@ describe("SettingsPage auto-save", () => {
       return [];
     });
     const pinia = createPinia(); setActivePinia(pinia);
-    const layout = useLayoutStore(); layout.hydrate(settings); layout.settingsCategory = "models";
+    const layout = useLayoutStore(); useSettingsStore().applySettings(settings); layout.hydrate(); layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
     const previousLocale = i18n.global.locale.value;
     try {
@@ -1328,7 +1331,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1347,7 +1350,7 @@ describe("SettingsPage auto-save", () => {
       ["agent.control", { action: "getModels", allTypes: true }], ["agent.control", { action: "getProviders" }],
     ]);
     expect(useSessionStore().models.map(model => model.id)).toContain("new-model");
-    expect(layout.notice?.message).toContain("Model catalogs refreshed");
+    expect(useNoticeStore().notice?.message).toContain("Model catalogs refreshed");
     expect(wrapper.get('[data-model-refresh]').attributes('disabled')).toBeUndefined();
     await wrapper.get('[data-provider="openai"] .provider-model-toggle').trigger("click");
     expect(wrapper.find('[data-model="openai/new-model"]').exists()).toBe(true);
@@ -1371,7 +1374,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1406,7 +1409,7 @@ describe("SettingsPage auto-save", () => {
       return {};
     });
     const pinia = createPinia(); setActivePinia(pinia);
-    const layout = useLayoutStore(); layout.hydrate(settings); layout.settingsCategory = "models";
+    const layout = useLayoutStore(); useSettingsStore().applySettings(settings); layout.hydrate(); layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
       await flushPromises();
@@ -1416,10 +1419,10 @@ describe("SettingsPage auto-save", () => {
         await wrapper.get("form.provider-auth").trigger("submit");
       } else await wrapper.get('[data-provider-oauth="openrouter"][data-oauth-method="browser"]').trigger("click");
       await flushPromises();
-      expect(layout.notice?.level).toBe("warning");
-      expect(layout.notice?.message).toContain("Credentials saved");
-      expect(layout.notice?.message).toContain("Refresh models");
-      expect(layout.notice?.message).toContain("Network unavailable");
+      expect(useNoticeStore().notice?.level).toBe("warning");
+      expect(useNoticeStore().notice?.message).toContain("Credentials saved");
+      expect(useNoticeStore().notice?.message).toContain("Refresh models");
+      expect(useNoticeStore().notice?.message).toContain("Network unavailable");
       expect(wrapper.find("form.provider-auth").exists()).toBe(false);
       expect(useSessionStore().models.map(model => model.id)).toEqual(["cached-model"]);
     } finally { wrapper.unmount(); }
@@ -1447,7 +1450,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "models";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1479,7 +1482,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "skills";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1522,7 +1525,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "skills";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1611,7 +1614,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "extensions";
     const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
     await flushPromises();
@@ -1701,7 +1704,7 @@ describe("SettingsPage auto-save", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.settingsCategory = "extensions";
     const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
     await flushPromises();

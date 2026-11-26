@@ -8,6 +8,7 @@ import { i18n } from "../../src/renderer/i18n";
 import PixieChatPanel from "../../src/renderer/features/pixie/PixieChatPanel.vue";
 import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { usePixieStore } from "../../src/renderer/stores/pixie";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
@@ -35,7 +36,7 @@ function snapshot(text = "[Readme](README.md)", streaming = false): SessionSnaps
 
 async function panel(text?: string, realComposer = false) {
   const layout = useLayoutStore();
-  layout.settings = { app: { openLinksInApp: true } } as SettingsBundle;
+  useSettingsStore().settings = { app: { openLinksInApp: true } } as SettingsBundle;
   useWorkspaceStore().project = { name: "demo", path: "/demo" };
   usePixieStore().snapshot = snapshot(text);
   layout.mode = "pixie";

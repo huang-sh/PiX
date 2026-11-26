@@ -7,6 +7,7 @@ import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { projectSession } from "../../src/shared/session";
 import type { SessionSnapshot } from "../../src/shared/types";
 
@@ -94,7 +95,7 @@ it.each(["before progress", "before rejection", "after rejection"].flatMap(phase
       expect(wrapper.get("textarea").attributes("disabled")).toBeUndefined();
       expect(wrapper.get(".composer-images img").attributes("src")).toBe(imageUrl);
       expect(wrapper.text()).toContain("notes.txt");
-      expect(layout.notice?.message).toBe("model setup failed");
+      expect(useNoticeStore().notice?.message).toBe("model setup failed");
     } finally { fail(new Error("cleanup")); await flushPromises(); wrapper.unmount(); }
   },
 );
@@ -138,7 +139,7 @@ it.each([false, true])("follows a successful send without changing another draft
     expect(wrapper.findAll("textarea")[0]!.attributes("disabled")).toBeDefined();
     await layout.openChatColumn("turn:root");
     expect(layout.chatColumns).toEqual(["turn:root", "turn:other"]);
-    expect(layout.notice).toBeUndefined();
+    expect(useNoticeStore().notice).toBeUndefined();
     if (pendingReply) {
       finish(accepted);
       await flushPromises();

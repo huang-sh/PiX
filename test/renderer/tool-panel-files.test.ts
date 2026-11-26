@@ -5,6 +5,7 @@ import type { FileDocument, SettingsBundle } from "../../src/shared/types";
 import ToolPanel from "../../src/renderer/features/tools/ToolPanel.vue";
 import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 function fileDocument(partial: Partial<FileDocument> & { path: string }): FileDocument {
@@ -73,7 +74,7 @@ describe("tool panel file previews", () => {
       fileDocument({ path: ".pix/memory/project/session/index.md", content: "[parent](../index.md)" }),
     );
     try {
-      useLayoutStore().settings = { app: { openLinksInApp: true } } as SettingsBundle;
+      useSettingsStore().settings = { app: { openLinksInApp: true } } as SettingsBundle;
       await wrapper.get('[data-markdown-preview] a').trigger("click");
       await flushPromises();
       expect(workspace.activeTab).toBe(workspace.tabs[1]!.id);

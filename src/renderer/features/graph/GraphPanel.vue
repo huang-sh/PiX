@@ -18,13 +18,15 @@ import GraphOverview from "./GraphOverview.vue";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
-import type { ComposerDraft } from "../../components/PromptComposer.vue";
+import type { ComposerDraft } from "../../lib/composer-submission";
 import { projectSession, sessionEntryIndex, clipText } from "../../../shared/session";
 import { layoutGraph, reserveManualPositions, type BranchDirection, type ManualPosition, type NodeGeometry } from "../../graph-layout";
 import { useDraftSubmit } from "../../composables/useDraftSubmit";
 import { nextFrame, whenTransitionsSettle, whenVisible } from "../../lib/frame";
 import { shortcutForEvent } from "../../keyboard-shortcuts";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 import { GRAPH_FILTERS, graphFilterIds, matchesGraphFilter } from "../../../shared/graph-filter";
 import { sessionImageData } from "../../lib/session-images";
@@ -37,6 +39,8 @@ import { composerSubmission } from "../../lib/composer-submission";
 
 const emit = defineEmits<{ newSession: [] }>();
 const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 const session = useSessionStore();
 const { t } = useI18n();
 const { submitDraft: runDraftSubmit, submitError, acceptSubmittedNode: acceptSubmittedDraft, clearSubmittedDraft } = useDraftSubmit();
@@ -112,7 +116,7 @@ const labelText = ref("");
 const labelError = ref("");
 const labelSaving = ref(false);
 function labelKeydown(event: KeyboardEvent) {
-  if (!graphVisible.value || layout.screen !== "workbench" || shortcutForEvent(event, layout.settings?.app.keyboardShortcuts) !== "editLabel") return;
+  if (!graphVisible.value || layout.screen !== "workbench" || shortcutForEvent(event, settings.settings?.app.keyboardShortcuts) !== "editLabel") return;
   const node = session.selectedNode;
   if (!node || !canEditLabel(node)) return;
   event.preventDefault();
@@ -223,7 +227,7 @@ function rememberBranchOrder(id: string, order: number | undefined, pendingId?: 
   if (order === undefined) branchOrder.delete(id);
   else branchOrder.set(id, order);
   (layout.layout.branchOrders ??= {})[sessionKey.value] = [...branchOrder];
-  void layout.save().catch(error => layout.showNotice(String(error), "error"));
+  void layout.save().catch(error => notice.showNotice(String(error), "error"));
 }
 const filteredGraph = computed(() => {
   if (graphFilter.value === "all") return { nodes: nodes.value, edges: edges.value };
@@ -541,12 +545,12 @@ function rebuild() {
       initializing: session.creating,
       creationError: session.creation?.status === "failed" ? session.creation.error : undefined,
       onRetry: session.creation?.status === "failed" ? () => {
-        void session.create().catch(error => layout.showNotice(String(error), "error"));
+        void session.create().catch(error => notice.showNotice(String(error), "error"));
       } : undefined,
       model,
       thinkingLevel,
       models: session.models,
-      personas: layout.settings?.app.personas ?? [],
+      personas: settings.settings?.app.personas ?? [],
       promptOverride: session.promptOverrideAt(parent?.id ?? null),
       onModel: next => { void setDraftModel(next); },
       onThinking: setDraftThinking,
@@ -709,10 +713,10 @@ async function deleteNode(id: string, propagate = false) {
 async function exportSession(id: string, direction: "ancestors" | "descendants", propagate = false) {
   try {
     const result = await session.exportBranchSession(id, direction);
-    if (result?.path) layout.showNotice(t("notice.exportedTo", { path: result.path }));
+    if (result?.path) notice.showNotice(t("notice.exportedTo", { path: result.path }));
     return result;
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     if (propagate) throw error;
   }
 }
@@ -821,14 +825,14 @@ async function retryTurn(id: string, focusDraft = true) {
   if (!isCurrent()) return;
   const index = sessionEntryIndex(session.current?.entries ?? []);
   if (!node.rawEntryIds.every(entryId => index.has(entryId))) {
-    layout.showNotice(t("notice.historyUnavailable"), "error");
+    notice.showNotice(t("notice.historyUnavailable"), "error");
     return;
   }
   const content = nodeContent(id);
   if (!content.user.trim() && !content.images?.length) return;
   let images: PromptImage[];
   try { images = await Promise.all((content.images ?? []).map(sessionImageData)); }
-  catch (error) { if (isCurrent()) layout.showNotice(error instanceof Error ? error.message : String(error), "error"); return; }
+  catch (error) { if (isCurrent()) notice.showNotice(error instanceof Error ? error.message : String(error), "error"); return; }
   if (!isCurrent()) return;
   const parent = node.parentId ?? node.id;
   const parentNode = projection.value?.nodes.find((item) => item.id === parent);
@@ -1217,7 +1221,7 @@ watch(
   [() => sessionKey.value, () => session.creation, () => projection.value?.nodes, () => projection.value?.edges,
     () => projection.value?.activeBranchNodeIds, () => projection.value?.activeNodeId,
     () => session.current?.runtime.available, () => !session.current?.graph && session.current?.runtime.isStreaming,
-    () => session.models, () => layout.settings?.app.personas, () => projection.value?.activePromptOverride,
+    () => session.models, () => settings.settings?.app.personas, () => projection.value?.activePromptOverride,
     () => draftParent.value, () => draftState.value.busy,
     () => session.currentPendingPrompts, () => session.deleteBlockedReason, pendingRuns,
     searchHitIds, graphFilter],
@@ -1434,3 +1438,34 @@ onBeforeUnmount(unregisterCanvas);
     </DialogRoot>
   </main>
 </template>
+
+<style scoped>
+.graph-panel { position: relative; background: var(--surface); }
+.session-flow {
+  flex: 1;
+  min-height: 0;
+}
+.graph-controls { position: absolute; right: 8px; bottom: 33px; z-index: 10; display: flex; align-items: center; gap: 2px; }
+.graph-controls button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); }
+.graph-search { display: flex; align-items: center; gap: 4px; margin-right: 4px; padding: 0 8px; height: 28px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.graph-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.graph-search input { width: 148px; border: 0; background: none; color: var(--text); font-size: var(--font-size-small); outline: none; }
+.graph-search input::placeholder { color: var(--faint); }
+.graph-search-count { flex: 0 0 auto; color: var(--faint); font-size: var(--font-size-caption); white-space: nowrap; }
+.session-flow :deep(.vue-flow__minimap) { right: auto; bottom: 5px; left: 5px; margin: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 4px 12px rgba(28,36,48,.06); }
+.session-flow.booting { opacity: 0; pointer-events: none; }
+/* Windows ships grab/grabbing/crosshair as solid black cursors, which vanish on the dark canvas; use two-tone SVG cursors (slate-blue core, white halo) instead. */
+.session-flow :deep(.vue-flow__pane.draggable), .session-flow :deep(.vue-flow__node.draggable), .session-flow :deep(.vue-flow__minimap.pannable), .session-flow :deep(.vue-flow__minimap-mask.pannable) { cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'><g stroke='%23fff' stroke-width='5'><path d='M18 11.5V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4 M14 10V8a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2 M10 9.9V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v5 M6 14a2 2 0 0 0-2-2a2 2 0 0 0-2 2 M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-4a8 8 0 0 1-8-8 2 2 0 1 1 4 0'/></g><g stroke='%23526b91' stroke-width='2.6'><path d='M18 11.5V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1.4 M14 10V8a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2 M10 9.9V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v5 M6 14a2 2 0 0 0-2-2a2 2 0 0 0-2 2 M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-4a8 8 0 0 1-8-8 2 2 0 1 1 4 0'/></g></svg>") 13 15, grab; }
+.session-flow :deep(.vue-flow__pane.dragging), .session-flow :deep(.vue-flow__node.dragging), .session-flow :deep(.vue-flow__minimap.dragging) { cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'><g stroke='%23fff' stroke-width='5'><path d='M12.035 17.012a3 3 0 0 0-3-3l-.311-.002a.72.72 0 0 1-.505-1.229l1.195-1.195A2 2 0 0 1 10.828 11H12a2 2 0 0 0 0-4H9.243a3 3 0 0 0-2.122.879l-2.707 2.707A4.83 4.83 0 0 0 3 14a8 8 0 0 0 8 8h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v2a2 2 0 1 0 4 0 M13.888 9.662A2 2 0 0 0 17 8V5A2 2 0 1 0 13 5 M9 5A2 2 0 1 0 5 5V10 M9 7V4A2 2 0 1 1 13 4V7.268'/></g><g stroke='%23526b91' stroke-width='2.6'><path d='M12.035 17.012a3 3 0 0 0-3-3l-.311-.002a.72.72 0 0 1-.505-1.229l1.195-1.195A2 2 0 0 1 10.828 11H12a2 2 0 0 0 0-4H9.243a3 3 0 0 0-2.122.879l-2.707 2.707A4.83 4.83 0 0 0 3 14a8 8 0 0 0 8 8h2a8 8 0 0 0 8-8V7a2 2 0 1 0-4 0v2a2 2 0 1 0 4 0 M13.888 9.662A2 2 0 0 0 17 8V5A2 2 0 1 0 13 5 M9 5A2 2 0 1 0 5 5V10 M9 7V4A2 2 0 1 1 13 4V7.268'/></g></svg>") 13 14, grabbing; }
+.session-flow :deep(.vue-flow__handle.connectable) { cursor: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'><g stroke='%23fff' stroke-width='5'><circle cx='12' cy='12' r='10'/><path d='M22 12h-4M6 12H2M12 6V2M12 22v-4'/></g><g stroke='%23526b91' stroke-width='2.6'><circle cx='12' cy='12' r='10'/><path d='M22 12h-4M6 12H2M12 6V2M12 22v-4'/></g></svg>") 13 13, crosshair; }
+.graph-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 24px; color: var(--muted); text-align: center; }
+.graph-empty > div { display: grid; flex-shrink: 0; place-items: center; width: 80px; height: 80px; color: var(--accent); }
+.graph-empty > div svg { transform: rotate(-90deg); }
+.graph-empty > span { max-width: 360px; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.6; }
+.graph-empty > button { min-width: 112px; height: 42px; padding: 0 22px; border-radius: 9px; background: var(--accent); color: var(--accent-foreground); font-size: var(--font-size-ui); font-weight: 700; }
+.graph-empty > button:hover { background: var(--accent-strong); }
+.graph-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; justify-content: space-between; flex: 0 0 auto; min-height: 28px; padding: 5px 10px; border-top: 1px solid var(--border); color: var(--faint); font-size: var(--font-size-caption); }
+.graph-delete-error { position: absolute; top: 12px; left: 12px; right: 12px; z-index: 5; padding: 10px; color: var(--danger); background: var(--surface); border: 1px solid var(--danger); border-radius: 8px; font-size: var(--font-size-ui); overflow-wrap: anywhere; }
+.graph-filter { max-width: 140px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); padding: 5px 7px; font: inherit; font-size: var(--font-size-small); }
+.graph-filter-empty { position: absolute; z-index: 10; top: 12px; left: 50%; transform: translateX(-50%); padding: 8px 12px; border-radius: 8px; background: var(--surface); color: var(--muted); pointer-events: none; }
+</style>

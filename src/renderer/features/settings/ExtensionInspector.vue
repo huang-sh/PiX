@@ -26,3 +26,14 @@ const { selectedExtension, extensionName } = useExtensionsContext();
     </div>
   </aside>
 </template>
+
+<style scoped>
+.extension-detail-body > .extension-path { margin-top: 24px; }
+.extension-inspector .extension-capability p { font-size: var(--font-size-ui); line-height: 1.7; }
+.extension-path strong { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--font-size-caption); font-weight: 500; }
+.extension-path code { display: block; margin-top: 7px; padding: 9px; border-radius: 6px; background: var(--surface-subtle); color: var(--muted); font-size: var(--font-size-caption); line-height: 1.6; overflow-wrap: anywhere; }
+.extension-capabilities { display: grid; gap: 18px; margin-top: 19px; }
+.extension-capabilities section > h3 { margin: 0; color: var(--text); font-size: var(--font-size-ui); font-weight: 600; }
+.extension-capability { margin-top: 9px; }
+.extension-capability code { color: var(--accent-strong); font-size: var(--font-size-small); overflow-wrap: anywhere; }
+</style>

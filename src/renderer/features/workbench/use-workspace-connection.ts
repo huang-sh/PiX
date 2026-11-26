@@ -2,14 +2,16 @@ import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { desktop } from "../../api";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
 import { useSessionStore } from "../../stores/session";
+import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
 import type { DesktopEvent, DirectoryListing, ProjectGroup, RemoteConnectStage, SettingsBundle, WslDistribution } from "../../../shared/types";
 import type { BootstrapData } from "../../../shared/desktop-routes";
 import type { HostConnectionState } from "../../../shared/host-protocol";
 
 export function useWorkspaceConnection() {
-  const layout = useLayoutStore(), session = useSessionStore(), workspace = useWorkspaceStore();
+  const layout = useLayoutStore(), notice = useNoticeStore(), session = useSessionStore(), settings = useSettingsStore(), workspace = useWorkspaceStore();
   const { locale, t } = useI18n();
   const wslOpen = ref(false);
   const wslBusy = ref(false);
@@ -37,10 +39,10 @@ export function useWorkspaceConnection() {
   const hostBusy = ref(false);
   let hostStatusRequest = 0;
 
-  function applyLanguage(settings: SettingsBundle) {
-    locale.value = settings.app.language === "system"
+  function applyLanguage(bundle: SettingsBundle) {
+    locale.value = bundle.app.language === "system"
       ? navigator.language === "zh-CN" ? "zh-CN" : "en"
-      : settings.app.language;
+      : bundle.app.language;
   }
 
   // Opening or switching a project never auto-opens a session — the user
@@ -49,7 +51,8 @@ export function useWorkspaceConnection() {
   async function hydrate(data: BootstrapData, openFirst = false, request = ++session.viewRequest) {
     if (request !== session.viewRequest) return;
     workspace.hydrate(data.project, data.settings.app.browserHome);
-    layout.hydrate(data.settings, data.layout);
+    settings.applySettings(data.settings);
+    layout.hydrate(data.layout);
     applyLanguage(data.settings);
     session.hydrate(data.project, data.sessions ?? [], data.projects ?? [], data.current, request);
     remoteDisconnected.value = Boolean(data.project?.remote &&
@@ -114,7 +117,7 @@ export function useWorkspaceConnection() {
         const state = await refreshHostRecovery(error);
         if (!state || state.connected === false) return;
       } catch { /* A non-host bootstrap failure still uses the regular notice. */ }
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     } finally { hostBusy.value = false; }
   }
 
@@ -128,7 +131,7 @@ export function useWorkspaceConnection() {
       if (hostRecovery.value) hostRecovery.value.error = error instanceof Error ? error.message : String(error);
       try {
         const state = await refreshHostRecovery(error);
-        if (state?.connected) layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+        if (state?.connected) notice.showNotice(error instanceof Error ? error.message : String(error), "error");
       } catch {}
       return;
     } finally { hostBusy.value = false; }
@@ -207,7 +210,7 @@ export function useWorkspaceConnection() {
         await hydrate(data, false, request);
         remoteBrowseRoot.value = "";
         wslOpen.value = false;
-        layout.showNotice(t("notice.connectedTo", { name: input.host }));
+        notice.showNotice(t("notice.connectedTo", { name: input.host }));
       }
     } catch (error) {
       if (attempt !== remoteUiAttempt) return;
@@ -234,7 +237,7 @@ export function useWorkspaceConnection() {
         await hydrate(data, false, request);
         remoteBrowseRoot.value = "";
         wslOpen.value = false;
-        layout.showNotice(t("notice.connectedTo", { name: input.distro }));
+        notice.showNotice(t("notice.connectedTo", { name: input.distro }));
       }
     } catch (error) {
       if (attempt !== remoteUiAttempt) return;
@@ -276,7 +279,7 @@ export function useWorkspaceConnection() {
       remoteBrowseRoot.value = "";
       remoteDirectories.value = [];
       wslOpen.value = false;
-      layout.showNotice(t("notice.opened", { path }));
+      notice.showNotice(t("notice.opened", { path }));
     } catch (error) {
       if (attempt !== remoteUiAttempt) return;
       wslError.value = error instanceof Error ? error.message : String(error);
@@ -312,9 +315,9 @@ export function useWorkspaceConnection() {
     try {
       await hydrate(await desktop.invoke("remote.disconnect"), false, request);
       if (request !== session.viewRequest) return;
-      layout.showNotice(t("notice.disconnectedRemote"));
+      notice.showNotice(t("notice.disconnectedRemote"));
     } catch (error) {
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     }
   }
 
@@ -349,7 +352,7 @@ export function useWorkspaceConnection() {
         try { await hydrate(await desktop.invoke("app.bootstrap"), false, request); }
         catch {}
       }
-      layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
       return false;
     } finally {
       if (request === session.viewRequest) session.loading = false;
@@ -364,7 +367,7 @@ export function useWorkspaceConnection() {
     if (await activateProject(record)) {
       if (path && !creationDraft) {
         try { await session.open(path); }
-        catch (error) { layout.showNotice(String(error), "error"); }
+        catch (error) { notice.showNotice(String(error), "error"); }
       }
     }
   }
@@ -377,8 +380,8 @@ export function useWorkspaceConnection() {
       // reset open panels and drafts after an otherwise transparent reconnect.
       if (!reconnecting && !connected) {
         void refreshHostRecovery().then(state => {
-          if (state?.connected && state.error) layout.showNotice(state.error, "error");
-        }).catch(error => layout.showNotice(error instanceof Error ? error.message : String(error), "error"));
+          if (state?.connected && state.error) notice.showNotice(state.error, "error");
+        }).catch(error => notice.showNotice(error instanceof Error ? error.message : String(error), "error"));
       } else if (!reconnecting && hostRecovery.value) void bootstrap();
       return;
     }
@@ -400,7 +403,7 @@ export function useWorkspaceConnection() {
             remoteDisconnectNotice.value = "";
           } else {
             remoteDisconnectNotice.value = remoteLostText(payload.message);
-            layout.showNotice(remoteDisconnectNotice.value, "error");
+            notice.showNotice(remoteDisconnectNotice.value, "error");
           }
         }
       } else if (payload.projectId === session.activeProjectId && remoteDisconnected.value) {

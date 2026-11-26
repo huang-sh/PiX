@@ -6,6 +6,7 @@ import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import { applyDiff } from "../../src/renderer/lib/settings-diff";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import type { SettingsBundle } from "../../src/shared/types";
 
 enableAutoUnmount(afterEach);
@@ -36,7 +37,7 @@ async function openPixieSettings(stored: SettingsBundle) {
     return [];
   });
   const layout = useLayoutStore();
-  layout.applySettings(structuredClone(stored));
+  useSettingsStore().applySettings(structuredClone(stored));
   layout.settingsCategory = "pixie";
   const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
   await flushPromises();
@@ -105,7 +106,7 @@ it("adopts a prompt changed by another writer", async () => {
   expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toContain("You are Pixie");
 
   stored.app.pixie = { prompt: { full: "External full prompt." } };
-  layout.applySettings(structuredClone(stored));
+  useSettingsStore().applySettings(structuredClone(stored));
   await flushPromises();
 
   // Full mode takes over: the checkbox reflects it and the sections are gone.

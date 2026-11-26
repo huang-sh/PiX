@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ProviderBalances from "../../src/renderer/features/settings/ProviderBalances.vue";
 import UsagePanel from "../../src/renderer/features/settings/UsagePanel.vue";
 import UsageSettingsPanel from "../../src/renderer/features/settings/UsageSettingsPanel.vue";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
 import { applyDiff } from "../../src/renderer/lib/settings-diff";
@@ -21,7 +21,7 @@ const render = () => mount(ProviderBalances, { global: { plugins: [i18n] } });
 beforeEach(() => {
   setActivePinia(createPinia());
   i18n.global.locale.value = "en";
-  useLayoutStore().settings = { app: { usage: { unbilledProviders: ["coding"] } } } as SettingsBundle;
+  useSettingsStore().settings = { app: { usage: { unbilledProviders: ["coding"] } } } as SettingsBundle;
   vi.mocked(desktop.invoke).mockReset().mockResolvedValue([card("one"), card("two")]);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -67,32 +67,31 @@ it("keeps displayed readings when the list refresh fails", async () => {
 });
 
 it("saves plain query settings, resets only the selected query and keeps billing preferences", async () => {
-  const layout = useLayoutStore();
-  layout.settings!.app.usage!.balanceQueries = { one: query, two: { ...query, url: "https://other.example/balance" } };
-  const save = vi.spyOn(layout, "updateAppSettings").mockImplementation(async patch => {
+  useSettingsStore().settings!.app.usage!.balanceQueries = { one: query, two: { ...query, url: "https://other.example/balance" } };
+  const save = vi.spyOn(useSettingsStore(), "update").mockImplementation(async (_scope, patch) => {
     structuredClone(patch);
-    const next = structuredClone(toRaw(layout.settings!));
+    const next = structuredClone(toRaw(useSettingsStore().settings!));
     applyDiff(next.app as unknown as Record<string, unknown>, patch);
-    layout.settings = next;
+    useSettingsStore().settings = next;
   });
   const wrapper = render(); await flushPromises();
   await wrapper.get('[data-balance-configure="one"]').trigger("click");
   await wrapper.get('[data-balance-path]').setValue("data.total_available");
   await wrapper.get('[data-balance-multiplier]').setValue("0.000002");
   await wrapper.get('[data-balance-form]').trigger("submit"); await flushPromises();
-  expect(save).toHaveBeenLastCalledWith({ usage: { balanceQueries: {
+  expect(save).toHaveBeenLastCalledWith("app", { usage: { balanceQueries: {
     one: { ...query, path: "data.total_available", multiplier: 0.000002 },
   } } });
-  expect(layout.settings!.app.usage!.unbilledProviders).toEqual(["coding"]);
-  expect(layout.settings!.app.usage!.balanceQueries!.two).toEqual({ ...query, url: "https://other.example/balance" });
+  expect(useSettingsStore().settings!.app.usage!.unbilledProviders).toEqual(["coding"]);
+  expect(useSettingsStore().settings!.app.usage!.balanceQueries!.two).toEqual({ ...query, url: "https://other.example/balance" });
   await wrapper.get('[data-balance-configure="one"]').trigger("click");
   await wrapper.get('[data-balance-reset]').trigger("click"); await flushPromises();
-  expect(save).toHaveBeenLastCalledWith({ usage: { balanceQueries: { one: null } } });
-  expect(layout.settings!.app.usage!.balanceQueries).toEqual({ two: { ...query, url: "https://other.example/balance" } });
+  expect(save).toHaveBeenLastCalledWith("app", { usage: { balanceQueries: { one: null } } });
+  expect(useSettingsStore().settings!.app.usage!.balanceQueries).toEqual({ two: { ...query, url: "https://other.example/balance" } });
 });
 
 it("rejects invalid query fields without saving and retains the form on a save failure", async () => {
-  const save = vi.spyOn(useLayoutStore(), "updateAppSettings").mockRejectedValue(new Error("save failed"));
+  const save = vi.spyOn(useSettingsStore(), "update").mockRejectedValue(new Error("save failed"));
   const wrapper = render(); await flushPromises();
   await wrapper.get('[data-balance-configure="one"]').trigger("click");
   await wrapper.get('[data-balance-url]').setValue(query.url);
@@ -125,7 +124,7 @@ it("ignores an old list response after query settings change", async () => {
   let old!: (value: ProviderBalance[]) => void;
   vi.mocked(desktop.invoke).mockImplementationOnce(() => new Promise(resolve => { old = resolve; }));
   const wrapper = render();
-  useLayoutStore().settings!.app.usage!.balanceQueries = { one: query };
+  useSettingsStore().settings!.app.usage!.balanceQueries = { one: query };
   await flushPromises();
   old([card("outdated")]); await flushPromises();
   expect(wrapper.find('[data-balance-provider="outdated"]').exists()).toBe(false);

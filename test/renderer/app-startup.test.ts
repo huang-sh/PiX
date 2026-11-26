@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../../src/renderer/App.vue";
 import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 import type { SettingsBundle } from "../../src/shared/types";
 import type { HostConnectionState } from "../../src/shared/host-protocol";
@@ -98,7 +99,7 @@ describe("app startup welcome", () => {
       await flushPromises();
       expect(wrapper.find("[data-host-recovery]").exists()).toBe(false);
       expect(boots).toBe(1);
-    } finally { wrapper.unmount(); useLayoutStore().dismissNotice(); }
+    } finally { wrapper.unmount(); useNoticeStore().dismissNotice(); }
   });
 
   it("leaves recovery if a failed manual restart nevertheless restores the transport", async () => {
@@ -118,8 +119,8 @@ describe("app startup welcome", () => {
       await wrapper.get('[data-action="host-force-confirm"]').trigger("click");
       await flushPromises();
       expect(wrapper.find("[data-host-recovery]").exists()).toBe(false);
-      expect(useLayoutStore().notice?.message).toBe("restart response lost");
-    } finally { wrapper.unmount(); useLayoutStore().dismissNotice(); }
+      expect(useNoticeStore().notice?.message).toBe("restart response lost");
+    } finally { wrapper.unmount(); useNoticeStore().dismissNotice(); }
   });
 
   it("does not reset the workspace layout on a transparent transport reconnect", async () => {
@@ -159,8 +160,8 @@ describe("app startup welcome", () => {
       await wrapper.get('[data-action="host-retry"]').trigger("click");
       await flushPromises();
       expect(wrapper.find("[data-host-recovery]").exists()).toBe(false);
-      expect(useLayoutStore().notice?.message).toBe("Project is unavailable");
-    } finally { wrapper.unmount(); useLayoutStore().dismissNotice(); }
+      expect(useNoticeStore().notice?.message).toBe("Project is unavailable");
+    } finally { wrapper.unmount(); useNoticeStore().dismissNotice(); }
   });
 
   it("keeps the project picker usable while bootstrap is pending and after it fails", async () => {
@@ -184,7 +185,7 @@ describe("app startup welcome", () => {
       expect(wrapper.find("[data-welcome]").exists()).toBe(true);
       rejectBootstrap(new Error("bootstrap failed"));
       await flushPromises();
-      expect(layout.notice?.message).toBe("bootstrap failed");
+      expect(useNoticeStore().notice?.message).toBe("bootstrap failed");
       expect(wrapper.find("[data-welcome]").exists()).toBe(true);
       await wrapper.get('[data-action="welcome-open-project"]').trigger("click");
       await flushPromises();
@@ -194,7 +195,7 @@ describe("app startup welcome", () => {
       expect(wrapper.find("[data-welcome]").exists()).toBe(false);
     } finally {
       wrapper.unmount();
-      layout.dismissNotice();
+      useNoticeStore().dismissNotice();
     }
   });
 

@@ -553,7 +553,7 @@ watch(() => layout.hydrated, async (hydrated) => {
             </SplitterPanel>
             <SplitterResizeHandle
               class="resize-handle"
-              :class="{ hidden: pixie.visible || layout.chatCollapsed }"
+              :class="{ 'is-hidden': pixie.visible || layout.chatCollapsed }"
               :inert="pixie.visible || layout.chatCollapsed"
               :aria-label="t('titlebar.resizeChatSplit')"
               :title="t('titlebar.resetChatSplit')"
@@ -597,7 +597,7 @@ watch(() => layout.hydrated, async (hydrated) => {
         </SplitterPanel>
         <SplitterResizeHandle
           class="resize-handle"
-          :class="{ hidden: layout.layout.collapsed.content }"
+          :class="{ 'is-hidden': layout.layout.collapsed.content }"
           @keydown.capture="splitKeyboardResize('content', $event)"
         />
 
@@ -623,3 +623,75 @@ watch(() => layout.hydrated, async (hydrated) => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Splitter handles are the splitter's own elements, so reach them with :deep. */
+:deep(.resize-handle.is-hidden) { display: none; flex-basis: 0; width: 0; opacity: 0; pointer-events: none; }
+
+.shell, .workbench-splitter { width: 100%; height: 100%; }
+.shell { display: flex; position: relative; overflow: clip; background: var(--surface); }
+.canvas-region { position: relative; display: flex; flex: 1; min-width: 0; }
+.canvas-region > .workbench-splitter { flex: 1; min-width: 0; }
+.pixie-session-sidebar { flex: 0 0 auto; }
+.canvas-panels { position: relative; }
+.pixie-work-area { display: flex; position: relative; }
+.pixie-work-area > .canvas-panels { flex: 1; min-width: 0; }
+.pixie-work-area > .pixie-preview-hidden {
+  position: absolute;
+  inset: var(--panel-header-height) 0 0 auto;
+  height: auto;
+  visibility: hidden;
+  /* Vue Flow can set visibility on individual measured nodes. */
+  opacity: 0;
+}
+.pixie-canvas-preview { display: flex; flex-direction: column; }
+.pixie-canvas-header { justify-content: flex-start; gap: 4px; padding: 0 8px; }
+.pixie-canvas-header > strong { flex: 1; color: var(--muted); font-weight: 600; }
+.pixie-canvas-preview > :deep(:is(.graph, .welcome)) { flex: 1 1 0; min-height: 0; }
+.pixie-canvas-preview :deep(.session-flow .graph-overview) { width: 120px; height: 84px; }
+.pixie-canvas-empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; font-size: var(--font-size-ui); }
+.shell #chat-panel.branch-overlay {
+  position: absolute;
+  inset: var(--panel-header-height) 0 0 auto;
+  z-index: 20;
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 24px #0002;
+  opacity: 1;
+}
+.shell #chat-panel.branch-overlay[data-open="false"] { visibility: hidden; }
+.navigator-container { position: relative; flex: 0 0 auto; height: 100%; max-width: 100%; border-right: 1px solid var(--border); }
+.navigator-container.floating { position: absolute; inset: 0 auto 0 0; z-index: 30; box-shadow: 8px 0 24px #0002; }
+.navigator-container > .navigator-resize { position: absolute; top: 0; right: -1px; bottom: 0; width: 1px; touch-action: none; }
+.navigator-enter-active, .navigator-leave-active {
+  transition: transform 260ms cubic-bezier(.22,1,.36,1),
+    margin-left 260ms cubic-bezier(.22,1,.36,1), opacity 180ms ease;
+}
+.navigator-enter-from, .navigator-leave-to {
+  margin-left: calc(-1 * var(--navigator-width));
+  opacity: 0;
+}
+.navigator-container.floating { margin-left: 0; }
+.floating.navigator-enter-from, .floating.navigator-leave-to { transform: translateX(-100%); }
+.workbench-splitter { display: flex; }
+.workbench-splitter > [data-panel] {
+  min-width: 0;
+  overflow: hidden;
+  /* Apply splitter size corrections immediately when the pinned navigator changes width. */
+  transition: opacity 220ms ease;
+}
+.workbench-splitter > [data-state="collapsed"] { opacity: 0; }
+/* Animate explicit pixel widths, not the splitter's responsive flex ratios. */
+.panels-ready #chat-panel, .panels-ready #content-panel {
+  transition: flex-basis 260ms cubic-bezier(.22,1,.36,1), opacity 180ms ease;
+}
+.shell:has([data-resize-handle-active], [data-resize-handle]:focus-visible) #chat-panel,
+.shell:has([data-resize-handle-active], [data-resize-handle]:focus-visible) #content-panel { transition: none; }
+/* The chat slot holds the selection-following column plus up to two pinned
+   columns; equal widths, no per-column resize. */
+.chat-columns { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.chat-columns > .chat { flex: 1 1 0; min-width: 0; }
+.chat-columns > .chat + .chat { border-left: 1px solid var(--border); }
+</style>

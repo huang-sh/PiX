@@ -4,8 +4,9 @@ import { Handle, Position } from "@vue-flow/core";
 import { useI18n } from "vue-i18n";
 import type { PromptImage, RuntimeModel } from "../../../shared/types";
 import type { NodePromptOverride, PersonaDefinition } from "../../../shared/types";
-import PromptComposer, { type ComposerDraft } from "../../components/PromptComposer.vue";
+import PromptComposer from "../../components/PromptComposer.vue";
 import Button from "../../components/ui/Button.vue";
+import type { ComposerDraft } from "../../lib/composer-submission";
 
 export interface DraftNodeData {
   draftState?: ComposerDraft;
@@ -64,3 +65,13 @@ const { t } = useI18n();
     </div>
   </article>
 </template>
+
+<style scoped>
+.draft-node > header { display: flex; align-items: center; justify-content: space-between; min-height: 24px; color: var(--faint); font-size: var(--font-size-caption); text-transform: uppercase; letter-spacing: .07em; cursor: grab; user-select: none; }
+.vue-flow__node.dragging .draft-drag-handle { cursor: grabbing; }
+.draft-node > header span { display: flex; align-items: center; gap: 4px; color: var(--accent-strong); font-weight: 800; }
+.draft-node { width: 440px; padding: 14px; border: 1px dashed var(--accent); border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 2px var(--ring), 0 4px 12px rgba(28,36,48,.06); text-align: left; }
+.draft-node > header i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--ring); }
+.draft-node > header button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--faint); }
+.draft-node > header button:hover { background: var(--muted-surface); color: var(--text); }
+</style>

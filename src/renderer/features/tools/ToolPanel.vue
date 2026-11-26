@@ -27,8 +27,9 @@ import {
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
-import { desktop } from "../../api";
+import { copyText, desktop } from "../../api";
 import { useLayoutStore, type ContentTab } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
 import { useWorkspaceStore, type WorkspaceTab } from "../../stores/workspace";
 import { useSessionStore } from "../../stores/session";
 import { whenTransitionsSettle } from "../../lib/frame";
@@ -41,6 +42,7 @@ import PdfView from "./PdfView.vue";
 import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
 
 const layout = useLayoutStore();
+const notice = useNoticeStore();
 const workspace = useWorkspaceStore();
 const session = useSessionStore();
 const terminalConnected = computed(() => !workspace.project?.remote ||
@@ -100,7 +102,6 @@ function fileTreeExpand() {
 }
 const lineNumbers = ref<HTMLElement>();
 const fileEditor = ref<HTMLTextAreaElement>();
-const hasDesktop = Boolean(window.pix);
 const tools: { id: ContentTab; label: string; icon: unknown }[] = [
   { id: "files", label: "tools.files", icon: FolderTree },
   { id: "changes", label: "tools.changes", icon: GitBranch },
@@ -210,11 +211,10 @@ function absoluteTreePath(node: FileNode): string {
 async function copyTreePath(node: FileNode) {
   const value = absoluteTreePath(node);
   try {
-    if (window.pix?.copy) await window.pix.copy(value);
-    else await navigator.clipboard.writeText(value);
-    layout.showNotice(t("common.copied"));
+    await copyText(value);
+    notice.showNotice(t("common.copied"));
   } catch {
-    layout.showNotice(t("common.copyFailed"), "error");
+    notice.showNotice(t("common.copyFailed"), "error");
   }
 }
 
@@ -222,7 +222,7 @@ async function openTreePath(node: FileNode) {
   try {
     await desktop.invoke("app.openPath", { path: node.path });
   } catch {
-    layout.showNotice(t("tools.openFailed"), "error");
+    notice.showNotice(t("tools.openFailed"), "error");
   }
 }
 
@@ -230,7 +230,7 @@ async function openTreeWith(node: FileNode) {
   try {
     await desktop.invoke("app.openWith", { path: node.path });
   } catch {
-    layout.showNotice(t("tools.openFailed"), "error");
+    notice.showNotice(t("tools.openFailed"), "error");
   }
 }
 
@@ -253,7 +253,7 @@ async function openTreeWithApp(node: FileNode, appId: string) {
   try {
     await desktop.invoke("app.openWithApp", { path: node.path, appId });
   } catch {
-    layout.showNotice(t("tools.openFailed"), "error");
+    notice.showNotice(t("tools.openFailed"), "error");
   }
 }
 
@@ -687,15 +687,85 @@ async function save(tab: WorkspaceTab) {
               </Button>
             </form>
             <webview
-              v-if="hasDesktop"
               class="browser-frame"
               :src="active.url"
               partition="persist:pix-browser"
             />
-            <iframe v-else class="browser-frame" :src="active.url" />
           </template>
         </div>
       </div>
     </template>
   </section>
 </template>
+
+<style scoped>
+.tool-panel {
+  background: var(--tool-surface);
+  transition: transform 260ms cubic-bezier(.22,1,.36,1), opacity 180ms ease;
+}
+#content-panel[data-state="collapsed"] .tool-panel { opacity: 0; transform: translateX(36px); }
+.tool-tabs-bar { display: flex; align-items: center; gap: 5px; flex: 0 0 var(--panel-header-height); min-width: 0; padding: 5px 45px 5px 7px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.tool-tabs { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tool-tabs::-webkit-scrollbar { display: none; }
+.tool-tab { display: flex; align-items: center; flex: 0 1 145px; min-width: 78px; height: 32px; overflow: hidden; border-radius: 8px; color: var(--muted); }
+.tool-tab:hover { background: var(--muted-surface); color: var(--text); }
+.tool-tab.active { background: var(--muted-surface); color: var(--text); }
+.tool-tab-main { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 9px; text-align: left; }
+.tool-tab-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-caption); font-weight: 600; }
+.tool-tab-close { display: grid; place-items: center; flex: 0 0 25px; height: 25px; margin-right: 3px; border-radius: 6px; color: var(--faint); }
+.tool-tab-close:hover { background: color-mix(in srgb,var(--border-strong) 45%,transparent); color: var(--text); }
+.tool-home { display: grid; align-content: center; gap: 9px; flex: 1; width: min(320px,calc(100% - 32px)); margin: auto; }
+.tool-home > button { display: grid; grid-template-columns: 24px minmax(0,1fr) 18px; align-items: center; min-height: 48px; padding: 0 13px; border: 1px solid transparent; border-radius: 10px; background: var(--muted-surface); color: var(--text); text-align: left; transition: transform 150ms ease, border-color 150ms ease, background 150ms ease; }
+.tool-home > button:hover { border-color: var(--border-strong); background: var(--surface); color: var(--text); transform: translateX(-3px); }
+.tool-home > button span { font-weight: 600; }
+.tool-home > button > :last-child { justify-self: end; color: var(--text); }
+.file-workspace { display: flex; flex: 1; min-height: 0; background: var(--surface); }
+.file-workspace > [data-panel] { min-width: 0; overflow: hidden; }
+.file-main { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; flex-direction: column; }
+.file-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 39px; padding: 0 7px 0 12px; border-bottom: 1px solid var(--border); }
+.file-breadcrumb { display: flex; align-items: center; min-width: 0; gap: 3px; color: var(--faint); font-size: var(--font-size-caption); }
+.file-breadcrumb span, .file-breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-breadcrumb strong { color: var(--muted); font-weight: 600; }
+.file-toolbar-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.file-resize-handle { cursor: col-resize; }
+.file-explorer { width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: auto; background: var(--surface); }
+.file-filter { position: sticky; z-index: 2; top: 7px; display: grid; grid-template-columns: 18px minmax(0,1fr); align-items: center; gap: 2px; height: 31px; margin: 7px; padding: 0 6px 0 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+.file-filter > svg { color: var(--faint); }
+.file-filter input { min-width: 0; height: 31px; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: var(--font-size-small); }
+.file-filter:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 2px var(--accent-soft); }
+.file-empty { display: grid; place-content: center; justify-items: center; gap: 8px; flex: 1; color: var(--faint); text-align: center; }
+.file-empty strong { color: var(--text); font-size: var(--font-size-ui); }
+.file-empty span { font-size: var(--font-size-caption); }
+.image-preview { display: grid; place-items: center; flex: 1; min-height: 0; overflow: auto; padding: 24px; background-color: var(--muted-surface); background-image: linear-gradient(45deg,var(--border) 25%,transparent 25%),linear-gradient(-45deg,var(--border) 25%,transparent 25%),linear-gradient(45deg,transparent 75%,var(--border) 75%),linear-gradient(-45deg,transparent 75%,var(--border) 75%); background-position: 0 0,0 8px,8px -8px,-8px 0; background-size: 16px 16px; }
+.image-preview img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 8px 30px rgb(15 30 26 / 14%); }
+.file-markdown { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 80px; }
+.code-editor { display: grid; grid-template-columns: minmax(52px, max-content) minmax(0,1fr); flex: 1; min-height: 0; overflow: hidden; background: var(--surface); }
+.code-editor > pre { margin: 0; overflow: hidden; padding: 10px 8px 80px 0; border-right: 1px solid color-mix(in srgb,var(--border) 62%,transparent); color: var(--faint); font: var(--font-size-code)/var(--line-height-code) var(--font-mono); text-align: right; user-select: none; }
+.tool-explorer { flex: 0 0 36%; min-height: 130px; overflow: auto; border-bottom: 1px solid var(--border); background: color-mix(in srgb,var(--muted-surface) 52%,var(--tool-surface)); }
+.tool-explorer.expanded { flex: 1; border-bottom: 0; }
+.file-tree { padding: 4px 7px 12px; }
+.change-item { display: grid; grid-template-columns: 28px minmax(0,1fr); align-items: center; width: calc(100% - 12px); height: 30px; margin: 3px 6px; padding: 0 7px; border-radius: 6px; color: var(--muted); font-size: var(--font-size-caption); text-align: left; }
+.change-item:hover { background: var(--surface); }
+.change-item b { color: var(--accent-strong); }
+.change-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-launch { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 7px; padding: 12px; }
+.browser-launch input { min-width: 0; height: 34px; padding: 0 9px; }
+.browser-launch nav { display: flex; gap: 6px; grid-column: 1 / -1; }
+.browser-launch nav button { height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--muted); font-size: var(--font-size-caption); }
+.content-workspace { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.workspace-tabs { display: flex; flex: 0 0 37px; overflow-x: auto; border-bottom: 1px solid var(--border); background: var(--surface); }
+.workspace-tabs button { display: flex; align-items: center; gap: 7px; min-width: 92px; max-width: 160px; padding: 0 8px 0 10px; border-right: 1px solid var(--border); color: var(--muted); font-size: var(--font-size-caption); }
+.workspace-tabs button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-tabs button.active { background: var(--tool-surface); color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+.workspace-view { display: flex; flex: 1; min-height: 0; flex-direction: column; background: var(--surface); }
+.editor-header { display: flex; align-items: center; justify-content: space-between; flex: 0 0 38px; padding: 0 8px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--font-size-caption); }
+.editor-header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-editor { flex: 1; min-height: 0; width: 100%; padding: 10px 11px 80px; resize: none; border: 0; border-radius: 0; box-shadow: none; font: var(--font-size-code)/var(--line-height-code) var(--font-mono); tab-size: 2; white-space: pre; }
+.code-editor .file-editor { height: 100%; }
+.diff-view, .log-view { flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 11px; white-space: pre; color: var(--muted); font: var(--font-size-code)/var(--line-height-code) var(--font-mono); }
+.browser-bar { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 5px; flex: 0 0 39px; padding: 4px 5px; border-bottom: 1px solid var(--border); }
+.browser-bar input { min-width: 0; padding: 0 8px; font-size: var(--font-size-caption); }
+.browser-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: white; }
+.tool-menu-item { min-height: 40px; }
+.tool-menu-item kbd { margin-left: auto; }
+</style>

@@ -6,19 +6,16 @@ import {
   DialogRoot,
   DialogTitle,
 } from "reka-ui";
-import { nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { i18n } from "./i18n";
-import { sessionEventDecoder } from "../shared/session-updates";
-import type {
-  DelegationDestination,
-  DesktopEvent,
-  ProjectGroup,
-} from "../shared/types";
+import type { ProjectGroup } from "../shared/types";
 import { desktop } from "./api";
 import Button from "./components/ui/Button.vue";
 import CommandPalette from "./features/commands/CommandPalette.vue";
-import { createRunCommand, runCommandKey } from "./features/commands/runCommand";
+import { createRunCommand } from "./features/commands/runCommand";
+import { runCommandKey } from "./composables/useRunCommand";
+import { useDesktopEvents } from "./composables/useDesktopEvents";
 import { revealWorkbenchKey } from "./lib/workbench-navigation";
 import PixieSprite from "./features/pixie/PixieSprite.vue";
 import ImagePreview from "./components/ImagePreview.vue";
@@ -32,8 +29,9 @@ import HostRecovery from "./features/workbench/HostRecovery.vue";
 import WslConnectDialog from "./features/workbench/WslConnectDialog.vue";
 import Workbench from "./features/workbench/Workbench.vue";
 import { useLayoutStore } from "./stores/layout";
+import { useNoticeStore } from "./stores/notice";
+import { useSettingsStore } from "./stores/settings";
 import { usePixieStore } from "./stores/pixie";
-import { useCanvasStore } from "./stores/canvas";
 import { handleHistoryKeys, history, historyEnabled, HistoryButton, HistoryPanel, togglePanel } from "./experimental/history";
 import { useSessionStore } from "./stores/session";
 import { useWorkspaceStore } from "./stores/workspace";
@@ -54,6 +52,8 @@ function closeSettings() { return settingsPage.value?.close() ?? Promise.resolve
 const session = useSessionStore();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 async function revealWorkbench() { return layout.screen !== "settings" || await closeSettings(); }
 provide(revealWorkbenchKey, revealWorkbench);
 async function activatePixie() {
@@ -62,8 +62,6 @@ async function activatePixie() {
   } else pixie.activate();
 }
 const pixie = usePixieStore();
-const canvas = useCanvasStore();
-const pendingDelegation = shallowRef<{ conversationId: string; destination: DelegationDestination }>();
 const { t } = useI18n();
 let unsubscribe: (() => void) | undefined;
 const renameOpen = ref(false);
@@ -75,9 +73,8 @@ const compactInstructions = ref("");
 const compactBusy = ref(false);
 const deleteOpen = ref(false);
 const deleteTarget = ref<{ record: ProjectGroup; path: string; name: string } | null>(null);
-const updateNotice = ref<{ version: string; url: string } | null>(null);
 // macOS keeps a small titlebar inset when fullscreen hides the traffic lights
-// and has no right-side window controls (see .platform-darwin in app.css).
+// and has no right-side window controls (see .platform-darwin in styles/shell.css).
 const isDarwin = /Macintosh/i.test(navigator.userAgent);
 
 async function inProject(record: ProjectGroup, action: () => Promise<void>) {
@@ -87,9 +84,10 @@ async function inProject(record: ProjectGroup, action: () => Promise<void>) {
   try {
     await action();
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
+const { onEvent, updateNotice, openDelegation } = useDesktopEvents({ inProject, connectionEvent });
 
 async function createProjectSession(record: ProjectGroup) {
   await inProject(record, () => session.create());
@@ -98,63 +96,6 @@ async function createProjectSession(record: ProjectGroup) {
 async function openProjectSession(record: ProjectGroup, path: string) {
   await inProject(record, () => session.open(path));
 }
-
-async function openDelegation(destination: DelegationDestination, follow = false) {
-  if (!follow) pendingDelegation.value = undefined;
-  const conversationId = pixie.snapshot?.session.id;
-  const stillOnConversation = () => pixie.visible && layout.screen === "workbench" && pixie.snapshot?.session.id === conversationId;
-  const record = session.projects.find(project => project.id === destination.projectId);
-  if (!record) return layout.showNotice(t("pixie.missingProject"), "warning");
-  await inProject(record, async () => {
-    if (follow && !stillOnConversation()) return;
-    if (session.loading || session.current?.session.path !== destination.sessionPath)
-      await session.open(destination.sessionPath, undefined, true);
-    await nextTick();
-    if ((follow || pixie.visible) && !stillOnConversation()) return;
-    if (session.activeProjectId !== record.id || session.current?.session.path !== destination.sessionPath) return;
-    const current = session.current;
-    const run = current?.graph?.runs.find(run => run.requestId === destination.taskId);
-    const nodeId = destination.nodeId ?? (run?.requestNodeId !== undefined ? run.requestNodeId : run?.nodeId);
-    const target = nodeId && current?.projection.nodes.some(node => node.id === nodeId) ? nodeId
-      : run?.status === "running" && run.pending ? `pending:${run.runId}` : undefined;
-    if (pixie.visible) {
-      if (!layout.chatCollapsed) void layout.setCollapsed("chat", true);
-      layout.setPixiePreviewOpen(true);
-    }
-    if (canvas.revealNode && target) await canvas.revealNode(target, layout.mode === "canvas");
-    else if (!follow && nodeId) layout.showNotice(t("pixie.missingNode"), "warning");
-  });
-}
-
-// Follow admissions for the open conversation once. Later progress and
-// settlement update the canvas through its ordinary session event stream.
-watch(() => {
-  const pending = pendingDelegation.value;
-  if (layout.screen !== "workbench" || !pixie.visible || !pending ||
-    pixie.snapshot?.session.id !== pending.conversationId ||
-    session.activeProjectId !== pending.destination.projectId ||
-    !session.projects.some(project => project.id === pending.destination.projectId)) return;
-  return pending;
-}, pending => {
-  if (!pending) return;
-  pendingDelegation.value = undefined;
-  void openDelegation(pending.destination, true);
-}, { flush: "post" });
-
-watch(() => pixie.snapshot?.session.id, (id, previous) => {
-  if (previous && id !== previous && pendingDelegation.value?.conversationId === previous)
-    pendingDelegation.value = undefined;
-});
-watch(() => session.activeProjectId, id => {
-  if (pendingDelegation.value && pendingDelegation.value.destination.projectId !== id)
-    pendingDelegation.value = undefined;
-});
-
-const visiblePixieConversation = () => pixie.visible && layout.screen === "workbench"
-  ? pixie.snapshot?.session.id : undefined;
-watch(visiblePixieConversation, conversationId => {
-  if (conversationId) void pixie.loadTasks();
-});
 
 async function renameProjectSession(record: ProjectGroup, path: string, current: string) {
   await inProject(record, () => requestRename(path, current));
@@ -165,7 +106,7 @@ async function removeProjectSession(record: ProjectGroup, path: string) {
   const name = item?.name || item?.firstMessage || path;
   // The in-app dialog replaces the native OS prompt; deleting without any
   // confirmation remains reserved for users who turned the setting off.
-  if (!layout.settings?.app.confirmDestructiveActions) {
+  if (!settings.settings?.app.confirmDestructiveActions) {
     await inProject(record, () => session.remove(path, true));
     return;
   }
@@ -185,7 +126,7 @@ async function forgetProject(record: ProjectGroup) {
   try {
     await session.forgetProject(record.id);
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -205,7 +146,7 @@ async function submitRename() {
     await session.rename(renamePath.value, name);
     renameOpen.value = false;
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -215,9 +156,9 @@ async function submitCompact() {
   try {
     await session.control({ action: "compact", instructions: compactInstructions.value.trim() || undefined });
     compactOpen.value = false;
-    layout.showNotice(t("notice.contextCompacted"));
+    notice.showNotice(t("notice.contextCompacted"));
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   } finally { compactBusy.value = false; }
 }
 
@@ -226,76 +167,14 @@ const { runCommand, openSettings } = createRunCommand({ requestRename, closeSett
 });
 provide(runCommandKey, runCommand);
 
-// The runtime flips available some time after the session opens (or reconnects);
-// loadCommands at open-time races that transition and would stick empty.
-watch(
-  () => session.current?.runtime.available,
-  (available, was) => {
-    if (available && !was) void session.loadCommands();
-  },
-);
-
-const decodeSessionEvent = sessionEventDecoder(() => desktop.invoke("session.snapshot"));
-function onEvent(wireEvent: DesktopEvent) {
-  if (wireEvent.type === "canvas.request") {
-    const request = wireEvent.payload;
-    void canvas.execute(request.command).then(
-      result => desktop.invoke("canvas.respond", { id: request.id, result: JSON.parse(JSON.stringify(result)) }),
-      error => desktop.invoke("canvas.respond", { id: request.id, error: error instanceof Error ? error.message : String(error) }),
-    ).catch(error => console.error("Canvas reply failed", error));
-    return;
-  }
-  // Pixie events are already scoped to their own runtime; they must not
-  // reach the graph session store's decoder.
-  if (wireEvent.type === "pixie") {
-    if (wireEvent.payload.type === "delegation") {
-      if (wireEvent.payload.payload.destination.projectId === session.activeProjectId)
-        pendingDelegation.value = wireEvent.payload.payload;
-    } else if (wireEvent.payload.type === "tasksChanged") {
-      if (wireEvent.payload.payload.conversationId === visiblePixieConversation()) void pixie.loadTasks();
-    } else pixie.onEvent(wireEvent.payload);
-    return;
-  }
-  const event = decodeSessionEvent(wireEvent);
-  if (!event) return;
-  if (event.type === "host.connection" || event.type === "remote.progress" || event.type === "remote.connection") {
-    connectionEvent(event);
-    return;
-  }
-  workspace.record(event);
-  if (event.type === "agent") {
-    session.onAgentEvent(event.payload);
-  } else if (event.type === "notice") {
-    const payload = event.payload;
-    if (payload.message) layout.showNotice(payload.message, payload.level);
-  } else if (event.type === "sessions") {
-    const payload = event.payload;
-    if (payload.deletedPath && payload.sessions)
-      session.applyDeletion(payload.deletedPath, payload.sessions);
-    else if (payload.current) session.applySnapshot(payload.current);
-    else if (payload.projects) session.applyProjects(payload.projects);
-  } else if (event.type === "update.available") {
-    updateNotice.value = event.payload;
-  } else {
-    switch (event.type) {
-      case "canvas.request": case "pixie": // Handled before session decoding.
-      case "shell": case "terminal": // Workspace and terminal subscribers.
-      case "ui.request": case "ui.dismiss": // ExtensionDialogHost.
-      case "host.shutdown": // Desktop transport.
-        return;
-      default: event satisfies never;
-    }
-  }
-}
-
 async function skipUpdate() {
   const version = updateNotice.value?.version;
   updateNotice.value = null;
   if (!version) return;
   try {
-    await layout.updateAppSettings({ updateSkippedVersion: version });
+    await settings.update("app", { updateSkippedVersion: version });
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -309,7 +188,7 @@ function keydown(event: KeyboardEvent) {
   if (hostRecovery.value) return;
   if (shortcutsBlocked(event)) return;
   if (handleHistoryKeys(event)) return;
-  const action = shortcutForEvent(event, layout.settings?.app.keyboardShortcuts);
+  const action = shortcutForEvent(event, settings.settings?.app.keyboardShortcuts);
   // The graph owns label editing and its selected-node / writable-branch guards.
   if (action === "editLabel") return;
   // A disabled experimental module's shortcut must fall through untouched, not
@@ -378,7 +257,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-frame" :class="{ 'platform-darwin': isDarwin }">
-    <header v-if="hostRecovery" class="app-titlebar"><span class="window-controls-spacer left" /><span class="justify-self-center">PiX</span></header>
+    <header v-if="hostRecovery" class="app-titlebar"><span class="window-controls-spacer left" /><span class="app-titlebar-name">PiX</span></header>
     <AppTitlebar v-else
       @pick-project="pickProject"
       @connect-remote="openRemote"
@@ -388,7 +267,7 @@ onBeforeUnmount(() => {
       <ActivityBar v-if="!hostRecovery" />
       <div class="app-content">
         <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />
-        <div v-show="!hostRecovery" class="contents">
+        <div v-show="!hostRecovery" class="app-stage">
           <SettingsPage v-if="layout.screen === 'settings'" ref="settingsPage" />
           <KeepAlive>
             <Workbench
@@ -497,13 +376,13 @@ onBeforeUnmount(() => {
     @probe-wsl="probeWslHomes"
   />
   <button
-    v-if="layout.notice"
+    v-if="notice.notice"
     class="toast"
-    :class="layout.notice.level"
-    :role="layout.notice.level === 'error' ? 'alert' : 'status'"
-    @click="layout.dismissNotice()"
+    :class="notice.notice.level"
+    :role="notice.notice.level === 'error' ? 'alert' : 'status'"
+    @click="notice.dismissNotice()"
   >
-    {{ layout.notice.message }} ×
+    {{ notice.notice.message }} ×
   </button>
   <div v-if="historyEnabled && history.toast" class="toast toast-history" role="status" aria-live="polite">
     {{ history.toast }}
@@ -512,3 +391,21 @@ onBeforeUnmount(() => {
   <HistoryButton v-if="historyEnabled" />
   <div v-if="session.loading" class="loading-bar" />
 </template>
+
+<style scoped>
+.app-titlebar-name { justify-self: center; }
+.app-stage { display: contents; }
+
+.confirm-dialog .confirm-body { margin: 0; color: var(--text); font-size: var(--font-size-ui); line-height: 1.6; }
+.confirm-dialog .confirm-detail { margin: 8px 0 0; overflow-wrap: anywhere; color: var(--faint); font-size: var(--font-size-caption); }
+.confirm-dialog footer { margin-top: 18px; }
+.toast { position: fixed; right: 14px; bottom: 14px; z-index: 180; max-width: 500px; min-height: 39px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); }
+.toast.error { border-color: var(--danger); }
+.toast.warning { border-color: var(--warn); }
+.toast-history { left: 14px; right: auto; }
+.toast { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow-y: auto; }
+.update-banner { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 170; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 8px 12px; border: 1px solid var(--accent); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); font-size: var(--font-size-ui); }
+.loading-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 200; height: 2px; background: linear-gradient(90deg,transparent,var(--accent),transparent); animation: loading 1s infinite; }
+@keyframes loading { from { transform: translateX(-70%); } to { transform: translateX(70%); } }
+.remote-disconnected { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 180; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 8px 12px; border: 1px solid var(--danger); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); font-size: var(--font-size-ui); }
+</style>

@@ -1,0 +1,13 @@
+@import "@vue-flow/core/dist/style.css";
+@import "@vue-flow/core/dist/theme-default.css";
+@import "@vue-flow/minimap/dist/style.css";
+@import "@xterm/xterm/css/xterm.css";
+@import "markstream-vue/index.css";
+@import "katex/dist/katex.min.css";
+
+.vue-flow__node-prompt { width: 320px; border: 0; background: transparent; box-shadow: none; }
+.vue-flow__node-draft { width: 440px; border: 0; background: transparent; box-shadow: none; z-index: 12 !important; }
+.vue-flow__handle { width: 8px; height: 8px; border: 2px solid var(--surface); background: var(--accent); }
+.vue-flow__edge-path { stroke: var(--border-strong); stroke-width: 1.6; }
+.vue-flow__edge.running-edge .vue-flow__edge-path { stroke: var(--accent); stroke-width: 2.2; }
+.vue-flow__edge.draft-edge .vue-flow__edge-path { stroke: var(--accent); stroke-width: 1.8; stroke-dasharray: 6 5; }

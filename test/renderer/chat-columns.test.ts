@@ -6,6 +6,8 @@ import BranchContextPanel from "../../src/renderer/features/branch-context/Branc
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import Workbench from "../../src/renderer/features/workbench/Workbench.vue";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
 import { desktop } from "../../src/renderer/api";
@@ -93,7 +95,7 @@ describe("pinned chat columns", () => {
 
     await layout.openChatColumn("turn:u1");
     expect(layout.chatColumns).toEqual(["turn:u2", "turn:u3"]);
-    expect(layout.notice?.message).toBe(i18n.global.t("branch.panelLimit"));
+    expect(useNoticeStore().notice?.message).toBe(i18n.global.t("branch.panelLimit"));
 
     // Closing the last pin restores the width the slot had before pinning.
     layout.closeChatColumn("turn:u2");
@@ -437,11 +439,11 @@ describe("pinned chat columns", () => {
       utility: { open: false, collapsed: false, height: 250, activeTab: "terminal" as const },
       chatPinWidth: { from: 356, to: 960 },
     });
-    layout.hydrate(settings, saved(960));
+    useSettingsStore().applySettings(settings); layout.hydrate(saved(960));
     expect(layout.layout.widths.chat).toBe(356);
     expect(layout.layout.chatPinWidth).toBeUndefined();
     // A user width that drifted from the widened value survives untouched.
-    layout.hydrate(settings, saved(700));
+    useSettingsStore().applySettings(settings); layout.hydrate(saved(700));
     expect(layout.layout.widths.chat).toBe(700);
   });
 

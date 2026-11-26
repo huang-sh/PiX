@@ -4,14 +4,14 @@ import { Pencil, RefreshCw, RotateCcw, ScrollText } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { PromptCustomization, SystemPromptPreview } from "../../../shared/types";
 import Button from "../../components/ui/Button.vue";
-import { useLayoutStore } from "../../stores/layout";
+import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 
 const { t, te } = useI18n();
-const layout = useLayoutStore();
+const settings = useSettingsStore();
 const session = useSessionStore();
-const customization = computed(() => layout.settings?.app.promptCustomization ?? {});
-const personas = computed(() => layout.settings?.app.personas ?? []);
+const customization = computed(() => settings.settings?.app.promptCustomization ?? {});
+const personas = computed(() => settings.settings?.app.personas ?? []);
 const preview = ref<SystemPromptPreview>();
 const loading = ref(false);
 const saving = ref(false);
@@ -74,8 +74,8 @@ watch([
   () => session.activeProjectId,
   () => session.current?.session.path,
   () => session.promptPreviewRevision,
-  () => session.current ? undefined : layout.settings?.piGlobal?.outputStyle,
-  () => session.current ? undefined : layout.settings?.piProject?.outputStyle,
+  () => session.current ? undefined : settings.settings?.piGlobal?.outputStyle,
+  () => session.current ? undefined : settings.settings?.piProject?.outputStyle,
 ], loadPreview, { immediate: true });
 
 const parsed = computed(() => preview.value ?? { preamble: "", sections: [] });
@@ -127,7 +127,7 @@ async function saveEdit() {
   saving.value = true;
   error.value = "";
   try {
-    await layout.updateAppSettings({ promptCustomization: next });
+    await settings.update("app", { promptCustomization: next });
     editing.value = null;
     await loadPreview();
   } catch (saveError) {
@@ -144,7 +144,7 @@ async function resetSection(section: "preamble" | "rules" | "docs") {
   saving.value = true;
   error.value = "";
   try {
-    await layout.updateAppSettings({ promptCustomization: next });
+    await settings.update("app", { promptCustomization: next });
     if (editing.value === section) editing.value = null;
     await loadPreview();
   } catch (saveError) {

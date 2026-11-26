@@ -2,10 +2,11 @@ import { computed, ref, toRaw, watch, type Ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { normalizeTheme } from "../../../shared/theme";
 import type { SettingsBundle } from "../../../shared/types";
-import { desktop } from "../../api";
 import { applyDiff, settingsDiff } from "../../lib/settings-diff";
 import { applyAppearance } from "../../theme";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 
 export type Scope = "app" | "global" | "project";
@@ -38,6 +39,8 @@ const defaultToolsFallback = /^Win/i.test(navigator.platform)
 
 export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   const layout = useLayoutStore();
+  const notice = useNoticeStore();
+  const settings = useSettingsStore();
   const session = useSessionStore();
   const { locale, t, te } = useI18n();
   const draft = ref<SettingsBundle>();
@@ -58,7 +61,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   let writing: { scope: Scope; section: Record<string, unknown> } | undefined;
 
   watch(
-    () => layout.settings,
+    () => settings.settings,
     (incoming) => {
       if (!incoming || !flushing || !draft.value || !base) {
         draft.value = incoming ? structuredClone(toRaw(incoming)) : undefined;
@@ -198,7 +201,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   }
 
   function value(row: Row): unknown {
-    if (row.scope === "app" && row.path === "theme") return layout.settings?.app.theme;
+    if (row.scope === "app" && row.path === "theme") return settings.settings?.app.theme;
     let current: unknown = rootFor(row);
     for (const key of row.path.split("."))
       current = current && typeof current === "object" ? (current as Record<string, unknown>)[key] : undefined;
@@ -210,9 +213,9 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   function setValue(row: Row, event: Event) {
     const target = event.target as HTMLInputElement | HTMLSelectElement;
     if (row.scope === "app" && row.path === "theme") {
-      void layout.setTheme(normalizeTheme(target.value)).catch((error) => {
-        target.value = layout.settings!.app.theme;
-        layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+      void settings.setTheme(normalizeTheme(target.value)).catch((error) => {
+        target.value = settings.settings!.app.theme;
+        notice.showNotice(error instanceof Error ? error.message : String(error), "error");
       });
       return;
     }
@@ -266,13 +269,12 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
           if (!Object.keys(patch).length) continue;
           writing = { scope, section: structuredClone(toRaw(sectionFor(scope, draft.value)!)) };
           try {
-            const settings = await desktop.invoke("settings.update", { scope, patch });
-            // applySettings mirrors the merged bundle app-wide; the watcher
+            const saved = await settings.update(scope, patch);
+            // The update mirrors the merged bundle app-wide; the watcher
             // above folds it into draft and base, keeping queued edits alive.
-            layout.applySettings(settings);
-            locale.value = settings.app.language === "system"
+            locale.value = saved.app.language === "system"
               ? navigator.language === "zh-CN" ? "zh-CN" : "en"
-              : settings.app.language;
+              : saved.app.language;
             reload ||= scope !== "app" && Object.keys(patch).some(key => key !== "conversationArchive");
           } catch (error) {
             // The write failed: restore the scope to what is on disk, then
@@ -284,7 +286,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
             applyDiff(restored, settingsDiff(sectionFor(scope, toRaw(draft.value))!, writing.section));
             (draft.value as unknown as Record<string, unknown>)[key] = restored;
             if (scope === "app") applyAppearance(draft.value.app);
-            layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+            notice.showNotice(error instanceof Error ? error.message : String(error), "error");
           } finally {
             writing = undefined;
           }

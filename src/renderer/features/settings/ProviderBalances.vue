@@ -5,15 +5,15 @@ import { useI18n } from "vue-i18n";
 import { balanceQuery, type ProviderBalance } from "../../../shared/provider-balances";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
-import { useLayoutStore } from "../../stores/layout";
+import { useSettingsStore } from "../../stores/settings";
 
 const { t, locale } = useI18n();
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
-const layout = useLayoutStore();
+const settings = useSettingsStore();
 const cards = ref<ProviderBalance[]>([]);
 const loading = ref(false), error = ref("");
 const busy = ref(new Set<string>());
-const queries = computed(() => layout.settings?.app.usage?.balanceQueries ?? {});
+const queries = computed(() => settings.settings?.app.usage?.balanceQueries ?? {});
 const form = ref<{ provider: string; url: string; path: string; currency: string; multiplier: number }>();
 const saving = ref(false), formError = ref("");
 let epoch = 0;
@@ -64,7 +64,7 @@ async function save(reset = false) {
   catch { formError.value = t("settings.usage.balanceQueryInvalid"); return; }
   saving.value = true;
   try {
-    await layout.updateAppSettings({ usage: { balanceQueries: { [draft.provider]: query ?? null } } });
+    await settings.update("app", { usage: { balanceQueries: { [draft.provider]: query ?? null } } });
     form.value = undefined;
   } catch { formError.value = t("settings.usage.balanceQuerySaveError"); }
   finally { saving.value = false; }
@@ -147,6 +147,4 @@ h3, h4 { font-size: 13px; }
 .balance-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .balance-form footer { display: flex; align-items: center; gap: 8px; }
 .balance-form footer > span { flex: 1; }
-.spin { animation: balance-spin 1s linear infinite; }
-@keyframes balance-spin { to { transform: rotate(360deg); } }
 </style>

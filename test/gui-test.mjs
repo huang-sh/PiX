@@ -46,9 +46,8 @@ if (verifyHmr) {
   writeFileSync(localeFile, localeSource.replace(/^\s+(copyPath|copySessionId|revealSession):.*\r?\n/gm, ""));
   const { createServer } = await import("vite");
   const { default: vue } = await import("@vitejs/plugin-vue");
-  const { default: tailwindcss } = await import("@tailwindcss/vite");
   devServer = await createServer({ configFile: false, root: join(testHome, "src/renderer"), publicDir: join(root, "resources"),
-    plugins: [vue({ template: { compilerOptions: { isCustomElement: tag => tag === "webview" } } }), tailwindcss()],
+    plugins: [vue({ template: { compilerOptions: { isCustomElement: tag => tag === "webview" } } })],
     server: { host: "127.0.0.1", port: 0 },
   });
   await devServer.listen();

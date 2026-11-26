@@ -4,11 +4,11 @@ import { Pencil, Plus, Trash2, VenetianMask } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { PersonaDefinition } from "../../../shared/types";
 import Button from "../../components/ui/Button.vue";
-import { useLayoutStore } from "../../stores/layout";
+import { useSettingsStore } from "../../stores/settings";
 
 const { t } = useI18n();
-const layout = useLayoutStore();
-const personas = computed(() => layout.settings?.app.personas ?? []);
+const settings = useSettingsStore();
+const personas = computed(() => settings.settings?.app.personas ?? []);
 // The form doubles as create (original null) and edit (original name).
 const form = ref<{ original: string | null; name: string; text: string } | null>(null);
 const confirming = ref<string | null>(null);
@@ -40,7 +40,7 @@ async function save() {
   saving.value = true;
   error.value = "";
   try {
-    await layout.updateAppSettings({ personas: [...others, { name, text: draft.text }].sort((a, b) => a.name.localeCompare(b.name)) });
+    await settings.update("app", { personas: [...others, { name, text: draft.text }].sort((a, b) => a.name.localeCompare(b.name)) });
     closeForm();
   } catch (saveError) {
     error.value = saveError instanceof Error ? saveError.message : String(saveError);
@@ -59,7 +59,7 @@ async function remove(persona: PersonaDefinition) {
   saving.value = true;
   error.value = "";
   try {
-    await layout.updateAppSettings({ personas: personas.value.map(toRaw).filter(item => item.name !== persona.name) });
+    await settings.update("app", { personas: personas.value.map(toRaw).filter(item => item.name !== persona.name) });
     if (form.value?.original === persona.name) closeForm();
   } catch (saveError) {
     error.value = saveError instanceof Error ? saveError.message : String(saveError);
@@ -121,3 +121,15 @@ const clip = (text: string) => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.persona-section { display: grid; gap: 14px; padding: 16px 18px 18px; }
+.persona-list { display: grid; gap: 8px; }
+.persona-row { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.persona-glyph { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); flex: none; }
+.persona-body { min-width: 0; flex: 1; }
+.persona-body strong { display: block; font-size: 13px; }
+.persona-body p { margin: 2px 0 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.persona-actions { display: flex; gap: 4px; flex: none; }
+.persona-delete.is-arming { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+</style>

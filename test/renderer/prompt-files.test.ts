@@ -2,7 +2,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { reactive } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import PromptComposer, { type ComposerDraft } from "../../src/renderer/components/PromptComposer.vue";
+import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
+import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
 import { i18n } from "../../src/renderer/i18n";
 
 // jsdom Files carry no real location; attach one so the mocked preload

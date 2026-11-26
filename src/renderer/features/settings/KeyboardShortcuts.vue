@@ -4,16 +4,19 @@ import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { useI18n } from "vue-i18n";
 import { SHORTCUTS, formatShortcut, shortcutBindings, shortcutConflict, type ShortcutId, type ShortcutOverrides } from "../../../shared/shortcuts";
-import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
 import { captureShortcut, isMac } from "../../keyboard-shortcuts";
 import { historyEnabled } from "../../experimental/history";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 
 const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 const { t } = useI18n();
 const clone = (value: ShortcutOverrides = {}) => structuredClone(toRaw(value));
-const saved = ref(clone(layout.settings?.app.keyboardShortcuts));
+const saved = ref(clone(settings.settings?.app.keyboardShortcuts));
 const draft = ref(clone(saved.value));
 const query = ref("");
 const busy = ref(false);
@@ -35,7 +38,7 @@ const filtered = computed(() => {
     .filter(({ id }) => [t(`shortcuts.actions.${id}`), t(`shortcuts.descriptions.${id}`), ...shortcutBindings(id, draft.value).map(display)].join(" ").toLowerCase().includes(text));
 });
 
-watch(() => layout.settings?.app.keyboardShortcuts, (value) => {
+watch(() => settings.settings?.app.keyboardShortcuts, (value) => {
   if (!dirty.value) draft.value = clone(value);
   saved.value = clone(value);
 });
@@ -106,13 +109,10 @@ async function save() {
   if (error.value) return false;
   busy.value = true;
   try {
-    const settings = await desktop.invoke("settings.update", {
-      scope: "app", patch: { keyboardShortcuts: clone(draft.value) },
-    });
-    saved.value = clone(settings.app.keyboardShortcuts);
+    const bundle = await settings.update("app", { keyboardShortcuts: clone(draft.value) });
+    saved.value = clone(bundle.app.keyboardShortcuts);
     draft.value = clone(saved.value);
-    layout.applySettings(settings);
-    layout.showNotice(t("settings.saved"));
+    notice.showNotice(t("settings.saved"));
     return true;
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : String(reason);

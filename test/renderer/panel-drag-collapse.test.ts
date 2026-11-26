@@ -4,6 +4,7 @@ import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Workbench from "../../src/renderer/features/workbench/Workbench.vue";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { i18n } from "../../src/renderer/i18n";
 import { desktop } from "../../src/renderer/api";
 import * as frame from "../../src/renderer/lib/frame";
@@ -53,7 +54,7 @@ describe.each([
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     // Boot restore never reopens chat; the tests expand both pixel panels so a
     // collapse can land.
     layout.layout.collapsed.chat = false;
@@ -182,7 +183,7 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    layout.hydrate(settings);
+    useSettingsStore().applySettings(settings); layout.hydrate();
     layout.layout.collapsed.chat = false;
     layout.layout.collapsed.content = false;
     wrapper = mount({

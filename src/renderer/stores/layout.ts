@@ -1,13 +1,12 @@
 import { defineStore } from "pinia";
 import { toRaw } from "vue";
-import type { ComposerDraft } from "../components/PromptComposer.vue";
-import type { LayoutState, PanelId, SessionSnapshot, SettingsBundle } from "../../shared/types";
+import type { ComposerDraft } from "../lib/composer-submission";
+import type { LayoutState, PanelId, SessionSnapshot } from "../../shared/types";
 import { desktop } from "../api";
 import { i18n } from "../i18n";
 import type { SessionImage } from "../../shared/types";
 import { sessionImageUrl } from "../lib/session-images";
-import { applyAppearance, applyTheme } from "../theme";
-import type { ThemePreference } from "../../shared/theme";
+import { useNoticeStore } from "./notice";
 
 export type ContentSection =
   | "home"
@@ -19,9 +18,6 @@ export type ContentSection =
   | "events";
 export type ContentTab = Exclude<ContentSection, "home">;
 type GraphRunState = NonNullable<SessionSnapshot["graph"]>["runs"][number];
-
-export const NOTICE_AUTO_DISMISS_MS = 6000;
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
 const defaultLayout = (): LayoutState => ({
   version: 5,
@@ -43,8 +39,6 @@ export const useLayoutStore = defineStore("layout", {
     pixiePreviewMinimap: false,
     pixieBranchCollapsed: true,
     settingsCategory: "general",
-    settings: undefined as SettingsBundle | undefined,
-    themeSaving: false,
     layout: defaultLayout(),
     contentSection: "home" as ContentSection,
     contentTabs: [] as ContentTab[],
@@ -63,7 +57,6 @@ export const useLayoutStore = defineStore("layout", {
     commandOpen: false,
     commandQuery: "",
     imagePreview: undefined as { src: string; alt: string; error?: string } | undefined,
-    notice: undefined as { level: string; message: string } | undefined,
   }),
   getters: {
     chatCollapsed(state): boolean {
@@ -74,37 +67,10 @@ export const useLayoutStore = defineStore("layout", {
     },
   },
   actions: {
-    applySettings(settings: SettingsBundle) {
-      this.settings = settings;
-      applyTheme(settings.app.theme);
-      applyAppearance(settings.app);
-    },
-    // Fold the saved bundle back so the mirror never trails main: the next
-    // settings draft snapshots this state when the page opens.
-    async updateAppSettings(patch: Record<string, unknown>) {
-      this.applySettings(
-        await desktop.invoke("settings.update", { scope: "app", patch }),
-      );
-    },
-    async setTheme(preference: ThemePreference) {
-      if (!this.settings || this.themeSaving) return;
-      const previous = this.settings.app.theme;
-      this.themeSaving = true;
-      this.settings.app.theme = preference;
-      applyTheme(preference);
-      try {
-        const saved = await desktop.invoke("settings.update", {
-          scope: "app", patch: { theme: preference },
-        });
-        this.settings.app.theme = saved.app.theme;
-        applyTheme(saved.app.theme);
-      } catch (error) {
-        this.settings.app.theme = previous;
-        applyTheme(previous);
-        throw error;
-      } finally {
-        this.themeSaving = false;
-      }
+    // Leaving Pixie mode closes its canvas preview with it.
+    setMode(mode: "canvas" | "pixie") {
+      this.mode = mode;
+      if (mode === "canvas") this.setPixiePreviewOpen(false);
     },
     async previewImage(image: SessionImage, alt: string) {
       this.imagePreview = { src: "", alt };
@@ -116,8 +82,7 @@ export const useLayoutStore = defineStore("layout", {
         if (this.imagePreview === preview) preview.error = i18n.global.t("draft.imageLoadError");
       }
     },
-    hydrate(settings: SettingsBundle, layout?: LayoutState) {
-      this.applySettings(settings);
+    hydrate(layout?: LayoutState) {
       // Callers may pass reactive store state; toRaw keeps structuredClone happy.
       this.layout = structuredClone(toRaw(layout ?? defaultLayout()));
       const version = this.layout.version ?? 0;
@@ -160,18 +125,6 @@ export const useLayoutStore = defineStore("layout", {
       // Pins never survive a boot; settle the width they widened, if it stuck.
       this.settleChatWidth();
       this.hydrated = true;
-    },
-    showNotice(message: string, level = "info") {
-      clearTimeout(noticeTimer);
-      this.notice = { message, level };
-      // Errors stay until dismissed; anything less urgent auto-expires so the
-      // corner does not accumulate a stale message the user never clicked.
-      if (level !== "error")
-        noticeTimer = setTimeout(() => { this.notice = undefined; }, NOTICE_AUTO_DISMISS_MS);
-    },
-    dismissNotice() {
-      clearTimeout(noticeTimer);
-      this.notice = undefined;
     },
     setPixiePreviewOpen(open: boolean) {
       this.pixiePreviewOpen = open;
@@ -243,7 +196,7 @@ export const useLayoutStore = defineStore("layout", {
         return;
       }
       if (this.chatColumns.length >= 2) {
-        this.showNotice(i18n.global.t("branch.panelLimit"), "warning");
+        useNoticeStore().showNotice(i18n.global.t("branch.panelLimit"), "warning");
         return;
       }
       this.chatColumns.push(nodeId);

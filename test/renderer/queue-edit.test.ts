@@ -2,7 +2,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { reactive } from "vue";
 import { expect, it, vi } from "vitest";
-import PromptComposer, { type ComposerDraft } from "../../src/renderer/components/PromptComposer.vue";
+import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
+import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
 import { i18n } from "../../src/renderer/i18n";
 import type { QueuedMessage } from "../../src/shared/types";
 

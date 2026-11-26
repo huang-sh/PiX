@@ -3,10 +3,12 @@ import NodeRenderer, { enableKatex } from "markstream-vue";
 import { DropdownMenuRoot, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from "reka-ui";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { ProjectInfo } from "../../shared/types";
-import { desktop } from "../api";
+import { copyText, desktop } from "../api";
 import { colorScheme } from "../theme";
 import { useI18n } from "vue-i18n";
 import { useLayoutStore } from "../stores/layout";
+import { useNoticeStore } from "../stores/notice";
+import { useSettingsStore } from "../stores/settings";
 import { useWorkspaceStore } from "../stores/workspace";
 import { readCodeTypography } from "../lib/typography";
 
@@ -25,6 +27,8 @@ const props = withDefaults(defineProps<{
 
 const codeBlockOptions = readCodeTypography();
 const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 const workspace = useWorkspaceStore();
 const { t } = useI18n();
 const markdown = ref<HTMLElement | null>(null);
@@ -91,7 +95,7 @@ async function openContextLink() {
     }
   } catch (error) {
     if (link.url || workspace.project === link.project)
-      layout.showNotice(t("links.openFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
+      notice.showNotice(t("links.openFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
   }
 }
 
@@ -101,11 +105,10 @@ async function copyContextLink() {
   // Files copy as readable paths; web URLs retain encoded query separators.
   const address = link.url ? link.href : fileLinkPath(link.href);
   try {
-    if (desktop.copy) await desktop.copy(address);
-    else await navigator.clipboard.writeText(address);
-    layout.showNotice(t("common.copied"));
+    await copyText(address);
+    notice.showNotice(t("common.copied"));
   } catch {
-    layout.showNotice(t("common.copyFailed"), "error");
+    notice.showNotice(t("common.copyFailed"), "error");
   }
 }
 
@@ -154,7 +157,7 @@ onBeforeUnmount(() => listObserver?.disconnect());
 async function onContentClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
   const href = documentHref(event.target.closest("a[href]")?.getAttribute("href"));
-  const inApp = layout.settings?.app.openLinksInApp === true;
+  const inApp = settings.settings?.app.openLinksInApp === true;
   // File-preview navigation stays usable independently of chat-link preferences.
   if (!href || (!inApp && !props.filePath)) return;
   if (href.startsWith("#")) {
@@ -202,7 +205,7 @@ async function onContentClick(event: MouseEvent) {
   };
   if (!path) {
     if (await openWithSystem()) return;
-    layout.showNotice(t("links.fileNotFound", { path: href }), "warning");
+    notice.showNotice(t("links.fileNotFound", { path: href }), "warning");
     return;
   }
   const linePath = line ? resolveProjectPath(href.slice(0, suffix!.index), project?.path) : null;
@@ -227,7 +230,7 @@ async function onContentClick(event: MouseEvent) {
   } catch {
     if (workspace.project !== project) return;
     if (await openWithSystem()) return;
-    layout.showNotice(t("links.fileNotFound", { path }), "warning");
+    notice.showNotice(t("links.fileNotFound", { path }), "warning");
   }
 }
 
@@ -331,3 +334,73 @@ function decodePath(value: string): string {
     </DropdownMenuRoot>
   </div>
 </template>
+
+<style scoped>
+.agent-markdown {
+  min-width: 0;
+  color: inherit;
+  --markdown-body-size: var(--font-size-body);
+  --markdown-h1-size: 22px;
+  --markdown-h2-size: 19px;
+  --markdown-h3-size: 17px;
+}
+.agent-markdown :deep(.markstream-vue) {
+  color: light-dark(#292d34, #e2e4e9);
+  overflow-wrap: anywhere;
+  /* Set these on the renderer itself: its own defaults shadow inherited --ms-* values. */
+  --ms-font-sans: var(--font-sans);
+  --ms-font-mono: var(--font-mono);
+  --ms-text-body: var(--markdown-body-size);
+  --ms-text-label: var(--font-size-caption);
+  --ms-leading-body: var(--line-height-body);
+  --ms-text-h1: var(--markdown-h1-size);
+  --ms-text-h2: var(--markdown-h2-size);
+  --ms-text-h3: var(--markdown-h3-size);
+  --ms-text-h4: var(--markdown-body-size);
+  --ms-text-h5: var(--markdown-body-size);
+  --ms-text-h6: var(--markdown-body-size);
+  --ms-weight-h1: 600;
+  --markstream-code-font-family: var(--font-mono);
+  --vscode-editor-font-size: var(--font-size-code);
+  --vscode-editor-line-height: calc(var(--font-size-code) * var(--line-height-code));
+  --ms-flow-paragraph-y: 12px;
+  --ms-flow-list-y: 12px;
+  --ms-flow-list-item-y: 6px;
+  --ms-flow-list-indent-mobile: 20px;
+  --ms-flow-heading-1-mt: 24px;
+  --ms-flow-heading-1-mb: 8px;
+  --ms-flow-heading-2-mt: 24px;
+  --ms-flow-heading-2-mb: 8px;
+  --ms-flow-heading-3-mt: 24px;
+  --ms-flow-heading-3-mb: 8px;
+  --ms-flow-table-y: .85em;
+  --ms-flow-codeblock-y: .85em;
+  --inline-code-fg: currentColor;
+  --inline-code-bg: color-mix(in srgb, var(--text) 5%, var(--surface));
+  --code-bg: var(--surface);
+  --code-header-bg: var(--surface-subtle);
+  --code-border: var(--border);
+  --code-action-fg: var(--muted);
+  --ms-shadow-subtle: none;
+}
+.agent-markdown :deep(.markstream-vue .strong-node) { font-weight: 600; }
+/* The renderer's mobile list rule otherwise replaces the configured spacing. */
+.agent-markdown :deep(.markstream-vue .list-node) { --ms-flow-list-indent: 20px; margin-block: var(--ms-flow-list-y); }
+/* Compatibility override: markstream-vue's li:has(.checkbox-node) also hides
+   ancestor markers. Match only this item's own paragraph, rendered directly or
+   through the nested renderer. These selectors depend on the library's DOM/classes.
+   After upgrades, run npm run test:gui:typography. Once the upstream rule is fixed,
+   remove the list-style-type/margin-left overrides below, keeping padding-left. */
+.agent-markdown :deep(.markstream-vue .list-item) { list-style-type: inherit; margin-left: 0; padding-left: 0; }
+.agent-markdown :deep(.markstream-vue .list-item:has(
+  > .paragraph-node > .checkbox-node,
+  > .markstream-vue > .node-slot[data-node-type="paragraph"] > .node-content > .paragraph-node > .checkbox-node
+)) { list-style-type: none; margin-left: calc(-1 * var(--ms-flow-list-indent)); }
+/* Keep wrapped identifiers readable without making each fragment look like a badge. */
+.agent-markdown :deep(.markstream-vue .inline-code) { padding: 0 4px; border-radius: 3px; font-size: max(13px, .875em); }
+/* The library's code "⋯" menu uses text-xs (10.5px); hold the caption floor. */
+.agent-markdown :deep(.markstream-vue .code-more-menu button) { font-size: var(--font-size-caption); }
+.agent-markdown :deep(.markstream-vue > .node-slot:first-child > .node-content > :is(.paragraph-node, .heading-node)) { margin-top: 0; }
+.agent-markdown :deep(.node-slot:last-of-type .paragraph-node) { margin-bottom: 0; }
+.process-item .agent-markdown { color: var(--text); --markdown-body-size: var(--font-size-ui); }
+</style>

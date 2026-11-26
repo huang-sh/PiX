@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
 import GitBranchPicker from "../../components/GitBranchPicker.vue";
 import { useLayoutStore } from "../../stores/layout";
+import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { formatShortcut, shortcutBindings, type ShortcutId } from "../../../shared/shortcuts";
 import { isMac } from "../../keyboard-shortcuts";
@@ -12,6 +13,7 @@ import { isMac } from "../../keyboard-shortcuts";
 const emit = defineEmits<{ pickProject: []; connectRemote: []; disconnectRemote: [] }>();
 
 const layout = useLayoutStore();
+const settings = useSettingsStore();
 const workspace = useWorkspaceStore();
 const { t } = useI18n();
 const workspaceMenuOpen = ref(false);
@@ -20,7 +22,7 @@ const workspaceMenuOpen = ref(false);
 // file:// base where an absolute /icon.png would point at the drive root.
 const logoSrc = "icon.png";
 function shortcutTitle(label: string, id: ShortcutId) {
-  const keys = shortcutBindings(id, layout.settings?.app.keyboardShortcuts).map((binding) => formatShortcut(binding, isMac())).join(" / ");
+  const keys = shortcutBindings(id, settings.settings?.app.keyboardShortcuts).map((binding) => formatShortcut(binding, isMac())).join(" / ");
   return keys ? `${t(label)} (${keys})` : t(label);
 }
 
@@ -148,3 +150,113 @@ function disconnectRemote() {
     </div>
   </header>
 </template>
+
+<style scoped>
+.app-titlebar-side { display: flex; align-items: center; gap: 3px; min-width: 0; height: 100%; }
+.app-titlebar-left { justify-content: flex-start; }
+.app-titlebar-right { justify-content: flex-end; }
+.app-titlebar-side > button.active { background: var(--muted-surface); color: var(--text); }
+.app-titlebar-brand { display: flex; align-items: center; gap: 8px; margin-left: 3px; }
+.app-titlebar-brand img {
+  width: 25px;
+  height: 25px;
+  object-fit: contain;
+}
+.app-titlebar-workspace {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  -webkit-app-region: no-drag;
+}
+.app-titlebar-project {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+}
+.app-titlebar-project:hover { background: var(--surface); }
+.app-titlebar-project span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-titlebar-project em { flex: 0 0 auto; padding: 2px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); font-size: var(--font-size-caption); font-style: normal; font-weight: 700; }
+.app-titlebar-project-chevron { flex: 0 0 auto; color: var(--faint); transition: transform 160ms ease; }
+.app-titlebar-project[aria-expanded="true"] .app-titlebar-project-chevron { transform: rotate(180deg); }
+.workspace-picker-backdrop {
+  position: fixed;
+  z-index: 1;
+  inset: 40px 0 0;
+  width: 100vw;
+  height: calc(100vh - 40px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+.workspace-picker {
+  position: absolute;
+  z-index: 2;
+  top: 35px;
+  left: 50%;
+  width: min(390px, calc(100vw - 24px));
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  transform: translateX(-50%);
+  animation: workspace-picker-in 150ms cubic-bezier(.22,1,.36,1);
+}
+.workspace-picker-current {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 11px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.workspace-picker-current > svg { flex: 0 0 auto; color: var(--accent-strong); }
+.workspace-picker-current div,
+.workspace-picker-options button span { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.workspace-picker-current strong,
+.workspace-picker-current span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-picker-current strong { font-size: var(--font-size-ui); }
+.workspace-picker-current span { margin-top: 2px; color: var(--faint); font-size: var(--font-size-caption); }
+.workspace-picker-options { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding-top: 8px; }
+.workspace-picker-options button {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+}
+.workspace-picker-options button:hover { border-color: var(--border-strong); background: var(--muted-surface); }
+.workspace-picker-options button > svg { flex: 0 0 auto; margin-top: 1px; }
+.workspace-picker-options strong { font-size: var(--font-size-small); }
+.workspace-picker-options small { margin-top: 4px; color: var(--faint); font-size: var(--font-size-caption); line-height: 1.35; }
+.workspace-picker-disconnect {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+}
+.workspace-picker-disconnect:hover { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--danger); }
+@keyframes workspace-picker-in {
+  from { opacity: 0; transform: translate(-50%, -5px) scale(.98); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+</style>

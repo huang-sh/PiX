@@ -6,10 +6,12 @@ import type { UsageAgent, UsageAgentRow, UsageDayRow, UsageOverview, UsageRange,
 import { emptyAmount, usageTokens, usageDateBounds, USAGE_RANGES, USAGE_UNASSIGNED_PROJECT } from "../../../shared/usage";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
-import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
+import { useSettingsStore } from "../../stores/settings";
 
 const { t, locale } = useI18n();
-const layout = useLayoutStore();
+const notice = useNoticeStore();
+const settings = useSettingsStore();
 const range = ref<UsageRange>("30d");
 const projectFilter = ref("");
 const sessionFilter = ref("");
@@ -53,7 +55,7 @@ let loadSequence = 0;
 // Subscription-billed providers (coding plans) the user marked as not billed
 // per token; persisted with the app settings, applied by the main process.
 const unbilled = computed(
-  () => new Set((layout.settings?.app.usage?.unbilledProviders ?? []).map(p => p.toLowerCase())),
+  () => new Set((settings.settings?.app.usage?.unbilledProviders ?? []).map(p => p.toLowerCase())),
 );
 const providerOf = (model: string) => {
   const slash = model.indexOf("/");
@@ -64,10 +66,10 @@ async function toggleBilling(provider: string) {
   const next = new Set(unbilled.value);
   next.has(provider.toLowerCase()) ? next.delete(provider.toLowerCase()) : next.add(provider.toLowerCase());
   try {
-    await layout.updateAppSettings({ usage: { unbilledProviders: [...next] } });
+    await settings.update("app", { usage: { unbilledProviders: [...next] } });
     await load();
   } catch (e) {
-    layout.showNotice(e instanceof Error ? e.message : String(e), "error");
+    notice.showNotice(e instanceof Error ? e.message : String(e), "error");
   }
 }
 
@@ -560,6 +562,4 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   .usage-summary-totals { grid-template-columns: 1fr 1fr; }
   .usage-detail-tabs { gap: 14px; }
 }
-.spin { animation: usage-spin 1s linear infinite; }
-@keyframes usage-spin { to { transform: rotate(360deg); } }
 </style>
