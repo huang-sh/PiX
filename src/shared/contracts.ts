@@ -3,7 +3,7 @@ import type { HostConnectionState } from "./host-protocol.js";
 import type { MemoryRead, ProjectMemoryIndex } from "./pixie-prompt.js";
 import type { ProviderBalance } from "./provider-balances.js";
 import type { UsageFilters, UsageRange, UsageOverview } from "./usage.js";
-import type { AgentControl, BrokerModel, DirectoryListing, ExtensionDialog, FileDocument, FileNode, GitStatus, ImageReference,
+import type { BrokerModel, DirectoryListing, ExtensionDialog, FileDocument, FileNode, GitStatus, ImageReference,
   PixiePromptCustomization, PixieTaskRow, ProjectGroup, ProjectInfo, PromptImage, SessionHistoryWindow, SessionSnapshot,
   SessionSummary, SettingsBundle, ShellResult, TerminalSession, WslDistribution } from "./types.js";
 type SettingsScope = "app" | "project" | "global";
@@ -218,178 +218,143 @@ function brokerCost(value: unknown): BrokerModel["cost"] {
   }) };
 }
 
-function controlInput(v: Payload): AgentControl {
-  const action = str(v.action, "action")!;
-  if (action === "archiveConversation" || action === "abortConversationArchive")
-    return { action, graphId: str(v.graphId, "graphId") };
-  if (action === "getModels")
-    return { action, ...(v.allTypes === undefined ? {} : { allTypes: booleanField(v.allTypes, "allTypes") }) };
-  if (action === "deleteNode")
-    return { action, nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId") };
-  if (action === "exportBranchSession") {
-    if (v.direction !== undefined && v.direction !== "ancestors" && v.direction !== "descendants")
-      throw new Error("Invalid export direction");
-    return { action, nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId"), direction: v.direction };
-  }
-  if (action === "promptAt") {
-    const requestId = str(v.requestId, "requestId")!;
-    if (!/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) throw new Error("Invalid request ID");
-    const images = v.images === undefined ? undefined : validatePromptImages(v.images);
-    return { action, requestId, nodeId: v.nodeId === null ? null : str(v.nodeId, "nodeId"),
-      ...(v.forceFork !== undefined ? { forceFork: booleanField(v.forceFork, "forceFork") } : {}),
-      ...(v.requireEmptySession !== undefined ? { requireEmptySession: booleanField(v.requireEmptySession, "requireEmptySession") } : {}),
-      text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
-      provider: str(v.provider, "provider", true), modelId: str(v.modelId, "modelId", true),
-      thinkingLevel: str(v.thinkingLevel, "thinkingLevel", true),
-      ...(v.promptOverride !== undefined ? { promptOverride: promptOverrideInput(v.promptOverride) } : {}) };
-  }
-  if (action === "branchAbort") return { action, branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") };
-  const queueTarget = () => v.graphId !== undefined || v.branchId !== undefined || v.runId !== undefined
-    ? { graphId: str(v.graphId, "graphId"), branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") } : {};
-  if (action === "clearQueue") return { action, ...queueTarget() };
-  if (action === "updateQueuedMessage") {
-    if (v.operation === "edit") {
-      if (typeof v.text !== "string") throw new Error("text must be a string");
-      return { action, id: str(v.id, "id"), operation: v.operation, text: v.text, ...queueTarget() };
-    }
-    if (v.operation !== "steer" && v.operation !== "remove") throw new Error("Invalid queued message operation");
-    return { action, id: str(v.id, "id"), operation: v.operation, ...queueTarget() };
-  }
-  if (action === "prompt" || action === "steer" || action === "followUp") {
-    const images = v.images === undefined ? undefined : validatePromptImages(v.images);
-    return { action, text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
-      ...(action === "prompt" ? {} : queueTarget()) };
-  }
-  if (action === "setModel")
-    return {
-      action,
-      provider: str(v.provider, "provider"),
-      modelId: str(v.modelId, "modelId"),
-      persist: v.persist === true,
-    };
-  if (action === "addCustomModel" || action === "updateCustomModel")
-    return { action, ...customModelInput(v) };
-  if (action === "addCustomModels")
-    return { action, ...customModelsInput(v) };
-  if (action === "discoverModels")
-    return { action, ...customProviderInput(v) };
-  if (action === "setThinking")
-    return { action, level: str(v.level, "level") };
-  if (action === "setQueueMode")
-    return {
-      action,
-      kind: v.kind === "followUp" ? "followUp" : "steering",
-      mode: v.mode === "all" ? "all" : "one-at-a-time",
-    };
-  if (action === "compact")
-    return {
-      action,
-      instructions: str(v.instructions, "instructions", true),
-    };
-  if (action === "setAutoCompaction" || action === "setAutoRetry")
-    return { action, enabled: v.enabled === true };
-  if (action === "bash")
-    return {
-      action,
-      command: str(v.command, "command"),
-      excludeFromContext: v.excludeFromContext === true,
-    };
-  if (action === "exportHtml")
-    return { action, outputPath: str(v.outputPath, "outputPath", true) };
-  if (action === "setName") return { action, name: str(v.name, "name") };
-  if (action === "setTools")
-    return {
-      action,
-      names: Array.isArray(v.names)
-        ? v.names.filter((x) => typeof x === "string")
-        : [],
-    };
-  if (action === "getSkills" || action === "getExtensions")
-    return { action, reload: v.reload === true };
-  if (action === "installExtension" || action === "removeExtension") {
-    const source = str(v.source, "source")!;
-    if (!INSTALLABLE_PACKAGE_SOURCES.includes(source))
-      throw new Error("Source is not an installable recommended extension");
-    return { action, source };
-  }
-  if (action === "getSkill" || action === "deleteSkill")
-    return { action, path: str(v.path, "path") };
-  if (action === "setSkillManualOnly")
-    return { action, path: str(v.path, "path"), manualOnly: v.manualOnly === true };
-  if (action === "createSkill" || action === "updateSkill") {
-    const body = str(v.body, "body")!;
-    if (new TextEncoder().encode(body).length > MAX_SKILL_BYTES)
-      throw new Error("body exceeds the skill size limit");
-    const skill = {
-      name: str(v.name, "name")!,
-      description: str(v.description, "description")!,
-      body,
-      disableModelInvocation: v.disableModelInvocation === true,
-    };
-    return action === "createSkill"
-      ? { action, ...skill, scope: v.scope === "project" ? "project" : "user" }
-      : { action, ...skill, path: str(v.path, "path") };
-  }
-  if (action === "importSkill") {
+/** `value` when it is `accepted`, else `fallback`. */
+const either = <T extends string>(value: unknown, accepted: T, fallback: T): T => value === accepted ? accepted : fallback;
+/** `value` when it is one of `allowed`; anything else throws `message`. */
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[], message: string): T => {
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) throw new Error(message);
+  return value as T;
+};
+const graphInput = (v: Payload) => ({ graphId: str(v.graphId, "graphId") });
+const entryInput = (v: Payload) => ({ entryId: str(v.entryId, "entryId") });
+const enabledInput = (v: Payload) => ({ enabled: v.enabled === true });
+const reloadInput = (v: Payload) => ({ ...(v.reload !== undefined ? { reload: v.reload === true } : {}) });
+/** A queue target names its run: all three identify it, or none was sent. */
+const queueTarget = (v: Payload) => ({
+  ...(v.graphId !== undefined || v.branchId !== undefined || v.runId !== undefined
+    ? { graphId: str(v.graphId, "graphId"), branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") } : {}),
+});
+const promptInput = (v: Payload) => {
+  const images = v.images === undefined ? undefined : validatePromptImages(v.images);
+  return { text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}) };
+};
+const queuedInput = (v: Payload) => ({ ...promptInput(v), ...queueTarget(v) });
+const skillBody = (v: Payload) => {
+  const body = str(v.body, "body")!;
+  if (new TextEncoder().encode(body).length > MAX_SKILL_BYTES) throw new Error("body exceeds the skill size limit");
+  return {
+    name: str(v.name, "name")!,
+    description: str(v.description, "description")!,
+    body,
+    disableModelInvocation: v.disableModelInvocation === true,
+  };
+};
+const extensionSource = (v: Payload) => {
+  const source = str(v.source, "source")!;
+  if (!INSTALLABLE_PACKAGE_SOURCES.includes(source))
+    throw new Error("Source is not an installable recommended extension");
+  return { source };
+};
+
+/** The fields each agent.control action accepts, one validator per action.
+ *  AgentControl (types.ts) is derived from this table, so the wire type and
+ *  its validation cannot drift: an optional field is in the type exactly when
+ *  its validator emits it, which is only when the client sent it. */
+const controlInputs = {
+  // Nothing to validate: these actions carry their name alone.
+  abort: empty, abortBash: empty, abortCompaction: empty, abortRetry: empty, clone: empty, commands: empty,
+  cycleModel: empty, cycleThinking: empty, exportJsonl: empty, getCustomModels: empty, getProviders: empty,
+  getState: empty, getThinkingLevels: empty, getTools: empty, newSession: empty, refreshModels: empty,
+  reload: empty, stats: empty, systemPromptPreview: empty,
+  abortConversationArchive: graphInput,
+  addCustomModel: customModelInput,
+  addCustomModels: customModelsInput,
+  archiveConversation: graphInput,
+  bash: (v) => ({
+    command: str(v.command, "command"),
+    ...(v.excludeFromContext !== undefined ? { excludeFromContext: v.excludeFromContext === true } : {}),
+  }),
+  branchAbort: (v) => ({ branchId: str(v.branchId, "branchId"), runId: str(v.runId, "runId") }),
+  clearQueue: queueTarget,
+  compact: (v) => ({ ...(v.instructions !== undefined ? { instructions: str(v.instructions, "instructions", true)! } : {}) }),
+  createSkill: (v) => ({ ...skillBody(v), scope: either(v.scope, "project", "user") }),
+  deleteNode: (v) => ({ nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId") }),
+  deleteSkill: pathInput,
+  discoverModels: customProviderInput,
+  exportBranchSession: (v) => {
+    const direction = v.direction === undefined ? {}
+      : { direction: oneOf(v.direction, ["ancestors", "descendants"], "Invalid export direction") };
+    return { nodeId: str(v.nodeId, "nodeId"), graphId: str(v.graphId, "graphId"), ...direction };
+  },
+  exportHtml: (v) => ({ ...(v.outputPath !== undefined ? { outputPath: str(v.outputPath, "outputPath", true)! } : {}) }),
+  followUp: queuedInput,
+  fork: entryInput,
+  getExtensions: reloadInput,
+  getModels: (v) => ({ ...(v.allTypes !== undefined ? { allTypes: booleanField(v.allTypes, "allTypes") } : {}) }),
+  getSkill: pathInput,
+  getSkills: reloadInput,
+  // name is the fallback when the document has no frontmatter name.
+  importSkill: (v) => {
     const content = str(v.content, "content")!;
     if (new TextEncoder().encode(content).length > MAX_SKILL_BYTES)
       throw new Error("content exceeds the skill size limit");
+    return { scope: either(v.scope, "project", "user"), name: str(v.name, "name")!, content };
+  },
+  installExtension: extensionSource,
+  loginApiKey: (v) => ({ provider: str(v.provider, "provider"), apiKey: str(v.apiKey, "apiKey") }),
+  loginOAuth: (v) => ({ provider: str(v.provider, "provider"), method: either(v.method, "device-code", "browser") }),
+  logout: (v) => ({ provider: str(v.provider, "provider") }),
+  navigateTree: entryInput,
+  prompt: promptInput,
+  promptAt: (v) => {
+    const requestId = str(v.requestId, "requestId")!;
+    if (!/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) throw new Error("Invalid request ID");
+    const images = v.images === undefined ? undefined : validatePromptImages(v.images);
     return {
-      action,
-      scope: v.scope === "project" ? "project" : "user",
-      name: str(v.name, "name")!,
-      content,
+      requestId, nodeId: v.nodeId === null ? null : str(v.nodeId, "nodeId"),
+      ...(v.forceFork !== undefined ? { forceFork: booleanField(v.forceFork, "forceFork") } : {}),
+      ...(v.requireEmptySession !== undefined ? { requireEmptySession: booleanField(v.requireEmptySession, "requireEmptySession") } : {}),
+      text: str(v.text, "text", !!images?.length) ?? "", ...(images?.length ? { images } : {}),
+      ...(v.provider !== undefined ? { provider: str(v.provider, "provider", true)! } : {}),
+      ...(v.modelId !== undefined ? { modelId: str(v.modelId, "modelId", true)! } : {}),
+      ...(v.thinkingLevel !== undefined ? { thinkingLevel: str(v.thinkingLevel, "thinkingLevel", true)! } : {}),
+      ...(v.promptOverride !== undefined ? { promptOverride: promptOverrideInput(v.promptOverride) } : {}),
     };
-  }
-  if (action === "loginApiKey")
-    return {
-      action,
-      provider: str(v.provider, "provider"),
-      apiKey: str(v.apiKey, "apiKey"),
-    };
-  if (action === "loginOAuth")
-    return {
-      action,
-      provider: str(v.provider, "provider"),
-      method: v.method === "device-code" ? "device-code" : "browser",
-    };
-  if (action === "logout")
-    return { action, provider: str(v.provider, "provider") };
-  if (action === "setBrokerProviders")
-    return {
-      action,
-      providers: Array.isArray(v.providers)
-        ? v.providers.map((x) => str(x, "provider"))
-        : [],
-      ...(Array.isArray(v.models) ? { models: v.models.map((value): BrokerModel => {
-        const m = obj(value);
-        if (m.type !== undefined && !["chat", "image", "classifier"].includes(String(m.type)))
-          throw new Error("Invalid model type");
-        const input: BrokerModel["input"] = Array.isArray(m.input) && m.input.includes("image") ? ["text", "image"] : ["text"];
-        const base = { provider: str(m.provider, "provider"), id: str(m.id, "id"),
-          name: str(m.name, "name"), api: str(m.api, "api"),
-          input, cost: brokerCost(m.cost) };
-        if (m.type === "image") return { ...base, type: "image", output: Array.isArray(m.output) && m.output.includes("text") ? ["text", "image"] : ["image"] };
-        if (m.type === "classifier") return { ...base, type: "classifier", contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER) };
-        return {
-          ...base,
-          reasoning: m.reasoning === true,
-          thinkingLevelMap: m.thinkingLevelMap === undefined ? undefined : obj(m.thinkingLevelMap),
-          contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER),
-          maxTokens: integer(m.maxTokens, "maxTokens", 1, Number.MAX_SAFE_INTEGER),
-        };
-      }) } : {}),
-    };
-  if (action === "setLabel")
-    return {
-      action,
-      entryId: str(v.entryId, "entryId"),
-      label: str(v.label, "label", true),
-    };
-  if (action === "setPromptOverride") {
-    return { action, ...promptOverrideInput(v) };
-  }
-  if (action === "setPromptCustomization") {
+  },
+  removeExtension: extensionSource,
+  setAutoCompaction: enabledInput,
+  setAutoRetry: enabledInput,
+  setBrokerProviders: (v) => ({
+    providers: Array.isArray(v.providers)
+      ? v.providers.map((x) => str(x, "provider"))
+      : [],
+    ...(Array.isArray(v.models) ? { models: v.models.map((value): BrokerModel => {
+      const m = obj(value);
+      if (m.type !== undefined && !["chat", "image", "classifier"].includes(String(m.type)))
+        throw new Error("Invalid model type");
+      const input: BrokerModel["input"] = Array.isArray(m.input) && m.input.includes("image") ? ["text", "image"] : ["text"];
+      const base = { provider: str(m.provider, "provider"), id: str(m.id, "id"),
+        name: str(m.name, "name"), api: str(m.api, "api"),
+        input, cost: brokerCost(m.cost) };
+      if (m.type === "image") return { ...base, type: "image", output: Array.isArray(m.output) && m.output.includes("text") ? ["text", "image"] : ["image"] };
+      if (m.type === "classifier") return { ...base, type: "classifier", contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER) };
+      return {
+        ...base,
+        reasoning: m.reasoning === true,
+        thinkingLevelMap: m.thinkingLevelMap === undefined ? undefined : obj(m.thinkingLevelMap),
+        contextWindow: integer(m.contextWindow, "contextWindow", 1, Number.MAX_SAFE_INTEGER),
+        maxTokens: integer(m.maxTokens, "maxTokens", 1, Number.MAX_SAFE_INTEGER),
+      };
+    }) } : {}),
+  }),
+  setLabel: (v) => ({ entryId: str(v.entryId, "entryId"), ...(v.label !== undefined ? { label: str(v.label, "label", true)! } : {}) }),
+  setModel: (v) => ({
+    provider: str(v.provider, "provider"),
+    modelId: str(v.modelId, "modelId"),
+    ...(v.persist !== undefined ? { persist: v.persist === true } : {}),
+  }),
+  setName: (v) => ({ name: str(v.name, "name") }),
+  setPromptCustomization: (v) => {
     const section = (value: unknown): string | undefined => {
       const text = typeof value === "string" ? value.trim() && value : undefined;
       return text || undefined;
@@ -401,22 +366,42 @@ function controlInput(v: Payload): AgentControl {
       ...(section(c.rules) !== undefined ? { rules: section(c.rules)! } : {}),
       ...(section(c.docs) !== undefined ? { docs: section(c.docs)! } : {}),
     };
-    return { action, customization };
-  }
-  if (action === "systemPromptPreview")
-    return { action };
-  if (action === "navigateTree" || action === "fork")
-    return { action, entryId: str(v.entryId, "entryId") };
-  switch (action) {
-    case "abort": case "getState": case "refreshModels": case "cycleModel": case "getThinkingLevels":
-    case "cycleThinking": case "abortRetry": case "abortBash": case "abortCompaction": case "stats":
-    case "commands": case "getTools": case "getProviders": case "getCustomModels": case "exportJsonl":
-    case "newSession": case "clone": case "reload":
-      return { action };
-    default: throw new Error("Unknown agent control action");
-  }
-}
+    return { customization };
+  },
+  setPromptOverride: promptOverrideInput,
+  setQueueMode: (v) => ({ kind: either(v.kind, "followUp", "steering"), mode: either(v.mode, "all", "one-at-a-time") }),
+  setSkillManualOnly: (v) => ({ path: str(v.path, "path"), manualOnly: v.manualOnly === true }),
+  setThinking: (v) => ({ level: str(v.level, "level") }),
+  setTools: (v) => ({
+    names: Array.isArray(v.names)
+      ? v.names.filter((x): x is string => typeof x === "string")
+      : [],
+  }),
+  steer: queuedInput,
+  updateCustomModel: customModelInput,
+  updateQueuedMessage: (v) => {
+    const operation = oneOf(v.operation, ["edit", "steer", "remove"], "Invalid queued message operation");
+    if (operation === "edit") {
+      if (typeof v.text !== "string") throw new Error("text must be a string");
+      return { id: str(v.id, "id"), operation, text: v.text, ...queueTarget(v) };
+    }
+    return { id: str(v.id, "id"), operation, ...queueTarget(v) };
+  },
+  updateSkill: (v) => ({ ...skillBody(v), path: str(v.path, "path") }),
+} satisfies Record<string, (v: Payload) => object>;
 
+/** What agent.control accepts: every action with exactly the fields its
+ *  validator emits. */
+export type AgentControl = {
+  [A in keyof typeof controlInputs]: ReturnType<(typeof controlInputs)[A]> & { action: A };
+}[keyof typeof controlInputs];
+
+function controlInput(v: Payload): AgentControl {
+  const action = str(v.action, "action")!;
+  // The same string selects the validator and names the action.
+  if (!Object.hasOwn(controlInputs, action)) throw new Error("Unknown agent control action");
+  return { action, ...controlInputs[action as keyof typeof controlInputs](v) } as AgentControl;
+}
 type RouteScope = "app" | "project" | "localProject";
 function settingsScope(scope: unknown): SettingsScope {
   return scope === "project" || scope === "global" ? scope : "app";
@@ -454,8 +439,8 @@ export const desktopRoutes = {
   }),
   "app.openWithApps": route<{ path: string }, { id: string; name: string }[]>()("desktop", "app", pathInput),
   "app.pickProject": route<undefined, BootstrapData | null>()("desktop", "app", empty),
-  "app.quit": route<undefined, { ok: boolean }>()("desktop", "app", empty),
-  "app.revealLogs": route<undefined, { ok: boolean } | void>()("desktop", "app", empty),
+  "app.quit": route<undefined, { ok: boolean }>()("client", "app", empty),
+  "app.revealLogs": route<undefined, { ok: boolean }>()("client", "app", empty),
   "app.revealSession": route<{ id: string; path: string }, void>()("desktop", "app", (v) => {
     return { id: str(v.id, "id"), path: str(v.path, "path") };
   }),
@@ -682,7 +667,6 @@ export const desktopRoutes = {
       ...(v.browse === true ? { browse: true } : {}),
     };
   }),
-  "wsl.disconnect": route<undefined, BootstrapData>()("desktop", "app", empty),
   "wsl.list": route<undefined, WslDistribution[]>()("desktop", "app", empty),
   "wsl.names": route<undefined, string[]>()("desktop", "app", empty),
 };

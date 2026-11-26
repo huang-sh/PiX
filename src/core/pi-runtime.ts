@@ -87,6 +87,13 @@ const READ_ACTIONS = [
   "commands", "getState", "getModels", "getCustomModels", "discoverModels", "getThinkingLevels",
   "getTools", "getProviders", "getSkills", "getSkill", "getExtensions", "stats", "systemPromptPreview",
 ] as const satisfies readonly AgentControl["action"][];
+/** A control as a runtime executes it. Beyond the wire type, PiX's own code
+ *  sets `submittedAt` on a prompt (the time its run reports) and `broker` on
+ *  getModels (the catalog shape a remote workspace receives); controlInput
+ *  accepts neither from a client. */
+type SubmittedPrompt = Extract<AgentControl, { action: "prompt" }> & { submittedAt?: string };
+type BrokerModels = Extract<AgentControl, { action: "getModels" }> & { broker?: boolean };
+export type RuntimeControl = Exclude<AgentControl, { action: "prompt" | "getModels" }> | SubmittedPrompt | BrokerModels;
 
 export async function piSdkVersion(): Promise<string> {
   const { VERSION } = await import("@earendil-works/pi-coding-agent");
@@ -952,7 +959,7 @@ export class PiRuntime {
     const pi = await this.pi();
     pi.SessionManager.open(path, this.dir, this.cwd).appendSessionInfo(name);
   }
-  control(input: AgentControl): Promise<unknown> {
+  control(input: RuntimeControl): Promise<unknown> {
     if (this.closing) return Promise.reject(new Error("Session is closing"));
     const prompt = input.action === "prompt";
     if (input.action === "prompt") {
@@ -991,7 +998,7 @@ export class PiRuntime {
       thinkingLevel: String(s.thinkingLevel ?? "off"),
     });
   }
-  private async runControl(input: AgentControl): Promise<unknown> {
+  private async runControl(input: RuntimeControl): Promise<unknown> {
     const epoch = this.controlEpoch;
     if (input.action === "abort") ++this.controlEpoch;
     else if (!["abortBash", "abortCompaction", "abortRetry"].includes(input.action)) {

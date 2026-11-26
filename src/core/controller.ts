@@ -1,10 +1,10 @@
 import { refreshesSessionSnapshot } from "./agent-event-forwarder.js";
 import { confirmDeletion, requireTerminalTrust, shellRefusal } from "./route-confirmation.js";
 import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "./project-memory.js";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, parse, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { debugLog, logFile } from "./debug-log.js";
+import { debugLog } from "./debug-log.js";
 import type {
   AgentControl,
   DesktopEvent,
@@ -725,7 +725,7 @@ export class MainController {
       if ((parsed.route === "settings.update" || parsed.route === "settings.reset") && parsed.input.scope === "app")
         throw new Error("App settings are local-only");
     }
-    const request = route === "session.open" || route === "remote.disconnect" || route === "wsl.disconnect"
+    const request = route === "session.open" || route === "remote.disconnect"
       || (parsed.route === "agent.control" && parsed.input.action === "newSession") ? ++this.viewRequest : this.viewRequest;
     if (this.wsl && route === "session.import") throw new Error("Importing sessions into a remote host is not available yet");
     if (this.wsl && shouldForward(parsed)) {
@@ -906,14 +906,6 @@ export class MainController {
         current: this.current,
       };
     },
-    "app.revealLogs": async () => {
-      const file = logFile();
-      mkdirSync(dirname(file), { recursive: true });
-      // Revealing the file itself points a bug report at what to send; before
-      // the first failure there is only the empty folder to show.
-      await this.platform.showItemInFolder(existsSync(file) ? file : dirname(file));
-      return;
-    },
     "app.forgetProject": async (v, request) => {
       const id = v.id;
       if (this.project && id === projectId(this.project))
@@ -985,10 +977,6 @@ export class MainController {
     },
     "app.openExternal": async (v) => {
       await this.platform.openExternal(v.url);
-      return { ok: true };
-    },
-    "app.quit": async () => {
-      await this.platform.quit();
       return { ok: true };
     },
   } satisfies Partial<RouteHandlers>;
@@ -1236,9 +1224,6 @@ export class MainController {
     },
     "remote.openProject": async (v) => {
       return this.pool.openRemoteProject(v.path);
-    },
-    "wsl.disconnect": async (_v, request) => {
-      return this.disconnectWorkspace(request);
     },
     "remote.disconnect": async (_v, request) => {
       return this.disconnectWorkspace(request);

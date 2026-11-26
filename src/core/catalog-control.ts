@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AgentControl, BrokerModel, RuntimeExtension, RuntimeModel, RuntimeProvider } from "../shared/types.js";
-import type { PiRuntime } from "./pi-runtime.js";
+import type { PiRuntime, RuntimeControl } from "./pi-runtime.js";
 import { isBundledExtension } from "./builtin-packages.js";
 import { addCustomModel, addCustomModels, getCustomModels } from "./custom-models.js";
 import { discoverModels } from "./model-discovery.js";
@@ -34,8 +34,8 @@ export const catalogPolicy = {
   setBrokerProviders: "host",
 } as const satisfies Partial<Record<AgentControl["action"], "deploy" | "revoke" | "sync" | "local" | "host">>;
 
-type CatalogControl = AgentControl & { action: keyof typeof catalogPolicy };
-export function isCatalogControl(input: AgentControl): input is CatalogControl {
+type CatalogControl = RuntimeControl & { action: keyof typeof catalogPolicy };
+export function isCatalogControl(input: RuntimeControl): input is CatalogControl {
   return Object.hasOwn(catalogPolicy, input.action);
 }
 

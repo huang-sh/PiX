@@ -6,8 +6,8 @@
 > - 存储是 `~/.pix/log/main.log`（单文件，超 1 MiB 轮转一份 `main.log.old`），不是 §4 的按会话目录 + 保留 5 个。每次写入前 `statSync` 实测大小，不缓存状态。
 > - 已接线 25 处（main 进程），含 §9 表中全部站点；无级别、无 §5 去重。
 > - 远程宿主**不落盘**：`src/server/index.ts` 启动时 `setDebugLogEnabled(false)`，宿主继续只走 stderr（§1 非目标已满足）。
-> - 用户入口：DesktopRoute `app.revealLogs` → `showItemInFolder(main.log)`，无日志时打开目录；设置 → 关于页按钮 + 中英文案（§8 已满足，文案为“显示日志目录 / Show log folder”）。
-> - 测试：`test/debug-log.test.ts`（格式/截断/轮转/轮转失败容忍/多行折叠/PIX_HOME 切换/目录自愈/禁用不落盘）、`test/controller-logs.test.ts`（路由）、`test/gui-test.mjs`（按钮存在性，不点击）。
+> - 用户入口：DesktopRoute `app.revealLogs`（client 路由，由 Electron 主进程的 `DesktopHostController` 处理，宿主不可达时同样可用）→ `showItemInFolder(main.log)`，无日志时打开目录；设置 → 关于页按钮 + 中英文案（§8 已满足，文案为“显示日志目录 / Show log folder”）。
+> - 测试：`test/debug-log.test.ts`（格式/截断/轮转/轮转失败容忍/多行折叠/PIX_HOME 切换/目录自愈/禁用不落盘）、`test/host-desktop.test.ts`（路由）、`test/gui-test.mjs`（按钮存在性，不点击）。
 > - 启动失败：`index.ts` 记录日志 + `dialog.showErrorBox` + 退出（计划中的 §6 进程兜底仍未做）。
 >
 > **仍未实现（下文计划保留）**：§3 级别门槛、§3 JSONL、§4 按会话目录与保留策略、§5 风暴去重、§6 `uncaughtException`/`unhandledRejection` 兜底、§7 renderer 通道（renderer 尚有 2 处静默 catch：`App.vue:338`、`ToolPanel.vue:148`）、§10 架构防回归规则、§11 README 故障排查小节。

@@ -629,94 +629,9 @@ export interface RuntimeExtension {
   tools: Array<{ name: string; label?: string; description?: string }>;
   commands: Array<{ name: string; description?: string }>;
 }
-export type AgentControl =
-  | { action: "archiveConversation" | "abortConversationArchive"; graphId: string }
-  | { action: "deleteNode"; nodeId: string; graphId: string }
-  | { action: "exportBranchSession"; nodeId: string; graphId: string; direction?: "ancestors" | "descendants" }
-  | { action: "promptAt"; requestId: string; nodeId: string | null; forceFork?: boolean; requireEmptySession?: boolean; text: string; images?: PromptImage[]; provider?: string; modelId?: string; thinkingLevel?: string; promptOverride?: PromptOverrideInput }
-  | { action: "branchAbort"; branchId: string; runId: string }
-  | { action: "prompt"; text: string; images?: PromptImage[]; submittedAt?: string }
-  | { action: "steer" | "followUp"; text: string; images?: PromptImage[]; graphId?: string; branchId?: string; runId?: string }
-  | { action: "clearQueue"; graphId?: string; branchId?: string; runId?: string }
-  | ({ action: "updateQueuedMessage"; id: string; graphId?: string; branchId?: string; runId?: string } & (
-      { operation: "steer" | "remove" } | { operation: "edit"; text: string }
-    ))
-  | {
-      action:
-        | "abort"
-        | "getState"
-        | "refreshModels"
-        | "cycleModel"
-        | "getThinkingLevels"
-        | "cycleThinking"
-        | "abortRetry"
-        | "abortBash"
-        | "abortCompaction"
-        | "stats"
-        | "commands"
-        | "getTools"
-        | "getProviders"
-        | "getCustomModels"
-        | "exportJsonl"
-        | "newSession"
-        | "clone"
-        | "reload";
-    }
-  | { action: "getSkills"; reload?: boolean }
-  | { action: "getSkill"; path: string }
-  | {
-      action: "createSkill";
-      scope: "user" | "project";
-      name: string;
-      description: string;
-      body: string;
-      disableModelInvocation: boolean;
-    }
-  | {
-      action: "importSkill";
-      scope: "user" | "project";
-      /** Fallback name when the document has no frontmatter name. */
-      name: string;
-      content: string;
-    }
-  | {
-      action: "updateSkill";
-      path: string;
-      name: string;
-      description: string;
-      body: string;
-      disableModelInvocation: boolean;
-    }
-  | { action: "deleteSkill"; path: string }
-  | { action: "setSkillManualOnly"; path: string; manualOnly: boolean }
-  | { action: "getModels"; broker?: boolean; allTypes?: boolean }
-  | { action: "getExtensions"; reload?: boolean }
-  | { action: "installExtension" | "removeExtension"; source: string }
-  | { action: "setModel"; provider: string; modelId: string; persist?: boolean }
-  | { action: "setThinking"; level: string }
-  | {
-      action: "setQueueMode";
-      kind: "steering" | "followUp";
-      mode: "all" | "one-at-a-time";
-    }
-  | { action: "compact"; instructions?: string }
-  | { action: "setAutoCompaction" | "setAutoRetry"; enabled: boolean }
-  | { action: "bash"; command: string; excludeFromContext?: boolean }
-  | { action: "exportHtml"; outputPath?: string }
-  | { action: "setName"; name: string }
-  | { action: "setTools"; names: string[] }
-  | { action: "setBrokerProviders"; providers: string[]; models?: BrokerModel[] }
-  | ({ action: "addCustomModel" | "updateCustomModel" } & CustomModelInput)
-  | ({ action: "addCustomModels" } & CustomModelsInput)
-  | ({ action: "discoverModels" } & CustomProviderInput)
-  | { action: "loginApiKey"; provider: string; apiKey: string }
-  | { action: "loginOAuth"; provider: string; method: "browser" | "device-code" }
-  | { action: "logout"; provider: string }
-  | { action: "setLabel"; entryId: string; label?: string }
-  | ({ action: "setPromptOverride" } & PromptOverrideInput)
-  | { action: "setPromptCustomization"; customization: PromptCustomization }
-  | { action: "systemPromptPreview" }
-  | { action: "navigateTree" | "fork"; entryId: string };
+/** Derived from the per-action validators in contracts.ts, so the wire
+ *  type and its validation have one source. */
+export type AgentControl = import("./contracts.js").AgentControl;
 export type DesktopRoute = keyof typeof import("./contracts.js").desktopRoutes;
 interface DesktopEventPayloads {
   agent: Record<string, unknown> & { type?: string; graphId?: string; branchId?: string };

@@ -1,5 +1,5 @@
 import type { DesktopRouteMap } from "../src/shared/desktop-routes.js";
-import type { DesktopApi, DesktopRoute, PromptImage, SessionHistoryWindow, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
+import type { DesktopApi, DesktopRoute, PromptImage, RuntimeModel, SessionHistoryWindow, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
 
 // Checked by tsc in npm test; never executed. Invalid calls must remain compile errors.
 async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
@@ -25,6 +25,17 @@ async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
   // Desktop commands infer their reply from the same contract.
   const quit: { ok: boolean } = await api.invoke("app.quit");
   void [opened, sessions, current, page, sent, imageOnly, stopped, preview, customized, quit, switched];
+
+  // A control is typed by its validator: what the validator drops, the type lacks.
+  const models: RuntimeModel[] = await api.invoke("agent.control", { action: "getModels" });
+  // @ts-expect-error the broker catalog is internal to the host, not part of the wire contract
+  api.invoke("agent.control", { action: "getModels", broker: true });
+  // @ts-expect-error the submission time is stamped by the runtime, never sent by a client
+  api.invoke("agent.control", { action: "prompt", text: "hello", submittedAt: "2026-11-25T00:00:00Z" });
+  // @ts-expect-error a direction the validator rejects is not a valid control
+  api.invoke("agent.control", { action: "exportBranchSession", nodeId: "turn:a", graphId: "g", direction: "sideways" });
+  // @ts-expect-error fields belong to their own action
+  api.invoke("agent.control", { action: "abort", graphId: "g" });
 
   // @ts-expect-error session.open requires a path payload
   api.invoke("session.open");
@@ -61,7 +72,7 @@ async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
     ? ["session.open", { path: "session.jsonl" }] : ["pixie.stop"];
   const unionResult: SessionSnapshot | void = await api.invoke(...correlated);
   void unionResult;
-  void [wrongResult, missingSession, cancelledSnapshot];
+  void [wrongResult, missingSession, cancelledSnapshot, models];
 }
 void checkDesktopRoutes;
 

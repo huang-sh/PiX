@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { HostClient, localHostStatus, stopLocalHost } from "../src/host/client.js";
 import { WebSocketPeer } from "../src/core/websocket-peer.js";
+import { logFile } from "../src/core/debug-log.js";
 import { desktopClientId, DesktopHostController } from "../src/electron/desktop.js";
 import { quitWithHost } from "../src/electron/host-quit.js";
 import { headlessPlatform, hostAddressFile, serveLocalHost } from "../src/host/local-host.js";
@@ -434,6 +435,30 @@ test("a desktop opens without its host and retains recovery, logs and quit contr
     assert.equal(logs, 1);
     assert.equal(quits, 1);
   } finally { desktop.dispose(); }
+});
+
+test("the log action reveals the folder it creates, then the log once it exists", async t => {
+  // The log folder lives under PIX_HOME, so an isolated home keeps the test from
+  // revealing anything in the developer's own profile.
+  const home = mkdtempSync(join(tmpdir(), "pix-desktop-logs-"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = home;
+  const revealed: string[] = [];
+  const desktop = DesktopHostController.create(null, { ...headlessPlatform, showItemInFolder(path) { revealed.push(path); } });
+  t.after(() => {
+    desktop.dispose();
+    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const file = logFile();
+  await desktop.invoke("app.revealLogs");
+  assert.deepEqual(revealed, [dirname(file)]);
+  assert.ok(existsSync(dirname(file)));
+
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, "line\n");
+  await desktop.invoke("app.revealLogs");
+  assert.deepEqual(revealed, [dirname(file), file]);
 });
 
 test("desktop power assertions follow all host tasks, live settings and reconnects", async t => {

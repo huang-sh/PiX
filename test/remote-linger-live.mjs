@@ -97,7 +97,7 @@ try {
   check("revoked key left the host", !afterRevoke.includes("sk-linger-test-123"));
 
   // 7. Clean disconnect orders the host to exit promptly.
-  await controller.invoke("wsl.disconnect");
+  await controller.invoke("remote.disconnect");
   let exited = false;
   for (let i = 0; i < 60 && !exited; i++) { await sleep(100); exited = (await alive(pid)) === "no"; }
   check("clean disconnect stops the host", exited);

@@ -97,7 +97,7 @@ try {
   assert.equal(bundled.scope, "builtin");
   assert.equal(bundled.editable, false);
   assert.match(bundled.path, /skills\/zotero-cli\/SKILL\.md$/);
-  const disconnected = await controller.invoke("wsl.disconnect");
+  const disconnected = await controller.invoke("remote.disconnect");
   assert.equal(disconnected.project.path, localProject);
   assert.equal(disconnected.project.remote, undefined);
   assert.equal(disconnected.projects.find((project) => project.id.startsWith("wsl:"))?.connected, false);

@@ -134,6 +134,8 @@ export class DesktopHostController {
       if (!settled) throw new Error("Canvas request expired");
       return { ok: true };
     }
+    // Quit and logs must answer while the host is down, so the desktop keeps
+    // them: the contract marks both as client routes the host never runs.
     if (route === "app.quit") {
       await this.platform.quit();
       return { ok: true };
@@ -141,6 +143,8 @@ export class DesktopHostController {
     if (route === "app.revealLogs") {
       const file = logFile();
       mkdirSync(dirname(file), { recursive: true });
+      // Revealing the file itself points a bug report at what to send; before
+      // the first failure there is only the empty folder to show.
       await this.platform.showItemInFolder(existsSync(file) ? file : dirname(file));
       return { ok: true };
     }
