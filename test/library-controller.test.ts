@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MainController, type Platform } from "../src/core/controller.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
 import type { ProjectGroup, ProjectInfo, SessionSummary } from "../src/shared/types.js";
 

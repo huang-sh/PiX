@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { MainController, type Platform } from "../src/core/controller.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
 import { projectId, type DesktopEvent, type ProjectInfo, type SessionSnapshot } from "../src/shared/types.js";
 import { SessionStore, SessionRegistry } from "../src/core/session-registry.js";

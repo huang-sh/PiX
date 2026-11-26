@@ -1,7 +1,7 @@
 import { validateRouteInput } from "../shared/contracts.js";
 import { readAppSettings } from "../core/settings.js";
 import { createHash, randomUUID } from "node:crypto";
-import type { Platform } from "../core/controller.js";
+import type { Platform } from "../core/platform.js";
 import type { DesktopEvent, DesktopRoute, ProjectInfo, SessionSnapshot } from "../shared/types.js";
 import type { SessionUpdate } from "../shared/session-updates.js";
 import { PendingRequests } from "../core/pending-requests.js";

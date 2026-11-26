@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import { join } from "node:path";
 import WebSocket from "ws";
 import { HostContext } from "../core/host-context.js";
-import { MainController, type Platform } from "../core/controller.js";
+import { MainController } from "../core/controller.js";
+import type { Platform } from "../core/platform.js";
 import { pixHome, canonicalPath } from "../core/paths.js";
 import { bootstrapPixProfile } from "../core/settings.js";
 import { installHttpProxy } from "../core/http-proxy.js";

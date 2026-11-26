@@ -5,7 +5,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitService } from "../src/core/git-service.js";
-import { MainController, type Platform } from "../src/core/controller.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { isProjectRoute } from "../src/shared/remote-protocol.js";

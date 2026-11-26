@@ -7,7 +7,7 @@ import type WebSocket from "ws";
 import { pixHome } from "../core/paths.js";
 import { isNewerVersion } from "../core/update-check.js";
 import { PeerRejected, WebSocketPeer } from "../core/websocket-peer.js";
-import type { Platform } from "../core/controller.js";
+import type { Platform } from "../core/platform.js";
 import { PIX_HOST_VERSION } from "../shared/remote-protocol.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostConnectionState, type LocalMessage, type LocalRequest, type PlatformCall } from "../shared/host-protocol.js";
 import { sessionEventDecoder } from "../shared/session-updates.js";

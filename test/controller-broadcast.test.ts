@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { MainController, type Platform } from "../src/core/controller.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
 import type { ExtensionDialog, SessionSnapshot } from "../src/shared/types.js";
 import type { SessionUpdate } from "../src/shared/session-updates.js";

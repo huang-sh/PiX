@@ -1,4 +1,4 @@
-import type { Platform } from "./controller.js";
+import type { Platform } from "./platform.js";
 import type { SettingsBundle, ShellResult } from "../shared/types.js";
 
 export function confirmDeletion(platform: Platform, settings: SettingsBundle, path: string, confirmed: boolean | undefined, remote = false) {

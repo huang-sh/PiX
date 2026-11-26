@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { MainController, type Platform } from "../src/core/controller.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
 import type { ProjectGroup, ProjectInfo, SettingsBundle } from "../src/shared/types.js";
 

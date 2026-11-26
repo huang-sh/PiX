@@ -25,7 +25,7 @@ import { createRemoteRoutes, forwardRemoteRoute } from "./remote-routes.js";
 import { createSessionRoutes } from "./session-routes.js";
 import { createSettingsRoutes } from "./settings-routes.js";
 import { createWorkspaceRoutes } from "./workspace-routes.js";
-import type { CanvasCommand } from "../shared/pixie-tools.js";
+import type { Platform } from "./platform.js";
 import { GraphRuntime } from "./graph-runtime.js";
 import { ProgressLedger } from "./progress-ledger.js";
 import { RemoteWorkspacePool } from "./remote-pool.js";
@@ -37,26 +37,6 @@ import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./session-f
 import { SettingsService } from "./settings.js";
 import { ShellService } from "./shell-service.js";
 import { WorkspaceService } from "./workspace-service.js";
-export interface Platform {
-  canvas?(command: CanvasCommand): Promise<unknown>;
-  pickProject(): Promise<string | undefined>;
-  pickSession(): Promise<string | undefined>;
-  confirm(message: string, detail?: string): Promise<boolean>;
-  openExternal(url: string): Promise<void>;
-  /** Chromium's system proxy/PAC decision for the independent execution host. */
-  resolveProxy?(url: string): Promise<string>;
-  /** Desktop power assertion; the execution host aggregates task activity. */
-  setKeepAwake?(active: boolean, keepScreenOn?: boolean): void | Promise<void>;
-  openPath(path: string): Promise<void>;
-  /** Windows opens the system Open With dialog; macOS a native app picker. */
-  openWith(path: string): Promise<void>;
-  /** Linux lists .desktop applications registered for the file's MIME type. */
-  openWithApps(path: string): Promise<{ id: string; name: string }[]>;
-  /** Launches one of the openWithApps entries on Linux. */
-  openWithApp(path: string, appId: string): Promise<void>;
-  showItemInFolder(path: string): void | Promise<void>;
-  quit(): void | Promise<void>;
-}
 
 export class MainController {
   readonly host: HostContext;
