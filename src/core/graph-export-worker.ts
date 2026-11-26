@@ -5,10 +5,11 @@ import { randomUUID } from "node:crypto";
 import { GraphFiles, type BranchRecord } from "./graph-files.js";
 import { durableWrite } from "./durable-write.js";
 import { encodeSession, parseStrict, samePersistedValue, type SessionData } from "./session-codec.js";
-import { PiRuntime } from "./pi-runtime.js";
 import { exportSubtree } from "./graph-export.js";
 import { copyFileChangeSnapshots } from "./file-changes.js";
 import { debugLog } from "./debug-log.js";
+import { exportSessionHtml, loadPiSdk } from "./pi-sdk.js";
+import { pixAgentDir } from "./paths.js";
 
 async function run() {
   const { main, data, branches, leafId, outputPath, html, rootEntryId, targetLeafId, exportTitle } = workerData as {
@@ -26,8 +27,7 @@ async function run() {
     sources.set(branch.record.id, branch.data);
   }
   const result = graph.candidate(data, sources);
-  const adapter = new PiRuntime(null, null, () => {}, async () => {});
-  const pi = await adapter.pi();
+  const pi = await loadPiSdk(pixAgentDir());
   let exported = result;
   let outputLeaf = leafId;
   if (rootEntryId != null) {
@@ -68,7 +68,7 @@ async function run() {
     manager.getTree();
     const activeLeaf = outputLeaf;
     if (activeLeaf) manager.branch(activeLeaf); else manager.resetLeaf();
-    const source = html ? await adapter.exportSnapshotHtml(manager, join(temp, "tree.html")) : jsonl;
+    const source = html ? await exportSessionHtml(manager, join(temp, "tree.html")) : jsonl;
     // Exclusive installation also protects a destination created after dispatch.
     linkSync(source, outputPath);
     if (!html) {

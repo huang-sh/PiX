@@ -16,6 +16,7 @@ import { logFile } from "../src/core/debug-log.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { PiRuntime } from "../src/core/pi-runtime.js";
+import type { BrokeredOperation } from "../src/core/model-broker-overlay.js";
 import { PIX_REMOTE_PROTOCOL, hasHostWork } from "../src/shared/remote-protocol.js";
 import { PromptAdmissionRejected } from "../src/shared/request-status.js";
 import { projectId, type ProjectInfo, type SessionSummary, type ShellResult } from "../src/shared/types.js";
@@ -2260,7 +2261,8 @@ test("a host with local credentials serves those providers directly", async () =
   const modelRuntime = fakeModelRuntime(local);
   runtime.modelRuntime = async () => modelRuntime;
   let brokered = 0;
-  runtime.modelBroker = () => { brokered++; return "brokered"; };
+  const desktop: BrokeredOperation = () => { brokered++; return "brokered"; };
+  runtime.setModelBroker(desktop);
   const models = [
     { provider: "anthropic", id: "claude", name: "Claude" },
     { provider: "openai", id: "gpt", name: "GPT" },
@@ -2271,14 +2273,13 @@ test("a host with local credentials serves those providers directly", async () =
   assert.equal(modelRuntime.stream({ provider: "anthropic" }, {}, {}), "native");
   assert.equal(modelRuntime.stream({ provider: "openai" }, {}, {}), "brokered");
   const operations: string[] = [];
-  const broker = runtime.modelBroker;
-  runtime.modelBroker = (_model, _context, _options, operation) => { operations.push(operation!); return "routed"; };
+  runtime.setModelBroker((_model, _context, _options, operation) => { operations.push(operation!); return "routed"; });
   for (const [operation, expected] of [["streamSimple", "native-simple"], ["generateImages", "native-image"], ["classify", "native-classifier"]]) {
     assert.equal(modelRuntime[operation!]({ provider: "anthropic" }, {}, {}), expected);
     assert.equal(modelRuntime[operation!]({ provider: "openai" }, {}, {}), "routed");
   }
   assert.deepEqual(operations, ["streamSimple", "generateImages", "classify"]);
-  runtime.modelBroker = broker;
+  runtime.setModelBroker(desktop);
   // setModel's preflight must see brokered providers as configured.
   assert.deepEqual(await modelRuntime.checkAuth("openai"), { type: "api_key", source: "pix-desktop-broker" });
   assert.deepEqual(await modelRuntime.checkAuth("anthropic"), { type: "api_key" });
@@ -2309,7 +2310,7 @@ test("a host with local credentials serves those providers directly", async () =
   assert.equal(brokered, 2);
 
   // A lingering host without its desktop fails clearly, not with a DNS error.
-  runtime.modelBroker = undefined;
+  runtime.setModelBroker(undefined);
   assert.equal(modelRuntime.stream({ provider: "anthropic" }, {}, {}), "native",
     "local credentials keep working with no desktop attached");
   assert.throws(() => modelRuntime.stream({ provider: "openai" }, {}, {}), /reconnect it to use this model/);

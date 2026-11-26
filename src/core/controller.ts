@@ -172,9 +172,7 @@ export class MainController {
    */
   createSessionRuntime(entry: SessionEntry): GraphRuntime {
     const runtime = this.host.createSessionRuntime(entry);
-    runtime.main.modelBroker = this.projectRuntime.modelBroker;
-    runtime.main.brokerProviders = new Set(this.projectRuntime.brokerProviders);
-    runtime.main.brokerModels = [...this.projectRuntime.brokerModels];
+    runtime.main.broker.adopt(this.projectRuntime.broker);
     runtime.main.getPromptCustomization = this.projectRuntime.getPromptCustomization;
     return runtime;
   }

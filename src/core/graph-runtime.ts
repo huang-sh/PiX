@@ -4,7 +4,8 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Worker as ExportWorker } from "node:worker_threads";
 import { sessionModifiedAt } from "./graph-files.js";
-import { PiRuntime, type QueuedInput, type QueuedInputState, type SessionManager, takeParkedSession } from "./pi-runtime.js";
+import { PiRuntime, type QueuedInput, type QueuedInputState, takeParkedSession } from "./pi-runtime.js";
+import type { SessionManager } from "./pi-sdk.js";
 import { debugLog } from "./debug-log.js";
 import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { descendantIds } from "./graph-export.js";
@@ -81,11 +82,10 @@ export class GraphRuntime {
   readonly main: PiRuntime;
   emit: PiRuntime["emit"];
   constructor(...args: ConstructorParameters<typeof PiRuntime>) {
-    this.main = new PiRuntime(...args);
     this.emit = args[2];
+    this.main = new PiRuntime(args[0], args[1], event => this.publish(event), args[3], args[4]);
     this.main.configureSessionResources = (pi, options) => this.configureSessionResources(pi, options);
     this.main.onQueuedInput = (message, state) => this.saveQueuedInput("main", message, state);
-    this.main.emit = event => this.publish(event);
   }
   private publish(event: DesktopEvent) {
     if (this.archive?.enabled && !this.archive.disposed && event.type === "agent"
@@ -132,8 +132,7 @@ export class GraphRuntime {
   private failStorage(error: unknown) {
     this.writeFailure ??= `Reopen this session to recover a storage failure: ${String(error)}`;
     this.storageError = this.writeFailure;
-    // Memory no longer matches disk; the manager must never be parked for reuse.
-    this.main.parkSessionManagers = false;
+    this.main.neverPark();
     this.archive?.cancel();
     this.notify();
   }
@@ -316,7 +315,7 @@ export class GraphRuntime {
     });
   }
   private child(record: BranchRecord) {
-    const child = new PiRuntime(this.main.cwd, this.main.dir, event => {
+    const child = this.main.fork(event => {
       if (this.stopping) return;
       // A worker finishing initialization updates its branch inside this graph;
       // its private session file must never become the client's current view.
@@ -335,17 +334,9 @@ export class GraphRuntime {
           try { worker.snapshot = worker.pi.snapshot(); this.notify(); } catch (e) { debugLog("graph-runtime: worker snapshot refresh", e); }
         }
       }
-    }, this.main.openExternal, this.main.dialogs);
-    child.mod = this.main.mod;
-    // Workers close constantly; the single park slot serves the main session.
-    child.parkSessionManagers = false;
+    });
     child.onQueuedInput = (message, state) => this.saveQueuedInput(record.id, message, state);
-    child.factory = this.main.factory.bind(this.main);
-    child.modelBroker = this.main.modelBroker;
-    child.brokerProviders = new Set(this.main.brokerProviders);
-    child.brokerModels = this.main.brokerModels;
     child.eventScope = { graphId: this.graph!.main, branchId: record.id, runId: record.runId };
-    child.getPromptCustomization = () => this.main.getPromptCustomization();
     return child;
   }
   private fileSnapshot(record: BranchRecord, data: SessionData): SessionSnapshot {

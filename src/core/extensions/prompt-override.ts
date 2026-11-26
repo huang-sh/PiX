@@ -1,6 +1,7 @@
 import type { BuildSystemPromptOptions, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { getSystemMessageText } from "@earendil-works/pi-ai";
 import { PROMPT_OVERRIDE_CUSTOM_TYPE, type PromptCustomization, type PromptOverrideRecord, type RawSessionEntry, type SystemPromptPreview } from "../../shared/types.js";
+import { systemPromptBuilder } from "../sdk-internals.js";
 
 /** Resolve the same nearest valid ancestor for previews and live runs. */
 export function latestPromptOverride(branch: RawSessionEntry[]): PromptOverrideRecord | null {
@@ -16,10 +17,6 @@ export function latestPromptOverride(branch: RawSessionEntry[]): PromptOverrideR
   return null;
 }
 
-// Pi does not re-export its section builder. Keep the version-specific import
-// in this runtime adapter, alongside the extension that uses it.
-let builder: Promise<{ buildSystemPromptSections(options: BuildSystemPromptOptions): Record<string, string> }> | undefined;
-
 /** Compose structured sections once, then render the same result for the model
  * and settings. User text is opaque, including any XML-like examples. */
 export async function composeSystemPrompt(
@@ -32,10 +29,10 @@ export async function composeSystemPrompt(
     const text = `${persona}\n\nCurrent working directory: ${options.cwd.replace(/\\/g, "/")}`;
     return { text, preamble: text, sections: [] };
   }
-  const sdk = await (builder ??= import(new URL("core/system-prompt.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href));
+  const { buildSystemPromptSections } = await systemPromptBuilder();
   const sections: Record<string, string> = options.forceSystemPrompt !== undefined
     ? { preamble: options.forceSystemPrompt }
-    : sdk.buildSystemPromptSections(options);
+    : buildSystemPromptSections(options);
   if (customization?.preamble?.trim()) sections.preamble = customization.preamble.trim();
   for (const name of ["rules", "docs"] as const)
     if (customization?.[name]?.trim()) sections[name] = `<${name}>\n${customization[name]!.trim()}\n</${name}>`;

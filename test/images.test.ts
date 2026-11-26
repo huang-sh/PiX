@@ -69,7 +69,7 @@ test("runtime forwards image content to Pi prompt and queues and rejects text-on
     setModel: async (model: typeof updated) => { remoteSession.model = model; modelChanges++; },
   };
   runtime.runtime = { session: remoteSession };
-  runtime.brokerProviders.add("custom");
+  runtime.broker.providers.add("custom");
   await runtime.control({ action: "prompt", text: "updated vision", images: [image] });
   assert.deepEqual(remoteSession.model, updated);
   assert.equal(calls.length, 4);

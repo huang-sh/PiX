@@ -13,6 +13,7 @@ import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { composeSystemPrompt, latestPromptOverride } from "../src/core/extensions/prompt-override.js";
+import { systemPromptBuilder } from "../src/core/sdk-internals.js";
 import { projectSession } from "../src/shared/session.js";
 import { PROMPT_OVERRIDE_CUSTOM_TYPE, type PromptOverrideInput, type PromptOverrideRecord, type RawSessionEntry } from "../src/shared/types.js";
 
@@ -30,9 +31,7 @@ const options = { cwd: "/tmp/work", selectedTools: ["read"], toolSnippets: { rea
  * PiX's override modes rely on.
  */
 async function sdkStock(): Promise<{ preamble: string; docs: string }> {
-  const { buildSystemPromptState } = await import(new URL("core/system-prompt.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href) as {
-    buildSystemPromptState: (input: Record<string, unknown>) => { sections?: Record<string, string> };
-  };
+  const { buildSystemPromptState } = await systemPromptBuilder();
   const sections = buildSystemPromptState({ cwd: "/tmp", selectedTools: [], toolSnippets: {} }).sections;
   assert.ok(typeof sections?.preamble === "string" && sections.preamble.length > 20, "the SDK must expose a stock preamble section");
   assert.ok(typeof sections?.docs === "string" && sections.docs.includes("<docs>"), "the SDK must expose a stock docs section");
@@ -115,10 +114,7 @@ test("pi 1.5 system prompt structure backs each mode", async () => {
   // and the stock preamble must stay unwrapped at the very top for append.
   // Expected text is derived from the SDK itself so prompt rewording in a
   // future Pi cannot break these tests — only structural changes can.
-  const { buildSystemPrompt, buildSystemPromptState } = await import(new URL("core/system-prompt.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href) as {
-    buildSystemPrompt: (input: Record<string, unknown>) => string;
-    buildSystemPromptState: (input: Record<string, unknown>) => { content: string; sections?: Record<string, string> };
-  };
+  const { buildSystemPrompt, buildSystemPromptState } = await systemPromptBuilder();
   const base = { cwd: "/tmp/work", selectedTools: ["read"], toolSnippets: { read: "reads a file" } };
   const stock = buildSystemPrompt(base);
   assert.ok(stock.startsWith((await sdkStock()).preamble), "stock preamble sits unwrapped at the top");

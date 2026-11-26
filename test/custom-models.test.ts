@@ -245,7 +245,7 @@ test("custom model loads, authenticates, streams with the SDK, survives restart 
     assert.equal(remoteSdk.getModel(input.provider, input.modelId)?.contextWindow, 32000);
     assert.ok((await remoteSdk.getAvailable()).some((m) => m.id === input.modelId));
     const nextSession = await ModelRuntime.create({ ...options, modelsPath: null, authPath: join(dir, "remote-auth.json") });
-    await remote.applyModelBroker(nextSession);
+    await remote.broker.apply(nextSession);
     assert.ok(nextSession.getModel(input.provider, input.modelId));
     await remote.configureBrokerProviders([]);
     assert.equal(remoteSdk.getModel(input.provider, input.modelId), undefined);

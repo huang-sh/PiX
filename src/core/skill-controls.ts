@@ -21,7 +21,7 @@ import type { AgentControl, RuntimeSkill, RuntimeSkillDocument } from "../shared
 
 /**
  * The loader surface the skill list reads. The SDK type itself stays behind
- * pi-runtime (the architecture test pins its import there), so this mirrors
+ * pi-sdk (the architecture test pins its import there), so this mirrors
  * only the fields the controls actually use.
  */
 interface SkillsLoader {
@@ -44,7 +44,7 @@ interface SkillsLoader {
  * The PiRuntime surface the skill controls run against. Every member is a
  * live accessor: the cwd, the session, and the session-less services all
  * change over the runtime's lifetime, so values captured at construction
- * would go stale. The SDK module stays behind pi-runtime (the architecture
+ * would go stale. The SDK module stays behind pi-sdk (the architecture
  * test pins its import there), reached through the any-typed pi().
  */
 export interface SkillControlsHost {

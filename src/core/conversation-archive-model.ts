@@ -2,6 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type { ArchiveSummarizer } from "./conversation-archive.js";
 import type { SummaryUsageAttempt } from "./summary-usage.js";
+import { compactionFileOps } from "./sdk-internals.js";
 
 const pendingRequests = new Set<Promise<unknown>>();
 const pendingUsageWrites = new Set<Promise<void>>();
@@ -32,8 +33,7 @@ export async function archiveSummarizer(session: {
   const retry = session.settingsManager.getRetrySettings();
   const pi = await import("@earendil-works/pi-coding-agent");
   // File-operation collection is part of Pi compact, but its helpers are internal.
-  const utilsUrl = new URL("./core/compaction/utils.js", import.meta.resolve("@earendil-works/pi-coding-agent"));
-  const { createFileOps, extractFileOpsFromMessage, computeFileLists, formatFileOperations } = await import(utilsUrl.href);
+  const { createFileOps, extractFileOpsFromMessage, computeFileLists, formatFileOperations } = await compactionFileOps();
   const reportUsage = async (attempt: SummaryUsageAttempt) => {
     if (!onUsage) return;
     const write = Promise.resolve().then(() => onUsage(attempt));

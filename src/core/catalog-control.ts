@@ -40,7 +40,7 @@ export function isCatalogControl(input: RuntimeControl): input is CatalogControl
 }
 
 export async function runCatalogControl(runtime: PiRuntime, input: CatalogControl): Promise<unknown> {
-  const s = runtime.runtime?.session;
+  const s = runtime.session;
   switch (input.action) {
     case "refreshModels": {
       await runtime.refreshModelCatalog();
@@ -145,7 +145,7 @@ export async function runCatalogControl(runtime: PiRuntime, input: CatalogContro
       return runtime.skillControls.run(input);
     case "getExtensions": {
       if (!s) await runtime.modelRuntime();
-      const loader = s?.resourceLoader ?? runtime.modelServices.resourceLoader;
+      const loader = runtime.resourceLoader;
       if (input.reload) await loader.reload();
       return loader.getExtensions().extensions
         .filter((extension: any) => !extension.hidden)
@@ -214,7 +214,7 @@ export async function runCatalogControl(runtime: PiRuntime, input: CatalogContro
       };
       // The settings manager backing the runtime owns this installation's
       // stable device ID, which ChatGPT sign-in sends as its agent host ID.
-      const settingsManager = runtime.runtime?.session?.settingsManager ?? runtime.modelServices?.settingsManager;
+      const settingsManager = runtime.settingsManager;
       await modelRuntime.login(input.provider, "oauth", {
         signal: loginAbort.signal,
         prompt: async (prompt: any) => {

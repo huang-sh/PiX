@@ -2,6 +2,7 @@ import type { ExtensionFactory, InlineExtension } from "@earendil-works/pi-codin
 import { FileChangeTracker } from "../file-changes.js";
 import { FILE_CHANGE_CUSTOM_TYPE } from "../../shared/file-changes.js";
 import type { RawSessionEntry } from "../../shared/types.js";
+import { toolPathUtils } from "../sdk-internals.js";
 
 /**
  * PiX's internal extensions: registered through resourceLoaderOptions
@@ -26,7 +27,7 @@ function fileChangesFactory(getSessionFile: () => string | undefined): Extension
   return async pi => {
     const tracker = new FileChangeTracker();
     // Match the installed SDK's path rules, including Windows shell paths, ~ and @ prefixes.
-    const paths = await import(new URL("./core/tools/path-utils.js", import.meta.resolve("@earendil-works/pi-coding-agent")).href);
+    const { resolveToCwd } = await toolPathUtils();
     pi.on("tool_call", async (event, ctx) => {
       if (event.toolName !== "edit" && event.toolName !== "write") return;
       const input = event.input as Record<string, unknown>;
@@ -36,12 +37,12 @@ function fileChangesFactory(getSessionFile: () => string | undefined): Extension
       try {
         const session = getSessionFile();
         if (!session) return;
-        await tracker.before(event.toolCallId, paths.resolveToCwd(input.path, ctx.cwd), ctx.cwd, session, ctx.sessionManager.getBranch() as RawSessionEntry[]);
+        await tracker.before(event.toolCallId, resolveToCwd(input.path, ctx.cwd), ctx.cwd, session, ctx.sessionManager.getBranch() as RawSessionEntry[]);
       } catch (error) { ctx.ui.notify(`File change tracking: ${String(error)}`, "warning"); }
     });
     pi.on("tool_result", async (event, ctx) => {
       try {
-        const path = typeof event.input.path === "string" ? paths.resolveToCwd(event.input.path, ctx.cwd) : "";
+        const path = typeof event.input.path === "string" ? resolveToCwd(event.input.path, ctx.cwd) : "";
         const change = await tracker.after(event.toolCallId, path, event.isError);
         if (change) pi.appendEntry(FILE_CHANGE_CUSTOM_TYPE, change);
       } catch (error) { ctx.ui.notify(`File change tracking: ${String(error)}`, "warning"); }

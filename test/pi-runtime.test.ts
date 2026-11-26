@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PiRuntime } from "../src/core/pi-runtime.js";
+import { PiRuntime, takeParkedSession } from "../src/core/pi-runtime.js";
 import { resolveBuiltinSkills } from "../src/core/builtin-skills.js";
 import { pixAgentDir } from "../src/core/paths.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
@@ -1052,4 +1052,50 @@ test("snapshot keeps older compactions when the window already contains a recent
   const again = runtime.snapshot();
   assert.equal(again.entries, snapshot.entries, "idle snapshots preserve the cached entry identity");
   assert.equal(again.projection, snapshot.projection, "idle snapshots preserve the cached projection identity");
+});
+
+test("a fork runs on its parent's SDK, services and prompt defaults, starts from its broker catalog, and never parks a session manager", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pix-fork-"));
+  try {
+    const parent = new PiRuntime(home, join(home, "sessions"), () => undefined, async () => undefined);
+    parent.mod = { sdk: true };
+    parent.factory = () => async () => "owner services";
+    parent.setModelBroker(() => "desktop");
+    parent.broker.providers.add("faux");
+    parent.promptCustomization = { rules: "Keep rules" };
+
+    const events: unknown[] = [];
+    const child = parent.fork(event => events.push(event));
+    assert.equal(child.mod, parent.mod, "the fork reuses the loaded SDK");
+    assert.equal(await child.factory({})({}), "owner services", "the fork builds sessions through the owner's services");
+    assert.equal(child.broker.forward, parent.broker.forward);
+    assert.deepEqual([...child.broker.providers], ["faux"]);
+    parent.broker.providers.add("late");
+    assert.deepEqual([...child.broker.providers], ["faux"], "the fork's broker catalog is a copy, not the owner's live set");
+    assert.deepEqual(child.getPromptCustomization(), { rules: "Keep rules" });
+    parent.promptCustomization = { rules: "New rules" };
+    assert.deepEqual(child.getPromptCustomization(), { rules: "New rules" }, "the fork follows its parent's current prompt defaults");
+    child.emit({ type: "notice", payload: { message: "fork" } });
+    assert.deepEqual(events.map(event => (event as { payload: { message: string } }).payload.message), ["fork"]);
+
+    // Closing a fork must leave the single park slot to its parent.
+    const file = join(home, "session.jsonl");
+    writeFileSync(file, "");
+    const dir = join(home, "sessions");
+    const manager = { getSessionFile: () => file, getSessionDir: () => dir };
+    const open = (runtime: PiRuntime) => {
+      runtime.runtime = { session: { sessionManager: manager, clearQueue() {}, abortBash() {}, abort: async () => {} }, dispose: async () => {} };
+      return runtime;
+    };
+    await open(child).close();
+    assert.equal(takeParkedSession(file, dir), undefined, "a fork never parks its session manager");
+    await open(parent).close();
+    assert.equal(takeParkedSession(file, dir), manager, "the parent parks its manager for its next open");
+
+    parent.neverPark();
+    await open(parent).close();
+    assert.equal(takeParkedSession(file, dir), undefined, "a runtime whose memory diverged from its file never parks its manager");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

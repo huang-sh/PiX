@@ -11,7 +11,7 @@ import { balanceQuery } from "../shared/provider-balances.js";
 import { debugLog } from "./debug-log.js";
 import { atomic, readJson } from "./json-file.js";
 import { pixAgentDir, pixHome } from "./paths.js";
-import { piSettingsSdk } from "./pi-settings-sdk.js";
+import { piSettingsSdk } from "./sdk-internals.js";
 
 const appSettingsPath = (home = pixHome()) => join(home, ".pix", "gui.settings.json");
 const globalSettingsPath = () => join(pixAgentDir(), "settings.json");
@@ -191,7 +191,7 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
     "deployModelCredentialsToRemote",
     "experimentalHistory",
   ])
-    expectBoolean(key);
+  expectBoolean(key);
   expectNumber("canvasDotGridSpacing", 8, 96);
   expectNumber("canvasDotGridDotSize", 1, 6);
   // The Pixie shortcut id was "assistant" before the rename; carry a saved

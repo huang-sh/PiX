@@ -3,8 +3,9 @@ import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeFactory, ProjectTrustContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { PIXIE_IDENTITY, pixieProjectMemory, type MemoryRead } from "../shared/pixie-prompt.js";
 import { canonicalPath, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "./paths.js";
+import { projectTrustPolicy, settingsDiagnostics } from "./sdk-internals.js";
 import type { PixieProjectContext, PixieWorkerOptions } from "./pixie-rpc.js";
-import { sessionServicesOptions } from "./pi-runtime.js";
+import { sessionServicesOptions } from "./pi-sdk.js";
 
 /** Hide legacy events and any one-shot task input left by a crashed worker. */
 function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
@@ -35,10 +36,9 @@ export async function runPixieSdk(options: PixieWorkerOptions, openExternal: (ur
   const cwd = process.cwd();
   const agentDir = process.env.PI_CODING_AGENT_DIR ?? pixAgentDir();
   // Reuse CLI trust policy (including global extension decisions), not the SDK's
-  // default-trusted settings. These helpers are not exported by the SDK entry.
-  const sdkUrl = import.meta.resolve("@earendil-works/pi-coding-agent");
-  const { resolveProjectTrusted } = await import(new URL("./core/project-trust.js", sdkUrl).href);
-  const { collectSettingsDiagnostics } = await import(new URL("./core/settings-diagnostics.js", sdkUrl).href);
+  // default-trusted settings.
+  const { resolveProjectTrusted } = await projectTrustPolicy();
+  const { collectSettingsDiagnostics } = await settingsDiagnostics();
   const trustStore = new pi.ProjectTrustStore(agentDir);
   const projectTrustByCwd = new Map<string, boolean>();
   const historyDir = pixieHistoryDir(cwd);

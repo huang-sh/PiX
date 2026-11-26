@@ -9,6 +9,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { projectSession } from "../shared/session.js";
 import { NODE_FOOTER_CUSTOM_TYPE, type GraphNode, type RawSessionEntry } from "../shared/types.js";
+import { contextEntryProjector } from "./sdk-internals.js";
 
 // Bump when input selection or summary instructions change. Model selection does not invalidate summaries.
 export const ARCHIVE_PROMPT_VERSION = 11;
@@ -329,12 +330,9 @@ async function transcript(byId: Map<string, RawSessionEntry>, ids: string[], lea
   const edits = new Map<string, ContextEditEntry>();
   for (const entry of path.reverse()) if (entry.type === "context_edit" && typeof entry.targetId === "string")
     edits.set(entry.targetId, entry as unknown as ContextEditEntry);
-  // Pi's per-entry projector is not re-exported from the package entry. Using it
-  // preserves native edit/message semantics without reapplying compact's range selection.
-  const moduleUrl = new URL("./core/session-manager.js", import.meta.resolve("@earendil-works/pi-coding-agent"));
-  const { projectContextEntry } = await import(moduleUrl.href) as {
-    projectContextEntry(entry: SessionEntry, edit?: ContextEditEntry): AgentMessage[];
-  };
+  // Pi's per-entry projector preserves native edit/message semantics without
+  // reapplying compact's range selection.
+  const { projectContextEntry } = await contextEntryProjector();
   return ids.filter(id => seen.has(id)).flatMap(id => {
     const entry = byId.get(id)!;
     // Raw history is selected by interval; existing compaction checkpoints do not replace it.

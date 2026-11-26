@@ -15,10 +15,63 @@ test("Pi execution stays in runtime adapters; the terminal imports only Pi prese
   );
   assert.deepEqual(
     hits.map((p) => p.replace(root, "").replaceAll("\\", "/")),
-    ["/cli/tui.ts", "/core/conversation-archive-model.ts", "/core/conversation-archive-service.ts", "/core/conversation-archive.ts", "/core/extensions/conversation-archive.ts", "/core/extensions/file-changes.ts", "/core/extensions/git-branch.ts", "/core/extensions/prompt-override.ts", "/core/pi-runtime.ts", "/core/pi-settings-sdk.ts", "/core/pixie-extension.ts", "/core/pixie-runtime.ts", "/core/pixie-sdk.ts"],
+    ["/cli/tui.ts", "/core/conversation-archive-model.ts", "/core/conversation-archive-service.ts", "/core/conversation-archive.ts", "/core/extensions/conversation-archive.ts", "/core/extensions/file-changes.ts", "/core/extensions/git-branch.ts", "/core/extensions/prompt-override.ts", "/core/pi-sdk.ts", "/core/pixie-extension.ts", "/core/pixie-runtime.ts", "/core/pixie-sdk.ts", "/core/sdk-internals.ts"],
   );
   assert.doesNotMatch(readFileSync(join(root, "cli/tui.ts"), "utf8"), /\b(?:createAgentSession|AgentSessionRuntime|SessionManager|createCodingTools|InteractiveMode)\b/);
 });
+test("the SDK's non-entry modules load only through sdk-internals", () => {
+  const hits = walk(root).filter((p) => readFileSync(p, "utf8").includes("import.meta.resolve"));
+  assert.deepEqual(hits.map((p) => p.replace(root, "").replaceAll("\\", "/")), ["/core/sdk-internals.ts"]);
+});
+
+const srcPath = (p: string) => p.replace(root, "").replaceAll("\\", "/").replace(/\.(?:ts|js)$/, "");
+const coreSources = () => walk(join(root, "core")).filter((p) => p.endsWith(".ts"));
+/** A module's imports, by path under src: every one it names, and those that survive compilation. */
+function imports(file: string) {
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const all = new Set<string>(), values = new Set<string>();
+  for (const statement of source.statements) {
+    if (!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) || !statement.moduleSpecifier) continue;
+    const spec = statement.moduleSpecifier;
+    if (!ts.isStringLiteral(spec) || !spec.text.startsWith(".")) continue;
+    const to = srcPath(resolve(dirname(file), spec.text));
+    all.add(to);
+    if (ts.isExportDeclaration(statement)) {
+      if (!statement.isTypeOnly) values.add(to);
+      continue;
+    }
+    const clause = statement.importClause;
+    const named = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : undefined;
+    // `import type`, and named imports that are all `type`, are erased; a default, namespace or side-effect import is not.
+    const typesOnly = clause?.isTypeOnly || Boolean(named?.length && !named.some((element) => !element.isTypeOnly));
+    if (!typesOnly) values.add(to);
+  }
+  return { all: [...all].sort(), values: [...values].sort() };
+}
+const importersOf = (module: string) =>
+  walk(root).filter((p) => p.endsWith(".ts") && imports(p).all.includes(module)).map(srcPath).sort();
+/** Runtime import cycles among the sources: a type import is erased, so only value imports can bind modules into a ring. */
+function valueCycles() {
+  const edges = new Map(walk(root).filter((p) => p.endsWith(".ts")).map((file): [string, string[]] => [srcPath(file), imports(file).values]));
+  const state = new Map<string, 1 | 2>(), stack: string[] = [], cycles: string[] = [];
+  const visit = (id: string) => {
+    state.set(id, 1);
+    stack.push(id);
+    for (const next of edges.get(id) ?? []) {
+      if (state.get(next) === 1) cycles.push([...stack.slice(stack.indexOf(next)), next].join(" -> "));
+      else if (!state.get(next)) visit(next);
+    }
+    stack.pop();
+    state.set(id, 2);
+  };
+  for (const id of edges.keys()) if (!state.get(id)) visit(id);
+  return cycles.sort();
+}
+
+test("no module needs another that needs it back at runtime", () => {
+  assert.deepEqual(valueCycles(), []);
+});
+
 test("only Pixie's own modules observe its tasks or build its session", () => {
   const others = walk(join(root, "core")).filter((p) => !basename(p).startsWith("pixie-"));
   const text = (p: string) => readFileSync(p, "utf8");

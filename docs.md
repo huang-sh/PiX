@@ -17,11 +17,25 @@ and persisted image blocks into branch chat.
 ## Pi 1.0 SDK integration
 
 PiX embeds `pi-coding-agent` and `pi-ai`; it does not use `pi-server`.
-`PiRuntime` explicitly registers the official Codemode, MCP and tool-search
-extension factories because SDK sessions do not load them automatically.
+`pi-sdk.ts` builds the services every session starts from and explicitly
+registers the official Codemode, MCP and tool-search extension factories
+because SDK sessions do not load them automatically.
 The built-in MCP extension uses PiX's agent profile, including on remote hosts.
 Loading an extension and activating its tools are separate steps; see the
 [user instructions](README.md#built-in-extensions) for Codemode activation.
+
+The SDK boundary is two files. `pi-sdk.ts` loads the SDK module, builds the
+services options and reads the agent profile; `sdk-internals.ts` is the only
+place that reaches modules the package entry does not export, each behind a
+loader naming the members PiX uses. `test/sdk-internals.test.ts` loads every
+one, so an SDK upgrade reports a moved path or a renamed function there
+rather than inside a running session. `PiRuntime` (`pi-runtime.ts`) owns one
+agent session on top of them: lifecycle, input queue, controls and
+projections. The desktop's model broker is a `ModelBrokerOverlay` that a
+runtime lays over each model runtime it builds. A graph's branch workers are
+`PiRuntime.fork()` runtimes: they share the main runtime's loaded SDK and
+prompt defaults and start from its broker catalog, but own their session,
+input queue and event stream.
 
 Extension UI is bound in RPC mode. Selection, input and confirmation use
 `ExtensionDialogs` and the `ui.request` / `ui.dismiss` events; replies use
@@ -189,8 +203,9 @@ session directory (`registry.resolve`), never a directory traversal hole.
 **Remote pool.** Each remote workspace's host connection lives in a pool keyed
 by project id. Switching projects parks the previous client instead of
 disposing it, and reconnecting to a pooled project adopts its slot — a second
-host would trip the graph ownership lock the pooled one still holds. The
-desktop broker catalog is cloned into each session runtime as it is created,
+host would trip the graph ownership lock the pooled one still holds. Each
+runtime holds its own `ModelBrokerOverlay`; a session runtime adopts the
+project runtime's broker catalog as it is created,
 and a later `setBrokerProviders` is pushed into every settled entry, so a
 login or a new custom model reaches sessions that were already open. Idle
 recycling disposes only quiet hosts: never the workspace in view, never a

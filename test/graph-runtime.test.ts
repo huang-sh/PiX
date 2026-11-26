@@ -501,7 +501,7 @@ test("broker model preflight respects cancellation before a prompt starts", { ti
       await runtime.create();
       await runtime.control({ action: "setModel", provider: "faux", modelId: "test" });
       const session = runtime.main.runtime.session, manager = session.sessionManager;
-      runtime.main.brokerProviders.add("faux");
+      runtime.main.broker.providers.add("faux");
       const getModel = session.modelRuntime.getModel.bind(session.modelRuntime);
       t.mock.method(session.modelRuntime, "getModel", (provider: string, id: string) => {
         const model = getModel(provider, id);

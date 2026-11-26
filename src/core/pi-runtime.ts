@@ -5,10 +5,8 @@ import { isOwnedPixieTranscript, pixieHistoryWorkspace } from "./pixie-session-f
 import { statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, basename, join, resolve } from "node:path";
-import { readFileSync } from "node:fs";
 import { agentEventForwarder } from "./agent-event-forwarder.js";
 import type { ExtensionDialogs } from "./extension-dialogs.js";
-import type { ModelOperation } from "../shared/remote-protocol.js";
 import { debugLog } from "./debug-log.js";
 import { pixFileChangesExtension } from "./extensions/file-changes.js";
 import { pixGitBranchExtension } from "./extensions/git-branch.js";
@@ -16,16 +14,8 @@ import { composeSystemPrompt, latestPromptOverride, pixPromptOverrideExtension }
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { appendOutputStyle, isOutputStyleFile, type OutputStyleSkill } from "./output-style.js";
 import { getSupportedThinkingLevels, type ModelsRefreshResult } from "@earendil-works/pi-ai";
-import {
-  detectWindowsBash,
-  memoizeOnce,
-  withDefaultPowershellTool,
-  withDetectedBashShell,
-} from "./bash-resolution.js";
 import { resolveBuiltinPackages } from "./builtin-packages.js";
-import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { SkillControls } from "./skill-controls.js";
 import { canonicalPath, matchesSessionCwd, pixAgentDir } from "./paths.js";
 import { sessionModifiedAt } from "./graph-files.js";
@@ -44,15 +34,12 @@ import type {
   SessionSnapshot,
   SessionSummary,
 } from "../shared/types.js";
-import type { CreateAgentSessionServicesOptions, InlineExtension, SessionManager } from "@earendil-works/pi-coding-agent";
-// Re-exported for graph-runtime so the SDK boundary stays in this adapter.
-export type { SessionManager };
+import { BROKER_PLACEHOLDER_URL, ModelBrokerOverlay, type BrokeredOperation } from "./model-broker-overlay.js";
+import { loadPiSdk, sessionServicesOptions, storedApiKeys, type CreateAgentSessionServicesOptions, type SessionManager } from "./pi-sdk.js";
 import { NODE_FOOTER_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../shared/types.js";
 import type { PromptCustomization, SystemPromptPreview } from "../shared/types.js";
 import { needsPromptDisplayBoundary, projectSession, promptRecall, summarizeSession, SNAPSHOT_TURN_LIMIT, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, windowEntries } from "../shared/session.js";
 import type { RunTiming } from "../shared/run-timing.js";
-// One Git Bash probe per process; later sessions reuse the first result.
-const detectBash = memoizeOnce(detectWindowsBash);
 
 /** A cleanly closed file-backed manager parked for its next open: parsing a
  * large session dominates open time, and an identity-checked unchanged file
@@ -97,70 +84,13 @@ type SubmittedPrompt = Extract<AgentControl, { action: "prompt" }> & { submitted
 type BrokerModels = Extract<AgentControl, { action: "getModels" }> & { broker?: boolean };
 export type RuntimeControl = Exclude<AgentControl, { action: "prompt" | "getModels" }> | SubmittedPrompt | BrokerModels;
 
-export async function piSdkVersion(): Promise<string> {
-  const { VERSION } = await import("@earendil-works/pi-coding-agent");
-  return VERSION;
-}
-
-/** Shared SDK services for canvas sessions and the isolated Pixie worker. */
-export function sessionServicesOptions(pi: any, cwd: string, agentDir: string, openExternal: (url: string) => Promise<void>, projectTrusted = true): CreateAgentSessionServicesOptions {
-  // Pi's bash tool otherwise only finds Git Bash under Program Files or
-  // directly on PATH; derive it from git.exe so custom install roots
-  // (e.g. D:\software\Git) get a POSIX shell without user setup. The
-  // powershell tool joins the active default set the same way — PiX's own
-  // or a migrated pi CLI config — on Windows only; Pi resolves the
-  // executable itself when the tool runs.
-  const moduleDir = dirname(fileURLToPath(import.meta.url));
-  const settingsManager = withDefaultPowershellTool(
-    withDetectedBashShell(
-      pi.SettingsManager.create(cwd, agentDir, { projectTrusted }),
-      detectBash(),
-    ),
-  );
-  // One loader pass resolves skills before the append-system prompt, so
-  // this holder already holds the opted-in list when the output style
-  // injection reads it. Fresh per services instance, so session and
-  // session-less services never share stale skills.
-  const outputStyleSkills: OutputStyleSkill[] = [];
-  return {
-    cwd,
-    agentDir,
-    settingsManager,
-    resourceLoaderOptions: {
-      extensionFactories: [
-        { name: "codemode", builtin: true, factory: pi.createCodemodeExtension() },
-        { name: "mcp", builtin: true, factory: pi.createMcpExtension({
-          openUrl: (url: string) => { void openExternal(url).catch(error => debugLog("mcp: open sign-in URL", error)); },
-        }) },
-        { name: "tool-search", builtin: true, factory: pi.createToolSearchExtension() },
-      ] as InlineExtension[],
-      additionalExtensionPaths: [],
-      // Built-in skills load as plain markdown via the same layout
-      // resolution (extraResources skills/ beside the app or server);
-      // pi ranks them below user skills, so same-named user copies win.
-      additionalSkillPaths: resolveBuiltinSkills(moduleDir),
-      // The manual-only overrides for those read-only files are applied
-      // here. Re-read on every invocation: reload() and new loaders call
-      // this closure again, so a toggled built-in takes effect without
-      // recreating services.
-      skillsOverride: (base) => {
-        const resolved = applyBuiltinSkillOverrides(moduleDir, base);
-        outputStyleSkills.length = 0;
-        outputStyleSkills.push(
-          ...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))),
-        );
-        return resolved;
-      },
-      // File links are an app convention shared by every output style.
-      // Reload re-runs both closures, so a saved style switch takes effect
-      // like the other pi settings.
-      appendSystemPromptOverride: (base: string[]) =>
-        appendOutputStyle(base, outputStyleSkills, settingsManager),
-    },
-  };
-}
-
+/**
+ * One agent session, or a project's session-less view of its model catalog:
+ * the session's lifecycle, input queue, controls and projections. The SDK is
+ * reached through ./pi-sdk and the desktop's model broker through `broker`.
+ */
 export class PiRuntime {
+  /** The loaded SDK module; a fork starts from the same one. */
   mod: any;
   runtime: any;
   cwd: string | null;
@@ -168,21 +98,8 @@ export class PiRuntime {
   emit: (e: DesktopEvent) => void;
   unsubscribe?: () => void;
   modelServices: any;
-  brokerProviders = new Set<string>();
-  brokerModels: BrokerModel[] = [];
-  modelBroker?: (model: any, context: any, options: any, operation?: ModelOperation) => any;
-  /** Brokered providers this machine serves with its own credentials. */
-  private localCredentialProviders = new Set<string>();
-  /** Original model-runtime methods per runtime, saved before brokering. */
-  private readonly nativeStreams = new WeakMap<object, {
-    stream: (model: any, context: any, options: any) => any;
-    streamSimple: (model: any, context: any, options: any) => any;
-    generateImages?: (model: any, context: any, options: any) => any;
-    classify?: (model: any, context: any, options: any) => any;
-    checkAuth: (provider: string) => Promise<any>;
-  }>();
-  /** Model runtimes currently overlaid with the fake broker registration. */
-  private readonly brokerOverlays = new WeakMap<object, Set<string>>();
+  /** The desktop's model broker over this runtime's model runtimes. */
+  broker = new ModelBrokerOverlay();
   openExternal: (url: string) => Promise<void>;
   private closing = false;
   private pendingControls = new Set<Promise<unknown>>();
@@ -214,7 +131,7 @@ export class PiRuntime {
     pi: () => this.pi(),
     agentDir: () => this.agentDir(),
     cwd: () => this.cwd,
-    session: () => this.runtime?.session,
+    session: () => this.session,
     modelServices: () => this.modelServices,
     ensureModelServices: async () => { await this.modelRuntime(); },
   });
@@ -230,6 +147,24 @@ export class PiRuntime {
     this.emit = emit;
     this.openExternal = openExternal;
   }
+  /**
+   * A worker for the same project, as a graph's branch runtimes are. It shares
+   * the loaded SDK and the prompt defaults, starts from this runtime's broker
+   * catalog, and builds its sessions through this runtime's services factory,
+   * so the owner's extensions and file-change snapshots apply to it; its
+   * session, input queue and events remain its own. Workers close constantly,
+   * so a fork never parks its session manager: the single park slot serves
+   * the runtime that outlives it.
+   */
+  fork(emit: (e: DesktopEvent) => void): PiRuntime {
+    const fork = new PiRuntime(this.cwd, this.dir, emit, this.openExternal, this.dialogs);
+    fork.mod = this.mod;
+    fork.factory = this.factory.bind(this);
+    fork.broker.adopt(this.broker);
+    fork.getPromptCustomization = () => this.getPromptCustomization();
+    fork.parkSessionManagers = false;
+    return fork;
+  }
   setProject(cwd: string | null, dir: string | null) {
     this.dispose();
     this.modelServices = undefined;
@@ -237,37 +172,26 @@ export class PiRuntime {
     this.dir = dir;
   }
   async pi() {
-    // Built-in MCP config, credentials and logs use Pi's process-wide profile.
-    process.env.PI_CODING_AGENT_DIR = this.agentDir();
-    return (this.mod ??= await import("@earendil-works/pi-coding-agent"));
+    return (this.mod ??= await loadPiSdk(this.agentDir()));
   }
-  async exportSnapshotHtml(manager: any, outputPath: string): Promise<string> {
-    // Pi's standalone HTML exporter is not re-exported by its package entry.
-    // Keep this version-specific adapter here; no agent or extension is started.
-    const moduleUrl = new URL("./core/export-html/index.js", import.meta.resolve("@earendil-works/pi-coding-agent"));
-    const exporter = await import(moduleUrl.href);
-    return exporter.exportSessionToHtml(manager, undefined, { outputPath });
+  /** The open session, when one is open. */
+  get session(): any | undefined {
+    return this.runtime?.session;
+  }
+  /** The loader behind the settings lists: the open session's, or the session-less services'. */
+  get resourceLoader(): any | undefined {
+    return this.runtime?.session?.resourceLoader ?? this.modelServices?.resourceLoader;
+  }
+  /** The settings manager backing the model runtime: the open session's, or the session-less services'. */
+  get settingsManager(): any | undefined {
+    return this.runtime?.session?.settingsManager ?? this.modelServices?.settingsManager;
   }
   agentDir() {
     return pixAgentDir();
   }
-  /**
-   * This machine's stored API keys, for deployment to a remote host the user
-   * opted in. OAuth credentials stay put: they are bound to this desktop.
-   */
+  /** This machine's stored API keys, for deployment to a remote host the user opted in. */
   listApiKeys(): Record<string, string> {
-    try {
-      const stored = JSON.parse(readFileSync(join(this.agentDir(), "auth.json"), "utf8")) as Record<string, unknown>;
-      const keys: Record<string, string> = {};
-      for (const [provider, credential] of Object.entries(stored)) {
-        const key = (credential as { type?: string; key?: unknown } | null);
-        if (key?.type === "api_key" && typeof key.key === "string" && key.key)
-          keys[provider] = key.key;
-      }
-      return keys;
-    } catch {
-      return {};
-    }
+    return storedApiKeys(this.agentDir());
   }
   async modelRuntime() {
     if (this.runtime?.session?.modelRuntime)
@@ -283,8 +207,8 @@ export class PiRuntime {
     );
     return this.modelServices.modelRuntime;
   }
-  setModelBroker(broker?: PiRuntime["modelBroker"]) {
-    this.modelBroker = broker;
+  setModelBroker(broker?: BrokeredOperation) {
+    this.broker.forward = broker;
   }
   /**
    * The system prompt the next run would send. An open session answers with
@@ -353,14 +277,11 @@ export class PiRuntime {
    * holds its own copy — without this it would never see a newly added model.
    */
   async adoptBroker(source: PiRuntime) {
-    this.modelBroker = source.modelBroker;
-    const modelRuntime = this.runtime?.session?.modelRuntime;
-    if (!modelRuntime) {
-      this.brokerProviders = new Set(source.brokerProviders);
-      this.brokerModels = [...source.brokerModels];
-      return;
-    }
-    await this.replaceBrokerCatalog(modelRuntime, new Set(source.brokerProviders), [...source.brokerModels]);
+    const { broker } = source, modelRuntime = this.runtime?.session?.modelRuntime;
+    if (modelRuntime) {
+      this.broker.forward = broker.forward;
+      await this.replaceBrokerCatalog(modelRuntime, new Set(broker.providers), [...broker.models]);
+    } else this.broker.adopt(broker);
   }
 
   /**
@@ -381,115 +302,31 @@ export class PiRuntime {
 
   /** Switches one model runtime over to a catalog, dropping the providers that left it. */
   private async replaceBrokerCatalog(modelRuntime: any, providers: Set<string>, models: BrokerModel[]) {
-    const overlays = this.brokerOverlays.get(modelRuntime);
-    if (overlays)
-      for (const provider of [...overlays])
-        if (!providers.has(provider)) await this.stripBrokerOverlay(modelRuntime, provider);
-    this.brokerProviders = providers;
-    this.brokerModels = models;
-    await this.applyModelBroker(modelRuntime);
+    await this.broker.replace(modelRuntime, providers, models);
+    await this.resolveHeldModel(modelRuntime);
   }
 
-  /** Removes one provider's fake registration and runtime key, restoring its native form. */
-  private async stripBrokerOverlay(modelRuntime: any, provider: string) {
-    const overlays = this.brokerOverlays.get(modelRuntime);
-    if (!overlays?.has(provider)) return;
-    overlays.delete(provider);
-    // Best-effort: a provider the SDK cannot fully restore still reaches the
-    // broker on the next catalog sync.
-    await modelRuntime.removeRuntimeApiKey(provider).catch(() => {});
-    try { modelRuntime.unregisterProvider(provider); } catch { /* see above */ }
+  private async applyModelBroker(modelRuntime: any) {
+    await this.broker.apply(modelRuntime);
+    await this.resolveHeldModel(modelRuntime);
   }
-
-  async applyModelBroker(modelRuntime: any) {
-    if (!modelRuntime) return;
-    const overlays = this.brokerOverlays.get(modelRuntime) ?? new Set<string>();
-    this.brokerOverlays.set(modelRuntime, overlays);
-    // Strip every overlay before evaluating credentials: the fake runtime
-    // key would shadow this machine's real ones in checkAuth.
-    for (const provider of [...overlays]) await this.stripBrokerOverlay(modelRuntime, provider);
-    const local = new Set<string>();
-    for (const provider of this.brokerProviders) {
-      try {
-        // A host with its own login (pi CLI, env, or deployed credentials)
-        // serves that provider directly; the desktop brokers only the rest.
-        if (await modelRuntime.checkAuth(provider)) local.add(provider);
-      } catch { /* unreachable credentials fall back to the broker */ }
-    }
-    this.localCredentialProviders = local;
-    for (const provider of this.brokerProviders) {
-      if (local.has(provider)) continue;
-      const models = this.brokerModels.filter((model) => model.provider === provider);
-      if (models.length) modelRuntime.registerProvider(provider, {
-        baseUrl: "http://pix-desktop-broker.invalid",
-        models,
-      });
-      await modelRuntime.setRuntimeApiKey(provider, "pix-desktop-broker");
-      overlays.add(provider);
-    }
-    if (!this.modelBroker) return;
-    if (!this.nativeStreams.has(modelRuntime))
-      this.nativeStreams.set(modelRuntime, {
-        stream: modelRuntime.stream.bind(modelRuntime),
-        streamSimple: modelRuntime.streamSimple.bind(modelRuntime),
-        generateImages: modelRuntime.generateImages?.bind(modelRuntime),
-        classify: modelRuntime.classify?.bind(modelRuntime),
-        checkAuth: modelRuntime.checkAuth.bind(modelRuntime),
-      });
-    const native = this.nativeStreams.get(modelRuntime)!;
-    for (const operation of ["stream", "streamSimple", "generateImages", "classify"] as const)
-      modelRuntime[operation] = (model: any, context: any, options: any) =>
-        this.routeModelOperation(operation, native[operation], model, context, options);
-    // setModel's preflight and provider status reads ignore the runtime-key
-    // override, so a brokered provider would look unconfigured. Surface a
-    // synthetic credential for exactly those.
-    modelRuntime.checkAuth = async (provider: string) => {
-      const status = await native.checkAuth(provider);
-      if (status) return status;
-      if (this.modelBroker && this.brokerProviders.has(provider)
-        && !this.localCredentialProviders.has(provider))
-        return { type: "api_key", source: "pix-desktop-broker" };
-      return status;
-    };
-    // A session still holding a model resolved from the broker overlay must
-    // re-resolve once that provider gains local credentials: the overlay
-    // object's placeholder URL is something a direct call would dial.
+  /** A session still holding a model resolved from the broker overlay must
+   * re-resolve once that provider gains local credentials: the overlay
+   * object's placeholder URL is something a direct call would dial. */
+  private async resolveHeldModel(modelRuntime: any) {
     const session = this.runtime?.session;
     const held = session?.model;
-    if (held && String(held.baseUrl) === "http://pix-desktop-broker.invalid"
-      && !session.isStreaming
-      && this.localCredentialProviders.has(String(held.provider))) {
-      try {
-        const resolved = modelRuntime.getModel(held.provider, held.id);
-        if (resolved) await session.setModel(resolved);
-      } catch { /* keep the held model; the broker still serves it */ }
-    }
-  }
-  private routeModelOperation(
-    operation: ModelOperation,
-    native: ((model: any, context: any, options: any) => any) | undefined,
-    model: any,
-    context: any,
-    options: any,
-  ) {
-    const provider = String(model.provider);
-    if (this.brokerProviders.has(provider) && !this.localCredentialProviders.has(provider)) {
-      if (this.modelBroker) return this.modelBroker(model, context, options, operation);
-      // A lingering host without its desktop: the fake registration's URL
-      // would only produce a confusing DNS failure. Say what is missing.
-      throw new Error(`${provider} is served by the PiX desktop; reconnect it to use this model`);
-    }
-    if (!native) throw new Error(`Model runtime does not support ${operation}`);
-    return native(model, context, options);
+    if (!held || String(held.baseUrl) !== BROKER_PLACEHOLDER_URL || session.isStreaming
+      || !this.broker.servesLocally(String(held.provider))) return;
+    try {
+      const resolved = modelRuntime.getModel(held.provider, held.id);
+      if (resolved) await session.setModel(resolved);
+    } catch { /* keep the held model; the broker still serves it */ }
   }
   /** Re-evaluates which brokered providers this machine serves by itself. */
   async refreshBrokerAuth() {
-    if (!this.brokerProviders.size) return;
-    await this.replaceBrokerCatalog(
-      await this.modelRuntime(),
-      new Set(this.brokerProviders),
-      [...this.brokerModels],
-    );
+    if (!this.broker.providers.size) return;
+    await this.replaceBrokerCatalog(await this.modelRuntime(), new Set(this.broker.providers), [...this.broker.models]);
   }
   /**
    * Options shared by every createAgentSessionServices call, so session and
@@ -656,7 +493,11 @@ export class PiRuntime {
     if (this.runtime?.session.isBashRunning) throw new Error("Session bash is still running");
   }
   /** Child and failed runtimes never park; their managers must not be reused. */
-  parkSessionManagers = true;
+  private parkSessionManagers = true;
+  /** Memory no longer matches the session file, so closing must not park its manager for reuse. */
+  neverPark() {
+    this.parkSessionManagers = false;
+  }
 
   /** `manager` reuses entries the caller already parsed and validated, so the file is read once. */
   async openAt(path: string, leafId: string | null, manager?: SessionManager) {
@@ -669,6 +510,11 @@ export class PiRuntime {
     });
     this.bind();
   }
+  /**
+   * Every transcript a directory holds for this project's cwd, newest
+   * modification first. Which rows are the view's history is not decided here:
+   * session-files applies one filter to every listing of a directory.
+   */
   async list(dir = this.dir): Promise<SessionSummary[]> {
     const { cwd } = this;
     const pi = await this.pi(),
@@ -1010,7 +856,7 @@ export class PiRuntime {
     if (!s && input.action !== "newSession" && input.action !== "systemPromptPreview")
       throw new Error("Open a session first");
     // Broker updates can replace a model while the remote session still holds its old definition.
-    if (input.action === "prompt" && s?.model && this.brokerProviders.has(s.model.provider) && !s.isStreaming) {
+    if (input.action === "prompt" && s?.model && this.broker.providers.has(s.model.provider) && !s.isStreaming) {
       const latest = s.modelRuntime.getModel(s.model.provider, s.model.id);
       if (latest && !isDeepStrictEqual(latest, s.model)) await s.setModel(latest);
     }

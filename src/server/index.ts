@@ -22,7 +22,7 @@ import {
 import type { HostEvent } from "../shared/host-protocol.js";
 import { PromptAdmissionRejected } from "../shared/request-status.js";
 import { brokerOptions, BrokerModelStream } from "../core/model-broker.js";
-import { piSdkVersion } from "../core/pi-runtime.js";
+import { piSdkVersion } from "../core/pi-sdk.js";
 
 const READY_MARKER = "PIX_AGENT_HOST_READY ";
 /** The desktop at the other end of this host's link. */

@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RemoteConnectStage } from "../shared/types.js";
 import { debugLog } from "./debug-log.js";
-import { piSdkVersion } from "./pi-runtime.js";
+import { piSdkVersion } from "./pi-sdk.js";
 import {
   PIX_HOST_VERSION,
   PIX_REMOTE_PROTOCOL,
