@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { CANVAS_CORE_TOOLS, CANVAS_SKILLS, CANVAS_TOOLS, canvasToolName } from "../src/shared/pixie-tools.js";
-import { readPixieSkill } from "../src/core/pixie-skills.js";
-import { parseSkillDocument } from "../src/core/skill-files.js";
+import { readPixieSkill } from "../src/core/pixie/pixie-skills.js";
+import { coreDir } from "../src/core/paths.js";
+import { parseSkillDocument } from "../src/core/agent/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError } from "../src/shared/skills.js";
 
-const moduleDir = dirname(fileURLToPath(new URL("../src/core/pixie-extension.js", import.meta.url)));
+// Skills are located from the core directory, wherever the module asking for them lives.
+const moduleDir = coreDir();
 
 test("Pixie skills are valid, cover each auxiliary tool once and only read bundled instructions", async () => {
   const names = CANVAS_CORE_TOOLS.map(tool => tool.name);

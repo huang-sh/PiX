@@ -4,8 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renam
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { PixieTasks, taskResult, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/core/pixie-tasks.js";
-import { PixieRuntime } from "../src/core/pixie-runtime.js";
+import { PixieTasks, taskResult, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/core/pixie/pixie-tasks.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieWorkspace } from "../src/core/paths.js";
 import { canvasCommand } from "../src/shared/pixie-tools.js";
 import { projectId, type DesktopEvent, type SessionSnapshot } from "../src/shared/types.js";

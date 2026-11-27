@@ -138,7 +138,7 @@ Run `npm run test:gui:usage` for the isolated Electron/local-server check.
 ## Session lifecycle and the remote pool
 
 Opening a session switches the view; it never closes another session's
-runtime. `SessionRegistry` (`src/core/session-registry.ts`) keeps one
+runtime. `SessionRegistry` (`src/core/session/session-registry.ts`) keeps one
 `GraphRuntime` per session file, keyed by the canonical (realpath'd) session
 path, and survives project switches — `configure()` only repoints the view at
 the entered project's remembered session. Every listing (`PiRuntime.list`,
@@ -308,7 +308,7 @@ markdown — no npm install, the same tree ships everywhere.
 - **Distribution.** electron-builder copies the tree to `<resources>/skills`
   outside the asar; the SSH/WSL installer uploads it beside the server bundle
   (`~/.pix/server/current/skills`); dev runs read the repo directory directly.
-  `src/core/builtin-skills.ts` resolves all three layouts from the module
+  `src/core/agent/builtin-skills.ts` resolves all three layouts from the module
   location, and `checkPackagedSkills` (afterPack hook) fails a package whose
   tree went missing.
 - **Discovery and precedence.** The tree is injected through
@@ -353,7 +353,7 @@ serialization, hashing, rendering, cache reads and all archive writes run there.
 PiX's main thread does not prepare data or execute the summary model.
 
 The service can run without PiX: after `npm run build:server`, execute
-`node server/dist/core/conversation-archive-process.js --once '<JSON request>'`,
+`node server/dist/core/archive/conversation-archive-process.js --once '<JSON request>'`,
 where the request contains absolute `projectPath`, `sessionPath` and `agentDir`.
 The selected model must be available in that profile; in-memory host-only providers
 and desktop broker callbacks are not used. Networking uses profile `httpProxy`

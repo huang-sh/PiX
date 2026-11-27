@@ -10,9 +10,9 @@ import {
   sshProjectPath,
   validateSshHost,
   uploadSshHostBundle,
-} from "../src/core/ssh-host-installer.js";
+} from "../src/core/remote/ssh-host-installer.js";
 import { PIX_HOST_VERSION, PIX_REMOTE_PROTOCOL } from "../src/shared/remote-protocol.js";
-import { piSdkVersion } from "../src/core/pi-sdk.js";
+import { piSdkVersion } from "../src/core/agent/pi-sdk.js";
 
 test("remote installation checks the Pi SDK version as well as host and protocol", async () => {
   const piVersion = await piSdkVersion();

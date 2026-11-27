@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
-import { GraphRuntime } from '../../out-test/src/core/graph-runtime.js';
+import { GraphRuntime } from '../../out-test/src/core/graph/graph-runtime.js';
 
 const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error('Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls');

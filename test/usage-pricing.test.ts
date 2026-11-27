@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePricingTable, pricingResolver, resolvePricing } from "../src/core/usage-pricing.js";
+import { parsePricingTable, pricingResolver, resolvePricing } from "../src/core/usage/usage-pricing.js";
 
 // A slice shaped like LiteLLM's model_prices_and_context_window.json.
 const table = parsePricingTable({

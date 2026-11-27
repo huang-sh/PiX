@@ -17,12 +17,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { GitService } from "../src/core/git-service.js";
 import { bootstrapPixProfile, SettingsService } from "../src/core/settings.js";
-import { SessionFiles } from "../src/core/session-files.js";
+import { SessionFiles } from "../src/core/session/session-files.js";
 import { ShellService } from "../src/core/shell-service.js";
 import { MAX_BINARY_PREVIEW_BYTES, WorkspaceService } from "../src/core/workspace-service.js";
 import { readJson } from "../src/core/json-file.js";
 import { projectId } from "../src/shared/types.js";
-import { PiRuntime } from "../src/core/pi-runtime.js";
+import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 const root = resolve(process.cwd(), "test", "workspace");
 test("workspace reads real files and blocks traversal", () => {
   const w = new WorkspaceService(root);

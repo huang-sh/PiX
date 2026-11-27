@@ -18,9 +18,9 @@ const artifacts = join(root, "artifacts");
 // the previous run's app data is replaced instead of accumulating.
 const testHome = join(artifacts, "gui-home-changes");
 const project = join(artifacts, "gui-changes-workspace");
-if (!existsSync(join(root, "out/main/index.js")) || !existsSync(join(root, "out-test/src/core/pi-runtime.js")))
+if (!existsSync(join(root, "out/main/index.js")) || !existsSync(join(root, "out-test/src/core/agent/pi-runtime.js")))
   throw new Error("Build the app first: npm run build:test && npm run build");
-const { PiRuntime } = await import("../out-test/src/core/pi-runtime.js");
+const { PiRuntime } = await import("../out-test/src/core/agent/pi-runtime.js");
 const { fauxAssistantMessage, fauxProvider, fauxToolCall } = await import("@earendil-works/pi-ai/providers/faux");
 
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);

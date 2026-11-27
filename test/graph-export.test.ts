@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { exportSubtree } from "../src/core/graph-export.js";
-import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
-import { encodeSession, parseStrict, type SessionData } from "../src/core/session-codec.js";
+import { exportSubtree } from "../src/core/graph/graph-export.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph/graph-files.js";
+import { encodeSession, parseStrict, type SessionData } from "../src/core/session/session-codec.js";
 import { projectSession } from "../src/shared/session.js";
 import { GIT_BRANCH_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE, type RawSessionEntry } from "../src/shared/types.js";
 import { FILE_CHANGE_CUSTOM_TYPE } from "../src/shared/file-changes.js";
-import { latestPromptOverride } from "../src/core/extensions/prompt-override.js";
+import { latestPromptOverride } from "../src/core/agent/extensions/prompt-override.js";
 
 const entry = (type: string, id: string, parentId: string | null, extra = {}): RawSessionEntry =>
   ({ type, id, parentId, timestamp: "2026-01-01", ...extra });

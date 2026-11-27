@@ -6,7 +6,7 @@ import { Conversation, conversationEntries, graphTree, GraphSelector, branchHist
 import { windowEntries, projectSession } from "../src/shared/session.js";
 import type { HostClient } from "../src/host/client.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
-import { agentEventForwarder } from "../src/core/agent-event-forwarder.js";
+import { agentEventForwarder } from "../src/core/session/agent-event-forwarder.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE, type SessionSnapshot } from "../src/shared/types.js";
 
 const entry = (id: string, message: Record<string, unknown>) => ({ id, type: "message", parentId: null, timestamp: new Date(0).toISOString(), message });

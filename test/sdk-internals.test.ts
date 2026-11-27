@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import * as sdk from "../src/core/sdk-internals.js";
+import * as sdk from "../src/core/agent/sdk-internals.js";
 
 test("every SDK module behind the package entry still exports what PiX loads from it", async () => {
   // The SDK does not export these members from its entry, so a path that

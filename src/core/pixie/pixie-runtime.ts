@@ -1,0 +1,983 @@
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { PixieTasks, taskEventId, taskResult, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource, type PixieTaskTarget } from "./pixie-tasks.js";
+import { join, resolve } from "node:path";
+import { PIXIE_DEFAULT_TOOLS, type CanvasCommand } from "../../shared/pixie-tools.js";
+import type { DesktopEvent, PixiePromptCustomization, PixieSettings, PromptImage, ProjectInfo, RawSessionEntry, RuntimeState, SessionSnapshot, SessionSummary } from "../../shared/types.js";
+import { projectId } from "../../shared/types.js";
+import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
+import { parseSessionJsonl, projectSession, summarizeSession } from "../../shared/session.js";
+import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../../shared/pixie-prompt.js";
+import { durableWrite } from "../durable-write.js";
+import { debugLog } from "../debug-log.js";
+import { canonicalPath, legacyPixieWorkspace, matchesSessionCwd, pixAgentDir, pixieWorkspace, pixieReviewWorkspace } from "../paths.js";
+import { composeSystemPrompt } from "../agent/extensions/prompt-override.js";
+import { isPixieSessionFile, pixieSessionFiles } from "./pixie-session-files.js";
+import { PixieRpc, type RpcLine, type PixiePlatform } from "./pixie-rpc.js";
+
+/** Adopt the former workspace configuration while reading its history in place. */
+function migrateLegacyWorkspace(): void {
+  const legacy = legacyPixieWorkspace();
+  try {
+    if (existsSync(legacy) && !existsSync(pixieWorkspace()))
+      cpSync(legacy, pixieWorkspace(), { recursive: true, filter: path => path !== join(legacy, "sessions") });
+  } catch (error) { debugLog("pixie: workspace migration", error); }
+}
+
+function newestSession(workspace: string): string | undefined {
+  return [...pixieSessionFiles(workspace)].map(path => ({ path, modified: statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+    .sort((a, b) => b.modified - a.modified)[0]?.path;
+}
+
+/** Profiles created before the active-conversation pointer used file modification times. */
+function latestSession(): string | undefined {
+  try {
+    const path = readFileSync(join(pixieWorkspace(), "last-conversation"), "utf8");
+    return isPixieSessionFile(path, pixieWorkspace()) ? path : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return newestSession(pixieWorkspace());
+  }
+}
+
+/** Open an inactive source conversation to deliver a notification without running a model. */
+async function openPixieTaskDestination(path: string, sessionId: string) {
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  // A partially written transcript must be recovered before appending another entry.
+  if (parseSessionJsonl(readFileSync(path, "utf8")).header?.id !== sessionId)
+    throw new Error("Delegation source session identity changed");
+  return SessionManager.open(path);
+}
+
+/**
+ * Use Pi's section builder with Pixie's coordination defaults, without booting
+ * an executor session or inheriting its tool instructions. The real subprocess
+ * adds skills, project context and cwd once. Full replacement remains opaque.
+ */
+export async function composePixieSystemPrompt(cwd: string, customization?: PixiePromptCustomization): Promise<string> {
+  const full = customization?.full?.trim();
+  if (full) return full;
+  const prompt = await composeSystemPrompt({
+    cwd,
+    selectedTools: PIXIE_DEFAULT_TOOLS.map(tool => tool.name),
+    toolSnippets: Object.fromEntries(PIXIE_DEFAULT_TOOLS.map(tool => [tool.name, tool.description])),
+  }, {
+    preamble: customization?.identity?.trim() || PIXIE_IDENTITY,
+    rules: customization?.rules?.trim() || PIXIE_RULES,
+    docs: customization?.docs?.trim() || PIXIE_DOCS,
+  }, null);
+  return [
+    prompt.preamble,
+    ...prompt.sections.filter(section => section.name !== "cwd")
+      .map(section => `<${section.name}>\n${section.content}\n</${section.name}>`),
+    PIXIE_CANVAS_GUIDANCE,
+  ].join("\n\n");
+}
+
+function delegationReceipt(task: PixieTask, duplicate?: boolean) {
+  return { task: taskSummary(task), ...(duplicate ? { duplicate: true } : {}),
+    ...(task.state === "running" || task.state === "submitting" ? {
+      next: task.completion === "notify"
+        ? "Only the worker report will be posted. Pixie will not resume. If verification or further work is required, call canvas_update_task with this taskId and completion=followUp before finishing this turn."
+        : "The completion report will arrive automatically. Finish this turn after any independent work. For a later continuation, call canvas_delegate with taskId from this receipt.",
+    } : {}) };
+}
+
+function deliveredEvents(entries: RawSessionEntry[]): Set<string> {
+  const delivered = new Set<string>();
+  for (const entry of entries) {
+    const receipt = entry.type === "custom" && entry.customType === "pixie.task-delivered" ? entry.data :
+      entry.type === "custom_message" && entry.customType === "pixie.task-notice" ? entry.details : undefined;
+    const events = (receipt as { events?: string[] } | undefined)?.events;
+    if (Array.isArray(events)) for (const id of events) delivered.add(id);
+    // A previous version may have published successfully just before shutdown.
+    if (entry.type === "custom_message" && entry.customType === "pixie.task-review")
+      for (const match of String(entry.content).matchAll(/^Delegated task review delivered \(event ([^()\n]+)\)\./g))
+        delivered.add(match[1]!);
+  }
+  return delivered;
+}
+
+/** Failure causes no retry can fix until the credentials or permissions change. */
+const blockedFailure = /oauth|invalid_grant|unauthorized|forbidden|unsupported_country|\b40[13]\b|api[ -]?key|credential|authenticat/i;
+
+interface RpcState {
+  sessionId: string;
+  sessionFile?: string;
+  sessionName?: string;
+  model?: { provider: string; id: string; name?: string; contextWindow?: number; reasoning?: boolean; input?: Array<"text" | "image"> };
+  thinkingLevel?: string;
+  isStreaming?: boolean;
+  isCompacting?: boolean;
+  pendingMessageCount?: number;
+}
+
+/**
+ * The Pixie runtime: one Pi agent in its own subprocess, created through the
+ * shared SDK services and controlled through pi's RPC transport. It is app-level
+ * and local-only — never a graph session, never re-pointed at the project in
+ * view, so remote (WSL/SSH) workspaces leave it running on the local host.
+ *
+ * The wire protocol streams assistant text as deltas; the renderer consumes
+ * cumulative snapshots like every other chat surface, so message_update events
+ * are rebuilt cumulatively here before they are forwarded.
+ */
+interface CanvasTargetView {
+  context: string;
+  project?: ProjectInfo;
+  session?: { path: string };
+  available: boolean;
+  totalNodes?: number;
+  runs?: { status: string }[];
+}
+type PrepareArchive = (path: string) => Promise<PixieTaskTarget>;
+type PixieCanvas = (command: CanvasCommand) => Promise<unknown>;
+
+/** How the view that selects a project answers for it. */
+export interface PixieProjectAccess {
+  /** The project archive, as prompt context. */
+  memory: () => Promise<string>;
+  read?: PixiePlatform["readMemory"];
+  prepareArchive?: PrepareArchive;
+  /** The view selecting; one that moves on while a turn runs has its change held. */
+  view?: object;
+  /** The project changed under Pixie: its open conversation is no longer its own, even under the same id. */
+  switched?: boolean;
+  /** A view moved to this project rather than a route confirming it: an idle worker reopens its conversation. */
+  viewChange?: boolean;
+}
+
+export class PixieRuntime {
+  private canvas?: PixieCanvas;
+  private project?: { view?: object; id: string; cwd?: string; host: string; memory: () => Promise<string>; read?: PixiePlatform["readMemory"]; prepareArchive?: PrepareArchive };
+  private turnProject?: typeof this.project;
+  private toolWarning?: string;
+  private projectChanged = false;
+  private pendingView?: () => void;
+
+  private sending = false;
+  private lifecycle = false;
+  private reloadPending = false;
+  private readonly rpc: PixieRpc;
+  private taskJournal?: PixieTasks;
+  private readonly taskFile: string;
+  private source?: PixieTaskSource;
+  private monitor?: ReturnType<typeof setInterval>;
+  private checkingTasks = false;
+  private closed = false;
+  private followUpsPaused = false;
+  private journalNoticeShown = false;
+  private followUp?: { tasks: PixieTask[]; path: string; foreground: boolean; provider?: string };
+  private background?: PixieRpc;
+
+  get tasks(): PixieTasks {
+    return this.taskJournal ??= new PixieTasks(this.taskFile, conversationId => {
+      this.emit({ type: "pixie", payload: { type: "tasksChanged", payload: { conversationId } } });
+    });
+  }
+  registerTaskHost(host: PixieTaskHost) { return this.tasks.addHost(host); }
+
+  private checkTurnProject() {
+    if (this.toolWarning || this.turnProject !== this.project)
+      throw new Error("This conversation belongs to another project. Open its project to use tools or start a new conversation here.");
+  }
+
+  private async createCanvas(canvas: PixieCanvas, context: string | undefined, source: PixieTaskSource, expectedProjectId = this.turnProject?.id) {
+    const view = await canvas({ action: "newSession", context }) as CanvasTargetView;
+    const owner = view.project && projectId(view.project);
+    if (!owner || (expectedProjectId && owner !== expectedProjectId)) throw new Error("The target project changed");
+    const sessionPath = view.session?.path;
+    if (!sessionPath) throw new Error("Canvas creation did not return a session");
+    this.tasks.addCanvas(source.sessionId, { projectId: owner, sessionPath });
+    this.checkTurnProject();
+    return view;
+  }
+
+  private async canvasCommand(command: CanvasCommand, followUp = this.followUp?.foreground ? this.followUp : undefined): Promise<unknown> {
+    if (!followUp) this.checkTurnProject();
+    const owner = followUp?.tasks[0]?.source.sessionId;
+    if (command.action === "tasks" && !command.taskId) {
+      const tasks = this.tasks.list().reverse().filter(task => !owner || task.source.sessionId === owner);
+      const offset = command.offset ?? 0, limit = command.limit ?? 30;
+      return { tasks: tasks.slice(offset, offset + limit).map(({ id, purpose, state, revision, parentTaskId, target, notification }) =>
+        ({ id, purpose, state, revision, parentTaskId, target, notification })), total: tasks.length,
+        nextOffset: offset + limit < tasks.length ? offset + limit : null };
+    }
+    let source = this.source;
+    if (followUp) {
+      if (!command.taskId) throw new Error("Use a taskId from this conversation during a completion turn");
+      if (this.tasks.get(command.taskId).source.sessionId !== owner)
+        throw new Error("Task belongs to another Pixie conversation");
+      const cause = followUp.tasks.find(task => task.id === command.taskId) ?? followUp.tasks[0]!;
+      const latest = this.tasks.get(cause.id);
+      if (latest.revision !== cause.revision || latest.state !== cause.state) throw new Error("The delegation changed during follow-up");
+      source = { ...cause.source, id: `task:${taskEventId(cause)}` };
+    }
+    if (command.action === "tasks") return taskDetails(this.tasks.get(command.taskId!));
+    if (command.action === "read" && command.taskId) {
+      const { task, ancestors, output } = await this.tasks.read(command.taskId, command.limit ?? 10);
+      return { task: taskDetails(task), ancestors: ancestors.map(({ id, purpose, acceptance, state, revision }) =>
+        ({ id, purpose, acceptance, state, revision })), output };
+    }
+    if (command.action === "updateTask") {
+      const task = this.tasks.update(command);
+      return { ...taskSummary(task), purpose: task.purpose, acceptance: task.acceptance };
+    }
+    if (command.action === "delegate") {
+      if (!source) throw new Error("No Pixie request is active");
+      let target: PixieTaskTarget;
+      if (command.taskId) {
+        const parent = this.tasks.get(command.taskId);
+        if (parent.state === "cancelled") throw new Error("This delegation was cancelled");
+        target = parent.target;
+        command = { ...command, nodeId: command.nodeId === undefined ? parent.nodeId : command.nodeId };
+      } else if (command.sessionPath) {
+        if (!this.turnProject?.prepareArchive) throw new Error("The project archive is unavailable");
+        target = await this.turnProject.prepareArchive(command.sessionPath);
+        this.checkTurnProject();
+      } else {
+        const canvas = this.canvas;
+        if (!canvas) throw new Error("A project canvas is required for a new delegation");
+        if (!command.newSession && !command.context) throw new Error("Choose a delegation target before dispatch");
+        if (command.newSession && this.turnProject) {
+          const previous = this.tasks.existingIndependent(command, source, this.turnProject.id);
+          if (previous) return delegationReceipt(previous, true);
+        }
+        let view = await canvas({ action: "inspect", limit: 1, context: command.context }) as CanvasTargetView;
+        this.checkTurnProject();
+        const project = view.project;
+        if (!project || (this.turnProject && projectId(project) !== this.turnProject.id))
+          throw new Error("The target project is no longer open");
+        if (command.context !== undefined && command.context !== view.context)
+          throw new Error("The canvas session changed; inspect again before delegating");
+        if (command.newSession && !this.turnProject) {
+          const previous = this.tasks.existingIndependent(command, source, projectId(project));
+          if (previous) return delegationReceipt(previous, true);
+        }
+        if (command.newSession && (!view.session || !view.available || view.totalNodes !== 0 || view.runs?.some(run => run.status === "running")
+          || !this.tasks.ownsCanvas(source.sessionId, projectId(project), view.session.path)))
+          view = await this.createCanvas(canvas, view.context, source, projectId(project));
+        if (!view.session?.path) throw new Error("No graph session is open for this delegation");
+        target = { project, session: view.session.path };
+      }
+      const { task, duplicate } = await this.tasks.delegate(command, source, target, command.taskId);
+      // Completion reviews can launch more work without changing the canvas in view.
+      if (!followUp && source === this.source && !duplicate && task.runId && task.state !== "cancelled") {
+        const destination = this.tasks.destination(task.id, source.sessionId);
+        if (destination) this.emit({ type: "pixie", payload: { type: "delegation", payload: { conversationId: source.sessionId, destination } } });
+      }
+      return delegationReceipt(task, duplicate);
+    }
+    if (command.taskId && ["steer", "followUp", "stop"].includes(command.action)) {
+      if (!source) throw new Error("No Pixie request is active");
+      const result = await this.tasks.control(command, source);
+      return { ...result, task: taskSummary(result.task) };
+    }
+    if (followUp || !this.canvas) throw new Error("This background turn has no live canvas; use taskId to address the original delegation");
+    if (command.action === "newSession") {
+      if (!source) throw new Error("No Pixie request is active");
+      return this.createCanvas(this.canvas, command.context, source);
+    }
+    return this.canvas(command);
+  }
+
+  private startMonitoring() {
+    if (this.monitor || this.closed) return;
+    this.monitor = setInterval(() => { void this.checkTasks(); }, 2_000);
+    this.monitor.unref();
+  }
+
+  /** One notice when the saved journal was quarantined: its follow-ups were lost with it. */
+  private reportJournalProblem() {
+    if (this.journalNoticeShown) return;
+    const error = this.tasks.loadError;
+    if (!error) return;
+    this.journalNoticeShown = true;
+    this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error",
+      message: `Pixie delegations were reset after a journal read failure (${error.message}); tracked follow-ups will not resume. The previous file was kept as delegations.json.corrupt` } } });
+  }
+
+  /** A source conversation handles its returns only between its own model turns. */
+  private async checkTasks() {
+    if (this.closed || this.checkingTasks) return;
+    this.checkingTasks = true;
+    try {
+      this.reportJournalProblem();
+      if (!this.busy) this.pendingView?.();
+      await this.flushReload();
+      if (this.projectChanged && this.rpc.running && !this.busy) await this.ensure();
+      await this.tasks.reconcile();
+      const occupied = this.busy;
+      const activeUser = this.source?.sessionId;
+      if (this.closed || this.followUpsPaused || (occupied && (!activeUser || this.lifecycle || this.starting))) return;
+      const ready = this.tasks.ready().filter(task => !occupied || task.source.sessionId !== activeUser);
+      const first = ready[0];
+      if (!first) return;
+      // Coalesce only siblings from the same request. An unrelated task must keep its own intent.
+      const batch = ready.filter(task => task.source.id === first.source.id && task.source.sessionId === first.source.sessionId
+        && task.completion === first.completion).slice(0, 8);
+      const stillDelivering = (task: PixieTask) => {
+        const latest = this.tasks.get(task.id);
+        return latest.revision === task.revision && latest.state === task.state && latest.notification === "delivering";
+      };
+      let ownsForeground = !occupied;
+      if (ownsForeground) this.sending = true;
+      try {
+        for (const task of batch) this.tasks.delivery(task.id, task.revision, "delivering");
+        const saved = first.source.sessionFile;
+        const path = saved && isPixieSessionFile(saved, pixieWorkspace(), first.source.sessionId) ? saved :
+          this.listSessionFiles().find(row => row.id === first.source.sessionId)?.path;
+        if (!path) throw new Error("The originating Pixie conversation is unavailable");
+        const transcript = () => {
+          const stored = parseSessionJsonl(readFileSync(path, "utf8"));
+          if (stored.header?.id !== first.source.sessionId) throw new Error("Delegation source session identity changed");
+          return deliveredEvents(stored.entries);
+        };
+        const delivered = transcript();
+        const tasks = batch.filter(task => !delivered.has(taskEventId(task)));
+        for (const task of batch) if (delivered.has(taskEventId(task))) this.tasks.delivery(task.id, task.revision, "delivered");
+        if (!tasks.length) return;
+        const state = !occupied && this.rpc.running ? await this.rpc.request({ type: "get_state" }) as RpcState : undefined;
+        const foreground = Boolean(state?.sessionFile && state.sessionId === first.source.sessionId &&
+          canonicalPath(state.sessionFile) === canonicalPath(path));
+        this.followUp = { tasks, path, foreground };
+        if (ownsForeground && !foreground && state) {
+          ownsForeground = false;
+          this.sending = false; // The visible chat has its own worker and can receive user messages.
+        }
+        const reports = await Promise.all(tasks.map(async requested => ({ requested, ...await this.tasks.read(requested.id, 4) })));
+        if (this.closed || this.followUpsPaused) return;
+        // A status refresh can resolve uncertainty and release this delivery while the report is being read.
+        const deliverable = reports.filter(({ requested, task }) => requested.revision === task.revision
+          && requested.state === task.state && stillDelivering(task));
+        const current = deliverable.map(({ task }) => task);
+        if (!current.length) return;
+        this.followUp.tasks = current;
+        const events = current.map(taskEventId);
+        const results = deliverable.map(({ task, output }) => taskResult(task, output));
+        if (first.completion === "notify") {
+          const content = results.map(r => `${r.purpose} [${r.task.state}]\n${r.report || r.unavailable || r.task.error || "No execution report."}`).join("\n\n");
+          if (foreground) await this.rpc.request({ type: "pixie.task.publish", content, events });
+          else {
+            const origin = await openPixieTaskDestination(path, first.source.sessionId);
+            if (!current.every(stillDelivering)) return;
+            origin.appendCustomMessageEntry("pixie.task-notice", content, true, { events });
+          }
+        } else {
+          await this.runFollowUp(JSON.stringify(results), events);
+        }
+        const recorded = transcript();
+        for (const task of current) {
+          if (!recorded.has(taskEventId(task))) throw new Error("The source conversation did not record task delivery");
+          if (stillDelivering(task)) this.tasks.delivery(task.id, task.revision, "delivered");
+        }
+        if (this.followUp.provider) this.tasks.unblockAll(this.followUp.provider);
+        if (foreground) this.emit({ type: "pixie", payload: { type: "snapshot", payload: await this.snapshot() } });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        for (const task of batch) {
+          if (!stillDelivering(task)) continue;
+          const attempts = this.tasks.failure(task.id, task.revision, message);
+          if (blockedFailure.test(message)) this.tasks.block(task.id, task.revision, message, this.followUp?.provider);
+          else this.tasks.delivery(task.id, task.revision, "pending", Date.now() + Math.min(60_000 * 2 ** (attempts - 1), 30 * 60_000));
+          if (attempts === 1 && !this.closed) this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error",
+            message: `Pixie task follow-up pending: ${message}` } } });
+        }
+      } finally {
+        await this.background?.stop();
+        this.background = undefined;
+        this.followUp = undefined;
+        for (const task of batch) if (stillDelivering(task))
+          this.tasks.delivery(task.id, task.revision, "pending");
+        if (ownsForeground) this.sending = false;
+        if (!this.closed && !this.busy) this.pendingView?.();
+        await this.flushReload();
+      }
+    } catch (error) { debugLog("pixie: task reconciliation", error); }
+    finally { this.checkingTasks = false; }
+  }
+
+  /** Continue the original SDK transcript. An inactive chat gets a temporary worker without changing the user's selection. */
+  private async runFollowUp(content: string, events: string[]) {
+    const turn = this.followUp!;
+    const rpc = turn.foreground ? this.rpc : this.background = new PixieRpc(command => this.canvasCommand(command, turn), {
+      readProxy: this.platform.readProxy, resolveProxy: this.platform.resolveProxy, openExternal: this.platform.openExternal,
+    });
+    if (!turn.foreground) await this.startAgent(turn.path, rpc);
+    if (this.closed || this.followUpsPaused) throw new Error("Pixie task follow-up was stopped");
+    let state = await rpc.request({ type: "get_state" }) as RpcState;
+    if (state.sessionId !== turn.tasks[0]!.source.sessionId) throw new Error("Delegation source session identity changed");
+    if (!state.model || state.model.provider === "unknown") {
+      await this.applyDefaultModel(rpc);
+      state = await rpc.request({ type: "get_state" }) as RpcState;
+    }
+    turn.provider = state.model?.provider;
+    let offEvent: () => void = () => {}, offExit: () => void = () => {};
+    const idle = new Promise<void>((resolve, reject) => {
+      offExit = rpc.onExit(reject);
+      offEvent = rpc.onEvent(event => {
+        if (event.type === "agent_settled") resolve();
+        if (event.type === "extension_error" && event.event === "send_message") reject(new Error(String(event.error)));
+        if (!turn.foreground && event.type === "extension_ui_request")
+          rpc.write({ type: "extension_ui_response", id: event.id, cancelled: true });
+      });
+    });
+    try {
+      await Promise.all([rpc.request({ type: "pixie.task.event", content, events }), idle]);
+      const { entries } = await rpc.request({ type: "get_entries" }) as { entries: RawSessionEntry[] };
+      const reply = [...entries].reverse().find(e => e.type === "message" && (e.message as { role?: string })?.role === "assistant")?.message as
+        { stopReason?: string; errorMessage?: string } | undefined;
+      if (reply?.stopReason === "error" || reply?.stopReason === "aborted") throw new Error(reply.errorMessage || "Pixie task follow-up interrupted");
+    } finally { offEvent(); offExit(); }
+  }
+  private starting?: Promise<SessionSnapshot>;
+  /** Cumulative assistant content by part index, rebuilt from wire deltas. */
+  private parts = new Map<number, { kind: "text" | "thinking"; body: string }>();
+  private idleWaiters = new Set<{ resolve: () => void; reject: (error: Error) => void }>();
+  /** The in-flight turn's timing: prompt dispatch → first delta → settle. */
+  private turnTiming?: { promptAt: number; firstDeltaAt?: number };
+
+  get busy(): boolean { return Boolean(this.starting || this.sending || this.turnTiming || this.lifecycle); }
+  /** Work a host shutdown would interrupt. A cold start alone can drain on close. */
+  get hasPendingWork(): boolean { return Boolean(this.sending || this.turnTiming || this.lifecycle || this.followUp); }
+
+  constructor(
+    private readonly emit: (event: DesktopEvent) => void,
+    private readonly settings: () => PixieSettings,
+    private readonly platform: PixiePlatform = {},
+  ) {
+    this.rpc = new PixieRpc(command => this.canvasCommand(command), { ...platform, readMemory: async input => {
+      this.checkTurnProject();
+      if (!this.project?.read) throw new Error("Open the owning project to read its archive");
+      return this.project.read(input);
+    }, projectContext: async () => {
+      const project = this.project;
+      if (project) return { cwd: project.cwd, host: project.host, memory: await project.memory() };
+    } });
+    migrateLegacyWorkspace();
+    this.taskFile = join(pixieWorkspace(), "delegations.json");
+    this.rpc.onEvent(event => this.onWireEvent(event));
+    // A dead subprocess must fail the in-flight turn, not hang its waiters.
+    this.rpc.onExit(error => {
+      this.turnTiming = undefined;
+      for (const waiter of this.idleWaiters) waiter.reject(error);
+      this.idleWaiters.clear();
+    });
+  }
+
+  private onWireEvent(event: RpcLine) {
+    if (event.type === "extension_error" && event.event === "send_message") {
+      for (const waiter of this.idleWaiters) waiter.reject(new Error(String(event.error)));
+      this.idleWaiters.clear();
+    }
+    if (event.type === "message_update") {
+      if (this.turnTiming && !this.turnTiming.firstDeltaAt) this.turnTiming.firstDeltaAt = Date.now();
+      this.emitAgent(this.cumulativeUpdate(event));
+      return;
+    }
+    if (event.type === "message_start" || event.type === "message_end") {
+      const message = event.message as { role?: string; display?: boolean } | undefined;
+      if (message?.role === "custom" && message.display === false) return;
+      const role = message?.role;
+      if (role === "assistant") this.parts.clear();
+    } else if (event.type === "agent_settled" || event.type === "agent_start") {
+      this.parts.clear();
+    } else if (event.type === "extension_ui_request") {
+      // Pixie does not render extension dialogs; answer immediately so an
+      // extension fails fast with a visible reason instead of hanging.
+      this.rpc.write({ type: "extension_ui_response", id: String(event.id), cancelled: true });
+      const title = typeof event.title === "string" ? event.title : typeof event.message === "string" ? event.message : "";
+      this.emit({ type: "pixie", payload: { type: "notice", payload: {
+        level: "warning",
+        message: `Extension dialog unsupported: ${title || String(event.method ?? "")}`,
+      } } });
+      return;
+    }
+    this.emitAgent(event);
+  }
+
+  /** Rebuilds a cumulative message_update from the protocol's delta stream. */
+  private cumulativeUpdate(event: RpcLine) {
+    const delta = event.assistantMessageEvent as { type?: string; contentIndex?: number; delta?: string } | undefined;
+    const index = typeof delta?.contentIndex === "number" ? delta.contentIndex : 0;
+    if (delta?.type === "text_delta" || delta?.type === "thinking_delta") {
+      const kind = delta.type === "text_delta" ? "text" : "thinking";
+      const part = this.parts.get(index);
+      if (part && part.kind === kind) part.body += delta.delta ?? "";
+      else this.parts.set(index, { kind, body: delta.delta ?? "" });
+    }
+    const content = [...this.parts.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, part]) => part.kind === "text"
+        ? { type: "text", text: part.body }
+        : { type: "thinking", thinking: part.body });
+    return { type: "message_update", message: { role: "assistant", content } };
+  }
+
+  private emitAgent(event: unknown) {
+    this.emit({ type: "pixie", payload: { type: "agent", payload: event } });
+    if ((event as { type?: string }).type === "agent_settled") {
+      for (const waiter of this.idleWaiters) waiter.resolve();
+      this.idleWaiters.clear();
+    }
+  }
+
+  private whenIdle(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.idleWaiters.add({ resolve, reject });
+    });
+  }
+
+  /** Points Pixie at the project a view shows; a view that moves on while a turn runs has its change held until it ends. */
+  selectProject(project: ProjectInfo | null, access: PixieProjectAccess) {
+    const { memory, read, view, prepareArchive, switched = false, viewChange = false } = access;
+    const id = project ? projectId(project) : "";
+    if (viewChange && this.busy && this.project?.view !== view) {
+      this.pendingView = id === this.project?.id ? undefined :
+        () => this.selectProject(project, { ...access, switched: false, viewChange: true });
+      return;
+    }
+    this.pendingView = undefined;
+    if (!switched && this.project?.id === id) {
+      if (viewChange && this.busy) return;
+      this.project.view = view;
+      this.project.memory = memory;
+      this.project.read = read;
+      this.project.prepareArchive = prepareArchive;
+      return;
+    }
+    this.projectChanged = switched || this.project !== undefined;
+    const remote = project?.remote;
+    const host = remote ? (remote.kind === "ssh" ? `ssh:${remote.host}` : `wsl:${remote.distro}`) : project ? "local" : "none";
+    this.project = { view, id, cwd: project?.path, host, memory, read, prepareArchive };
+    if (viewChange && this.rpc.running && !this.busy) void this.ensure().catch(error => {
+      this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error", message: String(error) } } });
+    });
+  }
+
+  ensureForProject(project: ProjectInfo | null, select: () => void, prewarm: boolean) {
+    if (this.lifecycle) throw new Error("Pixie is changing conversations");
+    if (this.busy || (prewarm && this.rpc.running)) {
+      if (this.project?.id !== (project ? projectId(project) : ""))
+        throw new Error("Pixie is finishing the previous project's turn");
+    } else select();
+    return this.ensure();
+  }
+
+  /** A switch during boot or session creation is coalesced before callers can send. */
+  ensure(fresh = false): Promise<SessionSnapshot> {
+    this.startMonitoring();
+    if (this.starting) return this.starting;
+    if (!this.rpc.running && this.followUp) return Promise.reject(new Error("Pixie is finishing a task in its saved conversation"));
+    if (this.rpc.running && !this.projectChanged) return this.snapshot();
+    if (this.rpc.running && this.busy) return Promise.reject(new Error("Pixie is finishing the previous project's turn"));
+    return this.starting = this.ensureProject(fresh).finally(() => { this.starting = undefined; });
+  }
+
+  private async ensureProject(fresh: boolean): Promise<SessionSnapshot> {
+    let snapshot: SessionSnapshot;
+    do {
+      const changed = this.projectChanged;
+      this.projectChanged = false;
+      try {
+        if (this.rpc.running && this.toolWarning) {
+          // Keep the chosen history open while navigating to its project, even
+          // if an older conversation lacks the context needed to enable tools.
+          snapshot = await this.snapshot();
+          if (!this.projectChanged && this.matchesProject(snapshot.entries)) {
+            this.toolWarning = undefined;
+            delete snapshot.toolWarning;
+          }
+        } else {
+          snapshot = this.rpc.running ? await this.replaceSession() : await this.boot(changed || fresh);
+        }
+      } catch (error) {
+        this.projectChanged ||= changed;
+        throw error;
+      }
+      if (changed && !this.projectChanged)
+        this.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+    } while (this.projectChanged && !this.closed);
+    return snapshot;
+  }
+
+  /**
+   * Boots the subprocess with the system prompt set directly: the fully
+   * customized Pixie prompt — Pi's section structure with Pixie's coordination
+   * identity, tools, rules/docs, and canvas guidance; or
+   * the user's verbatim text in full-replacement mode. The subprocess appends
+   * project context and the working directory to this text.
+   */
+  private async startAgent(sessionPath?: string, rpc = this.rpc): Promise<void> {
+    const prompt = await composePixieSystemPrompt(pixieWorkspace(), this.settings().prompt);
+    await rpc.start(pixieWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, { systemPrompt: prompt, sessionPath });
+  }
+
+  /**
+   * Preview the configured role for a new session. The worker adds its startup context.
+   */
+  promptPreview(customization?: PixiePromptCustomization): Promise<string> {
+    return composePixieSystemPrompt(pixieWorkspace(), customization ?? this.settings().prompt);
+  }
+
+  private async boot(fresh = false): Promise<SessionSnapshot> {
+    const startedAt = Date.now();
+    mkdirSync(join(pixieWorkspace(), "sessions"), { recursive: true });
+    // A restored conversation keeps its own model; a fresh boot starts from
+    // the Pixie default when one is set.
+    const config = this.settings();
+    this.toolWarning = undefined;
+    let latest = fresh || config.restoreLastConversation === false ? undefined : latestSession();
+    if (latest) {
+      try {
+        const { header, entries } = parseSessionJsonl(readFileSync(latest, "utf8"));
+        if (!header || !this.matchesProject(entries)) latest = undefined;
+      } catch (error) {
+        debugLog("pixie: skipping unreadable saved conversation", error);
+        latest = undefined;
+      }
+    }
+    await this.startAgent(latest);
+    if (!latest) await this.applyDefaultModel();
+    const snapshot = await this.activeSnapshot();
+    debugLog(`pixie: booted in ${Date.now() - startedAt}ms`);
+    return snapshot;
+  }
+
+  private matchesProject(entries: RawSessionEntry[]) {
+    if (!this.project) return true;
+    const sections = getCurrentSystemMessage(entries.flatMap(e =>
+      e.type === "message" && (e.message as SystemMessage)?.role === "system" ? [e.message as SystemMessage] : []))?.sections;
+    return sections?.project_host === `<project_host>\n${this.project.host}\n</project_host>` &&
+      (!this.project.cwd || sections.cwd === `<cwd>\n${this.project.cwd.replaceAll("\\", "/")}\n</cwd>`);
+  }
+
+  /** "provider/modelId" — the first slash splits; model ids may contain more. */
+  private async applyDefaultModel(rpc: PixieRpc = this.rpc): Promise<void> {
+    const id = this.settings().defaultModel;
+    if (!id || id === "default") return;
+    const slash = id.indexOf("/");
+    if (slash <= 0) return;
+    await rpc.request({ type: "set_model", provider: id.slice(0, slash), modelId: id.slice(slash + 1) });
+  }
+
+  private async activeSnapshot() {
+    const snapshot = await this.snapshot();
+    if (snapshot.session.path) durableWrite(join(pixieWorkspace(), "last-conversation"), snapshot.session.path);
+    return snapshot;
+  }
+
+  private async snapshot(rpc: PixieRpc = this.rpc): Promise<SessionSnapshot> {
+    const [state, entries] = await Promise.all([
+      rpc.request({ type: "get_state" }) as Promise<RpcState>,
+      rpc.request({ type: "get_entries" }) as Promise<{ entries: RawSessionEntry[]; leafId: string | null }>,
+    ]);
+    // A reply that lost its payload (a substrate or protocol mismatch) must
+    // fail loudly instead of crashing with an opaque TypeError.
+    if (!entries || typeof entries !== "object")
+      throw new Error("Pixie's session substrate returned no entries");
+    const list = entries.entries ?? [];
+    const projection = projectSession(list, entries.leafId ?? null);
+    const byId = new Map(list.map(entry => [entry.id, entry]));
+    // Hidden events start their own reply, rather than merging it into the
+    // user's most recent (possibly unrelated) question.
+    let eventTurn: string | undefined;
+    projection.messages = projection.messages.flatMap(message => {
+      const entry = byId.get(message.entryId);
+      if (entry?.type === "custom_message" && entry.display === false) {
+        eventTurn = `turn:${entry.id}`;
+        return [];
+      }
+      if (message.role === "user") eventTurn = undefined;
+      if (message.role === "tool" && message.toolName === "canvas_delegate" && !message.isError) {
+        let id: unknown;
+        try { id = JSON.parse(message.text)?.task?.id; } catch { /* Older tool output may be plain text. */ }
+        if (typeof id === "string") message.delegation = this.tasks.destination(id, state.sessionId);
+      }
+      return [{ ...message, ...(eventTurn ? { turnId: eventTurn } : {}) }];
+    });
+    return {
+      session: {
+        ...summarizeSession(state.sessionFile ?? "", null, list, new Date().toISOString()),
+        id: state.sessionId,
+        name: state.sessionName,
+        cwd: pixieWorkspace(),
+      },
+      ...(rpc === this.rpc && this.toolWarning ? { toolWarning: this.toolWarning } : {}),
+      entries: list,
+      projection,
+      runtime: this.runtimeState(state),
+    };
+  }
+
+  private runtimeState(state: RpcState): RuntimeState {
+    const model = state.model;
+    return {
+      available: true,
+      model: model ? {
+        provider: String(model.provider),
+        id: String(model.id),
+        name: model.name,
+        contextWindow: model.contextWindow,
+        reasoning: Boolean(model.reasoning),
+        ...(model.input ? { input: model.input } : {}),
+      } : null,
+      thinkingLevel: String(state.thinkingLevel ?? "off"),
+      availableThinkingLevels: [String(state.thinkingLevel ?? "off")],
+      isStreaming: Boolean(state.isStreaming),
+      isCompacting: Boolean(state.isCompacting),
+      isRetrying: false,
+      autoCompactionEnabled: true,
+      autoRetryEnabled: true,
+      steeringMode: "one-at-a-time",
+      followUpMode: "one-at-a-time",
+      pendingMessageCount: Number(state.pendingMessageCount ?? 0),
+    };
+  }
+
+  async send(input: {
+    expectedSessionId?: string;
+    text: string;
+    images?: PromptImage[];
+    provider?: string;
+    modelId?: string;
+    thinkingLevel?: string;
+  }, canvas?: PixieCanvas | { forSession(snapshot: SessionSnapshot): PixieCanvas }, selectProject?: () => void): Promise<SessionSnapshot> {
+    if (this.sending || this.lifecycle) throw new Error("Pixie is already answering another message or changing conversations");
+    selectProject?.();
+    const project = this.project;
+    const ready = this.ensure();
+    this.sending = true;
+    this.followUpsPaused = false;
+    this.turnProject = project;
+    try {
+      const snapshot = await ready;
+      if (input.expectedSessionId !== undefined && input.expectedSessionId !== snapshot.session.id) {
+        this.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+        throw new Error("The Pixie conversation changed. Check the conversation before sending again.");
+      }
+      this.canvas = typeof canvas === "function" ? canvas : canvas?.forSession(snapshot);
+      if (project !== this.project) throw new Error("Project changed before Pixie could send");
+      const settled = await this.sendTurn(input);
+      // A delivered chat turn proves its own provider works: resume the
+      // reviews paused under that provider.
+      this.tasks.unblockAll(settled.runtime?.model?.provider);
+      return settled;
+    } finally {
+      this.canvas = undefined;
+      this.turnProject = undefined;
+      this.source = undefined;
+      this.sending = false;
+      if (!this.closed) this.pendingView?.();
+      await this.flushReload();
+    }
+  }
+
+  private async sendTurn(input: { text: string; images?: PromptImage[]; provider?: string; modelId?: string; thinkingLevel?: string }): Promise<SessionSnapshot> {
+    // Session-scoped switches, like the plain chat's promptAt: the profile
+    // default stays put, so changing the Pixie model never leaks into new
+    // graph sessions.
+    const state = await this.rpc.request({ type: "get_state" }) as RpcState;
+    this.source = { id: randomUUID(), text: input.text, sessionId: state.sessionId, sessionFile: state.sessionFile };
+    // A session replacement can briefly leave the restored model unresolved;
+    // a turn dispatched in that window substitutes pi's "unknown" placeholder
+    // and fails. Resolve the configured default first — a restored session
+    // with its own model is never touched, and an explicit model below wins.
+    if (!input.provider && (!state.model || state.model.provider === "unknown"))
+      await this.applyDefaultModel();
+    if (input.provider && input.modelId &&
+      (state.model?.provider !== input.provider || state.model?.id !== input.modelId))
+      await this.rpc.request({ type: "set_model", provider: input.provider, modelId: input.modelId });
+    if (input.thinkingLevel && state.thinkingLevel !== input.thinkingLevel)
+      await this.rpc.request({ type: "set_thinking_level", level: input.thinkingLevel });
+    const timing: { promptAt: number; firstDeltaAt?: number } = { promptAt: Date.now() };
+    this.turnTiming = timing;
+    const idle = this.whenIdle();
+    try {
+      await Promise.all([this.rpc.request({ type: "prompt", message: input.text, ...(input.images?.length ? { images: input.images } : {}) }), idle]);
+    } catch (error) {
+      // Neither failed admission nor a failed event turn may retain a busy waiter.
+      this.idleWaiters.clear();
+      this.turnTiming = undefined;
+      throw error;
+    }
+    this.turnTiming = undefined;
+    const first = timing.firstDeltaAt ? `, first delta ${timing.firstDeltaAt - timing.promptAt}ms` : "";
+    debugLog(`pixie: turn ${Date.now() - timing.promptAt}ms${first}`);
+    return this.snapshot();
+  }
+
+  async stop(): Promise<void> {
+    this.followUpsPaused = true;
+    // A process that is not running has nothing to abort; booting one just to
+    // cancel it would waste a cold start.
+    if (this.background?.running) await this.background.request({ type: "abort" });
+    if (this.rpc.running) await this.rpc.request({ type: "abort" });
+  }
+
+  async newSession(select?: () => void): Promise<SessionSnapshot> {
+    if (this.starting) await this.starting;
+    if (this.busy) throw new Error("Stop Pixie before starting a new conversation");
+    select?.();
+    const changed = this.projectChanged;
+    this.projectChanged = false;
+    this.lifecycle = true;
+    try {
+      const snapshot = this.rpc.running ? await this.replaceSession() : await this.ensure(true);
+      // Every attached surface (desktop card, terminal) follows the switch.
+      this.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+      return snapshot;
+    } catch (error) {
+      this.projectChanged ||= changed;
+      throw error;
+    } finally { this.lifecycle = false; }
+  }
+
+  private async replaceSession() {
+    await this.rpc.request({ type: "new_session" });
+    this.toolWarning = undefined;
+    await this.applyDefaultModel();
+    return this.activeSnapshot();
+  }
+
+  /** Pixie's saved conversations, newest first, with the live one marked. */
+  async sessions(): Promise<SessionSummary[]> {
+    const rows = this.listSessionFiles();
+    if (!rows.length || !this.rpc.running) return rows;
+    // A wedged subprocess must degrade to unmarked rows in seconds, not hold
+    // the listing for the protocol's full timeout.
+    const state = await this.rpc.request({ type: "get_state" }, 2_000).catch(() => undefined) as RpcState | undefined;
+    const active = state?.sessionFile ? canonicalPath(state.sessionFile) : undefined;
+    return active
+      ? rows.map(row => ({ ...row, active: canonicalPath(row.path) === active || undefined }))
+      : rows;
+  }
+
+  /** Parsed summaries keyed by path; a file with an unchanged mtime is not re-read. */
+  private summaryCache = new Map<string, { mtimeMs: number; summary: SessionSummary }>();
+
+  /** Every session file across the workspace's dir spellings, newest first. */
+  private listSessionFiles(): SessionSummary[] {
+    const rows: SessionSummary[] = [];
+    const listed = new Set<string>();
+    for (const path of pixieSessionFiles(pixieWorkspace())) {
+      try {
+        const mtimeMs = statSync(path).mtimeMs;
+        listed.add(path);
+        const cached = this.summaryCache.get(path);
+        if (cached && cached.mtimeMs === mtimeMs) { rows.push(cached.summary); continue; }
+        const x = parseSessionJsonl(readFileSync(path, "utf8"));
+        const summary = summarizeSession(path, x.header, x.entries, new Date(mtimeMs).toISOString());
+        this.summaryCache.set(path, { mtimeMs, summary });
+        rows.push(summary);
+      } catch { /* raced deletion or unreadable file */ }
+    }
+    for (const path of this.summaryCache.keys())
+      if (!listed.has(path)) this.summaryCache.delete(path);
+    return rows.sort((a, b) => b.modified.localeCompare(a.modified));
+  }
+
+  /** Re-points the live conversation at one of Pixie's saved session files. */
+  async switchSession(path: string, select?: () => void): Promise<SessionSnapshot> {
+    // A failed implicit boot may still be winding down when history is opened.
+    if (this.starting) await this.starting.catch(() => {});
+    if (this.busy) throw new Error("Stop Pixie before switching conversations");
+    const target = resolve(path);
+    if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path)) throw new Error("Pixie is finishing a task in that conversation");
+    const header = isPixieSessionFile(target, pixieWorkspace()) && parseSessionJsonl(readFileSync(target, "utf8")).header;
+    if (!header)
+      throw new Error("Not a saved Pixie conversation; pixie sessions lists them");
+    select?.();
+    const changed = this.projectChanged;
+    this.projectChanged = false;
+    this.lifecycle = true;
+    try {
+      this.startMonitoring();
+      // Old assistant headers can name a workspace that was renamed. Resume them
+      // with the current coordinator cwd, including when another chat is already open.
+      if (this.rpc.running && matchesSessionCwd(legacyPixieWorkspace(), header.cwd)) await this.rpc.stop();
+      if (this.rpc.running) await this.rpc.request({ type: "switch_session", sessionPath: target });
+      else {
+        mkdirSync(join(pixieWorkspace(), "sessions"), { recursive: true });
+        await this.startAgent(target);
+      }
+      const snapshot = await this.activeSnapshot();
+      this.toolWarning = this.matchesProject(snapshot.entries) ? undefined :
+        "This conversation's project could not be matched. Canvas and memory tools are unavailable here.";
+      if (this.toolWarning) snapshot.toolWarning = this.toolWarning;
+      else delete snapshot.toolWarning;
+      // Every attached surface (desktop card, terminal) follows the switch.
+      this.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+      return snapshot;
+    } catch (error) {
+      this.projectChanged ||= changed;
+      throw error;
+    } finally { this.lifecycle = false; }
+  }
+
+  /** Deletes Pixie conversations and pending follow-ups, leaving graph agents alone. */
+  async clearHistory(select?: () => void): Promise<SessionSnapshot> {
+    if (this.busy || this.followUp) throw new Error("Stop Pixie before clearing its conversations");
+    select?.();
+    this.lifecycle = true;
+    this.followUpsPaused = true;
+    try {
+      if (this.rpc.running) {
+        const state = await this.rpc.request({ type: "get_state" }).catch(() => undefined) as RpcState | undefined;
+        if (state?.isStreaming || state?.isCompacting)
+          throw new Error("Stop Pixie before clearing its conversations");
+        await this.rpc.stop();
+      }
+      this.tasks.clear();
+      for (const workspace of [pixieWorkspace(), pixieReviewWorkspace()]) {
+        for (const path of pixieSessionFiles(workspace)) {
+          rmSync(path + ".canvas", { force: true });
+          rmSync(path, { force: true });
+        }
+      }
+      rmSync(join(pixieWorkspace(), "last-conversation"), { force: true });
+      return await this.ensure(true);
+    } finally { this.lifecycle = false; }
+  }
+
+  private async flushReload() {
+    if (!this.reloadPending || this.busy || this.closed) return;
+    try { await this.reload(); }
+    catch (error) {
+      this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error", message: `Pixie reload failed: ${String(error)}` } } });
+    }
+  }
+
+  /** Defer prompt/catalog changes until idle, preserving the conversation. */
+  async reload(): Promise<void> {
+    if (this.closed) return;
+    this.reloadPending = true;
+    if (this.busy) return;
+    this.reloadPending = false;
+    if (!this.rpc.running) return; // The next boot already reads the latest settings.
+    this.lifecycle = true;
+    try {
+      const state = await this.rpc.request({ type: "get_state" }) as RpcState;
+      if (state.isStreaming || state.isCompacting) { this.reloadPending = true; return; }
+      const resume = state.sessionFile;
+      await this.rpc.stop();
+      if (this.closed) return;
+      await this.startAgent(resume && existsSync(resume) ? resume : undefined);
+      if (this.closed) { await this.rpc.stop(); return; }
+      await this.activeSnapshot();
+    } finally { this.lifecycle = false; }
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    clearInterval(this.monitor);
+    this.monitor = undefined;
+    await this.starting?.catch(() => {});
+    this.rpc.write({ type: "abort" });
+    await this.rpc.stop();
+    await this.background?.stop();
+    this.turnTiming = undefined;
+    for (const waiter of this.idleWaiters) waiter.reject(new Error("Pixie was stopped"));
+    this.idleWaiters.clear();
+  }
+}

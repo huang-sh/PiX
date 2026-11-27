@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieTasks, taskResult, type PixieTaskHost } from "../src/core/pixie-tasks.js";
+import { PixieTasks, taskResult, type PixieTaskHost } from "../src/core/pixie/pixie-tasks.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../src/shared/request-status.js";
 import { projectSession } from "../src/shared/session.js";
 import type { SessionSnapshot } from "../src/shared/types.js";

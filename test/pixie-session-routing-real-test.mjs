@@ -8,7 +8,7 @@ import { getCurrentSystemMessage, getSystemMessageText } from '@earendil-works/p
 import { pixSessionDir } from '../out-test/src/core/paths.js';
 import { MainController } from '../out-test/src/core/controller.js';
 import { HostContext } from '../out-test/src/core/host-context.js';
-import { archiveProjectDirectory } from '../out-test/src/core/conversation-archive.js';
+import { archiveProjectDirectory } from '../out-test/src/core/archive/conversation-archive.js';
 const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error('Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls');
 const source = process.env.PIX_REAL_AGENT_DIR ?? join(homedir(), '.pix', 'agent');

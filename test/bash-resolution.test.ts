@@ -10,7 +10,7 @@ import {
   memoizeOnce,
   withDefaultPowershellTool,
   withDetectedBashShell,
-} from "../src/core/bash-resolution.js";
+} from "../src/core/agent/bash-resolution.js";
 
 function tempTree() {
   return mkdtempSync(join(tmpdir(), "pix-bash-"));

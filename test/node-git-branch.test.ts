@@ -6,8 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { GraphRuntime } from "../src/core/graph-runtime.js";
-import { readGitHead } from "../src/core/extensions/git-branch.js";
+import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
+import { readGitHead } from "../src/core/agent/extensions/git-branch.js";
 import { projectSession } from "../src/shared/session.js";
 import { GIT_BRANCH_CUSTOM_TYPE } from "../src/shared/types.js";
 

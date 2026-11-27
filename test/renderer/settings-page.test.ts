@@ -11,7 +11,7 @@ import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { SETTINGS_RELOAD_QUIET_MS } from "../../src/renderer/stores/session-submission";
 import { version } from "../../package.json";
-import { appendOutputStyle } from "../../src/core/output-style";
+import { appendOutputStyle } from "../../src/core/agent/output-style";
 
 const settings = {
   app: {

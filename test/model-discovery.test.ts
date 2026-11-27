@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { normalizeContext, type ModelAuth } from "@earendil-works/pi-ai";
 import { streamSimple as streamAnthropic } from "@earendil-works/pi-ai/api/anthropic-messages";
-import { discoverModels } from "../src/core/model-discovery.js";
+import { discoverModels } from "../src/core/agent/model-discovery.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { CustomProviderInput } from "../src/shared/types.js";
 

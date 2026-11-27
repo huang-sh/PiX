@@ -29,7 +29,7 @@ afterPack: scripts/prune-packaged-files.mjs
 npmRebuild: false
 
 # The SSH/WSL host installer looks for the server build at
-# <resources>/server (see src/core/ssh-host-installer.ts candidate paths).
+# <resources>/server (see src/core/remote/ssh-host-installer.ts candidate paths).
 # The remote side npm-installs its own dependencies, so node_modules is
 # excluded here.
 extraResources:
@@ -42,7 +42,7 @@ extraResources:
       - pixie-skills/**
       - package*.json
       - LICENSE
-  # Built-in skills (src/core/builtin-skills.ts resolves <resources>/skills).
+  # Built-in skills (src/core/agent/builtin-skills.ts resolves <resources>/skills).
   # Plain markdown outside the asar; the SSH/WSL installer uploads the same
   # tree to remote hosts as a sibling of the server bundle.
   - from: skills
@@ -56,7 +56,7 @@ win:
   # scripts/ stays because the extension runs its setup script at runtime.
   extraResources:
     # Bundled pi package (computer-use), resolved at runtime by
-    # src/core/builtin-packages.ts from <resources>/pi-builtin. Shipped as
+    # src/core/agent/builtin-packages.ts from <resources>/pi-builtin. Shipped as
     # real files outside the asar because pi's extension loader expects
     # on-disk paths, same as user extensions in ~/.pi. The node_modules-style
     # layout keeps room for additional bundled packages.

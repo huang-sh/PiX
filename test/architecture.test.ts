@@ -15,17 +15,19 @@ test("Pi execution stays in runtime adapters; the terminal imports only Pi prese
   );
   assert.deepEqual(
     hits.map((p) => p.replace(root, "").replaceAll("\\", "/")),
-    ["/cli/tui.ts", "/core/conversation-archive-model.ts", "/core/conversation-archive-service.ts", "/core/conversation-archive.ts", "/core/extensions/conversation-archive.ts", "/core/extensions/file-changes.ts", "/core/extensions/git-branch.ts", "/core/extensions/prompt-override.ts", "/core/pi-sdk.ts", "/core/pixie-extension.ts", "/core/pixie-runtime.ts", "/core/pixie-sdk.ts", "/core/sdk-internals.ts"],
+    ["/cli/tui.ts", "/core/agent/extensions/file-changes.ts", "/core/agent/extensions/git-branch.ts", "/core/agent/extensions/prompt-override.ts", "/core/agent/pi-sdk.ts", "/core/agent/sdk-internals.ts", "/core/archive/conversation-archive-model.ts", "/core/archive/conversation-archive-service.ts", "/core/archive/conversation-archive.ts", "/core/archive/extensions/conversation-archive.ts", "/core/pixie/pixie-extension.ts", "/core/pixie/pixie-runtime.ts", "/core/pixie/pixie-sdk.ts"],
   );
   assert.doesNotMatch(readFileSync(join(root, "cli/tui.ts"), "utf8"), /\b(?:createAgentSession|AgentSessionRuntime|SessionManager|createCodingTools|InteractiveMode)\b/);
 });
 test("the SDK's non-entry modules load only through sdk-internals", () => {
   const hits = walk(root).filter((p) => readFileSync(p, "utf8").includes("import.meta.resolve"));
-  assert.deepEqual(hits.map((p) => p.replace(root, "").replaceAll("\\", "/")), ["/core/sdk-internals.ts"]);
+  assert.deepEqual(hits.map((p) => p.replace(root, "").replaceAll("\\", "/")), ["/core/agent/sdk-internals.ts"]);
 });
 
 const srcPath = (p: string) => p.replace(root, "").replaceAll("\\", "/").replace(/\.(?:ts|js)$/, "");
 const coreSources = () => walk(join(root, "core")).filter((p) => p.endsWith(".ts"));
+/** A module of Pixie's own directory. */
+const isPixie = (p: string) => srcPath(p).startsWith("/core/pixie/");
 /** A module's imports, by path under src: every one it names, and those that survive compilation. */
 function imports(file: string) {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
@@ -75,10 +77,10 @@ test("no module needs another that needs it back at runtime", () => {
 test("the WebSocket transport is a leaf, and only host links and their model halves dial it", () => {
   assert.deepEqual(imports(join(root, "core", "websocket-peer.ts")).values, ["/core/pending-requests"]);
   assert.deepEqual(importersOf("/core/websocket-peer"), [
-    "/core/host-launcher",
-    "/core/host-model-bridge",
-    "/core/host-model-relay",
-    "/core/wsl-host-client",
+    "/core/remote/host-launcher",
+    "/core/remote/host-model-bridge",
+    "/core/remote/host-model-relay",
+    "/core/remote/wsl-host-client",
     "/host/client",
     "/host/local-host",
     "/server/index",
@@ -86,18 +88,17 @@ test("the WebSocket transport is a leaf, and only host links and their model hal
 });
 
 test("PiRuntime sits below the host and does not know Pixie or a transport", () => {
-  const above = /^\/core\/(?:controller|host-context|websocket-peer|pixie-)/;
-  assert.deepEqual(imports(join(root, "core", "pi-runtime.ts")).all.filter((path) => above.test(path)), []);
+  const above = /^\/core\/(?:controller|host-context|websocket-peer)$|^\/core\/pixie\//;
+  assert.deepEqual(imports(join(root, "core", "agent", "pi-runtime.ts")).all.filter((path) => above.test(path)), []);
 });
 
 test("Pixie's runtime is named only by its own modules and the hosts that own it, and reaches no host layer itself", () => {
-  const isPixie = (p: string) => basename(p).startsWith("pixie-");
   const sources = coreSources();
   assert.deepEqual(
     sources.filter((p) => !isPixie(p) && /pixie-runtime\.js|PixieRuntime\b|host\.pixie\b/.test(readFileSync(p, "utf8"))).map(srcPath),
     ["/core/controller", "/core/host-context"],
   );
-  const hostLayer = /^\/core\/(?:controller|graph-runtime|host-context|pi-runtime|remote-pool|session-registry|websocket-peer)$/;
+  const hostLayer = /^\/core\/(?:controller|host-context|websocket-peer|agent\/pi-runtime|graph\/graph-runtime|remote\/remote-pool|session\/session-registry)$/;
   assert.deepEqual(
     sources.filter(isPixie).flatMap((p) => imports(p).values.filter((path) => hostLayer.test(path)).map((path) => `${srcPath(p)} -> ${path}`)),
     [],
@@ -106,16 +107,16 @@ test("Pixie's runtime is named only by its own modules and the hosts that own it
 
 test("inside the core, only the route tables name the controller", () => {
   assert.deepEqual(importersOf("/core/controller").filter((path) => path.startsWith("/core/")), [
-    "/core/app-routes",
-    "/core/pixie-routes",
-    "/core/remote-routes",
-    "/core/session-routes",
-    "/core/settings-routes",
-    "/core/workspace-routes",
+    "/core/pixie/pixie-routes",
+    "/core/routes/app-routes",
+    "/core/routes/remote-routes",
+    "/core/routes/session-routes",
+    "/core/routes/settings-routes",
+    "/core/routes/workspace-routes",
   ]);
 });
 test("only Pixie's own modules observe its tasks or build its session", () => {
-  const others = walk(join(root, "core")).filter((p) => !basename(p).startsWith("pixie-"));
+  const others = coreSources().filter((p) => !isPixie(p));
   const text = (p: string) => readFileSync(p, "utf8");
   // The delegation journal subscribes to the host's session snapshots; nothing pushes to it.
   assert.deepEqual(others.filter((p) => text(p).includes("tasks.observe(")).map((p) => basename(p)), ["host-context.ts"]);

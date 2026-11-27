@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MainController } from "../out-test/src/core/controller.js";
 import { HostContext } from "../out-test/src/core/host-context.js";
-import { WslHostClient } from "../out-test/src/core/wsl-host-client.js";
+import { WslHostClient } from "../out-test/src/core/remote/wsl-host-client.js";
 
 if (process.platform !== "win32") {
   console.error("test:wsl requires Windows: it drives a WSL distribution through wsl.exe.");

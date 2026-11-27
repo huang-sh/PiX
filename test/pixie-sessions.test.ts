@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieRuntime } from "../src/core/pixie-runtime.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { pixieWorkspace } from "../src/core/paths.js";
 import type { DesktopEvent } from "../src/shared/types.js";
 

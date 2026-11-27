@@ -6,8 +6,8 @@ import { tmpdir, cpus, platform, release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai/providers/faux';
-import { GraphRuntime } from '../../out-test/src/core/graph-runtime.js';
-import { requestConversationArchive } from '../../out-test/src/core/conversation-archive-client.js';
+import { GraphRuntime } from '../../out-test/src/core/graph/graph-runtime.js';
+import { requestConversationArchive } from '../../out-test/src/core/archive/conversation-archive-client.js';
 import { archiveHttpFixture } from '../../out-test/test/archive-http-fixture.js';
 
 const output = resolve(process.env.PIX_PERF_OUTPUT ?? 'artifacts/conversation-archive-performance/latest');

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { requestConversationArchive } from '../../out-test/src/core/conversation-archive-client.js';
+import { requestConversationArchive } from '../../out-test/src/core/archive/conversation-archive-client.js';
 
 const initial = process.env.PIX_REAL_INITIAL_MODEL;
 const selected = process.env.PIX_REAL_SUMMARY_MODEL;

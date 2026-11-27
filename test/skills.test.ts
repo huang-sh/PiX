@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiRuntime } from "../src/core/pi-runtime.js";
+import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 import {
   assertEditableSkillPath,
   isEditableSkillPath,
   parseSkillDocument,
   serializeSkillDocument,
   skillRoots,
-} from "../src/core/skill-files.js";
+} from "../src/core/agent/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillDisplayNameError, skillNameError, slugifySkillName } from "../src/shared/skills.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { RuntimeSkill, RuntimeSkillDocument } from "../src/shared/types.js";

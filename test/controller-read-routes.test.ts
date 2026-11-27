@@ -5,17 +5,17 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
-import { fallback } from "../src/core/session-routes.js";
+import { fallback } from "../src/core/routes/session-routes.js";
 import { HostContext } from "../src/core/host-context.js";
 import { projectId, type DesktopEvent, type ExtensionDialog, type RawSessionEntry, type SessionSnapshot, type SettingsBundle } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
-import { headlessCanvasFor } from "../src/core/pixie-routes.js";
-import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
+import { headlessCanvasFor } from "../src/core/pixie/pixie-routes.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph/graph-files.js";
 import { durableWrite } from "../src/core/durable-write.js";
-import { encodeSession } from "../src/core/session-codec.js";
+import { encodeSession } from "../src/core/session/session-codec.js";
 import type { GraphRequestStatus } from "../src/shared/request-status.js";
-import { archiveProjectDirectories } from "../src/core/conversation-archive.js";
-import { SessionFiles } from "../src/core/session-files.js";
+import { archiveProjectDirectories } from "../src/core/archive/conversation-archive.js";
+import { SessionFiles } from "../src/core/session/session-files.js";
 
 // Settled sessions are remembered into PIX_HOME's settings.json, so without an
 // isolated home these tests would enroll their temp workspaces in the real

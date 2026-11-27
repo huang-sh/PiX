@@ -11,7 +11,7 @@ import { balanceQuery } from "../shared/provider-balances.js";
 import { debugLog } from "./debug-log.js";
 import { atomic, readJson } from "./json-file.js";
 import { pixAgentDir, pixHome } from "./paths.js";
-import { piSettingsSdk } from "./sdk-internals.js";
+import { piSettingsSdk } from "./agent/sdk-internals.js";
 
 const appSettingsPath = (home = pixHome()) => join(home, ".pix", "gui.settings.json");
 const globalSettingsPath = () => join(pixAgentDir(), "settings.json");

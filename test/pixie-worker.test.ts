@@ -4,15 +4,15 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { getCurrentSystemPrompt, type Message } from "@earendil-works/pi-ai";
-import { PixieRpc, type PixiePlatform } from "../src/core/pixie-rpc.js";
+import { PixieRpc, type PixiePlatform } from "../src/core/pixie/pixie-rpc.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
-import { archiveProjectDirectory } from "../src/core/conversation-archive.js";
-import { isOwnedPixieTranscript } from "../src/core/pixie-session-files.js";
+import { archiveProjectDirectory } from "../src/core/archive/conversation-archive.js";
+import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
-import { PixieRuntime } from "../src/core/pixie-runtime.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 
 // Real subprocess/SDK coverage: all providers, credentials, settings and project
 // resources are temporary. No prompt or request reaches an external provider.

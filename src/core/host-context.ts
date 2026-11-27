@@ -1,21 +1,21 @@
-import { refreshesSessionSnapshot } from "./agent-event-forwarder.js";
+import { refreshesSessionSnapshot } from "./session/agent-event-forwarder.js";
 import { join } from "node:path";
 import { projectId, type DesktopEvent, type ProjectInfo, type PromptCustomization, type SessionHistoryWindow, type SessionSnapshot } from "../shared/types.js";
 import { isSessionRunning, projectSession } from "../shared/session.js";
 import type { Platform } from "./platform.js";
-import { ExtensionDialogs } from "./extension-dialogs.js";
-import { taskHistoryWindow } from "./pixie-tasks.js";
-import { PixieRuntime } from "./pixie-runtime.js";
-import { GraphRuntime } from "./graph-runtime.js";
-import { GraphFiles } from "./graph-files.js";
+import { ExtensionDialogs } from "./agent/extension-dialogs.js";
+import { taskHistoryWindow } from "./pixie/pixie-tasks.js";
+import { PixieRuntime } from "./pixie/pixie-runtime.js";
+import { GraphRuntime } from "./graph/graph-runtime.js";
+import { GraphFiles } from "./graph/graph-files.js";
 import { PromptAdmissionRejected } from "../shared/request-status.js";
-import { projectSessionFile } from "./project-memory.js";
-import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./session-files.js";
+import { projectSessionFile } from "./pixie/project-memory.js";
+import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./session/session-files.js";
 import { pixHome } from "./paths.js";
-import { ProgressLedger } from "./progress-ledger.js";
-import { ProviderBalanceService } from "./provider-balances.js";
+import { ProgressLedger } from "./session/progress-ledger.js";
+import { ProviderBalanceService } from "./usage/provider-balances.js";
 import { SettingsService } from "./settings.js";
-import { SessionRegistry, SessionStore, type SessionEntry } from "./session-registry.js";
+import { SessionRegistry, SessionStore, type SessionEntry } from "./session/session-registry.js";
 import { debugLog } from "./debug-log.js";
 
 /** Process-lifetime state shared by every view, including periods with no clients. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieRuntime, composePixieSystemPrompt } from "../src/core/pixie-runtime.js";
+import { PixieRuntime, composePixieSystemPrompt } from "../src/core/pixie/pixie-runtime.js";
 import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../src/shared/pixie-prompt.js";
 import { CANVAS_TOOLS, PIXIE_DEFAULT_TOOLS } from "../src/shared/pixie-tools.js";
 import { SettingsService } from "../src/core/settings.js";

@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { SessionManager, convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
-import { GraphRuntime } from "../src/core/graph-runtime.js";
+import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
 import { PromptAdmissionRejected } from "../src/shared/request-status.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
 
@@ -32,10 +32,10 @@ function allRuntimeEntries(runtime: GraphRuntime): RawSessionEntry[] {
   }
   return [...merged.values()];
 }
-import { GraphFiles, type BranchRecord } from "../src/core/graph-files.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph/graph-files.js";
 import { durableWrite } from "../src/core/durable-write.js";
-import { encodeSession, parseStrict } from "../src/core/session-codec.js";
-import { readFileChange } from "../src/core/file-changes.js";
+import { encodeSession, parseStrict } from "../src/core/session/session-codec.js";
+import { readFileChange } from "../src/core/agent/file-changes.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE } from "../src/shared/types.js";
 import { projectSession, SNAPSHOT_TURN_LIMIT } from "../src/shared/session.js";

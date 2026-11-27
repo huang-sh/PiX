@@ -9,8 +9,8 @@
     "src/cli/index.ts",
     "src/host/index.ts",
     "src/server/index.ts",
-    "src/core/pixie-worker.ts",
-    "src/core/graph-export-worker.ts",
-    "src/core/conversation-archive-process.ts"
+    "src/core/pixie/pixie-worker.ts",
+    "src/core/graph/graph-export-worker.ts",
+    "src/core/archive/conversation-archive-process.ts"
   ]
 }

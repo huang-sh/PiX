@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { projectSession } from "../src/shared/session.js";
 import { MAX_IMAGE_BYTES } from "../src/shared/images.js";
-import { PiRuntime } from "../src/core/pi-runtime.js";
+import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE, type PromptImage } from "../src/shared/types.js";
 
 const image: PromptImage = { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" };

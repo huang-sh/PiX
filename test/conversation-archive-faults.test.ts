@@ -8,8 +8,8 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { requestConversationArchive } from "../src/core/conversation-archive-client.js";
-import { archiveConversationTree } from "../src/core/conversation-archive.js";
+import { requestConversationArchive } from "../src/core/archive/conversation-archive-client.js";
+import { archiveConversationTree } from "../src/core/archive/conversation-archive.js";
 
 test("disconnecting a worker settles its requests even if its replacement starts before exit", async t => {
   class Child extends EventEmitter {
@@ -108,7 +108,7 @@ test("cancelling a lock waiter leaves the owner's staging files intact and permi
   const stage = join(project, readdirSync(project).find(name => name.startsWith(".pending-"))!);
   const sentinel = join(stage, "owner-sentinel"); writeFileSync(sentinel, "owned");
   // A fresh module has its own in-memory guard, so the second writer must wait on the filesystem lock.
-  const independent = await import(new URL("../src/core/conversation-archive.js?lock-cancel-test", import.meta.url).href);
+  const independent = await import(new URL("../src/core/archive/conversation-archive.js?lock-cancel-test", import.meta.url).href);
   let calls = 0;
   const abort = new AbortController();
   const waiter = independent.archiveConversationTree({ ...options, signal: abort.signal,

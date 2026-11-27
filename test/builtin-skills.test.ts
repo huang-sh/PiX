@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyBuiltinSkillOverrides, resolveBuiltinSkills, setBuiltinSkillManualOnly } from "../src/core/builtin-skills.js";
-import { parseSkillDocument } from "../src/core/skill-files.js";
+import { applyBuiltinSkillOverrides, resolveBuiltinSkills, setBuiltinSkillManualOnly } from "../src/core/agent/builtin-skills.js";
+import { parseSkillDocument } from "../src/core/agent/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError } from "../src/shared/skills.js";
 
 function skillMarker(root: string, ...segments: string[]): string {

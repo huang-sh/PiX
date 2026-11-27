@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { pixAgentDir, pixSessionDir, pixieWorkspace } from "../src/core/paths.js";
-import { configuredSessionDir, historySessionDir, projectHistoryFilter, SessionFiles } from "../src/core/session-files.js";
+import { configuredSessionDir, historySessionDir, projectHistoryFilter, SessionFiles } from "../src/core/session/session-files.js";
 import { SettingsService } from "../src/core/settings.js";
-import { PiRuntime } from "../src/core/pi-runtime.js";
+import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";

@@ -8,8 +8,8 @@ import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
 import { pixSessionDir } from "../src/core/paths.js";
-import { SessionFiles, sessionReadDirs } from "../src/core/session-files.js";
-import { encodeSession } from "../src/core/session-codec.js";
+import { SessionFiles, sessionReadDirs } from "../src/core/session/session-files.js";
+import { encodeSession } from "../src/core/session/session-codec.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 
 const platform: Platform = {

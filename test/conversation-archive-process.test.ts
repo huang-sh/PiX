@@ -8,16 +8,16 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { parse as parseYaml } from "yaml";
-import { readProjectMemory } from "../src/core/project-memory.js";
-import { SessionFiles } from "../src/core/session-files.js";
-import { GraphFiles } from "../src/core/graph-files.js";
-import { readStrict } from "../src/core/session-codec.js";
-import { archiveProjectDirectory } from "../src/core/conversation-archive.js";
+import { readProjectMemory } from "../src/core/pixie/project-memory.js";
+import { SessionFiles } from "../src/core/session/session-files.js";
+import { GraphFiles } from "../src/core/graph/graph-files.js";
+import { readStrict } from "../src/core/session/session-codec.js";
+import { archiveProjectDirectory } from "../src/core/archive/conversation-archive.js";
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
-import { requestConversationArchive, setConversationArchiveProxyResolver } from "../src/core/conversation-archive-client.js";
+import { requestConversationArchive, setConversationArchiveProxyResolver } from "../src/core/archive/conversation-archive-client.js";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
-import { summaryUsagePath } from "../src/core/summary-usage.js";
+import { summaryUsagePath } from "../src/core/usage/summary-usage.js";
 
 const summaryUsage = (root: string) => readFileSync(summaryUsagePath(root), "utf8").split("\n")
   .filter(line => line.trim()).map(line => JSON.parse(line));
@@ -44,7 +44,7 @@ async function fixture(t: test.TestContext, count = 1,
 test("standalone command reads sources and invokes its own SDK without any PiX runtime", { timeout: 30000 }, async t => {
   const f = await fixture(t), request = f.source("standalone");
   const before = readFileSync(request.sessionPath, "utf8");
-  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/conversation-archive-process.js", import.meta.url)), "--once", JSON.stringify(request)],
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/archive/conversation-archive-process.js", import.meta.url)), "--once", JSON.stringify(request)],
     { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: request.agentDir }, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", chunk => { stdout += chunk; }); child.stderr.on("data", chunk => { stderr += chunk; });
@@ -269,7 +269,7 @@ test("a standalone process cannot overwrite a session while another summary proc
   try {
     while (!f.server.inputs.length) await new Promise(resolve => setTimeout(resolve, 5));
     writeFileSync(request.sessionPath, readFileSync(request.sessionPath, "utf8").replace("Task 0", "New task"));
-    const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/conversation-archive-process.js", import.meta.url)), "--once", JSON.stringify(request)],
+    const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/archive/conversation-archive-process.js", import.meta.url)), "--once", JSON.stringify(request)],
       { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: request.agentDir }, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "", finished = false;
     child.stdout.on("data", chunk => { stdout += chunk; }); child.stderr.on("data", chunk => { stderr += chunk; });
@@ -291,7 +291,7 @@ test("separate processes serialize project-index publication without serializing
   two.projectPath = join(f.root, "project-alias");
   symlinkSync(root, two.projectPath, process.platform === "win32" ? "junction" : "dir");
   const index = join(root, ".pix", "memory", archiveProjectDirectory(root), "index.md");
-  const service = new URL("../src/core/conversation-archive-service.js", import.meta.url).href;
+  const service = new URL("../src/core/archive/conversation-archive-service.js", import.meta.url).href;
   const script = `
     import fs from 'node:fs/promises';
     import { syncBuiltinESMExports } from 'node:module';
@@ -313,7 +313,7 @@ test("separate processes serialize project-index publication without serializing
   t.after(() => { first.kill(); });
   const firstExit = new Promise(resolve => first.on("exit", resolve));
   await new Promise(resolve => first.once("message", resolve));
-  const second = spawn(process.execPath, [fileURLToPath(new URL("../src/core/conversation-archive-process.js", import.meta.url)), "--once", JSON.stringify(two)],
+  const second = spawn(process.execPath, [fileURLToPath(new URL("../src/core/archive/conversation-archive-process.js", import.meta.url)), "--once", JSON.stringify(two)],
     { stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: two.agentDir } });
   t.after(() => { second.kill(); });
   let finished = false;
@@ -337,7 +337,7 @@ test("host IPC disconnect aborts model work, releases files and exits the summar
     return "Must not be published";
   });
   const request = f.source("disconnect"), source = readFileSync(request.sessionPath, "utf8");
-  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/conversation-archive-process.js", import.meta.url))],
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/archive/conversation-archive-process.js", import.meta.url))],
     { stdio: ["ignore", "ignore", "inherit", "ipc"], env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: request.agentDir } });
   t.after(() => { child.kill(); });
   const exited = new Promise(resolve => child.on("exit", resolve));
@@ -360,7 +360,7 @@ test("worker disconnect waits for returned usage blocked on another ledger write
   mkdirSync(dirname(path), { recursive: true });
   const lockfile = createRequire(import.meta.url)("proper-lockfile");
   const release = await lockfile.lock(path, { realpath: false, stale: 10000, update: 2000 });
-  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/conversation-archive-process.js", import.meta.url))],
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../src/core/archive/conversation-archive-process.js", import.meta.url))],
     { stdio: ["ignore", "ignore", "inherit", "ipc"], env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: request.agentDir } });
   t.after(() => { child.kill(); });
   const exited = new Promise(resolve => child.on("exit", resolve));

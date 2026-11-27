@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HostModelBridge } from "../src/core/host-model-bridge.js";
-import { brokerEvent, BrokerModelStream } from "../src/core/model-broker.js";
+import { HostModelBridge } from "../src/core/remote/host-model-bridge.js";
+import { brokerEvent, BrokerModelStream } from "../src/core/agent/model-broker.js";
 
 /** The desktop's end of the link as the bridge sees it: whether it is still there, and what it was asked. */
 function link(connected = true) {

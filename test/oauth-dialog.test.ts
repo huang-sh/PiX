@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createModels, InMemoryCredentialStore, type OAuthCredential } from "@earendil-works/pi-ai";
-import { PiRuntime } from "../src/core/pi-runtime.js";
-import { ExtensionDialogs } from "../src/core/extension-dialogs.js";
+import { PiRuntime } from "../src/core/agent/pi-runtime.js";
+import { ExtensionDialogs } from "../src/core/agent/extension-dialogs.js";
 import type { DesktopEvent } from "../src/shared/types.js";
 
 test("only OpenAI browser callback fallbacks use a nonmodal login request", async t => {

@@ -8,7 +8,7 @@ import {
   isOutputStyleFile,
   type OutputStyleSettings,
   type OutputStyleSkill,
-} from "../src/core/output-style.js";
+} from "../src/core/agent/output-style.js";
 
 function settings(project: Record<string, unknown> = {}, global: Record<string, unknown> = {}): OutputStyleSettings {
   return {

@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { archiveHttpFixture } from '../../out-test/test/archive-http-fixture.js';
-import { requestConversationArchive } from '../../out-test/src/core/conversation-archive-client.js';
+import { requestConversationArchive } from '../../out-test/src/core/archive/conversation-archive-client.js';
 const folder = resolve(process.env.PIX_STRESS_OUTPUT ?? 'artifacts/conversation-archive-performance/stress-latest');
 mkdirSync(folder, { recursive: true });
 const root = mkdtempSync(join(tmpdir(), 'pix-summary-soak-')), agentDir = join(root, 'agent');

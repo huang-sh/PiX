@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai";
-import { ProviderBalanceService, type BalanceProvider } from "../src/core/provider-balances.js";
+import { ProviderBalanceService, type BalanceProvider } from "../src/core/usage/provider-balances.js";
 import { balanceQuery, type ProviderBalance } from "../src/shared/provider-balances.js";
 import { SettingsService } from "../src/core/settings.js";
 import { MainController } from "../src/core/controller.js";

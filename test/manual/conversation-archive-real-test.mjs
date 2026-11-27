@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { requestConversationArchive } from '../../out-test/src/core/conversation-archive-client.js';
+import { requestConversationArchive } from '../../out-test/src/core/archive/conversation-archive-client.js';
 
 const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error('Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls');

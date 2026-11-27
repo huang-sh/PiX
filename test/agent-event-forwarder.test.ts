@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentEventForwarder } from "../src/core/agent-event-forwarder.js";
+import { agentEventForwarder } from "../src/core/session/agent-event-forwarder.js";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 

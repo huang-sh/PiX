@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readJson } from "../src/core/json-file.js";
-import { UsageScanCache } from "../src/core/usage-scan-cache.js";
+import { UsageScanCache } from "../src/core/usage/usage-scan-cache.js";
 import type { UsageSessionInput } from "../src/shared/usage.js";
 
 const home = mkdtempSync(join(tmpdir(), "pix-usage-cache-"));

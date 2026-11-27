@@ -8,7 +8,7 @@ import type { Platform } from "../core/platform.js";
 import { pixHome, canonicalPath } from "../core/paths.js";
 import { bootstrapPixProfile } from "../core/settings.js";
 import { installHttpProxy } from "../core/http-proxy.js";
-import { setConversationArchiveProxyResolver } from "../core/conversation-archive-client.js";
+import { setConversationArchiveProxyResolver } from "../core/archive/conversation-archive-client.js";
 import { eventStream, listen, WebSocketPeer } from "../core/websocket-peer.js";
 import { PIX_HOST_VERSION } from "../shared/remote-protocol.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostEvent, type LocalRequest, type PlatformReply } from "../shared/host-protocol.js";

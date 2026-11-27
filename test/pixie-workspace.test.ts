@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionFiles } from "../src/core/session-files.js";
-import { PixieRuntime } from "../src/core/pixie-runtime.js";
+import { SessionFiles } from "../src/core/session/session-files.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieReviewWorkspace, pixSessionDir, pixieWorkspace } from "../src/core/paths.js";
 
 const slug = (cwd: string) => `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;

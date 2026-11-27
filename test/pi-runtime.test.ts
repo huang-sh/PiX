@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PiRuntime, takeParkedSession } from "../src/core/pi-runtime.js";
-import { resolveBuiltinSkills } from "../src/core/builtin-skills.js";
+import { PiRuntime, takeParkedSession } from "../src/core/agent/pi-runtime.js";
+import { resolveBuiltinSkills } from "../src/core/agent/builtin-skills.js";
 import { pixAgentDir } from "../src/core/paths.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE, type AgentControl, type RuntimeSkill, type RuntimeSkillDocument } from "../src/shared/types.js";
