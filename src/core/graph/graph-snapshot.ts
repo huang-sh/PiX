@@ -1,6 +1,51 @@
 import { isDeepStrictEqual } from "node:util";
-import type { GraphNode, RawSessionEntry, SessionProjection, SessionSnapshot } from "../../shared/types.js";
-import type { GraphFiles } from "./graph-files.js";
+import type { GraphNode, RawSessionEntry, RuntimeState, SessionProjection, SessionSnapshot, SessionSummary } from "../../shared/types.js";
+import { projectSession } from "../../shared/session.js";
+import { GraphFiles } from "./graph-files.js";
+import { debugLog } from "../debug-log.js";
+
+/**
+ * Completes the snapshot of a persisted graph that no runtime serves. `base`
+ * carries the session, its main-line entries and the unavailable runtime. The
+ * branch sidecar is read without ownership or recovery, and every canonical
+ * branch entry is kept because nothing can serve a later history read.
+ */
+export function readOnlySnapshot(
+  base: { session: SessionSummary; entries: RawSessionEntry[]; runtime: RuntimeState },
+  warn?: (message: string) => void,
+): SessionSnapshot {
+  const leaf = base.entries.at(-1)?.id ?? null;
+  // An owned graph can still be viewed in full. Read its sidecar without
+  // acquiring ownership or running recovery against another process's files.
+  const graph = new GraphFiles(base.session.path);
+  try { graph.load({ readOnly: true }); }
+  catch (error) {
+    debugLog("controller: read-only graph metadata", error);
+    graph.recoveryMessages.push(`Branch metadata unavailable: ${String(error)}`);
+  }
+  const selectedLeaf = graph.hasSavedLeaf && (graph.leafId === null || base.entries.some(entry => entry.id === graph.leafId))
+    ? graph.leafId : leaf;
+  const snapshot: SessionSnapshot = { ...base, projection: projectSession(base.entries, selectedLeaf) };
+  const branches = new Map<string, { snapshot: SessionSnapshot }>();
+  for (const record of graph.records.values()) {
+    try {
+      const data = graph.readBranch(record, { readOnly: true });
+      branches.set(record.id, { snapshot: { ...snapshot, entries: data.entries,
+        projection: projectSession(data.entries, data.entries.at(-1)?.id ?? null) } });
+    } catch (error) {
+      debugLog(`controller: read-only branch ${record.id}`, error);
+      graph.recoveryMessages.push(`Branch ${record.id} unavailable: ${String(error)}`);
+    }
+  }
+  const cache = new GraphSnapshotCache();
+  cache.update(graph, snapshot, branches);
+  for (const record of graph.records.values()) {
+    const error = cache.error(record.id);
+    if (error) graph.recoveryMessages.push(`Branch ${record.id} unavailable: ${error}`);
+  }
+  if (graph.recoveryMessages.length) warn?.(`Read-only graph: ${graph.recoveryMessages.join("; ")}`);
+  return { ...snapshot, ...cache.view(snapshot, new Set(), new Set()), entries: cache.fullHistory(), entriesComplete: true };
+}
 
 interface Source {
   projection: SessionProjection;

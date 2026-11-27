@@ -4,13 +4,13 @@ import { dirname, resolve } from "node:path";
 import type { RouteHandlers } from "../../shared/contracts.js";
 import { isPromptImage } from "../../shared/images.js";
 import { PromptAdmissionRejected } from "../../shared/request-status.js";
-import { parseSessionJsonl, projectSession, promptRecall, searchGraphNodeIds, validateHistoryWindow, windowEntries } from "../../shared/session.js";
+import { parseSessionJsonl, promptRecall, searchGraphNodeIds, validateHistoryWindow, windowEntries } from "../../shared/session.js";
 import { projectId, type AgentControl, type RawSessionEntry, type SessionHistoryWindow, type SessionSnapshot, type SessionSummary } from "../../shared/types.js";
 import type { MainController } from "../controller.js";
 import { catalogPolicy, isCatalogControl } from "../agent/catalog-control.js";
 import { debugLog } from "../debug-log.js";
-import { GraphFiles, sessionModifiedAt } from "../graph/graph-files.js";
-import { GraphSnapshotCache } from "../graph/graph-snapshot.js";
+import { sessionModifiedAt } from "../graph/graph-files.js";
+import { readOnlySnapshot } from "../graph/graph-snapshot.js";
 import { canonicalPath } from "../paths.js";
 import { reloadPixie } from "../pixie/pixie-routes.js";
 import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "../pixie/project-memory.js";
@@ -35,45 +35,8 @@ export function fallback(path: string, files: SessionFiles, warn?: (message: str
       modified: sessionModifiedAt(resolve(path), new Date().toISOString()),
       messageCount: x.entries.filter((e) => e.type === "message").length,
       firstMessage: "",
-    },
-    leaf = x.entries.at(-1)?.id ?? null;
-  // An owned graph can still be viewed in full. Read its sidecar without
-  // acquiring ownership or running recovery against another process's files.
-  const graph = new GraphFiles(summary.path);
-  try { graph.load({ readOnly: true }); }
-  catch (error) {
-    debugLog("controller: read-only graph metadata", error);
-    graph.recoveryMessages.push(`Branch metadata unavailable: ${String(error)}`);
-  }
-  const selectedLeaf = graph.hasSavedLeaf && (graph.leafId === null || x.entries.some(entry => entry.id === graph.leafId))
-    ? graph.leafId : leaf;
-  const snapshot: SessionSnapshot = {
-    session: summary,
-    entries: x.entries,
-    projection: projectSession(x.entries, selectedLeaf),
-    runtime: unavailable(),
-  };
-  const branches = new Map<string, { snapshot: SessionSnapshot }>();
-  for (const record of graph.records.values()) {
-    try {
-      const data = graph.readBranch(record, { readOnly: true });
-      branches.set(record.id, { snapshot: { ...snapshot, entries: data.entries,
-        projection: projectSession(data.entries, data.entries.at(-1)?.id ?? null) } });
-    } catch (error) {
-      debugLog(`controller: read-only branch ${record.id}`, error);
-      graph.recoveryMessages.push(`Branch ${record.id} unavailable: ${String(error)}`);
-    }
-  }
-  const cache = new GraphSnapshotCache();
-  cache.update(graph, snapshot, branches);
-  for (const record of graph.records.values()) {
-    const error = cache.error(record.id);
-    if (error) graph.recoveryMessages.push(`Branch ${record.id} unavailable: ${error}`);
-  }
-  if (graph.recoveryMessages.length) warn?.(`Read-only graph: ${graph.recoveryMessages.join("; ")}`);
-  // A read-only view has no runtime to serve subsequent history reads. Keep
-  // every canonical branch entry, not the live view's main-line wire window.
-  return { ...snapshot, ...cache.view(snapshot, new Set(), new Set()), entries: cache.fullHistory(), entriesComplete: true };
+    };
+  return readOnlySnapshot({ session: summary, entries: x.entries, runtime: unavailable() }, warn);
 }
 
 type SessionView = Pick<MainController,
