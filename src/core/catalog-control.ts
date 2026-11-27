@@ -1,5 +1,5 @@
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { coreDir } from "./paths.js";
 import { homedir } from "node:os";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AgentControl, BrokerModel, RuntimeExtension, RuntimeModel, RuntimeProvider } from "../shared/types.js";
@@ -155,7 +155,7 @@ export async function runCatalogControl(runtime: PiRuntime, input: CatalogContro
             resolvedPath: String(extension.resolvedPath),
             source: String(extension.sourceInfo?.source ?? "local"),
             scope: extension.sourceInfo?.scope ?? "project",
-            bundled: isBundledExtension(dirname(fileURLToPath(import.meta.url)), extension.path),
+            bundled: isBundledExtension(coreDir(), extension.path),
             tools: Array.from(extension.tools?.entries?.() ?? [], ([name, tool]: [string, any]) => ({
               name,
               label: String(tool.definition?.label ?? name),

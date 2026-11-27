@@ -11,12 +11,11 @@ import { pixFileChangesExtension } from "./extensions/file-changes.js";
 import { pixGitBranchExtension } from "./extensions/git-branch.js";
 import { composeSystemPrompt, latestPromptOverride, pixPromptOverrideExtension } from "./extensions/prompt-override.js";
 import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { getSupportedThinkingLevels, type ModelsRefreshResult } from "@earendil-works/pi-ai";
 import { resolveBuiltinPackages } from "./builtin-packages.js";
 import { SkillControls } from "./skill-controls.js";
-import { canonicalPath, matchesSessionCwd, pixAgentDir } from "./paths.js";
+import { canonicalPath, coreDir, matchesSessionCwd, pixAgentDir } from "./paths.js";
 import { sessionModifiedAt } from "./graph-files.js";
 import { durableWrite } from "./durable-write.js";
 import { encodeSession } from "./session-codec.js";
@@ -335,7 +334,7 @@ export class PiRuntime {
     const options = sessionServicesOptions(pi, cwd, this.agentDir(), this.openExternal);
     // Execution packages belong to canvas agents; Pixie exposes coordination tools.
     options.resourceLoaderOptions!.additionalExtensionPaths = resolveBuiltinPackages(
-      dirname(fileURLToPath(import.meta.url)), options.settingsManager,
+      coreDir(), options.settingsManager,
     );
     options.resourceLoaderOptions!.extensionFactories!.push(
       pixFileChangesExtension(() => this.runtime?.session.sessionManager.getSessionFile()),

@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { coreDir } from "./paths.js";
 import {
   SKILL_BODY_MESSAGES,
   SKILL_DESCRIPTION_MESSAGES,
@@ -91,7 +91,7 @@ export class SkillControls {
     const loader = (s?.resourceLoader ?? this.host.modelServices()?.resourceLoader) as SkillsLoader;
     if (reload) await loader.reload();
     const { editable } = await this.skillFileRoots();
-    const moduleDir = dirname(fileURLToPath(import.meta.url));
+    const moduleDir = coreDir();
     const { skills: loaded, diagnostics } = loader.getSkills();
     // A user copy hiding a bundled skill of the same name leaves the
     // bundled row simply absent; badge the winner so the list explains
@@ -138,7 +138,7 @@ export class SkillControls {
     const listed = loader
       .getSkills()
       .skills.find((skill) => resolve(skill.filePath) === requested);
-    const file = listed || isBundledSkillPath(dirname(fileURLToPath(import.meta.url)), requested)
+    const file = listed || isBundledSkillPath(coreDir(), requested)
       ? requested
       : (await this.skillTarget(path)).file;
     const document = parseSkillDocument(await readFile(file, "utf8"));
@@ -231,7 +231,7 @@ export class SkillControls {
     // table that skillsOverride applies at load time. Only paths inside
     // the bundled roots take this branch; everything else still has to
     // be an editable skill file.
-    const moduleDir = dirname(fileURLToPath(import.meta.url));
+    const moduleDir = coreDir();
     const requested = resolve(path);
     if (isBundledSkillPath(moduleDir, requested)) {
       const document = parseSkillDocument(await readFile(requested, "utf8"));

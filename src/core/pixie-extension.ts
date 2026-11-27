@@ -1,7 +1,6 @@
 import type { ExtensionAPI, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { coreDir } from "./paths.js";
 import { CANVAS_TOOLS, CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_DEFAULT_TOOLS, canvasToolCommand, type CanvasCommand } from "../shared/pixie-tools.js";
 import { readPixieSkill } from "./pixie-skills.js";
 
@@ -130,7 +129,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
     parameters: CANVAS_SKILL_TOOL.parameters as unknown as ToolDefinition["parameters"],
     executionMode: "sequential",
     async execute(_id, params) {
-      const skill = await readPixieSkill((params as { name: string }).name, dirname(fileURLToPath(import.meta.url)));
+      const skill = await readPixieSkill((params as { name: string }).name, coreDir());
       pi.setActiveTools([...new Set([...pi.getActiveTools(), ...skill.tools])]);
       return { content: [{ type: "text", text: JSON.stringify(skill) }], details: {} };
     },

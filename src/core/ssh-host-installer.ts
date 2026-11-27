@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { coreDir } from "./paths.js";
 import type { RemoteConnectStage } from "../shared/types.js";
 import { debugLog } from "./debug-log.js";
 import { piSdkVersion } from "./pi-sdk.js";
@@ -199,7 +199,7 @@ export async function ensureHostInstalled(transport: {
       throw error;
   }
 
-  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const moduleDir = coreDir();
   const source = [
     resolve(moduleDir, "../../server"),
     resolve(moduleDir, "../../../server"),

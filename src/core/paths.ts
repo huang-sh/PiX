@@ -1,7 +1,14 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
+/**
+ * The directory this module was built into: every core module sits there, or
+ * shares one bundle with it. Bundled resources are located relative to it, so
+ * a module may move within core without re-counting the path to its resources.
+ */
+export const coreDir = () => dirname(fileURLToPath(import.meta.url));
 /** PiX profile root; PIX_HOME relocates the whole profile (dev, tests, CI). */
 export const pixHome = () => process.env.PIX_HOME ?? homedir();
 /** PiX owns ~/.pix/agent the way the pi CLI owns ~/.pi/agent. */

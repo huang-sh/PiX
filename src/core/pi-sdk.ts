@@ -5,8 +5,8 @@
  * ./sdk-internals.
  */
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { coreDir } from "./paths.js";
 import type { CreateAgentSessionServicesOptions, InlineExtension, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   detectWindowsBash,
@@ -44,7 +44,7 @@ export function sessionServicesOptions(pi: any, cwd: string, agentDir: string, o
   // powershell tool joins the active default set the same way — PiX's own
   // or a migrated pi CLI config — on Windows only; Pi resolves the
   // executable itself when the tool runs.
-  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const moduleDir = coreDir();
   const settingsManager = withDefaultPowershellTool(
     withDetectedBashShell(
       pi.SettingsManager.create(cwd, agentDir, { projectTrusted }),
