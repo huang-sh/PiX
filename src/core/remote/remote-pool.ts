@@ -18,31 +18,16 @@ import type {
   ProjectGroup,
   ProjectInfo,
   RemoteConnectStage,
-  RuntimeState,
   SessionSnapshot,
   SessionSummary,
   SettingsBundle,
 } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
 import { hasHostWork } from "../../shared/remote-protocol.js";
+import { unavailableRuntime } from "../../shared/session.js";
 
 type RemoteBootstrap = BootstrapData & { project: ProjectInfo };
 type RemoteConnection = RemoteBootstrap | { project: ProjectInfo };
-
-export const unavailable = (): RuntimeState => ({
-  available: false,
-  model: null,
-  thinkingLevel: "off",
-  availableThinkingLevels: ["off"],
-  isStreaming: false,
-  isCompacting: false,
-  isRetrying: false,
-  autoCompactionEnabled: true,
-  autoRetryEnabled: true,
-  steeringMode: "one-at-a-time",
-  followUpMode: "one-at-a-time",
-  pendingMessageCount: 0,
-});
 
 /** One pooled remote workspace: the host stays alive while another project is in view. */
 export interface RemoteSlot {
@@ -222,7 +207,7 @@ export class RemoteWorkspacePool {
         projects: this.host.projectGroups(),
         settings: mergedRemoteSettings(slot.settings, this.host.settings.bundle()),
         layout: this.host.settings.layout(),
-        current: viewed ? { ...viewed, runtime: unavailable() } : undefined,
+        current: viewed ? { ...viewed, runtime: unavailableRuntime() } : undefined,
       };
     }
     await this.syncPromptCustomization(slot.client);
@@ -295,7 +280,7 @@ export class RemoteWorkspacePool {
       const current = this.host.view.current();
       const viewed = project != null && projectId(project) === id;
       if (viewed && current)
-        this.host.view.setCurrent({ ...current, runtime: unavailable() });
+        this.host.view.setCurrent({ ...current, runtime: unavailableRuntime() });
       this.host.emit({ type: "remote.connection", payload: {
         projectId: id, connected: false, reconnecting: viewed, message: error.message,
       } });

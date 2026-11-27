@@ -5,6 +5,7 @@ import type {
   NodeFooterState,
   NodePromptOverride,
   RawSessionEntry,
+  RuntimeState,
   SessionProjection,
   SessionSummary,
   SessionSnapshot,
@@ -15,6 +16,23 @@ import { turnFileChanges } from "./file-changes.js";
 import { isSessionImage } from "./images.js";
 import { emptyAmount, sumAmount, usageRecordsOf } from "./usage.js";
 import { readRunTiming, runDurations } from "./run-timing.js";
+
+export function unavailableRuntime(): RuntimeState {
+  return {
+    available: false,
+    model: null,
+    thinkingLevel: "off",
+    availableThinkingLevels: ["off"],
+    isStreaming: false,
+    isCompacting: false,
+    isRetrying: false,
+    autoCompactionEnabled: true,
+    autoRetryEnabled: true,
+    steeringMode: "one-at-a-time",
+    followUpMode: "one-at-a-time",
+    pendingMessageCount: 0,
+  };
+}
 
 export function isSessionRunning(snapshot: SessionSnapshot): boolean {
   const runtime = snapshot.runtime;

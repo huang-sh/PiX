@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import type { RouteHandlers } from "../../shared/contracts.js";
 import { isPromptImage } from "../../shared/images.js";
 import { PromptAdmissionRejected } from "../../shared/request-status.js";
-import { parseSessionJsonl, promptRecall, searchGraphNodeIds, validateHistoryWindow, windowEntries } from "../../shared/session.js";
+import { parseSessionJsonl, promptRecall, searchGraphNodeIds, unavailableRuntime, validateHistoryWindow, windowEntries } from "../../shared/session.js";
 import { projectId, type AgentControl, type RawSessionEntry, type SessionHistoryWindow, type SessionSnapshot, type SessionSummary } from "../../shared/types.js";
 import type { MainController } from "../controller.js";
 import { catalogPolicy, isCatalogControl } from "../agent/catalog-control.js";
@@ -14,7 +14,6 @@ import { readOnlySnapshot } from "../graph/graph-snapshot.js";
 import { canonicalPath } from "../paths.js";
 import { reloadPixie } from "../pixie/pixie-routes.js";
 import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "../pixie/project-memory.js";
-import { unavailable } from "../remote/remote-pool.js";
 import { forwardRemoteRoute, migratesSession } from "./remote-routes.js";
 import { confirmDeletion } from "../route-confirmation.js";
 import { managedSessionFile, SessionFiles } from "../session/session-files.js";
@@ -36,7 +35,7 @@ export function fallback(path: string, files: SessionFiles, warn?: (message: str
       messageCount: x.entries.filter((e) => e.type === "message").length,
       firstMessage: "",
     };
-  return readOnlySnapshot({ session: summary, entries: x.entries, runtime: unavailable() }, warn);
+  return readOnlySnapshot({ session: summary, entries: x.entries, runtime: unavailableRuntime() }, warn);
 }
 
 type SessionView = Pick<MainController,
