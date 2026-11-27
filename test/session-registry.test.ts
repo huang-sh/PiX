@@ -609,14 +609,16 @@ test("closeSessions drains an open that is still in flight", { timeout: 30000 },
   }
 });
 
-test("background bookkeeping coalesces a burst of activity into one refresh", { timeout: 15000 }, async () => {
+test("background bookkeeping coalesces a burst into one refresh across client detachment", { timeout: 15000 }, async () => {
   const ws = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(ws, platform, host);
+  const otherClient = new MainController(null, platform, host);
   try {
     const snapshot = { session: { path: "bg.jsonl" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
-    const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void } = {
+    const runtime: { open(): Promise<void>; close(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void } = {
       open: async () => {},
+      close: async () => {},
       snapshot: () => snapshot,
       state: () => ({}),
     };
@@ -632,12 +634,15 @@ test("background bookkeeping coalesces a burst of activity into one refresh", { 
       runtime.emit!({ type: "agent", payload: { type: i ? "entry_appended" : "message_end", graphId: "g", branchId: "main", runId: "r" } });
       runtime.emit!({ type: "sessions", payload: { current: snapshot } });
     }
+    otherClient.detach();
+    assert.equal(pushes, 0, "disconnecting leaves the shared refresh queued");
     await new Promise(resolve => setTimeout(resolve, 700));
     assert.equal(pushes, 1, "one project refresh per burst");
     const recorded = controller.settings.projectHistory().find(record => record.project.path === ws)?.sessions ?? [];
     assert.ok(recorded.some(session => session.path === "bg.jsonl"), "history still lands once");
   } finally {
-    controller.dispose();
+    controller.detach();
+    await host.closeAll();
     rmSync(ws, { recursive: true, force: true });
   }
 });
@@ -656,7 +661,7 @@ test("the session in view writes its history once per burst and drives its row t
     host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "view.jsonl");
     assert.ok(controller.registry.isActive(controller.registry.entry("view.jsonl")!));
-    // The host owns the history write; the view only schedules it.
+    // The host coalesces history writes even while the view streams snapshots.
     const writes = t.mock.method(host.settings, "rememberProject");
     let pushes = 0, snapshots = 0;
     controller.onEvent(event => {

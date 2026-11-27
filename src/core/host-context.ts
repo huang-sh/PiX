@@ -91,25 +91,16 @@ export class HostContext {
       if (event.payload.current) this.publishSnapshot(entry.project, event.payload.current);
       this.emit(event);
     } else return;
-    // Attached views maintain their own history. An unattended run still
-    // persists its last snapshot after its final client disconnects.
-    if (this.registry.store.views.size > 1) return;
     this.scheduleHistoryRefresh(entry);
   }
   /**
    * Coalesces history bookkeeping to one settings write per burst: a tool-heavy
    * run settles many lifecycle events a second, and every write resends the
-   * whole file. Views schedule for the sessions they watch, the host for
-   * unattended ones.
+   * whole file. The queue follows the host's sessions across client connections.
    */
   scheduleHistoryRefresh(entry: SessionEntry) {
     if (this.historyRefresh.has(entry)) return;
-    const timer = setTimeout(() => {
-      this.historyRefresh.delete(entry);
-      try { if (!this.writeHistory(entry)) return; } catch (error) { debugLog("host: session history", error); return; }
-      // A view follows a background project's row from the write landing.
-      for (const listener of this.historyRefreshed) listener(entry);
-    }, 500);
+    const timer = setTimeout(() => this.refreshHistory(entry), 500);
     timer.unref();
     this.historyRefresh.set(entry, timer);
   }
@@ -117,18 +108,23 @@ export class HostContext {
   flushHistoryRefresh() {
     for (const [entry, timer] of [...this.historyRefresh]) {
       clearTimeout(timer);
-      this.historyRefresh.delete(entry);
-      this.writeHistory(entry);
+      this.refreshHistory(entry);
     }
   }
-  /** Returns false once the entry is no longer the registry's. */
-  private writeHistory(entry: SessionEntry): boolean {
+  private refreshHistory(entry: SessionEntry) {
+    this.historyRefresh.delete(entry);
     // A disposed entry must not publish a refresh for a project that may have
     // just been removed from the list or moved to another session directory.
-    if (this.registry.entry(entry.path) !== entry) return false;
-    const snapshot = this.registry.snapshotOf(entry);
-    if (snapshot?.session.path) this.rememberSnapshot(entry.project, snapshot);
-    return true;
+    if (this.registry.entry(entry.path) !== entry) return;
+    try {
+      const snapshot = this.registry.snapshotOf(entry);
+      if (!snapshot?.session.path) return;
+      this.rememberSnapshot(entry.project, snapshot);
+    } catch (error) {
+      debugLog("host: session history", error);
+      return;
+    }
+    for (const listener of this.historyRefreshed) listener(entry);
   }
   /** Records a session's latest row in its project's history and confirms the snapshot to the host. */
   rememberSnapshot(project: ProjectInfo | null, snapshot: SessionSnapshot) {

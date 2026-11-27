@@ -214,9 +214,8 @@ export class MainController {
       if (pushed.type === "sessions") {
         const current = pushed.payload.current;
         if (current && !this.registry.isActive(entry)) {
-          // A background session settled: refresh history and the list, never the view.
+          // Keep the background session's progress baseline in step with the host.
           this.progress.noteEpoch(current);
-          this.host.scheduleHistoryRefresh(entry);
           return;
         }
         if (current) this.current = current;
@@ -241,16 +240,13 @@ export class MainController {
     // GraphRuntime publishes child snapshots after updating its worker. Taking
     // one here would broadcast the old worker state, then the new state again.
     const childEvent = Boolean(p?.graphId && p.branchId && p.branchId !== "main");
-    if (!childEvent && refreshesSessionSnapshot(p.type)) {
+    if (!childEvent && this.registry.isActive(entry) && refreshesSessionSnapshot(p.type)) {
       try {
         const snapshot = entry.runtime.snapshot();
-        if (this.registry.isActive(entry)) {
-          // Task state follows lifecycle events at once; only its history write waits.
-          if (p.type !== "entry_appended") this.host.publishSnapshot(entry.project, snapshot);
-          this.current = snapshot;
-          this.emit({ type: "sessions", payload: { current: snapshot } });
-        }
-        this.host.scheduleHistoryRefresh(entry);
+        // Task state follows lifecycle events at once; only its history write waits.
+        if (p.type !== "entry_appended") this.host.publishSnapshot(entry.project, snapshot);
+        this.current = snapshot;
+        this.emit({ type: "sessions", payload: { current: snapshot } });
       } catch (e) { debugLog("controller: live snapshot refresh", e); }
     }
   }
@@ -442,7 +438,6 @@ export class MainController {
   }
   /** Release desktop UI resources while preserving its selection and ongoing work. */
   suspend() {
-    this.host.flushHistoryRefresh();
     this.listeners.clear();
     this.shell.dispose();
   }
