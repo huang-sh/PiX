@@ -4,11 +4,16 @@ import { promisify } from "node:util";
 import { spawn as spawnPty, type IPty } from "node-pty";
 import type { DesktopEvent, ShellResult } from "../shared/types.js";
 
+/** How long a hung-up shell has to exit on its own before it is killed. */
+export const HANGUP_GRACE_MS = 5_000;
+
 export class ShellService {
   root: string | null;
   running = new Map<string, { kill(): void }>();
   terminals = new Map<string, IPty>();
   terminalRevision = 0;
+  /** Terminals whose exit was reported: their pid may belong to another process by now. */
+  private exitedTerminals = new WeakSet<object>();
   /** Like a terminal close warning, this checks child processes, not shell input. */
   async terminalWork() {
     const revision = this.terminalRevision;
@@ -68,6 +73,7 @@ export class ShellService {
     terminal.onExit(({ exitCode }) => {
       this.terminals.delete(id);
       this.terminalRevision++;
+      this.exitedTerminals.add(terminal);
       this.emit({ type: "terminal", payload: { id, exitCode } });
     });
     return { id };
@@ -89,6 +95,12 @@ export class ShellService {
     this.terminals.delete(id);
     this.terminalRevision++;
     terminal.kill();
+    // A shell can outlive its hangup: an interrupt that lands while bash is
+    // exiting on it cancels the exit and leaves it ignoring later signals.
+    // A closed terminal takes its shell with it. Windows kills the shell
+    // outright, and node-pty takes no signal there.
+    if (process.platform !== "win32")
+      setTimeout(() => { if (!this.exitedTerminals.has(terminal)) terminal.kill("SIGKILL"); }, HANGUP_GRACE_MS).unref();
     return true;
   }
   closeTerminals() {

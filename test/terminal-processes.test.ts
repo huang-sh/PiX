@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ShellService } from "../src/core/shell-service.js";
+import { ShellService, HANGUP_GRACE_MS } from "../src/core/shell-service.js";
+import type { IPty } from "node-pty";
 
-async function terminalFixture(job: (shell: ShellService, id: string, untilOutput: (text: string) => Promise<void>) => Promise<void>) {
+/** A shell in a home of its own, as the host opens one for a terminal. */
+function openShell() {
   const home = mkdtempSync(join(tmpdir(), "pix-terminal-processes-"));
   const previous = { HOME: process.env.HOME, SHELL: process.env.SHELL };
   let output = "";
@@ -16,27 +18,56 @@ async function terminalFixture(job: (shell: ShellService, id: string, untilOutpu
     output += payload?.data ?? "";
     if (payload?.exitCode !== undefined) onExit();
   });
-  let id: string;
+  let id: string, pid: number;
   try {
     // A plain sh also works: child-process checks do not need shell integration.
     process.env.HOME = home;
     process.env.SHELL = "/bin/sh";
-    id = shell.create(80, 24).id;
+    ({ id } = shell.create(80, 24));
+    pid = shell.terminals.get(id)!.pid;
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
+  return {
+    shell, id, pid, home, exited, output: () => output,
+    /** Closes the terminal. A shell that outlives it fails the test instead of parking this process. */
+    close: async () => {
+      try {
+        shell.dispose();
+        await settlesWithin(exited, HANGUP_GRACE_MS + 5_000, "The shell outlived the close of its terminal");
+      } catch (error) {
+        try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+        throw error;
+      } finally { rmSync(home, { recursive: true, force: true }); }
+    },
+  };
+}
+type OpenShell = ReturnType<typeof openShell>;
+
+/** Waits for the shell to have run a command. */
+async function atPrompt({ shell, id, output }: OpenShell) {
+  shell.writeTerminal(id, process.platform === "win32"
+    ? "Write-Output ('PIx_'+'READY')\r" : "printf 'PIx_%s\\n' READY\r");
+  await until(() => output().includes("PIx_READY"));
+}
+
+/** Fails instead of never settling. */
+function settlesWithin(promise: Promise<unknown>, ms: number, message: string) {
+  return Promise.race([promise, new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error(message)), ms).unref())]);
+}
+
+async function terminalFixture(job: (shell: ShellService, id: string, untilOutput: (text: string) => Promise<void>) => Promise<void>) {
+  const session = openShell();
+  const { shell, id } = session;
   try {
-    shell.writeTerminal(id, process.platform === "win32"
-      ? "Write-Output ('PIx_'+'READY')\r" : "printf 'PIx_%s\\n' READY\r");
-    const untilOutput = (text: string) => until(() => output.includes(text));
-    await untilOutput("PIx_READY");
+    await atPrompt(session);
+    const untilOutput = (text: string) => until(() => session.output().includes(text));
     await job(shell, id, untilOutput);
   } finally {
-    shell.dispose();
-    await exited;
-    rmSync(home, { recursive: true, force: true });
+    await session.close();
   }
 }
 
@@ -91,6 +122,59 @@ test("a failed process lookup keeps terminal activity unknown", { timeout: 15000
       if (previous === undefined) delete process.env.PATH; else process.env.PATH = previous;
     }
   });
+});
+
+test("a shell that ignores its hangup is killed once the grace period has passed", async t => {
+  const shell = new ShellService(null, () => {});
+  const signals: (string | undefined)[] = [];
+  shell.terminals.set("stubborn", { pid: process.pid, kill: (signal?: string) => { signals.push(signal); } } as unknown as IPty);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(shell.killTerminal("stubborn"), true);
+  assert.deepEqual(signals, [undefined]);
+  t.mock.timers.tick(HANGUP_GRACE_MS - 1);
+  assert.deepEqual(signals, [undefined]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(signals, [undefined, "SIGKILL"]);
+  shell.dispose();
+});
+
+test("a shell that exits on its hangup is not signalled again", { skip: process.platform === "win32", timeout: 15000 }, async t => {
+  const session = openShell();
+  try {
+    await atPrompt(session);
+    const terminal = session.shell.terminals.get(session.id)!;
+    const signals: (string | undefined)[] = [];
+    const kill = terminal.kill.bind(terminal);
+    terminal.kill = signal => { signals.push(signal); kill(signal); };
+    // Only timers created from here on are mocked, which leaves the escalation's alone.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    session.shell.killTerminal(session.id);
+    await session.exited;
+    t.mock.timers.tick(HANGUP_GRACE_MS);
+    assert.deepEqual(signals, [undefined]);
+  } finally {
+    await session.close();
+  }
+});
+
+test("an interrupt that lands with the hangup does not keep a closed terminal alive", { skip: process.platform === "win32", timeout: 20000 }, async () => {
+  const session = openShell();
+  try {
+    await atPrompt(session);
+    // bash 3.2, macOS's /bin/sh, abandons its exit when SIGINT lands while it is
+    // handling SIGHUP, and then ignores every later signal. Both are pending for
+    // the shell at once when a user interrupts and closes in the same instant; a
+    // stopped shell is held in exactly that state, whatever the machine's load.
+    process.kill(session.pid, "SIGSTOP");
+    await new Promise(resolve => setTimeout(resolve, 30));
+    session.shell.killTerminal(session.id);
+    process.kill(session.pid, "SIGINT");
+    process.kill(session.pid, "SIGCONT");
+    await session.close();
+  } catch (error) {
+    await session.close().catch(() => {});
+    throw error;
+  }
 });
 
 for (const changed of [false, true]) test(`a slow process lookup stays responsive and rejects stale idle results (input=${changed})`, { skip: process.platform === "win32" }, async () => {
