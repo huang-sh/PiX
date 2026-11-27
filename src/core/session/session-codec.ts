@@ -42,28 +42,24 @@ export function validateSessionData(data: SessionData): void {
   }
 }
 
-export interface EntryPosition { byte: number; line: number; sessionId: string }
-
 /** Validate before asking the SDK to interpret a file: its parser deliberately skips bad lines. */
-export function parseStrict(raw: string, positions?: Map<string, EntryPosition>): SessionData {
+export function parseStrict(raw: string): SessionData {
   const values = [];
-  let byte = 0, line = 0;
+  let line = 0;
   for (const row of raw.split("\n")) {
     line++;
     if (row.trim()) {
       let entry;
       try { entry = JSON.parse(row); } catch { throw new Error(`Invalid session JSON at line ${line}`); }
-      if (positions && values.length) positions.set(entry.id, { byte, line, sessionId: values[0].id });
       values.push(entry);
     }
-    if (positions) byte += Buffer.byteLength(row) + 1;
   }
   const header = values.shift() as SessionData["header"];
   const entries = values as RawSessionEntry[];
   validateSessionData({ header, entries });
   return { header, entries };
 }
-export const readStrict = (file: string, positions?: Map<string, EntryPosition>) => parseStrict(readFileSync(file, "utf8"), positions);
+export const readStrict = (file: string) => parseStrict(readFileSync(file, "utf8"));
 
 /** Graph read routes accept regular files beneath the canonical session path. */
 export function regularGraphFile(file: string): boolean {

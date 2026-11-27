@@ -4,7 +4,7 @@ import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs
 import { basename, join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createRequire } from "node:module";
-import { type EntryPosition, type SessionData } from "../session/session-codec.js";
+import { type SessionData } from "../session/session-codec.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { projectSession } from "../../shared/session.js";
@@ -25,9 +25,8 @@ export interface ArchiveSummarizer {
 export interface ArchiveEntrySource { source: string; entryId: string }
 export interface ArchiveMessage { id: string; message: AgentMessage; origin?: ArchiveEntrySource }
 
-export interface ArchiveCursor extends EntryPosition { path: string; entryId: string; sameTurn: boolean }
-const sourceHeader = (sources: Record<string, string> | string[], nodeId?: string, cursor?: ArchiveCursor) =>
-  `---\n${cursor ? "summary_cursor: " + JSON.stringify(cursor) + "\n" : ""}${toYaml({ source_jsonl: sources, ...(nodeId ? { node_id: nodeId } : {}) }, { lineWidth: 0 })}---\n\n`;
+const sourceHeader = (sources: Record<string, string> | string[], nodeId?: string) =>
+  `---\n${toYaml({ source_jsonl: sources, ...(nodeId ? { node_id: nodeId } : {}) }, { lineWidth: 0 })}---\n\n`;
 
 interface SummaryNode {
   nodeId: string;
@@ -387,7 +386,6 @@ export function archiveIntervals(nodes: GraphNode[], isSettled: (node: GraphNode
 export async function archiveConversationTree(options: {
   root: string; projectPath: string; sessionPath: string; data: SessionData; agent: ArchiveSummarizer | (() => Promise<ArchiveSummarizer>); signal?: AbortSignal;
   pendingNodeIds?: ReadonlySet<string>;
-  positions?: ReadonlyMap<string, EntryPosition>;
   branchSources?: { files: ReadonlyMap<string, string>; entries: ReadonlyMap<string, ArchiveEntrySource> };
 }) {
   const { root, projectPath, sessionPath, data } = options;
@@ -562,7 +560,6 @@ export async function archiveConversationTree(options: {
     let generated = 0, reused = 0;
     const treeSummaries = new Map<string, SummaryNode>();
     const summaryTree: SummaryNode[] = [];
-    const cursors = new Map<string, ArchiveCursor>();
     const sourcesByNode = new Map<string, Set<string>>();
     const readings = new Map<string, string>();
     const excerpts = new Map<string, string>();
@@ -588,15 +585,6 @@ export async function archiveConversationTree(options: {
       const cached = (old?.sourceHash === sourceHash || (typeof old?.model === "string" &&
         old.sourceHash === hash({ ...source, model: old.model }))) && typeof old?.summary === "string" && old.summary.trim();
       const pending = pendingKeys.has(node.id);
-      // A pending summary covers the request only. A ready interval covers its
-      // last message; later metadata and replies may already be in the captured file.
-      const boundary = pending ? interval[0]?.userEntryId : messages.at(-1)?.id;
-      const position = boundary && options.positions?.get(boundary);
-      if (boundary && position) {
-        const origin = options.branchSources?.entries.get(boundary);
-        cursors.set(node.id, { ...position, path: sourceFiles.get(origin?.source ?? "main")!,
-          entryId: origin?.entryId ?? boundary, sameTurn: descendants.length > 0 });
-      }
       let text: string;
       if (pending) {
         text = "";
@@ -656,7 +644,7 @@ export async function archiveConversationTree(options: {
       const uncovered = uncoveredByKey.get(node.id) ?? [];
       const warning = uncovered.length ? `\n\n## Uncovered turns\n\n${uncovered.map(turn => `- ${md(turn.title)} (${md(turn.id)})`).join("\n")}` : "";
       const aliases = [node.id, ...summaryNode.children.map(child => child.nodeId)].flatMap(id => [...sourcesByNode.get(id)!]);
-      const header = sourceHeader({ main: sessionPath, ...Object.fromEntries(aliases.map(alias => [alias, sourceFiles.get(alias)!])) }, node.id, cursors.get(node.id));
+      const header = sourceHeader({ main: sessionPath, ...Object.fromEntries(aliases.map(alias => [alias, sourceFiles.get(alias)!])) }, node.id);
       const back = node.id === foldedRootId ? "[Session summary](./index.md)" :
         `[${parentId && parentId !== foldedRootId ? "Parent branch" : "Session summary"}](../index.md)`;
       await atomicWrite(join(stage, intervalDocument(path)), header + `# ${md(summaryNode.title)}\n\n${readings.get(node.id)}${warning}${childCards ? `\n\n## Child branches\n\n${childCards}` : ""}\n\n${back}\n`);
@@ -703,8 +691,7 @@ export async function archiveConversationTree(options: {
     const coverage = `Coverage: ${coveredNodeIds.size}/${projection.nodes.length} turns summarized.`;
     const uncovered = unsummarizedNodes.length ? `\n\n## Uncovered turns\n\n${unsummarizedNodes.map(node => `- ${md(node.title)} (${md(node.id)})`).join("\n")}` : "";
     const finding = overview ? outcomeExcerpt(overview.text) : "Summary pending: no completed intervals.";
-    const tips = intervals.filter(({ node }) => !children.has(node.id));
-    await atomicWrite(join(stage, "index.md"), sourceHeader(Object.fromEntries(sourceFiles), undefined, tips.length === 1 ? cursors.get(tips[0]!.node.id) : undefined)
+    await atomicWrite(join(stage, "index.md"), sourceHeader(Object.fromEntries(sourceFiles))
       + `# ${md(sessionTitle)}\n\n${finding}\n\n${coverage}${uncovered}${summary ? `\n\n## Turn history\n\n${summary}` : ""}\n\n[Project index](../index.md)\n`);
     // Serialize publication and navigation; cancellation before publication preserves the old tree.
     await commit(projectDir, async () => {

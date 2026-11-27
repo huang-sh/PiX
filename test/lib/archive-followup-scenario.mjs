@@ -25,9 +25,7 @@ export function prepareArchiveFollowup(workspace, provider, model) {
       timestamp: Date.parse(timestamp), stopReason: 'stop', usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0,
         totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } } };
     rows.push([path, prefix + JSON.stringify(response) + '\n']);
-    const cursor = { path, sessionId: id, byte: Buffer.byteLength(prefix), line: 3, entryId: answer, sameTurn: true };
-    const header = '---\nsummary_cursor: ' + JSON.stringify(cursor) + '\nsource_jsonl:\n  main: ' +
-      JSON.stringify(path) + '\nnode_id: ' + nodeId + '\n---\n\n';
+    const header = '---\nsource_jsonl:\n  main: ' + JSON.stringify(path) + '\nnode_id: ' + nodeId + '\n---\n\n';
     mkdirSync(join(memory, topic));
     writeFileSync(join(memory, topic, 'root.md'), header + finding);
     writeFileSync(join(memory, topic, 'index.md'), header + '- [调查结果](./root.md)\n');

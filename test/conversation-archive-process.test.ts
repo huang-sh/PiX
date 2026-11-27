@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, renameSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, readdirSync, renameSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,16 +20,6 @@ const summaryUsage = (root: string) => readFileSync(summaryUsagePath(root), "utf
   .filter(line => line.trim()).map(line => JSON.parse(line));
 
 const frontMatterOf = (path: string) => parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(readFileSync(path, "utf8"))![1]!);
-
-/** The entry a page's recorded byte position starts, with its original line number. */
-function entryAt(position: { path: string; byte: number }) {
-  let offset = 0;
-  for (const [index, line] of readFileSync(position.path, "utf8").split("\n").entries()) {
-    if (offset === position.byte) return { id: JSON.parse(line.trim()).id, line: index + 1 };
-    offset += Buffer.byteLength(line) + 1;
-  }
-  throw new Error("No entry starts at the recorded byte");
-}
 
 async function fixture(t: test.TestContext, count = 1,
   reply: (input: string, signal: AbortSignal) => string | Promise<string> = () => "## Goal\nIndependent process summary.") {
@@ -109,32 +99,10 @@ test("physical branch-local IDs in model requests resolve through generated YAML
     assert.deepEqual(files, { main: graph.main, [alias]: graph.path(id) });
     const raw = readStrict(files[alias]!).entries.find(entry => entry.id === "report");
     assert.deepEqual(raw?.message, { role: "assistant", content: [{ type: "text", text: `Verdict for ${id}` }] });
-    const page = join(dirname(result.path), dir, "index.md");
-    const metadata = frontMatterOf(page);
+    const metadata = frontMatterOf(join(dirname(result.path), dir, "index.md"));
     assert.equal(typeof metadata.node_id, "string");
-    const cursor = metadata.summary_cursor;
-    assert.equal(cursor.path, graph.path(id));
-    assert.equal(cursor.sessionId, id);
-    assert.deepEqual(entryAt(cursor), { id: "report", line: cursor.line });
+    assert.deepEqual(Object.keys(metadata).sort(), ["node_id", "source_jsonl"]);
   }
-});
-
-test("a pending page records its request position and moves it to the reply once refreshed", async t => {
-  const f = await fixture(t), request = f.source("handover");
-  const rows = readFileSync(request.sessionPath, "utf8").trimEnd().split("\n");
-  const answer = JSON.parse(rows.pop()!);
-  answer.message.content = [{ type: "text", text: "FINAL-回执-42" }];
-  // Include UTF-8 and blank lines before the checkpoint.
-  rows[0] = JSON.stringify({ ...JSON.parse(rows[0]!), name: "交接" });
-  writeFileSync(request.sessionPath, rows.join("\r\n\r\n") + "\r\n");
-  const { path } = await requestConversationArchive({ ...request, activeFiles: [request.sessionPath] }, new AbortController().signal);
-  const cursor = () => frontMatterOf(path).summary_cursor;
-  const pending = cursor();
-  assert.deepEqual(entryAt(pending), { id: "u0", line: pending.line });
-  appendFileSync(request.sessionPath, JSON.stringify(answer) + "\n");
-  await requestConversationArchive(request, new AbortController().signal);
-  const refreshed = cursor();
-  assert.deepEqual(entryAt(refreshed), { id: "a0", line: refreshed.line });
 });
 
 test("usage survives overview rejection and cached refresh adds no requests", { timeout: 30000 }, async t => {

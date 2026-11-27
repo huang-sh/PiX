@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { GraphFiles } from "../graph/graph-files.js";
-import { readStrict, type EntryPosition, type SessionData } from "../session/session-codec.js";
+import { readStrict, type SessionData } from "../session/session-codec.js";
 import { archiveConversationTree, type ArchiveEntrySource } from "./conversation-archive.js";
 import { archiveSummarizer } from "./conversation-archive-model.js";
 import { projectSession } from "../../shared/session.js";
@@ -34,8 +34,7 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
   graph.load({ readOnly: true });
   if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
     throw new Error("Recover conversation sources before generating summaries");
-  const positions = new Map<string, EntryPosition>();
-  const main = readStrict(graph.main, positions), branches = new Map<string, SessionData>();
+  const main = readStrict(graph.main), branches = new Map<string, SessionData>();
   const branchSources = { files: new Map<string, string>(), entries: new Map<string, ArchiveEntrySource>() };
   const active = new Set(request.activeFiles ?? []), pendingEntries = new Set<string>();
   const markPending = (source: SessionData, file: string, canonical: (id: string) => string) => {
@@ -50,9 +49,8 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
   for (const record of graph.records.values()) {
     const file = graph.path(record.id);
     const hasFile = existsSync(file);
-    const localPositions = new Map<string, EntryPosition>();
     const source = record.status === "prepared" && !hasFile
-      ? { header: record.header, entries: record.baseline } : readStrict(file, localPositions);
+      ? { header: record.header, entries: record.baseline } : readStrict(file);
     branches.set(record.id, source);
     if (hasFile) {
       const alias = `branch:${record.id}`;
@@ -61,9 +59,8 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
       const baseline = new Set(record.baseline.map(entry => entry.id));
       for (const { id } of source.entries) if (!baseline.has(id)) {
         const canonical = graph.canonical(record, id);
-        branchSources.entries.set(canonical, { source: alias, entryId: id });
-        positions.set(canonical, localPositions.get(id)!);
-      }
+          branchSources.entries.set(canonical, { source: alias, entryId: id });
+        }
     }
     // Persisted status also protects active branches when invoked without an IPC host.
     if (record.status === "prepared" || record.status === "running") active.add(file);
@@ -83,7 +80,7 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
     }
   }
   if (!data.entries.some(entry => entry.type === "message"))
-    return { ...await archiveConversationTree({ ...request, root, data, branchSources, positions, pendingNodeIds, signal,
+    return { ...await archiveConversationTree({ ...request, root, data, branchSources, pendingNodeIds, signal,
       agent: { model: "empty", summarize: async () => { throw new Error("Empty session has no summary input"); } } }), execution };
 
   // Resolve model services only when an interval or session overview needs generation.
@@ -123,5 +120,5 @@ export async function generateConversationArchive(request: ArchiveRequest, signa
     return agent;
   };
   signal.throwIfAborted();
-  return { ...await archiveConversationTree({ ...request, root, data, branchSources, positions, pendingNodeIds, agent, signal }), execution };
+  return { ...await archiveConversationTree({ ...request, root, data, branchSources, pendingNodeIds, agent, signal }), execution };
 }
