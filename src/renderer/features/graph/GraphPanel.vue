@@ -30,7 +30,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 import { GRAPH_FILTERS, graphFilterIds, matchesGraphFilter } from "../../../shared/graph-filter";
 import { sessionImageData } from "../../lib/session-images";
-import type { GraphFilter, GraphNode, PromptImage, RuntimeModel } from "../../../shared/types";
+import type { GraphFilter, GraphNode, PromptImage, RuntimeModel, SessionProjection } from "../../../shared/types";
 import DraftNode, { type DraftNodeData } from "./DraftNode.vue";
 import PromptNode, { type PromptNodeData } from "./PromptNode.vue";
 import { createCanvasActions } from "./canvas-actions";
@@ -318,40 +318,98 @@ function rebuild() {
   let restoredGeometry: Map<string, NodeGeometry> | undefined;
   // A workspace teardown can return directly to the same session key.
   if (activeSession !== sessionKey.value || !nodes.value.length) {
-    const adoptDraft = creatingDraft === session.activeProjectId && session.creation?.status === "ready"
-      && session.current?.session.path === session.creation.path;
-    creatingDraft = preparingSession.value ? session.activeProjectId : undefined;
-    const adoptedPosition = adoptDraft ? dragged.get("draft:root") : undefined;
-    dragged.clear();
-    if (adoptedPosition) dragged.set("draft:root", adoptedPosition);
-    submissions = rememberedSubmissions.get(sessionKey.value) ?? new Map();
-    rememberedSubmissions.set(sessionKey.value, submissions);
-    restoredLayout = rememberedLayouts.get(sessionKey.value);
-    restoredGeometry = rememberedGeometry.get(sessionKey.value) ?? new Map();
-    branchOrder.clear();
-    orderSequence = 0;
-    const saved = layout.layout.branchOrders?.[sessionKey.value];
-    if (Array.isArray(saved)) for (const entry of saved) {
-      if (Array.isArray(entry) && typeof entry[0] === "string" && Number.isSafeInteger(entry[1]) && entry[1] !== 0) {
-        branchOrder.set(entry[0], entry[1]);
-        orderSequence = Math.max(orderSequence, Math.abs(entry[1]));
-      }
-    }
-    draftOrder = 0;
-    promptCache.clear();
-    activeSession = sessionKey.value;
-    if (!adoptDraft) draftState.value = emptyDraft();
-    draftParent.value = undefined;
-    if (!adoptDraft) {
-      draftModel.value = undefined;
-      draftThinking.value = undefined;
-    }
-    clearSubmittedDraft();
-    deleteError.value = "";
+    ({ restoredLayout, restoredGeometry } = enterSession());
   }
   if (draftParent.value && !value.nodes.some(node => node.id === draftParent.value)) resetDraft();
   const restoredSizes = new Map([...(restoredGeometry ?? [])].map(([id, { width, height }]) => [id, { width, height }]));
   const previousNodes = new Map(nodes.value.map(node => [node.id, node]));
+  const submittedRuns = trackSubmittedRuns(previousNodes, restoredGeometry);
+  const placed = placeNodes(value, previousNodes, { layout: restoredLayout, geometry: restoredGeometry, sizes: restoredSizes }, submittedRuns);
+  const children = new Map<string, typeof placed.nodes>();
+  for (const node of placed.nodes) {
+    if (!node.parentId) continue;
+    const siblings = children.get(node.parentId) ?? [];
+    siblings.push(node);
+    children.set(node.parentId, siblings);
+  }
+  // While a submitted prompt is being processed the runtime is busy even though
+  // the streaming flag only lands with the next snapshot, so both gate composing.
+  const busy = !session.current?.graph && Boolean(session.current?.runtime.isStreaming || session.pendingPrompt);
+  const turns = turnCards(value, placed, busy);
+  const rootDraft = !placed.nodes.length;
+  if (rootDraft) draftParent.value = null;
+  // Graph branches own their submission state. Only the automatic root editor
+  // (or a single-runtime session) follows sends from other input surfaces.
+  const draftSending = Boolean(draftState.value.busy || (!preparingSession.value && (
+    ((rootDraft || !session.current?.graph) && session.pendingPrompt)
+    || (rootDraft && session.current?.graph?.runs.some(run => run.status === "running" && run.pending)))));
+  const pendingTurns = pendingTurnCards(placed, children);
+  const draft = draftCard(placed, children, rootDraft, draftSending);
+  const nextNodes: RenderNode[] = [...turns, ...pendingTurns, ...(draft ? [draft.node] : [])];
+  const nextEdges: Edge[] = value.edges.map((edge) => ({
+    ...edge,
+    class: "",
+  }));
+  for (const pending of pendingTurns)
+    if (pending.data!.node.parentId && placed.positions.has(pending.data!.node.parentId))
+      nextEdges.push({ id: `edge:${pending.id}`, source: pending.data!.node.parentId, target: pending.id, class: "draft-edge", animated: true });
+  if (draft?.parent && !draftSending) nextEdges.push({ id: `edge:${draft.id}`, source: draft.parent, target: draft.id, class: "draft-edge", animated: true });
+  addPendingRunCards(placed, children, nextNodes, nextEdges);
+  markRunningEdges(nextNodes, nextEdges);
+  seedGeometry(nextNodes, previousNodes, restoredSizes);
+  transientNodeIds = new Set(nextNodes.slice(turns.length).map(node => node.id));
+  layoutBranches(nextNodes, restoredGeometry);
+  const stableNodes = nextNodes.map(node => {
+    const previous = previousNodes.get(node.id);
+    return previous && previous.type === node.type && previous.data === node.data
+      && previous.position.x === node.position.x && previous.position.y === node.position.y ? previous : node;
+  });
+  if (stableNodes.length !== nodes.value.length || stableNodes.some((node, i) => node !== nodes.value[i])) nodes.value = stableNodes;
+  if (nextEdges.length !== edges.value.length || nextEdges.some((edge, i) => {
+    const old = edges.value[i];
+    return !old || edge.id !== old.id || edge.source !== old.source || edge.target !== old.target || edge.class !== old.class || edge.animated !== old.animated;
+  })) edges.value = nextEdges;
+  const ids = new Set(nodes.value.map(node => node.id));
+  for (const id of promptCache.keys()) if (!ids.has(id)) promptCache.delete(id);
+}
+
+/** What the session left with comes back unchanged on return; a draft adopted into the session it asked for keeps its place. */
+function enterSession() {
+  const adoptDraft = creatingDraft === session.activeProjectId && session.creation?.status === "ready"
+    && session.current?.session.path === session.creation.path;
+  creatingDraft = preparingSession.value ? session.activeProjectId : undefined;
+  const adoptedPosition = adoptDraft ? dragged.get("draft:root") : undefined;
+  dragged.clear();
+  if (adoptedPosition) dragged.set("draft:root", adoptedPosition);
+  submissions = rememberedSubmissions.get(sessionKey.value) ?? new Map();
+  rememberedSubmissions.set(sessionKey.value, submissions);
+  const restoredLayout = rememberedLayouts.get(sessionKey.value);
+  const restoredGeometry = rememberedGeometry.get(sessionKey.value) ?? new Map();
+  branchOrder.clear();
+  orderSequence = 0;
+  const saved = layout.layout.branchOrders?.[sessionKey.value];
+  if (Array.isArray(saved)) for (const entry of saved) {
+    if (Array.isArray(entry) && typeof entry[0] === "string" && Number.isSafeInteger(entry[1]) && entry[1] !== 0) {
+      branchOrder.set(entry[0], entry[1]);
+      orderSequence = Math.max(orderSequence, Math.abs(entry[1]));
+    }
+  }
+  draftOrder = 0;
+  promptCache.clear();
+  activeSession = sessionKey.value;
+  if (!adoptDraft) draftState.value = emptyDraft();
+  draftParent.value = undefined;
+  if (!adoptDraft) {
+    draftModel.value = undefined;
+    draftThinking.value = undefined;
+  }
+  clearSubmittedDraft();
+  deleteError.value = "";
+  return { restoredLayout, restoredGeometry };
+}
+
+/** The graph's runs, each submitted one pointing at its first turn, with its branch order carried along. */
+function trackSubmittedRuns(previousNodes: Map<string, RenderNode>, restoredGeometry: Map<string, NodeGeometry> | undefined) {
   // Queued follow-ups advance a run's tip; hand off to its first submitted turn.
   const submittedRuns = (session.current?.graph?.runs ?? []).map(run => {
     const submitted = run.requestId ? submissions.get(run.requestId) : undefined;
@@ -372,6 +430,13 @@ function rebuild() {
       else if (to !== from) rememberBranchOrder(to, order, from);
     }
   }
+  return submittedRuns;
+}
+
+function placeNodes(value: SessionProjection, previousNodes: Map<string, RenderNode>,
+  restored: { layout?: Map<string, ManualPosition>; geometry?: Map<string, NodeGeometry>; sizes: Map<string, { width: number; height: number }> },
+  submittedRuns: ReturnType<typeof trackSubmittedRuns>) {
+  const { layout: restoredLayout, geometry: restoredGeometry, sizes: restoredSizes } = restored;
   // Settled positions use the same measured card sizes the pane renders, so
   // lanes track real heights instead of the fixed 280×146 estimate pitch.
   // Unmeasured nodes keep the estimate until Vue Flow reports dimensions; a
@@ -419,21 +484,15 @@ function rebuild() {
     if (position && !dragged.has(pending.message.entryId)) dragged.set(pending.message.entryId, position);
   }
   autoPositions = positions;
-  const placed = { nodes: value.nodes.map(node => ({ ...node, ...positions.get(node.id)!,
+  return { positions, nodes: value.nodes.map(node => ({ ...node, ...positions.get(node.id)!,
     ...dragged.get(node.id),
   })) };
+}
+type Placement = ReturnType<typeof placeNodes>;
+
+function turnCards(value: SessionProjection, placed: Placement, busy: boolean): Node<PromptNodeData>[] {
   const active = new Set(value.activeBranchNodeIds);
-  const children = new Map<string, typeof placed.nodes>();
-  for (const node of placed.nodes) {
-    if (!node.parentId) continue;
-    const siblings = children.get(node.parentId) ?? [];
-    siblings.push(node);
-    children.set(node.parentId, siblings);
-  }
-  // While a submitted prompt is being processed the runtime is busy even though
-  // the streaming flag only lands with the next snapshot, so both gate composing.
-  const busy = !session.current?.graph && Boolean(session.current?.runtime.isStreaming || session.pendingPrompt);
-  const turns: Node<PromptNodeData>[] = placed.nodes.map((node, index) => ({
+  return placed.nodes.map((node, index) => ({
     id: node.id,
     type: "prompt",
     position: { x: node.x, y: node.y },
@@ -472,16 +531,12 @@ function rebuild() {
       deleteBlockedReason: session.deleteBlockedReason,
     }),
   }));
-  const rootDraft = !placed.nodes.length;
-  if (rootDraft) draftParent.value = null;
-  // Graph branches own their submission state. Only the automatic root editor
-  // (or a single-runtime session) follows sends from other input surfaces.
-  const draftSending = Boolean(draftState.value.busy || (!preparingSession.value && (
-    ((rootDraft || !session.current?.graph) && session.pendingPrompt)
-    || (rootDraft && session.current?.graph?.runs.some(run => run.status === "running" && run.pending)))));
+}
+
+function pendingTurnCards(placed: Placement, children: Map<string, Placement["nodes"]>): Node<PromptNodeData>[] {
   // The submitted prompt renders as a result-shaped node showing the agent at
   // work until the real node arrives with the settled snapshot.
-  const pendingTurns = (preparingSession.value ? [] : session.currentPendingPrompts).filter(pending =>
+  return (preparingSession.value ? [] : session.currentPendingPrompts).filter(pending =>
     !pending.requestId || !session.current?.graph?.runs.some(run => run.requestId === pending.requestId)
   ).map((pending): Node<PromptNodeData> => {
     const pendingParent = pending.targetNodeId ? placed.nodes.find(node => node.id === pending.targetNodeId) : undefined;
@@ -521,6 +576,10 @@ function rebuild() {
       },
     };
   });
+}
+
+/** The composer card under the chosen parent, or the root one of an empty session. */
+function draftCard(placed: Placement, children: Map<string, Placement["nodes"]>, rootDraft: boolean, draftSending: boolean) {
   const parent = draftParent.value ? placed.nodes.find((node) => node.id === draftParent.value) : undefined;
   const model = draftModel.value === undefined
     ? parent?.footer?.model ?? session.current?.runtime.model ?? null
@@ -528,7 +587,8 @@ function rebuild() {
   const thinkingLevel = draftThinking.value ?? inheritThinking(draftParent.value);
   const draftId = parent ? `draft:${parent.id}` : "draft:root";
   const siblings = parent ? children.get(parent.id) ?? [] : [];
-  const draft: Node<DraftNodeData> | undefined = (parent || rootDraft) ? {
+  if (!(parent || rootDraft)) return undefined;
+  const draft: Node<DraftNodeData> = {
     id: draftId,
     type: "draft",
     dragHandle: ".draft-drag-handle",
@@ -557,16 +617,12 @@ function rebuild() {
       onCancel: parent ? cancelDraft : undefined,
       onSubmit: submitDraft,
     },
-  } : undefined;
-  const nextNodes: RenderNode[] = [...turns, ...pendingTurns, ...(draft ? [draft] : [])];
-  const nextEdges: Edge[] = value.edges.map((edge) => ({
-    ...edge,
-    class: "",
-  }));
-  for (const pending of pendingTurns)
-    if (pending.data!.node.parentId && positions.has(pending.data!.node.parentId))
-      nextEdges.push({ id: `edge:${pending.id}`, source: pending.data!.node.parentId, target: pending.id, class: "draft-edge", animated: true });
-  if (parent && draft && !draftSending) nextEdges.push({ id: `edge:${draftId}`, source: parent.id, target: draftId, class: "draft-edge", animated: true });
+  };
+  return { node: draft, parent: parent?.id, id: draftId };
+}
+
+/** Cards for queued inputs the graph has admitted but not written as turns yet. */
+function addPendingRunCards(placed: Placement, children: Map<string, Placement["nodes"]>, nextNodes: RenderNode[], nextEdges: Edge[]) {
   const pendingRows = new Map<string | null, number>();
   for (const run of preparingSession.value ? [] : session.current?.graph?.runs ?? []) {
     if (!run.pending || run.status !== "running") continue;
@@ -593,6 +649,9 @@ function rebuild() {
         blockedReason: "graph.blockedStreaming", content: () => ({ user: run.pending!.text, assistant: t("graph.agentRunning"), images: run.pending!.images }), onCompose: () => {} } });
     if (parentId) nextEdges.push({ id: `edge:${id}`, source: parentId, target: id, animated: true });
   }
+}
+
+function markRunningEdges(nextNodes: RenderNode[], nextEdges: Edge[]) {
   // Highlight paths to running turns, including submitted turns awaiting a node.
   // Shared ancestors are visited once, even when multiple branches are running.
   const parents = new Map<string, string | null>(nextNodes
@@ -609,6 +668,9 @@ function rebuild() {
   for (const edge of nextEdges) {
     if (runningPath.has(edge.source) && runningPath.has(edge.target)) edge.class = "running-edge";
   }
+}
+
+function seedGeometry(nextNodes: RenderNode[], previousNodes: Map<string, RenderNode>, restoredSizes: Map<string, { width: number; height: number }>) {
   // Vue Flow treats zero-size, unmeasured nodes as visible everywhere. Supply
   // initial dimensions so opening a large graph never mounts all its cards.
   for (const node of nextNodes) {
@@ -623,20 +685,6 @@ function rebuild() {
       },
     });
   }
-  transientNodeIds = new Set(nextNodes.slice(turns.length).map(node => node.id));
-  layoutBranches(nextNodes, restoredGeometry);
-  const stableNodes = nextNodes.map(node => {
-    const previous = previousNodes.get(node.id);
-    return previous && previous.type === node.type && previous.data === node.data
-      && previous.position.x === node.position.x && previous.position.y === node.position.y ? previous : node;
-  });
-  if (stableNodes.length !== nodes.value.length || stableNodes.some((node, i) => node !== nodes.value[i])) nodes.value = stableNodes;
-  if (nextEdges.length !== edges.value.length || nextEdges.some((edge, i) => {
-    const old = edges.value[i];
-    return !old || edge.id !== old.id || edge.source !== old.source || edge.target !== old.target || edge.class !== old.class || edge.animated !== old.animated;
-  })) edges.value = nextEdges;
-  const ids = new Set(nodes.value.map(node => node.id));
-  for (const id of promptCache.keys()) if (!ids.has(id)) promptCache.delete(id);
 }
 
 function layoutBranches(items: RenderNode[], restored?: Map<string, NodeGeometry>) {
