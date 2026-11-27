@@ -7,7 +7,8 @@ import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/provid
 import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
-import type { ExtensionDialog, SessionSnapshot } from "../src/shared/types.js";
+import type { ExtensionDialog, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
+import { projectId } from "../src/shared/types.js";
 import type { SessionUpdate } from "../src/shared/session-updates.js";
 import { projectSession } from "../src/shared/session.js";
 import { sessionEventDecoder } from "../src/shared/session-updates.js";
@@ -120,6 +121,86 @@ test("switching sessions keeps the other session's live progress for its return"
     received.length = 0;
     await controller.invoke("session.snapshot");
     assert.deepEqual(received, ["A streaming more"], "returning to a session replays its own progress");
+  } finally { controller.dispose(); }
+});
+
+// Open sessions whose snapshots report whatever summary the test last set for their path.
+function hostWithSummaries() {
+  const host = new HostContext(platform);
+  const controller = new MainController(root, platform, host);
+  const summaries = new Map<string, SessionSummary>();
+  const snapshotOf = (path: string): SessionSnapshot => ({
+    session: summaries.get(path)!, entries: [], projection: projectSession([], null), runtime: {} as never,
+    graph: { id: path, epoch: "e", revision: 1, runs: [] },
+  }) as unknown as SessionSnapshot;
+  const runtimes = new Map<string, { emit(event: unknown): void }>();
+  host.createSessionRuntime = entry => {
+    const runtime = { open: async () => {}, snapshot: () => snapshotOf(entry.path), state: () => ({}), close: async () => {},
+      emit: (_event: unknown) => {} };
+    runtimes.set(entry.path, runtime);
+    return runtime as never;
+  };
+  const row = (path: string, firstMessage: string, messageCount = 0): SessionSummary =>
+    ({ id: path, path, cwd: root, created: "", modified: "", messageCount, firstMessage });
+  const inGroups = (groups: { id: string; sessions: SessionSummary[] }[] | undefined, path: string) => groups
+    ?.find(group => group.id === projectId(controller.project!))?.sessions?.find(session => session.path === path);
+  return {
+    host, controller, summaries, snapshotOf, runtimes, row, inGroups,
+    listed: (path: string) => inGroups(controller.projectGroups(), path),
+    remembered: (path: string) => inGroups(controller.settings.projectHistory(), path),
+  };
+}
+
+test("a list broadcast carries an open session as the host last confirmed it, not as it was remembered", async () => {
+  const { host, controller, summaries, snapshotOf, runtimes, row, inGroups, listed, remembered } = hostWithSummaries();
+  // Read the remembered row as each broadcast leaves: b's own write lands milliseconds later.
+  const broadcasts: { shown?: SessionSummary; remembered?: SessionSummary }[] = [];
+  controller.onEvent(event => {
+    if (event.type !== "sessions" || !event.payload.projects) return;
+    broadcasts.push({ shown: inGroups(event.payload.projects, "b.jsonl"), remembered: remembered("b.jsonl") });
+  });
+  try {
+    await controller.registry.open(controller.project!, null, "a.jsonl");
+    await controller.registry.open(controller.project!, null, "b.jsonl");
+    // A listing right after b was created remembers it empty.
+    summaries.set("a.jsonl", row("a.jsonl", "earlier work"));
+    summaries.set("b.jsonl", row("b.jsonl", "(no messages)"));
+    controller.rememberProject([summaries.get("b.jsonl")!, summaries.get("a.jsonl")!]);
+
+    // a's history write is queued first, so it lands while b's is still pending.
+    runtimes.get("a.jsonl")!.emit({ type: "agent", payload: { type: "message_end", graphId: "a.jsonl",
+      message: { role: "assistant", content: [{ type: "text", text: "A settled" }] } } });
+    // b receives its first message: the host confirms the snapshot at once.
+    summaries.set("b.jsonl", row("b.jsonl", "first message", 2));
+    runtimes.get("b.jsonl")!.emit({ type: "sessions", payload: { current: snapshotOf("b.jsonl") } });
+
+    for (const deadline = Date.now() + 5000; !broadcasts.length && Date.now() < deadline;)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(broadcasts.at(-1)?.remembered?.firstMessage, "(no messages)", "b's own history write is still pending");
+    assert.equal(broadcasts.at(-1)?.shown?.firstMessage, "first message",
+      "an open session is listed as the host last confirmed it");
+
+    // b's write lands without a broadcast — it is in view — and its row outlives its entry.
+    host.flushHistoryRefresh();
+    await controller.registry.dispose("b.jsonl");
+    assert.equal(listed("b.jsonl")?.firstMessage, "first message");
+  } finally { controller.dispose(); }
+});
+
+test("a session that moved to another file is listed under the file it moved to", async () => {
+  const { controller, summaries, snapshotOf, runtimes, row, listed } = hostWithSummaries();
+  try {
+    await controller.registry.open(controller.project!, null, "a.jsonl");
+    summaries.set("a.jsonl", row("a.jsonl", "before the move", 2));
+    runtimes.get("a.jsonl")!.emit({ type: "sessions", payload: { current: snapshotOf("a.jsonl") } });
+    // A fork or clone moves the entry; until its runtime confirms a snapshot there, history speaks for the file.
+    controller.registry.rekey(controller.registry.entry("a.jsonl")!, "moved.jsonl");
+    controller.rememberProject([row("moved.jsonl", "(no messages)")]);
+    assert.deepEqual([listed("moved.jsonl")?.path, listed("moved.jsonl")?.firstMessage], ["moved.jsonl", "(no messages)"]);
+
+    summaries.set("moved.jsonl", row("moved.jsonl", "after the move", 4));
+    runtimes.get("a.jsonl")!.emit({ type: "sessions", payload: { current: snapshotOf("moved.jsonl") } });
+    assert.deepEqual([listed("moved.jsonl")?.path, listed("moved.jsonl")?.firstMessage], ["moved.jsonl", "after the move"]);
   } finally { controller.dispose(); }
 });
 

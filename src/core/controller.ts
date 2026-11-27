@@ -326,6 +326,8 @@ export class MainController {
       // the library sidecar is the source of truth, so reapply it here.
       sessions: record.sessions.map((session) => ({
         ...session,
+        // An open session is as the host last confirmed it; its history is written behind a burst.
+        ...this.host.confirmedRow(session.path),
         pinned: pinned.has(session.path) || undefined,
         archived: archivedSessions.has(session.path) || undefined,
         running: (record.project.remote

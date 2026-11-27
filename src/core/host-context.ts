@@ -1,6 +1,6 @@
 import { refreshesSessionSnapshot } from "./session/agent-event-forwarder.js";
 import { join } from "node:path";
-import { projectId, type DesktopEvent, type ProjectInfo, type PromptCustomization, type SessionHistoryWindow, type SessionSnapshot } from "../shared/types.js";
+import { projectId, type DesktopEvent, type ProjectInfo, type PromptCustomization, type SessionHistoryWindow, type SessionSnapshot, type SessionSummary } from "../shared/types.js";
 import { isSessionRunning } from "../shared/session.js";
 import type { Platform } from "./platform.js";
 import { ExtensionDialogs } from "./agent/extension-dialogs.js";
@@ -32,6 +32,8 @@ export class HostContext {
   readonly progress = new ProgressLedger({ isLiveSession: id => !!this.registry.entry(id), viewedGraphId: () => undefined });
   private listeners = new Set<(event: DesktopEvent) => void>();
   private snapshots = new Set<(project: ProjectInfo, snapshot: SessionSnapshot) => void>();
+  /** Each open session's summary as the host last confirmed it, for as long as its entry lives. */
+  private readonly confirmed = new WeakMap<SessionEntry, SessionSummary>();
   private historyRefresh = new Map<SessionEntry, NodeJS.Timeout>();
   private historyRefreshed = new Set<(entry: SessionEntry) => void>();
 
@@ -142,7 +144,22 @@ export class HostContext {
   emit(event: DesktopEvent) { for (const listener of this.listeners) listener(event); }
   /** Session snapshots as the host confirms them: runtime updates, history refreshes and remote replies. */
   onSnapshot(listener: (project: ProjectInfo, snapshot: SessionSnapshot) => void) { this.snapshots.add(listener); }
-  publishSnapshot(project: ProjectInfo, snapshot: SessionSnapshot) { for (const listener of this.snapshots) listener(project, snapshot); }
+  publishSnapshot(project: ProjectInfo, snapshot: SessionSnapshot) {
+    const entry = this.registry.entry(snapshot.session.path);
+    if (entry) this.confirmed.set(entry, snapshot.session);
+    for (const listener of this.snapshots) listener(project, snapshot);
+  }
+  /**
+   * An open session's row as the host last confirmed it. History is written
+   * behind a burst, so a list published meanwhile would otherwise show the
+   * session as it was remembered before the burst. An entry that moved to
+   * another file has confirmed nothing at that path yet.
+   */
+  confirmedRow(path: string): SessionSummary | undefined {
+    const entry = this.registry.entry(path);
+    const confirmed = entry && this.confirmed.get(entry);
+    return confirmed?.path === path ? confirmed : undefined;
+  }
   /** A scheduled history write landed for a session. */
   onHistoryRefreshed(listener: (entry: SessionEntry) => void) {
     this.historyRefreshed.add(listener);

@@ -356,6 +356,9 @@ export function createSessionRoutes(view: SessionView) {
         // Renames go through the owning runtime; a static append would race
         // the background session's own writes.
         renamed = await resolved.entry.runtime.control({ action: "setName", name }) as SessionSnapshot;
+        // A list shows an open session as the host last confirmed it; nothing
+        // else confirms the rename before the runtime's next snapshot.
+        view.host.publishSnapshot(resolved.entry.project, renamed);
         if (view.registry.isActive(resolved.entry)) view.current = renamed;
       }
       else {
