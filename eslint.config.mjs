@@ -3,10 +3,18 @@ import tsParser from "@typescript-eslint/parser";
 import vueParser from "vue-eslint-parser";
 
 const platformLayers = "cli|core|electron|host|installer|preload|server";
+/** Layers that also run on a plain Node host: the standalone host and the CLI. */
+const nodeLayers = "cli|core|host|installer|server|shared";
 const outsideLayer = (layers, message) => ({
   regex: `^(?:\\.\\./)+(?:${layers})(?:/|$)`,
   message,
 });
+const nodeBuiltins = (message) => [...new Set(builtinModules)].map((name) => ({ name, message }));
+const rendererMessage = "Use the typed preload bridge for host operations.";
+const electronMessage =
+  "Only the desktop shell and its preload import Electron; this source also runs on a plain Node host.";
+const sharedNodeMessage =
+  "Shared modules also load in the renderer; Node builtins belong to a host layer.";
 
 export default [
   {
@@ -42,14 +50,11 @@ export default [
       "no-restricted-imports": [
         "error",
         {
-          paths: [...new Set(["electron", ...builtinModules])].map((name) => ({
-            name,
-            message: "Use the typed preload bridge for host operations.",
-          })),
+          paths: [{ name: "electron", message: rendererMessage }, ...nodeBuiltins(rendererMessage)],
           patterns: [
             {
               regex: "^(?:node:|electron/|@earendil-works/)",
-              message: "Use the typed preload bridge for host operations.",
+              message: rendererMessage,
             },
             outsideLayer(
               platformLayers,
@@ -61,12 +66,26 @@ export default [
     },
   },
   {
+    files: [`src/{${nodeLayers.split("|").join(",")}}/**/*.ts`],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [{ name: "electron", message: electronMessage }],
+          patterns: [{ regex: "^electron/", message: electronMessage }],
+        },
+      ],
+    },
+  },
+  {
     files: ["src/shared/**/*.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
         {
+          paths: nodeBuiltins(sharedNodeMessage),
           patterns: [
+            { regex: "^node:", message: sharedNodeMessage },
             outsideLayer(
               `${platformLayers}|renderer`,
               "Shared modules cannot depend on an application layer.",

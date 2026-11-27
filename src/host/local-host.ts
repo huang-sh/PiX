@@ -13,7 +13,7 @@ import { eventStream, listen, WebSocketPeer } from "../core/websocket-peer.js";
 import { PIX_HOST_VERSION } from "../shared/remote-protocol.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress, type HostEvent, type LocalRequest, type PlatformReply } from "../shared/host-protocol.js";
 import type { DesktopEvent } from "../shared/types.js";
-import { sessionImageEncoder } from "../shared/session-images.js";
+import { sessionImageEncoder } from "./session-images.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
 import { debugLog, monitorLoopDelay } from "../core/debug-log.js";
 

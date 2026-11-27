@@ -1,5 +1,5 @@
-import type { RawSessionEntry, SessionImage, SessionSnapshot } from "./types.js";
-import { isPromptImage } from "./images.js";
+import type { RawSessionEntry, SessionImage, SessionSnapshot } from "../shared/types.js";
+import { isPromptImage } from "../shared/images.js";
 import { createHash } from "node:crypto";
 
 /** Keep SDK/persisted data intact; only desktop history crosses the wire as references. */

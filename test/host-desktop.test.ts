@@ -19,7 +19,7 @@ import type { Platform } from "../src/core/platform.js";
 import { projectId, type DesktopEvent, type ProjectInfo, type RawSessionEntry, type SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
 import { sessionEventDecoder, sessionEventEncoder, type SessionUpdate } from "../src/shared/session-updates.js";
-import { sessionImageEncoder } from "../src/shared/session-images.js";
+import { sessionImageEncoder } from "../src/host/session-images.js";
 import { agentMessageContent } from "../src/shared/agent-stream.js";
 
 async function until(check: () => boolean) {

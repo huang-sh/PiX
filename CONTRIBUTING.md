@@ -36,14 +36,36 @@ Also:
 - User-facing strings live in `src/renderer/i18n/` (one domain file per feature area, each holding both locales) and must be updated in both Chinese and English. A new domain file also has to be registered — add it to `DomainModules` and to the seed object in `index.ts`, both enforced by the type checker — and end with `acceptDomainUpdate(en)` like its siblings so it hot-updates itself.
 - Follow [AGENTS.md](AGENTS.md): fix root causes, and remove obsolete code and outdated comments.
 
+## Layering
+
+`src/core` is the engine — sessions, the graph, Pixie, remote workspaces — and belongs to no
+process: it never imports Electron, and its hosts hand it a `Platform` for native calls.
+Inside it, `agent/` wraps the Pi SDK, `graph/`, `pixie/`, `archive/` and `remote/` are features,
+`routes/` holds the route tables, `session/` and `usage/` the bookkeeping; the modules at its
+root serve all of them. The other directories are the entry points that run it:
+
+- `src/electron` is the desktop shell (windows, tray, updates, install) and the adapter that
+  relays a window to the local host.
+- `src/host` is the local host process, which keeps sessions alive across windows, and the
+  client the shell, the CLI and the installer use to reach it.
+- `src/server` is the same engine serving one project on an SSH or WSL host.
+- `src/cli` is the `pix` terminal client; `src/installer` is the helper an installer runs to
+  quit a running PiX before replacing its files.
+- `src/shared` holds wire contracts and pure logic the renderer also runs, so it imports no
+  Node built-in and no layer above it.
+
+The renderer reaches a host only through `api.ts` and the preload bridge. `npm run lint` and
+`test/architecture.test.ts` hold these boundaries; a change that needs a new exception is
+usually a module in the wrong layer.
+
 ## Testing Notes
 
 `npm run build:test` incrementally emits the Node test runtime to `out-test`.
 `npm run test:node` and `npm run test:renderer` can run independently.
 `npm run typecheck` also checks the Node test sources. CI runs it in the quality job.
 
-ESLint checks TypeScript, Vue and JavaScript and enforces imports around the renderer,
-preload and shared modules. Use `npm run format` to format the repository or
+ESLint checks TypeScript, Vue and JavaScript and enforces the imports described under
+[Layering](#layering). Use `npm run format` to format the repository or
 `npx prettier --write <files>` for individual changes. CI checks formatting on the
 tooling files covered by `npm run format:check`.
 

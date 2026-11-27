@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sessionImageEncoder } from "../src/shared/session-images.js";
+import { sessionImageEncoder } from "../src/host/session-images.js";
 import { projectSession } from "../src/shared/session.js";
 import { validatePromptImages } from "../src/shared/images.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
