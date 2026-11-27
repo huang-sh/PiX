@@ -19,7 +19,7 @@ import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_PROMPT_IMAGES, imageDataUrl, val
 import { useRunCommand } from "../composables/useRunCommand";
 import { composerSubmission, type ComposerDraft } from "../lib/composer-submission";
 import { createImeGuard, describeCommand, filterSlashCommands, matchSlashTrigger } from "../lib/slash";
-import { MAX_PROMPT_FILES, promptFilePath, type PromptFile } from "../lib/prompt-files";
+import { MAX_PROMPT_FILES, promptFilePath } from "../lib/prompt-files";
 import { useLayoutStore } from "../stores/layout";
 import { useSettingsStore } from "../stores/settings";
 import { useSessionStore } from "../stores/session";

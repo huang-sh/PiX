@@ -74,7 +74,7 @@ export class WslHostClient {
     readonly hello: HostHello,
     readonly handle: HostHandle,
     /** An SSH child carries the tunnel: its exit ends the link. */
-    private readonly childIsTransport = false,
+    childIsTransport = false,
     /** True when this client attached to a host an earlier link started. */
     readonly reattached = false,
   ) {

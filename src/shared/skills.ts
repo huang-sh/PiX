@@ -11,10 +11,6 @@ export const MAX_SKILL_DESCRIPTION_LENGTH = 1024;
 /** PiX refuses to write a skill document larger than this. */
 export const MAX_SKILL_BYTES = 128 * 1024;
 
-export type SkillScope = "user" | "project" | "temporary";
-/** Scopes a skill can be created in; the rest are discovered from elsewhere. */
-export type SkillWriteScope = "user" | "project";
-
 export type SkillNameError = "name-required" | "name-too-long" | "name-invalid";
 export type SkillDisplayNameError = "name-required" | "name-slug-empty";
 export type SkillDescriptionError = "description-required" | "description-too-long";

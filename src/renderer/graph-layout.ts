@@ -1,11 +1,5 @@
 import type { GraphNode } from "../shared/types.js";
 export type BranchDirection = "up" | "down";
-export interface PositionedNode extends GraphNode {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
 type LayoutNode = Pick<GraphNode, "id" | "parentId" | "timestamp" | "depth">;
 type LayoutBox = { id: string; parentId: string | null; x: number; y: number; width: number; height: number };
 export type NodeGeometry = Pick<LayoutBox, "x" | "y" | "width" | "height">;

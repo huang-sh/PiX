@@ -5,7 +5,6 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, ex
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { parse as parseYaml } from "yaml";
 import { readProjectMemory } from "../src/core/pixie/project-memory.js";

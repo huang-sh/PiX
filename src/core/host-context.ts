@@ -1,7 +1,7 @@
 import { refreshesSessionSnapshot } from "./session/agent-event-forwarder.js";
 import { join } from "node:path";
 import { projectId, type DesktopEvent, type ProjectInfo, type PromptCustomization, type SessionHistoryWindow, type SessionSnapshot } from "../shared/types.js";
-import { isSessionRunning, projectSession } from "../shared/session.js";
+import { isSessionRunning } from "../shared/session.js";
 import type { Platform } from "./platform.js";
 import { ExtensionDialogs } from "./agent/extension-dialogs.js";
 import { taskHistoryWindow } from "./pixie/pixie-tasks.js";

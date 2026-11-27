@@ -7,7 +7,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
-import { SessionManager, convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
 import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
 import { PromptAdmissionRejected } from "../src/shared/request-status.js";
