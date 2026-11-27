@@ -71,27 +71,13 @@ export async function serveLocalHost() {
   // messages flow, the sampled delay shows what a busy host postpones.
   const loop = monitorLoopDelay(line => debugLog("host: event loop delay", line));
   const workActivity = async (includeRemote = true) => {
-    const inspected = new Map(await Promise.all([...controllers].map(async controller => {
-      const terminalRevision = controller.shell.terminalRevision;
-      const remoteRevision = controller.pool.activityRevision;
-      const [terminal, remote] = await Promise.all([controller.shell.terminalWork(),
-        includeRemote ? controller.pool.activity() : undefined]);
-      return [controller, { terminalRevision, remoteRevision, terminal, remote }] as const;
-    })));
-    return [...controllers].reduce((counts, controller) => {
-      const sample = inspected.get(controller);
-      const terminal = sample?.terminalRevision === controller.shell.terminalRevision
-        ? sample.terminal : { commands: 0, unknown: controller.shell.terminals.size };
-      const hasRemote = includeRemote && controller.pool.hasConnectedClients;
-      const remote = hasRemote
-        ? sample?.remote ?? { running: 0, commands: 0, unknown: 0 }
-        : { running: 0, commands: 0, unknown: 0 };
-      const remoteUnknown = hasRemote && sample?.remoteRevision !== controller.pool.activityRevision
-        ? Math.max(remote.unknown, 1) : remote.unknown;
-      return { commands: counts.commands + controller.shell.running.size + terminal.commands + remote.commands,
-        terminals: counts.terminals + controller.shell.terminals.size,
-        terminalUnknown: counts.terminalUnknown + terminal.unknown,
-        remoteRunning: counts.remoteRunning + remote.running, remoteUnknown: counts.remoteUnknown + remoteUnknown };
+    const scanned = new Map(await Promise.all([...controllers].map(async controller =>
+      [controller, await controller.scanWork(includeRemote)] as const)));
+    return [...controllers].reduce((total, controller) => {
+      const work = controller.workActivity(scanned.get(controller), includeRemote);
+      return { commands: total.commands + work.commands, terminals: total.terminals + work.terminals,
+        terminalUnknown: total.terminalUnknown + work.terminalUnknown, remoteRunning: total.remoteRunning + work.remoteRunning,
+        remoteUnknown: total.remoteUnknown + work.remoteUnknown };
     }, { commands: 0, terminals: 0, terminalUnknown: 0, remoteRunning: 0, remoteUnknown: 0 });
   };
   const frame = eventStream();

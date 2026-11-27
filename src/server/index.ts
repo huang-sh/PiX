@@ -103,15 +103,9 @@ async function serve() {
   }, true);
   let shuttingDown = false;
   const activity = async (): Promise<HostActivity> => {
-    const revision = controller.shell.terminalRevision;
-    const inspected = await controller.shell.terminalWork();
-    // Even an empty scan yields: another frame can create or write a
-    // terminal before this snapshot is used to admit shutdown.
-    const terminal = revision === controller.shell.terminalRevision
-      ? inspected : { commands: 0, unknown: controller.shell.terminals.size };
+    const work = await controller.workActivity(await controller.scanWork());
     return { running: controller.registry.runningPaths().size, pending: controller.hasPendingWork,
-      commands: controller.shell.running.size + terminal.commands,
-      terminals: controller.shell.terminals.size, terminalUnknown: terminal.unknown };
+      commands: work.commands, terminals: work.terminals, terminalUnknown: work.terminalUnknown };
   };
   const shutdown = async (acknowledge?: () => Promise<void>) => {
     if (shuttingDown) return;

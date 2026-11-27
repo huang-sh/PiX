@@ -36,6 +36,21 @@ import { SettingsService } from "./settings.js";
 import { ShellService } from "./shell-service.js";
 import { WorkspaceService } from "./workspace-service.js";
 
+/** Work a host reports before a stop: this view's shell, and the remote workspaces it pools. */
+export interface WorkActivity {
+  commands: number;
+  terminals: number;
+  terminalUnknown: number;
+  remoteRunning: number;
+  remoteUnknown: number;
+}
+interface WorkSample {
+  terminalRevision: number;
+  remoteRevision: number | undefined;
+  terminal: { commands: number; unknown: number };
+  remote?: { running: number; commands: number; unknown: number };
+}
+
 export class MainController {
   readonly host: HostContext;
   readonly sharedView: boolean;
@@ -69,6 +84,38 @@ export class MainController {
   viewRequest = 0;
   get hasPendingWork() { return this.host.hasPendingWork; }
   listeners = new Set<(e: DesktopEvent) => void>();
+  /**
+   * Starts the scans that decide whether this view may stop: its shell's child
+   * processes and those of its connected remote workspaces. A remote project
+   * host has no pool of its own. Settle the scans with workActivity.
+   */
+  scanWork(includeRemote = true) {
+    const terminalRevision = this.shell.terminalRevision;
+    const remoteRevision = this.remotePool?.activityRevision;
+    return Promise.all([this.shell.terminalWork(), includeRemote ? this.remotePool?.activity() : undefined])
+      .then(([terminal, remote]) => ({ terminalRevision, remoteRevision, terminal, remote }));
+  }
+  /**
+   * Every scan yields, so a terminal or remote workspace another frame created
+   * or touched while the caller waited on more scans counts as unverified
+   * rather than idle. A view without a sample was not scanned at all.
+   */
+  workActivity(sample: WorkSample | undefined, includeRemote = true): WorkActivity {
+    const terminal = sample?.terminalRevision === this.shell.terminalRevision
+      ? sample.terminal : { commands: 0, unknown: this.shell.terminals.size };
+    const pooled = Boolean(includeRemote && this.remotePool?.hasConnectedClients);
+    const remote = pooled
+      ? sample?.remote ?? { running: 0, commands: 0, unknown: 0 }
+      : { running: 0, commands: 0, unknown: 0 };
+    return {
+      commands: this.shell.running.size + terminal.commands + remote.commands,
+      terminals: this.shell.terminals.size,
+      terminalUnknown: terminal.unknown,
+      remoteRunning: remote.running,
+      remoteUnknown: pooled && sample?.remoteRevision !== this.remotePool?.activityRevision
+        ? Math.max(remote.unknown, 1) : remote.unknown,
+    };
+  }
   /** Progress baselines of background runs, replayed when their session returns to view. */
   readonly progress = new ProgressLedger({
     isLiveSession: (id) => Boolean(this.registry.entry(id)),
