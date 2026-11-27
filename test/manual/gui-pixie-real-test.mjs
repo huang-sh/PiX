@@ -140,21 +140,26 @@ async function testOrderWorkflow() {
   assert.ok(!completed.snapshot.projection.messages.some(m=>m.role==='user'&&m.text.includes('<delegation_event>')));
   result.checks.contextRestoredViaHiddenEvent=true;
   await delay(500); result.completedScreenshot=await cdp.shot('02-completed');
+  // The task list shows each delegated session once, led by its newest delegation.
+  const newest = [...new Set(tasks.map(task => task.target.session))]
+    .map(session => tasks.findLast(task => task.target.session === session));
   if (!await cdp.evaluate(`document.querySelector('[data-pixie-tasks]')?.checkVisibility()`))
     await cdp.click('[data-action="pixie-tasks"]');
   await until(() => cdp.evaluate(`(() => {
     const identifiers = Array.from(document.querySelectorAll('[data-pixie-tasks] [data-pixie-task]'),
       row => row.getAttribute('data-pixie-task'));
-    const expected = ${JSON.stringify(tasks.map(task => task.id))};
+    const expected = ${JSON.stringify(newest.map(task => task.id))};
     return identifiers.length === expected.length && expected.every(id => identifiers.includes(id));
   })()`));
-  await cdp.click(`[data-pixie-task=${JSON.stringify(original.id)}]`);
+  result.checks.taskListListsEachDelegatedSessionOnce = true;
+  const latest = newest.find(task => task.target.session === original.target.session);
+  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
   await until(async () => {
     const x = await state();
-    return x.current === original.target.session && x.nodes?.length >= 2
-      && await cdp.evaluate(`${pinia}._s.get('session').focusedNode`) === tasks[0].nodeId;
+    return x.current === latest.target.session && x.nodes?.length >= 2
+      && await cdp.evaluate(`${pinia}._s.get('session').focusedNode`) === latest.nodeId;
   });
-  result.checks.taskListOpensExactDelegation = true;
+  result.checks.taskListOpensTheSessionAtItsNewestDelegation = true;
   const graph = await cdp.evaluate(`JSON.parse(JSON.stringify(${pinia}._s.get('session').current))`); save('graph.json',graph);
   const { entries: executionEntries, calls: toolCalls } = graphToolEvidence(graph);
   save('tool-calls.json',toolCalls);

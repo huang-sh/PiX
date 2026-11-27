@@ -9,6 +9,8 @@ import Button from "../../components/ui/Button.vue";
 
 const props = defineProps<{
   tasks: readonly PixieTaskRow[];
+  /** Names the delegated session a destination points at. */
+  canvasName: (destination: DelegationDestination) => string;
   conversationId?: string;
   loading?: boolean;
   error?: string;
@@ -27,14 +29,47 @@ const statusIcons = {
   uncertain: CircleQuestionMark,
   cancelled: CircleSlash,
 };
+type State = keyof typeof statusIcons;
+type ScopedTask = PixieTaskRow & { destination: DelegationDestination };
 
-function taskStatus(task: PixieTaskRow): keyof typeof statusIcons {
+// A row without a destination names no session.
+const scoped = (task: PixieTaskRow): task is ScopedTask => Boolean(task.destination);
+
+function taskStatus(task: PixieTaskRow): State {
   if (task.state === "submitting") return "queued";
   if (task.state === "settled") return task.error ? "failed" : "completed";
   return task.state;
 }
 
-const rows = computed(() => props.tasks.map(task => ({ task, state: taskStatus(task) })));
+// One row per delegated session, newest session first. Tasks arrive newest
+// first; a session speaks through its live delegation — running before
+// queued — and otherwise through its newest one.
+const rows = computed(() => {
+  const sessions = new Map<string, ScopedTask[]>();
+  for (const task of props.tasks) {
+    if (!scoped(task)) continue;
+    const key = JSON.stringify([task.destination.projectId, task.destination.sessionPath]);
+    const tasks = sessions.get(key);
+    if (tasks) tasks.push(task);
+    else sessions.set(key, [task]);
+  }
+  return [...sessions].map(([key, tasks]) => {
+    const live = (state: State) => tasks.find(task => taskStatus(task) === state);
+    const lead = live("running") ?? live("queued") ?? tasks[0]!;
+    return {
+      key,
+      state: taskStatus(lead),
+      count: tasks.length,
+      name: props.canvasName(lead.destination),
+      // One line per delegation: its purpose, state and error.
+      delegations: tasks.map(task => {
+        const status = taskStatus(task);
+        return `${task.purpose} — ${t(`pixie.taskState.${status}`)}${task.error ? `\n${task.error}` : ""}`;
+      }).join("\n"),
+      destination: lead.destination,
+    };
+  });
+});
 
 const open = computed(() => manualOpen.value ?? (rows.value.length > 0));
 watch(() => props.conversationId, () => { manualOpen.value = undefined; });
@@ -74,22 +109,22 @@ function close(event: KeyboardEvent) {
         {{ t(loading ? "pixie.tasksLoading" : "pixie.tasksEmpty") }}
       </p>
       <ul v-if="rows.length" class="tasks-list">
-        <li v-for="{ task, state } in rows" :key="task.id">
+        <li v-for="row in rows" :key="row.key">
           <button
-            type="button" class="pixie-task-row"
-            :title="task.error ? `${task.purpose}\n${task.error}` : task.purpose"
-            :data-pixie-task="task.id" :data-task-state="state" :disabled="!task.destination"
-            @click="task.destination && emit('open', task.destination)"
+            type="button" class="pixie-canvas-row"
+            :title="row.delegations"
+            :data-pixie-task="row.destination.taskId" :data-task-state="row.state"
+            @click="emit('open', row.destination)"
           >
             <component
-              :is="statusIcons[state]" :size="15" class="task-status-icon"
-              :class="{ spin: state === 'running' }" aria-hidden="true"
+              :is="statusIcons[row.state]" :size="15" class="task-status-icon"
+              :class="{ spin: row.state === 'running' }" aria-hidden="true"
             />
             <span class="task-copy">
-              <strong>{{ task.purpose }}</strong>
-              <small>{{ t(`pixie.taskState.${state}`) }}</small>
+              <strong>{{ row.name }}</strong>
+              <small>{{ t(`pixie.taskState.${row.state}`) }}<template v-if="row.count > 1"> · {{ t("pixie.taskCount", { n: row.count }) }}</template></small>
             </span>
-            <ChevronRight v-if="task.destination" :size="13" class="task-arrow" aria-hidden="true" />
+            <ChevronRight :size="13" class="task-arrow" aria-hidden="true" />
           </button>
         </li>
       </ul>
@@ -126,7 +161,7 @@ function close(event: KeyboardEvent) {
 }
 .tasks-card-body { min-height: 0; padding-top: 3px; overflow: auto; overscroll-behavior: contain; }
 .tasks-list { margin: 0; padding: 0; list-style: none; }
-.pixie-task-row {
+.pixie-canvas-row {
   display: grid;
   grid-template-columns: 15px minmax(0, 1fr) 13px;
   align-items: center;
@@ -137,8 +172,8 @@ function close(event: KeyboardEvent) {
   border-radius: 8px;
   text-align: left;
 }
-.pixie-task-row:enabled:hover { background: var(--muted-surface); }
-.pixie-task-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pixie-canvas-row:hover { background: var(--muted-surface); }
+.pixie-canvas-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .task-copy { display: grid; min-width: 0; }
 .task-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-status-icon, .task-copy small { color: var(--muted); }

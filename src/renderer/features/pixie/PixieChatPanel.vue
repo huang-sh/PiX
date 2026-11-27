@@ -415,6 +415,7 @@ watch([scroll, content], ([root, inner]) => {
       ><PanelRight :size="16" aria-hidden="true" /></Button>
       <PixieTaskList
         :tasks="pixie.tasks"
+        :canvas-name="canvasName"
         :conversation-id="pixie.snapshot?.session.id"
         :loading="pixie.tasksLoading"
         :error="pixie.tasksError"

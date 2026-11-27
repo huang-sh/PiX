@@ -243,24 +243,23 @@ try {
   result.completedScreenshot = await cdp.shot('03-completed');
   if (!await cdp.evaluate(`document.querySelector('[data-pixie-tasks]')?.checkVisibility()`))
     await cdp.click('[data-action="pixie-tasks"]');
+  // Both delegations share one canvas, so it gets a single row led by its newest delegation.
+  const latest = tasks.at(-1);
   await until(() => cdp.evaluate(`(() => {
     const list = document.querySelector('#pixie-chat-panel [data-pixie-tasks]');
     const rows = Array.from(list?.querySelectorAll('[data-pixie-task]') ?? []);
-    const taskIds = ${JSON.stringify(tasks.map(task => task.id))};
-    return list?.checkVisibility() && rows.length === taskIds.length
-      && taskIds.every(id => rows.some(row => row.getAttribute('data-pixie-task') === id))
-      && rows.every(row => row.getAttribute('data-task-state') === 'completed')
+    return list?.checkVisibility() && rows.length === 1
+      && rows[0].getAttribute('data-pixie-task') === ${JSON.stringify(latest.id)}
+      && rows[0].getAttribute('data-task-state') === 'completed'
       && !document.querySelector('#navigator-panel')?.checkVisibility();
   })()`));
-  result.checks.taskListShowsBothTasksInOneCanvasAndExcludesManualCanvas = true;
-  for (const task of tasks) {
-    await cdp.click(`[data-pixie-task=${JSON.stringify(task.id)}]`);
-    await until(async () => (await state()).current === task.target.session
-      && await cdp.evaluate(`${pinia}._s.get('session').focusedNode`) === task.nodeId && await previewIs(true));
-    await cdp.click(previewToggle);
-    await until(() => previewIs(false));
-  }
-  result.checks.taskListOpensExactNodes = true;
+  result.checks.taskListShowsTheCanvasOnceAndExcludesManualCanvas = true;
+  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
+  await until(async () => (await state()).current === latest.target.session
+    && await cdp.evaluate(`${pinia}._s.get('session').focusedNode`) === latest.nodeId && await previewIs(true));
+  await cdp.click(previewToggle);
+  await until(() => previewIs(false));
+  result.checks.taskListOpensTheCanvasAtItsNewestDelegation = true;
   result.checks.taskClickReopensClosedPreview = true;
   const graph = await state();
   assert.ok(graph.nodes.some(node => node.title.includes('GUI_CANVAS_QUEUE') && node.parentId === tasks[0].nodeId));
@@ -295,9 +294,9 @@ try {
   await cdp.click('[data-pixie-sessions] .pixie-session:not(.active)');
   await until(async () => { const x = await state(); return !x.running && x.messages?.some(m => m.includes('GUI_ASYNC')); });
   await until(() => cdp.evaluate(`Array.from(document.querySelectorAll('[data-pixie-task]'))
-    .some(row => row.getAttribute('data-pixie-task') === ${JSON.stringify(original.id)})`));
+    .some(row => row.getAttribute('data-pixie-task') === ${JSON.stringify(latest.id)})`));
   await until(() => previewIs(false));
-  await cdp.click(`[data-pixie-task=${JSON.stringify(original.id)}]`);
+  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
   await until(() => previewIs(true));
   result.checks.taskListFollowsPixieConversation = true;
   result.checks.historySwitchRestoresConversation = true;
