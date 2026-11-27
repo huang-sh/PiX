@@ -14,7 +14,7 @@ import { BackgroundArchive, pixConversationArchiveExtension } from "../archive/e
 import { GraphFiles, type BranchRecord, type GraphRequestReceipt } from "./graph-files.js";
 import { durableWrite } from "../durable-write.js";
 import { encodeSession, parseStrict, readStrict, validateSessionData, type SessionData } from "../session/session-codec.js";
-import { projectSession, promptRecall, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, windowEntries } from "../../shared/session.js";
+import { projectSession, promptRecall, SNAPSHOT_WINDOW_BYTES, searchGraphNodeIds, turnNodeId, userEntryOf, windowEntries } from "../../shared/session.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
 import type { AgentControl, DesktopEvent, GraphNode, RawSessionEntry, RuntimeModel, RuntimeState, SessionProjection, SessionSnapshot } from "../../shared/types.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../../shared/types.js";
@@ -71,7 +71,7 @@ function snapshotParent(id: string, entries: Map<string, RawSessionEntry>): stri
   let entry = entries.get(id);
   while (entry && !seen.has(entry.id)) {
     seen.add(entry.id);
-    if (entry.type === "message" && (entry.message as { role?: string })?.role === "user") return `turn:${entry.id}`;
+    if (entry.type === "message" && (entry.message as { role?: string })?.role === "user") return turnNodeId(entry.id);
     entry = entry.parentId ? entries.get(entry.parentId) : undefined;
   }
   return null;
@@ -396,7 +396,7 @@ export class GraphRuntime {
       this.requestNodes.set(projection, cached);
     }
     const node = cached.node;
-    return node ? { nodeId: `turn:${canonical(node.userEntryId)}`, leafId: canonical(node.leafEntryId) } : {};
+    return node ? { nodeId: turnNodeId(canonical(node.userEntryId)), leafId: canonical(node.leafEntryId) } : {};
   }
   requestStatus(requestId: string): GraphRequestStatus | undefined {
     const graph = this.graph;
@@ -470,9 +470,9 @@ export class GraphRuntime {
         continue;
       }
       const node = snap.projection.activeNodeId;
-      const ownNode = record.status !== "prepared" && node && !Object.hasOwn(record.inherited, node.slice(5))
-        && (!worker.work || !worker.before?.has(node.slice(5)));
-      const nodeId = ownNode ? `turn:${this.graph.canonical(record, node!.slice(5))}` : null;
+      const ownNode = record.status !== "prepared" && node && !Object.hasOwn(record.inherited, userEntryOf(node))
+        && (!worker.work || !worker.before?.has(userEntryOf(node)));
+      const nodeId = ownNode ? turnNodeId(this.graph.canonical(record, userEntryOf(node!))) : null;
       const running = Boolean(worker?.work || record.status === "prepared");
       if (running && nodeId) active.add(nodeId);
       const request = record.requestId && this.requestEvidence(worker.pi, snap.projection, record.requestId, record);
@@ -818,7 +818,7 @@ export class GraphRuntime {
     // copy the parent's full transcript, not the window the wire carries.
     const parentEntries = this.fullEntriesOf(parentId, parent);
     if (!input.forceFork && parentRecord && !parentRecord.error && !this.workers.get(parentId)?.work && parent.projection.activeNodeId
-      && input.nodeId === `turn:${graph.canonical(parentRecord, parent.projection.activeNodeId.slice(5))}`) {
+      && input.nodeId === turnNodeId(graph.canonical(parentRecord, userEntryOf(parent.projection.activeNodeId)))) {
       parentRecord.requestId = input.requestId; parentRecord.request = input; parentRecord.runId = randomUUID();
       return this.launchBranch(parentRecord, input, node?.footer?.model ?? parent.runtime.model, node?.footer?.thinkingLevel ?? parent.runtime.thinkingLevel);
     }

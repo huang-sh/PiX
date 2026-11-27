@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { GraphNode, RawSessionEntry, RuntimeState, SessionProjection, SessionSnapshot, SessionSummary } from "../../shared/types.js";
-import { projectSession } from "../../shared/session.js";
+import { projectSession, turnNodeId, userEntryOf } from "../../shared/session.js";
 import { GraphFiles } from "./graph-files.js";
 import { debugLog } from "../debug-log.js";
 
@@ -96,8 +96,8 @@ export class GraphSnapshotCache {
           const rawEntryIds = source.rawEntryIds.map(canonical).filter(entryId => index.has(entryId));
           // A crash can leave only a prompt or an unanswered tool call. The SDK
           // handles that history on the next prompt; only live runs block forks.
-          const node: GraphNode = { ...source, id: `turn:${canonical(source.userEntryId)}`, userEntryId: canonical(source.userEntryId),
-            parentId: source.parentId ? `turn:${canonical(source.parentId.slice(5))}` : null,
+          const node: GraphNode = { ...source, id: turnNodeId(canonical(source.userEntryId)), userEntryId: canonical(source.userEntryId),
+            parentId: source.parentId ? turnNodeId(canonical(userEntryOf(source.parentId))) : null,
             rawEntryIds, leafEntryId: rawEntryIds.at(-1) ?? canonical(source.userEntryId), branchId: id, running: false,
             forkable: true };
           const prior = previous.get(node.id);

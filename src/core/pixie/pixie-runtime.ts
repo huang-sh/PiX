@@ -6,7 +6,7 @@ import { PIXIE_DEFAULT_TOOLS, type CanvasCommand } from "../../shared/pixie-tool
 import type { DesktopEvent, PixiePromptCustomization, PixieSettings, PromptImage, ProjectInfo, RawSessionEntry, RuntimeState, SessionSnapshot, SessionSummary } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
 import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
-import { parseSessionJsonl, projectSession, summarizeSession } from "../../shared/session.js";
+import { parseSessionJsonl, projectSession, summarizeSession, turnNodeId } from "../../shared/session.js";
 import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../../shared/pixie-prompt.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
@@ -685,7 +685,7 @@ export class PixieRuntime {
     projection.messages = projection.messages.flatMap(message => {
       const entry = byId.get(message.entryId);
       if (entry?.type === "custom_message" && entry.display === false) {
-        eventTurn = `turn:${entry.id}`;
+        eventTurn = turnNodeId(entry.id);
         return [];
       }
       if (message.role === "user") eventTurn = undefined;

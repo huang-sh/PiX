@@ -6,7 +6,7 @@ import { hostname } from "node:os";
 import { GIT_BRANCH_CUSTOM_TYPE, NODE_FOOTER_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE, type RawSessionEntry, type PromptImage, type PromptOverrideInput } from "../../shared/types.js";
 import { FILE_CHANGE_CUSTOM_TYPE } from "../../shared/file-changes.js";
 import { debugLog } from "../debug-log.js";
-import { projectSession, promptDisplayTextMap, windowEntries } from "../../shared/session.js";
+import { projectSession, promptDisplayTextMap, turnNodeId, userEntryOf, windowEntries } from "../../shared/session.js";
 import type { GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
 import { encodeSession, parseStrict, readStrict, regularGraphFile, samePersistedValue, validateSessionData, type SessionData } from "../session/session-codec.js";
@@ -70,7 +70,7 @@ function requestTurn(entries: RawSessionEntry[], receipt: GraphRequestReceipt) {
     if (role(entry) === "assistant") assistant = entry.message as typeof assistant;
   }
   const prefix = !receipt.branchId || receipt.branchId === "main" ? "" : `${receipt.branchId}:`;
-  return { nodeId: `turn:${prefix}${user.id}`, leafId: prefix + leafId, aborted: assistant?.stopReason === "aborted",
+  return { nodeId: turnNodeId(`${prefix}${user.id}`), leafId: prefix + leafId, aborted: assistant?.stopReason === "aborted",
     ...(assistant?.stopReason === "error" || assistant?.stopReason === "aborted"
       ? { error: assistant.errorMessage ?? (assistant.stopReason === "aborted" ? "Execution stopped" : "Model request failed") } : {}) };
 }
@@ -571,14 +571,14 @@ export class GraphFiles {
       let parent = entry.parentId ? entries.get(entry.parentId) : undefined;
       while (parent && !(parent.type === "message" && (parent.message as { role?: string })?.role === "user"))
         parent = parent.parentId ? entries.get(parent.parentId) : undefined;
-      deletedInputs.add(JSON.stringify([parent ? `turn:${parent.id}` : null,
+      deletedInputs.add(JSON.stringify([parent ? turnNodeId(parent.id) : null,
         promptTexts.get(entry.id) ?? message.text, message.images ?? []]));
     }
     for (const name of names.filter(name => /^request-[a-zA-Z0-9-]+\.json$/.test(name))) {
       const request = JSON.parse(readFileSync(join(this.dir, name), "utf8"));
       if (request.state === "rejected") continue;
-      const targetRemoved = removed.has(String(request.nodeId ?? "").replace(/^turn:/, ""));
-      const resultRemoved = removed.has(String(request.result?.nodeId ?? "").replace(/^turn:/, ""));
+      const targetRemoved = removed.has(userEntryOf(String(request.nodeId ?? "")));
+      const resultRemoved = removed.has(userEntryOf(String(request.result?.nodeId ?? "")));
       const unfinished = ["queued", "prepared", "interrupted"].includes(request.state);
       const deletedInput = (request.state === "prepared" || request.state === "interrupted")
         && deletedInputs.has(JSON.stringify([request.nodeId ?? null, request.text, request.images ?? []]));

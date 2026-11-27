@@ -330,6 +330,10 @@ function branchEntries(byId: Map<string, RawSessionEntry>, leaf: string | null) 
 function branch(byId: Map<string, RawSessionEntry>, leaf: string | null) {
   return branchEntries(byId, leaf).map((e) => e.id);
 }
+/** A graph node is the turn a user message opens; its id names that entry. */
+export const turnNodeId = (userEntry: string) => `turn:${userEntry}`;
+/** The entry a node id names; an id that is not a turn's passes through. */
+export const userEntryOf = (nodeId: string) => nodeId.replace(/^turn:/, "");
 export function projectSession(
   entries: RawSessionEntry[],
   leafId: string | null,
@@ -472,12 +476,12 @@ export function projectSession(
     const gitHead = gitHeadOf(e.parentId);
     const promptOverride = overrideOf(e.parentId) ?? undefined;
     return {
-      id: `turn:${e.id}`,
+      id: turnNodeId(e.id),
       userEntryId: e.id,
       ...(labels.has(e.id) ? { label: labels.get(e.id) } : {}),
       ...(gitHead ?? {}),
       ...(promptOverride ? { promptOverride } : {}),
-      parentId: ((p) => (p ? `turn:${p}` : null))(context(e.parentId).owner),
+      parentId: ((p) => (p ? turnNodeId(p) : null))(context(e.parentId).owner),
       title: clip(sessionEntryDisplayText(e, promptTexts), 58) || (images(e).length ? `🖼 × ${images(e).length}` : "Untitled prompt"),
       ...(images(e).length ? { imageCount: images(e).length } : {}),
       preview: clip(
@@ -510,7 +514,7 @@ export function projectSession(
   const activeBranchNodeIds: string[] = [];
   for (const id of activeBranchEntryIds) {
     const o = owners.get(id);
-    const t = o ? `turn:${o}` : nodes.length === 1 ? nodes[0]!.id : null;
+    const t = o ? turnNodeId(o) : nodes.length === 1 ? nodes[0]!.id : null;
     if (t && activeBranchNodeIds.at(-1) !== t) activeBranchNodeIds.push(t);
   }
   const messages: BranchMessage[] = [];
@@ -519,7 +523,7 @@ export function projectSession(
     if (!e) continue;
     const r = role(e);
     const o = owners.get(id);
-    const turnId = o ? `turn:${o}` : (nodes[0]?.id ?? `turn:${e.id}`);
+    const turnId = o ? turnNodeId(o) : (nodes[0]?.id ?? turnNodeId(e.id));
     const durationMs = msg(e)?.durationMs;
     if (e.type === "message" && (r === "user" || r === "assistant"))
       messages.push({
