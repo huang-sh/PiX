@@ -52,10 +52,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const until = async (check, timeout, what) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) { try { const value = await check(); if (value) return value; } catch { /* retry */ } await sleep(500); }
-  throw new Error(`timeout waiting for ${what}`);
+  throw new Error(`timeout waiting for ${what}; journal: ${JSON.stringify(readJournal().map(t => [t.purpose.slice(0, 30), t.state, t.notification]))}`);
 };
-const cli = (ws, args) => new Promise(resolve => {
-  const child = spawn(process.execPath, [join(root, "bin/pixie.mjs"), "--cwd", ws, ...args],
+// Pixie has no host commands: `host stop` must go through `pix`, or it runs as a prompt.
+const cli = (ws, args, launcher = "pixie") => new Promise(resolve => {
+  const child = spawn(process.execPath, [join(root, "bin", `${launcher}.mjs`), "--cwd", ws, ...args],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", chunk => stdout += chunk);
@@ -103,6 +104,7 @@ try {
   // --- Phase 2: the same task from the CLI over project B ---------------------
   const startedCli = Date.now();
   const cliRun = await cli(wsCli, [prompt("input.txt")]);
+  if (cliRun.code !== 0) throw new Error(`pixie exited ${cliRun.code}: ${cliRun.stderr.slice(-500)}`);
   const cliTask = await until(() => {
     const task = readJournal().find(task => task.id !== guiTask.id && task.notification === "delivered");
     return task?.state === "settled" ? task : undefined;
@@ -115,7 +117,11 @@ try {
   phases.cliToolsEchoed = [...cliRun.stderr.matchAll(/→ (\S+)/g)].map(match => match[1]);
 } finally {
   if (desktop && desktop.exitCode === null) { desktop.kill("SIGKILL"); await sleep(400); }
-  await cli(wsCli, ["host", "stop"]).catch(() => {});
+  // A plain stop refuses while the host still counts the killed window or has work pending; the
+  // host would then outlive the test, holding the copied credentials and writing into the
+  // profile its exit handler deletes.
+  const stopped = await cli(wsCli, ["host", "stop", "--force"], "pix");
+  if (stopped.code !== 0) console.error(`host stop --force exited ${stopped.code}: ${stopped.stderr.slice(-400)}`);
 }
 
 const report = { markerGui, markerCli, phases };

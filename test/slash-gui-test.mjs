@@ -79,6 +79,10 @@ try {
   await cdp.open();
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
+  // The remounted composer reopens its menu from a focus event, and Chromium delivers
+  // none to a window without the system focus. An emulated focused page keeps the check
+  // independent of whatever the desktop is doing.
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
   await retry(async () => {
     const ready = await cdp.evaluate(

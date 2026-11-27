@@ -72,8 +72,9 @@ const until = async (check, timeout, what) => {
   while (Date.now() < deadline) { try { const value = await check(); if (value) return value; } catch { /* retry */ } await sleep(500); }
   throw new Error(`timeout waiting for ${what}; journal: ${JSON.stringify(readJournal().map(t => [t.purpose.slice(0, 30), t.state, t.notification]))}`);
 };
-const cli = args => new Promise(resolve => {
-  const child = spawn(process.execPath, [join(root, "bin/pixie.mjs"), "--cwd", ws, ...args],
+// Pixie has no host commands: `host stop` must go through `pix`, or it runs as a prompt.
+const cli = (args, launcher = "pixie") => new Promise(resolve => {
+  const child = spawn(process.execPath, [join(root, "bin", `${launcher}.mjs`), "--cwd", ws, ...args],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", chunk => stdout += chunk);
@@ -138,6 +139,7 @@ try {
   // Phase 3: the CLI closes out with a dependent computation + its own verify.
   const t1 = Date.now();
   const cliRun = await cli(["读取 rates.txt 的换算规则，把 result.json 的 totalMinor 按规则换算成 totalPoints 写入 converted.json（整数，不换算单位），并派独立验证核验后向我汇报最终数字。"]);
+  if (cliRun.code !== 0) throw new Error(`pixie exited ${cliRun.code}: ${cliRun.stderr.slice(-500)}`);
   await until(() => {
     const tasks = readJournal();
     return tasks.filter(task => task.notification === "delivered" && task.state === "settled").length >= readJournal().length
@@ -158,7 +160,11 @@ try {
   results.taskStates = readJournal().map(task => [task.purpose.slice(0, 24), task.state, task.notification]);
 } finally {
   if (desktop && desktop.exitCode === null) { desktop.kill("SIGKILL"); await sleep(400); }
-  await cli(["host", "stop"]).catch(() => {});
+  // A plain stop refuses while the host still counts the killed window or has work pending; the
+  // host would then outlive the test, holding the copied credentials and writing into the
+  // profile its exit handler deletes.
+  const stopped = await cli(["host", "stop", "--force"], "pix");
+  if (stopped.code !== 0) console.error(`host stop --force exited ${stopped.code}: ${stopped.stderr.slice(-400)}`);
 }
 
 console.log(JSON.stringify(results, null, 2));

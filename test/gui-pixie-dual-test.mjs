@@ -73,11 +73,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const until = async (check, timeout = 90_000, what = "condition") => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) { try { const value = await check(); if (value) return value; } catch { /* retry */ } await sleep(200); }
-  throw new Error(`timeout waiting for ${what}`);
+  throw new Error(`timeout waiting for ${what}; journal: ${JSON.stringify(readJournal().map(t => [t.purpose.slice(0, 30), t.state, t.notification]))}`);
 };
 
-const cli = args => new Promise(resolve => {
-  const child = spawn(process.execPath, [join(root, "bin/pixie.mjs"), "--cwd", cwd, ...args],
+// Pixie has no host commands: `host stop` must go through `pix`, or it runs as a prompt.
+const cli = (args, launcher = "pixie") => new Promise(resolve => {
+  const child = spawn(process.execPath, [join(root, "bin", `${launcher}.mjs`), "--cwd", cwd, ...args],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", chunk => stdout += chunk);
@@ -145,7 +146,10 @@ try {
   results.tasksJson = tasks.code === 0 ? JSON.parse(tasks.stdout).length : -1;
 } finally {
   if (desktop && desktop.exitCode === null) { desktop.kill("SIGKILL"); await sleep(400); }
-  await cli(["host", "stop"]).catch(() => {});
+  // A plain stop refuses while the host still counts the killed window or has work pending;
+  // it would then outlive the test and keep writing into the home removed below.
+  const stopped = await cli(["host", "stop", "--force"], "pix");
+  if (stopped.code !== 0) console.error(`host stop --force exited ${stopped.code}: ${stopped.stderr.slice(-400)}`);
   rmSync(home, { recursive: true, force: true });
 }
 

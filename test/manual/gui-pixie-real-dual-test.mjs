@@ -45,10 +45,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const until = async (check, timeout, what) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) { try { const value = await check(); if (value) return value; } catch { /* retry */ } await sleep(500); }
-  throw new Error(`timeout waiting for ${what}`);
+  throw new Error(`timeout waiting for ${what}; journal: ${JSON.stringify(readJournal().map(t => [t.purpose.slice(0, 30), t.state, t.notification]))}`);
 };
-const cli = args => new Promise(resolve => {
-  const child = spawn(process.execPath, [join(root, "bin/pixie.mjs"), "--cwd", workspace, ...args],
+// Pixie has no host commands: `host stop` must go through `pix`, or it runs as a prompt.
+const cli = (args, launcher = "pixie") => new Promise(resolve => {
+  const child = spawn(process.execPath, [join(root, "bin", `${launcher}.mjs`), "--cwd", workspace, ...args],
     { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "";
   child.stdout.on("data", chunk => stdout += chunk);
@@ -90,8 +91,8 @@ try {
 
   // --- CLI surface: the same model continues the same line headlessly --------
   const cliRun = await cli(["接续刚才那条任务线：先读取它的结果，再派一个子任务重新读一次 input.txt 确认标记，最后把标记原样告诉我。"]);
+  if (cliRun.code !== 0) throw new Error(`pixie exited ${cliRun.code}: ${cliRun.stderr.slice(-500)}`);
   results.cliTurn = { code: cliRun.code, markerInReply: cliRun.stdout.includes(marker) };
-  if (cliRun.code !== 0) results.cliTurn.stderr = cliRun.stderr.slice(-300);
   const lineage = await until(() => {
     const tasks = readJournal();
     const child = tasks.find(task => tasks.some(other => other.id === task.parentTaskId) && task.notification === "delivered" && task.id !== guiPhase.task.id);
@@ -103,7 +104,11 @@ try {
   results.tasksListed = /purpose|ID|delegation/i.test(tasks.stdout) ? tasks.stdout.split("\n").length - 2 : -1;
 } finally {
   if (desktop && desktop.exitCode === null) { desktop.kill("SIGKILL"); await sleep(400); }
-  await cli(["host", "stop"]).catch(() => {});
+  // A plain stop refuses while the host still counts the killed window or has work pending; the
+  // host would then outlive the test, holding the copied credentials and writing into the
+  // profile its exit handler deletes.
+  const stopped = await cli(["host", "stop", "--force"], "pix");
+  if (stopped.code !== 0) console.error(`host stop --force exited ${stopped.code}: ${stopped.stderr.slice(-400)}`);
 }
 
 console.log(JSON.stringify(results, null, 2));

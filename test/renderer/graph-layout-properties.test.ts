@@ -156,4 +156,6 @@ it("keeps restored layouts stable across background insertions with mixed pins a
     }
   }
   expect(checked).toBeGreaterThan(1000);
-});
+  // Ten thousand trials cost seconds of pure compute, and several times that beside the
+  // other suites: past the budget the config gives the DOM-heavy tests.
+}, 60_000);

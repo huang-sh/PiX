@@ -152,8 +152,12 @@ async function testSessionRouting() {
     assert.equal(completed.state, 'settled', 'worker settled');
     const read = await controller.pixie.tasks.read(completed.id, 2);
     turn.workerOutput = read.output;
-    assert.ok(read.output.messages.some(message => message.role === 'assistant' && message.text.trim() === marker), 'worker replied with the exact original acceptance marker');
     const execution = controller.registry.entry(targetPath).runtime.fullEntries();
+    // A provider failure, such as a rate limit, leaves the worker's reply empty; name it, or the
+    // miss reads as a routing error.
+    turn.modelErrors = execution.filter(e => e.message?.role === 'assistant' && e.message.stopReason === 'error').map(e => e.message.errorMessage);
+    assert.ok(read.output.messages.some(message => message.role === 'assistant' && message.text.trim() === marker),
+      `worker replied with the exact original acceptance marker${turn.modelErrors.length ? ` (model errors: ${turn.modelErrors.join('; ')})` : ''}`);
     turn.workerUsage = totals(usage(execution.filter(e => !workerSeen.has(e.id))).filter(c => c.usage.totalTokens > 0));
     workerSeen = new Set(execution.map(e => e.id));
     report.checks[`turn${i + 1}CorrectTargetAndInheritedContext`] = true; save();
