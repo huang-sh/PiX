@@ -1,4 +1,4 @@
-import { isCatalogControl, runCatalogControl } from "./catalog-control.js";
+import { isCatalogControl, runCatalogControl, type CatalogAction } from "./catalog-control.js";
 import { scanSessionUsage } from "../usage/session-usage.js";
 import type { UsageRange, UsageProjectRef, UsageFilters, UsageOverview } from "../../shared/usage.js";
 import { statSync } from "node:fs";
@@ -81,6 +81,18 @@ const READ_ACTIONS = [
 type SubmittedPrompt = Extract<AgentControl, { action: "prompt" }> & { submittedAt?: string };
 type BrokerModels = Extract<AgentControl, { action: "getModels" }> & { broker?: boolean };
 export type RuntimeControl = Exclude<AgentControl, { action: "prompt" | "getModels" }> | SubmittedPrompt | BrokerModels;
+type ControlInput<A extends RuntimeControl["action"]> = Extract<RuntimeControl, { action: A }>;
+/** Controls only a graph answers: GraphRuntime takes them before a session sees them. */
+const GRAPH_ACTIONS = [
+  "abortConversationArchive", "archiveConversation", "branchAbort", "deleteNode", "exportBranchSession", "promptAt",
+] as const satisfies readonly RuntimeControl["action"][];
+type GraphAction = typeof GRAPH_ACTIONS[number];
+const isGraphAction = (action: RuntimeControl["action"]): action is GraphAction =>
+  (GRAPH_ACTIONS as readonly string[]).includes(action);
+/** A control the open session answers itself: every action neither the catalog nor a graph takes. */
+type SessionAction = Exclude<RuntimeControl["action"], CatalogAction | GraphAction>;
+/** One session control over the SDK's session; one that yields nothing answers with the snapshot. */
+type SessionControl<A extends SessionAction> = (input: ControlInput<A>, s: any, epoch: number) => unknown;
 
 /**
  * One agent session, or a project's session-less view of its model catalog:
@@ -848,6 +860,7 @@ export class PiRuntime {
     }
     const s = this.runtime?.session;
     if (isCatalogControl(input)) return runCatalogControl(this, input);
+    if (isGraphAction(input.action)) throw new Error(`${input.action} needs a graph runtime`);
     if (!this.cwd && input.action !== "systemPromptPreview")
       throw new Error("Open a project first");
     if (!s && input.action !== "newSession" && input.action !== "systemPromptPreview")
@@ -862,233 +875,199 @@ export class PiRuntime {
       if (!s.model?.input?.includes("image"))
         throw new Error("This model does not support image input. Choose a model that supports images or remove the attachments.");
     }
-    switch (input.action) {
-      case "prompt": {
-        // Broker model selection can await auth or extension hooks after the startup check.
-        if (this.closing || epoch !== this.controlEpoch) throw new Error("Session operation cancelled");
-        // prompt() also resolves without a turn for handled extension
-        // commands and throws before appending anything (busy, no model, no
-        // auth) — the footer may only be recorded when this call created one.
-        const before = s.sessionManager.getEntries().length;
-        const timing: RunTiming = { startedAt: input.submittedAt ?? new Date().toISOString(), compactions: [] };
-        if (!s.isStreaming && !s.isCompacting) { this.promptTiming = timing; this.promptUserSeen = false; }
-        let completed = false;
+    // The catalog and graph guards above leave exactly the controls the table holds.
+    const result = await this.sessionControl(input.action as SessionAction, input as ControlInput<SessionAction>, s, epoch);
+    // A control that yields nothing answers with the session it produced.
+    return result === undefined ? this.snapshot() : result;
+  }
+  private sessionControl<A extends SessionAction>(action: A, input: ControlInput<A>, s: any, epoch: number) {
+    return this.sessionControls[action](input, s, epoch);
+  }
+  /** The controls an open session answers itself. One entry per action: a new
+   *  action without one fails to compile instead of silently answering with a snapshot. */
+  private readonly sessionControls: { [A in SessionAction]: SessionControl<A> } = {
+    prompt: (input, s, epoch) => this.runPrompt(input, s, epoch),
+    steer: (input, s) => this.queueInput(input, s),
+    followUp: (input, s) => this.queueInput(input, s),
+    updateQueuedMessage: (input, _s) => {
+      if (input.operation !== "remove") this.requireActiveQueue();
+      this.updateQueuedMessage(input.id, input.operation, input.operation === "edit" ? input.text : undefined);
+    },
+    abort: async (_input, s) => {
+      this.dialogs?.cancel(s);
+      ++this.queueEpoch;
+      await Promise.allSettled([...this.queueAdmissions]);
+      try { this.cancelQueuedInputs(); }
+      finally { s.clearQueue(); await s.abort(); s.clearQueue(); }
+    },
+    clearQueue: async (_input, s) => {
+      ++this.queueEpoch;
+      await Promise.allSettled([...this.queueAdmissions]);
+      try { this.cancelQueuedInputs(); }
+      finally { s.clearQueue(); }
+    },
+    getState: () => this.state(),
+    setModel: async (input, s) => {
+      const m = s.modelRuntime.getModel(input.provider, input.modelId);
+      if (!m) throw new Error("Model not found");
+      // A switch belongs to this session's transcript, like the TUI's /model;
+      // only an explicit "set as default" writes the profile defaults.
+      await s.setModel(m, { persist: input.persist });
+    },
+    cycleModel: async (_input, s) => { await s.cycleModel(); },
+    getThinkingLevels: (_input, s) => s.getAvailableThinkingLevels(),
+    setThinking: (input, s) => { s.setThinkingLevel(input.level); },
+    cycleThinking: async (_input, s) => { await s.cycleThinkingLevel(); },
+    setQueueMode: (input, s) => {
+      input.kind === "steering"
+        ? s.setSteeringMode(input.mode)
+        : s.setFollowUpMode(input.mode);
+    },
+    compact: async (input, s) => { await s.compact(input.instructions); },
+    setAutoCompaction: (input, s) => { s.setAutoCompactionEnabled(input.enabled); },
+    setAutoRetry: (input, s) => { s.setAutoRetryEnabled(input.enabled); },
+    abortRetry: (_input, s) => { s.abortRetry(); },
+    abortCompaction: (_input, s) => { s.abortCompaction(); },
+    bash: (input, s) => s.executeBash(input.command, undefined, {
+      excludeFromContext: input.excludeFromContext,
+    }),
+    abortBash: (_input, s) => { s.abortBash(); },
+    stats: (_input, s) => s.getSessionStats(),
+    exportJsonl: (_input, s) => ({ path: s.exportToJsonl() }),
+    exportHtml: async (input, s) => ({ path: await s.exportToHtml(input.outputPath) }),
+    setName: (input, s) => { s.setSessionName(input.name); },
+    commands: (_input, s) => collectAgentCommands(s),
+    getTools: (_input, s) => ({ active: s.getActiveToolNames(), all: s.getAllTools() }),
+    setTools: (input, s) => { s.setActiveToolsByName(input.names); },
+    setPromptCustomization: (input, _s) => {
+      // Pure runtime memory: the desktop owns the persisted copy in app
+      // settings and re-syncs after every save, so nothing lands on disk here.
+      this.promptCustomization = input.customization;
+    },
+    systemPromptPreview: () => this.previewSystemPrompt(),
+    setLabel: (input, s) => { s.sessionManager.appendLabelChange(input.entryId, input.label); },
+    setPromptOverride: (input, s) => {
+      // The persona text arrives with the action (settings live on the
+      // desktop), and the record snapshots it, so history stays faithful
+      // after the definition changes or disappears.
+      if ("off" in input) {
+        s.sessionManager.appendCustomEntry(PROMPT_OVERRIDE_CUSTOM_TYPE, { off: true });
+        return;
+      }
+      if (!input.text.trim()) throw new Error("Persona text is empty");
+      s.sessionManager.appendCustomEntry(PROMPT_OVERRIDE_CUSTOM_TYPE, {
+        mode: input.mode,
+        name: input.name,
+        text: input.text,
+      });
+    },
+    navigateTree: (input, s) => s.navigateTree(input.entryId, { summarize: false }),
+    newSession: () => this.create(),
+    fork: async (input, _s) => {
+      await this.runtime.fork(input.entryId, { position: "before" });
+      this.bind();
+    },
+    clone: async (_input, s) => {
+      const leaf = s.sessionManager.getLeafId();
+      if (!leaf) throw new Error("Empty session");
+      await this.runtime.fork(leaf, { position: "at" });
+      this.bind();
+    },
+    reload: (_input, s) => s.reload(),
+  };
+  private async runPrompt(input: ControlInput<"prompt">, s: any, epoch: number) {
+    // Broker model selection can await auth or extension hooks after the startup check.
+    if (this.closing || epoch !== this.controlEpoch) throw new Error("Session operation cancelled");
+    // prompt() also resolves without a turn for handled extension
+    // commands and throws before appending anything (busy, no model, no
+    // auth) — the footer may only be recorded when this call created one.
+    const before = s.sessionManager.getEntries().length;
+    const timing: RunTiming = { startedAt: input.submittedAt ?? new Date().toISOString(), compactions: [] };
+    if (!s.isStreaming && !s.isCompacting) { this.promptTiming = timing; this.promptUserSeen = false; }
+    let completed = false;
+    try {
+      await s.prompt(input.text, {
+        source: "interactive",
+        ...(input.images?.length ? { images: input.images } : {}),
+        preflightResult: (result: "handled" | "queued" | "started") => {
+          const requestId = (input as typeof input & { requestId?: string }).requestId;
+          if (result === "started") this.preparePromptDisplay(input.text, Boolean(input.images?.length), requestId);
+        },
+      });
+      // Inputs can arrive while another extension awaits its final settle
+      // hook, after our delivery hook already ran. Keep those continuations
+      // inside this control's lifetime, including handled or failed inputs.
+      while (!this.closing && epoch === this.controlEpoch) {
+        const ready = this.queuedMessages.filter(message => !message.error && !message.delivering);
+        const message = ready.find(message => message.kind === "steer") ?? ready[0];
+        if (!message) break;
+        this.onQueuedInput?.(message, "prepared");
+        message.delivering = true;
+        const queueEpoch = this.queueEpoch;
         try {
-          await s.prompt(input.text, {
-            source: "interactive",
-            ...(input.images?.length ? { images: input.images } : {}),
-            preflightResult: (result: "handled" | "queued" | "started") => {
-              const requestId = (input as typeof input & { requestId?: string }).requestId;
-              if (result === "started") this.preparePromptDisplay(input.text, Boolean(input.images?.length), requestId);
-            },
-          });
-          // Inputs can arrive while another extension awaits its final settle
-          // hook, after our delivery hook already ran. Keep those continuations
-          // inside this control's lifetime, including handled or failed inputs.
-          while (!this.closing && epoch === this.controlEpoch) {
-            const ready = this.queuedMessages.filter(message => !message.error && !message.delivering);
-            const message = ready.find(message => message.kind === "steer") ?? ready[0];
-            if (!message) break;
-            this.onQueuedInput?.(message, "prepared");
-            message.delivering = true;
-            const queueEpoch = this.queueEpoch;
-            try {
-              await s.prompt(message.text, { images: message.images, source: "interactive", preflightResult: (result: "handled" | "queued" | "started") => {
-                if (result === "started") this.preparePromptDisplay(message.text, Boolean(message.images?.length), message.id);
-                if (epoch === this.controlEpoch) this.deliveredInputs.set(message.id, message);
-                this.queuedMessages = this.queuedMessages.filter(item => item !== message);
-                this.notifyQueue();
-              } });
-            } catch (error) {
-              if (!this.closing && epoch === this.controlEpoch && queueEpoch === this.queueEpoch) {
-                // Preflight can remove the input before Agent.prompt rejects.
-                // Keep that failure recoverable unless the user cancelled it.
-                this.deliveredInputs.delete(message.id);
-                if (!this.queuedMessages.includes(message)) this.queuedMessages.unshift(message);
-              }
-              message.delivering = false;
-              message.error = error instanceof Error ? error.message : String(error);
-              this.notifyQueue();
-            }
+          await s.prompt(message.text, { images: message.images, source: "interactive", preflightResult: (result: "handled" | "queued" | "started") => {
+            if (result === "started") this.preparePromptDisplay(message.text, Boolean(message.images?.length), message.id);
+            if (epoch === this.controlEpoch) this.deliveredInputs.set(message.id, message);
+            this.queuedMessages = this.queuedMessages.filter(item => item !== message);
+            this.notifyQueue();
+          } });
+        } catch (error) {
+          if (!this.closing && epoch === this.controlEpoch && queueEpoch === this.queueEpoch) {
+            // Preflight can remove the input before Agent.prompt rejects.
+            // Keep that failure recoverable unless the user cancelled it.
+            this.deliveredInputs.delete(message.id);
+            if (!this.queuedMessages.includes(message)) this.queuedMessages.unshift(message);
           }
-          completed = true;
-        } finally {
-          if (this.promptEpoch === epoch) this.promptEpoch = undefined;
-          // The SDK retains footer data by reference; stop recording before saving it.
-          if (this.promptTiming === timing) this.promptTiming = undefined;
-          const createdTurn = s.sessionManager
-            .getEntries()
-            .slice(before)
-            .some(
-              (e: RawSessionEntry) =>
-                e.type === "message" &&
-                (e.message as { role?: string } | undefined)?.role === "user",
-            );
-          if (createdTurn) this.savePromptFooter(timing);
-          if (completed && !this.closing) {
-            for (const message of this.deliveredInputs.values()) this.onQueuedInput?.(message, "settled");
-            this.deliveredInputs.clear();
-          }
-          for (const message of this.queuedMessages) {
-            message.delivering = false;
-            message.error ??= "The task ended before this message could be processed. Remove it and send again.";
-          }
-          if (!this.closing && this.onQueuedInput) {
-            const unfinished = new Map([
-              ...(!completed ? this.deliveredInputs : []),
-              ...this.queuedMessages.map(message => [message.id, message] as const),
-            ]);
-            for (const message of unfinished.values()) this.onQueuedInput(message, "interrupted");
-            this.queuedMessages = [];
-            this.deliveredInputs.clear();
-            if (!completed) s.clearQueue();
-          }
+          message.delivering = false;
+          message.error = error instanceof Error ? error.message : String(error);
+          this.notifyQueue();
         }
-        break;
       }
-      case "steer":
-      case "followUp":
-        this.requireActiveQueue();
-        if (input.text.startsWith("/") && s.extensionRunner.getCommand(input.text.slice(1).split(/\s/)[0]))
-          throw new Error("Extension commands cannot be queued. Run the command after the task finishes.");
-        {
-          const message: QueuedInput = { id: randomUUID(), kind: input.action, text: input.text,
-            imageCount: input.images?.length ?? 0, images: input.images };
-          this.onQueuedInput?.(message, "queued");
-          this.queuedMessages.push(message);
-        }
-        this.notifyQueue();
-        break;
-      case "updateQueuedMessage":
-        if (input.operation !== "remove") this.requireActiveQueue();
-        this.updateQueuedMessage(input.id, input.operation, input.operation === "edit" ? input.text : undefined);
-        break;
-      case "abort":
-        this.dialogs?.cancel(s);
-        ++this.queueEpoch;
-        await Promise.allSettled([...this.queueAdmissions]);
-        try { this.cancelQueuedInputs(); }
-        finally { s.clearQueue(); await s.abort(); s.clearQueue(); }
-        break;
-      case "clearQueue":
-        ++this.queueEpoch;
-        await Promise.allSettled([...this.queueAdmissions]);
-        try { this.cancelQueuedInputs(); }
-        finally { s.clearQueue(); }
-        break;
-      case "getState":
-        return this.state();
-      case "setModel": {
-        const m = s.modelRuntime.getModel(input.provider, input.modelId);
-        if (!m) throw new Error("Model not found");
-        // A switch belongs to this session's transcript, like the TUI's /model;
-        // only an explicit "set as default" writes the profile defaults.
-        await s.setModel(m, { persist: input.persist });
-        break;
+      completed = true;
+    } finally {
+      if (this.promptEpoch === epoch) this.promptEpoch = undefined;
+      // The SDK retains footer data by reference; stop recording before saving it.
+      if (this.promptTiming === timing) this.promptTiming = undefined;
+      const createdTurn = s.sessionManager
+        .getEntries()
+        .slice(before)
+        .some(
+          (e: RawSessionEntry) =>
+            e.type === "message" &&
+            (e.message as { role?: string } | undefined)?.role === "user",
+        );
+      if (createdTurn) this.savePromptFooter(timing);
+      if (completed && !this.closing) {
+        for (const message of this.deliveredInputs.values()) this.onQueuedInput?.(message, "settled");
+        this.deliveredInputs.clear();
       }
-      case "cycleModel":
-        await s.cycleModel();
-        break;
-      case "getThinkingLevels":
-        return s.getAvailableThinkingLevels();
-      case "setThinking":
-        s.setThinkingLevel(input.level);
-        break;
-      case "cycleThinking":
-        await s.cycleThinkingLevel();
-        break;
-      case "setQueueMode":
-        input.kind === "steering"
-          ? s.setSteeringMode(input.mode)
-          : s.setFollowUpMode(input.mode);
-        break;
-      case "compact":
-        await s.compact(input.instructions);
-        break;
-      case "setAutoCompaction":
-        s.setAutoCompactionEnabled(input.enabled);
-        break;
-      case "setAutoRetry":
-        s.setAutoRetryEnabled(input.enabled);
-        break;
-      case "abortRetry":
-        s.abortRetry();
-        break;
-      case "abortCompaction":
-        s.abortCompaction();
-        break;
-      case "bash":
-        await s.executeBash(input.command, undefined, {
-          excludeFromContext: input.excludeFromContext,
-        });
-        break;
-      case "abortBash":
-        s.abortBash();
-        break;
-      case "stats":
-        return s.getSessionStats();
-      case "exportJsonl":
-        return { path: s.exportToJsonl() };
-      case "exportHtml":
-        return { path: await s.exportToHtml(input.outputPath) };
-      case "setName":
-        s.setSessionName(input.name);
-        break;
-      case "commands":
-        return collectAgentCommands(s);
-      case "getTools":
-        return { active: s.getActiveToolNames(), all: s.getAllTools() };
-      case "setTools":
-        s.setActiveToolsByName(input.names);
-        break;
-      case "setPromptCustomization": {
-        // Pure runtime memory: the desktop owns the persisted copy in app
-        // settings and re-syncs after every save, so nothing lands on disk here.
-        this.promptCustomization = input.customization;
-        break;
+      for (const message of this.queuedMessages) {
+        message.delivering = false;
+        message.error ??= "The task ended before this message could be processed. Remove it and send again.";
       }
-      case "systemPromptPreview":
-        return this.previewSystemPrompt();
-      case "setLabel":
-        s.sessionManager.appendLabelChange(input.entryId, input.label);
-        break;
-      case "setPromptOverride": {
-        // The persona text arrives with the action (settings live on the
-        // desktop), and the record snapshots it, so history stays faithful
-        // after the definition changes or disappears.
-        if ("off" in input) {
-          s.sessionManager.appendCustomEntry(PROMPT_OVERRIDE_CUSTOM_TYPE, { off: true });
-          break;
-        }
-        if (!input.text.trim()) throw new Error("Persona text is empty");
-        s.sessionManager.appendCustomEntry(PROMPT_OVERRIDE_CUSTOM_TYPE, {
-          mode: input.mode,
-          name: input.name,
-          text: input.text,
-        });
-        break;
+      if (!this.closing && this.onQueuedInput) {
+        const unfinished = new Map([
+          ...(!completed ? this.deliveredInputs : []),
+          ...this.queuedMessages.map(message => [message.id, message] as const),
+        ]);
+        for (const message of unfinished.values()) this.onQueuedInput(message, "interrupted");
+        this.queuedMessages = [];
+        this.deliveredInputs.clear();
+        if (!completed) s.clearQueue();
       }
-      case "navigateTree":
-        await s.navigateTree(input.entryId, { summarize: false });
-        break;
-      case "newSession":
-        return this.create();
-      case "fork":
-        await this.runtime.fork(input.entryId, { position: "before" });
-        this.bind();
-        break;
-      case "clone": {
-        const leaf = s.sessionManager.getLeafId();
-        if (!leaf) throw new Error("Empty session");
-        await this.runtime.fork(leaf, { position: "at" });
-        this.bind();
-        break;
-      }
-      case "reload":
-        await s.reload();
-        break;
     }
-    return this.snapshot();
+  }
+  private queueInput(input: ControlInput<"steer" | "followUp">, s: any) {
+    this.requireActiveQueue();
+    if (input.text.startsWith("/") && s.extensionRunner.getCommand(input.text.slice(1).split(/\s/)[0]))
+      throw new Error("Extension commands cannot be queued. Run the command after the task finishes.");
+    {
+      const message: QueuedInput = { id: randomUUID(), kind: input.action, text: input.text,
+        imageCount: input.images?.length ?? 0, images: input.images };
+      this.onQueuedInput?.(message, "queued");
+      this.queuedMessages.push(message);
+    }
+    this.notifyQueue();
   }
   close(): Promise<void> {
     return this.closeTask ??= this.closeRuntime().finally(() => { this.closeTask = undefined; });

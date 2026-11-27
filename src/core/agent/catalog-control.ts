@@ -34,7 +34,9 @@ export const catalogPolicy = {
   setBrokerProviders: "host",
 } as const satisfies Partial<Record<AgentControl["action"], "deploy" | "revoke" | "sync" | "local" | "host">>;
 
-type CatalogControl = RuntimeControl & { action: keyof typeof catalogPolicy };
+/** Every action that needs no open session. */
+export type CatalogAction = keyof typeof catalogPolicy;
+type CatalogControl = RuntimeControl & { action: CatalogAction };
 export function isCatalogControl(input: RuntimeControl): input is CatalogControl {
   return Object.hasOwn(catalogPolicy, input.action);
 }
