@@ -60,7 +60,7 @@ try {
   assert.equal(await evaluate("__pixTest.state().current.runtime.available"), true, "session must be writable, rather than fallback");
   address = JSON.parse(readFileSync(join(home, ".pix", "run", "host.json"), "utf8"));
   const raw = await HostClient.connect(address, project); clients.push(raw);
-  const lean = await HostClient.connect(address, project, undefined, undefined, true); clients.push(lean);
+  const lean = await HostClient.connect(address, project, { imageReferences: true }); clients.push(lean);
   const results = { coldOpenMs: +cold.toFixed(1), rawRoundtripMs: [], referencedRoundtripMs: [], guiSwitchMs: [] };
   let original, referenced;
   for (let i = 0; i < 3; i++) {

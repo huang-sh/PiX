@@ -46,7 +46,7 @@ async function fixture(t: TestContext) {
     rmSync(home, { recursive: true, force: true });
   });
   const connect = async (platform?: Platform, id?: string) => {
-    const client = await HostClient.connect(host.address, cwd, platform, id);
+    const client = await HostClient.connect(host.address, cwd, { platform, clientId: id });
     clients.push(client); return client;
   };
   const connectDesktop = async (platform: Platform = { ...headlessPlatform }, id?: string, legacyId?: string) => {
@@ -954,8 +954,8 @@ test("an old host without migration support rejects migration without attaching 
   const legacy = await connectDesktop(undefined, legacyId);
   const original = Reflect.get(legacy, "client") as HostClient;
   const views = host.owner.registry.store.views.size;
-  await assert.rejects(HostClient.connect({ ...host.address, desktopViewMigration: undefined }, cwd, { ...headlessPlatform },
-    desktopClientId(cwd, "/source/pix", false), true, legacyId), /cannot migrate the previous desktop view/);
+  await assert.rejects(HostClient.connect({ ...host.address, desktopViewMigration: undefined }, cwd, { platform: { ...headlessPlatform },
+    clientId: desktopClientId(cwd, "/source/pix", false), imageReferences: true, legacyClientId: legacyId }), /cannot migrate the previous desktop view/);
   assert.equal(host.owner.registry.store.views.size, views);
   assert.equal(original.connected, true);
   assert.equal(Reflect.get(legacy, "client"), original);
@@ -968,8 +968,8 @@ test("invalid migration identities cannot change ownership of a retained desktop
   await legacy.detach();
   const views = host.owner.registry.store.views.size;
   for (const invalid of ["", "invalid/identity", 123])
-    await assert.rejects(HostClient.connect(host.address, cwd, { ...headlessPlatform }, "dev-desktop", true, invalid as string), /Invalid previous desktop client identity/);
-  await assert.rejects(HostClient.connect(host.address, cwd, undefined, "dev-desktop", true, "legacy-desktop"), /Invalid desktop client identity/);
+    await assert.rejects(HostClient.connect(host.address, cwd, { platform: { ...headlessPlatform }, clientId: "dev-desktop", imageReferences: true, legacyClientId: invalid as string }), /Invalid previous desktop client identity/);
+  await assert.rejects(HostClient.connect(host.address, cwd, { clientId: "dev-desktop", imageReferences: true, legacyClientId: "legacy-desktop" }), /Invalid desktop client identity/);
   assert.equal(host.owner.registry.store.views.size, views);
 });
 

@@ -90,7 +90,7 @@ test(`automatic upgrade honours cancellation during ${phase}`, async () => {
       writeFileSync(file, JSON.stringify(old));
       const abort = new AbortController(), reason = new Error("Window closed during upgrade");
       let settled = false;
-      const connecting = connectLocalHost(null, undefined, true, undefined, false, undefined, undefined, abort.signal)
+      const connecting = connectLocalHost(null, { signal: abort.signal })
         .finally(() => { settled = true; });
       void connecting.catch(() => {});
       try {
@@ -153,7 +153,7 @@ test(`cancelling a connection during ${phase} promptly releases its socket witho
       writeFileSync(file, JSON.stringify(current));
       const abort = new AbortController();
       let settled = false;
-      const connecting = connectLocalHost(null, undefined, true, undefined, false, undefined, undefined, abort.signal)
+      const connecting = connectLocalHost(null, { signal: abort.signal })
         .finally(() => { settled = true; });
       void connecting.catch(() => {});
       try {
@@ -182,7 +182,7 @@ test("a completed connection is unaffected by cancelling its former startup sign
   await profile(async () => {
     const host = await serveLocalHost();
     const abort = new AbortController();
-    const client = await connectLocalHost(null, undefined, true, undefined, false, undefined, undefined, abort.signal);
+    const client = await connectLocalHost(null, { signal: abort.signal });
     try {
       abort.abort(new Error("Startup caller finished"));
       assert.equal((await client.request<{ pid: number }>({ method: "status" })).pid, host.address.pid);
@@ -319,9 +319,9 @@ test("installation preserves shell requests awaiting a desktop's approval", asyn
   await profile(async file => {
     const host = await serveLocalHost();
     let approve: ((value: boolean) => void) | undefined;
-    const client = await HostClient.connect(host.address, join(file, "../../.."), {
+    const client = await HostClient.connect(host.address, join(file, "../../.."), { platform: {
       ...headlessPlatform, confirm: () => new Promise<boolean>(resolve => { approve = resolve; }),
-    });
+    } });
     const command = client.invoke("shell.run", { command: "printf approved" });
     void command.catch(() => {});
     try {
@@ -563,7 +563,7 @@ test("cancelling a spawned host keeps the startup lock until its address is publ
     const previous = process.env.PIX_HOST_ENTRY;
     process.env.PIX_HOST_ENTRY = entry;
     const abort = new AbortController();
-    const connecting = connectLocalHost(null, undefined, true, undefined, false, undefined, undefined, abort.signal);
+    const connecting = connectLocalHost(null, { signal: abort.signal });
     void connecting.catch(() => {});
     let manager: HostClient | undefined;
     try {
@@ -708,7 +708,7 @@ test("waiting for a stopping host can be cancelled without starting a replacemen
     t.mock.method(host.owner, "closeAll", async () => { await gate; await closeAll(); });
     const abort = new AbortController();
     await manager.request({ method: "shutdown" });
-    const connecting = connectLocalHost(null, undefined, true, undefined, false, undefined, undefined, abort.signal);
+    const connecting = connectLocalHost(null, { signal: abort.signal });
     void connecting.catch(() => {});
     try {
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -945,7 +945,7 @@ test("concurrent clients upgrade an idle older host only after its shutdown comp
     const closeAll = host.owner.closeAll.bind(host.owner);
     t.mock.method(host.owner, "closeAll", async () => { stopping = true; await gate; await closeAll(); });
     const connecting = Promise.all([connectLocalHost(null), connectLocalHost(null),
-      connectLocalHost(null, { ...headlessPlatform }, true, "desktop", true, "legacy")]);
+      connectLocalHost(null, { platform: { ...headlessPlatform }, clientId: "desktop", imageReferences: true, legacyClientId: "legacy" })]);
     let clients: HostClient[] = [];
     try {
       await until(() => stopping);
@@ -971,7 +971,7 @@ test("concurrent clients upgrade an idle older host only after its shutdown comp
 test("an older host with pending tasks, active runs or remote connections is preserved", { timeout: 20000 }, async t => {
   await profile(async file => {
     const host = await serveLocalHost();
-    const client = await HostClient.connect(host.address, null, { ...headlessPlatform }, "old-desktop");
+    const client = await HostClient.connect(host.address, null, { platform: { ...headlessPlatform }, clientId: "old-desktop" });
     const closed = once(Reflect.get(client, "socket"), "close");
     client.close();
     await closed;
@@ -1019,7 +1019,7 @@ test("host inspection, newer versions and incompatible protocols never trigger s
         [{ ...base, version: "0.0.31", protocol: LOCAL_HOST_PROTOCOL + 1 }, true],
       ] as const) {
         writeFileSync(file, JSON.stringify(old));
-        await assert.rejects(connectLocalHost(null, undefined, start), /different version/);
+        await assert.rejects(connectLocalHost(null, { start }), /different version/);
         assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), old);
       }
       assert.equal(requests, 0);
@@ -1034,7 +1034,7 @@ test("concurrent clients replace a refused address even when its PID and old ver
   await profile(async file => {
     writeFileSync(file, JSON.stringify({ ...address(port), version: "old-version" }));
     const clients = await Promise.all([connectLocalHost(null), connectLocalHost(null),
-      connectLocalHost(null, { ...headlessPlatform }, true, "dev-desktop", true, "legacy-desktop")]);
+      connectLocalHost(null, { platform: { ...headlessPlatform }, clientId: "dev-desktop", imageReferences: true, legacyClientId: "legacy-desktop" })]);
     try {
       const states = await Promise.all(clients.map(client => client.request<{ pid: number }>({ method: "status" })));
       assert.equal(states[0]!.pid, states[1]!.pid);

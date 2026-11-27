@@ -55,6 +55,19 @@ function unreachable(error: unknown) {
   return stale ? new StaleHostAddress(error instanceof Error ? error.message : String(error), { cause: error }) : error;
 }
 
+/** What a client brings when it attaches to the local host. */
+export interface HostAttachment {
+  /** A desktop forwards its native calls to the host under this platform. */
+  platform?: Platform;
+  /** Stable identity of the desktop view a reconnection takes over. */
+  clientId?: string;
+  /** Replace inline image bytes in history with references the desktop resolves. */
+  imageReferences?: boolean;
+  /** Adopt this previous identity only when its desktop is disconnected. */
+  legacyClientId?: string;
+  signal?: AbortSignal;
+}
+
 export class HostClient {
   /** Created by the first subscriber that renders full state; a relay never needs it. */
   private decode?: (event: DesktopEvent) => DesktopEvent | undefined;
@@ -126,7 +139,8 @@ export class HostClient {
       await client.close();
     }
   }
-  static async connect(address: HostAddress, cwd: string | null, platform?: Platform, clientId?: string, imageReferences = false, legacyClientId?: string, signal?: AbortSignal) {
+  static async connect(address: HostAddress, cwd: string | null,
+    { platform, clientId, imageReferences = false, legacyClientId, signal }: HostAttachment = {}) {
     const client = await HostClient.open(address, platform, signal);
     const abort = () => client.socket.terminate();
     signal?.addEventListener("abort", abort, { once: true });
@@ -282,7 +296,7 @@ export async function stopLocalHost(expectedId: string, force = false, quitClien
 
 /** Keep the startup lock until the replacement is ready, so older clients cannot respawn their host. */
 export function restartLocalHost(id: string, force = false, signal?: AbortSignal) {
-  return connectLocalHost(null, undefined, true, undefined, false, undefined, { id, force }, signal);
+  return connectLocalHost(null, { restart: { id, force }, signal });
 }
 
 /** Keep every starter out while an installer replaces the executable. */
@@ -384,7 +398,14 @@ async function withStartupLock<T>(deadline: number, action: () => Promise<T>, tr
 }
 
 /** All entry points discover the same per-profile host; startup is serialized. */
-export async function connectLocalHost(cwd: string | null, platform?: Platform, start = true, clientId?: string, imageReferences = false, legacyClientId?: string, restart?: { id: string; force: boolean }, signal?: AbortSignal): Promise<HostClient> {
+export async function connectLocalHost(cwd: string | null, options: HostAttachment & {
+  /** Start a host when none serves this profile; otherwise only attach to a running one. */
+  start?: boolean;
+  /** Stop this host first, and keep the startup lock until its replacement is ready. */
+  restart?: { id: string; force: boolean };
+} = {}): Promise<HostClient> {
+  const { platform, clientId, imageReferences = false, legacyClientId, signal, start = true } = options;
+  let restart = options.restart;
   signal?.throwIfAborted();
   let staleAddress: string | undefined;
   const deadline = Date.now() + 35_000;
@@ -402,7 +423,8 @@ export async function connectLocalHost(cwd: string | null, platform?: Platform, 
     for (let attempt = 0; ; attempt++) {
       if (cancellable) signal?.throwIfAborted();
       try {
-        const connected = await HostClient.connect(address, cwd, platform, clientId, imageReferences, legacyClientId, cancellable ? signal : undefined);
+        const connected = await HostClient.connect(address, cwd, { platform, clientId, imageReferences, legacyClientId,
+          signal: cancellable ? signal : undefined });
         if (cancellable && signal?.aborted) { await connected.close(); signal.throwIfAborted(); }
         return connected;
       }

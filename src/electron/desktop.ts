@@ -41,7 +41,7 @@ export class DesktopHostController {
   }
   static async connect(path: string | null, platform: Platform, clientId: string = randomUUID(), legacyClientId?: string) {
     const desktop = new DesktopHostController(undefined, path, platform, clientId);
-    desktop.client = await connectLocalHost(path, desktop.platform, true, clientId, true, legacyClientId);
+    desktop.client = await connectLocalHost(path, { platform: desktop.platform, clientId, imageReferences: true, legacyClientId });
     desktop.bind(desktop.client);
     return desktop;
   }
@@ -91,7 +91,8 @@ export class DesktopHostController {
     return this.reconnecting = (async () => {
       // Restore subscriptions and snapshots; never replay an execution command.
       const restore = Boolean(this.client);
-      const client = await connectLocalHost(this.projectPath, this.platform, true, this.clientId, true, this.legacyClientId, undefined, abort.signal);
+      const client = await connectLocalHost(this.projectPath, { platform: this.platform, clientId: this.clientId, imageReferences: true,
+        legacyClientId: this.legacyClientId, signal: abort.signal });
       if (this.disposed || this.quitting) { await client.close(); return; }
       this.client = client;
       this.legacyClientId = undefined;
