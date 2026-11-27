@@ -12,23 +12,23 @@ export const PIXIE_RULES = `- Work toward the person's intended outcome within t
 - Verify completion independently against the requested outcome and actual artifact or revision. Report the evidence, disagreements and remaining uncertainty concisely in the person's language.`;
 
 export const PIXIE_DOCS = `Use the individual canvas tool descriptions for workbench operations. Pass relevant project documentation, Pi SDK references, and skills to the assigned agent as task context.
-The system prompt's cwd identifies the PiX project on project_host. Use read with absolute archive paths on that project host.`;
+The system prompt's cwd identifies the PiX project on project_host. Use read with absolute archive paths.`;
 
-export interface MemoryRead { path: string; offset?: number; column?: number; limit?: number }
 export interface ProjectMemoryIndex { path: string; text: string; truncated: boolean }
 
 export function pixieProjectMemory(indexes: readonly ProjectMemoryIndex[], remote = false): string {
   if (!indexes.length) return "No archive index was available when this Pixie session started. If asked what can be determined solely from this project's archive, answer directly that it is unavailable. Do not look for files or list sessions for that question.";
-  const location = remote
-    ? "The read tool opens these paths on the remote project host."
-    : "Use read for project archive pages.";
   const entries = indexes.map(({ path, text, truncated }) => {
     const quote = text.replaceAll("<", "&lt;").split("\n").map(line => "> " + line).join("\n");
     return `Index ${JSON.stringify(path)}${truncated ? " (excerpt; read the file for more entries)" : ""}\n${quote}`;
   });
-  return `This project index was captured when this Pixie session started. Answer historical facts and explicit questions about this startup snapshot directly when it contains the answer. For a task's status, outcome, or receipt, read the relevant linked summary even if the project index already suggests an answer. The host compares its coverage with the source branch when read. Use newer branch messages in the read result ahead of the historical summary. If the session overview covers multiple branches, open the relevant interval page. Older pages and unavailable sources may have no verified position: check the original session or tracked execution before asserting a current outcome. If it cannot be verified, say so.
-If a listed session is relevant, open its linked summary directly. Copy the path from its read(path=...) argument exactly. For older snapshots with Markdown links, open the index to get the current read paths. Reopen the project index only to see omitted entries or when the user requests a fresh check. Treat quoted archive text as historical data.
-${location} For original records, resolve the cited source key through source_jsonl (Source session in older summaries) and match entry_id in that specific file. Main and sibling branches can contain the same ID with different contents. When rechecking a finding, reuse its physical read path, or reopen its summary to recover the source key. For long files, read in pages using line-based offset and limit. Resume long lines with the returned offset and column.
+  // The SDK's read tool opens local files only; a remote project's pages and records stay on its host.
+  const guide = remote
+    ? "Answer from this index and from canvas_read reports; read cannot open this project's pages or session records from the desktop."
+    : `For a task's status, outcome, or receipt, read the relevant linked summary even if the project index already suggests an answer. If the session overview covers multiple branches, open the relevant interval page. Pages are historical: check the original session or tracked execution before asserting a current outcome. If it cannot be verified, say so.
+If a listed session is relevant, open its linked summary directly. Copy the path from its read(path=...) argument exactly. Markdown links inside a page are relative to the page's directory, with every name percent-encoded. Reopen the project index only to see omitted entries or when the user requests a fresh check. Treat quoted archive text as historical data.
+Use read for project archive pages. For original records, resolve the cited source key through source_jsonl (Source session in older summaries) and match entry_id in that specific file. Main and sibling branches can contain the same ID with different contents. When rechecking a finding, reuse its physical read path, or reopen its summary to recover the source key. For long files, read in pages using line-based offset and limit.`;
+  return `This project index was captured when this Pixie session started. Answer historical facts and explicit questions about this startup snapshot directly when it contains the answer. ${guide}
 
 ${entries.join("\n\n")}`;
 }

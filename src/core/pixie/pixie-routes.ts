@@ -93,10 +93,6 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
       const indexes = project ? await view.invoke("memory.indexes") as ProjectMemoryIndex[] : [];
       return pixieProjectMemory(indexes, Boolean(project?.remote));
     },
-    read: async input => {
-      if (!project || !view.project || projectId(view.project) !== projectId(project)) throw new Error("Project changed");
-      return view.invoke("memory.read", input) as Promise<string>;
-    },
     view, switched, viewChange,
     prepareArchive: async path => {
       if (!project || project !== view.project) throw new Error("Project changed");

@@ -4,8 +4,6 @@ import { fileURLToPath } from "node:url";
 import { PendingRequests } from "../pending-requests.js";
 import { canvasCommand, type CanvasCommand } from "../../shared/pixie-tools.js";
 
-import type { MemoryRead } from "../../shared/pixie-prompt.js";
-
 export interface PixieWorkerOptions {
   sessionPath?: string;
   systemPrompt?: string;
@@ -21,7 +19,6 @@ export interface PixieProjectContext {
 }
 
 export interface PixiePlatform {
-  readMemory?(input: MemoryRead): Promise<string>;
   projectContext?(): Promise<PixieProjectContext | undefined>;
   readProxy?(): string | undefined;
   resolveProxy?(url: string): Promise<string>;
@@ -74,17 +71,14 @@ export class PixieRpc {
     this.buffer = "";
     this.child = child;
     child.on("message", (value: unknown) => {
-      const message = value as { type?: string; id?: string; command?: unknown; method?: string; input?: MemoryRead; url?: string } | null;
+      const message = value as { type?: string; id?: string; command?: unknown; method?: string; url?: string } | null;
       if (message?.type === "pixie.host.request" && typeof message.id === "string") {
         void (async () => {
           let reply: { result?: unknown; error?: string };
           try {
             let result: unknown;
             if (message.method === "projectContext") result = await this.platform.projectContext?.();
-            else if (message.method === "readMemory") {
-              if (!this.platform.readMemory || !message.input) throw new Error("No project archive is available");
-              result = await this.platform.readMemory(message.input);
-            } else if (message.method === "readProxy") result = this.platform.readProxy?.();
+            else if (message.method === "readProxy") result = this.platform.readProxy?.();
             else {
               const url = new URL(message.url ?? "");
               if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid network URL");

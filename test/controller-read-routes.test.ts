@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync, rmSync, realpathSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { fallback } from "../src/core/routes/session-routes.js";
@@ -338,7 +338,6 @@ test("project memory supplies a bounded index body and its path for normal file 
   const aliasController = new MainController(alias, platform, new HostContext(platform));
   t.after(() => aliasController.closeAll());
   assert.deepEqual(await aliasController.invoke("memory.indexes"), await indexes());
-  assert.match(String(await aliasController.invoke("memory.read", { path })), /项目/);
   mkdirSync(short, { recursive: true });
   const long = join(short, "index.md");
   writeFileSync(long, "# Older index\n" + "long row".repeat(700));
@@ -349,59 +348,14 @@ test("project memory supplies a bounded index body and its path for normal file 
   assert.equal(controller.current, undefined);
 });
 
-test("memory reads resolve pages and raw records only on the selected project's host", async t => {
+test("project-only opening and session preparation refuse a session of another project", async t => {
   const project = realpathSync(mkdtempSync(join(home, "memory-scope-")));
   const controller = new MainController(project, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
-  const dir = controller.files.dir!;
-  const main = join(dir, "main.jsonl"), other = join(dir, "other.jsonl");
-  writeFileSync(main, JSON.stringify({ type: "session", cwd: project }) + "\noriginal receipt\n");
+  const other = join(controller.files.dir!, "other.jsonl");
   writeFileSync(other, JSON.stringify({ type: "session", cwd: home }) + "\nforeign receipt\n");
-  const branch = main + ".pix-tree";
-  mkdirSync(branch);
-  writeFileSync(join(branch, "verify.jsonl"), "branch receipt\n");
-  const archive = join(project, ".pix", "memory", archiveProjectDirectories(project)[0]!);
-  mkdirSync(archive, { recursive: true });
-  writeFileSync(join(archive, "root.md"), "summary");
-  symlinkSync(other, join(archive, "index.md"));
-  const read = (path: string, offset = 1) => controller.invoke("memory.read", { path, offset, limit: 1 });
-  assert.equal(await read(join(archive, "root.md")), "summary");
-  const title = "历史回执".repeat(9) + " (终版) 100%";
-  const href = encodeURIComponent(title).replace(/[()]/g, char => char === "(" ? "%28" : "%29");
-  assert.ok(href.length > 255);
-  const page = join(archive, title, "index.md");
-  mkdirSync(dirname(page));
-  writeFileSync(page, "branch summary");
-  const link = `- [读取项目中的文件，核实交接结果…](./${href}/index.md)`;
-  const index = join(archive, "root.md");
-  writeFileSync(index, link);
-  const shown = await read(index);
-  assert.equal(shown, `- 读取项目中的文件，核实交接结果… — read(path=${JSON.stringify(page)})`);
-  assert.equal(await read(page), "branch summary");
-  assert.equal(await read(join(archive, href, "index.md")), "branch summary");
-  assert.equal(readFileSync(index, "utf8"), link);
-  assert.equal(await read(main, 2), "original receipt");
-  assert.equal(await read(join(branch, "verify.jsonl")), "branch receipt");
-  for (const path of [other, join(archive, "index.md")]) await assert.rejects(read(path), /selected project/);
   await assert.rejects(controller.invoke("session.open", { path: other, projectOnly: true }), /selected project/);
   await assert.rejects(controller.invoke("session.prepare", { path: other }), /selected project/);
-  writeFileSync(join(project, "unrelated"), "private");
-  await assert.rejects(read(join(project, "unrelated")), /session directories/);
-  const long = "a".repeat(49999) + "😀" + "b".repeat(55000) + "  ";
-  writeFileSync(main, JSON.stringify({ type: "session", cwd: project }) + "\n" + long + "\nnext");
-  let collected = "", column = 1;
-  for (;;) {
-    const page = await controller.invoke("memory.read", { path: main, offset: 2, column, limit: 1 }) as string;
-    const marker = /\n\[Continue with offset=(\d+)(?: column=(\d+))?\]$/.exec(page)!;
-    assert.ok(marker);
-    collected += page.slice(0, marker.index);
-    if (Number(marker[1]) === 3) break;
-    assert.ok(Number(marker[2]) > column);
-    column = Number(marker[2]);
-  }
-  assert.equal(collected, long);
-  assert.equal(await read(main, 3), "next");
-  await assert.rejects(read("root.md"), /absolute/);
 });
 
 test("headless Pixie keeps the chosen session across turns and resets it on a project switch", async t => {
@@ -439,29 +393,26 @@ test("headless Pixie keeps the chosen session across turns and resets it on a pr
   assert.notEqual(switched.context, selected.context);
 });
 
-test("remote memory reads use the host even when the same absolute path exists locally", async t => {
+test("remote session preparation uses the host even when the same absolute path exists locally", async t => {
   const project = realpathSync(mkdtempSync(join(home, "memory-remote-")));
   const controller = new MainController(project, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
   const path = join(project, "index.md");
   writeFileSync(path, "local");
   controller["setViewedProject"]({ name: "work", path: project, remote: { kind: "ssh", host: "example" } });
-  await assert.rejects(controller.invoke("memory.read", { path }), /unavailable/);
   await assert.rejects(controller.invoke("session.prepare", { path }), /unavailable/);
   t.mock.getter(controller, "wsl", () => ({} as NonNullable<typeof controller.wsl>));
-  // The pooled workspace in view, with a host that answers the forwarded routes itself.
+  // The pooled workspace in view, with a host that answers the forwarded route itself.
   const remote = {
     project: controller.project!, settings: controller.settings.bundle(),
     client: { request: async (route: string, input: unknown) => {
+      assert.equal(route, "session.prepare");
       assert.ok(typeof input === "object" && input && "path" in input);
       assert.equal((input as { path: string }).path, path);
-      if (route === "session.prepare") return { path };
-      assert.equal(route, "memory.read");
-      return "remote";
+      return { path };
     } },
   };
   t.mock.method(controller.pool, "active", () => remote as never);
   t.mock.method(controller.pool, "slot", () => remote as never);
-  assert.equal(await controller.invoke("memory.read", { path }), "remote");
   assert.deepEqual(await controller.invoke("session.prepare", { path }), { path });
 });

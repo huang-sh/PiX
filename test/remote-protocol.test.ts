@@ -15,7 +15,7 @@ test("desktop, remote host and package locks share the product version", () => {
 test("remote host exposes project operations and host lifecycle RPCs", () => {
   for (const route of [
     "workspace.read", "workspace.directories", "workspace.open", "terminal.create", "terminal.write",
-    "agent.control", "session.prepare", "session.stop", "memory.indexes", "memory.read",
+    "agent.control", "session.prepare", "session.stop", "memory.indexes",
     "ui.pending", "ui.respond", "settings.update", "host.activity", "host.shutdown",
   ]) assert.equal(isProjectRoute(route), true, route);
 });

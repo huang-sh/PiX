@@ -1,6 +1,6 @@
 import type { BootstrapData, DeployedWorkspace } from "./desktop-routes.js";
 import type { HostConnectionState } from "./host-protocol.js";
-import type { MemoryRead, ProjectMemoryIndex } from "./pixie-prompt.js";
+import type { ProjectMemoryIndex } from "./pixie-prompt.js";
 import type { ProviderBalance } from "./provider-balances.js";
 import type { UsageFilters, UsageRange, UsageOverview } from "./usage.js";
 import type { BrokerModel, DirectoryListing, ExtensionDialog, FileDocument, FileNode, GitStatus, ImageReference,
@@ -469,11 +469,6 @@ export const desktopRoutes = {
     return { path: str(v.path, "path"), pinned: v.pinned === true };
   }),
   "memory.indexes": remoteRoute<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
-  "memory.read": remoteRoute<MemoryRead, string>()("forward", "localProject", (v) => {
-    return { path: str(v.path, "path"), ...(v.column === undefined ? {} : { column: integer(v.column, "column", 1, Number.MAX_SAFE_INTEGER) }),
-      offset: v.offset === undefined ? 1 : integer(v.offset, "offset", 1, Number.MAX_SAFE_INTEGER),
-      limit: v.limit === undefined ? 2000 : integer(v.limit, "limit", 1, Number.MAX_SAFE_INTEGER) };
-  }),
   "pixie.clearHistory": route<undefined, SessionSnapshot | { cancelled: true }>()("desktop", "app", empty),
   "pixie.ensure": route<{ prewarm?: boolean } | undefined, SessionSnapshot>()("host", "app", (v) => {
     return { prewarm: v.prewarm === true };

@@ -173,7 +173,6 @@ test("project switches start an isolated Pixie conversation with the SDK cwd and
     assert.equal(tool.isError, false);
     const content = tool.content[0];
     assert.ok(content?.type === "text");
-    assert.deepEqual(tool.content[1], { type: "text", text: `Physical branch transcript. Source of these records: read(path=${JSON.stringify(path)})` });
     return JSON.parse(content.text).value;
   };
   const a = await send();
@@ -193,14 +192,9 @@ test("project switches start an isolated Pixie conversation with the SDK cwd and
     }
     return request(...args);
   });
-  const wrongReader = t.mock.method(sameProject, "invoke", function (this: MainController, ...args: Parameters<MainController["invoke"]>) {
-    assert.notEqual(args[0], "memory.read", "a passive window cannot take over the active turn's reader");
-    return MainController.prototype.invoke.apply(this, args);
-  });
   try { assert.equal(await receipt(alpha), "alpha"); }
   finally {
     interleave.mock.restore();
-    wrongReader.mock.restore();
     otherWindow.detach();
     sameProject.detach();
   }
@@ -233,21 +227,25 @@ test("project switches start an isolated Pixie conversation with the SDK cwd and
   await controller.invoke("pixie.switchSession", { path: b.session.path });
   await inspect();
   assert.equal(inspections, 1);
+  const unprimed = await controller.pixie.send({ text: "Read receipt " + join(pixSessionDir(beta), "handover.jsonl") });
+  const plain = unprimed.entries.map(e => e.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
+  assert.equal(plain?.content.length, 1, "a main read carries no reminder before any branch supplied evidence");
   assert.equal(await receipt(beta), "beta");
   controller.configure(alpha);
   await controller.invoke("pixie.switchSession", { path: a.session.path });
   const main = join(pixSessionDir(alpha), "handover.jsonl");
   const reread = await controller.pixie.send({ text: "Read receipt " + main });
-  const tool = reread.entries.map(e => e.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
-  assert.ok(tool?.role === "toolResult" && !tool.isError);
-  assert.ok(tool.content.some(part => part.type === "text" &&
+  const reminded = reread.entries.map(e => e.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
+  assert.ok(reminded?.role === "toolResult" && !reminded.isError);
+  assert.ok(reminded.content.some(part => part.type === "text" &&
     part.text.includes(`read(path=${JSON.stringify(join(main + ".pix-tree", "verification.jsonl"))})`)),
-    "a main read in the restored conversation identifies the previously read physical branch");
+    "a main read names the physical branch that supplied earlier evidence");
   const ordinary = join(alpha, "TASK.md");
   writeFileSync(ordinary, "workspace fixture");
   const attempt = await controller.pixie.send({ text: "Read receipt " + ordinary });
-  const rejection = attempt.entries.map(e => e.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
-  assert.ok(rejection?.role === "toolResult" && rejection.isError, "the coordinator cannot read regular workspace files");
+  const tool = attempt.entries.map(e => e.message as Message | undefined).reverse().find(m => m?.role === "toolResult");
+  assert.ok(tool?.role === "toolResult" && !tool.isError && JSON.stringify(tool.content).includes("workspace fixture"),
+    "Pixie reads regular workspace files with the SDK's built-in read tool");
   assert.equal(await receipt(alpha), "alpha");
 });
 

@@ -7,8 +7,6 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { parse as parseYaml } from "yaml";
-import { readProjectMemory } from "../src/core/pixie/project-memory.js";
-import { SessionFiles } from "../src/core/session/session-files.js";
 import { GraphFiles } from "../src/core/graph/graph-files.js";
 import { readStrict } from "../src/core/session/session-codec.js";
 import { archiveProjectDirectory } from "../src/core/archive/conversation-archive.js";
@@ -20,6 +18,18 @@ import { summaryUsagePath } from "../src/core/usage/summary-usage.js";
 
 const summaryUsage = (root: string) => readFileSync(summaryUsagePath(root), "utf8").split("\n")
   .filter(line => line.trim()).map(line => JSON.parse(line));
+
+const frontMatterOf = (path: string) => parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(readFileSync(path, "utf8"))![1]!);
+
+/** The entry a page's recorded byte position starts, with its original line number. */
+function entryAt(position: { path: string; byte: number }) {
+  let offset = 0;
+  for (const [index, line] of readFileSync(position.path, "utf8").split("\n").entries()) {
+    if (offset === position.byte) return { id: JSON.parse(line.trim()).id, line: index + 1 };
+    offset += Buffer.byteLength(line) + 1;
+  }
+  throw new Error("No entry starts at the recorded byte");
+}
 
 async function fixture(t: test.TestContext, count = 1,
   reply: (input: string, signal: AbortSignal) => string | Promise<string> = () => "## Goal\nIndependent process summary.") {
@@ -84,10 +94,7 @@ test("physical branch-local IDs in model requests resolve through generated YAML
     }
   } finally { graph.release(); }
   const result = await requestConversationArchive(request, new AbortController().signal);
-  const frontMatter = (path: string) => {
-    const markdown = readFileSync(path, "utf8");
-    return parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(markdown)![1]!).source_jsonl;
-  };
+  const frontMatter = (path: string) => frontMatterOf(path).source_jsonl;
   assert.deepEqual(frontMatter(join(dirname(dirname(result.path)), "index.md")), [graph.main]);
   assert.deepEqual(frontMatter(result.path), { main: graph.main, "branch:left": graph.path("left"), "branch:right": graph.path("right") });
   const transmitted = f.server.requests.map(req => (req.messages as { content: string | { text: string }[] }[])
@@ -103,24 +110,16 @@ test("physical branch-local IDs in model requests resolve through generated YAML
     const raw = readStrict(files[alias]!).entries.find(entry => entry.id === "report");
     assert.deepEqual(raw?.message, { role: "assistant", content: [{ type: "text", text: `Verdict for ${id}` }] });
     const page = join(dirname(result.path), dir, "index.md");
-    const read = () => readProjectMemory(f.root, new SessionFiles(f.root, f.root), { path: page });
-    const initial = await read();
-    assert.match(initial, /no newer messages/);
-    const nodeId = parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(readFileSync(page, "utf8"))![1]!).node_id;
-    assert.equal(typeof nodeId, "string");
-    assert.ok(initial.includes(JSON.stringify({ sessionPath: graph.main, nodeId })));
-    for (const [parentId, text] of [["check", "unrelated sibling"], ["report", "new receipt for " + id]]) {
-      appendFileSync(graph.path(id), JSON.stringify({ type: "message", id: "late-" + parentId, parentId,
-        message: { role: "assistant", content: [{ type: "text", text }] } }) + "\n");
-    }
-    const updated = await read();
-    assert.ok(updated.includes("new receipt for " + id));
-    assert.doesNotMatch(updated, /unrelated sibling/);
-    assert.ok(!updated.includes("new receipt for " + (id === "left" ? "right" : "left")));
+    const metadata = frontMatterOf(page);
+    assert.equal(typeof metadata.node_id, "string");
+    const cursor = metadata.summary_cursor;
+    assert.equal(cursor.path, graph.path(id));
+    assert.equal(cursor.sessionId, id);
+    assert.deepEqual(entryAt(cursor), { id: "report", line: cursor.line });
   }
 });
 
-test("pending memory follows new messages until refresh and refuses a replaced source", async t => {
+test("a pending page records its request position and moves it to the reply once refreshed", async t => {
   const f = await fixture(t), request = f.source("handover");
   const rows = readFileSync(request.sessionPath, "utf8").trimEnd().split("\n");
   const answer = JSON.parse(rows.pop()!);
@@ -129,20 +128,13 @@ test("pending memory follows new messages until refresh and refuses a replaced s
   rows[0] = JSON.stringify({ ...JSON.parse(rows[0]!), name: "交接" });
   writeFileSync(request.sessionPath, rows.join("\r\n\r\n") + "\r\n");
   const { path } = await requestConversationArchive({ ...request, activeFiles: [request.sessionPath] }, new AbortController().signal);
-  const files = new SessionFiles(f.root, f.root);
-  const read = () => readProjectMemory(f.root, files, { path });
-  const pending = readFileSync(path, "utf8");
-  assert.match(await read(), /no newer messages/);
+  const cursor = () => frontMatterOf(path).summary_cursor;
+  const pending = cursor();
+  assert.deepEqual(entryAt(pending), { id: "u0", line: pending.line });
   appendFileSync(request.sessionPath, JSON.stringify(answer) + "\n");
-  const updated = await read();
-  assert.match(updated, /Newer branch messages/);
-  assert.match(updated, /FINAL-回执-42/);
-  assert.equal(readFileSync(path, "utf8"), pending);
   await requestConversationArchive(request, new AbortController().signal);
-  assert.match(await read(), /no newer messages/);
-  const saved = readFileSync(request.sessionPath, "utf8");
-  writeFileSync(request.sessionPath, saved.replace('"id":"handover"', '"id":"replaced"'));
-  assert.match(await read(), /freshness unverified: Error: Source session was replaced/);
+  const refreshed = cursor();
+  assert.deepEqual(entryAt(refreshed), { id: "a0", line: refreshed.line });
 });
 
 test("usage survives overview rejection and cached refresh adds no requests", { timeout: 30000 }, async t => {

@@ -13,7 +13,7 @@ import { sessionModifiedAt } from "../graph/graph-files.js";
 import { readOnlySnapshot } from "../graph/graph-snapshot.js";
 import { canonicalPath } from "../paths.js";
 import { reloadPixie } from "../pixie/pixie-routes.js";
-import { projectMemoryIndexes, projectSessionFile, readProjectMemory } from "../pixie/project-memory.js";
+import { projectMemoryIndexes, projectSessionFile } from "../pixie/project-memory.js";
 import { forwardRemoteRoute, migratesSession } from "./remote-routes.js";
 import { confirmDeletion } from "../route-confirmation.js";
 import { managedSessionFile, SessionFiles } from "../session/session-files.js";
@@ -264,9 +264,6 @@ export function createSessionRoutes(view: SessionView) {
       const snapshot = readableSnapshotOf(v.session, entry);
       return { ...windowEntries(snapshot.entries, leafId, v.limit, byteLimit),
         session: snapshot.session.path, epoch: snapshot.graph?.epoch };
-    },
-    "memory.read": async (v) => {
-      return readProjectMemory(view.project!.path, view.files, v);
     },
     "memory.indexes": async () => {
       return projectMemoryIndexes(view.project!.path);

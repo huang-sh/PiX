@@ -137,7 +137,6 @@ type PixieCanvas = (command: CanvasCommand) => Promise<unknown>;
 export interface PixieProjectAccess {
   /** The project archive, as prompt context. */
   memory: () => Promise<string>;
-  read?: PixiePlatform["readMemory"];
   prepareArchive?: PrepareArchive;
   /** The view selecting; one that moves on while a turn runs has its change held. */
   view?: object;
@@ -149,7 +148,7 @@ export interface PixieProjectAccess {
 
 export class PixieRuntime {
   private canvas?: PixieCanvas;
-  private project?: { view?: object; id: string; cwd?: string; host: string; memory: () => Promise<string>; read?: PixiePlatform["readMemory"]; prepareArchive?: PrepareArchive };
+  private project?: { view?: object; id: string; cwd?: string; host: string; memory: () => Promise<string>; prepareArchive?: PrepareArchive };
   private turnProject?: typeof this.project;
   private toolWarning?: string;
   private projectChanged = false;
@@ -446,11 +445,7 @@ export class PixieRuntime {
     private readonly settings: () => PixieSettings,
     private readonly platform: PixiePlatform = {},
   ) {
-    this.rpc = new PixieRpc(command => this.canvasCommand(command), { ...platform, readMemory: async input => {
-      this.checkTurnProject();
-      if (!this.project?.read) throw new Error("Open the owning project to read its archive");
-      return this.project.read(input);
-    }, projectContext: async () => {
+    this.rpc = new PixieRpc(command => this.canvasCommand(command), { ...platform, projectContext: async () => {
       const project = this.project;
       if (project) return { cwd: project.cwd, host: project.host, memory: await project.memory() };
     } });
@@ -530,7 +525,7 @@ export class PixieRuntime {
 
   /** Points Pixie at the project a view shows; a view that moves on while a turn runs has its change held until it ends. */
   selectProject(project: ProjectInfo | null, access: PixieProjectAccess) {
-    const { memory, read, view, prepareArchive, switched = false, viewChange = false } = access;
+    const { memory, view, prepareArchive, switched = false, viewChange = false } = access;
     const id = project ? projectId(project) : "";
     if (viewChange && this.busy && this.project?.view !== view) {
       this.pendingView = id === this.project?.id ? undefined :
@@ -542,14 +537,13 @@ export class PixieRuntime {
       if (viewChange && this.busy) return;
       this.project.view = view;
       this.project.memory = memory;
-      this.project.read = read;
       this.project.prepareArchive = prepareArchive;
       return;
     }
     this.projectChanged = switched || this.project !== undefined;
     const remote = project?.remote;
     const host = remote ? (remote.kind === "ssh" ? `ssh:${remote.host}` : `wsl:${remote.distro}`) : project ? "local" : "none";
-    this.project = { view, id, cwd: project?.path, host, memory, read, prepareArchive };
+    this.project = { view, id, cwd: project?.path, host, memory, prepareArchive };
     if (viewChange && this.rpc.running && !this.busy) void this.ensure().catch(error => {
       this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error", message: String(error) } } });
     });

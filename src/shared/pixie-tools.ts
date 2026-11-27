@@ -232,7 +232,8 @@ export const CANVAS_SKILL_TOOL = {
   },
 };
 
-export const PIXIE_DEFAULT_TOOLS = [...CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, { name: "read", description: "Read archive pages and session records on the project host" }];
+/** "read" is the SDK's built-in tool; its description is the snippet the SDK publishes for it. */
+export const PIXIE_DEFAULT_TOOLS = [...CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, { name: "read", description: "Read file contents" }];
 
 /** Bind the operation in code; model arguments cannot change which tool runs. */
 export function canvasToolCommand(action: CanvasAction, value: unknown): CanvasCommand {

@@ -91,7 +91,7 @@ test("the real Pi subprocess loads skills on demand, preserves core tools and re
   process.env.PIX_HOME = home;
   const agentDir = join(home, "agent"); mkdirSync(agentDir);
   const index = join(home, "index.md");
-  writeFileSync(index, "local file must not be read by Pixie");
+  writeFileSync(index, "archive page fixture");
   const extension = join(home, "faux.mjs");
   writeFileSync(extension, `
     import { getCurrentSystemMessage, getCurrentTools } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
@@ -118,7 +118,7 @@ test("the real Pi subprocess loads skills on demand, preserves core tools and re
         },
         context => {
           const result = context.messages.findLast(m => m.role === 'toolResult');
-          if (!JSON.stringify(result).includes('archive fixture')) throw new Error('Missing archive result');
+          if (!JSON.stringify(result).includes('archive page fixture')) throw new Error('Missing archive result');
           return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
         },
         fauxAssistantMessage([fauxToolCall("canvas_skill", { name: "canvas-editing" })], { stopReason: "toolUse" }),
@@ -159,7 +159,7 @@ test("the real Pi subprocess loads skills on demand, preserves core tools and re
     commands.push(command);
     if (command.action === "delete") throw new Error("The branch is running");
     return command.action === "inspect" ? { context: "fixture", nodes: [{ id: "turn:root" }] } : { submitted: true, nodeId: "turn:new" };
-  }, { readMemory: async input => { assert.equal(input.path, index); return "archive fixture"; }, projectContext: async () => { memoryLoads++; return { host: "local", cwd: home, memory: pixieProjectMemory(indexes.map(path => ({ path, text: "archive fixture", truncated: false }))) }; } });
+  }, { projectContext: async () => { memoryLoads++; return { host: "local", cwd: home, memory: pixieProjectMemory(indexes.map(path => ({ path, text: "archive fixture", truncated: false }))) }; } });
   t.after(async () => {
     await rpc.stop();
     if (previousHome === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previousHome;

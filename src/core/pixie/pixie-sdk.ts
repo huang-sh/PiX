@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeFactory, ProjectTrustContext, SessionManager } from "@earendil-works/pi-coding-agent";
-import { PIXIE_IDENTITY, pixieProjectMemory, type MemoryRead } from "../../shared/pixie-prompt.js";
+import { PIXIE_IDENTITY, pixieProjectMemory } from "../../shared/pixie-prompt.js";
 import { canonicalPath, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "../paths.js";
 import { projectTrustPolicy, settingsDiagnostics } from "../agent/sdk-internals.js";
 import type { PixieProjectContext, PixieWorkerOptions } from "./pixie-rpc.js";
@@ -29,8 +29,7 @@ function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
 
 /** SDK-owned Pixie session, with the same services as canvas agents. RPC is only its transport. */
 export async function runPixieSdk(options: PixieWorkerOptions, openExternal: (url: string) => Promise<void>,
-  projectContext: () => Promise<PixieProjectContext | undefined>,
-  readMemory: (input: MemoryRead) => Promise<string>): Promise<never> {
+  projectContext: () => Promise<PixieProjectContext | undefined>): Promise<never> {
   const pi = await import("@earendil-works/pi-coding-agent");
   const { default: pixieExtension, priorBranchReads } = await import("./pixie-extension.js");
   const cwd = process.cwd();
@@ -90,31 +89,17 @@ export async function runPixieSdk(options: PixieWorkerOptions, openExternal: (ur
     const host = saved?.project_host?.slice("<project_host>\n".length, -"\n</project_host>".length) ?? project?.host;
     resources.extensionFactories!.push({ name: "pixie", factory: api => {
       pixieExtension(api);
+      // The SDK's read, plus one reminder: a main transcript cannot recheck the physical branches
+      // this conversation already read as evidence, and an earlier reply may no longer hold.
       const reader = pi.createReadToolDefinition(cwd);
-      api.registerTool({ ...reader, parameters: { ...reader.parameters, properties: { ...reader.parameters.properties,
-        path: { ...reader.parameters.properties.path, description: "Absolute path of the archive page or physical session JSONL on the project host." },
-        column: { ...reader.parameters.properties.offset, minimum: 1, description: "Starting column within the first requested line (1-based UTF-16 offset)." },
-      } }, description: "Read a generated project archive page or an original session record from its physical JSONL file.",
-        promptSnippet: "Read archived findings and their cited session records",
-        promptGuidelines: [
-          "For original evidence, open the JSONL path mapped to the cited source in source_jsonl. An entry ID is local to its source file. A request to recheck the original branch means the branch that supplied that finding. If main is another plausible reading, examine both files before answering.",
-          "Delegate ordinary project file reads, writes and verifier execution to a canvas agent. Use canvas_read with taskId to retrieve its report.",
-        ],
-        async execute(_id, input) {
-          const content = [{ type: "text" as const, text: await readMemory(input) }];
-          if (input.path.endsWith(".jsonl")) {
-            const main = !/\.jsonl\.pix-tree[\\/]/.test(input.path);
-            const scope = main ? "Main transcript only." : "Physical branch transcript.";
-            const note = [`${scope} Source of these records: read(path=${JSON.stringify(input.path)})`];
-            const prior = main ? priorBranchReads(sessionManager, input.path) : [];
-            if (prior.length) {
-              note.push("This read verified main only. These physical branches supplied earlier evidence for this conversation. If rechecking an earlier branch result, it is still unverified: reread its source now. Values in previous replies can be stale even when entry IDs match.");
-              note.push(...prior.map(path => `read(path=${JSON.stringify(path)})`));
-            }
-            content.push({ type: "text", text: note.join("\n") });
-          }
-          return { content, details: {} };
-        } });
+      api.registerTool({ ...reader, async execute(...args: Parameters<typeof reader.execute>) {
+        const result = await reader.execute(...args);
+        const path = args[1].path;
+        const prior = path.endsWith(".jsonl") && !/\.jsonl\.pix-tree[\\/]/.test(path) ? priorBranchReads(sessionManager, path) : [];
+        return prior.length ? { ...result, content: [...result.content, { type: "text" as const, text:
+          "This read verified main only. These physical branches supplied earlier evidence for this conversation. If rechecking an earlier branch result, it is still unverified: reread its source now. Values in previous replies can be stale even when entry IDs match.\n"
+          + prior.map(source => `read(path=${JSON.stringify(source)})`).join("\n") }] } : result;
+      } });
       api.on("before_agent_start", event => {
         event.systemPromptOptions.skills = [];
         if (promptCwd) event.systemPromptOptions.cwd = promptCwd;

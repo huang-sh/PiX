@@ -32,7 +32,7 @@ export function requestCanvas(command: CanvasCommand, signal?: AbortSignal): Pro
   });
 }
 
-/** Recover source paths from successful archive tool calls on this conversation's active branch, including restored sessions. */
+/** The physical branch transcripts under a main session that this conversation's active branch already read. */
 export function priorBranchReads(manager: SessionManager, mainPath: string) {
   const prefix = mainPath.replaceAll("\\", "/") + ".pix-tree/";
   const requested = new Map<string, string>();

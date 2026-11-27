@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, dirname, delimiter } from 'node:path';
+import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { graphToolEvidence } from '../lib/graph-tool-evidence.mjs';
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -173,15 +173,10 @@ async function testOrderWorkflow() {
   assert.ok(pixieTools.length && pixieTools.every(name => name.startsWith('canvas_') || name === 'read'));
   const messages = completed.snapshot.entries.map(entry => entry.message).filter(Boolean);
   const readResults = new Map(messages.filter(m => m.role === 'toolResult' && m.toolName === 'read').map(m => [m.toolCallId, m]));
-  const workspaceFiles = new Set(['TASK.md', 'input.json', 'result.json', 'verification.json', 'verify.mjs', 'wait-input.mjs']);
   for (const message of messages) {
     if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
-    for (const call of message.content.filter(part => part.type === 'toolCall' && part.name === 'read')) {
-      const outcome = readResults.get(call.id);
-      assert.ok(outcome, 'each coordinator read has a recorded result');
-      if (workspaceFiles.has(basename(call.arguments.path)))
-        assert.equal(outcome.isError, true, 'ordinary workspace files stay with the execution agent');
-    }
+    for (const call of message.content.filter(part => part.type === 'toolCall' && part.name === 'read'))
+      assert.ok(readResults.has(call.id), 'each coordinator read has a recorded result');
   }
   result.checks.pixieOnlyCoordinates=true;
   assert.ok(!pixieTools.includes('canvas_skill'), 'ordinary delegation needs no auxiliary skill');
