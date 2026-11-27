@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { ESLint } from "eslint";
 import ts from "typescript";
 const root = resolve(process.cwd(), "src");
 const walk = (d: string): string[] =>
@@ -72,6 +73,21 @@ function valueCycles() {
 
 test("no module needs another that needs it back at runtime", () => {
   assert.deepEqual(valueCycles(), []);
+});
+
+test("lint enforces process boundaries for static and dynamic imports", async () => {
+  const eslint = new ESLint();
+  const cases = [
+    { filePath: "src/core/controller.ts", source: 'import "../electron/desktop.js";', rule: "no-restricted-imports" },
+    { filePath: "src/core/controller.ts", source: 'import("../host/client.js");', rule: "no-restricted-syntax" },
+    { filePath: "src/renderer/api.ts", source: 'import("../core/controller.js");', rule: "no-restricted-syntax" },
+    { filePath: "src/renderer/App.vue", source: '<script setup lang="ts">import(`../core/controller.js`);</script>', rule: "no-restricted-syntax" },
+    { filePath: "src/renderer/api.ts", source: 'import("../shared/session.js");' },
+  ];
+  for (const { filePath, source, rule } of cases) {
+    const [result] = await eslint.lintText(source, { filePath });
+    assert.deepEqual(result!.messages.map(({ ruleId }) => ruleId), rule ? [rule] : [], source);
+  }
 });
 
 test("the WebSocket transport is a leaf, and only host links and their model halves dial it", () => {

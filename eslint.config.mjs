@@ -3,8 +3,6 @@ import tsParser from "@typescript-eslint/parser";
 import vueParser from "vue-eslint-parser";
 
 const platformLayers = "cli|core|electron|host|installer|preload|server";
-/** Layers that also run on a plain Node host: the standalone host and the CLI. */
-const nodeLayers = "cli|core|host|installer|server|shared";
 const outsideLayer = (layers, message) => ({
   regex: `^(?:\\.\\./)+(?:${layers})(?:/|$)`,
   message,
@@ -15,6 +13,32 @@ const electronMessage =
   "Only the desktop shell and its preload import Electron; this source also runs on a plain Node host.";
 const sharedNodeMessage =
   "Shared modules also load in the renderer; Node builtins belong to a host layer.";
+
+function importRestrictions({ paths = [], patterns = [] }) {
+  const dynamic = (condition, message) => ({
+    // Select string literals and templates whose full specifier is known.
+    selector: `ImportExpression:matches([source.value${condition}], [source.expressions.length=0][source.quasis.0.value.cooked${condition}])`,
+    message,
+  });
+  return {
+    "no-restricted-imports": ["error", { paths, patterns }],
+    "no-restricted-syntax": [
+      "error",
+      ...paths.map(({ name, message }) => dynamic(`=${JSON.stringify(name)}`, message)),
+      ...patterns.map(({ regex, message }) =>
+        dynamic(`=/${regex.replaceAll("/", "\\u002f")}/iu`, message),
+      ),
+    ],
+  };
+}
+
+const electronPackage = { name: "electron", message: electronMessage };
+const electronSubpaths = { regex: "^electron/", message: electronMessage };
+const nodeHostRestrictions = (layers, message) =>
+  importRestrictions({
+    paths: [electronPackage],
+    patterns: [electronSubpaths, outsideLayer(layers, message)],
+  });
 
 export default [
   {
@@ -46,69 +70,54 @@ export default [
   },
   {
     files: ["src/renderer/**/*.{ts,vue}"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: [{ name: "electron", message: rendererMessage }, ...nodeBuiltins(rendererMessage)],
-          patterns: [
-            {
-              regex: "^(?:node:|electron/|@earendil-works/)",
-              message: rendererMessage,
-            },
-            outsideLayer(
-              platformLayers,
-              "The renderer may import shared contracts and renderer modules.",
-            ),
-          ],
-        },
+    rules: importRestrictions({
+      paths: [{ name: "electron", message: rendererMessage }, ...nodeBuiltins(rendererMessage)],
+      patterns: [
+        { regex: "^(?:node:|electron/|@earendil-works/)", message: rendererMessage },
+        outsideLayer(
+          platformLayers,
+          "The renderer may import shared contracts and renderer modules.",
+        ),
       ],
-    },
+    }),
   },
   {
-    files: [`src/{${nodeLayers.split("|").join(",")}}/**/*.ts`],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: [{ name: "electron", message: electronMessage }],
-          patterns: [{ regex: "^electron/", message: electronMessage }],
-        },
-      ],
-    },
+    files: ["src/{cli,host,installer,server}/**/*.ts"],
+    rules: nodeHostRestrictions(
+      "electron|preload|renderer",
+      "Keep plain Node hosts independent of desktop and renderer modules.",
+    ),
+  },
+  {
+    files: ["src/core/**/*.ts"],
+    rules: nodeHostRestrictions(
+      "cli|electron|host|installer|preload|renderer|server",
+      "The core may import shared contracts and core modules.",
+    ),
   },
   {
     files: ["src/shared/**/*.ts"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: nodeBuiltins(sharedNodeMessage),
-          patterns: [
-            { regex: "^node:", message: sharedNodeMessage },
-            outsideLayer(
-              `${platformLayers}|renderer`,
-              "Shared modules cannot depend on an application layer.",
-            ),
-          ],
-        },
+    rules: importRestrictions({
+      paths: [electronPackage, ...nodeBuiltins(sharedNodeMessage)],
+      patterns: [
+        electronSubpaths,
+        { regex: "^node:", message: sharedNodeMessage },
+        outsideLayer(
+          `${platformLayers}|renderer`,
+          "Shared modules cannot depend on an application layer.",
+        ),
       ],
-    },
+    }),
   },
   {
     files: ["src/preload/**/*.ts"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          patterns: [
-            outsideLayer(
-              "cli|core|electron|host|installer|renderer|server",
-              "Preload uses shared IPC contracts.",
-            ),
-          ],
-        },
+    rules: importRestrictions({
+      patterns: [
+        outsideLayer(
+          "cli|core|electron|host|installer|renderer|server",
+          "Preload uses shared IPC contracts.",
+        ),
       ],
-    },
+    }),
   },
 ];
