@@ -14,7 +14,6 @@ import { projectId } from "../shared/types.js";
 import { desktopRoutes, parseRoute, runsOnHost, shouldForward, type HostRoute, type RouteHandlers, type RouteRequest } from "../shared/contracts.js";
 import type { BootstrapData } from "../shared/desktop-routes.js";
 import { HostContext } from "./host-context.js";
-import { isSessionRunning } from "../shared/session.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
 import { PiRuntime } from "./agent/pi-runtime.js";
 import { createPixieRoutes, registerRemotePixieTasks, selectPixieProject } from "./pixie/pixie-routes.js";
@@ -81,6 +80,7 @@ export class MainController {
     return this.remotePool;
   }
   private detachTaskHost?: () => void;
+  private detachHistory?: () => void;
   viewRequest = 0;
   get hasPendingWork() { return this.host.hasPendingWork; }
   listeners = new Set<(e: DesktopEvent) => void>();
@@ -154,6 +154,13 @@ export class MainController {
     this.projectRuntime = new PiRuntime(path, dir, (e) => this.emit(e), (url) => this.platform.openExternal(url), this.dialogs);
     this.projectRuntime.getPromptCustomization = () => this.host.promptCustomization ?? this.settings.bundle().app.promptCustomization;
     this.registry = new SessionRegistry(this.host.registry.store, (entry, event) => this.routeSessionEvent(entry, event));
+    this.detachHistory = this.host.onHistoryRefreshed(entry => {
+      // The session in view drives its own row through its snapshots.
+      if (this.registry.isActive(entry)) return;
+      // Decorated project groups carry running markers and fresh rows for
+      // every project, not just the one in view.
+      try { this.emit({ type: "sessions", payload: { projects: this.projectGroups() } }); } catch (e) { debugLog("controller: project groups emit", e); }
+    });
     if (host === "remote-project") return;
 
     this.remotePool = new RemoteWorkspacePool({
@@ -209,7 +216,7 @@ export class MainController {
         if (current && !this.registry.isActive(entry)) {
           // A background session settled: refresh history and the list, never the view.
           this.progress.noteEpoch(current);
-          this.scheduleHistoryRefresh(entry);
+          this.host.scheduleHistoryRefresh(entry);
           return;
         }
         if (current) this.current = current;
@@ -243,41 +250,8 @@ export class MainController {
           this.current = snapshot;
           this.emit({ type: "sessions", payload: { current: snapshot } });
         }
-        this.scheduleHistoryRefresh(entry);
+        this.host.scheduleHistoryRefresh(entry);
       } catch (e) { debugLog("controller: live snapshot refresh", e); }
-    }
-  }
-  private readonly historyRefresh = new Map<SessionEntry, NodeJS.Timeout>();
-  /**
-   * Coalesces history bookkeeping to one settings write per burst, for the
-   * session in view and background ones alike: a tool-heavy run settles many
-   * lifecycle events per second, and every write resends the whole file.
-   */
-  scheduleHistoryRefresh(entry: SessionEntry) {
-    if (this.historyRefresh.has(entry)) return;
-    const timer = setTimeout(() => {
-      this.historyRefresh.delete(entry);
-      // A disposed entry must not publish a refresh for a project that may have
-      // just been removed from the list or moved to another session directory.
-      if (this.registry.entry(entry.path) !== entry) return;
-      const snapshot = this.registry.snapshotOf(entry);
-      if (snapshot?.session.path) this.rememberSnapshot(entry.project, snapshot);
-      // The session in view drives its own row through its snapshots.
-      if (this.registry.isActive(entry)) return;
-      // Decorated project groups carry running markers and fresh rows for
-      // every project, not just the one in view.
-      try { this.emit({ type: "sessions", payload: { projects: this.projectGroups() } }); } catch (e) { debugLog("controller: project groups emit", e); }
-    }, 500);
-    timer.unref();
-    this.historyRefresh.set(entry, timer);
-  }
-  /** Quitting must not lose the last history write to the coalescing window. */
-  private flushHistoryRefresh() {
-    for (const [entry, timer] of [...this.historyRefresh]) {
-      clearTimeout(timer);
-      this.historyRefresh.delete(entry);
-      const snapshot = this.registry.snapshotOf(entry);
-      if (snapshot?.session.path) this.rememberSnapshot(entry.project, snapshot);
     }
   }
   /** The entry the view is showing in the active project, if any. */
@@ -369,16 +343,9 @@ export class MainController {
     this.settings.rememberProject(project, sessions);
     return this.projectGroups();
   }
+  /** Records a session's latest row in its project's history; the host owns the write. */
   rememberSnapshot(project: ProjectInfo | null, snapshot: SessionSnapshot) {
-    if (!project) return;
-    this.host.publishSnapshot(project, snapshot);
-    const old = this.settings.projectHistory().find(
-      (record) => record.id === projectId(project),
-    )?.sessions ?? [];
-    this.settings.rememberProject(project, [
-      { ...snapshot.session, running: isSessionRunning(snapshot) || undefined },
-      ...old.filter((session) => session.path !== snapshot.session.path),
-    ]);
+    this.host.rememberSnapshot(project, snapshot);
   }
   /** The view's bundle after a project selection; a selection that moved on while reading fails the call. */
   async projectBundle(): Promise<BootstrapData> {
@@ -470,18 +437,19 @@ export class MainController {
 
   /** Graceful shutdown: flush pending history, abort runs, release ownership. */
   closeSessions(): Promise<void> {
-    this.flushHistoryRefresh();
+    this.host.flushHistoryRefresh();
     return this.registry.disposeAll();
   }
   /** Release desktop UI resources while preserving its selection and ongoing work. */
   suspend() {
-    this.flushHistoryRefresh();
+    this.host.flushHistoryRefresh();
     this.listeners.clear();
     this.shell.dispose();
   }
   /** Permanently removes a client view from the shared registry. */
   detach() {
     this.detachTaskHost?.();
+    this.detachHistory?.();
     this.suspend();
     this.registry.detach();
     this.progress.clear();

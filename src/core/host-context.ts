@@ -32,7 +32,8 @@ export class HostContext {
   readonly progress = new ProgressLedger({ isLiveSession: id => !!this.registry.entry(id), viewedGraphId: () => undefined });
   private listeners = new Set<(event: DesktopEvent) => void>();
   private snapshots = new Set<(project: ProjectInfo, snapshot: SessionSnapshot) => void>();
-  private refresh = new Map<SessionEntry, NodeJS.Timeout>();
+  private historyRefresh = new Map<SessionEntry, NodeJS.Timeout>();
+  private historyRefreshed = new Set<(entry: SessionEntry) => void>();
 
   constructor(readonly platform: Platform, settings = new SettingsService(null), factory?: (entry: SessionEntry) => GraphRuntime,
     role: "local" | "remote-project" = "local") {
@@ -92,22 +93,50 @@ export class HostContext {
     } else return;
     // Attached views maintain their own history. An unattended run still
     // persists its last snapshot after its final client disconnects.
-    if (this.registry.store.views.size > 1 || this.refresh.has(entry)) return;
+    if (this.registry.store.views.size > 1) return;
+    this.scheduleHistoryRefresh(entry);
+  }
+  /**
+   * Coalesces history bookkeeping to one settings write per burst: a tool-heavy
+   * run settles many lifecycle events a second, and every write resends the
+   * whole file. Views schedule for the sessions they watch, the host for
+   * unattended ones.
+   */
+  scheduleHistoryRefresh(entry: SessionEntry) {
+    if (this.historyRefresh.has(entry)) return;
     const timer = setTimeout(() => {
-      this.refresh.delete(entry);
-      try { this.remember(entry); } catch (error) { debugLog("host: session history", error); }
+      this.historyRefresh.delete(entry);
+      try { if (!this.writeHistory(entry)) return; } catch (error) { debugLog("host: session history", error); return; }
+      // A view follows a background project's row from the write landing.
+      for (const listener of this.historyRefreshed) listener(entry);
     }, 500);
     timer.unref();
-    this.refresh.set(entry, timer);
+    this.historyRefresh.set(entry, timer);
   }
-  private remember(entry: SessionEntry) {
-    if (this.registry.entry(entry.path) !== entry) return;
-    const current = this.registry.snapshotOf(entry);
-    if (!current) return;
-    const sessions = this.settings.projectHistory().find(record => record.id === projectId(entry.project))?.sessions ?? [];
-    this.settings.rememberProject(entry.project, [{ ...current.session, running: isSessionRunning(current) || undefined },
-      ...sessions.filter(session => session.path !== current.session.path)]);
-    this.publishSnapshot(entry.project, current);
+  /** A stop must not lose the last history write to the coalescing window. */
+  flushHistoryRefresh() {
+    for (const [entry, timer] of [...this.historyRefresh]) {
+      clearTimeout(timer);
+      this.historyRefresh.delete(entry);
+      this.writeHistory(entry);
+    }
+  }
+  /** Returns false once the entry is no longer the registry's. */
+  private writeHistory(entry: SessionEntry): boolean {
+    // A disposed entry must not publish a refresh for a project that may have
+    // just been removed from the list or moved to another session directory.
+    if (this.registry.entry(entry.path) !== entry) return false;
+    const snapshot = this.registry.snapshotOf(entry);
+    if (snapshot?.session.path) this.rememberSnapshot(entry.project, snapshot);
+    return true;
+  }
+  /** Records a session's latest row in its project's history and confirms the snapshot to the host. */
+  rememberSnapshot(project: ProjectInfo | null, snapshot: SessionSnapshot) {
+    if (!project) return;
+    this.publishSnapshot(project, snapshot);
+    const sessions = this.settings.projectHistory().find(record => record.id === projectId(project))?.sessions ?? [];
+    this.settings.rememberProject(project, [{ ...snapshot.session, running: isSessionRunning(snapshot) || undefined },
+      ...sessions.filter(session => session.path !== snapshot.session.path)]);
   }
   get hasPendingWork() { return !!(this.pixie?.hasPendingWork || this.pendingAgentControls.size || this.pendingShellRuns.size || this.gitSwitches.size); }
   onEvent(listener: (event: DesktopEvent) => void) {
@@ -118,10 +147,14 @@ export class HostContext {
   /** Session snapshots as the host confirms them: runtime updates, history refreshes and remote replies. */
   onSnapshot(listener: (project: ProjectInfo, snapshot: SessionSnapshot) => void) { this.snapshots.add(listener); }
   publishSnapshot(project: ProjectInfo, snapshot: SessionSnapshot) { for (const listener of this.snapshots) listener(project, snapshot); }
+  /** A scheduled history write landed for a session. */
+  onHistoryRefreshed(listener: (entry: SessionEntry) => void) {
+    this.historyRefreshed.add(listener);
+    return () => { this.historyRefreshed.delete(listener); };
+  }
   async closeAll() {
     this.dialogs.cancel();
-    for (const [entry, timer] of this.refresh) { clearTimeout(timer); this.remember(entry); }
-    this.refresh.clear();
+    this.flushHistoryRefresh();
     await Promise.all([this.registry.disposeAll(), this.pixie?.close()]);
   }
   private taskRuntime(project: ProjectInfo, session: string) {

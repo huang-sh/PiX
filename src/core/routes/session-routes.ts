@@ -41,7 +41,7 @@ export function fallback(path: string, files: SessionFiles, warn?: (message: str
 
 type SessionView = Pick<MainController,
   "activeEntry" | "current" | "emit" | "entryFor" | "files" | "host" | "platform" | "pool" | "progress" | "project" | "projectGroups" | "projectRuntime"
-  | "registry" | "rememberProject" | "rememberSnapshot" | "remotePool" | "scheduleHistoryRefresh" | "sessions" | "settings" | "sharedView" | "viewRequest" | "wsl">;
+  | "registry" | "rememberProject" | "rememberSnapshot" | "remotePool" | "sessions" | "settings" | "sharedView" | "viewRequest" | "wsl">;
 
 /** Session and agent routes: the view's own domain, served through its registry and the runtimes. */
 export function createSessionRoutes(view: SessionView) {
@@ -213,7 +213,7 @@ export function createSessionRoutes(view: SessionView) {
       // Aborts are best-effort per run: one refusal must not fail the stop
       // while the other runs' aborts are already in flight.
       await Promise.allSettled(runs.map(run => runtime.control({ action: "branchAbort", branchId: run.branchId, runId: run.runId })));
-      view.scheduleHistoryRefresh(entry);
+      view.host.scheduleHistoryRefresh(entry);
       if (runtime.needsReopen) throw new Error(runtime.snapshot().graph?.storageError ?? "Session storage needs recovery");
       return { stopped: Boolean(runs.length) };
     }

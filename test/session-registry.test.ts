@@ -656,7 +656,8 @@ test("the session in view writes its history once per burst and drives its row t
     host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "view.jsonl");
     assert.ok(controller.registry.isActive(controller.registry.entry("view.jsonl")!));
-    const writes = t.mock.method(controller.settings, "rememberProject");
+    // The host owns the history write; the view only schedules it.
+    const writes = t.mock.method(host.settings, "rememberProject");
     let pushes = 0, snapshots = 0;
     controller.onEvent(event => {
       const pushed = event as { type: string; payload?: { projects?: unknown; current?: unknown } };
