@@ -13,8 +13,6 @@ const props = defineProps<{ row: Row; disabled?: boolean; suggestions?: readonly
 const { t } = useI18n();
 const { rows, value, commitValue, rowHint, optionLabel, highlightedPath, pendingEdits } = useSettingsDraftContext();
 
-const SEGMENTED_PATHS = new Set(["density", "steeringMode", "followUpMode", "codemode.mode", "defaultProjectTrust"]);
-const SLIDER_PATHS = new Set(["canvasDotGridSpacing", "canvasDotGridDotSize"]);
 const BUILTIN_TOOLS = [...defaultToolsFallback, "+codemode"];
 
 const currentValue = computed(() => value(props.row));
@@ -22,12 +20,14 @@ const currentText = computed(() => String(currentValue.value));
 const selectedItems = computed(() => Array.isArray(currentValue.value) ? currentValue.value as string[] : []);
 const availableTools = computed(() => [...new Set([...BUILTIN_TOOLS, ...selectedItems.value])]);
 const options = computed(() => props.row.options?.map(value => ({ value, label: optionLabel(value) })) ?? []);
-const isTheme = computed(() => props.row.path === "theme");
-const isSegmented = computed(() => SEGMENTED_PATHS.has(props.row.path) && options.value.some(option => option.value === currentText.value));
-const isSlider = computed(() => SLIDER_PATHS.has(props.row.path));
+const control = computed(() => props.row.control);
+// A segmented control can only show values it lists, so a stored value outside
+// the options falls back to the select, which names it as unavailable.
+const isSegmented = computed(() => control.value === "segmented" && options.value.some(option => option.value === currentText.value));
 const showScope = computed(() => props.row.scope === "project" || props.row.path === "outputStyle" ||
   rows.value.some(row => row.group === props.row.group && row.scope !== props.row.scope));
 const label = computed(() => t(props.row.label));
+const hint = computed(() => rowHint(props.row));
 const editKey = computed(() => `${props.row.scope}:${props.row.path}`);
 const typed = ref<string>();
 
@@ -74,16 +74,16 @@ function themeSwatchStyle(option: string) {
 </script>
 
 <template>
-  <div class="setting-row" :class="{ 'is-highlighted': highlightedPath === row.path, 'is-theme-row': isTheme }" :data-setting-path="row.path">
+  <div class="setting-row" :class="{ 'is-highlighted': highlightedPath === row.path, 'is-theme-row': control === 'theme' }" :data-setting-path="row.path">
     <span>
       <span class="setting-label-line">
         <strong>{{ label }}</strong>
-        <em v-if="showScope" class="setting-scope-badge" :data-scope="row.scope">{{ t(`settings.scopeBadges.${row.scope}`) }}</em>
+        <span v-if="showScope" class="ui-badge" :class="{ 'is-accent': row.scope === 'project' }">{{ t(`settings.scopeBadges.${row.scope}`) }}</span>
       </span>
-      <small>{{ rowHint(row) }}</small>
+      <small v-if="hint">{{ hint }}</small>
     </span>
 
-    <div v-if="isTheme" class="theme-swatches" role="group" :aria-label="label">
+    <div v-if="control === 'theme'" class="theme-swatches" role="group" :aria-label="label">
       <button
         v-for="option in options" :key="option.value" type="button" class="theme-swatch"
         :class="{ active: currentText === option.value, 'is-system': option.value === 'system' }"
@@ -97,7 +97,7 @@ function themeSwatchStyle(option: string) {
 
     <SegmentedControl v-else-if="isSegmented" :model-value="currentText" :options="options" :disabled="disabled" :aria-label="label" @update:model-value="update" />
 
-    <div v-else-if="isSlider" class="setting-slider-wrap">
+    <div v-else-if="control === 'slider'" class="setting-slider-wrap">
       <input type="range" class="setting-slider" :value="currentText" :min="row.min" :max="row.max" :aria-label="label" :disabled="disabled"
         @input="update(($event.target as HTMLInputElement).valueAsNumber)" />
       <input type="number" class="setting-slider-number" :value="typed ?? currentText" :min="row.min" :max="row.max"
@@ -135,8 +135,6 @@ function themeSwatchStyle(option: string) {
 
 <style scoped>
 .setting-label-line { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.setting-scope-badge { padding: 1px 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-subtle); color: var(--muted); font-size: 10px; font-style: normal; font-weight: 600; line-height: 1.5; }
-.setting-scope-badge[data-scope="project"] { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); background: var(--accent-soft); color: var(--accent-strong); }
 
 .setting-row.is-theme-row { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .theme-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr)); gap: 8px; }

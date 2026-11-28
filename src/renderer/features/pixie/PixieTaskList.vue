@@ -111,7 +111,7 @@ function close(event: KeyboardEvent) {
       <ul v-if="rows.length" class="tasks-list">
         <li v-for="row in rows" :key="row.key">
           <button
-            type="button" class="pixie-canvas-row"
+            type="button" class="pixie-canvas-row focus-ring-inside"
             :title="row.delegations"
             :data-pixie-task="row.destination.taskId" :data-task-state="row.state"
             @click="emit('open', row.destination)"
@@ -173,7 +173,6 @@ function close(event: KeyboardEvent) {
   text-align: left;
 }
 .pixie-canvas-row:hover { background: var(--muted-surface); }
-.pixie-canvas-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .task-copy { display: grid; min-width: 0; }
 .task-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-status-icon, .task-copy small { color: var(--muted); }

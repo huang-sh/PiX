@@ -1,17 +1,11 @@
 <script setup lang="ts">
-import {
-  DialogContent,
-  DialogOverlay,
-  DialogPortal,
-  DialogRoot,
-  DialogTitle,
-} from "reka-ui";
 import { nextTick, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { i18n } from "./i18n";
 import type { ProjectGroup, SessionSummary } from "../shared/types";
 import { desktop } from "./api";
 import Button from "./components/ui/Button.vue";
+import Dialog from "./components/ui/Dialog.vue";
 import CommandPalette from "./features/commands/CommandPalette.vue";
 import { createRunCommand } from "./features/commands/runCommand";
 import { runCommandKey } from "./composables/useRunCommand";
@@ -331,50 +325,28 @@ onBeforeUnmount(() => {
   </div>
   <ImagePreview />
   <ExtensionDialogHost />
-  <DialogRoot :open="renameOpen" @update:open="renameOpen = $event">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="rename-dialog" data-rename-dialog>
-        <DialogTitle>{{ t("renameDialog.title") }}</DialogTitle>
-        <form @submit.prevent="submitRename">
-          <input ref="renameInput" v-model="renameName" data-session-name :aria-label="t('renameDialog.label')" />
-          <footer>
-            <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{ t("common.cancel") }}</Button>
-            <Button type="submit" :disabled="!renameName.trim()">{{ t("renameDialog.rename") }}</Button>
-          </footer>
-        </form>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
-  <DialogRoot :open="compactOpen" @update:open="compactOpen = $event">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="rename-dialog" data-compact-dialog>
-        <DialogTitle>{{ t("command.compact") }}</DialogTitle>
-        <form @submit.prevent="submitCompact">
-          <input v-model="compactInstructions" :placeholder="t('compactPrompt')" :aria-label="t('compactPrompt')" :disabled="compactBusy" />
-          <footer>
-            <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{ t("common.cancel") }}</Button>
-            <Button type="submit" :disabled="compactBusy">{{ t(compactBusy ? "draft.working" : "command.compact") }}</Button>
-          </footer>
-        </form>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
-  <DialogRoot :open="deleteOpen" @update:open="deleteOpen = $event">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="rename-dialog confirm-dialog" data-delete-dialog>
-        <DialogTitle>{{ t("deleteDialog.title") }}</DialogTitle>
-        <p class="confirm-body">{{ t("deleteDialog.body", { name: deleteTarget?.name ?? "" }) }}</p>
-        <p v-if="deleteTarget" class="confirm-detail">{{ deleteTarget.path }}</p>
-        <footer>
-          <Button data-action="delete-cancel" type="button" variant="ghost" @click="deleteOpen = false">{{ t("common.cancel") }}</Button>
-          <Button data-action="delete-confirm" type="button" variant="danger" @click="submitDelete">{{ t("deleteDialog.delete") }}</Button>
-        </footer>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
+  <Dialog v-if="renameOpen" as="form" size="sm" :title="t('renameDialog.title')" data-rename-dialog close-on-outside @submit.prevent="submitRename" @cancel="renameOpen = false">
+    <input ref="renameInput" v-model="renameName" data-session-name :aria-label="t('renameDialog.label')" />
+    <template #footer>
+      <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{ t("common.cancel") }}</Button>
+      <Button type="submit" :disabled="!renameName.trim()">{{ t("renameDialog.rename") }}</Button>
+    </template>
+  </Dialog>
+  <Dialog v-if="compactOpen" as="form" size="sm" :title="t('command.compact')" data-compact-dialog close-on-outside @submit.prevent="submitCompact" @cancel="compactOpen = false">
+    <input v-model="compactInstructions" :placeholder="t('compactPrompt')" :aria-label="t('compactPrompt')" :disabled="compactBusy" />
+    <template #footer>
+      <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{ t("common.cancel") }}</Button>
+      <Button type="submit" :disabled="compactBusy">{{ t(compactBusy ? "draft.working" : "command.compact") }}</Button>
+    </template>
+  </Dialog>
+  <Dialog v-if="deleteOpen" size="sm" :title="t('deleteDialog.title')" data-delete-dialog close-on-outside @cancel="deleteOpen = false">
+    <p class="confirm-body">{{ t("deleteDialog.body", { name: deleteTarget?.name ?? "" }) }}</p>
+    <p v-if="deleteTarget" class="confirm-detail">{{ deleteTarget.path }}</p>
+    <template #footer>
+      <Button data-action="delete-cancel" type="button" variant="ghost" @click="deleteOpen = false">{{ t("common.cancel") }}</Button>
+      <Button data-action="delete-confirm" type="button" variant="danger" @click="submitDelete">{{ t("deleteDialog.delete") }}</Button>
+    </template>
+  </Dialog>
   <WslConnectDialog
     :open="wslOpen"
     :distributions="wslDistributions"
@@ -416,9 +388,8 @@ onBeforeUnmount(() => {
 .app-titlebar-name { justify-self: center; }
 .app-stage { display: contents; }
 
-.confirm-dialog .confirm-body { margin: 0; color: var(--text); font-size: var(--font-size-ui); line-height: 1.6; }
-.confirm-dialog .confirm-detail { margin: 8px 0 0; overflow-wrap: anywhere; color: var(--faint); font-size: var(--font-size-caption); }
-.confirm-dialog footer { margin-top: 18px; }
+.confirm-body { margin: 0; color: var(--text); font-size: var(--font-size-ui); line-height: 1.6; }
+.confirm-detail { margin: 8px 0 0; overflow-wrap: anywhere; color: var(--faint); font-size: var(--font-size-caption); }
 .toast { position: fixed; right: 14px; bottom: 14px; z-index: 180; max-width: 500px; min-height: 39px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); }
 .toast.error { border-color: var(--danger); }
 .toast.warning { border-color: var(--warn); }

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { Bot, ChevronDown, ChevronLeft, ChevronRight, FileText, Network, RefreshCw, Search } from "@lucide/vue";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight, FileText, Network, RefreshCw } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { UsageAgent, UsageAgentRow, UsageDayRow, UsageOverview, UsageRange, UsageSource } from "../../../shared/usage";
 import { emptyAmount, usageTokens, usageDateBounds, USAGE_RANGES, USAGE_UNASSIGNED_PROJECT } from "../../../shared/usage";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
+import SearchField from "../../components/ui/SearchField.vue";
 import SelectField from "../../components/ui/SelectField.vue";
 import { useNoticeStore } from "../../stores/notice";
 import { useSettingsStore } from "../../stores/settings";
@@ -388,7 +389,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
       </div>
 
       <div v-if="detail === 'sessions'" class="usage-block">
-        <label class="usage-search"><Search :size="15" /><input v-model="sessionSearch" type="search" :placeholder="t('settings.usage.searchSessions')" :aria-label="t('settings.usage.searchSessions')" data-usage-session-search /></label>
+        <SearchField v-model="sessionSearch" class="usage-search" :placeholder="t('settings.usage.searchSessions')" :aria-label="t('settings.usage.searchSessions')" data-usage-session-search />
         <div class="usage-table-scroll">
           <table class="usage-table usage-session-table">
             <thead><tr><th>Session</th><th>{{ t('settings.usage.colProject') }}</th><th>Agent</th><th>Tokens</th><th>{{ t('settings.usage.colTokensIn') }}</th><th>{{ t('settings.usage.colTokensOut') }}</th><th>{{ t('settings.usage.colCost') }}</th></tr></thead>
@@ -418,7 +419,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
         </div>
         <p class="usage-note">{{ t('settings.usage.summaryIncluded') }} <template v-if="overview.summaries?.unavailable">{{ t('settings.usage.unavailableHint', { n: overview.summaries.unavailable }) }}</template></p>
         <div class="usage-record-filters">
-          <label class="usage-search"><Search :size="15" /><input v-model="query" type="search" :placeholder="t('settings.usage.searchRecords')" :aria-label="t('settings.usage.searchRecords')" data-summary-search /></label>
+          <SearchField v-model="query" class="usage-search" :placeholder="t('settings.usage.searchRecords')" :aria-label="t('settings.usage.searchRecords')" data-summary-search />
           <SelectField v-model="status" :aria-label="t('settings.usage.status')" data-summary-status><option value="all">{{ t('settings.usage.allStatuses') }}</option><option v-for="value in ['completed', 'error', 'aborted']" :key="value" :value="value">{{ t(`settings.usage.summaryStatus.${value}`) }}</option><option value="unreported">{{ t('settings.usage.unreported') }}</option></SelectField>
         </div>
         <p v-if="!summaryRecords.length" class="usage-feedback">{{ t('settings.usage.summaryEmpty') }}</p>
@@ -443,10 +444,10 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 <style scoped>
 .usage-panel { container-type: inline-size; display: grid; gap: 24px; padding: 0 18px 18px; overflow: clip; }
 .usage-filter-bar { position: sticky; top: 0; z-index: 2; background: var(--surface); margin: 0 -18px; border-bottom: 1px solid var(--border); }
-.usage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 0; }
+.usage-toolbar { justify-content: space-between; }
 .usage-filters { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 12px; padding: 0 16px 16px; }
 .usage-filters label, .usage-custom-dates label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
-.usage-filters select, .usage-custom-dates input { min-width: 0; width: 100%; height: 36px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text); background-color: var(--surface); font-size: 12px; }
+.usage-filters select, .usage-custom-dates input { min-width: 0; width: 100%; height: var(--control-height); padding: 0 11px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text); background-color: var(--surface); font-size: 12px; }
 .usage-custom-dates { display: flex; gap: 12px; padding: 0 16px 16px; }
 .usage-drill { border: 0; padding: 0; background: transparent; color: var(--accent-strong, var(--accent)); cursor: pointer; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .usage-drill:hover { text-decoration: underline; }
@@ -455,7 +456,6 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 .usage-ranges, .usage-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; }
 .usage-ranges button, .usage-switch button { padding: 5px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .usage-ranges button.active, .usage-switch button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong, var(--accent)); }
-.usage-panel button:focus-visible, .usage-panel input:focus-visible, .usage-panel select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .usage-panel button:disabled { opacity: .4; cursor: default; }
 .usage-headline { display: grid; grid-template-columns: minmax(160px, 1fr) 2fr; gap: 24px; padding: 4px 0 8px; align-items: center; }
 .usage-card-cost { display: grid; justify-items: start; gap: 6px; }
@@ -517,9 +517,8 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 .usage-summary-totals small { color: var(--muted); font-size: 11px; }
 .usage-summary-totals strong { font-size: 19px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .usage-record-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.usage-search { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; padding: 0 10px; min-width: 0; height: 34px; color: var(--muted); border: 1px solid var(--border); border-radius: 7px; }
-.usage-search input { min-width: 0; width: 100%; height: 100%; border: 0; background: transparent; color: var(--text); font-size: 12px; }
-.usage-record-filters select { height: 36px; border: 1px solid var(--border); border-radius: var(--radius-md); background-color: var(--surface); color: var(--text); font-size: 12px; }
+.usage-search { flex: 1 1 200px; }
+.usage-record-filters select { height: var(--control-height); padding: 0 11px; border: 1px solid var(--border); border-radius: var(--radius-md); background-color: var(--surface); color: var(--text); font-size: 12px; }
 .usage-table-scroll { min-width: 0; overflow-x: auto; }
 .usage-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .usage-table th { padding: 8px 10px; text-align: right; color: var(--muted); font-size: 11px; font-weight: 500; border-bottom: 1px solid var(--border); white-space: nowrap; }

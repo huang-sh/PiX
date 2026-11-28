@@ -1670,7 +1670,7 @@ try {
     if (!readFileSync(guiSkillFile, "utf8").includes("disable-model-invocation"))
       throw new Error("Manual-only toggle was not written to the skill file");
   });
-  const guiSkillRemove = "document.querySelector('[data-skill=\"pix-gui-skill\"] .skill-actions button:last-child')";
+  const guiSkillRemove = "document.querySelector('[data-skill=\"pix-gui-skill\"] .ui-row-actions button:last-child')";
   // The manual toggle clears its busy state only after loadSkills() returns,
   // which trails the disk write the previous step polled. Wait for the button
   // to leave :disabled before pressing, or the click arms nothing.

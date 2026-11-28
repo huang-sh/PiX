@@ -56,11 +56,11 @@ it("saves the customized prompt as a complete snapshot and reloads the idle agen
   await wrapper.get("[data-pixie-prompt-persona]").setValue("reviewer");
   expect(wrapper.get("[data-pixie-prompt-identity]").element.value).toBe("Review carefully.");
   await wrapper.get("[data-pixie-prompt-identity]").setValue("My Pixie.");
-  await wrapper.get("form.persona-form").trigger("submit");
+  await wrapper.get("form.prompt-editor").trigger("submit");
   await flushPromises();
   await wrapper.get('[data-pixie-edit="rules"]').trigger("click");
   await wrapper.get("[data-pixie-prompt-rules]").setValue("Always cite files.");
-  await wrapper.get("form.persona-form").trigger("submit");
+  await wrapper.get("form.prompt-editor").trigger("submit");
   await flushPromises();
 
   expect(stored.app.pixie).toEqual({ prompt: { identity: "My Pixie.", rules: "Always cite files." } });
@@ -130,7 +130,7 @@ it("full replacement saves only the verbatim text and resets everything together
   await wrapper.get("[data-pixie-prompt-full-mode]").setValue(true);
   expect(wrapper.find("[data-pixie-prompt-full]").exists()).toBe(true);
   await wrapper.get("[data-pixie-prompt-full]").setValue("Verbatim prompt.");
-  await wrapper.get("form.persona-form").trigger("submit");
+  await wrapper.get("form.prompt-editor").trigger("submit");
   await flushPromises();
   // The section keys were explicitly removed, not left stale by the merge.
   expect(stored.app.pixie).toEqual({ prompt: { full: "Verbatim prompt." } });

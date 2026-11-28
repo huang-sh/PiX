@@ -51,7 +51,6 @@ onBeforeUnmount(() => { ++ticket; observer?.disconnect(); });
 
 <style scoped>
 button { cursor: zoom-in; padding: 0; width: 96px; height: 76px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button img { display: block; width: 100%; height: 100%; object-fit: cover; }
 button span { display: block; font-size: 11px; color: var(--muted); }
 </style>

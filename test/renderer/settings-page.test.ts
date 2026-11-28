@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dom, inDocument } from "./dom";
 import type { CustomModelInput, RuntimeExtension, RuntimeModel, RuntimeProvider, RuntimeSkill, SessionSnapshot, SettingsBundle } from "../../src/shared/types";
 import { desktop } from "../../src/renderer/api";
 import SettingsPage from "../../src/renderer/features/settings/SettingsPage.vue";
@@ -941,15 +942,15 @@ describe("SettingsPage auto-save", () => {
     await wrapper.get('[data-model-search]').setValue("existing");
     await wrapper.get('[data-provider-filter="other"]').trigger("click");
     await wrapper.get("[data-add-custom-model]").trigger("click");
-    await wrapper.get('[name="provider"]').setValue("local-llm");
-    await wrapper.get('[name="modelId"]').setValue("custom-model");
-    await wrapper.get('[name="baseUrl"]').setValue("http://localhost:11434/v1");
-    await wrapper.get('[name="contextWindow"]').setValue("64000");
-    await wrapper.get('[name="keyless"]').setValue(true);
-    expect(wrapper.find('[name="apiKey"]').exists()).toBe(false);
-    await wrapper.get("[data-custom-model-form]").trigger("submit");
+    await dom('[name="provider"]').setValue("local-llm");
+    await dom('[name="modelId"]').setValue("custom-model");
+    await dom('[name="baseUrl"]').setValue("http://localhost:11434/v1");
+    await dom('[name="contextWindow"]').setValue("64000");
+    await dom('[name="keyless"]').setValue(true);
+    expect(inDocument('[name="apiKey"]')).toBe(false);
+    await dom("[data-custom-model-form]").trigger("submit");
     await flushPromises();
-    expect(wrapper.find("[data-custom-model-form]").exists()).toBe(false);
+    expect(inDocument("[data-custom-model-form]")).toBe(false);
     expect(useSessionStore().models).toEqual(available.filter(model => !model.type || model.type === "chat"));
     expect(wrapper.get('[data-model-type-filter="chat"]').attributes("aria-pressed")).toBe("true");
     expect(wrapper.get('[data-provider-filter="all"]').attributes("aria-pressed")).toBe("true");
@@ -986,23 +987,23 @@ describe("SettingsPage auto-save", () => {
     await flushPromises();
     await wrapper.get('[data-provider-configure="custom"]').trigger("click");
     await wrapper.get('[data-edit-custom-model="custom/vision"]').trigger("click");
-    expect((wrapper.get('[name="baseUrl"]').element as HTMLInputElement).value).toBe(model.baseUrl);
-    expect(wrapper.get('[name="modelId"]').attributes("readonly")).toBeDefined();
-    expect((wrapper.get('[name="apiKey"]').element as HTMLInputElement).value).toBe("");
-    await wrapper.get('[name="baseUrl"]').setValue("https://new.example.com/v1");
-    await wrapper.get('[name="imageInput"]').setValue(true);
-    await wrapper.get('[name="reasoning"]').setValue(true);
-    await wrapper.get('[name="maxTokens"]').setValue(8192);
-    await wrapper.get("form[data-custom-model-form]").trigger("submit");
+    expect((dom('[name="baseUrl"]').element as HTMLInputElement).value).toBe(model.baseUrl);
+    expect(dom('[name="modelId"]').attributes("readonly")).toBeDefined();
+    expect((dom('[name="apiKey"]').element as HTMLInputElement).value).toBe("");
+    await dom('[name="baseUrl"]').setValue("https://new.example.com/v1");
+    await dom('[name="imageInput"]').setValue(true);
+    await dom('[name="reasoning"]').setValue(true);
+    await dom('[name="maxTokens"]').setValue(8192);
+    await dom("form[data-custom-model-form]").trigger("submit");
     await flushPromises();
-    expect(wrapper.get('[data-custom-model-form] [role="alert"]').text()).toBe("Save failed");
+    expect(dom('[data-custom-model-form] [role="alert"]').text()).toBe("Save failed");
     fail = false;
-    await wrapper.get("form[data-custom-model-form]").trigger("submit");
+    await dom("form[data-custom-model-form]").trigger("submit");
     await flushPromises();
-    expect(wrapper.find("[data-custom-model-form]").exists()).toBe(false);
+    expect(inDocument("[data-custom-model-form]")).toBe(false);
     await wrapper.get('[data-edit-custom-model="custom/vision"]').trigger("click");
-    expect((wrapper.get('[name="imageInput"]').element as HTMLInputElement).checked).toBe(true);
-    expect((wrapper.get('[name="maxTokens"]').element as HTMLInputElement).value).toBe("8192");
+    expect((dom('[name="imageInput"]').element as HTMLInputElement).checked).toBe(true);
+    expect((dom('[name="maxTokens"]').element as HTMLInputElement).value).toBe("8192");
     wrapper.unmount();
   });
 
@@ -1036,10 +1037,10 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.find('[data-model-action="default"]').exists()).toBe(true);
     expect(wrapper.find('[data-setting-path="enabledModels"] input').exists()).toBe(true);
     await wrapper.get('[data-edit-custom-model="custom/vision"]').trigger("click");
-    expect(wrapper.find('[role="dialog"] [data-custom-model-form]').exists()).toBe(true);
-    await wrapper.get('[data-custom-model-form]').trigger("submit");
+    expect(inDocument('[data-custom-model-form][role="dialog"]')).toBe(true);
+    await dom('[data-custom-model-form]').trigger("submit");
     await flushPromises();
-    expect(wrapper.find('[data-custom-model-form]').exists()).toBe(false);
+    expect(inDocument('[data-custom-model-form]')).toBe(false);
     expect(wrapper.find('[data-model-action="default"]').exists()).toBe(true);
     expect(wrapper.find('[data-setting-path="enabledModels"] input').exists()).toBe(true);
     expect(wrapper.find('[data-provider-configure="custom"]').exists()).toBe(true);
@@ -1081,13 +1082,13 @@ describe("SettingsPage auto-save", () => {
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
     await wrapper.get("[data-add-custom-model]").trigger("click");
-    await wrapper.get('[name="provider"]').setValue("my-provider");
-    await wrapper.get('[name="modelId"]').setValue("my-model");
-    await wrapper.get("[data-custom-model-form]").trigger("submit");
+    await dom('[name="provider"]').setValue("my-provider");
+    await dom('[name="modelId"]').setValue("my-model");
+    await dom("[data-custom-model-form]").trigger("submit");
     await flushPromises();
-    expect(wrapper.get('[data-custom-model-form] [role="alert"]').text()).toContain("Invalid model endpoint");
-    expect((wrapper.get('[name="provider"]').element as HTMLInputElement).value).toBe("my-provider");
-    expect(wrapper.get('[type="submit"]').attributes("disabled")).toBeUndefined();
+    expect(dom('[data-custom-model-form] [role="alert"]').text()).toContain("Invalid model endpoint");
+    expect((dom('[name="provider"]').element as HTMLInputElement).value).toBe("my-provider");
+    expect(dom('[data-custom-model-form] [type="submit"]').attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 
@@ -1570,11 +1571,11 @@ describe("SettingsPage auto-save", () => {
     // The viewer opens the shared sheet without a save control.
     await bundled.get("[data-skill-view]").trigger("click");
     await flushPromises();
-    expect(wrapper.find("[data-skill-form]").exists()).toBe(true);
-    expect(wrapper.find("[data-skill-save]").exists()).toBe(false);
-    await wrapper.find("[data-skill-form] button[type=button]").trigger("click");
+    expect(inDocument("[data-skill-form]")).toBe(true);
+    expect(inDocument("[data-skill-save]")).toBe(false);
+    await dom("[data-skill-form] button[type=button]").trigger("click");
     await flushPromises();
-    expect(wrapper.find("[data-skill-form]").exists()).toBe(false);
+    expect(inDocument("[data-skill-form]")).toBe(false);
 
     await wrapper.get('[data-skill="docx"] [data-skill-manual]').setValue(false);
     await flushPromises();
@@ -1584,7 +1585,7 @@ describe("SettingsPage auto-save", () => {
     });
 
     // The delete button arms on the first press and only then removes.
-    const remove = wrapper.get('[data-skill="docx"] .skill-actions button:last-child');
+    const remove = wrapper.get('[data-skill="docx"] .ui-row-actions button:last-child');
     await remove.trigger("click");
     await flushPromises();
     expect(calls.some((call) => call.action === "deleteSkill")).toBe(false);
@@ -1597,14 +1598,19 @@ describe("SettingsPage auto-save", () => {
     await wrapper.get("[data-skill-new]").trigger("click");
     // Typing a name must not nag about the description the user has not
     // reached yet; the form only speaks once a field is left behind empty.
-    await wrapper.get("[data-skill-name]").setValue("PDF Tools");
-    expect(wrapper.find(".skill-sheet-error").exists()).toBe(false);
-    expect((wrapper.get("[data-skill-save]").element as HTMLButtonElement).disabled).toBe(true);
-    await wrapper.get("[data-skill-description]").trigger("blur");
-    expect(wrapper.get(".skill-sheet-error").text()).toContain("Description is required");
+    await dom("[data-skill-name]").setValue("PDF Tools");
+    expect(inDocument(".skill-sheet-error")).toBe(false);
+    expect((dom("[data-skill-save]").element as HTMLButtonElement).disabled).toBe(true);
+    // Leaving a field for a button keeps the form quiet: a message would grow
+    // the centred dialog and pull that button from under the pointer. Leaving
+    // it for another field is what makes an empty one speak.
+    await dom("[data-skill-description]").trigger("blur", { relatedTarget: dom(".ui-dialog-close").element });
+    expect(inDocument(".skill-sheet-error")).toBe(false);
+    await dom("[data-skill-description]").trigger("blur", { relatedTarget: dom("[data-skill-body]").element });
+    expect(dom(".skill-sheet-error").text()).toContain("Description is required");
     // A readable name is accepted and stored as its slug.
-    await wrapper.get("[data-skill-description]").setValue("A new skill");
-    await wrapper.get("form[data-skill-form]").trigger("submit");
+    await dom("[data-skill-description]").setValue("A new skill");
+    await dom("form[data-skill-form]").trigger("submit");
     await flushPromises();
     expect(calls.find((call) => call.action === "createSkill")).toMatchObject({
       scope: "user",
@@ -1612,12 +1618,14 @@ describe("SettingsPage auto-save", () => {
       description: "A new skill",
       disableModelInvocation: false,
     });
-    expect(wrapper.find("form[data-skill-form]").exists()).toBe(false);
+    expect(inDocument("form[data-skill-form]")).toBe(false);
 
-    await wrapper.get('[data-skill="docx"] .skill-actions .skill-action').trigger("click");
+    await wrapper.get('[data-skill="docx"] .ui-row-actions .skill-action').trigger("click");
     await flushPromises();
     expect(calls.some((call) => call.action === "getSkill")).toBe(true);
-    expect((wrapper.get("[data-skill-name]").element as HTMLInputElement).value).toBe("docx");
+    expect((dom("[data-skill-name]").element as HTMLInputElement).value).toBe("docx");
+    // The open sheet traps focus for as long as it stays mounted.
+    wrapper.unmount();
   });
 
   it("shows, filters, and refreshes extensions detected by Pi", async () => {
@@ -1652,7 +1660,7 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.get('[data-extension="status"]').text()).toContain("1 commands");
     expect(wrapper.find('.extension-stats').exists()).toBe(false);
     expect(wrapper.get('[data-extension-scope="temporary"]').text()).toContain("Built-in");
-    expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"] .extension-scope-badge').text()).toBe("Built-in");
+    expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"] .ui-badge').text()).toBe("Built-in");
     expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"]').text()).toContain("Built into PiX. Loaded as a pi extension.");
     expect(wrapper.get('[data-extension="reviewer"]').text()).not.toContain("Built into PiX");
     expect(wrapper.find('[data-extension-scope="bundled"]').exists()).toBe(false);
@@ -1765,7 +1773,9 @@ describe("SettingsPage auto-save", () => {
     expect(vi.mocked(desktop.invoke)).toHaveBeenCalledWith("agent.control", { action: "getExtensions", reload: true });
     expect(card().text()).toContain("Remove");
 
-    // Removing the package clears the extension and offers Install again.
+    // Removing the package takes a second press, then clears the extension and offers Install again.
+    await card().get("button").trigger("click");
+    expect(vi.mocked(desktop.invoke)).not.toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "removeExtension" }));
     await card().get("button").trigger("click");
     await flushPromises();
     expect(vi.mocked(desktop.invoke)).toHaveBeenCalledWith("agent.control", { action: "removeExtension", source: "npm:pi-web-access" });

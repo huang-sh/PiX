@@ -44,7 +44,7 @@ function move(field: NodeCardField, offset: number) {
   <section class="settings-card" data-appearance-group="nodeCard" data-setting-path="nodeCardFields" :class="{ 'is-highlighted': highlightedPath === 'nodeCardFields' }">
     <header class="node-card-settings-header">
       <div>
-        <h2 class="settings-group-title">{{ t('settings.appearanceGroups.nodeCard') }}</h2>
+        <h2 class="ui-eyebrow settings-group-title">{{ t('settings.appearanceGroups.nodeCard') }}</h2>
         <p>{{ t('settings.nodeCard.description') }}</p>
       </div>
       <Button variant="ghost" size="sm" type="button" data-node-card-reset @click="reset">{{ t('settings.nodeCard.reset') }}</Button>

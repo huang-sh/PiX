@@ -76,7 +76,7 @@ function run(name: string) {
 </template>
 
 <style scoped>
-.command-dialog { position: fixed; top: 11vh; left: 50%; z-index: 151; display: grid; grid-template-rows: 50px minmax(0,1fr) 32px; width: min(620px,calc(100vw - 40px)); max-height: 70vh; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); transform: translateX(-50%); }
+.command-dialog { position: fixed; top: 11vh; left: 50%; z-index: 151; display: grid; grid-template-rows: 50px minmax(0,1fr) 32px; width: min(620px,calc(100vw - 40px)); max-height: 70vh; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); transform: translateX(-50%); }
 .command-dialog > label { display: flex; align-items: center; gap: 9px; padding: 0 13px; border-bottom: 1px solid var(--border); }
 .command-dialog > label input { flex: 1; height: 46px; border: 0; box-shadow: none; }
 .command-list { overflow: auto; padding: 6px; }

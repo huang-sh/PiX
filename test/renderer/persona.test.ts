@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { reactive } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { dom, inDocument } from "./dom";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
 import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
@@ -166,18 +167,20 @@ it.each(["prompt", "persona"])("does not submit a %s twice while its save is pen
   const save = vi.spyOn(useSettingsStore(), "update").mockReturnValue(pending);
   const wrapper = mount(kind === "prompt" ? SystemPromptSection : PersonasPanel, { global: { plugins: [i18n] } });
   await flushPromises();
+  // The persona editor is a dialog and portals its form out of the wrapper.
+  const field = (selector: string) => kind === "prompt" ? wrapper.get(selector) : dom(selector);
   if (kind === "prompt") await wrapper.get('[data-prompt-block="preamble"] button').trigger("click");
   else {
     await wrapper.get('[data-persona-new]').trigger("click");
-    await wrapper.get('input').setValue("Reviewer");
-    await wrapper.get('textarea').setValue("Review code");
+    await field('input').setValue("Reviewer");
+    await field('textarea').setValue("Review code");
   }
   try {
-    await wrapper.get('form').trigger("submit");
-    await wrapper.get('form').trigger("submit");
+    await field('form').trigger("submit");
+    await field('form').trigger("submit");
     expect(save).toHaveBeenCalledTimes(1);
-    expect(wrapper.get('textarea').attributes('disabled')).toBeDefined();
-    expect(wrapper.get('button[type="button"]').attributes('disabled')).toBeDefined();
+    expect(field('textarea').attributes('disabled')).toBeDefined();
+    expect(field('button[type="button"]').attributes('disabled')).toBeDefined();
   } finally { finish(); await flushPromises(); }
 });
 
@@ -412,15 +415,15 @@ it("sends cloneable prompt libraries when creating, editing and deleting among m
   });
   const wrapper = mount(PersonasPanel, { global: { plugins: [i18n] } });
   await wrapper.get('[data-persona="first"] button[title="Edit prompt"]').trigger("click");
-  await wrapper.get('[data-persona-text]').setValue("Edited body");
-  await wrapper.get('form').trigger("submit"); await flushPromises();
-  expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  await dom('[data-persona-text]').setValue("Edited body");
+  await dom('form[data-persona-form]').trigger("submit"); await flushPromises();
+  expect(inDocument('[role="alert"]')).toBe(false);
   expect(useSettingsStore().settings!.app.personas).toEqual([{ name: "first", text: "Edited body" }, { name: "second", text: "Second body" }]);
   await wrapper.get('[data-persona-new]').trigger("click");
-  await wrapper.get('[data-persona-name]').setValue("third");
-  await wrapper.get('[data-persona-text]').setValue("Third body");
-  await wrapper.get('form').trigger("submit"); await flushPromises();
-  expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  await dom('[data-persona-name]').setValue("third");
+  await dom('[data-persona-text]').setValue("Third body");
+  await dom('form[data-persona-form]').trigger("submit"); await flushPromises();
+  expect(inDocument('[role="alert"]')).toBe(false);
   expect(useSettingsStore().settings!.app.personas?.map(persona => persona.name)).toEqual(["first", "second", "third"]);
   await wrapper.get('[data-persona-delete="second"]').trigger("click");
   await wrapper.get('[data-persona-delete="second"]').trigger("click"); await flushPromises();

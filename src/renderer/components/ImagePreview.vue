@@ -48,7 +48,6 @@ header { display: flex; align-items: center; gap: 8px; padding-bottom: 12px; }
 header h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 500; }
 header button { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 8px; }
 header button:hover { background: #ffffff20; }
-header button:focus-visible { outline: 2px solid var(--accent); }
 .image-viewer-stage { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; }
 .image-viewer-stage img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
 .image-viewer-stage.is-zoomed { display: block; }

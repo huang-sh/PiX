@@ -1,4 +1,5 @@
-import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
+import { dom } from "./dom";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureShortcut, shortcutForEvent } from "../../src/renderer/keyboard-shortcuts";
@@ -77,7 +78,6 @@ describe("shortcut matching", () => {
 describe("keyboard shortcuts settings", () => {
   let persisted: SettingsBundle;
   let wrapper: ReturnType<typeof mount>;
-  const dom = (selector: string) => new DOMWrapper(document.querySelector(selector)!);
 
   function open(overrides: ShortcutOverrides = {}) {
     persisted.app.keyboardShortcuts = overrides;

@@ -365,7 +365,7 @@ function relative(value: string) {
         <span v-if="data.current" :title="t('graph.currentTurn')" :aria-label="t('graph.currentTurn')"><Check :size="11" /></span>
         <span v-if="data.node.hasError" class="node-error" :title="t('graph.responseError')" :aria-label="t('graph.responseError')"><AlertCircle :size="12" /></span>
         <span v-else-if="data.node.toolCallCount" :title="t('graph.toolCalls', { n: data.node.toolCallCount })"><Wrench :size="11" />{{ data.node.toolCallCount }}</span>
-        <button v-if="data.onRetry" type="button" class="node-retry nodrag nowheel"
+        <button v-if="data.onRetry" type="button" class="node-retry nodrag nowheel focus-ring-inside"
           :title="t('graph.retryTurnHint')" :aria-label="t('graph.retryTurn')"
           @focus="suppressPreview"
           @click.stop="data.onRetry()"
@@ -433,7 +433,7 @@ function relative(value: string) {
       @click.stop="compose()"
     ><Plus :size="15" /></button>
     <button v-for="direction in arrowDirections" :key="direction"
-      type="button" class="node-branch-arrow" :data-direction="direction"
+      type="button" class="node-branch-arrow focus-ring-inside" :data-direction="direction"
       :class="{ 'is-visible': branchDirection === direction }"
       :aria-disabled="!data.runnable"
       :title="data.runnable ? undefined : t(data.blockedReason)"
@@ -565,7 +565,6 @@ function relative(value: string) {
 .node-meta .node-error { color: var(--danger); }
 .node-meta .node-retry { display: grid; place-items: center; width: 20px; height: 20px; margin: 0 -2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--danger); cursor: pointer; }
 .node-meta .node-retry:hover { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
-.node-meta .node-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .turn-copy { display: grid; grid-template-columns: 16px minmax(0,1fr) auto; gap: 5px 7px; }
 .turn-role { display: flex; justify-content: center; padding-top: 2px; color: var(--faint); }
 .turn-role.pi { color: var(--accent); }
@@ -573,7 +572,6 @@ function relative(value: string) {
 .turn-copy p { display: -webkit-box; grid-column: 2 / 4; min-height: 34px; margin: 0; overflow: hidden; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .turn-copy p.node-running { display: flex; align-items: center; gap: 5px; color: var(--accent-strong); }
 .node-footer { position: relative; display: grid; grid-template-columns: auto minmax(0,1fr) minmax(0,auto) auto; align-items: center; gap: 2px; min-height: 30px; margin: 5px -8px -8px; padding: 3px 2px 0; border-top: 1px solid var(--border); color: var(--faint); cursor: pointer; }
-.node-footer:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 .node-footer-value { display: flex; align-items: center; min-width: 0; height: 21px; padding: 0 2px; color: var(--muted); font-size: var(--font-size-caption); font-weight: 600; text-transform: capitalize; }
 .node-footer-value > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-info-item { flex: none; gap: 4px; max-width: 132px; white-space: nowrap; }
@@ -601,7 +599,6 @@ function relative(value: string) {
 .node-info-note { margin: 12px 0; color: var(--faint); font-size: var(--font-size-caption); line-height: 1.6; }
 .node-add { position: absolute; top: 50%; right: -16px; display: grid; place-items: center; width: 30px; height: 30px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); color: var(--accent-foreground); box-shadow: 0 5px 15px color-mix(in srgb,var(--accent) 24%,transparent); opacity: 0; transform: translateY(-50%) scale(.86); transition: opacity 140ms ease, transform 140ms ease, background 140ms ease; }
 .prompt-node:hover .node-add, .prompt-node.selected .node-add, .prompt-node:focus-within .node-add { opacity: 1; transform: translateY(-50%) scale(1); }
-.node-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .node-add:hover { background: var(--accent-strong); }
 .node-add[aria-disabled="true"] { cursor: not-allowed; background: var(--border-strong); color: var(--faint); box-shadow: none; }
 .node-branch-controls { position: absolute; top: 50%; right: -18px; width: 34px; height: 88px; transform: translateY(-50%); pointer-events: none; }
@@ -617,7 +614,6 @@ function relative(value: string) {
 .node-branch-arrow[data-direction="right"] { left: 34px; top: 30px; border-radius: 5px 15px 15px 5px; }
 .node-branch-arrow.is-visible, .node-branch-arrow:focus-visible { opacity: 1; }
 .node-branch-arrow:hover { color: var(--accent-strong); background: color-mix(in srgb,var(--accent) 8%,var(--surface)); }
-.node-branch-arrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .node-branch-arrow[aria-disabled="true"] { color: var(--faint); background: none; cursor: not-allowed; }
 .node-hover-card { position: fixed; z-index: 220; width: min(440px, calc(100vw - 24px)); max-height: min(520px, calc(100vh - 24px)); overflow: auto; padding: 4px 15px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
 .node-hover-card > section { display: grid; grid-template-columns: 18px minmax(0,1fr); gap: 9px; padding: 13px 0; }

@@ -4,6 +4,7 @@ import { Pencil, RefreshCw, RotateCcw, ScrollText } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { PromptCustomization, SystemPromptPreview } from "../../../shared/types";
 import Button from "../../components/ui/Button.vue";
+import EmptyState from "../../components/ui/EmptyState.vue";
 import SelectField from "../../components/ui/SelectField.vue";
 import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
@@ -162,7 +163,7 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
 
 <template>
   <div ref="root" class="prompt-section" data-prompt-section>
-    <header class="persona-card-head">
+    <header class="settings-section-head">
       <div>
         <h2>{{ t("settings.promptTitle") }}</h2>
         <p>{{ t("settings.promptHint") }}</p>
@@ -171,7 +172,7 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
         <RefreshCw :size="15" :class="{ spin: loading }" />
       </Button>
     </header>
-    <p v-if="error && !editing" class="persona-error" role="alert">{{ error }}</p>
+    <p v-if="error && !editing" class="ui-callout is-danger" role="alert">{{ error }}</p>
     <p v-if="!error && !session.current" class="prompt-note" data-prompt-no-session>
       {{ t("settings.promptPreviewFresh") }}
     </p>
@@ -183,8 +184,8 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
       <article v-for="name in EDITABLE" :key="name" class="prompt-block" :data-prompt-block="name">
         <header>
           <strong>{{ sectionLabel(name) }}</strong>
-          <span v-if="customization[name]" class="prompt-badge">{{ t("settings.promptCustomized") }}</span>
-          <span v-else class="prompt-badge is-dynamic">{{ t("settings.promptDynamic") }}</span>
+          <span v-if="customization[name]" class="ui-badge is-accent">{{ t("settings.promptCustomized") }}</span>
+          <span v-else class="ui-badge">{{ t("settings.promptDynamic") }}</span>
           <span class="prompt-block-actions">
             <Button v-if="!editing" variant="ghost" size="icon" :title="t('settings.promptCustomize')" :disabled="saving" @click="startEdit(name)"><Pencil :size="13" /></Button>
             <Button v-if="customization[name]" variant="ghost" size="icon" :title="t('settings.promptReset')" :disabled="saving" @click="resetSection(name)"><RotateCcw :size="13" /></Button>
@@ -199,12 +200,12 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
           </SelectField>
           <small>{{ t("settings.promptChoosePersonaHint") }}</small>
         </label>
-        <form v-if="editing === name" class="persona-form" data-prompt-editor :aria-busy="saving" @submit.prevent="saveEdit">
+        <form v-if="editing === name" class="prompt-editor" data-prompt-editor :aria-busy="saving" @submit.prevent="saveEdit">
           <label>
             <span>{{ t("settings.promptEditing", { section: sectionLabel(name) }) }}</span>
             <textarea v-model="editText" data-prompt-editor-text rows="10" :disabled="saving" />
           </label>
-          <p v-if="error" class="persona-error" role="alert">{{ error }}</p>
+          <p v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</p>
           <footer>
             <Button variant="outline" size="sm" type="button" :disabled="saving" @click="editing = null">{{ t("common.cancel") }}</Button>
             <Button size="sm" type="submit" data-prompt-editor-save :disabled="saving">{{ t(saving ? "settings.saving" : "common.save") }}</Button>
@@ -218,15 +219,12 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
       <article v-for="section in parsed.sections.filter(s => !EDITABLE.includes(s.name as (typeof EDITABLE)[number]))" :key="section.name" class="prompt-block is-readonly" :data-prompt-block="section.name">
         <header>
           <strong>{{ sectionLabel(section.name) }}</strong>
-          <span class="prompt-badge is-dynamic">{{ t("settings.promptDynamic") }}</span>
+          <span class="ui-badge">{{ t("settings.promptDynamic") }}</span>
         </header>
         <pre>{{ section.content }}</pre>
         <small v-if="DYNAMIC_HINT[section.name]">{{ t(`settings.${DYNAMIC_HINT[section.name]}`) }}</small>
       </article>
     </template>
-    <div v-if="!preview && loading" class="persona-empty">
-      <span class="persona-empty-icon"><ScrollText :size="18" /></span>
-      <strong>{{ t("settings.promptLoading") }}</strong>
-    </div>
+    <EmptyState v-if="!preview && loading" :icon="ScrollText" :title="t('settings.promptLoading')" loading />
   </div>
 </template>

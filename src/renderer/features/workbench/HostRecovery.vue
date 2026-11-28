@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import { RefreshCw, Server, TriangleAlert } from "@lucide/vue";
 import type { HostConnectionState } from "../../../shared/host-protocol";
@@ -73,7 +73,7 @@ function restart() {
         <h2 id="host-force-title"><TriangleAlert :size="18" />{{ t(hasWork ? "hostRecovery.confirmTitle" : "hostRecovery.idleConfirmTitle") }}</h2>
         <p id="host-force-description">{{ t(hasWork ? "hostRecovery.confirmBody" : "hostRecovery.idleConfirmBody") }}</p>
         <div class="host-recovery-actions">
-          <button ref="cancelButton" type="button" class="host-recovery-cancel" data-action="host-force-cancel" :disabled="busy" @click="confirming = false">{{ t("common.cancel") }}</button>
+          <Button :ref="element => (cancelButton = (element as ComponentPublicInstance | null)?.$el)" variant="outline" data-action="host-force-cancel" :disabled="busy" @click="confirming = false">{{ t("common.cancel") }}</Button>
           <Button data-action="host-force-confirm" variant="danger" :disabled="busy" @click="restart">{{ t(busy ? "hostRecovery.restarting" : hasWork ? "hostRecovery.confirmRestart" : "hostRecovery.idleConfirmRestart") }}</Button>
         </div>
       </div>
@@ -100,8 +100,6 @@ dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; 
 .host-recovery-confirm { border: 1px solid var(--danger); border-radius: 12px; padding: 18px; }
 h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 0 0 12px; font-weight: 600; }
 .host-recovery-confirm p { font-size: 13px; line-height: 1.75; margin: 0 0 18px; color: var(--muted); white-space: pre-line; }
-.host-recovery-cancel { height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 14px; }
-.host-recovery-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .host-recovery-details { margin-top: 24px; color: var(--muted); font-size: 12px; }
 .host-recovery-details summary { cursor: pointer; }
 .host-recovery-details pre { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; }

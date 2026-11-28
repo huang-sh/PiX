@@ -20,5 +20,4 @@ const label = computed(() => t(props.status === "excluded" ? "branch.contextExcl
 <style scoped>
 .context-status { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 5px; color: var(--muted); vertical-align: middle; cursor: help; }
 .context-status:hover { color: var(--text); background: var(--muted-surface); }
-.context-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

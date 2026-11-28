@@ -24,29 +24,27 @@ const props = withDefaults(defineProps<Props>(), { as: "button" });
 </template>
 
 <style scoped>
-/* Sizes follow the root font size, as the rest of the interface does. The
-   component layer keeps every rule below the app's unlayered styles, so a
-   host restyles its button with a plain class, context rule or :deep(). */
+/* Height, type size and radius are the tokens every other control uses, so a
+   button lines up with the field beside it by default. Focus comes from the
+   shared outline in base.css. The component layer keeps every rule below the
+   app's unlayered styles, so a host restyles its button with a plain class,
+   context rule or :deep(). */
 @layer components {
   .button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
-    height: 2.25rem;
-    padding-inline: 0.75rem;
-    border-radius: var(--radius-sm);
+    gap: 6px;
+    height: var(--control-height);
+    padding-inline: 12px;
+    border-radius: var(--radius-md);
     background-color: var(--accent);
     color: var(--accent-foreground);
-    font-size: 0.875rem;
+    font-size: var(--font-size-small);
     font-weight: 500;
-    line-height: calc(1.25 / 0.875);
-    outline-style: none;
-    transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke;
-    transition-duration: 0.15s;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+    line-height: 1.4;
+    transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
   }
-  .button:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
   .button:disabled { pointer-events: none; opacity: 0.45; }
   .button-ghost { background-color: transparent; color: var(--muted); }
   /* The outline button keeps the text colour of its surroundings. */
@@ -57,7 +55,7 @@ const props = withDefaults(defineProps<Props>(), { as: "button" });
     .button-ghost:hover { background-color: var(--muted-surface); color: var(--text); }
     .button-outline:hover { background-color: var(--muted-surface); }
   }
-  .button-sm { height: 2rem; padding-inline: 0.625rem; font-size: 0.75rem; line-height: calc(1 / 0.75); }
-  .button-icon { width: 2rem; height: 2rem; padding: 0; }
+  .button-sm { height: var(--control-height-sm); padding-inline: 10px; font-size: var(--font-size-caption); }
+  .button-icon { width: var(--control-height-sm); height: var(--control-height-sm); padding: 0; }
 }
 </style>

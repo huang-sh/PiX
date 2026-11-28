@@ -54,6 +54,8 @@ describe("file tree sizing during panel expansion", () => {
     await flushPromises();
   }
   const tree = () => wrapper!.findAllComponents(SplitterPanel).find(panel => panel.attributes("id") === "file-tree-panel");
+  const editor = () => wrapper!.findAllComponents(SplitterPanel).find(panel => panel.attributes("id") === "file-editor-panel")!;
+  const percent = (px: number) => px / width * 100;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -224,6 +226,50 @@ describe("file tree sizing during panel expansion", () => {
     await flushPromises();
     expect(wrapper!.find(".file-explorer").exists()).toBe(true);
     finish();
+  });
+
+  it("keeps room for the editor's toolbar in a narrow panel", async () => {
+    // 320px is the panel's default width. The editor takes the 200px its
+    // toolbar needs, the tree opens with the rest, and since it cannot give up
+    // more it cannot be dragged narrower either: only collapsing it widens the editor.
+    width = 320;
+    await open();
+    deliver();
+    await vi.advanceTimersByTimeAsync(32);
+    await flushPromises();
+    expect(wrapper!.find(".file-explorer").exists()).toBe(true);
+    expect(editor().props("minSize")).toBeCloseTo(percent(200));
+    expect(tree()!.props("defaultSize")).toBeCloseTo(percent(120));
+    expect(tree()!.props("minSize")).toBeCloseTo(percent(120));
+  });
+
+  it("starts the tree closed where it would be too narrow to read", async () => {
+    // Pixie mode lets the panel shrink to 220px. At 260px the editor still
+    // takes its 200px, which leaves the tree 60px: not enough to read a file
+    // name from, so it waits for the toolbar button.
+    width = 260;
+    await open();
+    deliver();
+    await vi.advanceTimersByTimeAsync(32);
+    await flushPromises();
+    expect(wrapper!.find(".file-explorer").exists()).toBe(false);
+    expect(tree()!.props("defaultSize")).toBe(0);
+    expect(editor().props("minSize")).toBeCloseTo(percent(200));
+    await wrapper!.get('[data-action="toggle-file-tree"]').trigger("click");
+    expect(wrapper!.find(".file-explorer").exists()).toBe(true);
+    expect(tree()!.props("defaultSize")).toBeCloseTo(percent(60));
+  });
+
+  it.each([400, 600, 1200])("leaves the split of a %ipx panel as it was", async (settled) => {
+    width = settled;
+    await open();
+    deliver();
+    await vi.advanceTimersByTimeAsync(32);
+    await flushPromises();
+    expect(tree()!.props("defaultSize")).toBeCloseTo(percent(200));
+    expect(tree()!.props("minSize")).toBeCloseTo(percent(180));
+    // The editor's floor is its toolbar's 200px, or the 20% it always had where that is wider.
+    expect(editor().props("minSize")).toBeCloseTo(Math.max(20, percent(200)));
   });
 
   it("cancels the animation wait and observer when its panel unmounts", async () => {

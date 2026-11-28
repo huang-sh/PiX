@@ -8,6 +8,7 @@
   --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas,
     "Liberation Mono", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei",
     "Noto Sans CJK SC", "Noto Sans SC", monospace;
+  --font-size-micro: 11px;
   --font-size-caption: 12px;
   --font-size-small: 13px;
   --font-size-ui: 14px;
@@ -19,6 +20,12 @@
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 12px;
+  /* One height for every standalone control, so a button lines up with the
+     field beside it without a per-toolbar override. */
+  --control-height: 36px;
+  --control-height-sm: 32px;
+  --focus-ring: 2px solid var(--accent);
+  --focus-offset: 2px;
   font-family: var(--font-sans);
   font-size: var(--font-size-ui);
   line-height: 1.5;

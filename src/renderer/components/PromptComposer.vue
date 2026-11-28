@@ -697,7 +697,6 @@ defineExpose({ focus: focusEditor });
 .composer-images figure { position: relative; margin: 0; }
 .composer-images img { display: block; width: 68px; height: 58px; object-fit: cover; border: 1px solid var(--border); border-radius: 7px; }
 .composer-image-open { display: block; padding: 0; border-radius: 7px; cursor: zoom-in; }
-.composer-image-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .composer-images .composer-image-remove { position: absolute; right: -4px; top: -4px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); }
 .composer-attach { display: grid; place-items: center; flex: none; width: 28px; height: 28px; color: var(--muted); border-radius: 6px; }
 .composer-attach:hover { background: var(--muted-surface); }

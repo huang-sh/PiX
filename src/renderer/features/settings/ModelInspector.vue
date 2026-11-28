@@ -19,7 +19,7 @@ const {
   <aside v-if="selectedProvider" id="model-details-panel" class="settings-inspector model-inspector" aria-labelledby="model-details-title" @keydown.esc.stop="close">
     <header class="settings-inspector-header">
       <div><small>{{ t(editingProvider ? "settings.manageProvider" : "settings.chooseModel") }}</small><h2 id="model-details-title">{{ selectedProvider.name }}</h2><span>{{ selectedProvider.id }}</span></div>
-      <button :ref="registerCloseButton" type="button" class="settings-inspector-close" :aria-label="t('common.close')" @click="close"><X :size="18" /></button>
+      <Button :ref="registerCloseButton" type="button" variant="ghost" size="icon" class="settings-inspector-close" :aria-label="t('common.close')" @click="close"><X :size="18" /></Button>
     </header>
     <div :key="selectedProvider.id + (editingProvider ? ':setup' : ':models')" class="settings-inspector-body model-inspector-body" tabindex="0" :aria-label="t(editingProvider ? 'settings.manageProvider' : 'settings.chooseModel')">
       <div v-if="editingProvider === selectedProvider.id" class="provider-setup" :data-provider-setup="selectedProvider.id">
@@ -29,7 +29,7 @@ const {
             <KeyRound :size="14" />
             <input v-model="keyDrafts[selectedProvider.id]" type="password" autocomplete="off" :aria-label="t('settings.providerApiKeyLabel', { name: selectedProvider.name })" :data-provider-api-key="selectedProvider.id" :placeholder="selectedProvider.status?.type === 'api_key' ? t('settings.replaceApiKey') : t('settings.enterApiKey')" />
           </label>
-          <Button size="sm" class="model-primary-button" :disabled="providerBusy === selectedProvider.id || !keyDrafts[selectedProvider.id]?.trim()">{{ t("settings.saveKey") }}</Button>
+          <Button size="sm" :disabled="providerBusy === selectedProvider.id || !keyDrafts[selectedProvider.id]?.trim()">{{ t("settings.saveKey") }}</Button>
         </form>
         <div v-if="selectedProvider.authTypes.includes('oauth')" class="provider-auth">
           <Button variant="outline" size="sm" :data-provider-oauth="selectedProvider.id" data-oauth-method="browser" :disabled="providerBusy === selectedProvider.id" @click="loginOAuth(selectedProvider, 'browser')">
@@ -61,9 +61,9 @@ const {
           </button>
           <span v-if="isChatModel(model)" class="model-meta">
             <Button v-if="customModels.some(item => item.provider === model.provider && item.modelId === model.id)" variant="outline" size="sm" :data-edit-custom-model="`${model.provider}/${model.id}`" :disabled="runtimeBusy || !!providerBusy" @click="editingCustomModel = customModels.find(item => item.provider === model.provider && item.modelId === model.id); addingCustomModel = true">{{ t("settings.editCustomModel") }}</Button>
-            <em v-if="currentModel === modelKey(model)" class="active">{{ t("settings.badgeCurrent") }}</em>
-            <em v-if="defaultModel === modelKey(model)" class="default">{{ t("settings.badgeDefault") }}</em>
-            <em v-if="draft?.piGlobal.modelThinkingLevels?.[modelSettingsKey(model)]" class="default">{{ t("settings.badgeThinking") }}</em>
+            <span v-if="currentModel === modelKey(model)" class="ui-badge is-accent">{{ t("settings.badgeCurrent") }}</span>
+            <span v-if="defaultModel === modelKey(model)" class="ui-badge">{{ t("settings.badgeDefault") }}</span>
+            <span v-if="draft?.piGlobal.modelThinkingLevels?.[modelSettingsKey(model)]" class="ui-badge">{{ t("settings.badgeThinking") }}</span>
           </span>
         </article>
         </section>
@@ -71,7 +71,7 @@ const {
     </div>
     <footer v-if="expandedProvider" class="model-actions">
       <span><small>{{ t("settings.selectedModelLabel") }}</small><strong>{{ selectedRuntimeModel?.id || '—' }}</strong></span>
-      <Button v-if="selectedRuntimeModel && isChatModel(selectedRuntimeModel)" class="model-primary-button" data-model-action="default" :disabled="selectedModel === defaultModel" @click="applyModel">{{ t(selectedModel === defaultModel ? "settings.alreadyDefault" : "settings.setDefault") }}</Button>
+      <Button v-if="selectedRuntimeModel && isChatModel(selectedRuntimeModel)" data-model-action="default" :disabled="selectedModel === defaultModel" @click="applyModel">{{ t(selectedModel === defaultModel ? "settings.alreadyDefault" : "settings.setDefault") }}</Button>
       <small v-else>{{ t("settings.nonChatModelHint") }}</small>
     </footer>
   </aside>
@@ -83,7 +83,7 @@ const {
 .provider-setup-heading strong { font-size: var(--font-size-ui); font-weight: 600; }
 .provider-setup-heading small, .provider-auth-note { color: var(--muted); font-size: var(--font-size-small); line-height: 1.6; }
 .provider-auth { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
-.provider-auth > label { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 600px; flex: 1; height: 38px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted); }
+.provider-auth > label { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 600px; flex: 1; height: var(--control-height); padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--muted); }
 .provider-auth > label:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 .provider-auth input { min-width: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; color: var(--text); box-shadow: none; font-size: var(--font-size-ui); }
 .provider-auth button { flex-shrink: 0; }
@@ -104,9 +104,6 @@ const {
 .model-specs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 2px; color: var(--muted); font-size: var(--font-size-caption); }
 .model-specs > span { display: inline-flex; align-items: center; gap: 4px; }
 .model-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
-.model-meta em { padding: 2px 7px; border-radius: 999px; background: var(--muted-surface); color: var(--muted); font-size: 11px; font-weight: 500; font-style: normal; }
-.model-meta em.active { background: var(--accent); color: var(--accent-foreground); }
-.model-meta em.default { border: 1px solid color-mix(in srgb,var(--accent) 25%,transparent); background: var(--accent-soft); color: var(--accent-strong); }
 .model-actions { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 13px 19px; border-top: 1px solid var(--border); background: var(--surface); }
 .model-actions > span { display: grid; min-width: 0; gap: 3px; }
 .model-actions small { color: var(--muted); font-size: var(--font-size-caption); }
@@ -125,8 +122,4 @@ const {
   .provider-remove { margin-left: auto; }
 }
 .model-inspector button:disabled { opacity: .45; }
-.model-inspector .model-primary-button { border: 1px solid transparent; background: var(--accent-strong); color: var(--accent-foreground); }
-.model-inspector .model-primary-button:hover { background: color-mix(in srgb,var(--accent-strong) 88%,var(--text)); }
-.provider-auth > button[data-provider-oauth] { border: 1px solid var(--border); background: var(--surface); }
-.provider-auth > button[data-provider-oauth]:hover { background: var(--muted-surface); }
 </style>

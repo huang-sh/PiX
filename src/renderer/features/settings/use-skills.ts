@@ -21,7 +21,6 @@ export function useSkills() {
   const skillError = ref("");
   const skillActionPath = ref("");
   const skillImport = ref<HTMLInputElement>();
-  const confirmingSkillPath = ref("");
   const skillEditor = ref<{ document?: RuntimeSkillDocument; scope: "user" | "project"; readonly?: boolean }>();
   const canUseProjectSkills = computed(() => !!workspace.project);
 
@@ -131,17 +130,7 @@ export function useSkills() {
     }
   }
 
-  // First press arms the row, second press deletes; the arm lapses so a stray
-  // click cannot remove a skill later.
   async function removeSkill(skill: RuntimeSkill) {
-    if (confirmingSkillPath.value !== skill.path) {
-      confirmingSkillPath.value = skill.path;
-      window.setTimeout(() => {
-        if (confirmingSkillPath.value === skill.path) confirmingSkillPath.value = "";
-      }, 4000);
-      return;
-    }
-    confirmingSkillPath.value = "";
     if (skillActionPath.value) return;
     skillActionPath.value = skill.path;
     skillError.value = "";
@@ -185,7 +174,6 @@ export function useSkills() {
     skillError,
     skillActionPath,
     skillImport,
-    confirmingSkillPath,
     skillEditor,
     queriedSkills,
     skillSections,

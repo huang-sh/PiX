@@ -11,7 +11,6 @@ import {
   PinOff,
   Plus,
   RefreshCw,
-  Search,
   SquarePen,
   Star,
   Upload,
@@ -30,6 +29,7 @@ import { useI18n } from "vue-i18n";
 import { ref, watch } from "vue";
 import type { ProjectGroup } from "../../../shared/types";
 import Button from "../../components/ui/Button.vue";
+import SearchField from "../../components/ui/SearchField.vue";
 import NavigatorMenu from "./NavigatorMenu.vue";
 import { useSessionStore } from "../../stores/session";
 import { useLayoutStore } from "../../stores/layout";
@@ -145,10 +145,7 @@ async function revealSession(record: ProjectGroup, path: string) {
       </Button>
     </div>
 
-    <label class="session-search">
-      <Search :size="16" />
-      <input v-model="session.query" :placeholder="t('nav.searchSessions')" />
-    </label>
+    <SearchField v-model="session.query" class="session-search" :placeholder="t('nav.searchSessions')" :aria-label="t('nav.searchSessions')" />
 
     <nav class="project-list">
       <section v-for="record in session.filteredProjects" :key="record.id" class="project-group" :data-project-id="record.id">
@@ -313,19 +310,7 @@ async function revealSession(record: ProjectGroup, path: string) {
 .navigator-panel { background: var(--navigator); }
 .navigator-panel .panel-header { background: var(--navigator); }
 .navigator-actions { display: flex; gap: 3px; padding: 10px 9px 6px; }
-.session-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 38px;
-  margin: 2px 10px 8px;
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--muted);
-}
-.session-search input { flex: 1; min-width: 0; height: 34px; border: 0; background: transparent; box-shadow: none; }
+.session-search { margin: 2px 10px 8px; background: var(--surface); }
 .project-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 7px 12px; }
 .project-group { margin-bottom: 9px; }
 .project-row { display: flex; align-items: center; min-height: 42px; border-radius: 9px; }

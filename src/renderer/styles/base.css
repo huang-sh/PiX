@@ -70,10 +70,22 @@
 html, body, #app { width: 100%; height: 100%; overflow: hidden; }
 body { background: var(--background); color: var(--text); }
 button:disabled { cursor: default; }
+/* Thin and quiet wherever a classic scrollbar is shown; overlay scrollbars
+   are unaffected. Both properties inherit. */
+html { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+/* Text entry shows focus on its own border; everything else takes the same
+   outline. A host never redraws the ring: to keep it inside a box that would
+   clip it, it adds .focus-ring-inside or a context rule that sets only the
+   offset. */
+:where(a[href], button, summary, [role="button"], [role="tab"], [role="switch"], [role="radio"], [tabindex]:not(input, textarea, select)):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.focus-ring-inside:focus-visible { outline-offset: -2px; }
 input, textarea, select {
   outline: none;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--surface);
 }
 input:focus, textarea:focus, select:focus {

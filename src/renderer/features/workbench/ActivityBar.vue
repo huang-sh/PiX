@@ -34,7 +34,7 @@ async function selectMode(mode: "canvas" | "pixie") {
         <nav class="activity-bar" :aria-label="t('activity.label')">
           <button
             type="button"
-            class="activity-button"
+            class="activity-button focus-ring-inside"
             :class="{ active: layout.screen === 'workbench' && pixie.visible }"
             data-action="activity-pixie"
             :title="t('activity.pixie')"
@@ -48,7 +48,7 @@ async function selectMode(mode: "canvas" | "pixie") {
           </button>
           <button
             type="button"
-            class="activity-button"
+            class="activity-button focus-ring-inside"
             data-action="activity-canvas"
             :class="{ active: layout.screen === 'workbench' && layout.mode === 'canvas' }"
             :title="t('activity.canvas')"
@@ -63,7 +63,7 @@ async function selectMode(mode: "canvas" | "pixie") {
           <div class="activity-spacer" />
           <button
             type="button"
-            class="activity-button"
+            class="activity-button focus-ring-inside"
             data-action="activity-settings"
             :class="{ active: layout.screen === 'settings' }"
             :title="t('nav.settings')"
@@ -105,7 +105,6 @@ async function selectMode(mode: "canvas" | "pixie") {
 .activity-button:hover:not(:disabled) { background: var(--muted-surface); color: var(--text); }
 .activity-button.active { background: var(--accent-soft); color: var(--accent); }
 .activity-button.active::before { position: absolute; left: -4px; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--accent); content: ""; }
-.activity-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .activity-button:disabled { opacity: .35; cursor: default; }
 .activity-spacer { flex: 1; }
 </style>

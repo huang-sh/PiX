@@ -18,5 +18,4 @@ const selected = defineModel<T>({ required: true });
 .ui-segments button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--muted); font-size: var(--font-size-caption); font-weight: 500; }
 .ui-segments button[data-state="checked"] { background: var(--surface); color: var(--text); font-weight: 600; }
 .ui-segments small { color: var(--muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
-.ui-segments button:focus-visible { outline: 2px solid var(--accent); }
 </style>

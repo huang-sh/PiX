@@ -12,12 +12,12 @@ import {
   type VueFlowStore,
   type ViewportTransform,
 } from "@vue-flow/core";
-import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { MiniMap } from "@vue-flow/minimap";
 import GraphOverview from "./GraphOverview.vue";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
+import Dialog from "../../components/ui/Dialog.vue";
 import type { ComposerDraft } from "../../lib/composer-submission";
 import { projectSession, sessionEntryIndex, clipText } from "../../../shared/session";
 import { layoutGraph, reserveManualPositions, type BranchDirection, type ManualPosition, type NodeGeometry } from "../../graph-layout";
@@ -1448,42 +1448,28 @@ onBeforeUnmount(unregisterCanvas);
       <span>{{ t("graph.activeBranch", { n: projection?.activeBranchNodeIds.length ?? 0 }) }}</span>
       <span v-if="session.current?.graph">{{ t("graph.parallelRuns", { n: session.current.graph.runs.filter(r => r.status === 'running').length }) }}</span>
     </footer>
-    <DialogRoot :open="archiveOpen" @update:open="!$event && !archiveBusy && (archiveOpen = false)">
-      <DialogPortal>
-        <DialogOverlay class="dialog-overlay" />
-        <DialogContent class="rename-dialog" :aria-describedby="undefined" @escape-key-down="archiveBusy && $event.preventDefault()" @interact-outside="archiveBusy && $event.preventDefault()">
-          <DialogTitle>{{ t('graph.archive.generate') }}</DialogTitle>
-          <p v-if="archiveBusy" role="status">{{ t('graph.archive.running') }}</p>
-          <template v-if="archiveResult">
-            <p>{{ t('graph.archive.complete', { ...archiveResult, pendingCount: archiveResult.pendingCount ?? 0 }) }}</p>
-            <p style="overflow-wrap: anywhere">{{ archiveResult.path }}</p>
-          </template>
-          <p v-if="archiveError" role="alert">{{ archiveError }}</p>
-          <footer>
-            <Button v-if="archiveBusy" variant="ghost" @click="cancelArchive">{{ t('common.cancel') }}</Button>
-            <Button v-else variant="ghost" @click="archiveOpen = false">{{ t('common.close') }}</Button>
-            <Button v-if="archiveResult && !archiveRemote" @click="openArchive">{{ t('graph.archive.open') }}</Button>
-          </footer>
-        </DialogContent>
-      </DialogPortal>
-    </DialogRoot>
-    <DialogRoot :open="!!labelTarget" @update:open="!$event && !labelSaving && (labelTarget = undefined)">
-      <DialogPortal>
-        <DialogOverlay class="dialog-overlay" />
-        <DialogContent class="rename-dialog" :aria-describedby="undefined" @escape-key-down="labelSaving && $event.preventDefault()" @interact-outside="labelSaving && $event.preventDefault()">
-          <DialogTitle>{{ t("graph.editLabel") }}</DialogTitle>
-          <form @submit.prevent="saveLabel">
-            <input v-model="labelText" data-action="node-label-input" :aria-label="t('graph.editLabel')" maxlength="200" :disabled="labelSaving" />
-            <p>{{ t("graph.labelHint") }}</p>
-            <p v-if="labelError" role="alert">{{ labelError }}</p>
-            <footer>
-              <Button type="button" variant="ghost" :disabled="labelSaving" @click="labelTarget = undefined">{{ t("common.cancel") }}</Button>
-              <Button type="submit" data-action="node-label-save" :disabled="labelSaving">{{ t("common.save") }}</Button>
-            </footer>
-          </form>
-        </DialogContent>
-      </DialogPortal>
-    </DialogRoot>
+    <Dialog v-if="archiveOpen" size="sm" :title="t('graph.archive.generate')" :busy="archiveBusy" close-on-outside @cancel="archiveOpen = false">
+      <p v-if="archiveBusy" role="status">{{ t('graph.archive.running') }}</p>
+      <template v-if="archiveResult">
+        <p>{{ t('graph.archive.complete', { ...archiveResult, pendingCount: archiveResult.pendingCount ?? 0 }) }}</p>
+        <p style="overflow-wrap: anywhere">{{ archiveResult.path }}</p>
+      </template>
+      <p v-if="archiveError" role="alert">{{ archiveError }}</p>
+      <template #footer>
+        <Button v-if="archiveBusy" variant="ghost" @click="cancelArchive">{{ t('common.cancel') }}</Button>
+        <Button v-else variant="ghost" @click="archiveOpen = false">{{ t('common.close') }}</Button>
+        <Button v-if="archiveResult && !archiveRemote" @click="openArchive">{{ t('graph.archive.open') }}</Button>
+      </template>
+    </Dialog>
+    <Dialog v-if="labelTarget" as="form" size="sm" :title="t('graph.editLabel')" :busy="labelSaving" close-on-outside @submit.prevent="saveLabel" @cancel="labelTarget = undefined">
+      <input v-model="labelText" data-action="node-label-input" :aria-label="t('graph.editLabel')" maxlength="200" :disabled="labelSaving" />
+      <p>{{ t("graph.labelHint") }}</p>
+      <p v-if="labelError" role="alert">{{ labelError }}</p>
+      <template #footer>
+        <Button type="button" variant="ghost" :disabled="labelSaving" @click="labelTarget = undefined">{{ t("common.cancel") }}</Button>
+        <Button type="submit" data-action="node-label-save" :disabled="labelSaving">{{ t("common.save") }}</Button>
+      </template>
+    </Dialog>
   </main>
 </template>
 
@@ -1496,7 +1482,7 @@ onBeforeUnmount(unregisterCanvas);
 .graph-controls { position: absolute; right: 8px; bottom: 33px; z-index: 10; display: flex; align-items: center; gap: 2px; }
 .graph-controls button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); }
 .graph-search { display: flex; align-items: center; gap: 4px; margin-right: 4px; padding: 0 8px; height: 28px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-.graph-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.graph-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 .graph-search input { width: 148px; border: 0; background: none; color: var(--text); font-size: var(--font-size-small); outline: none; }
 .graph-search input::placeholder { color: var(--faint); }
 .graph-search-count { flex: 0 0 auto; color: var(--faint); font-size: var(--font-size-caption); white-space: nowrap; }

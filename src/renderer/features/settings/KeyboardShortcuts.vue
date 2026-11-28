@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Pencil, Plus, RotateCcw, Save, Search, Trash2 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
-import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { useI18n } from "vue-i18n";
 import { SHORTCUTS, formatShortcut, shortcutBindings, shortcutConflict, type ShortcutId, type ShortcutOverrides } from "../../../shared/shortcuts";
 import Button from "../../components/ui/Button.vue";
+import Dialog from "../../components/ui/Dialog.vue";
+import EmptyState from "../../components/ui/EmptyState.vue";
+import SearchField from "../../components/ui/SearchField.vue";
 import { captureShortcut, isMac } from "../../keyboard-shortcuts";
 import { historyEnabled } from "../../experimental/history";
 import { useLayoutStore } from "../../stores/layout";
@@ -159,13 +161,13 @@ defineExpose({ requestClose });
 
 <template>
   <section class="shortcut-settings" data-keyboard-shortcuts>
-    <div class="shortcut-toolbar">
-      <label class="settings-search"><Search :size="17" aria-hidden="true" /><input v-model="query" :placeholder="t('shortcuts.search')" :aria-label="t('shortcuts.search')" /></label>
+    <div class="settings-toolbar">
+      <SearchField v-model="query" :placeholder="t('shortcuts.search')" :aria-label="t('shortcuts.search')" />
       <Button variant="outline" :disabled="busy || !Object.keys(draft).length" data-shortcut-reset-all @click="reset()"><RotateCcw :size="15" />{{ t('shortcuts.resetAll') }}</Button>
       <Button :disabled="busy || !dirty" data-shortcut-save @click="save"><Save :size="15" />{{ t(busy ? 'settings.saving' : 'common.save') }}</Button>
     </div>
     <p class="shortcut-scope">{{ t('shortcuts.scope') }}</p>
-    <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
+    <div v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</div>
     <div class="settings-card shortcut-list" :aria-busy="busy">
       <article v-for="{ id } in filtered" :key="id" class="setting-row shortcut-row" :class="{ 'is-highlighted': highlightedPath === `keyboardShortcuts.${id}` }" :data-setting-path="`keyboardShortcuts.${id}`" :data-shortcut="id">
         <div class="shortcut-description"><strong>{{ t(`shortcuts.actions.${id}`) }}</strong><small>{{ t(`shortcuts.descriptions.${id}`) }}</small><span v-if="Object.hasOwn(draft, id)" class="shortcut-custom">{{ t('shortcuts.customized') }}</span></div>
@@ -182,32 +184,33 @@ defineExpose({ requestClose });
           </div>
         </div>
       </article>
-      <p v-if="!filtered.length" class="settings-empty">{{ t('shortcuts.noResults') }}</p>
+      <EmptyState v-if="!filtered.length" :icon="Search" :title="t('shortcuts.noResults')" />
     </div>
     <p class="shortcut-footnote" role="status">{{ t(dirty ? 'shortcuts.unsaved' : 'shortcuts.savedHint') }}</p>
 
-    <DialogRoot :open="!!editing" @update:open="!$event && (editing = undefined)">
-      <DialogPortal><DialogOverlay class="dialog-overlay" /><DialogContent class="shortcut-dialog" data-shortcut-recording @open-auto-focus.prevent="nextTick(() => recorder?.focus())">
-        <DialogTitle>{{ t('shortcuts.recordTitle') }}</DialogTitle>
-        <DialogDescription>{{ editing ? t(`shortcuts.actions.${editing.id}`) : '' }} · {{ t('shortcuts.recordHint') }}</DialogDescription>
-        <div ref="recorder" tabindex="0" class="shortcut-recorder" :aria-label="t('shortcuts.recordHint')" @keydown="record"><kbd v-if="candidate">{{ display(candidate) }}</kbd><span v-else>{{ t('shortcuts.pressKeys') }}</span></div>
-        <p v-if="recordingError" class="settings-error" role="alert">{{ recordingError }}</p>
-        <footer><Button variant="outline" @click="editing = undefined">{{ t('common.cancel') }}</Button><Button :disabled="!candidate || !!recordingError" data-shortcut-confirm @click="confirmBinding">{{ t('shortcuts.confirm') }}</Button></footer>
-      </DialogContent></DialogPortal>
-    </DialogRoot>
-    <DialogRoot :open="leaveOpen" @update:open="!busy && !$event && finishClose(false)">
-      <DialogPortal><DialogOverlay class="dialog-overlay" /><DialogContent class="shortcut-dialog" :aria-busy="busy" @escape-key-down="busy && $event.preventDefault()" @interact-outside="busy && $event.preventDefault()">
-        <DialogTitle>{{ t('shortcuts.leaveTitle') }}</DialogTitle><DialogDescription>{{ t('shortcuts.leaveHint') }}</DialogDescription>
-        <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
-        <footer><Button variant="outline" :disabled="busy" @click="finishClose(false)">{{ t('common.cancel') }}</Button><Button variant="ghost" :disabled="busy" data-shortcut-discard @click="discardAndLeave">{{ t('shortcuts.discard') }}</Button><Button :disabled="busy" data-shortcut-save-leave @click="saveAndLeave">{{ t(busy ? 'settings.saving' : 'shortcuts.saveLeave') }}</Button></footer>
-      </DialogContent></DialogPortal>
-    </DialogRoot>
+    <Dialog v-if="editing" size="sm" class="shortcut-dialog" data-shortcut-recording :title="t('shortcuts.recordTitle')"
+      :description="`${t(`shortcuts.actions.${editing.id}`)} · ${t('shortcuts.recordHint')}`" close-on-outside
+      @open-auto-focus.prevent="nextTick(() => recorder?.focus())" @cancel="editing = undefined">
+      <div ref="recorder" tabindex="0" class="shortcut-recorder" :aria-label="t('shortcuts.recordHint')" @keydown="record"><kbd v-if="candidate">{{ display(candidate) }}</kbd><span v-else>{{ t('shortcuts.pressKeys') }}</span></div>
+      <div v-if="recordingError" class="ui-callout is-danger" role="alert">{{ recordingError }}</div>
+      <template #footer>
+        <Button variant="outline" @click="editing = undefined">{{ t('common.cancel') }}</Button>
+        <Button :disabled="!candidate || !!recordingError" data-shortcut-confirm @click="confirmBinding">{{ t('shortcuts.confirm') }}</Button>
+      </template>
+    </Dialog>
+    <Dialog v-if="leaveOpen" size="sm" class="shortcut-dialog" :title="t('shortcuts.leaveTitle')" :description="t('shortcuts.leaveHint')"
+      :aria-busy="busy" :busy="busy" close-on-outside @cancel="finishClose(false)">
+      <div v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</div>
+      <template #footer>
+        <Button variant="outline" :disabled="busy" @click="finishClose(false)">{{ t('common.cancel') }}</Button>
+        <Button variant="ghost" :disabled="busy" data-shortcut-discard @click="discardAndLeave">{{ t('shortcuts.discard') }}</Button>
+        <Button :disabled="busy" data-shortcut-save-leave @click="saveAndLeave">{{ t(busy ? 'settings.saving' : 'shortcuts.saveLeave') }}</Button>
+      </template>
+    </Dialog>
   </section>
 </template>
 
 <style scoped>
-.shortcut-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.shortcut-toolbar .settings-search { flex: 1; min-width: min(100%, 190px); width: auto; height: 36px; }
 .shortcut-scope, .shortcut-footnote { margin: 14px 0 20px; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.7; }
 .shortcut-row { --setting-control-max-width: 320px; }
 .shortcut-row:last-child { border-bottom: 0; }
@@ -218,11 +221,5 @@ defineExpose({ requestClose });
 .shortcut-bindings { display: grid; gap: 4px; justify-items: start; }
 .shortcut-binding, .shortcut-row-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 kbd { padding: 4px 11px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface-subtle); color: var(--text); font: 12px/1.5 var(--font-mono, monospace); overflow-wrap: anywhere; }
-.shortcut-dialog { position: fixed; z-index: 151; top: 50%; left: 50%; width: min(480px,calc(100vw - 40px)); padding: 24px; transform: translate(-50%,-50%); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 24px 80px #0003; }
-.shortcut-dialog h2 { margin: 0 0 10px; font-size: 19px; }
-.shortcut-dialog p { color: var(--muted); font-size: var(--font-size-ui); line-height: 1.7; }
-.shortcut-dialog .settings-error { color: var(--danger); }
-.shortcut-recorder { display: flex; align-items: center; justify-content: center; min-height: 95px; margin: 20px 0; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--muted); font-size: var(--font-size-ui); }
-.shortcut-recorder:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.shortcut-dialog footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.shortcut-recorder { display: flex; align-items: center; justify-content: center; min-height: 95px; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--muted); font-size: var(--font-size-ui); }
 </style>

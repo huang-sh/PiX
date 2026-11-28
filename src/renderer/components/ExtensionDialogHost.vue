@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { LoaderCircle } from "@lucide/vue";
-import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 import { useI18n } from "vue-i18n";
 import type { DesktopEvent, ExtensionDialog } from "../../shared/types";
 import { desktop } from "../api";
 import { useNoticeStore } from "../stores/notice";
 import Button from "./ui/Button.vue";
+import Dialog from "./ui/Dialog.vue";
 import MarkdownRenderer from "./MarkdownRenderer.vue";
 
 const { t } = useI18n();
@@ -77,26 +77,20 @@ onBeforeUnmount(() => { mounted = false; unsubscribe?.(); });
 </script>
 
 <template>
-  <DialogRoot :open="!!current" @update:open="open => { if (!open) void respond(true); }">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent v-if="current" class="rename-dialog extension-dialog" data-extension-dialog>
-        <DialogTitle>{{ current.title }}</DialogTitle>
-        <DialogDescription class="dialog-source">{{ current.source }}</DialogDescription>
-        <MarkdownRenderer v-if="current.message" :content="current.message" :custom-id="current.id" />
-        <form @submit.prevent="respond()">
-          <select v-if="current.kind === 'select'" v-model="answer" :aria-label="current.title">
-            <option v-for="option in current.options" :key="option" :value="option">{{ option }}</option>
-          </select>
-          <input v-else-if="current.kind === 'input'" v-model="answer" :placeholder="current.placeholder" :aria-label="current.title" autocomplete="off" />
-          <footer>
-            <Button type="button" variant="ghost" :disabled="busy" @click="respond(true)">{{ t('common.cancel') }}</Button>
-            <Button type="submit" :disabled="busy">{{ t('common.continue') }}</Button>
-          </footer>
-        </form>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
+  <!-- Dismissing by any route answers the extension with a cancel. -->
+  <Dialog v-if="current" size="sm" :title="current.title" :description="current.source" data-extension-dialog close-on-outside @cancel="respond(true)">
+    <MarkdownRenderer v-if="current.message" :content="current.message" :custom-id="current.id" />
+    <form @submit.prevent="respond()">
+      <select v-if="current.kind === 'select'" v-model="answer" :aria-label="current.title">
+        <option v-for="option in current.options" :key="option" :value="option">{{ option }}</option>
+      </select>
+      <input v-else-if="current.kind === 'input'" v-model="answer" :placeholder="current.placeholder" :aria-label="current.title" autocomplete="off" />
+    </form>
+    <template #footer>
+      <Button type="button" variant="ghost" :disabled="busy" @click="respond(true)">{{ t('common.cancel') }}</Button>
+      <Button type="button" :disabled="busy" @click="respond()">{{ t('common.continue') }}</Button>
+    </template>
+  </Dialog>
   <section v-if="oauth" :key="oauth.id" class="oauth-notice" data-oauth-notice :aria-label="t('oauth.waiting')">
     <div class="oauth-status" role="status">
       <LoaderCircle class="spin" :size="18" aria-hidden="true" />
@@ -118,10 +112,7 @@ onBeforeUnmount(() => { mounted = false; unsubscribe?.(); });
 </template>
 
 <style scoped>
-.extension-dialog { max-height: 80vh; overflow: auto; }
-.dialog-source { margin: 0 0 12px; overflow-wrap: anywhere; color: var(--muted); font-size: var(--font-size-caption); }
-select { width: 100%; height: 39px; padding: 0 11px; }
-.oauth-notice { position: fixed; right: 16px; bottom: 16px; z-index: 140; width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow: auto; padding: 16px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.oauth-notice { position: fixed; right: 16px; bottom: 16px; z-index: 140; width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow: auto; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
 .oauth-status { display: flex; align-items: center; gap: 10px; }
 .oauth-status > svg { flex-shrink: 0; color: var(--accent); }
 .oauth-status > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -129,6 +120,6 @@ select { width: 100%; height: 39px; padding: 0 11px; }
 .oauth-notice p { margin: 12px 0; color: var(--muted); font-size: var(--font-size-small); line-height: 1.6; }
 .oauth-notice summary { cursor: pointer; color: var(--text); font-size: var(--font-size-small); }
 .oauth-notice label { display: block; margin-bottom: 6px; font-size: var(--font-size-small); }
-.oauth-notice input { width: 100%; height: 39px; padding: 0 11px; }
+.oauth-notice input { width: 100%; height: var(--control-height); padding: 0 11px; }
 .oauth-notice footer { display: flex; justify-content: flex-end; margin-top: 12px; }
 </style>

@@ -222,7 +222,7 @@ async function clearHistory() {
     </div>
     <section class="settings-card">
       <div ref="root" class="prompt-section" :class="{ 'is-highlighted': highlightedPath === 'pixie.prompt' }" data-setting-path="pixie.prompt" data-pixie-prompt-section>
-        <header class="persona-card-head">
+        <header class="settings-section-head">
           <div>
             <h2>{{ t("settings.rows.pixieSystemPrompt") }}</h2>
             <p>{{ t("settings.rows.pixieSystemPromptDesc") }}</p>
@@ -239,7 +239,7 @@ async function clearHistory() {
         <article v-for="name in sections" :key="name" class="prompt-block" :data-pixie-prompt-block="name">
           <header>
             <strong>{{ t(`settings.${labels[name]}`) }}</strong>
-            <span class="prompt-badge" :class="{ 'is-dynamic': !settings.settings?.app.pixie?.prompt?.[name] }">
+            <span class="ui-badge" :class="{ 'is-accent': !!settings.settings?.app.pixie?.prompt?.[name] }">
               {{ t(settings.settings?.app.pixie?.prompt?.[name] ? "settings.promptCustomized" : "settings.pixiePromptBuiltin") }}
             </span>
             <span class="prompt-block-actions">
@@ -254,7 +254,7 @@ async function clearHistory() {
               <option v-for="persona in personas" :key="persona.name" :value="persona.name">{{ persona.name }}</option>
             </SelectField>
           </label>
-          <form v-if="editing === name" class="persona-form" :aria-busy="promptSaving" @submit.prevent="savePrompt">
+          <form v-if="editing === name" class="prompt-editor" :aria-busy="promptSaving" @submit.prevent="savePrompt">
             <label>
               <span>{{ t("settings.promptEditing", { section: t(`settings.${labels[name]}`) }) }}</span>
               <textarea v-model="draft[name]" rows="10" :disabled="promptSaving"
@@ -275,7 +275,7 @@ async function clearHistory() {
           <summary><ChevronRight :size="15" />{{ t("settings.pixiePromptPreview") }}</summary>
           <article class="prompt-block is-readonly" data-pixie-prompt-preview>
             <small>{{ t("settings.pixiePromptPreviewHint") }}</small>
-            <p v-if="previewError" class="persona-error" role="alert">{{ previewError }}</p>
+            <p v-if="previewError" class="ui-callout is-danger" role="alert">{{ previewError }}</p>
             <pre v-else>{{ previewBusy && !preview ? t("settings.promptLoading") : preview }}</pre>
           </article>
         </details>
@@ -316,7 +316,6 @@ async function clearHistory() {
 .pixie-prompt-mode { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); font-size: var(--font-size-small); cursor: pointer; }
 .pixie-preview-section summary { display: flex; align-items: center; gap: 7px; width: fit-content; cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; }
 .pixie-preview-section summary::-webkit-details-marker { display: none; }
-.pixie-preview-section summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
 .pixie-preview-section[open] summary { margin-bottom: 10px; }
 .pixie-preview-section[open] summary svg { transform: rotate(90deg); }
 .pixie-prompt-actions { display: flex; justify-content: flex-end; }

@@ -125,7 +125,7 @@ function copy(value: string) {
     />
     <div class="conversation-actions">
       <Button
-        type="button" size="sm" variant="outline" class="new-conversation"
+        type="button" variant="outline" class="new-conversation"
         data-action="pixie-new-session"
         :disabled="busy"
         @click="changeSession()"
@@ -151,7 +151,7 @@ function copy(value: string) {
           <template v-for="group in groups" :key="group.key">
             <li v-if="group.key === 'others'" class="other-projects">
               <button
-                type="button" class="other-projects-toggle" data-action="pixie-other-projects"
+                type="button" class="other-projects-toggle focus-ring-inside" data-action="pixie-other-projects"
                 :aria-expanded="showOthers" @click="showOthers = !showOthers"
               >
                 <ChevronRight :size="13" class="other-projects-chevron" aria-hidden="true" />
@@ -163,7 +163,7 @@ function copy(value: string) {
                 <NavigatorMenu context>
                   <ContextMenuTrigger as-child>
                     <button
-                      type="button" class="pixie-session"
+                      type="button" class="pixie-session focus-ring-inside"
                       :class="{ active: isCurrent(row), foreign: row.foreign }"
                       :title="tooltip(row)" :aria-current="isCurrent(row) ? 'true' : undefined"
                       :data-conversation="row.id" :disabled="busy && !isCurrent(row)"
@@ -246,16 +246,12 @@ function copy(value: string) {
 <style scoped>
 .pixie-conversations { position: relative; background: var(--navigator); }
 .session-resize { position: absolute; inset: 0 0 0 auto; width: 1px; z-index: 10; cursor: col-resize; touch-action: none; }
-.session-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .conversation-actions { flex: none; padding: 12px 7px 14px; }
 .new-conversation {
   justify-content: flex-start;
   width: 100%;
-  min-height: 36px;
   gap: 5px;
   padding-inline: 6px;
-  border-radius: 8px;
-  font-size: var(--font-size-small);
   text-align: left;
 }
 .new-conversation svg { flex: none; }
@@ -278,7 +274,6 @@ function copy(value: string) {
 }
 .pixie-session.active, .pixie-session:enabled:hover { background: var(--muted-surface); }
 .pixie-session:disabled { color: var(--muted); }
-.pixie-session:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .conversation-copy { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .conversation-title { display: flex; align-items: center; gap: 4px; min-width: 0; line-height: 1.3; }
 .conversation-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -317,7 +312,6 @@ function copy(value: string) {
   text-align: left;
 }
 .other-projects-toggle:enabled:hover { background: var(--muted-surface); }
-.other-projects-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .other-projects-chevron { flex: none; transition: transform 120ms ease; }
 .other-projects-toggle[aria-expanded="true"] .other-projects-chevron { transform: rotate(90deg); }
 .session-status { margin: 5px 7px 8px; color: var(--muted); font-size: var(--font-size-caption); }

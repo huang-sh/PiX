@@ -295,7 +295,7 @@ function previous() {
 </template>
 
 <style scoped>
-.remote-overlay { animation: remote-fade 180ms ease-out both; background: rgba(15,21,19,.52); backdrop-filter: blur(8px); }
+.remote-overlay { animation: remote-fade 180ms ease-out both; }
 .remote-dialog {
   position: fixed;
   top: max(32px,6vh);
@@ -306,8 +306,8 @@ function previous() {
   width: min(980px,calc(100vw - 64px));
   height: min(680px,calc(100vh - 64px));
   overflow: hidden;
-  border: 1px solid color-mix(in srgb,var(--border-strong) 78%,var(--surface));
-  border-radius: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow);
   transform: translateX(-50%);
@@ -325,7 +325,7 @@ function previous() {
 .remote-stepper li.done .remote-step-number { border-color: var(--accent); background: var(--accent); color: var(--accent-foreground); }
 .remote-dialog-main { display: grid; grid-template-rows: auto minmax(0,1fr) auto; min-width: 0; min-height: 0; }
 .remote-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 30px 34px 10px; }
-.remote-dialog-header h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.25; letter-spacing: -.02em; }
+.remote-dialog-header h2 { margin: 0 0 8px; font-size: var(--font-size-body); font-weight: 600; line-height: 1.4; }
 .remote-dialog-header p { margin: 0; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.6; }
 .remote-dialog-page { min-height: 0; overflow: auto; padding: 14px 34px 24px; }
 .remote-methods { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; align-content: start; }

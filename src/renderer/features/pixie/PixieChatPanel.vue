@@ -505,7 +505,6 @@ watch([scroll, content], ([root, inner]) => {
   overflow: hidden;
 }
 .pixie-resize { position: absolute; inset: 0 0 0 auto; width: 1px; z-index: 10; cursor: col-resize; touch-action: none; }
-.pixie-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pixie-header {
   padding-inline: 12px;
   border-bottom: 0;
@@ -569,7 +568,6 @@ watch([scroll, content], ([root, inner]) => {
   min-height: 40px;
   max-height: min(220px, 38vh);
   padding: 7px 7px 5px;
-  scrollbar-width: thin;
 }
 .pixie-card:not(.expanded) .pixie-composer :deep(.prompt-composer textarea) { min-height: 48px; }
 @supports (field-sizing: content) {

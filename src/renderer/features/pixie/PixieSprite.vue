@@ -268,11 +268,11 @@ watch(() => pixie.visible, visible => {
   cursor: grab;
   user-select: none;
   touch-action: none;
+  border-radius: 12px;
 }
 /* A pinned top with the parked-corner bottom still set would stretch the
    fixed box between the two (height: auto) instead of sizing to the sprite. */
 .pixie-sprite[style*="left:"] { right: auto; bottom: auto; }
 .pixie-sprite:active { cursor: grabbing; }
-.pixie-sprite:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 .pixie-sprite img { display: block; width: 96px; height: 96px; pointer-events: none; }
 </style>

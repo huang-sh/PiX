@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { ArrowLeft, Bot, Box, ChartColumn, Check, FlaskConical, History, Info, Keyboard, MonitorUp, Palette, Puzzle, RefreshCw, Search, SlidersHorizontal, Sparkles, Terminal, Wand2, Wrench, X } from "@lucide/vue";
+import { ArrowLeft, Bot, Box, ChartColumn, Check, FlaskConical, History, Info, Keyboard, MonitorUp, Palette, Puzzle, RefreshCw, SlidersHorizontal, Sparkles, Terminal, Wand2, Wrench } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
+import SearchField from "../../components/ui/SearchField.vue";
 import AboutPage from "./AboutPage.vue";
 import KeyboardShortcuts from "./KeyboardShortcuts.vue";
 import ExtensionsPanel from "./ExtensionsPanel.vue";
@@ -57,7 +58,7 @@ const { extensions, selectedExtension } = extensionCtx;
 
 const shortcutsPage = ref<InstanceType<typeof KeyboardShortcuts>>();
 const mainEl = ref<HTMLElement>();
-const searchInput = ref<HTMLInputElement>();
+const searchField = ref<InstanceType<typeof SearchField>>();
 const navQuery = ref("");
 
 function close() {
@@ -184,8 +185,8 @@ async function selectSearchResult(item: { category: string; path: string }) {
 function handleGlobalFind(event: KeyboardEvent) {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
     event.preventDefault();
-    searchInput.value?.focus();
-    searchInput.value?.select();
+    searchField.value?.input?.focus();
+    searchField.value?.input?.select();
   }
 }
 
@@ -199,7 +200,6 @@ watch(
     modelCtx.expandedProvider.value = "";
     modelCtx.editingProvider.value = "";
     skillCtx.skillEditor.value = undefined;
-    skillCtx.confirmingSkillPath.value = "";
     void modelCtx.loadRuntime();
     void skillCtx.loadSkills();
     void extensionCtx.loadExtensions();
@@ -214,13 +214,7 @@ watch(
       <Button variant="ghost" class="settings-back" @click="close">
         <ArrowLeft :size="15" />{{ t("settings.back") }}
       </Button>
-      <label class="settings-nav-search">
-        <Search :size="14" aria-hidden="true" />
-        <input ref="searchInput" v-model="navQuery" @keydown.enter.prevent="searchResults[0] && selectSearchResult(searchResults[0])" type="search" :placeholder="t('settings.searchPlaceholder')" :aria-label="t('settings.searchSettings')" @keydown.esc.stop="navQuery = ''" />
-        <button v-if="navQuery" type="button" class="settings-nav-clear" :aria-label="t('common.close')" @click="navQuery = ''">
-          <X :size="12" />
-        </button>
-      </label>
+      <SearchField ref="searchField" v-model="navQuery" class="settings-nav-search" :placeholder="t('settings.searchPlaceholder')" :aria-label="t('settings.searchSettings')" @keydown.enter.prevent="searchResults[0] && selectSearchResult(searchResults[0])" />
 
       <div v-if="navQuery.trim()" class="settings-search-results">
         <button
@@ -241,7 +235,7 @@ watch(
 
       <nav v-show="!navQuery.trim()">
         <div v-for="group in categoryGroups" :key="group.id" class="settings-nav-group">
-          <span class="settings-nav-label">{{ t(`settings.navGroups.${group.id}`) }}</span>
+          <span class="ui-eyebrow settings-nav-label">{{ t(`settings.navGroups.${group.id}`) }}</span>
           <button
             v-for="category in group.items"
             :key="category[0]"
@@ -313,19 +307,14 @@ watch(
 </template>
 
 <style scoped>
-.settings-back { justify-content: flex-start; color: var(--muted); font-size: var(--font-size-small); }
+.settings-back { justify-content: flex-start; color: var(--muted); }
 .settings-back:hover { color: var(--text); }
 
 .settings-page { --settings-section-gap: 18px; --settings-nav-width: var(--settings-sidebar-width, 260px); display: grid; grid-template-columns: var(--settings-nav-width) minmax(0,1fr); width: 100%; height: 100%; background: var(--background); }
 .settings-page > aside { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 10px; border-right: 1px solid var(--border); background: var(--navigator); }
 .settings-page > aside > .settings-resize { position: absolute; top: 0; right: -1px; bottom: 0; width: 1px; touch-action: none; }
 
-.settings-nav-search { display: flex; align-items: center; gap: 7px; height: 32px; margin: 8px 2px 6px; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--muted); transition: border-color 140ms ease, box-shadow 140ms ease; }
-.settings-nav-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); color: var(--text); }
-.settings-nav-search input { min-width: 0; flex: 1; height: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text); font-size: var(--font-size-small); }
-.settings-nav-search input::-webkit-search-cancel-button { appearance: none; }
-.settings-nav-clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 999px; color: var(--muted); }
-.settings-nav-clear:hover { background: var(--muted-surface); color: var(--text); }
+.settings-nav-search { margin: 8px 2px 6px; background: var(--surface); }
 
 .settings-search-results { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
 .settings-search-item { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: var(--radius-md); color: var(--text); text-align: left; transition: background-color 120ms ease; }
@@ -333,13 +322,16 @@ watch(
 .settings-search-item > svg { flex: 0 0 auto; color: var(--muted); }
 .settings-search-item > span { display: flex; min-width: 0; flex-direction: column; gap: 1px; }
 .settings-search-item strong { overflow: hidden; font-size: var(--font-size-small); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.settings-search-item small { color: var(--faint); font-size: 11px; }
+.settings-search-item small { color: var(--faint); font-size: var(--font-size-micro); }
 .settings-search-empty { padding: 24px 10px; color: var(--faint); font-size: var(--font-size-small); text-align: center; }
 
-.settings-page > aside > nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; }
+/* The bottom of the list fades where it is cut off, so a clipped category does
+   not read as the one right above About. When everything fits, only padding
+   sits in the faded band. */
+.settings-page > aside > nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 4px 0 16px; mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
 .settings-nav-group { display: grid; gap: 2px; }
-.settings-nav-group.is-bottom { flex: none; padding: 8px 0; border-top: 1px solid var(--border); }
-.settings-nav-label { padding: 4px 10px 2px; color: var(--faint); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.settings-nav-group.is-bottom { flex: none; padding: 0 0 8px; border-top: 1px solid var(--border); }
+.settings-nav-label { padding: 4px 10px 2px; }
 .settings-nav-group > button { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px; border-radius: var(--radius-md); color: var(--muted); font-size: var(--font-size-small); font-weight: 500; text-align: left; transition: background-color 120ms ease, color 120ms ease; }
 .settings-nav-group > button svg { flex: 0 0 auto; }
 .settings-nav-group > button:hover { background: color-mix(in srgb,var(--surface) 65%,transparent); color: var(--text); }
@@ -348,7 +340,7 @@ watch(
 
 .settings-page > aside > footer { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-top: auto; padding: 10px 10px 4px; border-top: 1px solid var(--border); font-size: var(--font-size-caption); }
 .settings-page > aside > footer strong, .settings-page > aside > footer small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-page > aside > footer small { color: var(--faint); font-size: 11px; }
+.settings-page > aside > footer small { color: var(--faint); font-size: var(--font-size-micro); }
 
 .settings-page > main { container: settings-content / inline-size; min-width: 0; min-height: 0; overflow: auto; padding: 28px clamp(24px,4vw,56px) 88px; }
 .settings-page > main > * { max-width: 780px; margin-inline: auto; }

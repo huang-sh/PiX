@@ -57,13 +57,35 @@ const filesMeasured = ref(false);
 const fileGroupWidth = ref(0);
 const pct = (px: number) =>
   Math.min(95, Math.max(0, (px / Math.max(1, fileGroupWidth.value)) * 100));
+const fileTreeOpen = ref(true);
+// The tree opens 200px wide and can be dragged down to 180px, unless that
+// would leave the editor less than its toolbar needs: two icon buttons, Edit
+// and Save. In a narrow panel the tree opens with whatever room is left, and
+// since it cannot give up more, only collapsing it widens the editor. With
+// too little room to read a file name from it starts closed instead; the
+// toolbar button still opens it.
+const FILE_TREE_WIDTH = 200;
+const FILE_TREE_MIN_WIDTH = 180;
+const FILE_TREE_OPEN_MIN_WIDTH = 100;
+const FILE_EDITOR_MIN_WIDTH = 200;
+// Without a measured width (no ResizeObserver) there is no room to divide:
+// keep the plain bounds so the tree still renders there.
+const fileTreeRoom = computed(() => fileGroupWidth.value > 0 ? fileGroupWidth.value - FILE_EDITOR_MIN_WIDTH : FILE_TREE_WIDTH);
+const fileEditorMin = computed(() => fileGroupWidth.value > 0 ? Math.max(20, pct(FILE_EDITOR_MIN_WIDTH)) : 20);
+const fileTreeDefault = computed(() => fileTreeOpen.value ? pct(Math.min(FILE_TREE_WIDTH, fileTreeRoom.value)) : 0);
+const fileTreeMin = computed(() => pct(Math.min(FILE_TREE_MIN_WIDTH, fileTreeRoom.value)));
+// The bounds are derived from the width passed here and from no later one.
+function settleFileGroup(width: number) {
+  fileGroupWidth.value = width;
+  if (fileTreeRoom.value < FILE_TREE_OPEN_MIN_WIDTH) fileTreeOpen.value = false;
+  filesMeasured.value = true;
+}
 watch(() => fileGroup.value?.$el, (element, _, onCleanup) => {
   filesMeasured.value = false;
   fileGroupWidth.value = 0;
   if (!(element instanceof HTMLElement)) return;
   if (typeof ResizeObserver === "undefined") {
-    fileGroupWidth.value = element.getBoundingClientRect().width;
-    filesMeasured.value = true;
+    settleFileGroup(element.getBoundingClientRect().width);
     return;
   }
   const controller = new AbortController();
@@ -77,15 +99,13 @@ watch(() => fileGroup.value?.$el, (element, _, onCleanup) => {
     const width = element.getBoundingClientRect().width;
     if (width <= 0) return;
     observer.disconnect();
-    fileGroupWidth.value = width;
-    filesMeasured.value = true;
+    settleFileGroup(width);
   });
   onCleanup(() => { controller.abort(); observer.disconnect(); });
   observer.observe(element);
 }, { flush: "post" });
 const launchUrl = ref(workspace.browserUrl);
 const fileQuery = ref("");
-const fileTreeOpen = ref(true);
 const fileTreePanel = ref<{ collapse: () => void; expand: () => void }>();
 // reka emits a spurious expand when a collapsible panel first gains a size,
 // which used to revert a hide clicked before the panel mounted. Only an
@@ -448,14 +468,15 @@ async function save(tab: WorkspaceTab) {
            while collapsed so its handle can drag it back out (reka snaps a
            collapsible panel shut past min-size and reopens past the halfway
            point); the button restores the pre-collapse width. No auto-save-
-           id: the tree always opens at the default width. -->
+           id: the tree always opens at the default width, or in a narrow
+           panel with the room the editor's toolbar leaves it. -->
       <SplitterGroup
         ref="fileGroup"
         id="pix-file-workspace"
         direction="horizontal"
         class="file-workspace"
       >
-        <SplitterPanel id="file-editor-panel" :order="1" :min-size="20">
+        <SplitterPanel id="file-editor-panel" :order="1" :min-size="fileEditorMin">
           <main class="file-main">
           <header class="file-toolbar">
             <nav class="file-breadcrumb" :aria-label="t('tools.filePath')">
@@ -555,8 +576,8 @@ async function save(tab: WorkspaceTab) {
           :order="2"
           collapsible
           :collapsed-size="0"
-          :default-size="fileTreeOpen ? pct(200) : 0"
-          :min-size="pct(180)"
+          :default-size="fileTreeDefault"
+          :min-size="fileTreeMin"
           :max-size="pct(800)"
           @collapse="fileTreeCollapse"
           @expand="fileTreeExpand"
@@ -732,7 +753,7 @@ async function save(tab: WorkspaceTab) {
 .file-filter { position: sticky; z-index: 2; top: 7px; display: grid; grid-template-columns: 18px minmax(0,1fr); align-items: center; gap: 2px; height: 31px; margin: 7px; padding: 0 6px 0 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
 .file-filter > svg { color: var(--faint); }
 .file-filter input { min-width: 0; height: 31px; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: var(--font-size-small); }
-.file-filter:focus-within { border-color: var(--border-strong); box-shadow: 0 0 0 2px var(--accent-soft); }
+.file-filter:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 .file-empty { display: grid; place-content: center; justify-items: center; gap: 8px; flex: 1; color: var(--faint); text-align: center; }
 .file-empty strong { color: var(--text); font-size: var(--font-size-ui); }
 .file-empty span { font-size: var(--font-size-caption); }
