@@ -1,4 +1,5 @@
 import { validateRouteInput } from "../shared/contracts.js";
+import { pixAgentDir } from "../core/paths.js";
 import { readAppSettings } from "../core/settings.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Platform } from "../core/platform.js";
@@ -135,10 +136,15 @@ export class DesktopHostController {
       if (!settled) throw new Error("Canvas request expired");
       return { ok: true };
     }
-    // Quit and logs must answer while the host is down, so the desktop keeps
-    // them: the contract marks both as client routes the host never runs.
+    // These client routes use local OS integration and can answer while the host is down.
     if (route === "app.quit") {
       await this.platform.quit();
+      return { ok: true };
+    }
+    if (route === "app.openConfigDirectory") {
+      const directory = dirname(pixAgentDir());
+      mkdirSync(directory, { recursive: true });
+      await this.platform.openPath(directory);
       return { ok: true };
     }
     if (route === "app.revealLogs") {

@@ -163,9 +163,9 @@ try {
     await evaluate("window.__pixTest.settings()");
     await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-settings-category=appearance]'))"), true));
     await evaluate("document.querySelector('[data-settings-category=appearance]').click()");
-    await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-setting-path=theme] select'))"), true));
-    await evaluate(`(() => { const input = document.querySelector('[data-setting-path=theme] select'); input.value = ${JSON.stringify(theme)}; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await retry(async () => assert.equal(await evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)} && !document.querySelector('[data-setting-path=theme] select').disabled`), true));
+    await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-theme-option]'))"), true));
+    await evaluate(`document.querySelector('[data-theme-option="${theme}"]').click()`);
+    await retry(async () => assert.equal(await evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)} && !document.querySelector('[data-theme-option]').disabled`), true));
     await evaluate("document.querySelector('.settings-page > aside > button').click()");
     await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true));
     for (const density of ["comfortable", "compact"]) {

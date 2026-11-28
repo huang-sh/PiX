@@ -128,8 +128,8 @@ export function useModels(
         (!query || providerMatches || `${model.id} ${model.name ?? ""}`.toLowerCase().includes(query)),
       )
       .sort((a, b) =>
-        Number(modelKey(b) === currentModel.value) - Number(modelKey(a) === currentModel.value) ||
         Number(modelKey(b) === defaultModel.value) - Number(modelKey(a) === defaultModel.value) ||
+        Number(modelKey(b) === currentModel.value) - Number(modelKey(a) === currentModel.value) ||
         a.id.localeCompare(b.id),
       );
   }
@@ -222,28 +222,7 @@ export function useModels(
     return `${model.provider}/${model.id}`;
   }
 
-  function cyclingEnabled(model: RuntimeModel) {
-    if (!isChatModel(model)) return false;
-    const patterns = draft.value?.piGlobal.enabledModels;
-    if (patterns === undefined) return true;
-    const id = modelSettingsKey(model);
-    return patterns.some((pattern) => {
-      const source = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
-      return new RegExp(`^${source}$`).test(id);
-    });
-  }
-
-  function toggleCycling(model: RuntimeModel) {
-    if (!draft.value || !isChatModel(model)) return;
-    const chatModels = models.value.filter(isChatModel);
-    const enabled = chatModels.filter(cyclingEnabled).map(modelSettingsKey);
-    const id = modelSettingsKey(model);
-    const next = cyclingEnabled(model)
-      ? enabled.filter((item) => item !== id)
-      : [...new Set([...enabled, id])];
-    draft.value.piGlobal.enabledModels = next.length === chatModels.length ? undefined : next;
-    save("global");
-  }
+  const cyclingSuggestions = computed(() => [...new Set(models.value.filter(isChatModel).map(modelSettingsKey))].sort());
 
   function setAllCycling(enabled: boolean) {
     if (!draft.value) return;
@@ -366,8 +345,7 @@ export function useModels(
     loadRuntime,
     customModelSaved,
     modelSettingsKey,
-    cyclingEnabled,
-    toggleCycling,
+    cyclingSuggestions,
     setAllCycling,
     modelThinkingOverride,
     setModelThinkingOverride,

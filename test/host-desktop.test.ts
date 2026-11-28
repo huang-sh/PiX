@@ -438,19 +438,27 @@ test("a desktop opens without its host and retains recovery, logs and quit contr
   } finally { desktop.dispose(); }
 });
 
-test("the log action reveals the folder it creates, then the log once it exists", async t => {
+test("the desktop opens the local profile and reveals the log when it exists", async t => {
   // The log folder lives under PIX_HOME, so an isolated home keeps the test from
   // revealing anything in the developer's own profile.
   const home = mkdtempSync(join(tmpdir(), "pix-desktop-logs-"));
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
-  const revealed: string[] = [];
-  const desktop = DesktopHostController.create(null, { ...headlessPlatform, showItemInFolder(path) { revealed.push(path); } });
+  const revealed: string[] = [], opened: string[] = [];
+  const desktop = DesktopHostController.create(null, {
+    ...headlessPlatform,
+    showItemInFolder(path) { revealed.push(path); },
+    async openPath(path) { opened.push(path); },
+  });
   t.after(() => {
     desktop.dispose();
     if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
     rmSync(home, { recursive: true, force: true });
   });
+  await desktop.invoke("app.openConfigDirectory");
+  assert.deepEqual(opened, [join(home, ".pix")]);
+  assert.ok(existsSync(opened[0]!));
+
   const file = logFile();
   await desktop.invoke("app.revealLogs");
   assert.deepEqual(revealed, [dirname(file)]);

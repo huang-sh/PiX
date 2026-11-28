@@ -278,6 +278,8 @@ describe("SettingsPage auto-save", () => {
       await wrapper.get("[data-about-source]").trigger("click");
       await flushPromises();
       expect(desktop.invoke).toHaveBeenCalledWith("app.openExternal", { url: "https://github.com/huang-sh/PiX" });
+      await wrapper.get("[data-about-config]").trigger("click");
+      expect(desktop.invoke).toHaveBeenCalledWith("app.openConfigDirectory");
       i18n.global.locale.value = "zh-CN";
       vi.mocked(desktop.invoke).mockRejectedValueOnce(new Error("Browser unavailable"));
       await wrapper.get("[data-about-source]").trigger("click");
@@ -384,7 +386,8 @@ describe("SettingsPage auto-save", () => {
     const persisted = structuredClone(settings);
     let first = true;
     let releaseFirst!: () => void;
-    vi.mocked(desktop.invoke).mockImplementation(async (_route, payload) => {
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route !== "settings.update") return route === "agent.control" ? [] : structuredClone(persisted);
       const bundle = structuredClone(persisted);
       Object.assign(bundle.piGlobal, (payload as UpdatePayload).patch);
       Object.assign(persisted.piGlobal, bundle.piGlobal);
@@ -410,8 +413,10 @@ describe("SettingsPage auto-save", () => {
     await shellPath.trigger("change");
     await flushPromises();
     const packages = wrapper.get('[data-setting-path="npmCommand"] input');
-    await packages.setValue("pnpm, dlx");
-    await packages.trigger("change");
+    for (const argument of ["pnpm", "dlx"]) {
+      await packages.setValue(argument);
+      await packages.trigger("keydown", { key: "Enter" });
+    }
     releaseFirst();
     await flushPromises();
 
@@ -463,12 +468,12 @@ describe("SettingsPage auto-save", () => {
     const persisted = structuredClone(settings);
     let first = true;
     let releaseFirst!: () => void;
-    vi.mocked(desktop.invoke).mockImplementation(async (_route, payload) => {
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route !== "settings.update") return route === "agent.control" ? [] : structuredClone(persisted);
       const bundle = structuredClone(persisted);
       const patch = { ...(payload as UpdatePayload).patch } as Record<string, unknown>;
-      // Mirror of normalizeAppSettings: out-of-range numbers never reach disk.
-      if (typeof patch.canvasDotGridSpacing === "number" && (patch.canvasDotGridSpacing < 8 || patch.canvasDotGridSpacing > 96))
-        delete patch.canvasDotGridSpacing;
+      // Model a writer that drops this field from the returned bundle.
+      delete patch.canvasDotGridSpacing;
       Object.assign(bundle.app, patch);
       Object.assign(persisted.app, bundle.app);
       if (first) {
@@ -484,18 +489,15 @@ describe("SettingsPage auto-save", () => {
     layout.settingsCategory = "appearance";
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
-    // The out-of-range spacing is written (and dropped server-side); a second
-    // edit queues behind it. The control must adopt the disk value and the
-    // next write must carry only the second edit — not re-send the dropped 999.
-    const spacing = wrapper.get('[data-setting-path="canvasDotGridSpacing"] input');
-    await spacing.setValue("999");
-    await spacing.trigger("change");
+    // A second edit queues while the spacing write is outstanding.
+    const spacing = wrapper.get('[data-setting-path="canvasDotGridSpacing"] input[type="number"]');
+    await spacing.setValue("72");
     await wrapper.get('[data-setting-path="canvasDotGrid"] input').setValue(false);
     releaseFirst();
     await flushPromises();
 
     const updates = updateCalls();
-    expect(updates[0]?.patch).toEqual({ canvasDotGridSpacing: 999 });
+    expect(updates[0]?.patch).toEqual({ canvasDotGridSpacing: 72 });
     expect(updates.at(-1)?.patch).toEqual({ canvasDotGrid: false });
     expect((spacing.element as HTMLInputElement).value).toBe("24");
     wrapper.unmount();
@@ -851,7 +853,13 @@ describe("SettingsPage auto-save", () => {
       ...structuredClone(settings),
       piProject: { defaultTools: ["read", "bash", "edit", "write"] },
     } satisfies SettingsBundle;
-    vi.mocked(desktop.invoke).mockImplementation(async () => withTools);
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route === "settings.update") {
+        const patch = (payload as UpdatePayload).patch as { defaultTools?: string[] | null };
+        if (patch.defaultTools) withTools.piProject.defaultTools = patch.defaultTools;
+      }
+      return structuredClone(withTools);
+    });
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
@@ -860,21 +868,20 @@ describe("SettingsPage auto-save", () => {
     layout.settingsCategory = "tools";
     await flushPromises();
 
-    const input = wrapper.get('[data-setting-path="defaultTools"] input');
-    expect((input.element as HTMLInputElement).value).toBe("read, bash, edit, write");
-    await input.setValue("");
-    // Text inputs commit on change (blur/Enter), never per keystroke.
-    await input.trigger("change");
-    await flushPromises();
+    for (const tool of ["read", "bash", "edit", "write"]) {
+      const chip = wrapper.findAll('[data-setting-path="defaultTools"] button').find(button => button.text() === tool)!;
+      await chip.trigger("click");
+      await flushPromises();
+    }
 
     const updates = updateCalls();
-    expect(updates.find((payload) => payload.scope === "project")?.patch).toMatchObject({
+    expect(updates.filter((payload) => payload.scope === "project").at(-1)?.patch).toMatchObject({
       defaultTools: null,
     });
     wrapper.unmount();
   });
 
-  it("keeps uncommitted typing in a text field while another row's save lands", async () => {
+  it("shows a pending edit and commits it on exit even if another write lands first", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
@@ -886,12 +893,17 @@ describe("SettingsPage auto-save", () => {
     // another row's auto-save folding the server bundle back in.
     const typing = wrapper.get('[data-setting-path="shellPath"] input');
     (typing.element as HTMLInputElement).value = "/usr/bin/zs";
+    await typing.trigger("input");
+    expect(wrapper.get(".settings-save-pill").text()).toContain("Editing");
     const number = wrapper.get('[data-setting-path="websocketConnectTimeoutMs"] input');
     await number.setValue("30000");
     await number.trigger("change");
     await flushPromises();
     expect(updateCalls().at(-1)).toMatchObject({ scope: "global", patch: { websocketConnectTimeoutMs: 30000 } });
     expect((typing.element as HTMLInputElement).value).toBe("/usr/bin/zs");
+    await wrapper.vm.close();
+    await flushPromises();
+    expect(updateCalls().at(-1)).toMatchObject({ scope: "global", patch: { shellPath: "/usr/bin/zs" } });
     wrapper.unmount();
   });
 
@@ -1022,14 +1034,14 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.find('[data-edit-custom-model="custom/vision"]').exists()).toBe(true);
     await wrapper.get('[data-provider="custom"] .provider-model-toggle').trigger("click");
     expect(wrapper.find('[data-model-action="default"]').exists()).toBe(true);
-    expect(wrapper.find('[data-model="custom/vision"] .model-cycle').exists()).toBe(true);
+    expect(wrapper.find('[data-setting-path="enabledModels"] input').exists()).toBe(true);
     await wrapper.get('[data-edit-custom-model="custom/vision"]').trigger("click");
     expect(wrapper.find('[role="dialog"] [data-custom-model-form]').exists()).toBe(true);
     await wrapper.get('[data-custom-model-form]').trigger("submit");
     await flushPromises();
     expect(wrapper.find('[data-custom-model-form]').exists()).toBe(false);
     expect(wrapper.find('[data-model-action="default"]').exists()).toBe(true);
-    expect(wrapper.find('[data-model="custom/vision"] .model-cycle').exists()).toBe(true);
+    expect(wrapper.find('[data-setting-path="enabledModels"] input').exists()).toBe(true);
     expect(wrapper.find('[data-provider-configure="custom"]').exists()).toBe(true);
     expect(wrapper.find('[data-provider="other"]').exists()).toBe(true);
     expect((wrapper.get('[data-model-search]').element as HTMLInputElement).value).toBe("");
@@ -1214,8 +1226,7 @@ describe("SettingsPage auto-save", () => {
       expect(wrapper.get('[data-provider-filter="other"] span').text()).toBe("1");
       await wrapper.get('[data-provider-filter="other"]').trigger("click");
       expect(wrapper.findAll("[data-provider]").map(provider => provider.attributes("data-provider"))).toEqual(["pending"]);
-      expect(wrapper.find('[data-provider="pending"] .provider-model-toggle').exists()).toBe(false);
-      await wrapper.get('[data-provider-configure="pending"]').trigger("click");
+      await wrapper.get('[data-provider="pending"] .provider-model-toggle').trigger("click");
       expect(wrapper.find('[data-provider-api-key="pending"]').exists()).toBe(true);
       await wrapper.get('[data-model-type-filter="image"]').trigger("click");
       expect(wrapper.get('[data-model-type-filter="image"] span').text()).toBe("0");
@@ -1273,17 +1284,26 @@ describe("SettingsPage auto-save", () => {
       await image.get(".model-select").trigger("click");
       expect(image.get(".model-select").attributes("aria-pressed")).toBe("true");
       expect(chat.get(".model-select").attributes("aria-pressed")).toBe("false");
-      expect(image.find(".model-cycle").exists()).toBe(false);
+      expect(wrapper.find(".model-inspector input[type=checkbox]").exists()).toBe(false);
       expect(wrapper.find('[data-model-action="default"]').exists()).toBe(false);
       expect(wrapper.find('[data-setting-path="modelThinkingLevels"]').exists()).toBe(false);
       expect(wrapper.get(".model-actions").text()).toContain("+codemode");
       await chat.get(".model-select").trigger("click");
       expect(wrapper.find('[data-model-action="default"]').exists()).toBe(true);
       expect(wrapper.find('[data-setting-path="modelThinkingLevels"]').exists()).toBe(true);
-      await chat.get(".model-cycle input").setValue(false);
+      const cycling = wrapper.get('[data-setting-path="enabledModels"]');
+      const input = cycling.get("input");
+      for (const pattern of ["chat-only/*", "mixed/shared"]) {
+        await input.setValue(pattern);
+        await input.trigger("keydown", { key: "Enter" });
+        await flushPromises();
+      }
+      expect(updateCalls().at(-1)?.patch?.enabledModels).toEqual(["chat-only/*", "mixed/shared"]);
+      expect(cycling.findAll("option").map(option => option.attributes("value"))).toEqual(["chat-only/other", "mixed/shared"]);
+      await cycling.get('[aria-label="Remove mixed/shared"]').trigger("click");
       await flushPromises();
-      expect(updateCalls().at(-1)?.patch?.enabledModels).toEqual(["chat-only/other"]);
-      await chat.get(".model-cycle input").setValue(true);
+      expect(updateCalls().at(-1)?.patch?.enabledModels).toEqual(["chat-only/*"]);
+      await wrapper.get(".model-cycle-actions button:first-child").trigger("click");
       await flushPromises();
       expect(updateCalls().at(-1)?.patch?.enabledModels).toBeNull();
       const imageFilter = wrapper.get('[data-model-type-filter="image"]');
@@ -1541,7 +1561,7 @@ describe("SettingsPage auto-save", () => {
     // A builtin skill is read-only but its manual-only switch works.
     const builtin = wrapper.get('[data-skill="zotero-cli"]');
     expect(builtin.find("[data-skill-manual]").exists()).toBe(true);
-    await builtin.get("[data-skill-manual]").trigger("click");
+    await builtin.get("[data-skill-manual]").setValue(false);
     await flushPromises();
     expect(calls.find((call) => call.action === "setSkillManualOnly")).toMatchObject({
       path: "/app/resources/skills/zotero-cli/SKILL.md",
@@ -1556,7 +1576,7 @@ describe("SettingsPage auto-save", () => {
     await flushPromises();
     expect(wrapper.find("[data-skill-form]").exists()).toBe(false);
 
-    await wrapper.get('[data-skill="docx"] [data-skill-manual]').trigger("click");
+    await wrapper.get('[data-skill="docx"] [data-skill-manual]').setValue(false);
     await flushPromises();
     expect(calls.filter((call) => call.action === "setSkillManualOnly").at(-1)).toMatchObject({
       path: "/home/me/.pi/agent/skills/docx/SKILL.md",
@@ -1751,6 +1771,62 @@ describe("SettingsPage auto-save", () => {
     expect(vi.mocked(desktop.invoke)).toHaveBeenCalledWith("agent.control", { action: "removeExtension", source: "npm:pi-web-access" });
     expect(card().text()).toContain("Install");
     expect(card().text()).not.toContain("Remove");
+    wrapper.unmount();
+  });
+
+  it("supports global settings search, visual theme swatches, tool chips, and save status indicator", async () => {
+    const stored: SettingsBundle = structuredClone(settings);
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route === "settings.update") {
+        const { scope, patch } = payload as UpdatePayload;
+        const target = scope === "app" ? stored.app : scope === "project" ? stored.piProject : stored.piGlobal;
+        Object.assign(target, patch);
+      }
+      return route === "agent.control" ? [] : structuredClone(stored);
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const layout = useLayoutStore();
+    useSettingsStore().applySettings(stored);
+    layout.hydrate();
+    layout.settingsCategory = "general";
+    const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
+    await flushPromises();
+
+    // Grouped nav preserves all categories inside nav groups.
+    expect(wrapper.findAll(".settings-nav-group")).toHaveLength(5);
+
+    // Search finds settings across categories and jumps to the target row.
+    const search = wrapper.get(".settings-nav-search input");
+    await search.setValue("httpProxy");
+    const items = wrapper.findAll(".settings-search-item");
+    expect(items.length).toBeGreaterThan(0);
+    await items[0]!.trigger("click");
+    await flushPromises();
+    expect(layout.settingsCategory).toBe("shell");
+    expect(wrapper.get('[data-setting-path="httpProxy"]').classes()).toContain("is-highlighted");
+
+    await search.setValue("retry.baseDelayMs");
+    await wrapper.get(".settings-search-item").trigger("click");
+    await flushPromises();
+    const retry = wrapper.get('[data-setting-path="retry.baseDelayMs"]');
+    expect(retry.classes()).toContain("is-highlighted");
+    expect(retry.element.closest('[data-agent-panel="connection"]')?.hasAttribute("hidden")).toBe(false);
+
+    // Visual theme swatch updates the theme directly.
+    layout.settingsCategory = "appearance";
+    await flushPromises();
+    await wrapper.get('[data-theme-option="teal"]').trigger("click");
+    await flushPromises();
+    expect(stored.app.theme).toBe("teal");
+
+    // Interactive tool chips toggle built-in tools and persist defaultTools.
+    layout.settingsCategory = "tools";
+    await flushPromises();
+    await wrapper.get('.setting-tool-chip:last-child').trigger("click");
+    await flushPromises();
+    expect(stored.piProject.defaultTools).toContain("+codemode");
+    expect(wrapper.find(".settings-save-pill.is-saved").exists()).toBe(true);
     wrapper.unmount();
   });
 });

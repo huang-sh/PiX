@@ -4,6 +4,7 @@ import { Pencil, RefreshCw, RotateCcw, ScrollText } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { PromptCustomization, SystemPromptPreview } from "../../../shared/types";
 import Button from "../../components/ui/Button.vue";
+import SelectField from "../../components/ui/SelectField.vue";
 import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 
@@ -191,11 +192,11 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
         </header>
         <label v-if="name === 'preamble'" class="prompt-persona-picker">
           <span>{{ t("settings.promptChoosePersona") }}</span>
-          <select data-prompt-persona :value="selectedPersona" :disabled="saving || !!(editing && editing !== 'preamble')" @change="choosePersona">
+          <SelectField data-prompt-persona :model-value="selectedPersona" :disabled="saving || !!(editing && editing !== 'preamble')" @change="choosePersona">
             <option value="">{{ t("settings.promptDefaultPersona") }}</option>
             <option v-if="selectedPersona === 'custom'" value="custom" disabled>{{ t("settings.promptCustomPersona") }}</option>
             <option v-for="persona in personas" :key="persona.name" :value="`persona:${persona.name}`">{{ persona.name }}</option>
-          </select>
+          </SelectField>
           <small>{{ t("settings.promptChoosePersonaHint") }}</small>
         </label>
         <form v-if="editing === name" class="persona-form" data-prompt-editor :aria-busy="saving" @submit.prevent="saveEdit">

@@ -11,6 +11,7 @@ import { useLayoutStore } from "../../stores/layout";
 import { useNoticeStore } from "../../stores/notice";
 import { useSettingsStore } from "../../stores/settings";
 
+const props = defineProps<{ highlightedPath?: string }>();
 const layout = useLayoutStore();
 const notice = useNoticeStore();
 const settings = useSettingsStore();
@@ -19,6 +20,9 @@ const clone = (value: ShortcutOverrides = {}) => structuredClone(toRaw(value));
 const saved = ref(clone(settings.settings?.app.keyboardShortcuts));
 const draft = ref(clone(saved.value));
 const query = ref("");
+watch(() => props.highlightedPath, path => {
+  if (path?.startsWith("keyboardShortcuts.")) query.value = "";
+});
 const busy = ref(false);
 const error = ref("");
 const leaveOpen = ref(false);
@@ -163,7 +167,7 @@ defineExpose({ requestClose });
     <p class="shortcut-scope">{{ t('shortcuts.scope') }}</p>
     <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
     <div class="settings-card shortcut-list" :aria-busy="busy">
-      <article v-for="{ id } in filtered" :key="id" class="setting-row shortcut-row" :data-shortcut="id">
+      <article v-for="{ id } in filtered" :key="id" class="setting-row shortcut-row" :class="{ 'is-highlighted': highlightedPath === `keyboardShortcuts.${id}` }" :data-setting-path="`keyboardShortcuts.${id}`" :data-shortcut="id">
         <div class="shortcut-description"><strong>{{ t(`shortcuts.actions.${id}`) }}</strong><small>{{ t(`shortcuts.descriptions.${id}`) }}</small><span v-if="Object.hasOwn(draft, id)" class="shortcut-custom">{{ t('shortcuts.customized') }}</span></div>
         <div class="shortcut-bindings">
           <div v-for="(binding, index) in shortcutBindings(id, draft)" :key="binding" class="shortcut-binding">
@@ -203,23 +207,22 @@ defineExpose({ requestClose });
 
 <style scoped>
 .shortcut-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.shortcut-toolbar .settings-search { flex: 1; min-width: 190px; width: auto; height: 42px; border-radius: 24px; }
+.shortcut-toolbar .settings-search { flex: 1; min-width: min(100%, 190px); width: auto; height: 36px; }
 .shortcut-scope, .shortcut-footnote { margin: 14px 0 20px; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.7; }
-.shortcut-row { grid-template-columns: minmax(0,1fr) minmax(240px,.8fr); }
+.shortcut-row { --setting-control-max-width: 320px; }
 .shortcut-row:last-child { border-bottom: 0; }
 .shortcut-description { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
 .shortcut-description strong { font-size: var(--font-size-ui); font-weight: 600; }
 .shortcut-description small, .shortcut-unassigned { color: var(--muted); font-size: var(--font-size-ui); line-height: 1.6; }
 .shortcut-custom { color: var(--accent-strong); font-size: var(--font-size-caption); }
 .shortcut-bindings { display: grid; gap: 4px; justify-items: start; }
-.shortcut-binding, .shortcut-row-actions { display: flex; gap: 4px; align-items: center; }
+.shortcut-binding, .shortcut-row-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 kbd { padding: 4px 11px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface-subtle); color: var(--text); font: 12px/1.5 var(--font-mono, monospace); overflow-wrap: anywhere; }
-.shortcut-dialog { position: fixed; z-index: 151; top: 50%; left: 50%; width: min(480px,calc(100vw - 40px)); padding: 24px; transform: translate(-50%,-50%); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 24px 80px #0003; }
+.shortcut-dialog { position: fixed; z-index: 151; top: 50%; left: 50%; width: min(480px,calc(100vw - 40px)); padding: 24px; transform: translate(-50%,-50%); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 24px 80px #0003; }
 .shortcut-dialog h2 { margin: 0 0 10px; font-size: 19px; }
 .shortcut-dialog p { color: var(--muted); font-size: var(--font-size-ui); line-height: 1.7; }
 .shortcut-dialog .settings-error { color: var(--danger); }
 .shortcut-recorder { display: flex; align-items: center; justify-content: center; min-height: 95px; margin: 20px 0; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--muted); font-size: var(--font-size-ui); }
 .shortcut-recorder:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .shortcut-dialog footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-@media (max-width: 1100px) { .shortcut-row { grid-template-columns: minmax(0,1fr) minmax(200px,.8fr); gap: 15px; } }
 </style>

@@ -6,6 +6,8 @@ import { PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../../../shared/pixie-p
 import type { PixiePromptCustomization } from "../../../shared/types";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
+import SelectField from "../../components/ui/SelectField.vue";
+import Switch from "../../components/ui/Switch.vue";
 import { usePixieStore } from "../../stores/pixie";
 import { useNoticeStore } from "../../stores/notice";
 import { useSettingsStore } from "../../stores/settings";
@@ -14,6 +16,7 @@ import type { Row } from "./use-settings-draft";
 import SettingRow from "./SettingRow.vue";
 
 const { t } = useI18n();
+defineProps<{ highlightedPath?: string }>();
 const pixie = usePixieStore();
 const session = useSessionStore();
 const notice = useNoticeStore();
@@ -218,7 +221,7 @@ async function clearHistory() {
       />
     </div>
     <section class="settings-card">
-      <div ref="root" class="prompt-section" data-pixie-prompt-section>
+      <div ref="root" class="prompt-section" :class="{ 'is-highlighted': highlightedPath === 'pixie.prompt' }" data-setting-path="pixie.prompt" data-pixie-prompt-section>
         <header class="persona-card-head">
           <div>
             <h2>{{ t("settings.rows.pixieSystemPrompt") }}</h2>
@@ -230,7 +233,7 @@ async function clearHistory() {
         </header>
         <label class="pixie-prompt-mode">
           <span>{{ t("settings.pixiePromptFullMode") }}</span>
-          <input class="switch" type="checkbox" data-pixie-prompt-full-mode v-model="fullMode" :disabled="promptSaving || !!editing" />
+          <Switch data-pixie-prompt-full-mode v-model="fullMode" :disabled="promptSaving || !!editing" />
         </label>
         <p v-if="fullMode" class="prompt-note">{{ t("settings.pixiePromptFullWarning") }}</p>
         <article v-for="name in sections" :key="name" class="prompt-block" :data-pixie-prompt-block="name">
@@ -246,10 +249,10 @@ async function clearHistory() {
           </header>
           <label v-if="name === 'identity' && personas.length" class="prompt-persona-picker">
             <span>{{ t("settings.promptChoosePersona") }}</span>
-            <select data-pixie-prompt-persona :disabled="promptSaving || !!(editing && editing !== 'identity')" @change="seedIdentity">
+            <SelectField model-value="" data-pixie-prompt-persona :disabled="promptSaving || !!(editing && editing !== 'identity')" @change="seedIdentity">
               <option value="">{{ t("settings.pixiePromptSeedPersona") }}</option>
               <option v-for="persona in personas" :key="persona.name" :value="persona.name">{{ persona.name }}</option>
-            </select>
+            </SelectField>
           </label>
           <form v-if="editing === name" class="persona-form" :aria-busy="promptSaving" @submit.prevent="savePrompt">
             <label>
@@ -307,19 +310,14 @@ async function clearHistory() {
 </template>
 
 <style scoped>
-.pixie-settings { display: grid; gap: 16px; }
+.pixie-settings { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--settings-section-gap); }
 .pixie-settings :deep(.setting-row:last-child) { border-bottom: 0; }
 .pixie-storage button { justify-self: end; }
-.pixie-prompt-mode { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 12px; cursor: pointer; }
-.pixie-prompt-mode .switch { flex: none; }
+.pixie-prompt-mode { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); font-size: var(--font-size-small); cursor: pointer; }
 .pixie-preview-section summary { display: flex; align-items: center; gap: 7px; width: fit-content; cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; }
 .pixie-preview-section summary::-webkit-details-marker { display: none; }
 .pixie-preview-section summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 3px; }
 .pixie-preview-section[open] summary { margin-bottom: 10px; }
 .pixie-preview-section[open] summary svg { transform: rotate(90deg); }
 .pixie-prompt-actions { display: flex; justify-content: flex-end; }
-@media (max-width: 900px) {
-  .pixie-settings :deep(.setting-row) { grid-template-columns: minmax(0, 1fr) auto; gap: 16px; }
-  .pixie-settings :deep(.setting-row select) { grid-column: 1 / -1; }
-}
 </style>

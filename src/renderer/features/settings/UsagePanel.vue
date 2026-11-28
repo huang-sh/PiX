@@ -6,6 +6,7 @@ import type { UsageAgent, UsageAgentRow, UsageDayRow, UsageOverview, UsageRange,
 import { emptyAmount, usageTokens, usageDateBounds, USAGE_RANGES, USAGE_UNASSIGNED_PROJECT } from "../../../shared/usage";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
+import SelectField from "../../components/ui/SelectField.vue";
 import { useNoticeStore } from "../../stores/notice";
 import { useSettingsStore } from "../../stores/settings";
 
@@ -217,21 +218,21 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
       </div>
       <div class="usage-filters">
         <label>{{ t('settings.usage.colProject') }}
-          <select v-model="projectFilter" data-usage-project>
+          <SelectField v-model="projectFilter" data-usage-project>
             <option value="">{{ t('settings.usage.scopeAll') }}</option>
             <option v-for="project in choices?.projects ?? []" :key="project.id" :value="project.id" :title="project.path">{{ projectName(project) }}</option>
-          </select>
+          </SelectField>
         </label>
         <label>Session
-          <select v-model="sessionFilter" data-usage-session>
+          <SelectField v-model="sessionFilter" data-usage-session>
             <option value="">{{ t('settings.usage.allSessions') }}</option>
             <option v-for="session in sessionChoices" :key="session.key" :value="session.key" :title="session.path">{{ session.name }} · {{ session.path.split(/[/\\]/).at(-1) }}</option>
-          </select>
+          </SelectField>
         </label>
         <label>{{ t('settings.usage.usageType') }}
-          <select v-model="sourceFilter" data-usage-source>
+          <SelectField v-model="sourceFilter" data-usage-source>
             <option v-for="value in (['all', 'canvas', 'pixie', 'summary'] as const)" :key="value" :value="value">{{ t(`settings.usage.${sourceLabels[value]}`) }}</option>
-          </select>
+          </SelectField>
         </label>
       </div>
     </div>
@@ -418,7 +419,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
         <p class="usage-note">{{ t('settings.usage.summaryIncluded') }} <template v-if="overview.summaries?.unavailable">{{ t('settings.usage.unavailableHint', { n: overview.summaries.unavailable }) }}</template></p>
         <div class="usage-record-filters">
           <label class="usage-search"><Search :size="15" /><input v-model="query" type="search" :placeholder="t('settings.usage.searchRecords')" :aria-label="t('settings.usage.searchRecords')" data-summary-search /></label>
-          <select v-model="status" :aria-label="t('settings.usage.status')" data-summary-status><option value="all">{{ t('settings.usage.allStatuses') }}</option><option v-for="value in ['completed', 'error', 'aborted']" :key="value" :value="value">{{ t(`settings.usage.summaryStatus.${value}`) }}</option><option value="unreported">{{ t('settings.usage.unreported') }}</option></select>
+          <SelectField v-model="status" :aria-label="t('settings.usage.status')" data-summary-status><option value="all">{{ t('settings.usage.allStatuses') }}</option><option v-for="value in ['completed', 'error', 'aborted']" :key="value" :value="value">{{ t(`settings.usage.summaryStatus.${value}`) }}</option><option value="unreported">{{ t('settings.usage.unreported') }}</option></SelectField>
         </div>
         <p v-if="!summaryRecords.length" class="usage-feedback">{{ t('settings.usage.summaryEmpty') }}</p>
         <div v-else-if="!filteredRecords.length" class="usage-no-matches"><p>{{ t('settings.usage.noMatches') }}</p><Button variant="ghost" size="sm" data-summary-clear @click="query = ''; status = 'all'">{{ t('settings.usage.clearFilters') }}</Button></div>
@@ -445,7 +446,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 .usage-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 0; }
 .usage-filters { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 12px; padding: 0 16px 16px; }
 .usage-filters label, .usage-custom-dates label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
-.usage-filters select, .usage-custom-dates input { min-width: 0; width: 100%; height: 34px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); background: var(--surface); font-size: 12px; }
+.usage-filters select, .usage-custom-dates input { min-width: 0; width: 100%; height: 36px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text); background-color: var(--surface); font-size: 12px; }
 .usage-custom-dates { display: flex; gap: 12px; padding: 0 16px 16px; }
 .usage-drill { border: 0; padding: 0; background: transparent; color: var(--accent-strong, var(--accent)); cursor: pointer; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .usage-drill:hover { text-decoration: underline; }
@@ -518,7 +519,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 .usage-record-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .usage-search { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; padding: 0 10px; min-width: 0; height: 34px; color: var(--muted); border: 1px solid var(--border); border-radius: 7px; }
 .usage-search input { min-width: 0; width: 100%; height: 100%; border: 0; background: transparent; color: var(--text); font-size: 12px; }
-.usage-record-filters select { height: 34px; border: 1px solid var(--border); border-radius: 7px; padding: 0 8px; background: var(--surface); color: var(--text); font-size: 12px; }
+.usage-record-filters select { height: 36px; border: 1px solid var(--border); border-radius: var(--radius-md); background-color: var(--surface); color: var(--text); font-size: 12px; }
 .usage-table-scroll { min-width: 0; overflow-x: auto; }
 .usage-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .usage-table th { padding: 8px 10px; text-align: right; color: var(--muted); font-size: 11px; font-weight: 500; border-bottom: 1px solid var(--border); white-space: nowrap; }

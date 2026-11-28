@@ -532,7 +532,7 @@ try {
   await retry(async () => {
     const value = await cdp.evaluate(`(() => {
       const row = document.querySelector('[data-setting-path=openLinksInApp]');
-      const input = row?.querySelector('input.switch');
+      const input = row?.querySelector('input[role=switch]');
       return { row: Boolean(row), checked: input?.checked, label: row?.querySelector("strong")?.textContent.trim() };
     })()`);
     if (!value.row || value.checked !== true)

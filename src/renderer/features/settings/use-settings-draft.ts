@@ -1,7 +1,10 @@
-import { computed, ref, toRaw, watch, type Ref } from "vue";
+import { computed, onBeforeUnmount, ref, shallowReactive, toRaw, watch, type Ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { OPTIONAL_NODE_CARD_FIELDS } from "../../../shared/node-card";
+import { SHORTCUTS } from "../../../shared/shortcuts";
 import { normalizeTheme } from "../../../shared/theme";
 import type { SettingsBundle } from "../../../shared/types";
+import { historyEnabled } from "../../experimental/history";
 import { applyDiff, settingsDiff } from "../../lib/settings-diff";
 import { applyAppearance } from "../../theme";
 import { useLayoutStore } from "../../stores/layout";
@@ -19,23 +22,43 @@ export interface Row {
   path: string;
   label: string;
   scope: Scope;
-  type?: "text" | "number" | "check" | "select";
+  type?: "text" | "number" | "check" | "select" | "tags" | "tools";
   options?: string[];
   fallback?: unknown;
   description?: string;
   placeholder?: string;
   min?: number;
   max?: number;
+  unit?: string;
+  step?: number;
   group?: "interface" | "canvas" | "prompts" | "queue" | "connection" | "retry";
+}
+
+export interface SearchableSetting {
+  category: string;
+  path: string;
+  label: string;
+  description?: string;
 }
 
 // Mirrors withDefaultPowershellTool in the main process: Windows agents get
 // the powershell tool appended to Pi's built-in default set, other platforms
 // keep the four. The sandboxed renderer reads the platform from the browser
 // API, same as isMac() in keyboard-shortcuts.ts.
-const defaultToolsFallback = /^Win/i.test(navigator.platform)
+export const defaultToolsFallback = /^Win/i.test(navigator.platform)
   ? ["read", "bash", "edit", "write", "powershell"]
   : ["read", "bash", "edit", "write"];
+
+const SEARCHABLE_CATEGORIES = [
+  "general",
+  "appearance",
+  "models",
+  "sessions",
+  "agent",
+  "tools",
+  "shell",
+  "experimental",
+] as const;
 
 export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   const layout = useLayoutStore();
@@ -44,6 +67,38 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   const session = useSessionStore();
   const { locale, t, te } = useI18n();
   const draft = ref<SettingsBundle>();
+  const saveStatus = ref<"idle" | "saving" | "saved">("idle");
+  const highlightedSetting = ref<{ category: string; path: string }>();
+  const highlightedPath = computed(() => highlightedSetting.value?.category === layout.settingsCategory ? highlightedSetting.value?.path : undefined);
+  const pendingEdits = shallowReactive(new Map<string, () => void>());
+
+  function flushPendingEdits() {
+    for (const commit of pendingEdits.values()) commit();
+  }
+  let savedTimer: ReturnType<typeof setTimeout> | undefined;
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onBeforeUnmount(() => {
+    if (savedTimer) clearTimeout(savedTimer);
+    if (highlightTimer) clearTimeout(highlightTimer);
+  });
+
+  function markSaved() {
+    saveStatus.value = "saved";
+    if (savedTimer) clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => {
+      if (saveStatus.value === "saved") saveStatus.value = "idle";
+    }, 2000);
+  }
+
+  function highlightSetting(category: string, path: string) {
+    layout.settingsCategory = category;
+    highlightedSetting.value = { category, path };
+    if (highlightTimer) clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => {
+      highlightedSetting.value = undefined;
+    }, 1800);
+  }
   // The pristine twin of the draft: saves diff the two, so a write carries
   // only the keys this page changed and never clobbers keys other writers
   // saved meanwhile (theme picker, update banner, the pi runtime's own
@@ -88,8 +143,8 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
     { immediate: true, flush: "sync" },
   );
 
-  const rows = computed<Row[]>(() => {
-    switch (layout.settingsCategory) {
+  function rowsForCategory(category: string): Row[] {
+    switch (category) {
       case "general":
         return [
           { path: "language", label: "settings.rows.language", scope: "app", type: "select", options: ["system", "zh-CN", "en"] },
@@ -109,13 +164,13 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
           { path: "theme", label: "settings.rows.theme", scope: "app", group: "interface", type: "select", options: ["system", "light", "dark", "teal", "peach", "paper", "graphite"] },
           { path: "density", label: "settings.rows.density", scope: "app", group: "interface", type: "select", options: ["comfortable", "compact"] },
           { path: "canvasDotGrid", label: "settings.rows.canvasDotGrid", scope: "app", group: "canvas", type: "check", fallback: true, description: "settings.rows.canvasDotGridDesc" },
-          { path: "canvasDotGridSpacing", label: "settings.rows.canvasDotGridSpacing", scope: "app", group: "canvas", type: "number", fallback: 24, min: 8, max: 96, description: "settings.rows.canvasDotGridSpacingDesc" },
-          { path: "canvasDotGridDotSize", label: "settings.rows.canvasDotGridDotSize", scope: "app", group: "canvas", type: "number", fallback: 4, min: 1, max: 6, description: "settings.rows.canvasDotGridDotSizeDesc" },
+          { path: "canvasDotGridSpacing", label: "settings.rows.canvasDotGridSpacing", scope: "app", group: "canvas", type: "number", fallback: 24, min: 8, max: 96, unit: "px", description: "settings.rows.canvasDotGridSpacingDesc" },
+          { path: "canvasDotGridDotSize", label: "settings.rows.canvasDotGridDotSize", scope: "app", group: "canvas", type: "number", fallback: 4, min: 1, max: 6, unit: "px", description: "settings.rows.canvasDotGridDotSizeDesc" },
         ];
       case "models":
         return [
           { path: "defaultThinkingLevel", label: "settings.rows.defaultThinkingLevel", scope: "global", type: "select", options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], fallback: "medium", description: "settings.rows.defaultThinkingLevelDesc" },
-          { path: "enabledModels", label: "settings.rows.enabledModels", scope: "global", fallback: [], placeholder: "openai/*, anthropic/claude-*", description: "settings.rows.enabledModelsDesc" },
+          { path: "enabledModels", label: "settings.rows.enabledModels", scope: "global", type: "tags", fallback: [], placeholder: "openai/*", description: "settings.rows.enabledModelsDesc" },
         ];
       case "sessions":
         return [
@@ -123,9 +178,9 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
           { path: "conversationArchive.model", label: "settings.rows.conversationArchiveModel", scope: "global", type: "select", options: ["session", ...session.models.filter(model => !model.type || model.type === "chat").map(model => `${model.provider}/${model.id}`)], fallback: "session", description: "settings.rows.conversationArchiveModelDesc" },
           { path: "sessionDir", label: "settings.rows.sessionDir", scope: "project", placeholder: "~/.pix/agent/sessions/…", description: "settings.rows.sessionDirDesc" },
           { path: "compaction.enabled", label: "settings.rows.autoCompaction", scope: "global", type: "check", fallback: true },
-          { path: "compaction.reserveTokens", label: "settings.rows.reserveTokens", scope: "global", type: "number", fallback: 16384 },
-          { path: "compaction.keepRecentTokens", label: "settings.rows.keepRecentTokens", scope: "global", type: "number", fallback: 20000 },
-          { path: "branchSummary.reserveTokens", label: "settings.rows.branchSummaryReserve", scope: "global", type: "number", fallback: 16384 },
+          { path: "compaction.reserveTokens", label: "settings.rows.reserveTokens", scope: "global", type: "number", fallback: 16384, unit: "tokens", step: 1024 },
+          { path: "compaction.keepRecentTokens", label: "settings.rows.keepRecentTokens", scope: "global", type: "number", fallback: 20000, unit: "tokens", step: 1024 },
+          { path: "branchSummary.reserveTokens", label: "settings.rows.branchSummaryReserve", scope: "global", type: "number", fallback: 16384, unit: "tokens", step: 1024 },
           { path: "branchSummary.skipPrompt", label: "settings.rows.skipBranchSummary", scope: "global", type: "check", fallback: false },
         ];
       case "experimental":
@@ -143,14 +198,14 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
           { path: "httpIdleTimeoutMs", label: "settings.rows.httpIdleTimeout", scope: "global", group: "connection", type: "select", options: ["30000", "60000", "120000", "300000", "0"], fallback: 300000 },
           { path: "retry.enabled", label: "settings.rows.autoRetry", scope: "global", group: "retry", type: "check", fallback: true },
           { path: "retry.maxRetries", label: "settings.rows.maxRetries", scope: "global", group: "retry", type: "number", fallback: 3 },
-          { path: "retry.baseDelayMs", label: "settings.rows.retryBaseDelay", scope: "global", group: "retry", type: "number", fallback: 1000 },
-          { path: "retry.maxDelayMs", label: "settings.rows.retryMaxDelay", scope: "global", group: "retry", type: "number", fallback: 60000 },
-          { path: "retry.providerRetryTimeoutMs", label: "settings.rows.providerRetryTimeout", scope: "global", group: "retry", type: "number", fallback: 120000 },
+          { path: "retry.baseDelayMs", label: "settings.rows.retryBaseDelay", scope: "global", group: "retry", type: "number", fallback: 1000, unit: "ms", step: 100 },
+          { path: "retry.maxDelayMs", label: "settings.rows.retryMaxDelay", scope: "global", group: "retry", type: "number", fallback: 60000, unit: "ms", step: 1000 },
+          { path: "retry.providerRetryTimeoutMs", label: "settings.rows.providerRetryTimeout", scope: "global", group: "retry", type: "number", fallback: 120000, unit: "ms", step: 1000 },
           { path: "retry.providerMaxRetries", label: "settings.rows.providerMaxRetries", scope: "global", group: "retry", type: "number", fallback: 5 },
         ];
       case "tools":
         return [
-          { path: "defaultTools", label: "settings.rows.defaultTools", scope: "project", fallback: defaultToolsFallback, description: "settings.rows.defaultToolsDesc" },
+          { path: "defaultTools", label: "settings.rows.defaultTools", scope: "project", type: "tools", fallback: defaultToolsFallback, description: "settings.rows.defaultToolsDesc" },
           { path: "codemode.mode", label: "settings.rows.codemodeMode", scope: "project", type: "select", options: ["on", "only"], fallback: "on", description: "settings.rows.codemodeModeDesc" },
           { path: "images.autoResize", label: "settings.rows.resizeImages", scope: "global", type: "check", fallback: true },
           { path: "images.blockImages", label: "settings.rows.blockImages", scope: "global", type: "check", fallback: false },
@@ -161,14 +216,41 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
           { path: "shellPath", label: "settings.rows.shellPath", scope: "global" },
           { path: "shellCommandPrefix", label: "settings.rows.commandPrefix", scope: "global" },
           { path: "externalEditor", label: "settings.rows.externalEditor", scope: "global", placeholder: "code --wait" },
-          { path: "npmCommand", label: "settings.rows.packageCommand", scope: "global", fallback: [], placeholder: "pnpm, dlx", description: "settings.rows.packageCommandDesc" },
+          { path: "npmCommand", label: "settings.rows.packageCommand", scope: "global", type: "tags", fallback: [], placeholder: "pnpm", description: "settings.rows.packageCommandDesc" },
           { path: "httpProxy", label: "settings.rows.httpProxy", scope: "global" },
-          { path: "websocketConnectTimeoutMs", label: "settings.rows.websocketTimeout", scope: "global", type: "number", fallback: 10000 },
+          { path: "websocketConnectTimeoutMs", label: "settings.rows.websocketTimeout", scope: "global", type: "number", fallback: 10000, unit: "ms", step: 1000 },
         ];
       default:
         return [];
     }
-  });
+  }
+
+  const rows = computed<Row[]>(() => rowsForCategory(layout.settingsCategory));
+
+  const searchableRows = computed<SearchableSetting[]>(() => [
+    ...SEARCHABLE_CATEGORIES.flatMap(category =>
+      rowsForCategory(category).map(row => ({
+        category,
+        path: row.path,
+        label: row.label,
+        description: row.description,
+      })),
+    ),
+    ...SHORTCUTS.filter(({ id }) => id !== "history" || historyEnabled.value).map(({ id }) => ({
+      category: "shortcuts", path: `keyboardShortcuts.${id}`, label: `shortcuts.actions.${id}`, description: `shortcuts.descriptions.${id}`,
+    })),
+    { category: "usage", path: "usage.balanceQueries", label: "settings.usage.tabs.balances" },
+    { category: "appearance", path: "nodeCardFields", label: "settings.appearanceGroups.nodeCard", description: "settings.nodeCard.description" },
+    ...OPTIONAL_NODE_CARD_FIELDS.map(field => ({ category: "appearance", path: `nodeCardFields.${field}`, label: `graph.nodeInfo.${field}` })),
+    { category: "appearance", path: "nodeCardShowCommit", label: "settings.nodeCard.showCommit" },
+    { category: "agent", path: "personas", label: "settings.personasTitle", description: "settings.personasHint" },
+    { category: "agent", path: "systemPromptCustomization", label: "settings.promptTitle", description: "settings.promptHint" },
+    { category: "pixie", path: "pixie.sprite", label: "settings.rows.pixieSprite", description: "settings.rows.pixieSpriteDesc" },
+    { category: "pixie", path: "pixie.restoreLastConversation", label: "settings.rows.pixieRestore", description: "settings.rows.pixieRestoreDesc" },
+    { category: "pixie", path: "pixie.defaultModel", label: "settings.rows.pixieDefaultModel", description: "settings.rows.pixieDefaultModelDesc" },
+    { category: "pixie", path: "pixie.prompt", label: "settings.rows.pixieSystemPrompt", description: "settings.rows.pixieSystemPromptDesc" },
+    { category: "remote", path: "deployModelCredentialsToRemote", label: "settings.remote.deploy", description: "settings.remote.deployDesc" },
+  ]);
 
   function optionLabel(option: string) {
     if (option === "") return t("options.modelDefault");
@@ -207,33 +289,20 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
       current = current && typeof current === "object" ? (current as Record<string, unknown>)[key] : undefined;
     current ??= row.fallback ?? "";
     if (row.path === "outputStyle") return typeof current === "string" ? current.trim() : "";
-    return Array.isArray(current) ? current.join(", ") : current;
+    return current;
   }
 
-  function setValue(row: Row, event: Event) {
-    const target = event.target as HTMLInputElement | HTMLSelectElement;
+  function commitValue(row: Row, next: unknown) {
     if (row.scope === "app" && row.path === "theme") {
-      void settings.setTheme(normalizeTheme(target.value)).catch((error) => {
-        target.value = settings.settings!.app.theme;
+      void settings.setTheme(normalizeTheme(next)).catch((error) => {
         notice.showNotice(error instanceof Error ? error.message : String(error), "error");
       });
       return;
     }
-    let next: unknown = target instanceof HTMLInputElement && target.type === "checkbox"
-      ? target.checked
-      : target instanceof HTMLInputElement && target.type === "number"
-        ? Number(target.value)
-        : target.value;
     if (row.type === "select" && typeof row.fallback === "number") next = Number(next);
-    if (["enabledModels", "defaultTools", "npmCommand"].includes(row.path))
-      next = String(next).split(",").map((item) => item.trim()).filter(Boolean);
-    // Model default clears the global selection, but a blank project value
-    // must remain to override a global content style. Format rules stay on.
     if (row.path === "outputStyle" && next === "" && row.scope === "global") next = undefined;
-    // Clearing defaultTools means "unset" — Pi's defaults plus PiX's powershell
-    // append — not a no-tools list; the settings diff encodes the removed key.
-    if (row.path === "defaultTools" && (next as string[]).length === 0)
-      next = undefined;
+    // An empty tool list resets to the profile's built-in defaults.
+    if (row.type === "tools" && Array.isArray(next) && !next.length) next = undefined;
     const parts = row.path.split(".");
     let current = rootFor(row);
     if (!current) return;
@@ -254,10 +323,13 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
     queued.add(scope);
     if (flushing) return;
     flushing = true;
+    saveStatus.value = "saving";
     void flush();
   }
 
   async function flush() {
+    let anyError = false;
+    let wroteAny = false;
     try {
       while (queued.size && draft.value && base) {
         let reload = false;
@@ -268,6 +340,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
           const patch = settingsDiff(sectionFor(scope, toRaw(draft.value))!, sectionFor(scope, base)!);
           if (!Object.keys(patch).length) continue;
           writing = { scope, section: structuredClone(toRaw(sectionFor(scope, draft.value)!)) };
+          wroteAny = true;
           try {
             const saved = await settings.update(scope, patch);
             // The update mirrors the merged bundle app-wide; the watcher
@@ -277,6 +350,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
               : saved.app.language;
             reload ||= scope !== "app" && Object.keys(patch).some(key => key !== "conversationArchive");
           } catch (error) {
+            anyError = true;
             // The write failed: restore the scope to what is on disk, then
             // overlay the edits made since the write began — the scope is
             // still queued, so the next round writes them. toRaw as above:
@@ -295,8 +369,25 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
       }
     } finally {
       flushing = false;
+      if (wroteAny && !anyError) markSaved();
+      else if (saveStatus.value === "saving") saveStatus.value = "idle";
     }
   }
 
-  return { draft, rows, optionLabel, rowHint, value, setValue, save };
+  return {
+    draft,
+    rows,
+    searchableRows,
+    saveStatus,
+    highlightedPath,
+    highlightedSetting,
+    pendingEdits,
+    flushPendingEdits,
+    highlightSetting,
+    optionLabel,
+    rowHint,
+    value,
+    commitValue,
+    save,
+  };
 }

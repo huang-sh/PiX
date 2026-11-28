@@ -10,7 +10,7 @@ const { draft } = useSettingsDraftContext();
 const {
   editingProvider, selectedProvider, keyDrafts, providerBusy, saveApiKey, loginOAuth, logout, customModels,
   runtimeBusy, editingCustomModel, addingCustomModel, expandedProvider, providerModels, modelKey,
-  selectedModel, currentModel, defaultModel, modelSettingsKey, cyclingEnabled, toggleCycling,
+  selectedModel, currentModel, defaultModel, modelSettingsKey,
   selectedRuntimeModel, applyModel, providerModelGroups, isChatModel,
 } = useModelsContext();
 </script>
@@ -64,7 +64,6 @@ const {
             <em v-if="currentModel === modelKey(model)" class="active">{{ t("settings.badgeCurrent") }}</em>
             <em v-if="defaultModel === modelKey(model)" class="default">{{ t("settings.badgeDefault") }}</em>
             <em v-if="draft?.piGlobal.modelThinkingLevels?.[modelSettingsKey(model)]" class="default">{{ t("settings.badgeThinking") }}</em>
-            <label class="model-cycle" :title="t('settings.cycleTitle')"><input type="checkbox" :checked="cyclingEnabled(model)" @change="toggleCycling(model)" />{{ t("settings.cycle") }}</label>
           </span>
         </article>
         </section>
@@ -93,23 +92,21 @@ const {
 .provider-model-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px; padding: 14px 19px; border-bottom: 1px solid var(--border); }
 .provider-model-heading strong { font-size: var(--font-size-ui); font-weight: 600; }
 .provider-model-heading span { color: var(--muted); font-size: var(--font-size-small); }
-.model-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; width: 100%; min-height: 75px; padding: 13px 19px; border-bottom: 1px solid var(--border); text-align: left; }
+.model-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 16px; width: 100%; min-height: 70px; padding: 12px 18px; border-bottom: 1px solid var(--border); text-align: left; transition: background-color 120ms ease; }
 .model-row:hover { background: var(--surface-subtle); }
-.model-row.selected { background: var(--muted-surface); box-shadow: inset 3px 0 var(--accent); }
+.model-row.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
 .model-select { display: flex; align-items: center; gap: 11px; min-width: 0; height: 100%; padding: 0; text-align: left; }
-.model-select > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
-.model-selection-mark { display: grid; flex-shrink: 0; place-items: center; width: 18px; height: 18px; border: 1px solid var(--border-strong); border-radius: 50%; }
+.model-select > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.model-selection-mark { display: grid; flex-shrink: 0; place-items: center; width: 18px; height: 18px; border: 1px solid var(--border-strong); border-radius: 50%; transition: border-color 120ms ease, background-color 120ms ease; }
 .model-row.selected .model-selection-mark { border-color: var(--accent); background: var(--accent); color: var(--accent-foreground); }
 .model-row strong { color: var(--text); font-size: var(--font-size-ui); font-weight: 600; overflow-wrap: anywhere; }
 .model-row small { color: var(--muted); font-size: var(--font-size-caption); overflow-wrap: anywhere; }
 .model-specs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 2px; color: var(--muted); font-size: var(--font-size-caption); }
 .model-specs > span { display: inline-flex; align-items: center; gap: 4px; }
-.model-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 5px; }
-.model-meta em { padding: 3px 7px; border-radius: 5px; background: var(--muted-surface); color: var(--muted); font-size: var(--font-size-caption); font-style: normal; }
+.model-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.model-meta em { padding: 2px 7px; border-radius: 999px; background: var(--muted-surface); color: var(--muted); font-size: 11px; font-weight: 500; font-style: normal; }
 .model-meta em.active { background: var(--accent); color: var(--accent-foreground); }
-.model-meta em.default { border: 1px solid color-mix(in srgb,var(--accent) 25%,transparent); color: var(--accent-strong); }
-.model-cycle { display: flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: 5px; color: var(--muted); font-size: var(--font-size-caption); cursor: pointer; }
-.model-cycle input { accent-color: var(--accent); }
+.model-meta em.default { border: 1px solid color-mix(in srgb,var(--accent) 25%,transparent); background: var(--accent-soft); color: var(--accent-strong); }
 .model-actions { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 13px 19px; border-top: 1px solid var(--border); background: var(--surface); }
 .model-actions > span { display: grid; min-width: 0; gap: 3px; }
 .model-actions small { color: var(--muted); font-size: var(--font-size-caption); }

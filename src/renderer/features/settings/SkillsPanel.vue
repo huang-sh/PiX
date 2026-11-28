@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { Download, Eye, Lock, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "@lucide/vue";
+import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
+import SegmentedControl from "../../components/ui/SegmentedControl.vue";
+import Switch from "../../components/ui/Switch.vue";
 import SkillEditorForm from "./SkillEditorForm.vue";
 import { useSkillsContext } from "./settings-context";
 
@@ -11,16 +14,15 @@ const {
   skillEditor, queriedSkills, skillSections, skillFilters, loadSkills, openCreateSkill, openEditSkill,
   skillSaved, toggleManualOnly, removeSkill, importSkillFile,
 } = useSkillsContext();
+const scopeOptions = computed(() => skillFilters.value.map(({ scope, count }) => ({
+  value: scope, count, label: t(`settings.skillFilters.${scope}`),
+})));
 </script>
 
 <template>
   <section class="settings-card skill-card" :aria-busy="skillBusy">
     <div class="skill-toolbar">
-      <div class="skill-segments" role="radiogroup" :aria-label="t('settings.skillFilterLabel')">
-        <button v-for="filter in skillFilters" :key="filter.scope" type="button" role="radio" :aria-checked="skillScope === filter.scope" :class="{ active: skillScope === filter.scope }" :data-skill-filter="filter.scope" @click="skillScope = filter.scope">
-          {{ t(`settings.skillFilters.${filter.scope}`) }}<span class="skill-segment-count">{{ filter.count }}</span>
-        </button>
-      </div>
+      <SegmentedControl v-model="skillScope" :options="scopeOptions" :aria-label="t('settings.skillFilterLabel')" />
       <label class="skill-search">
         <Search :size="13" aria-hidden="true" />
         <input type="search" v-model="skillQuery" data-skill-search :aria-label="t('settings.searchSkills')" :placeholder="t('settings.searchSkills')" />
@@ -69,9 +71,7 @@ const {
                 <p class="skill-description" :title="skill.description">{{ skill.description }}</p>
               </div>
               <div class="skill-actions">
-                <button v-if="skill.editable || skill.scope === 'builtin'" type="button" class="skill-switch" role="switch" data-skill-manual :aria-checked="!skill.disableModelInvocation" :aria-label="t('settings.skillAuto')" :title="t(skill.disableModelInvocation ? 'settings.skillManualOnlyHint' : 'settings.skillAutoHint')" :disabled="!!skillActionPath" @click="toggleManualOnly(skill)">
-                  <span class="skill-switch-thumb" />
-                </button>
+                <Switch v-if="skill.editable || skill.scope === 'builtin'" data-skill-manual :model-value="!skill.disableModelInvocation" :aria-label="t('settings.skillAuto')" :title="t(skill.disableModelInvocation ? 'settings.skillManualOnlyHint' : 'settings.skillAutoHint')" :disabled="!!skillActionPath" @update:model-value="toggleManualOnly(skill)" />
                 <Button v-if="!skill.editable" class="skill-action" variant="ghost" size="icon" data-skill-view :title="t('settings.viewSkill')" :disabled="!!skillActionPath" @click="openEditSkill(skill)"><Eye :size="15" /></Button>
                 <Button v-if="skill.editable" class="skill-action" variant="ghost" size="icon" :title="t('settings.editSkill')" :disabled="!!skillActionPath" @click="openEditSkill(skill)"><Pencil :size="15" /></Button>
                 <Button v-if="skill.editable" class="skill-action skill-action-delete" :class="confirmingSkillPath === skill.path ? 'is-arming' : undefined" variant="ghost" size="icon" :title="t(confirmingSkillPath === skill.path ? 'settings.skillDeleteConfirm' : 'settings.deleteSkill')" :disabled="!!skillActionPath" @click="removeSkill(skill)"><Trash2 :size="15" /></Button>
@@ -95,15 +95,9 @@ const {
   stay out of the way until the row is engaged.
 */
 .skill-card { container-type: inline-size; display: flex; flex-direction: column; gap: 14px; padding: 16px; }
-.skill-toolbar { --skill-control-height: 32px; display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; }
-.skill-segments { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; height: var(--skill-control-height); padding: 2px; border-radius: 9px; background: var(--muted-surface); }
-.skill-segments button { display: inline-flex; height: 100%; align-items: center; gap: 6px; padding: 0 11px; border-radius: 7px; color: var(--muted); font-size: var(--font-size-small); font-weight: 500; white-space: nowrap; }
-.skill-segments button:hover { color: var(--text); }
-.skill-segments button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(20, 30, 50, .10); }
-.skill-segment-count { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
-.skill-segments button.active .skill-segment-count { color: var(--muted); }
-.skill-search { display: inline-flex; flex: 1 1 180px; max-width: 320px; align-items: center; gap: 6px; height: var(--skill-control-height); padding: 0 11px; border-radius: 999px; background: var(--muted-surface); color: var(--muted); }
-.skill-search:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--ring); }
+.skill-toolbar { --skill-control-height: 36px; display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 8px; }
+.skill-search { display: inline-flex; flex: 1 1 180px; max-width: 320px; align-items: center; gap: 7px; height: var(--skill-control-height); padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); color: var(--muted); transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease; }
+.skill-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); background: var(--surface); }
 .skill-search input { min-width: 0; height: 100%; flex: 1; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text); font-size: var(--font-size-small); }
 .skill-search input::placeholder { color: var(--faint); }
 .skill-search input::-webkit-search-cancel-button, .skill-search input::-webkit-search-decoration { appearance: none; }
@@ -117,9 +111,9 @@ const {
 .skill-group-header { display: flex; min-width: 0; align-items: center; gap: 8px; padding: 0 4px; }
 .skill-group-label { flex: 0 0 auto; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
 .skill-group-count { flex: 0 0 auto; padding: 1px 7px; border-radius: 999px; background: var(--muted-surface); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.skill-group-empty { padding: 10px 14px; border-radius: 11px; background: var(--surface-subtle); color: var(--faint); font-size: var(--font-size-small); }
+.skill-group-empty { padding: 10px 14px; border-radius: var(--radius-md); background: var(--surface-subtle); color: var(--faint); font-size: var(--font-size-small); }
 .skill-list { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
-.skill-row { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 11px; background: var(--surface-subtle); transition: background 140ms ease; }
+.skill-row { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 11px 14px; border-radius: var(--radius-md); background: var(--surface-subtle); transition: background 140ms ease; }
 .skill-row:hover { background: var(--muted-surface); }
 .skill-row.is-busy { opacity: .6; }
 .skill-row.is-off .skill-glyph, .skill-row.is-off .skill-copy { opacity: .55; }
@@ -146,7 +140,7 @@ const {
 .skill-error { margin: 0; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--danger) 8%, var(--surface)); color: var(--danger); font-size: var(--font-size-small); line-height: 1.5; }
 .skill-action-delete:hover:not(:disabled) { color: var(--danger); }
 .skill-skeleton { display: flex; flex-direction: column; gap: 6px; }
-.skill-skeleton-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 11px; background: var(--surface-subtle); animation: skill-shimmer 1.3s ease-in-out infinite; }
+.skill-skeleton-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: var(--radius-md); background: var(--surface-subtle); animation: skill-shimmer 1.3s ease-in-out infinite; }
 .skill-skeleton-row:nth-child(2) { animation-delay: 160ms; }
 .skill-skeleton-row:nth-child(3) { animation-delay: 320ms; }
 .skill-skeleton-glyph { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 8px; background: var(--muted-surface); }
@@ -156,7 +150,6 @@ const {
 @keyframes skill-shimmer { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 /* The toolbar's own row cannot give a 2px outline room without overlapping its
    neighbours, so it goes inside the button. */
-.skill-segments button:focus-visible { outline-offset: -2px; }
 @container (max-width: 700px) {
   .skill-toolbar-actions { order: 2; margin-left: auto; }
   .skill-search { order: 3; flex: 1 1 100%; max-width: none; }

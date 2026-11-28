@@ -134,9 +134,9 @@ try {
   for (const [theme, width] of [["light", 1280], ["dark", 900]]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 950, deviceScaleFactor: 1, mobile: false });
     await evaluate("document.querySelector('[data-settings-category=appearance]').click()");
-    await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-setting-path=theme] select'))"), true));
-    await evaluate(`(() => { const input = document.querySelector('[data-setting-path=theme] select'); input.value = ${JSON.stringify(theme)}; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await retry(async () => assert.equal(await evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)} && !document.querySelector('[data-setting-path=theme] select').disabled`), true));
+    await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-theme-option]'))"), true));
+    await evaluate(`document.querySelector('[data-theme-option="${theme}"]').click()`);
+    await retry(async () => assert.equal(await evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)} && !document.querySelector('[data-theme-option]').disabled`), true));
     await evaluate("document.querySelector('[data-settings-category=usage]').click()");
     await retry(async () => assert.equal(await evaluate("document.querySelector('[data-usage-tab=statistics]')?.getAttribute('aria-selected')"), "true"));
     await evaluate("document.querySelector('[data-usage-tab=balances]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))");

@@ -7,6 +7,7 @@ import { MAX_SKILL_BYTES, skillBodyError, skillDescriptionError, skillDisplayNam
 import type { RuntimeSkillDocument } from "../../../shared/types";
 import { useSessionStore } from "../../stores/session";
 import Button from "../../components/ui/Button.vue";
+import Switch from "../../components/ui/Switch.vue";
 
 const props = defineProps<{ skill?: RuntimeSkillDocument; scope: "user" | "project"; readonly?: boolean }>();
 const emit = defineEmits<{ saved: [path: string]; cancel: [] }>();
@@ -158,9 +159,7 @@ async function save() {
                 <span class="skill-tile-label">{{ t(draft.disableModelInvocation ? "settings.manualSkill" : "settings.skillAuto") }}</span>
                 <span class="skill-tile-hint">{{ t(draft.disableModelInvocation ? "settings.skillManualOnlyHint" : "settings.skillAutoHint") }}</span>
               </div>
-              <button type="button" class="skill-switch" role="switch" data-skill-invocation :aria-checked="!draft.disableModelInvocation" :aria-label="t('settings.skillAuto')" :disabled="props.readonly" @click="draft.disableModelInvocation = !draft.disableModelInvocation">
-                <span class="skill-switch-thumb" />
-              </button>
+              <Switch data-skill-invocation :model-value="!draft.disableModelInvocation" :aria-label="t('settings.skillAuto')" :disabled="props.readonly" @update:model-value="draft.disableModelInvocation = !draft.disableModelInvocation" />
             </div>
           </div>
         </div>

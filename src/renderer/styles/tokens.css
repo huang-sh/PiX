@@ -15,6 +15,10 @@
   --font-size-code: 13px;
   --line-height-body: 1.7;
   --line-height-code: 1.6;
+  --radius-xs: 5px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
   font-family: var(--font-sans);
   font-size: var(--font-size-ui);
   line-height: 1.5;

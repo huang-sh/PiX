@@ -320,8 +320,8 @@ try {
   await screenshot('usage-zh');
   await screenshot('usage-categories', await evaluate('(()=>{const r=document.querySelector(".usage-sources").getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};})()'));
   await click('document.querySelector("[data-settings-category=appearance]")');
-  await evaluate('(()=>{const e=document.querySelector("[data-setting-path=theme] select");e.value="dark";e.dispatchEvent(new Event("change",{bubbles:true}));})()');
-  await until(() => evaluate('document.documentElement.dataset.theme === "dark" && !document.querySelector("[data-setting-path=theme] select").disabled'), 'dark theme');
+  await evaluate("document.querySelector('[data-theme-option=dark]').click()");
+  await until(() => evaluate('document.documentElement.dataset.theme === "dark" && !document.querySelector("[data-theme-option=dark]").disabled'), 'dark theme');
   await click('document.querySelector("[data-settings-category=usage]")');
   await until(() => evaluate('!!document.querySelector(".usage-card-cost strong")'), 'dark usage');
   await screenshot('usage-dark');

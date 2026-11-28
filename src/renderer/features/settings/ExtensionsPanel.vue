@@ -15,21 +15,15 @@ const {
 
 <template>
   <section class="extension-card" :aria-busy="extensionBusy">
-    <div class="extension-overview">
-      <div class="extension-intro">
-        <span class="extension-intro-icon"><Puzzle :size="25" aria-hidden="true" /></span>
-        <div><h2>{{ t("settings.extensionLibrary") }}</h2><p>{{ t("settings.extensionLibraryHint") }}</p></div>
-      </div>
-    </div>
     <div class="extension-controls">
       <div class="settings-toolbar">
         <label class="settings-search">
-          <Search :size="16" aria-hidden="true" />
+          <Search :size="15" aria-hidden="true" />
           <input v-model="extensionQuery" data-extension-search :aria-label="t('settings.searchExtensions')" :placeholder="t('settings.searchExtensions')" />
-          <button v-if="extensionQuery" type="button" :aria-label="t('settings.extensionClearSearch')" @click="extensionQuery = ''"><X :size="14" /></button>
+          <button v-if="extensionQuery" type="button" :aria-label="t('settings.extensionClearSearch')" @click="extensionQuery = ''"><X :size="13" /></button>
         </label>
-        <Button variant="outline" :title="t('settings.refreshExtensions')" :disabled="extensionBusy" @click="loadExtensions(true)">
-          <RefreshCw :size="15" :class="{ spin: extensionBusy }" aria-hidden="true" />{{ t(extensionBusy ? "settings.extensionRefreshing" : "settings.refreshExtensions") }}
+        <Button variant="outline" size="sm" :title="t('settings.refreshExtensions')" :disabled="extensionBusy" @click="loadExtensions(true)">
+          <RefreshCw :size="14" :class="{ spin: extensionBusy }" aria-hidden="true" />{{ t(extensionBusy ? "settings.extensionRefreshing" : "settings.refreshExtensions") }}
         </Button>
       </div>
       <div class="extension-filter-bar">
@@ -102,30 +96,27 @@ const {
 
 <style scoped>
 .extension-card { container-type: inline-size; }
-.extension-overview { overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
-.extension-intro { display: flex; align-items: center; gap: 16px; padding: 25px 26px; background: var(--surface); }
-.extension-intro-icon, .extension-empty-icon { display: grid; flex: 0 0 auto; place-items: center; width: 52px; height: 52px; border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: 15px; background: var(--surface); color: var(--accent-strong); }
-.extension-intro h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
-.extension-intro p { margin: 6px 0 0; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.6; }
-.extension-controls { margin: var(--settings-section-gap) 0; }
-.extension-controls .settings-toolbar { gap: 12px; padding: 0; border: 0; }
-.extension-controls .settings-search { flex: 1; width: auto; max-width: 520px; height: 42px; background: var(--surface); color: var(--muted); }
-.extension-controls .settings-search input { min-width: 0; color: var(--text); font-size: var(--font-size-ui); }
+.extension-empty-icon { display: grid; flex: 0 0 auto; place-items: center; width: 44px; height: 44px; border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-radius: var(--radius-lg); background: var(--surface); color: var(--accent-strong); }
+.extension-controls { margin: 0 0 var(--settings-section-gap); }
+.extension-controls .settings-toolbar { gap: 10px; padding: 0; border: 0; }
+.extension-controls .settings-search { flex: 1; width: auto; max-width: none; height: 36px; background: var(--surface); color: var(--muted); }
+.extension-controls .settings-toolbar > button { height: 36px; border-radius: var(--radius-md); }
+.extension-controls .settings-search input { min-width: 0; color: var(--text); font-size: var(--font-size-small); }
 .extension-controls .settings-search > svg { flex-shrink: 0; }
-.extension-controls .settings-search button { display: grid; flex: 0 0 auto; place-items: center; width: 26px; height: 26px; border-radius: 5px; }
-.extension-controls .settings-search button:hover { background: var(--muted-surface); }
-.extension-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.extension-controls .settings-search button { display: grid; flex: 0 0 auto; place-items: center; width: 24px; height: 24px; border-radius: 999px; color: var(--muted); }
+.extension-controls .settings-search button:hover { background: var(--muted-surface); color: var(--text); }
+.extension-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .extension-filters { display: flex; flex-wrap: wrap; gap: 4px; }
-.extension-filters button { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: var(--font-size-small); }
+.extension-filters button { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 10px; border-radius: 8px; color: var(--muted); font-size: var(--font-size-small); }
 .extension-filters button:hover { background: var(--muted-surface); color: var(--text); }
 .extension-filters button[aria-pressed="true"] { background: var(--muted-surface); color: var(--text); font-weight: 600; }
-.extension-filters button span { min-width: 19px; padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--muted) 9%, transparent); font-size: var(--font-size-caption); text-align: center; font-variant-numeric: tabular-nums; }
-.extension-result-count { flex-shrink: 0; color: var(--muted); font-size: var(--font-size-small); }
-.extension-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 14px; }
-.extension-item { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); box-shadow: 0 3px 10px rgba(20,55,46,.025); transition: border-color 160ms ease; }
+.extension-filters button span { min-width: 18px; padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb,var(--muted) 9%,transparent); font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
+.extension-result-count { flex-shrink: 0; color: var(--muted); font-size: var(--font-size-caption); }
+.extension-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 12px; }
+.extension-item { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); transition: border-color 140ms ease; }
 .extension-item:hover { border-color: var(--border-strong); }
-.extension-item-header { display: flex; align-items: center; gap: 11px; padding: 19px 19px 0; }
-.extension-item-icon { display: grid; flex: 0 0 auto; place-items: center; width: 43px; height: 43px; border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent); border-radius: 12px; background: var(--accent-soft); color: var(--accent-strong); }
+.extension-item-header { display: flex; align-items: center; gap: 11px; padding: 16px 16px 0; }
+.extension-item-icon { display: grid; flex: 0 0 auto; place-items: center; width: 36px; height: 36px; border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent); border-radius: 10px; background: var(--accent-soft); color: var(--accent-strong); }
 .extension-item[data-scope="user"] .extension-item-icon { background: color-mix(in srgb, #758bcc 13%, var(--surface)); color: light-dark(#536da8, #a9b9e5); border-color: color-mix(in srgb, #758bcc 20%, transparent); }
 .extension-item[data-scope="temporary"] .extension-item-icon { background: color-mix(in srgb, #b98b4b 13%, var(--surface)); color: light-dark(#976c30, #d7b888); border-color: color-mix(in srgb, #b98b4b 20%, transparent); }
 .extension-identity { flex: 1; min-width: 0; }
@@ -139,10 +130,10 @@ const {
 .extension-details { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 11px 19px; border-top: 1px solid var(--border); background: var(--surface-subtle); color: var(--muted); font-size: var(--font-size-small); cursor: pointer; text-align: left; }
 .extension-details:hover, .extension-details[aria-expanded="true"] { color: var(--accent-strong); }
 .extension-item.is-selected { border-color: var(--accent); }
-.extension-feedback { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; padding: 16px; border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border)); border-radius: 12px; background: color-mix(in srgb, var(--danger) 5%, var(--surface)); color: var(--danger); font-size: var(--font-size-ui); }
+.extension-feedback { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; padding: 16px; border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--danger) 5%, var(--surface)); color: var(--danger); font-size: var(--font-size-ui); }
 .extension-feedback > svg { flex-shrink: 0; }
 .extension-feedback p { margin: 5px 0 0; overflow-wrap: anywhere; }
-.extension-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; border: 1px dashed var(--border-strong); border-radius: 14px; background: var(--surface-subtle); color: var(--muted); text-align: center; }
+.extension-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-subtle); color: var(--muted); text-align: center; }
 .extension-empty h3 { margin: 0; color: var(--text); font-size: var(--font-size-ui); font-weight: 600; }
 .extension-empty p { max-width: 400px; margin: 0 0 5px; font-size: var(--font-size-ui); line-height: 1.7; }
 .extension-footnote { display: flex; align-items: flex-start; justify-content: center; gap: 7px; margin: 23px 0 0; color: var(--muted); font-size: var(--font-size-caption); line-height: 1.6; }
@@ -156,6 +147,5 @@ const {
 @container (max-width: 650px) {
   .extension-grid { grid-template-columns: minmax(0,1fr); }
   .extension-filter-bar { align-items: flex-start; flex-direction: column; }
-  .extension-intro { padding: 20px; }
 }
 </style>

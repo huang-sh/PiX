@@ -3,6 +3,7 @@ import { computed, ref, toRaw } from "vue";
 import { Pencil, Plus, Trash2, VenetianMask } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { PersonaDefinition } from "../../../shared/types";
+import SettingsDialog from "./SettingsDialog.vue";
 import Button from "../../components/ui/Button.vue";
 import { useSettingsStore } from "../../stores/settings";
 
@@ -82,21 +83,24 @@ const clip = (text: string) => {
       </div>
       <Button size="sm" data-persona-new :disabled="saving" @click="openCreate"><Plus :size="14" />{{ t("settings.personaNew") }}</Button>
     </header>
-    <p v-if="error" class="persona-error" role="alert">{{ error }}</p>
-    <form v-if="form" class="persona-form" data-persona-form :aria-busy="saving" @submit.prevent="save">
-      <label>
-        <span>{{ t("settings.personaName") }}</span>
-        <input v-model="form.name" data-persona-name :placeholder="t('settings.personaNamePlaceholder')" maxlength="60" :disabled="saving" />
-      </label>
-      <label>
-        <span>{{ t("settings.personaText") }}</span>
-        <textarea v-model="form.text" data-persona-text rows="8" :placeholder="t('settings.personaTextPlaceholder')" :disabled="saving" />
-      </label>
-      <footer>
-        <Button variant="outline" size="sm" type="button" :disabled="saving" @click="closeForm">{{ t("common.cancel") }}</Button>
-        <Button size="sm" type="submit" data-persona-save :disabled="saving">{{ t(saving ? "settings.saving" : "common.save") }}</Button>
-      </footer>
-    </form>
+    <p v-if="error && !form" class="persona-error" role="alert">{{ error }}</p>
+    <SettingsDialog v-if="form" :title="t(form.original ? 'settings.personaEdit' : 'settings.personaNew')" :busy="saving" @cancel="closeForm">
+      <form class="persona-form" data-persona-form :aria-busy="saving" @submit.prevent="save">
+        <label>
+          <span>{{ t("settings.personaName") }}</span>
+          <input v-model="form.name" data-persona-name :placeholder="t('settings.personaNamePlaceholder')" maxlength="60" :disabled="saving" />
+        </label>
+        <label>
+          <span>{{ t("settings.personaText") }}</span>
+          <textarea v-model="form.text" data-persona-text rows="8" :placeholder="t('settings.personaTextPlaceholder')" :disabled="saving" />
+        </label>
+        <p v-if="error" class="persona-error" role="alert">{{ error }}</p>
+        <footer>
+          <Button variant="outline" size="sm" type="button" :disabled="saving" @click="closeForm">{{ t("common.cancel") }}</Button>
+          <Button size="sm" type="submit" data-persona-save :disabled="saving">{{ t(saving ? "settings.saving" : "common.save") }}</Button>
+        </footer>
+      </form>
+    </SettingsDialog>
     <div v-if="personas.length" class="persona-list" role="list">
       <article v-for="persona in personas" :key="persona.name" class="persona-row" role="listitem" :data-persona="persona.name">
         <span class="persona-glyph" aria-hidden="true"><VenetianMask :size="15" /></span>
@@ -114,7 +118,7 @@ const clip = (text: string) => {
         </div>
       </article>
     </div>
-    <div v-else-if="!form" class="persona-empty">
+    <div v-else class="persona-empty">
       <span class="persona-empty-icon"><VenetianMask :size="18" /></span>
       <strong>{{ t("settings.personaEmpty") }}</strong>
       <span>{{ t("settings.personaEmptyHint") }}</span>
@@ -124,9 +128,10 @@ const clip = (text: string) => {
 
 <style scoped>
 .persona-section { display: grid; gap: 14px; padding: 16px 18px 18px; }
+.persona-form { padding: 16px 18px; border: 0; background: var(--surface); }
 .persona-list { display: grid; gap: 8px; }
-.persona-row { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.persona-glyph { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); flex: none; }
+.persona-row { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.persona-glyph { display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); flex: none; }
 .persona-body { min-width: 0; flex: 1; }
 .persona-body strong { display: block; font-size: 13px; }
 .persona-body p { margin: 2px 0 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

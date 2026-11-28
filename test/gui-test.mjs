@@ -1468,7 +1468,7 @@ try {
       actions: document.querySelectorAll('[data-model-action]').length,
       defaultOnly: Boolean(document.querySelector('[data-model-action=default]')) && !document.querySelector('[data-model-action=session]'),
       thinking: Boolean(document.querySelector('[data-setting-path=modelThinkingLevels]')),
-      cycling: Boolean(document.querySelector('.model-cycle input'))
+      cycling: Boolean(document.querySelector('[data-setting-path=enabledModels] input'))
     })`);
     if (!value.search || !value.models || value.actions !== 1 || !value.defaultOnly || !value.thinking || !value.cycling)
       throw new Error(`Model settings are not usable: ${JSON.stringify(value)}`);
@@ -1499,7 +1499,7 @@ try {
     await retry(async () => {
       const value = await cdp.evaluate(`({
         groups: [...document.querySelectorAll('[data-model-group]')].map(el => el.dataset.modelGroup),
-        chatControls: Boolean(document.querySelector('[data-model-action=default], .model-cycle, [data-setting-path=modelThinkingLevels]')),
+        chatControls: Boolean(document.querySelector('[data-model-action=default], [data-setting-path=modelThinkingLevels]')),
         hint: document.querySelector('.model-actions')?.textContent,
         hintWraps: getComputedStyle(document.querySelector('.model-actions > small')).whiteSpace !== 'nowrap',
       })`);
@@ -1533,6 +1533,30 @@ try {
     });
     screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(artifacts, "gui-settings-narrow.png"), Buffer.from(screenshot.data, "base64"));
+
+    // The effective viewport of a 1080px window at 150% and 200% zoom.
+    for (const width of [720, 540]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 520, deviceScaleFactor: 1, mobile: false });
+      for (const [category, selectors] of [
+        ["general", ['[data-setting-path="language"] select', '[data-setting-path="enterToSend"] input']],
+        ["appearance", ['[data-setting-path="density"] [role="radio"]', '[data-setting-path="canvasDotGridSpacing"] input[type="range"]']],
+      ]) {
+        await cdp.evaluate(`document.querySelector('[data-settings-category=${category}]').click()`);
+        await retry(async () => {
+          const reachable = await cdp.evaluate(`${JSON.stringify(selectors)}.every(selector => {
+            const control = document.querySelector(selector);
+            if (!control) return false;
+            control.scrollIntoView({ block: 'center', inline: 'nearest' });
+            const { left, right, top, width, height } = control.getBoundingClientRect();
+            const card = control.closest('.settings-card').getBoundingClientRect();
+            return left >= card.left && right <= card.right
+              && control.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+          })`);
+          if (!reachable) throw new Error(`Settings controls clipped in ${category} at a ${width}px viewport`);
+        });
+      }
+    }
+    await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
   } finally {
     await cdp.send("Emulation.clearDeviceMetricsOverride");
   }
@@ -1541,7 +1565,7 @@ try {
     const original = root.dataset.density;
     try {
       root.dataset.density = 'compact';
-      return document.querySelector('[data-setting-path=enabledModels]').getBoundingClientRect().height;
+      return document.querySelector('[data-setting-path=defaultThinkingLevel]').getBoundingClientRect().height;
     } finally {
       if (original === undefined) delete root.dataset.density;
       else root.dataset.density = original;
@@ -1551,16 +1575,15 @@ try {
     throw new Error(`Compact settings row should be 64px, got ${compactSettingHeight}px`);
   await cdp.evaluate("document.querySelector('[data-settings-category=appearance]').click()");
   const themePreview = await cdp.evaluate(`(() => {
-    const input = document.querySelector('[data-setting-path=theme] select');
-    const original = input.value;
-    input.value = original === 'dark' ? 'light' : 'dark';
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    return { original, preview: input.value };
+    const original = document.documentElement.dataset.theme;
+    const preview = original === 'dark' ? 'light' : 'dark';
+    document.querySelector('[data-theme-option=' + preview + ']').click();
+    return { original, preview };
   })()`);
   await retry(async () => {
     const value = await cdp.evaluate(`({
       theme: document.documentElement.dataset.theme,
-      savingTheme: document.querySelector('[data-setting-path=theme] select')?.disabled,
+      savingTheme: document.querySelector('[data-theme-option]')?.disabled,
       tuiTheme: Boolean(document.querySelector('[data-setting-path=tuiMode], [data-setting-path="terminal.showTerminalProgress"]')),
       advanced: Boolean(document.querySelector('[data-settings-category=advanced]'))
     })`);
@@ -1569,12 +1592,10 @@ try {
       throw new Error(`GUI appearance settings are not effective: ${JSON.stringify(value)}`);
   });
   await cdp.evaluate(`(() => {
-    const input = document.querySelector('[data-setting-path=theme] select');
-    input.value = ${JSON.stringify(themePreview.original)};
-    input.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('[data-theme-option=' + ${JSON.stringify(themePreview.original)} + ']').click();
   })()`);
   await retry(async () => {
-    if (await cdp.evaluate("document.querySelector('[data-setting-path=theme] select').disabled"))
+    if (await cdp.evaluate("document.querySelector('[data-theme-option]').disabled"))
       throw new Error("Theme restore is still saving");
     const saved = JSON.parse(readFileSync(join(testHome, ".pix", "gui.settings.json"), "utf8"));
     if (saved.theme !== themePreview.original) throw new Error("Theme restore was not persisted");

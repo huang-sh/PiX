@@ -133,19 +133,19 @@ describe("theme lifecycle", () => {
       return structuredClone(saved);
     });
     const wrapper = mount(SettingsPage, { global: { plugins: [i18n] } });
-    await wrapper.get('[data-setting-path="density"] select').setValue("compact");
-    await wrapper.get('[data-setting-path="theme"] select').setValue(theme);
+    await wrapper.get('[data-setting-path="density"] [data-segment="compact"]').trigger("click");
+    await wrapper.get(`[data-theme-option="${theme}"]`).trigger("click");
     await flushPromises();
     // Both edits saved themselves: each write carried only its own key, so
     // neither the theme write nor the density write clobbered the other.
     expect(saved.app.theme).toBe(theme);
     expect(saved.app.density).toBe("compact");
-    expect((wrapper.get('[data-setting-path="density"] select').element as HTMLSelectElement).value).toBe("compact");
+    expect(wrapper.get('[data-setting-path="density"] [data-segment="compact"]').attributes("aria-checked")).toBe("true");
     expect(layout.layout.collapsed.chat).toBe(false);
     wrapper.unmount();
     const reopened = mount(SettingsPage, { global: { plugins: [i18n] } });
-    expect((reopened.get('[data-setting-path="theme"] select').element as HTMLSelectElement).value).toBe(theme);
-    expect((reopened.get('[data-setting-path="density"] select').element as HTMLSelectElement).value).toBe("compact");
+    expect(reopened.get(`[data-theme-option="${theme}"]`).attributes("aria-pressed")).toBe("true");
+    expect(reopened.get('[data-setting-path="density"] [data-segment="compact"]').attributes("aria-checked")).toBe("true");
     reopened.unmount();
   });
 

@@ -50,8 +50,8 @@ it("saves queue and connection settings while preserving an unsaved prompt acros
       expect(panel.isVisible()).toBe(panel.attributes("data-agent-panel") === name);
   };
   await switchTab("queue");
-  await wrapper.get('[data-setting-path="steeringMode"] select').setValue("all"); await flushPromises();
-  await wrapper.get('[data-setting-path="followUpMode"] select').setValue("all"); await flushPromises();
+  await wrapper.get('[data-setting-path="steeringMode"] [data-segment="all"]').trigger("click"); await flushPromises();
+  await wrapper.get('[data-setting-path="followUpMode"] [data-segment="all"]').trigger("click"); await flushPromises();
   expect(stored.piGlobal.steeringMode).toBe("all");
   expect(stored.piGlobal.followUpMode).toBe("all");
 

@@ -426,6 +426,7 @@ export const desktopRoutes = {
   "app.forgetProject": route<{ id: string }, ProjectGroup[]>()("desktop", "app", idInput),
   "app.hostRestart": route<{ id: string; force: boolean }, { stopped: boolean }>()("client", "app", v => ({ id: str(v.id, "id"), force: booleanField(v.force, "force") })),
   "app.hostStatus": route<undefined, HostConnectionState>()("client", "app", empty),
+  "app.openConfigDirectory": route<undefined, { ok: boolean }>()("client", "app", empty),
   "app.openExternal": route<{ url: string }, { ok: boolean }>()("desktop", "app", (v) => {
     return { url: externalUrl(v.url) };
   }),

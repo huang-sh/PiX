@@ -264,11 +264,11 @@ const openSpriteToggle = async (cdp) => {
   });
   await cdp.evaluate(`document.querySelector('[data-settings-category="pixie"]').click()`);
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-settings] input.switch"))`)))
+    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-setting-path="pixie.sprite"] input'))`)))
       throw new Error("sprite toggle row missing");
   });
   return cdp.evaluate(`(() => {
-    const r = document.querySelector("[data-pixie-settings] input.switch").getBoundingClientRect();
+    const r = document.querySelector('[data-setting-path="pixie.sprite"] input').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
 };
@@ -460,24 +460,40 @@ try {
     if (!(await spriteSrc(cdp)).endsWith(".webp")) throw new Error("webp not restored");
   });
 
-  // The Pixie settings toggle hides and restores the sprite.
+  // Settings never paints the floating control over the form. Toggling the
+  // preference still applies as soon as we return to the workbench.
   const box = await openSpriteToggle(cdp);
+  if (await spriteRect(cdp)) throw new Error("sprite overlays its settings");
   await cdp.click(box.x, box.y);
   await retry(async () => {
-    if (await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]"))`)) throw new Error("sprite still shown");
-  }, 8000);
-  results.settingHides = true;
-  await cdp.click(box.x, box.y);
-  await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]"))`))) throw new Error("sprite not restored");
-  }, 8000);
-  results.settingRestores = true;
-  await cdp.shot("gui-pixie-settings.png");
-  // Leave the settings screen so the sprite is directly reachable again.
-  await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
-  await retry(async () => {
-    if (await cdp.evaluate(`Boolean(document.querySelector(".settings-page"))`)) throw new Error("settings still open");
+    if (await cdp.evaluate(`document.querySelector('[data-setting-path="pixie.sprite"] input').checked`))
+      throw new Error("sprite toggle stayed on");
   });
+  await cdp.evaluate(`document.querySelector('.settings-back').click()`);
+  await retry(async () => {
+    if (await cdp.evaluate(`Boolean(document.querySelector(".settings-page"))`) || await spriteRect(cdp))
+      throw new Error("sprite still shown after turning it off");
+  });
+  results.settingHides = true;
+
+  const enableBox = await openSpriteToggle(cdp);
+  await cdp.click(enableBox.x, enableBox.y);
+  await retry(async () => {
+    if (!(await cdp.evaluate(`document.querySelector('[data-setting-path="pixie.sprite"] input').checked`)) || await spriteRect(cdp))
+      throw new Error("sprite was not enabled or is visible over settings");
+  });
+  const clearReachable = await cdp.evaluate(`(() => {
+    const clear = document.querySelector('[data-action="pixie-clear"]');
+    clear.scrollIntoView({ block: "center" });
+    const box = clear.getBoundingClientRect();
+    return clear.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+  })()`);
+  if (!clearReachable) throw new Error("Pixie clear button is covered");
+  results.clearButtonUnobstructed = true;
+  await cdp.shot("gui-pixie-settings.png");
+  await cdp.evaluate(`document.querySelector('.settings-back').click()`);
+  await retry(async () => { if (!(await spriteRect(cdp))) throw new Error("sprite not restored in the workbench"); });
+  results.settingRestores = true;
 
   // Right-click opens the function menu; the settings entry jumps straight
   // to the Pixie category.
@@ -544,8 +560,9 @@ try {
     results.menuHides = true;
     const row = await openSpriteToggle(second.cdp);
     await second.cdp.click(row.x, row.y);
+    await second.cdp.evaluate(`document.querySelector('.settings-back').click()`);
     await retry(async () => {
-      if (!(await second.cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]"))`))) throw new Error("sprite not re-enabled");
+      if (!(await spriteRect(second.cdp))) throw new Error("sprite not re-enabled");
     }, 8000);
     results.spriteReenabled = true;
     await second.cdp.evaluate(`document.querySelector('${pixieModeButton}').click()`);

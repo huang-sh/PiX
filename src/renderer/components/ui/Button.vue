@@ -35,7 +35,7 @@ const props = withDefaults(defineProps<Props>(), { as: "button" });
     gap: 0.5rem;
     height: 2.25rem;
     padding-inline: 0.75rem;
-    border-radius: 0.375rem;
+    border-radius: var(--radius-sm);
     background-color: var(--accent);
     color: var(--accent-foreground);
     font-size: 0.875rem;
