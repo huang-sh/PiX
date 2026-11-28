@@ -143,15 +143,24 @@ describe("desktop event routing", () => {
 
   it("reload tasks for a visible conversation when Pixie reports a change", async () => {
     const loadTasks = vi.spyOn(pixie, "loadTasks").mockResolvedValue(undefined);
+    const loadSessions = vi.spyOn(pixie, "loadSessions").mockResolvedValue(undefined);
     layout.setMode("pixie");
     pixie.snapshot = conversation("conversation-1");
     await nextTick();
     loadTasks.mockClear();
 
-    events.onEvent({ type: "pixie", payload: { type: "tasksChanged", payload: { conversationId: "conversation-2" } } });
-    events.onEvent({ type: "pixie", payload: { type: "tasksChanged", payload: { conversationId: "conversation-1" } } });
+    const changed = (conversationId: string) =>
+      events.onEvent({ type: "pixie", payload: { type: "tasksChanged", payload: { conversationId } } });
+    changed("conversation-2");
+    changed("conversation-1");
 
     expect(loadTasks).toHaveBeenCalledOnce();
+    // Every row counts its own delegations, whichever conversation changed.
+    expect(loadSessions).toHaveBeenCalledTimes(2);
+
+    layout.screen = "settings";
+    changed("conversation-1");
+    expect(loadSessions).toHaveBeenCalledTimes(2);
   });
 
   it("passes Pixie runtime events to the Pixie store and no further", () => {

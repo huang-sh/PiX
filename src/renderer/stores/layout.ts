@@ -110,6 +110,8 @@ export const useLayoutStore = defineStore("layout", {
       // Version 4 wrote 380px for anyone without a width preference.
       if (!Number.isFinite(pixieWidth) || (pixieWidth ?? 0) <= 0 || (version < 5 && pixieWidth === 380))
         delete this.layout.widths.pixie;
+      const pixieSessionWidth = this.layout.widths.pixieSession;
+      if (!Number.isFinite(pixieSessionWidth) || (pixieSessionWidth ?? 0) <= 0) delete this.layout.widths.pixieSession;
       const sprite = this.layout.pixieSprite;
       if (!sprite || !Number.isFinite(sprite.left) || !Number.isFinite(sprite.top))
         this.layout.pixieSprite = undefined;

@@ -122,7 +122,7 @@ function close(event: KeyboardEvent) {
             />
             <span class="task-copy">
               <strong>{{ row.name }}</strong>
-              <small>{{ t(`pixie.taskState.${row.state}`) }}<template v-if="row.count > 1"> · {{ t("pixie.taskCount", { n: row.count }) }}</template></small>
+              <small>{{ t(`pixie.taskState.${row.state}`) }}<template v-if="row.count > 1"> · {{ t("pixie.taskCount", { n: row.count }, row.count) }}</template></small>
             </span>
             <ChevronRight :size="13" class="task-arrow" aria-hidden="true" />
           </button>

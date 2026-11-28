@@ -96,8 +96,21 @@ export interface SessionSummary {
   running?: boolean;
   /** This conversation is the live Pixie session (Pixie listings only). */
   active?: boolean;
+  /** The project a Pixie conversation's prompt was recorded for; absent when it recorded none (Pixie listings only). */
+  project?: { id: string; name: string; cwd: string };
+  /** The conversation was recorded for a project other than the one in view, so its canvas and memory tools are unavailable there (Pixie listings only). */
+  foreign?: boolean;
+  /** The delegations a Pixie conversation dispatched (Pixie listings only). */
+  tasks?: PixieTaskCounts;
   pinned?: boolean;
   archived?: boolean;
+}
+/** What a list shows of one conversation's delegations: failed, interrupted and unconfirmed ones need a look. */
+export interface PixieTaskCounts {
+  total: number;
+  /** Queued or executing. */
+  running: number;
+  attention: number;
 }
 export interface RawSessionEntry {
   type: string;
@@ -576,7 +589,8 @@ export interface LayoutState {
   navigatorPinned?: boolean;
   /** Keep the activity bar visible; false reveals it at the left edge. */
   activityBarPinned?: boolean;
-  widths: { navigator: number; chat: number; content: number; settings: number; pixie?: number };
+  /** The Pixie widths are the user's own; unset follows the responsive default. */
+  widths: { navigator: number; chat: number; content: number; settings: number; pixie?: number; pixieSession?: number };
   /** The width chat pins widened the slot from/to, so a pinless boot restores it. */
   chatPinWidth?: { from: number; to: number };
   /** The floating Pixie sprite's pinned window position; unset = default corner. */

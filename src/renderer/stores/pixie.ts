@@ -30,6 +30,9 @@ export function registerPixiePanel(handle?: PixiePanelHandle) {
 // (and attachments) survive hiding the card.
 export type PixieDraft = Pick<ComposerDraft, "text" | "images" | "busy" | "readingImages" | "error">;
 
+/** A conversation's list title: its name, else its opening prompt. */
+export const conversationTitle = (row: SessionSummary, untitled: string) => row.name || row.firstMessage || untitled;
+
 export const usePixieStore = defineStore("pixie", {
   state: () => ({
     snapshot: undefined as SessionSnapshot | undefined,
@@ -43,6 +46,8 @@ export const usePixieStore = defineStore("pixie", {
     sessionsRequest: 0,
     /** Listing failure, kept in the sidebar so the conversation stays usable. */
     sessionsError: "",
+    /** Archived conversations rejoin the sidebar while this is on. */
+    showArchived: false,
     activity: undefined as AgentActivity | undefined,
     /** Optimistic user turn, shown until the send reply carries the real entry. */
     pending: undefined as { text: string; images?: PromptImage[]; timestamp: string; knownEntryIds: Set<string> } | undefined,
@@ -226,6 +231,27 @@ export const usePixieStore = defineStore("pixie", {
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
       }
+    },
+    // The list actions report a failure to their caller: the menu or dialog
+    // that started one owns that surface.
+    async renameSession(path: string, name: string) {
+      const snapshot = await desktop.invoke("pixie.rename", { path, name });
+      if (snapshot) this.applySnapshot(snapshot);
+      await this.loadSessions();
+    },
+    async deleteSession(path: string) {
+      const result = await desktop.invoke("pixie.delete", { path, confirmed: true });
+      if ("cancelled" in result) return;
+      if (result.snapshot) this.applySnapshot(result.snapshot);
+      await this.loadSessions();
+    },
+    async pinSession(path: string, pinned: boolean) {
+      await desktop.invoke("library.pin", { path, pinned });
+      await this.loadSessions();
+    },
+    async archiveSession(path: string, archived: boolean) {
+      await desktop.invoke("library.archiveSession", { path, archived });
+      await this.loadSessions();
     },
     // Pi events arrive re-tagged as desktop "pixie" events; the payload is
     // the runtime's agent, snapshot or notice event.

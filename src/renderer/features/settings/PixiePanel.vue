@@ -114,7 +114,7 @@ const modelRow = computed(() => rows.value.find(row => row.path === "pixie.defau
 const modelOptionsReady = computed(() => (modelRow.value?.options?.length ?? 0) > 1);
 
 function revealWorkspace() {
-  void desktop.invoke("pixie.reveal").catch(() => {});
+  void desktop.invoke("pixie.reveal", {}).catch(() => {});
 }
 
 // The prompt patch is a complete snapshot with explicit null removals —

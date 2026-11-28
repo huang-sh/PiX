@@ -152,10 +152,11 @@ const layoutState = (value: unknown): LayoutState => {
       activeTab,
     },
   };
-  if (widths.pixie !== undefined) {
-    const width = numberField(widths.pixie, "widths.pixie");
-    if (width <= 0) throw new Error("widths.pixie must be positive");
-    layout.widths.pixie = width;
+  for (const panel of ["pixie", "pixieSession"] as const) {
+    if (widths[panel] === undefined) continue;
+    const width = numberField(widths[panel], `widths.${panel}`);
+    if (width <= 0) throw new Error(`widths.${panel} must be positive`);
+    layout.widths[panel] = width;
   }
   if (v.version !== undefined) layout.version = numberField(v.version, "version");
   if (v.activityBarPinned !== undefined)
@@ -470,6 +471,9 @@ export const desktopRoutes = {
   }),
   "memory.indexes": remoteRoute<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
   "pixie.clearHistory": route<undefined, SessionSnapshot | { cancelled: true }>()("desktop", "app", empty),
+  "pixie.delete": route<{ path: string; confirmed?: boolean }, { snapshot?: SessionSnapshot } | { cancelled: true }>()("desktop", "app", (v) => {
+    return { path: str(v.path, "path"), ...(v.confirmed === true ? { confirmed: true } : {}) };
+  }),
   "pixie.ensure": route<{ prewarm?: boolean } | undefined, SessionSnapshot>()("host", "app", (v) => {
     return { prewarm: v.prewarm === true };
   }),
@@ -483,7 +487,10 @@ export const desktopRoutes = {
     };
   }),
   "pixie.reload": route<undefined, void>()("desktop", "app", empty),
-  "pixie.reveal": route<undefined, void>()("desktop", "app", empty),
+  "pixie.rename": route<{ path: string; name: string }, SessionSnapshot | null>()("desktop", "app", (v) => {
+    return { path: str(v.path, "path"), name: str(v.name, "name") };
+  }),
+  "pixie.reveal": route<{ path?: string }, void>()("desktop", "app", (v) => ({ path: str(v.path, "path", true) })),
   "pixie.send": route<({ text: string; images?: PromptImage[] } | { text?: string; images: PromptImage[] }) & {
       expectedSessionId?: string;
       provider?: string; modelId?: string; thinkingLevel?: string;

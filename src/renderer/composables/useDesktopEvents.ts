@@ -103,7 +103,10 @@ export function useDesktopEvents(deps: {
         if (wireEvent.payload.payload.destination.projectId === session.activeProjectId)
           pendingDelegation.value = wireEvent.payload.payload;
       } else if (wireEvent.payload.type === "tasksChanged") {
-        if (wireEvent.payload.payload.conversationId === visiblePixieConversation()) void pixie.loadTasks();
+        const conversationId = wireEvent.payload.payload.conversationId;
+        if (conversationId === visiblePixieConversation()) void pixie.loadTasks();
+        // Every conversation's row counts its own delegations.
+        if (visiblePixieConversation()) void pixie.loadSessions();
       } else pixie.onEvent(wireEvent.payload);
       return;
     }

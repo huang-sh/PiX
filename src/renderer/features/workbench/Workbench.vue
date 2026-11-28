@@ -7,7 +7,7 @@ import {
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Maximize2 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
-import type { DelegationDestination, PanelId, ProjectGroup } from "../../../shared/types";
+import type { DelegationDestination, PanelId, ProjectGroup, SessionSummary } from "../../../shared/types";
 import Button from "../../components/ui/Button.vue";
 import BranchContextPanel from "../branch-context/BranchContextPanel.vue";
 import GraphPanel from "../graph/GraphPanel.vue";
@@ -18,6 +18,7 @@ import PixieSessionPanel from "../pixie/PixieSessionPanel.vue";
 import WelcomeScreen from "./WelcomeScreen.vue";
 import { whenMeasured, whenPanelsSettle, whenTransitionsSettle, whenVisible, type PanelSettleTarget } from "../../lib/frame";
 import { equalSplitWidth } from "../../lib/split";
+import { usePanelResize } from "../../composables/usePanelResize";
 import { usePixieStore } from "../../stores/pixie";
 import { useLayoutStore } from "../../stores/layout";
 import { useSessionStore } from "../../stores/session";
@@ -33,6 +34,8 @@ const emit = defineEmits<{
   removeProjectSession: [record: ProjectGroup, path: string];
   forgetProject: [record: ProjectGroup];
   openDelegation: [destination: DelegationDestination];
+  renameConversation: [path: string, current: string];
+  removeConversation: [row: SessionSummary];
 }>();
 
 type PanelHandle = { collapse: () => void; expand: () => void; resize: (size: number) => void };
@@ -48,7 +51,13 @@ const PIXIE_CANVAS_MIN_WIDTH = 260;
 const PIXIE_TOOLS_MIN_WIDTH = 220;
 const shellWidth = ref(1032);
 const toolsOpen = computed(() => !layout.layout.collapsed.content);
-const pixieSessionWidth = computed(() => Math.round(Math.min(220, Math.max(160, shellWidth.value * 0.14))));
+// The conversation sidebar keeps the navigator's density until the user widens it.
+const sessionResize = usePanelResize("pixieSession", () => ({
+  minWidth: 160,
+  maxWidth: Math.max(220, Math.round(shellWidth.value * 0.32)),
+  defaultWidth: Math.round(Math.min(220, Math.max(160, shellWidth.value * 0.14))),
+}));
+const pixieSessionWidth = sessionResize.width;
 const navigatorCollapsed = computed(() => pixie.visible || layout.layout.collapsed.navigator);
 const navigatorWidth = computed(() => Math.min(420, Math.max(210, layout.layout.widths.navigator)));
 const pixieMainWidth = computed(() => shellWidth.value - pixieSessionWidth.value);
@@ -453,7 +462,13 @@ watch(() => layout.hydrated, async (hydrated) => {
 
 <template>
   <div ref="shell" class="shell" :data-mode="layout.mode" :class="{ 'panels-ready': layout.panelsSettled }">
-    <PixieSessionPanel v-if="pixie.visible" class="pixie-session-sidebar" :style="{ width: pixieSessionWidth + 'px' }" />
+    <PixieSessionPanel
+      v-if="pixie.visible"
+      class="pixie-session-sidebar"
+      :resize="sessionResize"
+      @rename-conversation="(path, current) => emit('renameConversation', path, current)"
+      @remove-conversation="emit('removeConversation', $event)"
+    />
     <div class="canvas-region">
       <Transition name="navigator" :css="layout.panelsSettled && !pixie.visible">
         <div

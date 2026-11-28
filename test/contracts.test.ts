@@ -20,6 +20,11 @@ test("layout save validates the persisted workbench shape", () => {
   assert.deepEqual(validateRouteInput("layout.save", { layout: withPixieWidth }), { layout: withPixieWidth });
   for (const pixie of [0, -1, Number.NaN, Infinity])
     assert.throws(() => validateRouteInput("layout.save", { layout: { ...layout, widths: { ...layout.widths, pixie } } }), /widths\.pixie/);
+  const withSidebarWidth = { ...layout, widths: { ...layout.widths, pixieSession: 312 } };
+  assert.deepEqual(validateRouteInput("layout.save", { layout: withSidebarWidth }), { layout: withSidebarWidth });
+  for (const pixieSession of [0, -1, Number.NaN, Infinity])
+    assert.throws(() => validateRouteInput("layout.save", { layout: { ...layout, widths: { ...layout.widths, pixieSession } } }),
+      /widths\.pixieSession/);
   assert.deepEqual(validateRouteInput("layout.save", { layout: { ...layout, pixieSize: null } }), { layout: { ...layout, pixieSize: null } });
   assert.throws(() => validateRouteInput("layout.save", { layout: { ...layout, pixieSize: { width: 0, height: 500 } } }), /pixieSize/);
   assert.throws(() =>
@@ -77,6 +82,17 @@ test("validates route inputs", () =>
   }));
 test("rejects malformed inputs", () =>
   assert.throws(() => validateRouteInput("session.open", { path: "" })));
+test("Pixie conversation routes name one saved conversation", () => {
+  assert.deepEqual(validateRouteInput("pixie.rename", { path: "/s.jsonl", name: "Plans" }), { path: "/s.jsonl", name: "Plans" });
+  for (const name of [undefined, "", " ", "\n"])
+    assert.throws(() => validateRouteInput("pixie.rename", { path: "/s.jsonl", name }), /name/);
+  assert.deepEqual(validateRouteInput("pixie.delete", { path: "/s.jsonl", confirmed: true }), { path: "/s.jsonl", confirmed: true });
+  assert.deepEqual(validateRouteInput("pixie.delete", { path: "/s.jsonl", confirmed: "yes" }), { path: "/s.jsonl" });
+  assert.throws(() => validateRouteInput("pixie.delete", { path: "" }), /path/);
+  // The workspace itself, or one conversation inside it.
+  assert.deepEqual(validateRouteInput("pixie.reveal", undefined), { path: undefined });
+  assert.deepEqual(validateRouteInput("pixie.reveal", { path: "/s.jsonl" }), { path: "/s.jsonl" });
+});
 test("session stop targets one session file", () => {
   const targeted = { path: "/same/path.jsonl", projectId: "ssh:host:/project" };
   assert.deepEqual(validateRouteInput("session.stop", targeted), targeted);

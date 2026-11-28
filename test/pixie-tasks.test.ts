@@ -16,7 +16,7 @@ const target = { project, session: "/sessions/source.jsonl" };
 const source: PixieTaskSource = { id: "user-request-1", text: "Fix login and preserve old clients", sessionId: "pixie-chat-1" };
 const command = { action: "delegate" as const, context: "canvas-1", nodeId: "turn:user",
   text: "Fix login and run the compatibility tests", purpose: "Restore login while preserving old clients", acceptance: "Login and compatibility tests pass" };
-function snapshot(requestId = "", status: "running" | "idle" = "running", runId = "run-1") {
+function snapshot(requestId = "", status: "running" | "idle" | "interrupted" = "running", runId = "run-1") {
   const entries = [
     { type: "message", id: "user", parentId: null, timestamp: "2026-11-05", message: { role: "user", content: command.text } },
     { type: "message", id: "answer", parentId: "user", timestamp: "2026-11-05", message: { role: "assistant", content: "Compatibility test failed; work is incomplete." } },
@@ -90,6 +90,40 @@ test("independent root retries find the admitted task even after the canvas move
   assert.equal(restored.existingIndependent(root, source, "another-project"), undefined);
   assert.equal((await f.journal.delegate(root, source, { ...target, session: "/another.jsonl" })).duplicate, true);
   assert.equal(f.calls.length, 1);
+});
+
+test("the conversation list counts each conversation's delegations, and a deleted conversation's are forgotten", async t => {
+  const f = setup(t);
+  const root = { ...command, nodeId: null };
+  // One canvas session takes one root, so every admission sees an idle canvas.
+  const empty = () => { f.current = { ...f.current, entries: [], projection: projectSession([], null), graph: { ...f.current.graph!, runs: [] } }; };
+  const admit = async (from: PixieTaskSource, text: string) => { empty(); return (await f.journal.delegate({ ...root, text }, from, target)).task; };
+  const end = (task: PixieTask, status: "idle" | "interrupted", error?: string) => {
+    f.current = snapshot(task.requestId, status);
+    if (error) (f.current.graph!.runs[0] as { error?: string }).error = error;
+    f.journal.observe(project, f.current);
+  };
+  const other = { ...source, id: "user-request-2", text: "Document the release", sessionId: "pixie-chat-2" };
+  await admit(source, command.text);
+  const failed = await admit(other, "Document the release");
+  end(failed, "idle", "Tests failed");
+  const interrupted = await admit(other, "Draft the announcement");
+  end(interrupted, "interrupted");
+  f.journal.addCanvas(other.sessionId, { projectId: projectId(project), sessionPath: target.session });
+
+  assert.deepEqual([...f.journal.counts()], [
+    ["pixie-chat-1", { total: 1, running: 1, attention: 0 }],
+    ["pixie-chat-2", { total: 2, running: 0, attention: 2 }],
+  ]);
+
+  f.journal.forget(other.sessionId);
+  assert.deepEqual([...f.journal.counts()], [["pixie-chat-1", { total: 1, running: 1, attention: 0 }]]);
+  const restored = new PixieTasks(f.file);
+  assert.equal(restored.list().length, 1);
+  assert.equal(restored.ownsCanvas(other.sessionId, projectId(project), target.session), false);
+  // An unknown conversation leaves the journal as it is.
+  f.journal.forget("never-existed");
+  assert.equal(restored.list().length, 1);
 });
 
 test("explicit new-session dispatch reuses this conversation’s pristine canvas and retries never recreate it", async t => {

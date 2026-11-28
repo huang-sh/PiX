@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgentControl, DelegationDestination, PixieTaskRow, ProjectInfo, SessionHistoryWindow, SessionSnapshot } from "../../shared/types.js";
+import type { AgentControl, DelegationDestination, PixieTaskCounts, PixieTaskRow, ProjectInfo, SessionHistoryWindow, SessionSnapshot } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
 import type { CanvasCommand } from "../../shared/pixie-tools.js";
 import { projectSession } from "../../shared/session.js";
@@ -211,6 +211,19 @@ export class PixieTasks {
       });
   }
 
+  /** Delegations per originating conversation, for the conversation list. */
+  counts(): Map<string, PixieTaskCounts> {
+    const counts = new Map<string, PixieTaskCounts>();
+    for (const task of this.tasks.values()) {
+      const count = counts.get(task.source.sessionId) ?? { total: 0, running: 0, attention: 0 };
+      count.total++;
+      if (task.state === "submitting" || task.state === "running") count.running++;
+      else if (task.state === "settled" ? task.error : task.state !== "cancelled") count.attention++;
+      counts.set(task.source.sessionId, count);
+    }
+    return counts;
+  }
+
   ownsCanvas(conversation: string, project: string, path: string) {
     return this.canvases.get(conversation)?.some(canvas => canvas.projectId === project && canvas.sessionPath === path) ?? false;
   }
@@ -263,6 +276,17 @@ export class PixieTasks {
     this.canvases.clear();
     this.save();
     for (const conversation of conversations) this.onChanged?.(conversation);
+  }
+
+  /** Drops a deleted conversation's delegations: no follow-up can be delivered to it anymore. */
+  forget(conversation: string) {
+    if (!this.canvases.has(conversation) && ![...this.tasks.values()].some(task => task.source.sessionId === conversation)) return;
+    for (const [id, task] of this.tasks) if (task.source.sessionId === conversation) this.tasks.delete(id);
+    const canvases = new Map(this.canvases);
+    canvases.delete(conversation);
+    this.save(canvases);
+    this.canvases = canvases;
+    this.onChanged?.(conversation);
   }
 
   existingIndependent(command: CanvasCommand, source: PixieTaskSource, project: string) {

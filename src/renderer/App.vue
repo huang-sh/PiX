@@ -9,7 +9,7 @@ import {
 import { nextTick, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { i18n } from "./i18n";
-import type { ProjectGroup } from "../shared/types";
+import type { ProjectGroup, SessionSummary } from "../shared/types";
 import { desktop } from "./api";
 import Button from "./components/ui/Button.vue";
 import CommandPalette from "./features/commands/CommandPalette.vue";
@@ -31,7 +31,7 @@ import Workbench from "./features/workbench/Workbench.vue";
 import { useLayoutStore } from "./stores/layout";
 import { useNoticeStore } from "./stores/notice";
 import { useSettingsStore } from "./stores/settings";
-import { usePixieStore } from "./stores/pixie";
+import { conversationTitle, usePixieStore } from "./stores/pixie";
 import { handleHistoryKeys, history, historyEnabled, HistoryButton, HistoryPanel, togglePanel } from "./experimental/history";
 import { useSessionStore } from "./stores/session";
 import { useWorkspaceStore } from "./stores/workspace";
@@ -65,14 +65,15 @@ const pixie = usePixieStore();
 const { t } = useI18n();
 let unsubscribe: (() => void) | undefined;
 const renameOpen = ref(false);
-const renamePath = ref("");
 const renameName = ref("");
 const renameInput = ref<HTMLInputElement>();
+// The dialog renames for whichever list asked for it.
+let renameApply: ((name: string) => Promise<void>) | undefined;
 const compactOpen = ref(false);
 const compactInstructions = ref("");
 const compactBusy = ref(false);
 const deleteOpen = ref(false);
-const deleteTarget = ref<{ record: ProjectGroup; path: string; name: string } | null>(null);
+const deleteTarget = ref<{ path: string; name: string; remove: () => Promise<void> } | null>(null);
 // macOS keeps a small titlebar inset when fullscreen hides the traffic lights
 // and has no right-side window controls (see .platform-darwin in styles/shell.css).
 const isDarwin = /Macintosh/i.test(navigator.userAgent);
@@ -101,16 +102,33 @@ async function renameProjectSession(record: ProjectGroup, path: string, current:
   await inProject(record, () => requestRename(path, current));
 }
 
+function renameConversation(path: string, current: string) {
+  return requestRename(path, current, name => pixie.renameSession(path, name));
+}
+
 async function removeProjectSession(record: ProjectGroup, path: string) {
   const item = record.sessions.find((session) => session.path === path);
-  const name = item?.name || item?.firstMessage || path;
-  // The in-app dialog replaces the native OS prompt; deleting without any
-  // confirmation remains reserved for users who turned the setting off.
+  await confirmRemoval(path, item?.name || item?.firstMessage || path, () => inProject(record, () => session.remove(path, true)));
+}
+
+async function removeConversation(row: SessionSummary) {
+  await confirmRemoval(row.path, conversationTitle(row, t("pixie.untitledConversation")), async () => {
+    try {
+      await pixie.deleteSession(row.path);
+    } catch (error) {
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
+    }
+  });
+}
+
+/** The in-app dialog replaces the native OS prompt; deleting without any
+ * confirmation remains reserved for users who turned the setting off. */
+async function confirmRemoval(path: string, name: string, remove: () => Promise<void>) {
   if (!settings.settings?.app.confirmDestructiveActions) {
-    await inProject(record, () => session.remove(path, true));
+    await remove();
     return;
   }
-  deleteTarget.value = { record, path, name };
+  deleteTarget.value = { path, name, remove };
   deleteOpen.value = true;
 }
 
@@ -119,7 +137,7 @@ async function submitDelete() {
   if (!target) return;
   deleteOpen.value = false;
   deleteTarget.value = null;
-  await inProject(target.record, () => session.remove(target.path, true));
+  await target.remove();
 }
 
 async function forgetProject(record: ProjectGroup) {
@@ -130,8 +148,8 @@ async function forgetProject(record: ProjectGroup) {
   }
 }
 
-async function requestRename(path: string, current: string) {
-  renamePath.value = path;
+async function requestRename(path: string, current: string, apply = (name: string) => session.rename(path, name)) {
+  renameApply = apply;
   renameName.value = current;
   renameOpen.value = true;
   await nextTick();
@@ -143,7 +161,7 @@ async function submitRename() {
   const name = renameName.value.trim();
   if (!name) return;
   try {
-    await session.rename(renamePath.value, name);
+    await renameApply?.(name);
     renameOpen.value = false;
   } catch (error) {
     notice.showNotice(error instanceof Error ? error.message : String(error), "error");
@@ -278,7 +296,9 @@ onBeforeUnmount(() => {
               @create-project-session="createProjectSession"
               @open-project-session="openProjectSession"
               @rename="renameProjectSession"
+              @rename-conversation="renameConversation"
               @remove-project-session="removeProjectSession"
+              @remove-conversation="removeConversation"
               @forget-project="forgetProject"
               @open-delegation="openDelegation"
             />

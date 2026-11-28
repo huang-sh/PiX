@@ -1,11 +1,11 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { PixieTasks, taskEventId, taskResult, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource, type PixieTaskTarget } from "./pixie-tasks.js";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { PIXIE_DEFAULT_TOOLS, type CanvasCommand } from "../../shared/pixie-tools.js";
 import type { DesktopEvent, PixiePromptCustomization, PixieSettings, PromptImage, ProjectInfo, RawSessionEntry, RuntimeState, SessionSnapshot, SessionSummary } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
-import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
+import type { SystemMessage } from "@earendil-works/pi-ai";
 import { parseSessionJsonl, projectSession, summarizeSession, turnNodeId } from "../../shared/session.js";
 import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../../shared/pixie-prompt.js";
 import { durableWrite } from "../durable-write.js";
@@ -47,6 +47,16 @@ async function openPixieTaskDestination(path: string, sessionId: string) {
   if (parseSessionJsonl(readFileSync(path, "utf8")).header?.id !== sessionId)
     throw new Error("Delegation source session identity changed");
   return SessionManager.open(path);
+}
+
+/** The project a conversation list names for a recorded cwd and host; a prompt recorded without one names none. */
+function conversationProject({ cwd, host }: { cwd?: string; host?: string }) {
+  if (!cwd || !host || host === "none") return undefined;
+  const remote = /^(ssh|wsl):(.+)$/.exec(host);
+  const project: ProjectInfo = { name: basename(cwd), path: cwd, ...(remote
+    ? { remote: remote[1] === "ssh" ? { kind: "ssh" as const, host: remote[2]! } : { kind: "wsl" as const, distro: remote[2]! } }
+    : {}) };
+  return { id: projectId(project), name: project.name, cwd };
 }
 
 /**
@@ -638,12 +648,36 @@ export class PixieRuntime {
     return snapshot;
   }
 
+  /** The cwd and project_host sections a conversation's prompt was recorded for. */
+  private recordedProject(entries: RawSessionEntry[]): { cwd?: string; host?: string } {
+    // Replayed as the SDK replays a prompt: a later section replaces its
+    // namesake and a null one removes it. Older entries carry no content, so
+    // this reads the sections alone.
+    const sections: Record<string, unknown> = {};
+    for (const { message } of entries) {
+      const system = message as SystemMessage | undefined;
+      if (system?.role !== "system") continue;
+      for (const [name, value] of Object.entries(system.sections ?? {})) {
+        if (value === null) delete sections[name];
+        else sections[name] = value;
+      }
+    }
+    // The SDK stores each section with its tags.
+    const section = (tag: string) => {
+      const value = sections[tag];
+      return typeof value === "string" ? new RegExp(`^<${tag}>\\n([\\s\\S]*)\\n</${tag}>$`).exec(value)?.[1] : undefined;
+    };
+    return { cwd: section("cwd"), host: section("project_host") };
+  }
+
+  /** A conversation is the project's own when its prompt recorded that project's host and cwd. */
+  private inProject(recorded: { cwd?: string; host?: string }) {
+    const project = this.project;
+    return !project || (recorded.host === project.host && (!project.cwd || recorded.cwd === project.cwd.replaceAll("\\", "/")));
+  }
+
   private matchesProject(entries: RawSessionEntry[]) {
-    if (!this.project) return true;
-    const sections = getCurrentSystemMessage(entries.flatMap(e =>
-      e.type === "message" && (e.message as SystemMessage)?.role === "system" ? [e.message as SystemMessage] : []))?.sections;
-    return sections?.project_host === `<project_host>\n${this.project.host}\n</project_host>` &&
-      (!this.project.cwd || sections.cwd === `<cwd>\n${this.project.cwd.replaceAll("\\", "/")}\n</cwd>`);
+    return this.inProject(this.recordedProject(entries));
   }
 
   /** "provider/modelId" — the first slash splits; model ids may contain more. */
@@ -848,9 +882,9 @@ export class PixieRuntime {
   }
 
   /** Parsed summaries keyed by path; a file with an unchanged mtime is not re-read. */
-  private summaryCache = new Map<string, { mtimeMs: number; summary: SessionSummary }>();
+  private summaryCache = new Map<string, { mtimeMs: number; summary: SessionSummary; recorded: { cwd?: string; host?: string } }>();
 
-  /** Every session file across the workspace's dir spellings, newest first. */
+  /** Every session file across the workspace's dir spellings, newest first, each with the project its prompt recorded. */
   private listSessionFiles(): SessionSummary[] {
     const rows: SessionSummary[] = [];
     const listed = new Set<string>();
@@ -858,12 +892,18 @@ export class PixieRuntime {
       try {
         const mtimeMs = statSync(path).mtimeMs;
         listed.add(path);
-        const cached = this.summaryCache.get(path);
-        if (cached && cached.mtimeMs === mtimeMs) { rows.push(cached.summary); continue; }
-        const x = parseSessionJsonl(readFileSync(path, "utf8"));
-        const summary = summarizeSession(path, x.header, x.entries, new Date(mtimeMs).toISOString());
-        this.summaryCache.set(path, { mtimeMs, summary });
-        rows.push(summary);
+        let cached = this.summaryCache.get(path);
+        if (!cached || cached.mtimeMs !== mtimeMs) {
+          const x = parseSessionJsonl(readFileSync(path, "utf8"));
+          cached = { mtimeMs, summary: summarizeSession(path, x.header, x.entries, new Date(mtimeMs).toISOString()),
+            recorded: this.recordedProject(x.entries) };
+          this.summaryCache.set(path, cached);
+        }
+        // Which project is in view changes without the file changing, so it is judged per listing.
+        const { recorded } = cached;
+        const project = conversationProject(recorded);
+        rows.push({ ...cached.summary, ...(project ? { project } : {}),
+          foreign: !this.inProject(recorded) || undefined });
       } catch { /* raced deletion or unreadable file */ }
     }
     for (const path of this.summaryCache.keys())
@@ -876,11 +916,8 @@ export class PixieRuntime {
     // A failed implicit boot may still be winding down when history is opened.
     if (this.starting) await this.starting.catch(() => {});
     if (this.busy) throw new Error("Stop Pixie before switching conversations");
-    const target = resolve(path);
+    const { target, header } = this.savedConversation(path);
     if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path)) throw new Error("Pixie is finishing a task in that conversation");
-    const header = isPixieSessionFile(target, pixieWorkspace()) && parseSessionJsonl(readFileSync(target, "utf8")).header;
-    if (!header)
-      throw new Error("Not a saved Pixie conversation; pixie sessions lists them");
     select?.();
     const changed = this.projectChanged;
     this.projectChanged = false;
@@ -906,6 +943,74 @@ export class PixieRuntime {
     } catch (error) {
       this.projectChanged ||= changed;
       throw error;
+    } finally { this.lifecycle = false; }
+  }
+
+  /** A saved conversation's file; anything outside Pixie's own session directories is refused. */
+  conversationPath(path: string) {
+    const target = resolve(path);
+    if (!isPixieSessionFile(target, pixieWorkspace()))
+      throw new Error("Not a saved Pixie conversation; pixie sessions lists them");
+    return target;
+  }
+
+  /** A saved conversation file with its session header. */
+  private savedConversation(path: string) {
+    const target = this.conversationPath(path);
+    return { target, header: parseSessionJsonl(readFileSync(target, "utf8")).header! };
+  }
+
+  /** Whether the worker holds a conversation file; a wedged worker counts as not holding it. */
+  private async holds(target: string) {
+    if (!this.rpc.running) return false;
+    const state = await this.rpc.request({ type: "get_state" }, 2_000).catch(() => undefined) as RpcState | undefined;
+    return Boolean(state?.sessionFile && canonicalPath(state.sessionFile) === canonicalPath(target));
+  }
+
+  /** Names a saved conversation: the worker names the one it holds, an idle file gets the rename appended. */
+  async renameSession(path: string, name: string): Promise<SessionSnapshot | undefined> {
+    if (this.starting) await this.starting.catch(() => {});
+    if (this.lifecycle) throw new Error("Pixie is changing conversations");
+    const { target } = this.savedConversation(path);
+    if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
+      throw new Error("Pixie is finishing a task in that conversation");
+    const clean = name.replace(/[\r\n]+/g, " ").trim();
+    if (!clean) throw new Error("Session name cannot be empty");
+    if (!await this.holds(target)) {
+      const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+      SessionManager.open(target).appendSessionInfo(clean);
+      return undefined;
+    }
+    await this.rpc.request({ type: "set_session_name", name: clean });
+    const snapshot = await this.snapshot();
+    // Every attached surface follows the rename, not just the caller.
+    this.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+    return snapshot;
+  }
+
+  /** Deletes one saved conversation and the follow-ups it still owes; graph agents are left alone. */
+  async deleteSession(path: string): Promise<SessionSnapshot | undefined> {
+    if (this.starting) await this.starting.catch(() => {});
+    if (this.busy) throw new Error("Stop Pixie before deleting a conversation");
+    const { target, header } = this.savedConversation(path);
+    if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
+      throw new Error("Pixie is finishing a task in that conversation");
+    // The pointer is read while its file can still vouch that it is a conversation.
+    const restored = latestSession();
+    this.lifecycle = true;
+    try {
+      let snapshot: SessionSnapshot | undefined;
+      if (await this.holds(target)) {
+        // Left on the deleted file, the worker would recreate it at its next append.
+        snapshot = await this.replaceSession();
+        this.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+      }
+      this.tasks.forget(String(header.id));
+      rmSync(target + ".canvas", { force: true });
+      rmSync(target, { force: true });
+      if (restored && canonicalPath(restored) === canonicalPath(target))
+        rmSync(join(pixieWorkspace(), "last-conversation"), { force: true });
+      return snapshot;
     } finally { this.lifecycle = false; }
   }
 

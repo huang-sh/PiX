@@ -154,6 +154,16 @@ describe("layout store", () => {
     expect(layout.layout.widths.pixie).toBe(expected);
   });
 
+  it.each([[312, 312], [Number.NaN, undefined], [0, undefined], [-1, undefined]])("restores the conversation sidebar width %s only when usable", (pixieSession, expected) => {
+    const layout = useLayoutStore();
+    const saved = structuredClone(toRaw(layout.layout));
+    saved.widths.pixieSession = pixieSession;
+
+    layout.hydrate(saved);
+
+    expect(layout.layout.widths.pixieSession).toBe(expected);
+  });
+
   it("collapses the chat panel on hydrate even when it was saved expanded", () => {
     const layout = useLayoutStore();
     layout.hydrate({

@@ -9,14 +9,15 @@ import { debugLog } from "../debug-log.js";
 import { durableWrite } from "../durable-write.js";
 import type { HostContext } from "../host-context.js";
 import { canonicalPath, pixieSessionDirs, pixieWorkspace } from "../paths.js";
+import { confirmDeletion } from "../route-confirmation.js";
 import { taskHistoryWindow } from "./pixie-tasks.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
 
 /** The controller surface Pixie's routes act on. */
-type PixieView = Pick<MainController, "pixie" | "host" | "project" | "invoke" | "platform" | "settings">;
+type PixieView = Pick<MainController, "pixie" | "host" | "project" | "invoke" | "platform" | "settings" | "library">;
 
 /** A headless canvas for terminal-driven Pixie turns: this project's session tree, no view. */
-export function headlessCanvasFor(conversation: SessionSnapshot, view: PixieView) {
+export function headlessCanvasFor(conversation: SessionSnapshot, view: Pick<PixieView, "project" | "invoke">) {
   const stateFile = conversation.session.path + ".canvas";
   const project = view.project && projectId(view.project);
   let path: string | undefined;
@@ -126,17 +127,33 @@ export function createPixieRoutes(view: PixieView) {
       return view.pixie.newSession(selectProject);
     },
     "pixie.sessions": async () => {
-      return { sessions: await view.pixie.sessions() };
+      // Pins and archives are the library's, keyed by path like a canvas session's.
+      const { pinned, archivedSessions } = view.library.marks();
+      const tasks = view.pixie.tasks.counts();
+      const sessions = (await view.pixie.sessions()).map(row => ({
+        ...row,
+        tasks: tasks.get(row.id),
+        pinned: pinned.includes(row.path) || undefined,
+        archived: archivedSessions.includes(row.path) || undefined,
+      }));
+      return { sessions };
     },
     "pixie.switchSession": async (v) => {
       return view.pixie.switchSession(v.path, selectProject);
+    },
+    "pixie.rename": async (v) => {
+      return (await view.pixie.renameSession(v.path, v.name)) ?? null;
+    },
+    "pixie.delete": async (v) => {
+      if (!await confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed)) return { cancelled: true };
+      return { snapshot: await view.pixie.deleteSession(v.path) };
     },
     "pixie.tasks": async (v) => ({ tasks: view.pixie.tasks.rows(v.conversationId) }),
     "pixie.previewPrompt": async (v) => {
       return { text: await view.pixie.promptPreview(v) };
     },
-    "pixie.reveal": async () => {
-      view.platform.showItemInFolder(pixieWorkspace());
+    "pixie.reveal": async (v) => {
+      view.platform.showItemInFolder(v.path ? view.pixie.conversationPath(v.path) : pixieWorkspace());
       return;
     },
     "pixie.clearHistory": async () => {

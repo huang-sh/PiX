@@ -11,6 +11,7 @@ import { useLayoutStore } from "../../stores/layout";
 import MessageImages from "../../components/MessageImages.vue";
 import PromptComposer from "../../components/PromptComposer.vue";
 import { useRunCommand } from "../../composables/useRunCommand";
+import { usePanelResize } from "../../composables/usePanelResize";
 import BranchHistory, { type HistoryTurn as Turn } from "../branch-context/BranchHistory.vue";
 import PixieTaskList from "./PixieTaskList.vue";
 import { registerPixiePanel, usePixieStore } from "../../stores/pixie";
@@ -45,42 +46,8 @@ let lastScrollExtent = 0;
 let scrollbarPressed = false;
 let touchGesture: { startY: number; target: EventTarget | null } | undefined;
 
-const minWidth = computed(() => props.minWidth);
-const maxWidth = computed(() => Math.max(minWidth.value, props.maxWidth));
-const clampWidth = (width: number) => Math.round(Math.min(maxWidth.value, Math.max(minWidth.value, width)));
-const panelWidth = computed(() => clampWidth(layout.layout.widths.pixie ?? props.defaultWidth));
-let widthDrag: { id: number; x: number; width: number } | undefined;
-let resizeTravel = 0, previousResizeTravel = 0;
-function startResize(event: PointerEvent) {
-  if (event.button !== 0) return;
-  previousResizeTravel = resizeTravel;
-  resizeTravel = 0;
-  widthDrag = { id: event.pointerId, x: event.clientX, width: panelWidth.value };
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-}
-function moveResize(event: PointerEvent) {
-  if (!widthDrag || event.pointerId !== widthDrag.id) return;
-  resizeTravel = Math.max(resizeTravel, Math.abs(event.clientX - widthDrag.x));
-  layout.layout.widths.pixie = clampWidth(widthDrag.width + event.clientX - widthDrag.x);
-}
-function finishResize() {
-  if (!widthDrag) return;
-  widthDrag = undefined;
-  void layout.save();
-}
-function resizeWithKeyboard(event: KeyboardEvent) {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  layout.layout.widths.pixie = event.key === "Home" ? minWidth.value
-    : event.key === "End" ? maxWidth.value
-    : clampWidth(panelWidth.value + (event.key === "ArrowLeft" ? -10 : 10));
-  void layout.save();
-}
-function resetWidth() {
-  if (resizeTravel > 4 || previousResizeTravel > 4) return;
-  delete layout.layout.widths.pixie;
-  void layout.save();
-}
+const { width: panelWidth, minWidth, maxWidth, start: startResize, move: moveResize, finish: finishResize,
+  keyboard: resizeWithKeyboard, reset: resetWidth } = usePanelResize("pixie", () => props);
 
 // Keep the transcript above the composer, including while a turn is running.
 const messages = computed(() => pixie.snapshot?.projection.messages ?? []);

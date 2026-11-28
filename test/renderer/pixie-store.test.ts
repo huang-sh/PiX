@@ -310,4 +310,79 @@ describe("pixie store", () => {
 
     expect(pixie.sessions).toEqual([row]);
   });
+
+  it("renames the live conversation, follows its new name and refreshes the list", async () => {
+    const pixie = usePixieStore();
+    const live = snapshot("a1");
+    pixie.applySnapshot(live);
+    const renamed = { ...live, session: { ...live.session, name: "Plans" } };
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+      if (route === "pixie.rename") return renamed;
+      expect(route).toBe("pixie.sessions");
+      return { sessions: [{ ...renamed.session, tasks: { total: 2, running: 0, attention: 1 } }] };
+    });
+
+    await pixie.renameSession(live.session.path, "Plans");
+
+    expect(invoke).toHaveBeenCalledWith("pixie.rename", { path: "pixie.jsonl", name: "Plans" });
+    expect(pixie.snapshot?.session.name).toBe("Plans");
+    expect(pixie.sessions[0]).toMatchObject({ name: "Plans", tasks: { total: 2, running: 0, attention: 1 } });
+  });
+
+  it("renaming an idle conversation only refreshes the list, and a refusal reaches the caller", async () => {
+    const pixie = usePixieStore();
+    pixie.applySnapshot(snapshot("a1"));
+    vi.spyOn(desktop, "invoke").mockImplementation(async route =>
+      route === "pixie.rename" ? null : { sessions: [{ ...snapshot("a1").session, name: "Idle" }] });
+
+    await pixie.renameSession("/idle.jsonl", "Idle");
+
+    expect(pixie.snapshot?.session.name).toBeUndefined();
+    expect(pixie.sessions[0]?.name).toBe("Idle");
+
+    vi.spyOn(desktop, "invoke").mockRejectedValue(new Error("Pixie is changing conversations"));
+    await expect(pixie.renameSession("/idle.jsonl", "Again")).rejects.toThrow("changing conversations");
+  });
+
+  it("deleting a conversation follows the worker to the fresh one it starts", async () => {
+    const pixie = usePixieStore();
+    pixie.applySnapshot(snapshot("a1"));
+    const fresh = snapshot("a1");
+    fresh.session.id = "fresh-conversation";
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route =>
+      route === "pixie.delete" ? { snapshot: fresh } : { sessions: [] });
+
+    await pixie.deleteSession("pixie.jsonl");
+
+    expect(invoke).toHaveBeenCalledWith("pixie.delete", { path: "pixie.jsonl", confirmed: true });
+    expect(pixie.snapshot?.session.id).toBe("fresh-conversation");
+    expect(pixie.sessions).toEqual([]);
+
+    // A confirmation the host declined leaves the open conversation as it is.
+    vi.spyOn(desktop, "invoke").mockResolvedValue({ cancelled: true });
+    await pixie.deleteSession("pixie.jsonl");
+    expect(pixie.snapshot?.session.id).toBe("fresh-conversation");
+  });
+
+  it("pins and archives through the library and shows the marks on the refreshed list", async () => {
+    const pixie = usePixieStore();
+    const row = snapshot("a1").session;
+    const marks: { pinned?: boolean; archived?: boolean } = {};
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+      if (route === "library.pin") marks.pinned = true;
+      if (route === "library.archiveSession") marks.archived = true;
+      return { sessions: [{ ...row, ...marks }] };
+    });
+    invoke.mockClear();
+
+    await pixie.pinSession("pixie.jsonl", true);
+    // Each mark is confirmed by a fresh list.
+    expect(invoke.mock.calls).toEqual([["library.pin", { path: "pixie.jsonl", pinned: true }], ["pixie.sessions"]]);
+    expect(pixie.sessions[0]).toMatchObject({ pinned: true });
+    expect(pixie.sessions[0]).not.toHaveProperty("archived");
+
+    await pixie.archiveSession("pixie.jsonl", true);
+    expect(invoke.mock.calls.slice(2)).toEqual([["library.archiveSession", { path: "pixie.jsonl", archived: true }], ["pixie.sessions"]]);
+    expect(pixie.sessions[0]).toMatchObject({ pinned: true, archived: true });
+  });
 });
