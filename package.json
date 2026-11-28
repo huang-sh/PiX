@@ -60,8 +60,8 @@
     "test:cli:package": "npm run build:cli && node test/cli-package-test.mjs",
     "test:installation": "node --test test/packaged-cli-test.mjs test/linux-install-hooks.test.mjs test/windows-cli-path.test.mjs test/prune-dev-artifacts.test.mjs",
     "lint": "eslint src scripts test bin \"*.config.{ts,mjs}\"",
-    "format": "prettier --write .",
-    "format:check": "prettier --check eslint.config.mjs .prettierrc.json scripts/build-test-runtime.mjs test/lib/gui-cdp.mjs test/lib/gui-electron.mjs test/lib/pixie-cdp.mjs test/gui-cdp.test.mjs test/manual/README.md",
+    "format": "prettier --write . && prettier --write .",
+    "format:check": "prettier --check .",
     "build:test": "node scripts/build-test-runtime.mjs",
     "test:node": "npm run build:test && node --test \"out-test/test/*.test.js\" test/gui-test-process.test.mjs test/gui-cdp.test.mjs"
   },

@@ -69,9 +69,9 @@ usually a module in the wrong layer. What each subsystem does is described in
 `npm run typecheck` also checks the Node test sources. CI runs it in the quality job.
 
 ESLint checks TypeScript, Vue and JavaScript and enforces the imports described under
-[Layering](#layering). Use `npm run format` to format the repository or
-`npx prettier --write <files>` for individual changes. CI checks formatting on the
-tooling files covered by `npm run format:check`.
+[Layering](#layering). Run `npx prettier --write <files>` on the files you change, or
+`npm run format` for the whole repository; both write twice because a few files only
+settle on the second pass. CI checks every file with `npm run format:check`.
 
 See [manual test scenarios](test/manual/README.md) for live-model runs, benchmarks
 and desktop reproduction scripts.

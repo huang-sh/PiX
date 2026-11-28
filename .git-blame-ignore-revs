@@ -1,0 +1,4 @@
+# Commits that only move code around. Git skips them in `blame` and `annotate` once
+# blame.ignoreRevsFile points here:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+032518268a586d0a20d53d3fc39c066f7eb1c28a
