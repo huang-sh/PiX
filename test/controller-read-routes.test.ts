@@ -401,7 +401,7 @@ test("remote session preparation uses the host even when the same absolute path 
   writeFileSync(path, "local");
   controller["setViewedProject"]({ name: "work", path: project, remote: { kind: "ssh", host: "example" } });
   await assert.rejects(controller.invoke("session.prepare", { path }), /unavailable/);
-  t.mock.getter(controller, "wsl", () => ({} as NonNullable<typeof controller.wsl>));
+  t.mock.getter(controller, "remoteClient", () => ({} as NonNullable<typeof controller.remoteClient>));
   // The pooled workspace in view, with a host that answers the forwarded route itself.
   const remote = {
     project: controller.project!, settings: controller.settings.bundle(),

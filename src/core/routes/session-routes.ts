@@ -18,7 +18,7 @@ import { forwardRemoteRoute, migratesSession } from "./remote-routes.js";
 import { confirmDeletion } from "../route-confirmation.js";
 import { managedSessionFile, SessionFiles } from "../session/session-files.js";
 import type { SessionEntry } from "../session/session-registry.js";
-import type { WslHostClient } from "../remote/wsl-host-client.js";
+import type { RemoteHostClient } from "../remote/remote-host-client.js";
 
 /**
  * A read-only snapshot of a session file and its branch sidecar, for a view
@@ -40,13 +40,13 @@ export function fallback(path: string, files: SessionFiles, warn?: (message: str
 
 type SessionView = Pick<MainController,
   "activeEntry" | "current" | "emit" | "entryFor" | "files" | "host" | "platform" | "pool" | "progress" | "project" | "projectGroups" | "projectRuntime"
-  | "registry" | "rememberProject" | "rememberSnapshot" | "remotePool" | "sessions" | "settings" | "sharedView" | "viewRequest" | "wsl">;
+  | "registry" | "rememberProject" | "rememberSnapshot" | "remotePool" | "sessions" | "settings" | "sharedView" | "viewRequest" | "remoteClient">;
 
 /** Session and agent routes: the view's own domain, served through its registry and the runtimes. */
 export function createSessionRoutes(view: SessionView) {
   /** Entries read from the remote host's history, for the images a windowed snapshot no longer holds. */
   let remoteImages: {
-    client: WslHostClient; session: string; epoch?: string; source?: WeakRef<SessionSnapshot>; bytes: number;
+    client: RemoteHostClient; session: string; epoch?: string; source?: WeakRef<SessionSnapshot>; bytes: number;
     entries: Map<string, { promise: Promise<RawSessionEntry | undefined>; bytes: number }>;
   } | undefined;
   /** Keeps a background project's own history in step with what happened to one of its sessions. */
@@ -69,7 +69,7 @@ export function createSessionRoutes(view: SessionView) {
   /** Older hosts expose image bytes through history pages. Share that read
    * across thumbnails/full-size views and all images in the same message. */
   const remoteImageEntry = async (snapshot: SessionSnapshot, entryId: string) => {
-    const client = view.wsl!;
+    const client = view.remoteClient!;
     const sameHistory = (other?: SessionSnapshot) => other?.session.path === snapshot.session.path
       && (snapshot.graph?.epoch ? other.graph?.epoch === snapshot.graph.epoch : other === snapshot);
     let cache = remoteImages;
@@ -78,7 +78,7 @@ export function createSessionRoutes(view: SessionView) {
       || (!epoch && cache.source?.deref() !== snapshot))
       remoteImages = cache = { client, session: snapshot.session.path, epoch,
         source: epoch ? undefined : new WeakRef(snapshot), bytes: 0, entries: new Map() };
-    const valid = () => view.wsl === client && sameHistory(view.current);
+    const valid = () => view.remoteClient === client && sameHistory(view.current);
     let item = cache.entries.get(entryId);
     if (item) { cache.entries.delete(entryId); cache.entries.set(entryId, item); }
     else {
@@ -242,7 +242,7 @@ export function createSessionRoutes(view: SessionView) {
       // The snapshot's entries are a bounded window; the runtime holds the rest.
       let record = entry?.runtime?.entryById(v.entryId)
         ?? snapshot.entries.find(item => item.id === v.entryId);
-      if (!record && current && view.wsl) record = await remoteImageEntry(snapshot, v.entryId);
+      if (!record && current && view.remoteClient) record = await remoteImageEntry(snapshot, v.entryId);
       const message = record?.message as { content?: unknown } | undefined;
       const image = Array.isArray(message?.content) ? message.content[v.index] : undefined;
       if (!isPromptImage(image)) throw new Error("Image unavailable; reopen the session and try again");

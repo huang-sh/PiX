@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, ref, shallowReactive, toRaw, watch, type Ref
 import { useI18n } from "vue-i18n";
 import { OPTIONAL_NODE_CARD_FIELDS } from "../../../shared/node-card";
 import { SHORTCUTS } from "../../../shared/shortcuts";
-import { normalizeTheme } from "../../../shared/theme";
+import { normalizeTheme, THEME_IDS } from "../../../shared/theme";
 import type { SettingsBundle } from "../../../shared/types";
 import { historyEnabled } from "../../experimental/history";
 import { applyDiff, settingsDiff } from "../../lib/settings-diff";
@@ -164,7 +164,7 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
         ];
       case "appearance":
         return [
-          { path: "theme", label: "settings.rows.theme", scope: "app", group: "interface", type: "select", control: "theme", options: ["system", "light", "dark", "teal", "peach", "paper", "graphite"] },
+          { path: "theme", label: "settings.rows.theme", scope: "app", group: "interface", type: "select", control: "theme", options: ["system", ...THEME_IDS] },
           { path: "density", label: "settings.rows.density", scope: "app", group: "interface", type: "select", control: "segmented", options: ["comfortable", "compact"] },
           { path: "canvasDotGrid", label: "settings.rows.canvasDotGrid", scope: "app", group: "canvas", type: "check", fallback: true, description: "settings.rows.canvasDotGridDesc" },
           { path: "canvasDotGridSpacing", label: "settings.rows.canvasDotGridSpacing", scope: "app", group: "canvas", type: "number", control: "slider", fallback: 24, min: 8, max: 96, unit: "px", description: "settings.rows.canvasDotGridSpacingDesc" },

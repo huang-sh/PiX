@@ -11,7 +11,7 @@ import { WebSocketServer } from "ws";
 import { connectLocalHost, HostClient, localHostInstallInProgress, localHostStatus, releaseInstallReservation, reserveLocalHostForInstall, restartLocalHost, stopLocalHost, withStoppedLocalHost } from "../src/host/client.js";
 import { headlessPlatform, serveLocalHost } from "../src/host/local-host.js";
 import { RemoteWorkspacePool } from "../src/core/remote/remote-pool.js";
-import { WslHostClient } from "../src/core/remote/wsl-host-client.js";
+import { RemoteHostClient } from "../src/core/remote/remote-host-client.js";
 import { GitService } from "../src/core/git-service.js";
 import { offerMacInstall } from "../src/electron/mac-install.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress } from "../src/shared/host-protocol.js";
@@ -536,7 +536,7 @@ test("remote workspace browsing counts as a connection before the project is com
       activity: async () => ({ running: 1, pending: false, commands: 0, terminals: 0, terminalUnknown: 0 }),
       dispose: async () => { remote.connected = false; return false; },
     };
-    t.mock.method(WslHostClient, "connectSsh", async () => remote as never);
+    t.mock.method(RemoteHostClient, "connectSsh", async () => remote as never);
     try {
       await desktop.invoke("ssh.connect", { host: "fixture", cwd: "/browsing", browse: true });
       const state = await localHostStatus();

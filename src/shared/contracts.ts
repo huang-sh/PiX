@@ -22,7 +22,7 @@ import { CUSTOM_MODEL_APIS, PANEL_IDS, UTILITY_TABS } from "./types.js";
 import { INSTALLABLE_PACKAGE_SOURCES } from "./extensions.js";
 import { validatePromptImages } from "./images.js";
 import { MAX_SKILL_BYTES } from "./skills.js";
-import type { ThemePreference } from "./theme.js";
+import { THEME_PREFERENCES, type ThemePreference } from "./theme.js";
 import type { GraphRequestStatus } from "./request-status.js";
 import { usageDateBounds } from "./usage.js";
 const obj = (value: unknown): Record<string, unknown> => {
@@ -226,6 +226,7 @@ const oneOf = <T extends string>(value: unknown, allowed: readonly T[], message:
   if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) throw new Error(message);
   return value as T;
 };
+const themePreference = (value: unknown) => oneOf(value, THEME_PREFERENCES, `theme must be ${THEME_PREFERENCES.join(", ")}`);
 const graphInput = (v: Payload) => ({ graphId: str(v.graphId, "graphId") });
 const entryInput = (v: Payload) => ({ entryId: str(v.entryId, "entryId") });
 const enabledInput = (v: Payload) => ({ enabled: v.enabled === true });
@@ -424,73 +425,43 @@ export const desktopRoutes = {
   "agent.control": remoteRoute<AgentControl, unknown>()("forward", "app", controlInput),
   "app.bootstrap": route<undefined, BootstrapData>()("desktop", "app", empty),
   "app.forgetProject": route<{ id: string }, ProjectGroup[]>()("desktop", "app", idInput),
-  "app.hostRestart": route<{ id: string; force: boolean }, { stopped: boolean }>()("client", "app", v => ({ id: str(v.id, "id"), force: booleanField(v.force, "force") })),
+  "app.hostRestart": route<{ id: string; force: boolean }, { stopped: boolean }>()("client", "app", (v) => ({ id: str(v.id, "id"), force: booleanField(v.force, "force") })),
   "app.hostStatus": route<undefined, HostConnectionState>()("client", "app", empty),
   "app.openConfigDirectory": route<undefined, { ok: boolean }>()("client", "app", empty),
-  "app.openExternal": route<{ url: string }, { ok: boolean }>()("desktop", "app", (v) => {
-    return { url: externalUrl(v.url) };
-  }),
-  "app.openFileLink": route<{ href: string }, void>()("desktop", "app", (v) => {
-    return { href: str(v.href, "href") };
-  }),
+  "app.openExternal": route<{ url: string }, { ok: boolean }>()("desktop", "app", (v) => ({ url: externalUrl(v.url) })),
+  "app.openFileLink": route<{ href: string }, void>()("desktop", "app", (v) => ({ href: str(v.href, "href") })),
   "app.openPath": route<{ path: string }, void>()("desktop", "app", pathInput),
   "app.openProject": route<{ id: string }, BootstrapData>()("desktop", "app", idInput),
   "app.openWith": route<{ path: string }, void>()("desktop", "app", pathInput),
-  "app.openWithApp": route<{ path: string; appId: string }, void>()("desktop", "app", (v) => {
-    return { path: str(v.path, "path"), appId: str(v.appId, "appId") };
-  }),
+  "app.openWithApp": route<{ path: string; appId: string }, void>()("desktop", "app", (v) => ({ path: str(v.path, "path"), appId: str(v.appId, "appId") })),
   "app.openWithApps": route<{ path: string }, { id: string; name: string }[]>()("desktop", "app", pathInput),
   "app.pickProject": route<undefined, BootstrapData | null>()("desktop", "app", empty),
   "app.quit": route<undefined, { ok: boolean }>()("client", "app", empty),
   "app.revealLogs": route<undefined, { ok: boolean }>()("client", "app", empty),
-  "app.revealSession": route<{ id: string; path: string }, void>()("desktop", "app", (v) => {
-    return { id: str(v.id, "id"), path: str(v.path, "path") };
-  }),
-  "canvas.respond": route<{ id: string; result?: unknown; error?: string }, { ok: boolean }>()("client", "app", v => ({ id: str(v.id, "id"), result: v.result, error: str(v.error, "error", true) })),
-  "changes.read": remoteRoute<{ session: string; ref: string }, string>()("forward", "project", (v) => {
-    return { session: str(v.session, "session"), ref: str(v.ref, "ref") };
-  }),
+  "app.revealSession": route<{ id: string; path: string }, void>()("desktop", "app", (v) => ({ id: str(v.id, "id"), path: str(v.path, "path") })),
+  "canvas.respond": route<{ id: string; result?: unknown; error?: string }, { ok: boolean }>()("client", "app", (v) => ({ id: str(v.id, "id"), result: v.result, error: str(v.error, "error", true) })),
+  "changes.read": remoteRoute<{ session: string; ref: string }, string>()("forward", "project", (v) => ({ session: str(v.session, "session"), ref: str(v.ref, "ref") })),
   "git.branches": remoteRoute<undefined, string[]>()("forward", "project", empty),
-  "git.diff": remoteRoute<{ path?: string; staged?: boolean } | undefined, string>()("forward", "project", (v) => {
-    return { path: str(v.path, "path", true), staged: v.staged === true };
-  }),
+  "git.diff": remoteRoute<{ path?: string; staged?: boolean } | undefined, string>()("forward", "project", (v) => ({ path: str(v.path, "path", true), staged: v.staged === true })),
   "git.status": remoteRoute<undefined, GitStatus>()("forward", "project", empty),
-  "git.switch": remoteRoute<{ cwd: string; branch: string }, GitStatus>()("forward", "project", (v) => {
-    return { branch: str(v.branch, "branch"), cwd: str(v.cwd, "cwd") };
-  }),
-  "layout.save": route<{ layout: LayoutState }, { ok: boolean }>()("desktop", "app", (v) => {
-    return { layout: layoutState(v.layout) };
-  }),
-  "library.archiveProject": route<{ id: string; archived: boolean }, LibraryResult>()("desktop", "app", (v) => {
-    return { id: str(v.id, "id"), archived: v.archived === true };
-  }),
-  "library.archiveSession": route<{ path: string; archived: boolean }, LibraryResult>()("desktop", "app", (v) => {
-    return { path: str(v.path, "path"), archived: v.archived === true };
-  }),
-  "library.pin": route<{ path: string; pinned: boolean }, LibraryResult>()("desktop", "app", (v) => {
-    return { path: str(v.path, "path"), pinned: v.pinned === true };
-  }),
+  "git.switch": remoteRoute<{ cwd: string; branch: string }, GitStatus>()("forward", "project", (v) => ({ branch: str(v.branch, "branch"), cwd: str(v.cwd, "cwd") })),
+  "layout.save": route<{ layout: LayoutState }, { ok: boolean }>()("desktop", "app", (v) => ({ layout: layoutState(v.layout) })),
+  "library.archiveProject": route<{ id: string; archived: boolean }, LibraryResult>()("desktop", "app", (v) => ({ id: str(v.id, "id"), archived: v.archived === true })),
+  "library.archiveSession": route<{ path: string; archived: boolean }, LibraryResult>()("desktop", "app", (v) => ({ path: str(v.path, "path"), archived: v.archived === true })),
+  "library.pin": route<{ path: string; pinned: boolean }, LibraryResult>()("desktop", "app", (v) => ({ path: str(v.path, "path"), pinned: v.pinned === true })),
   "memory.indexes": remoteRoute<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
   "pixie.clearHistory": route<undefined, SessionSnapshot | { cancelled: true }>()("desktop", "app", empty),
-  "pixie.delete": route<{ path: string; confirmed?: boolean }, { snapshot?: SessionSnapshot } | { cancelled: true }>()("desktop", "app", (v) => {
-    return { path: str(v.path, "path"), ...(v.confirmed === true ? { confirmed: true } : {}) };
-  }),
-  "pixie.ensure": route<{ prewarm?: boolean } | undefined, SessionSnapshot>()("host", "app", (v) => {
-    return { prewarm: v.prewarm === true };
-  }),
+  "pixie.delete": route<{ path: string; confirmed?: boolean }, { snapshot?: SessionSnapshot } | { cancelled: true }>()("desktop", "app", (v) => ({ path: str(v.path, "path"), ...(v.confirmed === true ? { confirmed: true } : {}) })),
+  "pixie.ensure": route<{ prewarm?: boolean } | undefined, SessionSnapshot>()("host", "app", (v) => ({ prewarm: v.prewarm === true })),
   "pixie.newSession": route<undefined, SessionSnapshot>()("host", "app", empty),
-  "pixie.previewPrompt": route<PixiePromptCustomization | undefined, { text: string }>()("desktop", "app", (v) => {
-    return {
-      identity: str(v.identity, "identity", true),
-      rules: str(v.rules, "rules", true),
-      docs: str(v.docs, "docs", true),
-      full: str(v.full, "full", true),
-    };
-  }),
+  "pixie.previewPrompt": route<PixiePromptCustomization | undefined, { text: string }>()("desktop", "app", (v) => ({
+    identity: str(v.identity, "identity", true),
+    rules: str(v.rules, "rules", true),
+    docs: str(v.docs, "docs", true),
+    full: str(v.full, "full", true),
+  })),
   "pixie.reload": route<undefined, void>()("desktop", "app", empty),
-  "pixie.rename": route<{ path: string; name: string }, SessionSnapshot | null>()("desktop", "app", (v) => {
-    return { path: str(v.path, "path"), name: str(v.name, "name") };
-  }),
+  "pixie.rename": route<{ path: string; name: string }, SessionSnapshot | null>()("desktop", "app", (v) => ({ path: str(v.path, "path"), name: str(v.name, "name") })),
   "pixie.reveal": route<{ path?: string }, void>()("desktop", "app", (v) => ({ path: str(v.path, "path", true) })),
   "pixie.send": route<({ text: string; images?: PromptImage[] } | { text?: string; images: PromptImage[] }) & {
       expectedSessionId?: string;
@@ -514,7 +485,7 @@ export const desktopRoutes = {
   "pixie.sessions": route<undefined, { sessions: SessionSummary[] }>()("desktop", "app", empty),
   "pixie.stop": route<undefined, void>()("host", "app", empty),
   "pixie.switchSession": route<{ path: string }, SessionSnapshot>()("desktop", "app", pathInput),
-  "pixie.tasks": route<{ conversationId: string } | undefined, { tasks: PixieTaskRow[] }>()("host", "app", v =>
+  "pixie.tasks": route<{ conversationId: string } | undefined, { tasks: PixieTaskRow[] }>()("host", "app", (v) =>
     ({ conversationId: v.conversationId === undefined ? undefined : str(v.conversationId, "conversationId") })),
   "remote.cancel": route<undefined, { cancelled: boolean }>()("desktop", "app", empty),
   "remote.deployed": route<undefined, DeployedWorkspace[]>()("desktop", "app", empty),
@@ -527,16 +498,14 @@ export const desktopRoutes = {
     return { session: str(v.session, "session"), leafId, limit: integer(v.limit, "limit", 1, 500),
       bytes: integer(v.bytes, "bytes", 4 << 20, 64 << 20), ...(v.cold === true ? { cold: true as const } : {}) };
   }),
-  "session.delete": remoteRoute<{ path: string; confirmed?: boolean; pristineOnly?: boolean }, { sessions: SessionSummary[]; cancelled?: true; skipped?: true }>()("forward", "project", (v) => {
-    return {
-      path: str(v.path, "path"),
-      // Set when the renderer already collected an in-app confirmation.
-      ...(v.confirmed === true ? { confirmed: true } : {}),
-      // Set by undo of "create session": refuse to unlink a file that
-      // grew message entries behind the journal's back.
-      ...(v.pristineOnly === true ? { pristineOnly: true } : {}),
-    };
-  }),
+  "session.delete": remoteRoute<{ path: string; confirmed?: boolean; pristineOnly?: boolean }, { sessions: SessionSummary[]; cancelled?: true; skipped?: true }>()("forward", "project", (v) => ({
+    path: str(v.path, "path"),
+    // Set when the renderer already collected an in-app confirmation.
+    ...(v.confirmed === true ? { confirmed: true } : {}),
+    // Set by undo of "create session": refuse to unlink a file that
+    // grew message entries behind the journal's back.
+    ...(v.pristineOnly === true ? { pristineOnly: true } : {}),
+  })),
   "session.image": route<ImageReference & { thumbnail?: boolean }, PromptImage>()("desktop", "app", (v) => {
     const digest = str(v.digest, "digest", true);
     if (digest !== undefined && !/^[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid image digest");
@@ -545,30 +514,21 @@ export const desktopRoutes = {
   }),
   "session.import": route<undefined, { imported: string; sessions: SessionSummary[] } | null>()("desktop", "project", empty),
   "session.list": remoteRoute<undefined, SessionSummary[]>()("forward", "project", empty),
-  "session.open": remoteRoute<{ path: string; projectOnly?: boolean }, SessionSnapshot>()("forward", "project", (v) => {
-    return { path: str(v.path, "path"), ...(v.projectOnly === true ? { projectOnly: true } : {}) };
-  }),
+  "session.open": remoteRoute<{ path: string; projectOnly?: boolean }, SessionSnapshot>()("forward", "project", (v) => ({ path: str(v.path, "path"), ...(v.projectOnly === true ? { projectOnly: true } : {}) })),
   "session.prepare": remoteRoute<{ path: string }, { path: string }>()("forward", "localProject", pathInput),
-  "session.requestStatus": remoteRoute<{ session: string; requestId: string }, GraphRequestStatus | undefined>()("forward", "localProject", v => ({
+  "session.requestStatus": remoteRoute<{ session: string; requestId: string }, GraphRequestStatus | undefined>()("forward", "localProject", (v) => ({
     session: str(v.session, "session"), requestId: str(v.requestId, "requestId"),
   })),
-  "session.prompts": remoteRoute<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => {
-    return { session: str(v.session, "session") };
-  }),
-  "session.rename": remoteRoute<{ path: string; name: string }, { sessions: SessionSummary[]; current?: SessionSnapshot }>()("forward", "project", (v) => {
-    return { path: str(v.path, "path"), name: str(v.name, "name") };
-  }),
-  "session.search": remoteRoute<{ session: string; query: string }, { nodeIds: string[] }>()("forward", "app", (v) => {
-    return { session: str(v.session, "session"), query: str(v.query, "query") };
-  }),
+  "session.prompts": remoteRoute<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => ({ session: str(v.session, "session") })),
+  "session.rename": remoteRoute<{ path: string; name: string }, { sessions: SessionSummary[]; current?: SessionSnapshot }>()("forward", "project", (v) => ({ path: str(v.path, "path"), name: str(v.name, "name") })),
+  "session.search": remoteRoute<{ session: string; query: string }, { nodeIds: string[] }>()("forward", "app", (v) => ({ session: str(v.session, "session"), query: str(v.query, "query") })),
   "session.snapshot": remoteRoute<undefined, SessionSnapshot | undefined>()("forward", "app", empty),
-  "session.stop": remoteRoute<{ path: string; projectId?: string }, { stopped: boolean }>()("host", "app", (v) => {
-    return { path: str(v.path, "path"),
-      ...(v.projectId === undefined ? {} : { projectId: str(v.projectId, "projectId") }),
-    };
-  }),
+  "session.stop": remoteRoute<{ path: string; projectId?: string }, { stopped: boolean }>()("host", "app", (v) => ({
+    path: str(v.path, "path"),
+    ...(v.projectId === undefined ? {} : { projectId: str(v.projectId, "projectId") }),
+  })),
   "settings.get": remoteRoute<undefined, SettingsBundle>()("forward", "app", empty),
-  "settings.reset": remoteRoute<{ scope: SettingsScope }, SettingsBundle>()("forward", "app", v => ({ scope: settingsScope(v.scope) })),
+  "settings.reset": remoteRoute<{ scope: SettingsScope }, SettingsBundle>()("forward", "app", (v) => ({ scope: settingsScope(v.scope) })),
   "settings.update": remoteRoute<{ scope: SettingsScope; patch: Record<string, unknown> }, SettingsBundle>()("forward", "app", (v) => {
     const patch = obj(v.patch);
     if (Object.hasOwn(patch, "conversationArchive")) {
@@ -582,59 +542,39 @@ export const desktopRoutes = {
           throw new Error("conversationArchive.model must be session or provider/modelId");
       }
     }
-    if (v.scope !== "project" && v.scope !== "global" && Object.hasOwn(patch, "theme") &&
-        patch.theme !== "light" && patch.theme !== "dark" && patch.theme !== "system" && patch.theme !== "teal" && patch.theme !== "peach" && patch.theme !== "paper" && patch.theme !== "graphite")
-      throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
+    if (v.scope !== "project" && v.scope !== "global" && Object.hasOwn(patch, "theme")) themePreference(patch.theme);
     return { scope: settingsScope(v.scope), patch };
   }),
   "shell.abort": remoteRoute<{ id: string }, { aborted: boolean }>()("forward", "project", idInput),
-  "shell.run": remoteRoute<{ command: string; confirmed?: boolean }, ShellResult>()("forward", "project", (v) => {
-    return {
-      command: str(v.command, "command"),
-      // The desktop's decision, for a host that has nobody to ask.
-      ...(v.confirmed === true ? { confirmed: true } : {}),
-    };
-  }),
-  "ssh.connect": route<{ host: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => {
-    return {
-      host: str(v.host, "host"),
-      cwd: str(v.cwd, "cwd"),
-      ...(v.browse === true ? { browse: true } : {}),
-    };
-  }),
+  "shell.run": remoteRoute<{ command: string; confirmed?: boolean }, ShellResult>()("forward", "project", (v) => ({
+    command: str(v.command, "command"),
+    // The desktop's decision, for a host that has nobody to ask.
+    ...(v.confirmed === true ? { confirmed: true } : {}),
+  })),
+  "ssh.connect": route<{ host: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => ({
+    host: str(v.host, "host"),
+    cwd: str(v.cwd, "cwd"),
+    ...(v.browse === true ? { browse: true } : {}),
+  })),
   "ssh.list": route<undefined, string[]>()("desktop", "app", empty),
-  "terminal.create": remoteRoute<{ cols: number; rows: number }, TerminalSession>()("forward", "project", (v) => {
-    return {
-      cols: integer(v.cols, "cols", 2, 500),
-      rows: integer(v.rows, "rows", 1, 200),
-    };
-  }),
+  "terminal.create": remoteRoute<{ cols: number; rows: number }, TerminalSession>()("forward", "project", (v) => ({
+    cols: integer(v.cols, "cols", 2, 500),
+    rows: integer(v.rows, "rows", 1, 200),
+  })),
   "terminal.kill": remoteRoute<{ id: string }, { killed: boolean }>()("forward", "project", idInput),
-  "terminal.resize": remoteRoute<{ id: string; cols: number; rows: number }, { ok: boolean }>()("forward", "project", (v) => {
-    return {
-      id: str(v.id, "id"),
-      cols: integer(v.cols, "cols", 2, 500),
-      rows: integer(v.rows, "rows", 1, 200),
-    };
-  }),
-  "terminal.write": remoteRoute<{ id: string; data: string }, { ok: boolean }>()("forward", "project", (v) => {
-    return {
-      id: str(v.id, "id"),
-      data: str(v.data, "data", true) ?? "",
-    };
-  }),
-  "theme.syncOverlay": route<{ theme: ThemePreference }, null>()("client", "app", (v) => {
-    if (v.theme !== "light" && v.theme !== "dark" && v.theme !== "system" && v.theme !== "teal" && v.theme !== "peach" && v.theme !== "paper" && v.theme !== "graphite")
-      throw new Error("theme must be light, dark, teal, peach, paper, graphite or system");
-    return { theme: v.theme as ThemePreference };
-  }),
+  "terminal.resize": remoteRoute<{ id: string; cols: number; rows: number }, { ok: boolean }>()("forward", "project", (v) => ({
+    id: str(v.id, "id"),
+    cols: integer(v.cols, "cols", 2, 500),
+    rows: integer(v.rows, "rows", 1, 200),
+  })),
+  "terminal.write": remoteRoute<{ id: string; data: string }, { ok: boolean }>()("forward", "project", (v) => ({
+    id: str(v.id, "id"),
+    data: str(v.data, "data", true) ?? "",
+  })),
+  "theme.syncOverlay": route<{ theme: ThemePreference }, null>()("client", "app", (v) => ({ theme: themePreference(v.theme) })),
   "ui.pending": remoteRoute<undefined, ExtensionDialog[]>()("host", "app", empty),
-  "ui.respond": remoteRoute<{ id: string; projectId?: string; value?: string }, boolean>()("host", "app", (v) => {
-    return { id: str(v.id, "id"), value: str(v.value, "value", true), projectId: str(v.projectId, "projectId", true) };
-  }),
-  "usage.balances": route<{ provider?: string; refresh?: boolean } | undefined, ProviderBalance[]>()("desktop", "app", (v) => {
-    return { provider: str(v.provider, "provider", true), refresh: v.refresh === true };
-  }),
+  "ui.respond": remoteRoute<{ id: string; projectId?: string; value?: string }, boolean>()("host", "app", (v) => ({ id: str(v.id, "id"), value: str(v.value, "value", true), projectId: str(v.projectId, "projectId", true) })),
+  "usage.balances": route<{ provider?: string; refresh?: boolean } | undefined, ProviderBalance[]>()("desktop", "app", (v) => ({ provider: str(v.provider, "provider", true), refresh: v.refresh === true })),
   "usage.overview": remoteRoute<(UsageFilters & { range?: UsageRange; scope?: "all" | "project" }) | undefined, UsageOverview>()("forward", "project", (v) => {
     if (v.range === "custom") usageDateBounds(str(v.from, "from"), str(v.to, "to"));
     if (v.source !== undefined && (typeof v.source !== "string" || !["all", "canvas", "pixie", "summary"].includes(v.source)))
@@ -654,22 +594,16 @@ export const desktopRoutes = {
   "workspace.directories": remoteRoute<{ path: string }, DirectoryListing>()("forward", "app", pathInput),
   "workspace.open": remoteRoute<{ path: string }, { path: string }>()("forward", "app", pathInput),
   "workspace.read": remoteRoute<{ path: string }, FileDocument>()("forward", "project", pathInput),
-  "workspace.tree": remoteRoute<{ path?: string } | undefined, FileNode[]>()("forward", "project", (v) => {
-    return { path: str(v.path, "path", true) ?? "" };
-  }),
-  "workspace.write": remoteRoute<{ path: string; content: string }, FileDocument>()("forward", "project", (v) => {
-    return {
-      path: str(v.path, "path"),
-      content: str(v.content, "content", true) ?? "",
-    };
-  }),
-  "wsl.connect": route<{ distro: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => {
-    return {
-      distro: str(v.distro, "distro"),
-      cwd: v.browse === true ? str(v.cwd, "cwd", true) ?? "" : str(v.cwd, "cwd"),
-      ...(v.browse === true ? { browse: true } : {}),
-    };
-  }),
+  "workspace.tree": remoteRoute<{ path?: string } | undefined, FileNode[]>()("forward", "project", (v) => ({ path: str(v.path, "path", true) ?? "" })),
+  "workspace.write": remoteRoute<{ path: string; content: string }, FileDocument>()("forward", "project", (v) => ({
+    path: str(v.path, "path"),
+    content: str(v.content, "content", true) ?? "",
+  })),
+  "wsl.connect": route<{ distro: string; cwd: string; browse?: boolean }, BootstrapData | { project: ProjectInfo }>()("desktop", "app", (v) => ({
+    distro: str(v.distro, "distro"),
+    cwd: v.browse === true ? str(v.cwd, "cwd", true) ?? "" : str(v.cwd, "cwd"),
+    ...(v.browse === true ? { browse: true } : {}),
+  })),
   "wsl.list": route<undefined, WslDistribution[]>()("desktop", "app", empty),
   "wsl.names": route<undefined, string[]>()("desktop", "app", empty),
 };

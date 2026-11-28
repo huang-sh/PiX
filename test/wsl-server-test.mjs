@@ -6,14 +6,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MainController } from "../out-test/src/core/controller.js";
 import { HostContext } from "../out-test/src/core/host-context.js";
-import { WslHostClient } from "../out-test/src/core/remote/wsl-host-client.js";
+import { RemoteHostClient } from "../out-test/src/core/remote/remote-host-client.js";
 
 if (process.platform !== "win32") {
   console.error("test:wsl requires Windows: it drives a WSL distribution through wsl.exe.");
   process.exit(1);
 }
 
-const distributions = await WslHostClient.distributions();
+const distributions = await RemoteHostClient.distributions();
 const distro = process.env.PIX_WSL_DISTRO || distributions[0]?.name;
 if (!distro) throw new Error("No WSL distribution is installed");
 const runWsl = (...args) =>
@@ -52,9 +52,9 @@ const controller = new MainController(localProject, platform, new HostContext(pl
 try {
   const connected = await controller.invoke("wsl.connect", { distro, cwd });
   assert.deepEqual(connected.project.remote, { kind: "wsl", distro });
-  assert.equal(controller.wsl.hello.platform, "linux");
-  assert.equal(controller.wsl.hello.cwd, cwd);
-  const hello = controller.wsl.hello;
+  assert.equal(controller.remoteClient.hello.platform, "linux");
+  assert.equal(controller.remoteClient.hello.cwd, cwd);
+  const hello = controller.remoteClient.hello;
 
   await controller.invoke("workspace.write", {
     path: "hello.txt",

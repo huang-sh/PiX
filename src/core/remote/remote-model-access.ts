@@ -3,7 +3,7 @@ import { debugLog } from "../debug-log.js";
 import { brokerModelKey, brokerOptions } from "../agent/model-broker.js";
 import type { PiRuntime } from "../agent/pi-runtime.js";
 import type { RemoteHostHandles } from "./remote-host-handles.js";
-import type { WslHostClient } from "./wsl-host-client.js";
+import type { RemoteHostClient } from "./remote-host-client.js";
 
 /**
  * The desktop's models as a remote host may use them: the broker that answers
@@ -11,7 +11,7 @@ import type { WslHostClient } from "./wsl-host-client.js";
  * and the API keys this desktop opted to deploy.
  */
 export class RemoteModelAccess {
-  private readonly allowed = new WeakMap<WslHostClient, Set<string>>();
+  private readonly allowed = new WeakMap<RemoteHostClient, Set<string>>();
 
   constructor(
     /** The view-independent runtime serving model actions and the broker stream. */
@@ -22,7 +22,7 @@ export class RemoteModelAccess {
   ) {}
 
   /** Pushes the enabled catalog; a host routes its other models through the broker. */
-  async sync(client: WslHostClient) {
+  async sync(client: RemoteHostClient) {
     const models = await this.projectRuntime.control({ action: "getModels", broker: true }) as BrokerModel[];
     const allowed = new Set(
       models.map(brokerModelKey),
@@ -35,11 +35,11 @@ export class RemoteModelAccess {
     this.allowed.set(client, allowed);
   }
   /** The models a host may request through the broker; undefined before its catalog was pushed. */
-  brokered(client: WslHostClient): Set<string> | undefined {
+  brokered(client: RemoteHostClient): Set<string> | undefined {
     return this.allowed.get(client);
   }
   /** Serves a host's model requests from the desktop's broker, then pushes the catalog. */
-  async attach(client: WslHostClient) {
+  async attach(client: RemoteHostClient) {
     client.setModelBroker(async (request, signal) => {
       const operation = request.operation ?? "streamSimple";
       if (!["stream", "streamSimple", "generateImages", "classify"].includes(operation)) throw new Error("Invalid model operation");
@@ -57,7 +57,7 @@ export class RemoteModelAccess {
     await this.sync(client);
   }
   /** Whether the user opted in and this host was started to accept credentials. */
-  private mayDeploy(client: WslHostClient): boolean {
+  private mayDeploy(client: RemoteHostClient): boolean {
     return this.deployEnabled() && client.hello.allowCredentialDeploy === true;
   }
   /**
@@ -67,7 +67,7 @@ export class RemoteModelAccess {
    * logins the host already had on its own are never overwritten away —
    * re-pushing a provider the desktop also uses is the user's opt-in.
    */
-  async deploy(client: WslHostClient, id: string): Promise<void> {
+  async deploy(client: RemoteHostClient, id: string): Promise<void> {
     if (!this.mayDeploy(client)) return;
     const keys = this.projectRuntime.listApiKeys();
     const pushed: string[] = [];
@@ -102,7 +102,7 @@ export class RemoteModelAccess {
       debugLog("remote-model-access: re-sync after deploy", error));
   }
   /** Forwards a desktop logout only for providers this desktop deployed. */
-  async logout(client: WslHostClient, id: string, provider: string): Promise<void> {
+  async logout(client: RemoteHostClient, id: string, provider: string): Promise<void> {
     if (!this.mayDeploy(client)) return;
     const pushed = this.handles.pushed(id);
     if (!pushed.includes(provider)) return;
@@ -116,7 +116,7 @@ export class RemoteModelAccess {
     }
   }
   /** Removes the credentials this desktop deployed to a connected host. */
-  async revoke(client: WslHostClient, id: string): Promise<{ revoked: string[] }> {
+  async revoke(client: RemoteHostClient, id: string): Promise<{ revoked: string[] }> {
     const pushed = this.handles.pushed(id);
     for (const provider of pushed) {
       try {

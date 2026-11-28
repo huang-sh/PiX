@@ -57,7 +57,7 @@ const SSH_TRANSPORT_OPTIONS = [
 ] as const;
 
 /** The desktop's link to one remote execution host: requests, events, liveness and teardown. */
-export class WslHostClient {
+export class RemoteHostClient {
   private readonly peer: WebSocketPeer<HostMessage>;
   private decodeSessionEvent = sessionEventDecoder(() => this.request("session.snapshot"));
   private readonly models: HostModelRelay;
@@ -101,9 +101,9 @@ export class WslHostClient {
         // death says nothing about the host. The socket and heartbeat own
         // liveness from here on.
         child.once("close", (code, signal) => {
-          debugLog("wsl-host-client: launcher closed", `requested=${this.intentionalDisconnect} code=${code ?? "none"} signal=${signal ?? "none"}`);
+          debugLog("remote-host-client: launcher closed", `requested=${this.intentionalDisconnect} code=${code ?? "none"} signal=${signal ?? "none"}`);
           if (this.stderrTail.trim())
-            debugLog("wsl-host-client: stderr tail", this.stderrTail.trim().slice(-1_024));
+            debugLog("remote-host-client: stderr tail", this.stderrTail.trim().slice(-1_024));
         });
       }
       child.on("error", (error) => this.peer.disconnect(error));
@@ -187,7 +187,7 @@ export class WslHostClient {
     if (!distro) throw new Error("Select a WSL distribution");
     await ensureWslHostInstalled(distro, false, options);
     const home = await this.home(distro, options.signal);
-    return this.connect({
+    return this.connectWsl({
       ...options,
       distro,
       cwd: options.cwd || home,
@@ -195,7 +195,7 @@ export class WslHostClient {
     });
   }
 
-  static async connect(options: WslHostOptions) {
+  static async connectWsl(options: WslHostOptions) {
     options.signal?.throwIfAborted();
     options.onProgress?.("starting");
     const distro = options.distro ?? "";
@@ -224,7 +224,7 @@ export class WslHostClient {
       options.onProgress?.("handshake");
       try {
         const { socket, hello } = await openSocket(ready, timeout, options.signal);
-        return new WslHostClient(child, socket, hello, handle);
+        return new RemoteHostClient(child, socket, hello, handle);
       } catch (error) {
         // The host is up and listening; only the link to it died.
         throw new HostStarted(error instanceof Error ? error.message : String(error), handle);
@@ -302,7 +302,7 @@ export class WslHostClient {
           timeout,
           options.signal,
         );
-        return new WslHostClient(child, socket, hello, handle, true);
+        return new RemoteHostClient(child, socket, hello, handle, true);
       } catch (error) {
         // The host is up and listening; only the tunnel to it died.
         throw new HostStarted(error instanceof Error ? error.message : String(error), handle);
@@ -319,7 +319,7 @@ export class WslHostClient {
     const timeout = options.connectTimeoutMs ?? 15_000;
     if (handle.kind === "wsl") {
       const { socket, hello } = await openSocket(handle, timeout, options.signal);
-      return new WslHostClient(undefined, socket, hello, handle, false, true);
+      return new RemoteHostClient(undefined, socket, hello, handle, false, true);
     }
     const localPort = await availableLocalPort();
     const child = spawn(
@@ -346,7 +346,7 @@ export class WslHostClient {
         Math.max(deadline - Date.now(), 1_000),
         options.signal,
       );
-      return new WslHostClient(child, socket, hello, handle, true, true);
+      return new RemoteHostClient(child, socket, hello, handle, true, true);
     } catch (error) {
       if (error instanceof RemoteHostIncompatible || options.signal?.aborted) {
         child.kill();

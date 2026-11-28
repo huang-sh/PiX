@@ -21,14 +21,14 @@
 - 让每个被吞掉的失败至少留下一行可 grep 的记录，"面板没反应"类问题从不可诊断变为可诊断。
 - 零依赖：不引入 electron-log/pino 等，`appendFileSync` 在本量级足够。
 - 日志自身绝不致命：写不进就降级为 stderr，任何情况下不允许 logger 抛异常炸掉宿主代码。
-- 占用有硬上限，回答 design.md 对缓存的同款三问（上限多少、何时失效、何时清理）。
+- 占用有硬上限，对缓存回答同样的三问（上限多少、何时失效、何时清理）。
 
 **非目标（明确不做）**
 
 - 不做日志查看器 UI（v1 打开文件即可）。
 - 不做运行中尺寸轮转、压缩、异步队列（按会话分目录 + 单文件停写已覆盖上限需求）。
 - 不劫持 renderer 的 `console`。
-- 不在远程宿主机上写日志文件（SSH/WSL 宿主是共享机器，design.md §7 要求不修改宿主环境）。
+- 不在远程宿主机上写日志文件（SSH/WSL 宿主是共享机器，不修改宿主环境）。
 - 不替 pi 记录 agent 内部日志——那是 pi 的事；本 logger 只记 PiX 外壳自身的诊断事件。
 
 ## 2. 三个运行上下文，一份日志
@@ -93,7 +93,7 @@ export const log = {
 
 ## 8. 用户入口
 
-- 设置 → About 页加"打开日志 / Open logs"按钮：新 DesktopRoute `app.revealLogs` → `shell.showItemInFolder(当前会话 pix.jsonl)`（`app.revealSession` 同款做法）。文案进 `i18n.ts`，中英同步（design.md §8）。
+- 设置 → About 页加"打开日志 / Open logs"按钮：新 DesktopRoute `app.revealLogs` → `shell.showItemInFolder(当前会话 pix.jsonl)`（`app.revealSession` 同款做法）。文案进 `i18n.ts`，中英同步。
 - README 故障排查小节指路 `~/.pix/logs/`。
 
 ## 9. 接线表（现状 catch 站点 → 级别）
@@ -129,7 +129,7 @@ export const log = {
 
 - `test/log.test.ts`（node:test，`PIX_HOME` 指向临时目录）：基本写入、debug 门控（env 与 `.debug` 标志文件两路）、会话目录创建与启动修剪（保留最近 5 个）、单文件 8 MiB 停写、风暴去重聚合计数、只读目录降级不抛异常、退出冲刷。
 - architecture 两条新规则如上。
-- "打开日志"按钮按 design.md §8 在运行的 app 里亲眼检查（GUI 约定），i18n 双语断言沿用现有 renderer 测试。
+- "打开日志"按钮在运行的 app 里亲眼检查（GUI 约定），i18n 双语断言沿用现有 renderer 测试。
 
 ## 12. 落地切分（一个 PR 一个问题）
 
@@ -137,4 +137,4 @@ export const log = {
 2. **PR 2**：renderer 通道（preload/包装）+ renderer 接线 + About 按钮 + i18n + README。
 3. **可选 PR 3**：远程宿主 stderr 转发进本地日志（scope `remote-host`）。
 
-预计体量：PR 1 ≈ log.ts 100 行 + 接线 ~40 行改动 + 测试 ~120 行；PR 2 ≈ 60 行 + i18n。行为变化落地时同步更新 `docs/design.md`（新增一节指向本文）与 `docs.md` 文档地图。
+预计体量：PR 1 ≈ log.ts 100 行 + 接线 ~40 行改动 + 测试 ~120 行；PR 2 ≈ 60 行 + i18n。行为变化落地时同步更新本文顶部的「现状」一节与[文档索引](README.md)。

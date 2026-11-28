@@ -20,7 +20,9 @@ npm run typecheck
 npm test
 ```
 
-For larger changes, run `npm run verify` for full verification.
+For larger changes, run `npm run verify`, which adds the real-agent, GUI smoke and
+scenario suites to those. [test/README.md](test/README.md) lists what each tier runs and
+the suites that need WSL, SSH, a packaged build or external model credentials.
 
 Also:
 
@@ -41,8 +43,9 @@ Also:
 `src/core` is the engine — sessions, the graph, Pixie, remote workspaces — and belongs to no
 process: it never imports Electron, and its hosts hand it a `Platform` for native calls.
 Inside it, `agent/` wraps the Pi SDK, `graph/`, `pixie/`, `archive/` and `remote/` are features,
-`routes/` holds the route tables, `session/` and `usage/` the bookkeeping; the modules at its
-root serve all of them. The other directories are the entry points that run it:
+`routes/` holds the route tables, `session/` and `usage/` the bookkeeping; its root holds the
+services and utilities they share, and `controller.ts` and `host-context.ts`, which compose
+them. The other directories are the entry points that run it:
 
 - `src/electron` is the desktop shell (windows, tray, updates, install) and the adapter that
   relays a window to the local host.
@@ -56,7 +59,8 @@ root serve all of them. The other directories are the entry points that run it:
 
 The renderer reaches a host only through `api.ts` and the preload bridge. `npm run lint` and
 `test/architecture.test.ts` hold these boundaries; a change that needs a new exception is
-usually a module in the wrong layer.
+usually a module in the wrong layer. What each subsystem does is described in
+[docs/](docs/README.md).
 
 ## Testing Notes
 
@@ -83,6 +87,34 @@ const pane = wrapper.element.querySelector(".vue-flow__viewport");
 Object.defineProperty(pane!, "clientWidth", { value: 1200, configurable: true });
 Object.defineProperty(pane!, "clientHeight", { value: 600, configurable: true });
 ```
+
+## Test fixtures
+
+`npm test` expects fixtures that are not part of the repository; run `npm run fixtures` once
+to install them.
+
+`scripts/install-fixtures.mjs` looks for the two uploaded session UUIDs. When an
+uploaded JSONL is visible, it copies that complete session and only rebinds the
+header `cwd` to the validation workspace. When attachment bytes are unavailable,
+it creates a documented Pi v3 fallback session with the same ID and a branched
+entry tree. `artifacts/session-manifest.json` records the actual source, SHA-256,
+size, and entry count used by the verification run.
+
+## Multiple development worktrees
+
+Use a separate terminal in each worktree. Give each process its own PiX profile
+and Electron user-data directory to keep settings, sessions and browser storage
+independent. The Vite renderer selects another port if its default is occupied.
+
+```powershell
+$env:PIX_HOME = Join-Path $PWD 'artifacts/dev-profile'
+$env:PI_CODING_AGENT_DIR = Join-Path $env:PIX_HOME '.pix/agent'
+$env:PIX_PROJECT = $PWD.Path
+npm run dev -- -- --user-data-dir="$env:PIX_HOME/electron"
+```
+
+A new profile needs its own model credentials/configuration. Install dependencies
+with `npm ci` in a fresh worktree; run `npm run fixtures` before the full test suite.
 
 ## Commit Style
 

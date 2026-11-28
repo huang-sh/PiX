@@ -96,7 +96,7 @@ test("the WebSocket transport is a leaf, and only host links and their model hal
     "/core/remote/host-launcher",
     "/core/remote/host-model-bridge",
     "/core/remote/host-model-relay",
-    "/core/remote/wsl-host-client",
+    "/core/remote/remote-host-client",
     "/host/client",
     "/host/local-host",
     "/server/index",

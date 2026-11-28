@@ -6,7 +6,7 @@ import type { MainController } from "../controller.js";
 import { mergedRemoteSettings } from "../remote/remote-pool.js";
 import { confirmDeletion, requireTerminalTrust, shellRefusal } from "../route-confirmation.js";
 import { listSshHosts } from "../remote/ssh-host-installer.js";
-import { WslHostClient } from "../remote/wsl-host-client.js";
+import { RemoteHostClient } from "../remote/remote-host-client.js";
 
 /** Session-scoped control actions whose runtime moves to a new session file. */
 const SESSION_MIGRATING_ACTIONS = ["fork", "clone"];
@@ -17,17 +17,17 @@ export const migratesSession = (action: unknown) =>
 export function createRemoteRoutes(view: Pick<MainController, "pool" | "viewRequest" | "configure" | "localProjectPath" | "projectBundle">) {
   /** Detaches the active remote workspace; pooled hosts of other projects keep serving them. */
   const disconnect = async (request: number) => {
-    await view.pool.closeWsl();
+    await view.pool.closeActive();
     if (request !== view.viewRequest) throw new Error("Project selection changed");
     view.configure(view.localProjectPath);
     return view.projectBundle();
   };
   return {
     "wsl.list": async () => {
-      return WslHostClient.distributions();
+      return RemoteHostClient.distributions();
     },
     "wsl.names": async () => {
-      return WslHostClient.names();
+      return RemoteHostClient.names();
     },
     "ssh.list": async () => {
       return listSshHosts();

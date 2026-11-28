@@ -28,7 +28,7 @@ import { ProgressLedger } from "./session/progress-ledger.js";
 import { RemoteWorkspacePool } from "./remote/remote-pool.js";
 import { SessionRegistry, type SessionEntry } from "./session/session-registry.js";
 import { LibraryService } from "./session/library.js";
-import { WslHostClient } from "./remote/wsl-host-client.js";
+import { RemoteHostClient } from "./remote/remote-host-client.js";
 import { GitService } from "./git-service.js";
 import { configuredSessionDir, projectHistoryFilter, sessionReadDirs, SessionFiles } from "./session/session-files.js";
 import { SettingsService } from "./settings.js";
@@ -122,7 +122,7 @@ export class MainController {
     viewedGraphId: () => this.current?.graph?.id,
   });
   /** The client of the remote workspace in view, pooled or freshly connected. */
-  get wsl(): WslHostClient | undefined {
+  get remoteClient(): RemoteHostClient | undefined {
     return this.remotePool?.active()?.client;
   }
   constructor(path: string | null, platform: Platform, host: HostContext | "remote-project") {
@@ -406,8 +406,8 @@ export class MainController {
     }
     const request = route === "session.open" || route === "remote.disconnect"
       || (parsed.route === "agent.control" && parsed.input.action === "newSession") ? ++this.viewRequest : this.viewRequest;
-    if (this.wsl && route === "session.import") throw new Error("Importing sessions into a remote host is not available yet");
-    if (this.wsl && shouldForward(parsed)) {
+    if (this.remoteClient && route === "session.import") throw new Error("Importing sessions into a remote host is not available yet");
+    if (this.remoteClient && shouldForward(parsed)) {
       const result = await forwardRemoteRoute(this, parsed, request, sessionPath);
       if ((parsed.route === "settings.update" || parsed.route === "settings.reset") && parsed.input.scope === "app"
         && (parsed.route === "settings.reset" || Object.hasOwn(parsed.input.patch, "promptCustomization")))

@@ -21,7 +21,8 @@ test("runtime probe enforces the server minimum, Linux, and supported CPU", () =
   }
 });
 
-test("shared Linux runtime installer selection and rollback", () => {
+// server/bin/install-host needs Linux tools (timeout, setsid); macOS has none of them.
+test("shared Linux runtime installer selection and rollback", { skip: process.platform === "darwin" && "Linux tools" }, () => {
   const root = resolve(import.meta.dirname, "..");
   let result;
   if (process.platform === "win32") {

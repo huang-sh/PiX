@@ -9,7 +9,7 @@ import { RemoteHostHandles, sameHostHandle, sameHostPath } from "./remote-host-h
 import { RemoteModelAccess } from "./remote-model-access.js";
 import { RemoteReconnect } from "./remote-reconnect.js";
 import { RemoteRecycler } from "./remote-recycler.js";
-import { WslHostClient } from "./wsl-host-client.js";
+import { RemoteHostClient } from "./remote-host-client.js";
 import type { SettingsService } from "../settings.js";
 import type {
   DirectoryListing,
@@ -31,7 +31,7 @@ type RemoteConnection = RemoteBootstrap | { project: ProjectInfo };
 
 /** One pooled remote workspace: the host stays alive while another project is in view. */
 export interface RemoteSlot {
-  client: WslHostClient;
+  client: RemoteHostClient;
   project: ProjectInfo;
   settings: SettingsBundle;
   /** The session the desktop last viewed on this host, restored on reactivation. */
@@ -46,7 +46,7 @@ export interface RemoteSlot {
 }
 /** A connect attempt between the client handshake and the committed slot. */
 export interface PendingRemote {
-  client: WslHostClient;
+  client: RemoteHostClient;
   project: ProjectInfo;
   abort: AbortController;
 }
@@ -164,7 +164,7 @@ export class RemoteWorkspacePool {
     }, { running: 0, commands: 0, unknown: 0 });
   }
 
-  async syncPromptCustomization(client?: WslHostClient) {
+  async syncPromptCustomization(client?: RemoteHostClient) {
     const clients = client ? [client] : [...this.remotePool.values()].filter(slot => slot.client.connected).map(slot => slot.client);
     const customization = this.host.settings.bundle().app.promptCustomization ?? {};
     const results = await Promise.allSettled(clients.map(client => client.request("agent.control", {
@@ -190,7 +190,8 @@ export class RemoteWorkspacePool {
     const settings = this.active()?.settings;
     return settings && mergedRemoteSettings(settings, this.host.settings.bundle());
   }
-  async wslBootstrap() {
+  /** Bootstrap data for the remote workspace in view; a disconnected host answers from its remembered rows. */
+  async activeBootstrap() {
     const request = this.host.view.request();
     const slot = this.active();
     if (!slot) throw new Error("Remote host is not connected");
@@ -260,7 +261,7 @@ export class RemoteWorkspacePool {
    * never disposes a slot; only explicit disconnect, recycling, or quitting
    * does. Also the seam through which tests adopt a pre-existing connection.
    */
-  installSlot(client: WslHostClient, project: ProjectInfo, settings: SettingsBundle): RemoteSlot {
+  installSlot(client: RemoteHostClient, project: ProjectInfo, settings: SettingsBundle): RemoteSlot {
     const id = projectId(project);
     const previous = this.remotePool.get(id);
     // The replacement keeps the previous slot's handle entry (its deployed
@@ -315,7 +316,7 @@ export class RemoteWorkspacePool {
   }
 
   /** Detaches the active remote workspace; pooled hosts of other projects keep serving them. */
-  async closeWsl() {
+  async closeActive() {
     await this.cancelRemote();
     const slot = this.active();
     if (slot) await this.dropSlot(slot, true);
@@ -414,7 +415,7 @@ export class RemoteWorkspacePool {
     const cancelled = this.cancelRemote();
     const abort = new AbortController();
     this.remoteAttempt = abort;
-    let client: WslHostClient | undefined;
+    let client: RemoteHostClient | undefined;
     try {
       await cancelled;
       abort.signal.throwIfAborted();
@@ -439,7 +440,7 @@ export class RemoteWorkspacePool {
       const remembered = browse ? undefined : this.handles.find(remote, cwd);
       if (remembered) {
         try {
-          client = await WslHostClient.reattach(remembered.handle, options);
+          client = await RemoteHostClient.reattach(remembered.handle, options);
           abort.signal.throwIfAborted();
         } catch (error) {
           // Cancellation says nothing about the host's health. A late successful
@@ -447,7 +448,7 @@ export class RemoteWorkspacePool {
           abort.signal.throwIfAborted();
           client = undefined;
           if (error instanceof RemoteHostIncompatible || error instanceof RemoteHostUnreachable) throw error;
-          const exited = await WslHostClient.hostExited(remembered.handle, abort.signal);
+          const exited = await RemoteHostClient.hostExited(remembered.handle, abort.signal);
           abort.signal.throwIfAborted();
           if (!exited) throw new Error(`Could not confirm the previous remote host exited: ${String(error)}`, { cause: error });
           this.handles.forget(remembered.key, remembered.handle);
@@ -475,15 +476,15 @@ export class RemoteWorkspacePool {
       if (!client) {
         try {
           client = remote.kind === "ssh"
-            ? await WslHostClient.connectSsh(remote.host, cwd, options)
-            : await WslHostClient.installed({ distro: remote.distro, cwd, ...options });
+            ? await RemoteHostClient.connectSsh(remote.host, cwd, options)
+            : await RemoteHostClient.installed({ distro: remote.distro, cwd, ...options });
         } catch (error) {
           if (!(error instanceof HostStarted)) throw error;
           abort.signal.throwIfAborted();
           // Redial a host that reported READY before its handshake failed.
           // Browsing has no selected project to persist yet.
           if (!browse) this.handles.remember(projectId({ name: "", path: cwd, remote }), error.hostHandle, cwd);
-          client = await WslHostClient.reattach(error.hostHandle, options);
+          client = await RemoteHostClient.reattach(error.hostHandle, options);
         }
       }
       abort.signal.throwIfAborted();

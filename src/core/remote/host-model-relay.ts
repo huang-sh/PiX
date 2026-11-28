@@ -28,7 +28,7 @@ export class HostModelRelay {
 
   /** Serves one request in the background; its failure is reported to the host, never thrown. */
   serve(request: HostModelRequest) {
-    void this.run(request).catch(e => debugLog("wsl-host-client: model request", e));
+    void this.run(request).catch(e => debugLog("remote-host-client: model request", e));
   }
 
   cancel(id: string) {

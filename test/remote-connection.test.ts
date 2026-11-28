@@ -10,7 +10,7 @@ import { delimiter, join, sep } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
-import { WslHostClient } from "../src/core/remote/wsl-host-client.js";
+import { RemoteHostClient } from "../src/core/remote/remote-host-client.js";
 import { HostStarted, RemoteHostIncompatible, RemoteHostUnreachable, availableLocalPort, launcherScript, openSocket, waitForReady } from "../src/core/remote/host-launcher.js";
 import { logFile } from "../src/core/debug-log.js";
 import { MainController } from "../src/core/controller.js";
@@ -57,7 +57,7 @@ class FakeSocket extends EventEmitter {
 function transport(t: TestContext) {
   const child = new FakeChild();
   const socket = new FakeSocket();
-  const client = Reflect.construct(WslHostClient, [child, socket, { cwd: "/project" }]) as WslHostClient;
+  const client = Reflect.construct(RemoteHostClient, [child, socket, { cwd: "/project" }]) as RemoteHostClient;
   t.after(async () => { child.exitCode = 0; child.emit("exit", 0); await client.dispose(); });
   return { client, child, socket };
 }
@@ -285,10 +285,10 @@ test("a WSL launcher exit does not end the link, but every SSH transport exit do
   for (const reattached of [false, true]) {
     const child = new FakeChild();
     const socket = new FakeSocket();
-    const transportClient = Reflect.construct(WslHostClient, [
+    const transportClient = Reflect.construct(RemoteHostClient, [
       child, socket, { cwd: "/project" },
       { kind: "ssh", target: "h", port: 1, token: "t", pid: 1 }, true, reattached,
-    ]) as WslHostClient;
+    ]) as RemoteHostClient;
     t.after(async () => { child.exitCode = 0; child.emit("exit", 0); await transportClient.dispose(); });
     const failure = new Promise<Error>(resolve => transportClient.onDisconnect(resolve));
     child.stderr.write("ssh: connect to host h port 22: Connection reset\n");
@@ -437,7 +437,7 @@ function controllerFixture(t: TestContext, seed?: (home: string) => void) {
   controller.pool.installSlot(old as never, project, controller.settings.bundle());
   controller.settings.rememberProject(project, []);
   t.after(async () => {
-    await controller.pool.closeWsl();
+    await controller.pool.closeActive();
     controller.projectRuntime.dispose();
     controller.shell.dispose();
     rmSync(root, { recursive: true, force: true });
@@ -508,7 +508,7 @@ test("remote prompt synchronization failures are reported and retried on restore
   };
   await assert.rejects(controller.invoke("settings.update", { scope: "app", patch: { promptCustomization: { rules: "New rules" } } }), /prompt sync failed/);
   old.request = request;
-  await controller.pool.wslBootstrap();
+  await controller.pool.activeBootstrap();
   assert.ok(old.calls.some(([route, input]) => route === "agent.control" && input?.action === "setPromptCustomization" && input.customization.rules === "New rules"));
 });
 
@@ -687,16 +687,16 @@ test("stopping a local background session bypasses the active remote host", asyn
 
 test("failed host connection and failed bootstrap both preserve the old workspace", async (t) => {
   const { controller, old, project } = controllerFixture(t);
-  t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("authentication failed"); });
+  t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("authentication failed"); });
   await assert.rejects(controller.pool.connectSsh("new", "/new"), /authentication/);
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.equal(controller.project, project);
   assert.equal(old.disposed, false);
   const next = candidate(controller);
   next.request = async () => { throw new Error("bootstrap failed"); };
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await assert.rejects(controller.pool.connectSsh("new", "/new"), /bootstrap failed/);
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.equal(controller.project, project);
   assert.equal(old.disposed, false);
   assert.equal(next.disposed, true);
@@ -705,10 +705,10 @@ test("failed host connection and failed bootstrap both preserve the old workspac
 test("directory browsing and cancellation use only the candidate, not the active workspace", async (t) => {
   const { controller, old, project } = controllerFixture(t);
   const next = candidate(controller);
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("new", "~", true);
   assert.equal(controller.project, project);
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.deepEqual(await controller.invoke("remote.directories", { path: "/new/sub" }), { path: "/new/sub", entries: [] });
   await controller.invoke("remote.cancel");
   assert.equal(next.disposed, true);
@@ -719,14 +719,14 @@ test("directory browsing and cancellation use only the candidate, not the active
 test("a successful candidate is pooled instead of closing the old host and reports later disconnection", async (t) => {
   const { controller, old } = controllerFixture(t);
   const next = candidate(controller);
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("new", "~", true);
   const result = await controller.pool.openRemoteProject("/new");
   assert.equal(result.project?.path, "/new");
-  assert.equal(controller.wsl, next);
+  assert.equal(controller.remoteClient, next);
   assert.equal(old.disposed, false, "switching remote projects keeps the previous host pooled");
   fastReconnect(t);
-  t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("network down"); });
+  t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("network down"); });
   const events: any[] = [];
   controller.onEvent((event) => events.push(event));
   next.disconnect();
@@ -755,7 +755,7 @@ test("an unplanned disconnect of the viewed workspace reconnects automatically",
   controller.onEvent((event) => events.push(event));
   const fresh = candidate(controller);
   fresh.hello = { cwd: project.path };
-  t.mock.method(WslHostClient, "connectSsh", async () => fresh as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => fresh as any);
   old.disconnect();
   await new Promise(resolve => setTimeout(resolve, 50));
   const dropped = events.find((event) => event.type === "remote.connection" && event.payload.connected === false);
@@ -763,7 +763,7 @@ test("an unplanned disconnect of the viewed workspace reconnects automatically",
   assert.ok(events.some((event) => event.type === "remote.connection" &&
     event.payload.connected === true && event.payload.projectId === projectId(project)),
     "a restored transport is announced so the view can rehydrate");
-  assert.equal(controller.wsl, fresh);
+  assert.equal(controller.remoteClient, fresh);
   assert.equal(old.disposed, true);
   assert.equal(controller.projectGroups().find((record) => record.id === projectId(project))?.connected, true);
 });
@@ -771,7 +771,7 @@ test("an unplanned disconnect of the viewed workspace reconnects automatically",
 test("failed reconnect attempts back off and stop once another project is viewed", async (t) => {
   fastReconnect(t);
   const { controller, old } = controllerFixture(t);
-  const connectSsh = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("network down"); });
+  const connectSsh = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("network down"); });
   old.disconnect();
   await new Promise(resolve => setTimeout(resolve, 100));
   const attempts = connectSsh.mock.callCount();
@@ -784,9 +784,9 @@ test("failed reconnect attempts back off and stop once another project is viewed
 test("closing the remote workspace stops the automatic reconnect", async (t) => {
   fastReconnect(t);
   const { controller, old } = controllerFixture(t);
-  const connectSsh = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("network down"); });
+  const connectSsh = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("network down"); });
   old.disconnect();
-  await controller.pool.closeWsl();
+  await controller.pool.closeActive();
   await new Promise(resolve => setTimeout(resolve, 100));
   const attempts = connectSsh.mock.callCount();
   await new Promise(resolve => setTimeout(resolve, 100));
@@ -799,7 +799,7 @@ test("a background host disconnect is reported without automatic reconnect", asy
   const background: ProjectInfo = { name: "bg", path: "/bg", remote: { kind: "ssh", host: "bg" } };
   const spare = candidate(controller);
   controller.pool.installSlot(spare as never, background, controller.settings.bundle());
-  const connectSsh = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not reconnect"); });
+  const connectSsh = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not reconnect"); });
   const events: any[] = [];
   controller.onEvent((event) => events.push(event));
   spare.disconnect();
@@ -807,7 +807,7 @@ test("a background host disconnect is reported without automatic reconnect", asy
   const dropped = events.find((event) => event.type === "remote.connection" && event.payload.connected === false);
   assert.equal(dropped.payload.reconnecting, false);
   assert.equal(connectSsh.mock.callCount(), 0);
-  assert.equal(controller.wsl, old, "the viewed workspace is untouched");
+  assert.equal(controller.remoteClient, old, "the viewed workspace is untouched");
   assert.equal(controller.projectGroups().find((record) => record.id === projectId(project))?.connected, true);
 });
 
@@ -819,11 +819,11 @@ test("bootstrapping a dead viewed workspace restarts recovery", async (t) => {
   controller.pool.installSlot(dead as never, project, controller.settings.bundle());
   const fresh = candidate(controller);
   fresh.hello = { cwd: project.path };
-  t.mock.method(WslHostClient, "connectSsh", async () => fresh as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => fresh as any);
   const cached = await controller.invoke("app.bootstrap") as any;
   assert.equal(cached.project.path, project.path, "a dead host serves its remembered rows while recovering");
   await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(controller.wsl, fresh);
+  assert.equal(controller.remoteClient, fresh);
 });
 
 // A lingering host is remembered so a later session reattaches to it.
@@ -871,14 +871,14 @@ test("the SSH launcher stays alive after READY until its input closes", {
     port,
     keepAlive: true,
   })], { env: { ...process.env, PIX_HOME: root, PI_CODING_AGENT_DIR: join(root, "agent") } });
-  let client: WslHostClient | undefined;
+  let client: RemoteHostClient | undefined;
   let ready: any;
   t.after(async () => {
     try {
       if (!client?.connected && ready) {
         await client?.dispose();
         const { socket, hello } = await openSocket(ready, 2_000);
-        client = Reflect.construct(WslHostClient, [undefined, socket, hello]) as WslHostClient;
+        client = Reflect.construct(RemoteHostClient, [undefined, socket, hello]) as RemoteHostClient;
       }
       await client?.dispose();
     } finally {
@@ -891,8 +891,8 @@ test("the SSH launcher stays alive after READY until its input closes", {
   await new Promise(resolve => setTimeout(resolve, 250));
   assert.equal(child.exitCode, null, "the SSH forward must survive READY");
   const { socket, hello } = await openSocket(ready, 2_000);
-  client = Reflect.construct(WslHostClient, [child, socket, hello,
-    { kind: "ssh", target: "test", ...ready }, true]) as WslHostClient;
+  client = Reflect.construct(RemoteHostClient, [child, socket, hello,
+    { kind: "ssh", target: "test", ...ready }, true]) as RemoteHostClient;
   assert.equal(client.connected, true);
   assert.equal(client.reattached, false);
   const exited = new Promise(resolve => child.once("exit", resolve));
@@ -910,8 +910,8 @@ test("dispose orders a lingering host to shut down; abandon leaves it running", 
     "an intentional teardown tells the host to exit now");
   const child = new FakeChild();
   const socket = new FakeSocket();
-  const client = Reflect.construct(WslHostClient, [child, socket, { cwd: "/p" },
-    { kind: "ssh", target: "h", port: 1, token: "t", pid: 1 }, true, true]) as WslHostClient;
+  const client = Reflect.construct(RemoteHostClient, [child, socket, { cwd: "/p" },
+    { kind: "ssh", target: "h", port: 1, token: "t", pid: 1 }, true, true]) as RemoteHostClient;
   t.after(async () => { child.exitCode = 0; child.emit("exit", 0); await client.dispose(); });
   child.exitCode = 0;
   await client.abandon();
@@ -936,7 +936,7 @@ test("reattach speaks the token handshake against a lingering host", async (t) =
     server.close(() => resolve());
   }));
   const port = (server.address() as { port: number }).port;
-  const client = await WslHostClient.reattach(
+  const client = await RemoteHostClient.reattach(
     { kind: "wsl", target: "Ubuntu", port, token: "secret", pid: 1 },
     { connectTimeoutMs: 2_000 },
   );
@@ -944,7 +944,7 @@ test("reattach speaks the token handshake against a lingering host", async (t) =
   assert.equal(client.hello.cwd, "/project");
   await client.abandon();
   await assert.rejects(
-    WslHostClient.reattach({ kind: "wsl", target: "Ubuntu", port, token: "wrong", pid: 1 }, { connectTimeoutMs: 500 }),
+    RemoteHostClient.reattach({ kind: "wsl", target: "Ubuntu", port, token: "wrong", pid: 1 }, { connectTimeoutMs: 500 }),
     /connect|handshake|401|Unable/i,
     "a wrong token cannot attach",
   );
@@ -983,7 +983,7 @@ setTimeout(() => net.createServer(client => {
 `, { mode: 0o755 });
   const previousPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
-  const clients: WslHostClient[] = [];
+  const clients: RemoteHostClient[] = [];
   t.after(async () => {
     await Promise.all(clients.map(client => client.abandon().catch(() => {})));
     if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
@@ -993,10 +993,10 @@ setTimeout(() => net.createServer(client => {
   });
   const handle = { kind: "ssh", target: "tunnel-test", port, token: "secret", pid: 1 } as const;
   if (tunnel === "dead") {
-    await assert.rejects(WslHostClient.reattach(handle, { connectTimeoutMs: 10_000 }),
+    await assert.rejects(RemoteHostClient.reattach(handle, { connectTimeoutMs: 10_000 }),
       (error: unknown) => error instanceof RemoteHostUnreachable);
   } else {
-    const client = await WslHostClient.reattach(handle, { connectTimeoutMs: 10_000 });
+    const client = await RemoteHostClient.reattach(handle, { connectTimeoutMs: 10_000 });
     clients.push(client);
     assert.equal(client.reattached, true);
     assert.equal(client.connected, true);
@@ -1040,8 +1040,8 @@ test("a remote protocol mismatch preserves the live host and its saved handle", 
     mkdirSync(join(home, ".pix"), { recursive: true });
     writeFileSync(join(home, ".pix", "remote-hosts.json"), JSON.stringify({ [key]: handle }));
   });
-  const exited = t.mock.method(WslHostClient, "hostExited", async () => true);
-  const start = t.mock.method(WslHostClient, "installed", async () => { throw new Error("must not start another host"); });
+  const exited = t.mock.method(RemoteHostClient, "hostExited", async () => true);
+  const start = t.mock.method(RemoteHostClient, "installed", async () => { throw new Error("must not start another host"); });
   const connectOldClient = async () => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/?token=secret`);
     const [raw] = await once(socket, "message");
@@ -1055,7 +1055,7 @@ test("a remote protocol mismatch preserves the live host and its saved handle", 
   assert.deepEqual(requests, [], "the incompatible client must not issue workspace requests");
   assert.equal(exited.mock.callCount(), 0, "an incompatible hello already proves the host is alive");
   assert.equal(start.mock.callCount(), 0);
-  assert.equal(controller.wsl, old, "a refused selection keeps the previous workspace");
+  assert.equal(controller.remoteClient, old, "a refused selection keeps the previous workspace");
   const stored = JSON.parse(readFileSync(join(process.env.PIX_HOME!, ".pix", "remote-hosts.json"), "utf8"));
   assert.deepEqual(stored[key], handle);
 
@@ -1068,11 +1068,11 @@ test("a remote protocol mismatch preserves the live host and its saved handle", 
 
 test("a host exit probe requires a successful marker for the exact process", async t => {
   const handle = { kind: "wsl", target: "Ubuntu", port: 41000, token: "fixture", pid: 4242 } as const;
-  const client = WslHostClient as unknown as {
+  const client = RemoteHostClient as unknown as {
     runWsl(args: string[], timeoutMs?: number, signal?: AbortSignal): Promise<Buffer>;
   };
   const probe = t.mock.method(client, "runWsl", async () => Buffer.from("login output\nPIX_AGENT_HOST_EXITED 4242\n"));
-  assert.equal(await WslHostClient.hostExited(handle), true);
+  assert.equal(await RemoteHostClient.hostExited(handle), true);
 
   for (const output of [
     "",
@@ -1080,14 +1080,14 @@ test("a host exit probe requires a successful marker for the exact process", asy
     "PIX_AGENT_HOST_EXITED 4242\nunexpected result\n",
   ]) {
     probe.mock.mockImplementationOnce(async () => Buffer.from(output));
-    assert.equal(await WslHostClient.hostExited(handle), false);
+    assert.equal(await RemoteHostClient.hostExited(handle), false);
   }
   probe.mock.mockImplementationOnce(async () => { throw new Error("process state could not be read"); });
-  assert.equal(await WslHostClient.hostExited(handle), false);
+  assert.equal(await RemoteHostClient.hostExited(handle), false);
 
   const count = probe.mock.callCount();
   for (const pid of [-1, 0, 1.5, 2 ** 31])
-    assert.equal(await WslHostClient.hostExited({ ...handle, pid }), false);
+    assert.equal(await RemoteHostClient.hostExited({ ...handle, pid }), false);
   assert.equal(probe.mock.callCount(), count, "invalid PIDs must be rejected before running a remote command");
 });
 
@@ -1095,9 +1095,9 @@ test("automatic reconnect reports a remote protocol mismatch and stops retrying"
   fastReconnect(t);
   const { controller, old, project } = controllerFixture(t, seedLingeringHost);
   const error = new RemoteHostIncompatible(PIX_REMOTE_PROTOCOL - 1);
-  const attach = t.mock.method(WslHostClient, "reattach", async () => { throw error; });
-  const exited = t.mock.method(WslHostClient, "hostExited", async () => true);
-  const start = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not start another host"); });
+  const attach = t.mock.method(RemoteHostClient, "reattach", async () => { throw error; });
+  const exited = t.mock.method(RemoteHostClient, "hostExited", async () => true);
+  const start = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not start another host"); });
   const reported = new Promise<void>(resolve => {
     const unsubscribe = controller.onEvent(event => {
       if (event.type !== "remote.connection" || event.payload.message !== error.message) return;
@@ -1123,12 +1123,12 @@ test("a remembered lingering host is reattached instead of spawned", async (t) =
   fresh.reattached = true;
   fresh.handle = seededHandle;
   old.connected = false;  // drop the pooled fast path so the reattach path runs
-  const reattach = t.mock.method(WslHostClient, "reattach", async () => fresh as any);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
+  const reattach = t.mock.method(RemoteHostClient, "reattach", async () => fresh as any);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
   const result = await controller.pool.connectSsh("old", "/old");
   assert.equal(reattach.mock.callCount(), 1);
   assert.equal(spawn.mock.callCount(), 0, "attaching beats spawning a second host");
-  assert.equal(controller.wsl, fresh);
+  assert.equal(controller.remoteClient, fresh);
   assert.equal((result as { project: ProjectInfo }).project.path, "/old");
 });
 
@@ -1136,7 +1136,7 @@ test("disconnect without shutdown confirmation retains discovery across controll
   const { controller, old, project } = controllerFixture(t, seedLingeringHost);
   old.handle = seededHandle;
   old.dispose = async () => { old.connected = false; old.disposed = true; return false; };
-  await controller.pool.closeWsl();
+  await controller.pool.closeActive();
   const file = join(process.env.PIX_HOME!, ".pix", "remote-hosts.json");
   assert.equal(JSON.parse(readFileSync(file, "utf8"))[projectId(project)].pid, seededHandle.pid);
   const reopened = new MainController(controller.localProjectPath, controller.platform, new HostContext(controller.platform));
@@ -1145,15 +1145,15 @@ test("disconnect without shutdown confirmation retains discovery across controll
   fresh.hello.cwd = "/old";
   fresh.reattached = true;
   fresh.handle = seededHandle;
-  const reattach = t.mock.method(WslHostClient, "reattach", async () => fresh as any);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must reattach"); });
+  const reattach = t.mock.method(RemoteHostClient, "reattach", async () => fresh as any);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must reattach"); });
   try {
     await reopened.pool.connectSsh("old", "/old");
     assert.equal(reattach.mock.callCount(), 1);
     assert.equal(spawn.mock.callCount(), 0);
-    assert.equal(reopened.wsl, fresh);
+    assert.equal(reopened.remoteClient, fresh);
   } finally {
-    await reopened.pool.closeWsl(); reopened.projectRuntime.dispose(); reopened.shell.dispose();
+    await reopened.pool.closeActive(); reopened.projectRuntime.dispose(); reopened.shell.dispose();
   }
 });
 
@@ -1167,14 +1167,14 @@ test("an idle host using the old Pi is stopped before the upgraded host starts",
   const fresh = candidate(controller);
   fresh.hello = { cwd: "/old", piVersion: PI_VERSION };
   fresh.handle = { ...seededHandle, pid: 5252 };
-  t.mock.method(WslHostClient, "reattach", async () => obsolete as any);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => {
+  t.mock.method(RemoteHostClient, "reattach", async () => obsolete as any);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => {
     assert.equal(obsolete.disposed, true, "the old host releases its graph lock before replacement");
     return fresh as any;
   });
   await controller.pool.connectSsh("old", "/old");
   assert.equal(spawn.mock.callCount(), 1);
-  assert.equal(controller.wsl, fresh);
+  assert.equal(controller.remoteClient, fresh);
 });
 
 for (const work of [{ commands: 1 }, { pending: true }, { terminalUnknown: 1 }])
@@ -1186,10 +1186,10 @@ test(`SDK upgrade preserves shell work and uncertainty: ${JSON.stringify(work)}`
   obsolete.handle = seededHandle;
   obsolete.reattached = true;
   obsolete.activity = async () => ({ running: 0, pending: false, commands: 0, terminals: 1, terminalUnknown: 0, ...work });
-  t.mock.method(WslHostClient, "reattach", async () => obsolete as any);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
+  t.mock.method(RemoteHostClient, "reattach", async () => obsolete as any);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
   await controller.pool.connectSsh("old", "/old");
-  assert.equal(controller.wsl, obsolete);
+  assert.equal(controller.remoteClient, obsolete);
   assert.equal(obsolete.connected, true);
   assert.equal(obsolete.disposed, false);
   assert.equal(spawn.mock.callCount(), 0);
@@ -1206,10 +1206,10 @@ test(`SDK upgrade cannot replace an idle host without shutdown confirmation (fai
   obsolete.handle = seededHandle;
   obsolete.reattached = true;
   obsolete.shutdownIfIdle = async () => { if (fails) throw new Error("confirmation lost"); return false; };
-  t.mock.method(WslHostClient, "reattach", async () => obsolete as any);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
+  t.mock.method(RemoteHostClient, "reattach", async () => obsolete as any);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
   await controller.pool.connectSsh("old", "/old");
-  assert.equal(controller.wsl, obsolete);
+  assert.equal(controller.remoteClient, obsolete);
   assert.equal(obsolete.disposed, false);
   assert.equal(spawn.mock.callCount(), 0);
   const saved = JSON.parse(readFileSync(join(process.env.PIX_HOME!, ".pix", "remote-hosts.json"), "utf8"));
@@ -1226,12 +1226,12 @@ test("a running host using the old Pi remains attached until a later reconnect",
   busy.request = async (route: string) => route === "session.list"
     ? [{ ...remoteSnapshot().session, running: true }]
     : controller.settings.bundle();
-  t.mock.method(WslHostClient, "reattach", async () => busy as any);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
+  t.mock.method(RemoteHostClient, "reattach", async () => busy as any);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
   const events: any[] = [];
   controller.onEvent(event => events.push(event));
   await controller.pool.connectSsh("old", "/old");
-  assert.equal(controller.wsl, busy);
+  assert.equal(controller.remoteClient, busy);
   assert.equal(busy.disposed, false);
   assert.equal(spawn.mock.callCount(), 0);
   assert.ok(events.some(event => event.type === "notice" && /close and reopen the remote workspace/.test(event.payload.message)));
@@ -1248,8 +1248,8 @@ test("an old host with unknown running state is never replaced speculatively", a
     if (route === "session.list") throw new Error("cannot inspect runs");
     return controller.settings.bundle();
   };
-  t.mock.method(WslHostClient, "reattach", async () => uncertain as any);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
+  t.mock.method(RemoteHostClient, "reattach", async () => uncertain as any);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
   await assert.rejects(controller.pool.connectSsh("old", "/old"), /cannot inspect runs/);
   assert.equal(uncertain.disposed, false);
   assert.equal(spawn.mock.callCount(), 0);
@@ -1259,9 +1259,9 @@ test("an old host with unknown running state is never replaced speculatively", a
 test("an unreachable server keeps the lingering host's handle", async (t) => {
   const { controller, old } = controllerFixture(t, seedLingeringHost);
   old.connected = false;  // drop the pooled fast path so the reattach path runs
-  t.mock.method(WslHostClient, "reattach", async () => { throw new RemoteHostUnreachable("ssh: connect refused"); });
-  const exited = t.mock.method(WslHostClient, "hostExited", async () => true);
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("server down"); });
+  t.mock.method(RemoteHostClient, "reattach", async () => { throw new RemoteHostUnreachable("ssh: connect refused"); });
+  const exited = t.mock.method(RemoteHostClient, "hostExited", async () => true);
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("server down"); });
   await assert.rejects(controller.pool.connectSsh("old", "/old"), /refused/);
   assert.equal(exited.mock.callCount(), 0, "an unreachable server cannot confirm host exit");
   assert.equal(spawn.mock.callCount(), 0, "spawning cannot succeed either; the next retry reattaches");
@@ -1272,19 +1272,19 @@ test("an unreachable server keeps the lingering host's handle", async (t) => {
 test("a failed attachment may start a replacement after confirming host exit", async (t) => {
   const { controller, old } = controllerFixture(t, seedLingeringHost);
   old.connected = false;  // drop the pooled fast path so the reattach path runs
-  t.mock.method(WslHostClient, "reattach", async () => { throw new Error("handshake failed"); });
-  const exited = t.mock.method(WslHostClient, "hostExited", async () => true);
+  t.mock.method(RemoteHostClient, "reattach", async () => { throw new Error("handshake failed"); });
+  const exited = t.mock.method(RemoteHostClient, "hostExited", async () => true);
   const fresh = candidate(controller);
   fresh.hello = { cwd: "/old" };
   fresh.handle = { kind: "ssh", target: "old", port: 42000, token: "next", pid: 5252 };
-  const start = t.mock.method(WslHostClient, "connectSsh", async () => {
+  const start = t.mock.method(RemoteHostClient, "connectSsh", async () => {
     assert.equal(exited.mock.callCount(), 1, "host exit must be verified before starting a replacement");
     return fresh as any;
   });
   await controller.pool.connectSsh("old", "/old");
   assert.equal(start.mock.callCount(), 1);
   assert.equal(exited.mock.calls[0]?.arguments[0]?.pid, seededHandle.pid);
-  assert.equal(controller.wsl, fresh);
+  assert.equal(controller.remoteClient, fresh);
   const stored = JSON.parse(readFileSync(join(process.env.PIX_HOME!, ".pix", "remote-hosts.json"), "utf8"));
   const key = projectId({ name: "", path: "/old", remote: { kind: "ssh", host: "old" } });
   assert.equal(stored[key].pid, 5252, "the stored handle follows the fresh host");
@@ -1293,9 +1293,9 @@ test("a failed attachment may start a replacement after confirming host exit", a
 test("a failed attachment retains a remembered host when exit is unverified", async t => {
   const { controller, old, project } = controllerFixture(t, seedLingeringHost);
   old.connected = false;
-  t.mock.method(WslHostClient, "reattach", async () => { throw new Error("handshake failed"); });
-  const exited = t.mock.method(WslHostClient, "hostExited", async () => false);
-  const start = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not start another host"); });
+  t.mock.method(RemoteHostClient, "reattach", async () => { throw new Error("handshake failed"); });
+  const exited = t.mock.method(RemoteHostClient, "hostExited", async () => false);
+  const start = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not start another host"); });
   await assert.rejects(controller.pool.connectSsh("old", "/old"), /Could not confirm.*handshake failed/);
   assert.equal(exited.mock.callCount(), 1);
   assert.equal(start.mock.callCount(), 0);
@@ -1306,16 +1306,16 @@ test("a failed attachment retains a remembered host when exit is unverified", as
 test("cancelling an exit probe preserves the saved host and prevents late replacement", async t => {
   const { controller, old, project } = controllerFixture(t, seedLingeringHost);
   old.connected = false;
-  t.mock.method(WslHostClient, "reattach", async () => { throw new Error("handshake failed"); });
+  t.mock.method(RemoteHostClient, "reattach", async () => { throw new Error("handshake failed"); });
   let entered!: () => void, release!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; });
   const gate = new Promise<void>(resolve => { release = resolve; });
-  const exited = t.mock.method(WslHostClient, "hostExited", async () => {
+  const exited = t.mock.method(RemoteHostClient, "hostExited", async () => {
     entered();
     await gate;
     return true;
   });
-  const spawn = t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
+  const spawn = t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("must not spawn"); });
   const first = assert.rejects(controller.pool.connectSsh("old", "/old"), /cancelled/i);
   try {
     await started;
@@ -1340,15 +1340,15 @@ for (const cancel of ["explicit", "replacement"]) for (const lateSuccess of [fal
     let entered!: () => void, release!: () => void;
     const started = new Promise<void>(resolve => { entered = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
-    t.mock.method(WslHostClient, "reattach", async (...[_handle, options]: Parameters<typeof WslHostClient.reattach>) => {
+    t.mock.method(RemoteHostClient, "reattach", async (...[_handle, options]: Parameters<typeof RemoteHostClient.reattach>) => {
       entered();
       if (lateSuccess) { await gate; return pending as any; }
       return new Promise<never>((_resolve, reject) => options?.signal?.addEventListener("abort",
         () => reject(new Error("Remote connection cancelled")), { once: true }));
     });
-    const exited = t.mock.method(WslHostClient, "hostExited", async () => true);
+    const exited = t.mock.method(RemoteHostClient, "hostExited", async () => true);
     const next = candidate(controller);
-    const spawn = t.mock.method(WslHostClient, "connectSsh", async (...[_host, _cwd, options]: Parameters<typeof WslHostClient.connectSsh>) => {
+    const spawn = t.mock.method(RemoteHostClient, "connectSsh", async (...[_host, _cwd, options]: Parameters<typeof RemoteHostClient.connectSsh>) => {
       options?.signal?.throwIfAborted();
       return next as any;
     });
@@ -1379,12 +1379,12 @@ test("a cancelled attempt abandons a reattached host instead of stopping it", as
   const gate = new Promise<void>(resolve => (release = resolve));
   pending.request = (route: string) =>
     route === "session.list" ? gate.then(() => []) : Promise.resolve(controller.settings.bundle());
-  t.mock.method(WslHostClient, "reattach", async () => pending as any);
+  t.mock.method(RemoteHostClient, "reattach", async () => pending as any);
   const first = controller.pool.connectSsh("old", "/old");
   await new Promise(resolve => setImmediate(resolve));
   const next = candidate(controller);
   next.hello = { cwd: "/other" };
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("other", "/other");
   release();
   await assert.rejects(first, /cancelled/i);
@@ -1400,7 +1400,7 @@ test("automatic recovery reattaches to the lingering host", async (t) => {
   fresh.hello = { cwd: "/old", piVersion: PI_VERSION };
   fresh.reattached = true;
   fresh.handle = seededHandle;
-  t.mock.method(WslHostClient, "reattach", async () => fresh as any);
+  t.mock.method(RemoteHostClient, "reattach", async () => fresh as any);
   const events: any[] = [];
   controller.onEvent(event => events.push(event));
   old.disconnect();
@@ -1408,7 +1408,7 @@ test("automatic recovery reattaches to the lingering host", async (t) => {
   assert.ok(events.some((event) => event.type === "remote.connection" &&
     event.payload.connected === true && event.payload.projectId === projectId(project)),
     "the reconnect loop reattached to the same host");
-  assert.equal(controller.wsl, fresh);
+  assert.equal(controller.remoteClient, fresh);
 });
 
 test("an absent desktop releases finished remote connections and preserves live brokers", async t => {
@@ -1469,7 +1469,7 @@ test(`remote activity ignores stale samples when a connection is ${change} durin
     } else if (change === "replaced") {
       controller.pool.installSlot(candidate(controller) as never, project, controller.settings.bundle());
     } else if (change === "removed") {
-      await controller.pool.closeWsl();
+      await controller.pool.closeActive();
     } else {
       old.emit({ type: "terminal", payload: { id: "live", data: "new work" } });
     }
@@ -1487,7 +1487,7 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
   const child = spawn(process.execPath, [fileURLToPath(new URL("../src/server/index.js", import.meta.url)),
     "serve", "--cwd", home], { env: { ...process.env, HOME: home, ZDOTDIR: home, PIX_HOME: home,
     PI_CODING_AGENT_DIR: join(home, "agent"), PI_OFFLINE: "1" }, stdio: "pipe" });
-  const clients: WslHostClient[] = [];
+  const clients: RemoteHostClient[] = [];
   t.after(async () => {
     await Promise.all(clients.map(client => client.dispose()));
     if (child.exitCode === null && child.signalCode === null) {
@@ -1502,15 +1502,15 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
     const { socket, hello } = await openSocket(ready, 15_000);
     // The real SSH launcher has already exited; the lingering host is not
     // the transport child that a disconnected client is allowed to terminate.
-    const client = Reflect.construct(WslHostClient, [undefined, socket, hello, handle, false, reattached]) as WslHostClient;
+    const client = Reflect.construct(RemoteHostClient, [undefined, socket, hello, handle, false, reattached]) as RemoteHostClient;
     clients.push(client); return client;
   };
   const wait = async (check: () => boolean | Promise<boolean>) => {
     for (let i = 0; i < 500; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
     throw new Error("Timed out waiting for remote work state");
   };
-  const spawning = t.mock.method(WslHostClient, "connectSsh", () => connect());
-  const attaching = t.mock.method(WslHostClient, "reattach", async (saved: typeof handle) => {
+  const spawning = t.mock.method(RemoteHostClient, "connectSsh", () => connect());
+  const attaching = t.mock.method(RemoteHostClient, "reattach", async (saved: typeof handle) => {
     assert.equal(saved.pid, ready.pid);
     assert.equal(saved.token, ready.token);
     const client = await connect(true);
@@ -1518,7 +1518,7 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
     return client;
   });
   await controller.pool.connectSsh("fixture", home);
-  const client = controller.wsl!;
+  const client = controller.remoteClient!;
   const cwd = controller.project!.path;
   const key = projectId(controller.project!);
   const saved = () => JSON.parse(readFileSync(join(process.env.PIX_HOME!, ".pix", "remote-hosts.json"), "utf8"));
@@ -1557,11 +1557,11 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
   assert.equal(client.connected, true);
   // Exercise normal disconnect and persisted discovery, rather than reconnecting
   // directly with a ready-file token the desktop might already have forgotten.
-  await controller.pool.closeWsl();
+  await controller.pool.closeActive();
   assert.equal(saved()[key].pid, ready.pid);
   assert.equal(child.exitCode, null);
   await controller.pool.connectSsh("fixture", cwd);
-  const reattached = controller.wsl!;
+  const reattached = controller.remoteClient!;
   assert.equal(attaching.mock.callCount(), 1);
   assert.equal(spawning.mock.callCount(), 1, "SDK mismatch must not start another host while commands run");
   assert.equal(saved()[key].pid, ready.pid);
@@ -1569,7 +1569,7 @@ test(`remote shutdown atomically preserves a live ${source} command without a ru
   await reattached.request(terminal ? "terminal.kill" : "shell.abort", { id });
   await wait(async () => (await reattached.activity())?.commands === 0);
   assert.equal(await reattached.shutdownIfIdle(), true);
-  await controller.pool.closeWsl();
+  await controller.pool.closeActive();
   assert.equal(saved()[key], undefined, "only confirmed cleanup can delete discovery information");
   await wait(() => child.exitCode !== null);
   assert.equal(child.exitCode, 0, "an idle host still shuts down normally");
@@ -1586,7 +1586,7 @@ function confirmingHost(t: TestContext) {
   const child = spawn(process.execPath, [fileURLToPath(new URL("../src/server/index.js", import.meta.url)),
     "serve", "--cwd", project], { env: { ...process.env, HOME: home, ZDOTDIR: home, PIX_HOME: home,
     PI_CODING_AGENT_DIR: join(home, "agent"), PI_OFFLINE: "1" }, stdio: "pipe" });
-  const clients: WslHostClient[] = [];
+  const clients: RemoteHostClient[] = [];
   t.after(async () => {
     await Promise.all(clients.map(client => client.abandon()));
     if (child.exitCode === null && child.signalCode === null) {
@@ -1600,8 +1600,8 @@ function confirmingHost(t: TestContext) {
     /** Attaches without a launcher; the lingering host is no transport child a client may terminate. */
     async attach(ready: { port: number; token: string }) {
       const { socket, hello } = await openSocket(ready, 15_000);
-      const client = Reflect.construct(WslHostClient, [undefined, socket, hello,
-        { ...ready, kind: "ssh", target: "fixture" }, false, true]) as WslHostClient;
+      const client = Reflect.construct(RemoteHostClient, [undefined, socket, hello,
+        { ...ready, kind: "ssh", target: "fixture" }, false, true]) as RemoteHostClient;
       clients.push(client);
       return client;
     },
@@ -1629,7 +1629,7 @@ test("a command the desktop approved runs on the remote host instead of being as
   const { controller } = controllerFixture(t);
   const host = confirmingHost(t);
   const ready = await host.ready;
-  t.mock.method(WslHostClient, "connectSsh", async () => host.attach(ready));
+  t.mock.method(RemoteHostClient, "connectSsh", async () => host.attach(ready));
   await controller.pool.connectSsh("fixture", host.project);
   // The fixture's desktop approves every request the pool asks it about.
   const result = await controller.invoke("shell.run", { command: "echo approved" }) as ShellResult;
@@ -1720,7 +1720,7 @@ test(`${cleanup} serializes workspace selection with pending shutdown (${outcome
   const shuttingDown = new Promise<void>(resolve => { started = resolve; });
   old.shutdownIfIdle = async () => { started(); await gate; return outcome !== "busy"; };
   const fresh = candidate(controller); fresh.hello.cwd = outcome === "browse" ? "/browse" : project.path;
-  const connect = t.mock.method(WslHostClient, "connectSsh", async () => fresh as any);
+  const connect = t.mock.method(RemoteHostClient, "connectSsh", async () => fresh as any);
   const cleaning = cleanup === "closeIdleRemote" ? controller.pool.closeIdleRemote()
     : Reflect.get(controller.pool, "recycle").run() as Promise<void>;
   let selecting: Promise<unknown> | undefined;
@@ -1747,8 +1747,8 @@ test(`${cleanup} serializes workspace selection with pending shutdown (${outcome
     } else {
       const result = await selecting as { project: ProjectInfo };
       assert.equal(result.project.path, project.path);
-      assert.equal(controller.wsl, outcome === "busy" ? old : fresh);
-      assert.equal(controller.wsl?.connected, true);
+      assert.equal(controller.remoteClient, outcome === "busy" ? old : fresh);
+      assert.equal(controller.remoteClient?.connected, true);
       assert.equal(connect.mock.callCount(), outcome === "busy" ? 0 : 1);
     }
   } finally { release(); await Promise.allSettled([cleaning, selecting]); }
@@ -1802,7 +1802,7 @@ test("quitting stops idle hosts but parks hosts mid-run for a reattach", async (
   busy.handle = { kind: "ssh", target: "old", port: 41000, token: "secret", pid: 4242 };
   busy.request = async (route: string) =>
     route === "session.list" ? [{ running: true } as never] : [];
-  t.mock.method(WslHostClient, "connectSsh", async () => busy as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => busy as any);
   await controller.pool.connectSsh("old", "/old");
   const stored = join(process.env.PIX_HOME!, ".pix", "remote-hosts.json");
   assert.ok(existsSync(stored), "the committed host is remembered");
@@ -1815,14 +1815,14 @@ test("quitting stops idle hosts but parks hosts mid-run for a reattach", async (
 test("reconnecting to a pooled project reuses its host instead of spawning a second one", async (t) => {
   const { controller, old } = controllerFixture(t);
   const next = candidate(controller);
-  const connectSsh = t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  const connectSsh = t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("new", "/new");
-  assert.equal(controller.wsl, next);
+  assert.equal(controller.remoteClient, next);
 
   const reused = await controller.pool.connectSsh("old", "/old");
 
   assert.equal(connectSsh.mock.callCount(), 1, "the pooled host is adopted, not reconnected");
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.equal((reused as { project: ProjectInfo }).project.path, "/old");
   assert.equal(next.disposed, false);
 });
@@ -1839,7 +1839,7 @@ test("recycling keeps hosts with running work and disposes idle ones", async (t)
   controller.pool.installSlot(spare as never, { name: "spare", path: "/spare", remote: { kind: "ssh", host: "spare" } }, controller.settings.bundle());
   busy.request = async (route: string) => route === "session.list" ? [{ running: true } as never] : [];
   const next = candidate(controller);
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("new", "/new");
 
   await new Promise(resolve => setTimeout(resolve, 3500));
@@ -1891,7 +1891,7 @@ test(`remote recycling preserves a workspace ${change} during its idle check`, a
     }
     assert.equal(old.disposed, false, "a stale idle sample must not disconnect a workspace that changed");
     assert.equal(controller.pool.slot(id)?.client, old);
-    if (change === "selected") assert.equal(controller.wsl, old);
+    if (change === "selected") assert.equal(controller.remoteClient, old);
   } finally { release(); resumeSelection(); await selection; await recycling; }
 });
 
@@ -1900,7 +1900,7 @@ test("quitting disposes every pooled host, running or not", async (t) => {
   const spare = candidate(controller);
   controller.pool.installSlot(spare as never, { name: "spare", path: "/spare", remote: { kind: "ssh", host: "spare" } }, controller.settings.bundle());
   const next = candidate(controller);
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("new", "/new");
 
   controller.dispose();
@@ -2003,7 +2003,7 @@ for (const kind of ["ssh", "wsl"] as const) {
     writeFileSync(join(project, ".pi", "sessions", "saved.jsonl"), JSON.stringify({
       type: "session", version: 3, id: "saved", cwd: alias, timestamp: new Date().toISOString(),
     }) + "\n");
-    const clients: WslHostClient[] = [];
+    const clients: RemoteHostClient[] = [];
     t.after(async () => {
       await controller.pool.closeAllRemote();
       await Promise.all(clients.map(client => client.dispose()));
@@ -2020,7 +2020,7 @@ for (const kind of ["ssh", "wsl"] as const) {
       try {
         const ready = await waitForReady(child, 15_000);
         const { socket, hello } = await openSocket(ready, 15_000);
-        const client = Reflect.construct(WslHostClient, [child, socket, hello]) as WslHostClient;
+        const client = Reflect.construct(RemoteHostClient, [child, socket, hello]) as RemoteHostClient;
         clients.push(client);
         return client;
       } catch (error) {
@@ -2028,14 +2028,14 @@ for (const kind of ["ssh", "wsl"] as const) {
         throw error;
       }
     };
-    t.mock.method(WslHostClient, "connectSsh", (_host: string, cwd: string) => connect(cwd));
-    t.mock.method(WslHostClient, "installed", (options: { cwd: string }) => connect(options.cwd));
+    t.mock.method(RemoteHostClient, "connectSsh", (_host: string, cwd: string) => connect(cwd));
+    t.mock.method(RemoteHostClient, "installed", (options: { cwd: string }) => connect(options.cwd));
     const open = (cwd: string, browse = false) => kind === "ssh"
       ? controller.pool.connectSsh("alias-test", cwd, browse)
       : controller.pool.connectWsl("alias-test", cwd, browse);
 
     const first = await open(alias);
-    const original = controller.wsl!;
+    const original = controller.remoteClient!;
     assert.equal(original.hello.cwd, canonical, "hello expands symlinks on the host");
     assert.equal(original.hello.piVersion,
       JSON.parse(readFileSync("server/package.json", "utf8")).dependencies["@earendil-works/pi-coding-agent"],
@@ -2053,12 +2053,12 @@ for (const kind of ["ssh", "wsl"] as const) {
     await open(alias);
     assert.equal(clients.length, 2);
     assert.equal(clients[1]!.connected, false, "the redundant host is closed after hello");
-    assert.equal(controller.wsl, original);
+    assert.equal(controller.remoteClient, original);
 
     await open(root, true);
     await controller.invoke("remote.openProject", { path: alias });
     assert.equal(clients[2]!.connected, false, "browsing to the alias also discards its temporary host");
-    assert.equal(controller.wsl, original);
+    assert.equal(controller.remoteClient, original);
     assert.equal(original.connected, true, "the original host is never replaced");
     assert.equal((await controller.invoke("session.list") as unknown[]).length, 1);
   });
@@ -2071,12 +2071,12 @@ test("a differently spelled path reuses the pooled host after closing the redund
   controller.pool.installSlot(pooledClient as never, canonical, controller.settings.bundle());
   controller.settings.rememberProject(canonical, []);
   const fresh = candidate(controller);
-  t.mock.method(WslHostClient, "connectSsh", async () => fresh as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => fresh as any);
 
   const result = await controller.pool.connectSsh("new", "/new/");
 
   assert.equal(fresh.disposed, true, "the redundant connection is dropped after the canonical recheck");
-  assert.equal(controller.wsl, pooledClient, "the pooled host is adopted");
+  assert.equal(controller.remoteClient, pooledClient, "the pooled host is adopted");
   assert.equal((result as { project: ProjectInfo }).project.path, "/new");
 });
 
@@ -2099,22 +2099,22 @@ test(`a browsed path preserves its remembered incompatible host (redial=${redial
     }
     return request(route, input);
   };
-  const start = t.mock.method(WslHostClient, "connectSsh", async () => {
+  const start = t.mock.method(RemoteHostClient, "connectSsh", async () => {
     if (redial) throw new HostStarted("the browse transport dropped after READY", browseHandle);
     return browse as any;
   });
-  const attach = t.mock.method(WslHostClient, "reattach", async (handle: typeof browseHandle) => {
+  const attach = t.mock.method(RemoteHostClient, "reattach", async (handle: typeof browseHandle) => {
     if (handle.pid === browseHandle.pid) return browse as any;
     assert.equal(handle.pid, seededHandle.pid);
     throw new RemoteHostIncompatible(PIX_REMOTE_PROTOCOL - 1);
   });
-  const exited = t.mock.method(WslHostClient, "hostExited", async () => true);
+  const exited = t.mock.method(RemoteHostClient, "hostExited", async () => true);
   const saved = () => JSON.parse(readFileSync(join(process.env.PIX_HOME!, ".pix", "remote-hosts.json"), "utf8"))[projectId(project)];
 
   await controller.pool.connectSsh("old", browsePath, true);
   assert.deepEqual(saved(), seededHandle, "browsing leaves the remembered workspace discoverable before selection");
   await assert.rejects(controller.invoke("remote.openProject", { path: selectedPath }), RemoteHostIncompatible);
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.deepEqual(attach.mock.calls.map(call => call.arguments[0]?.pid),
     redial ? [browseHandle.pid, seededHandle.pid] : [seededHandle.pid]);
   assert.equal(exited.mock.callCount(), 0);
@@ -2135,7 +2135,7 @@ test("reactivating a pooled workspace restores its remembered session", async (t
   await controller.invoke("session.open", { path: "/old/s.jsonl" });
 
   const next = candidate(controller);
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("new", "/new");
   const result = await controller.pool.connectSsh("old", "/old");
 
@@ -2151,7 +2151,7 @@ test("cancellation during installation reaches the worker and prevents a late co
   let resolve!: (value: any) => void;
   let started!: () => void;
   const starting = new Promise<void>((accept) => { started = accept; });
-  t.mock.method(WslHostClient, "connectSsh", async (_host: string, _cwd: string, input: any) => {
+  t.mock.method(RemoteHostClient, "connectSsh", async (_host: string, _cwd: string, input: any) => {
     options = input;
     started();
     return new Promise((accept) => { resolve = accept; });
@@ -2163,14 +2163,14 @@ test("cancellation during installation reaches the worker and prevents a late co
   resolve(next);
   await connecting;
   assert.equal(next.disposed, true);
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.equal(old.disposed, false);
 });
 
 test("cancelling while the selected folder loads preserves the active workspace", async (t) => {
   const { controller, old, project } = controllerFixture(t);
   const next = candidate(controller);
-  t.mock.method(WslHostClient, "connectSsh", async () => next as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => next as any);
   await controller.pool.connectSsh("new", "~", true);
   let finish!: (value: any) => void;
   let started!: () => void;
@@ -2189,16 +2189,16 @@ test("cancelling while the selected folder loads preserves the active workspace"
   finish(controller.settings.bundle());
   await opening;
   assert.equal(controller.project, project);
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.equal(old.disposed, false);
 });
 
 test("a failed WSL preparation preserves the SSH workspace", async (t) => {
   const { controller, old, project } = controllerFixture(t);
-  t.mock.method(WslHostClient, "installed", async () => { throw new Error("WSL unavailable"); });
+  t.mock.method(RemoteHostClient, "installed", async () => { throw new Error("WSL unavailable"); });
   await assert.rejects(controller.pool.connectWsl("Ubuntu", "/home/dev"), /WSL unavailable/);
   assert.equal(controller.project, project);
-  assert.equal(controller.wsl, old);
+  assert.equal(controller.remoteClient, old);
   assert.equal(old.disposed, false);
 });
 
@@ -2228,7 +2228,7 @@ test("bootstrapping a connected remote workspace restores its remembered session
   };
   await controller.invoke("session.open", { path: "/old/s.jsonl" });
 
-  const bootstrapped = await controller.pool.wslBootstrap() as { current?: typeof snapshot };
+  const bootstrapped = await controller.pool.activeBootstrap() as { current?: typeof snapshot };
 
   assert.equal(bootstrapped.current?.session.path, "/old/s.jsonl",
     "a window reload lands back on the session the workspace last showed");
@@ -2331,7 +2331,7 @@ test("connecting deploys credentials to an authorized host when enabled", async 
   const fresh = candidate(controller);
   fresh.hello = { cwd: "/old", allowCredentialDeploy: true };
   fresh.handle = { kind: "ssh", target: "old", port: 1, token: "t", pid: 1 };
-  t.mock.method(WslHostClient, "connectSsh", async () => fresh as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => fresh as any);
   await controller.pool.connectSsh("old", "/old");
   await new Promise(resolve => setTimeout(resolve, 50));
   const logins = fresh.calls.filter(([route, input]: any[]) => route === "agent.control" && input.action === "loginApiKey");
@@ -2354,7 +2354,7 @@ test("deployment stays off without the setting or the host's authorization", asy
   controller.projectRuntime.listApiKeys = () => ({ anthropic: "sk-local" });
   const unauthorized = candidate(controller);
   unauthorized.hello = { cwd: "/old" };
-  t.mock.method(WslHostClient, "connectSsh", async () => unauthorized as any);
+  t.mock.method(RemoteHostClient, "connectSsh", async () => unauthorized as any);
   await controller.invoke("settings.update", { scope: "app", patch: { deployModelCredentialsToRemote: true } });
   await controller.pool.connectSsh("old", "/old");
   await new Promise(resolve => setTimeout(resolve, 50));
@@ -2438,17 +2438,17 @@ test("a link death after READY redials the surviving host instead of wasting it"
   // READY arrived, then the tunnel died before the WebSocket handshake —
   // exactly the pattern of an SSH reset mid-connect.
   const startedHandle = { kind: "ssh", target: "old", port: 41515, token: "survivor", pid: 6262 } as const;
-  t.mock.method(WslHostClient, "connectSsh", async () => {
+  t.mock.method(RemoteHostClient, "connectSsh", async () => {
     throw new HostStarted("connect ECONNREFUSED 127.0.0.1:54114", startedHandle as never);
   });
   const reattached = candidate(controller);
   reattached.hello = { cwd: "/old", piVersion: PI_VERSION };
   reattached.reattached = true;
   reattached.handle = { kind: "ssh", target: "old", port: 41515, token: "survivor", pid: 6262 };
-  const reattach = t.mock.method(WslHostClient, "reattach", async () => reattached as any);
+  const reattach = t.mock.method(RemoteHostClient, "reattach", async () => reattached as any);
   const result = await controller.pool.connectSsh("old", "/old");
   assert.equal(reattach.mock.callCount(), 1, "the connect redials the surviving host");
-  assert.equal(controller.wsl, reattached);
+  assert.equal(controller.remoteClient, reattached);
   assert.equal((result as { project: ProjectInfo }).project.path, "/old");
   const stored = JSON.parse(readFileSync(join(process.env.PIX_HOME!, ".pix", "remote-hosts.json"), "utf8"));
   const key = projectId({ name: "", path: "/old", remote: { kind: "ssh", host: "old" } });
@@ -2458,8 +2458,8 @@ test("a link death after READY redials the surviving host instead of wasting it"
 test("a host that never started is not redialed", async (t) => {
   const { controller, old } = controllerFixture(t);
   old.connected = false;
-  t.mock.method(WslHostClient, "connectSsh", async () => { throw new Error("ssh: connect refused"); });
-  const reattach = t.mock.method(WslHostClient, "reattach", async () => { throw new Error("must not reattach"); });
+  t.mock.method(RemoteHostClient, "connectSsh", async () => { throw new Error("ssh: connect refused"); });
+  const reattach = t.mock.method(RemoteHostClient, "reattach", async () => { throw new Error("must not reattach"); });
   await assert.rejects(controller.pool.connectSsh("old", "/old"), /connect refused/);
   assert.equal(reattach.mock.callCount(), 0);
 });

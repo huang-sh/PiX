@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { ensureHostInstalled } from "../server/dist/core/remote/ssh-host-installer.js";
-import { WslHostClient } from "../server/dist/core/remote/wsl-host-client.js";
+import { RemoteHostClient } from "../server/dist/core/remote/remote-host-client.js";
 import { HostStarted } from "../server/dist/core/remote/host-launcher.js";
 import { PIX_HOST_VERSION, PIX_REMOTE_PROTOCOL } from "../server/dist/shared/remote-protocol.js";
 import { piSdkVersion } from "../server/dist/core/agent/pi-sdk.js";
 
 if (process.platform !== "win32") throw new Error("This test requires Windows and WSL");
-const distro = process.env.PIX_WSL_DISTRO || (await WslHostClient.names())[0];
+const distro = process.env.PIX_WSL_DISTRO || (await RemoteHostClient.names())[0];
 if (!distro) throw new Error("No WSL distribution is installed");
 const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
 const runWsl = (args, timeout = 300_000) => new Promise((accept, reject) => {
@@ -69,7 +69,7 @@ try {
     process.env.PIX_HOME = home;
     process.env.WSLENV = [previous.wslEnv, "PIX_HOME/u"].filter(Boolean).join(":");
     try {
-      client = await WslHostClient.connect({ distro, cwd: workspace,
+      client = await RemoteHostClient.connectWsl({ distro, cwd: workspace,
         executable: `${root}/current/bin/pix-agent-host`, connectTimeoutMs: 60_000 });
     } catch (error) {
       if (error instanceof HostStarted) startedHandle = error.hostHandle;
@@ -91,11 +91,11 @@ try {
 } finally {
   try {
     if (client) {
-      if (!await client.dispose() && !await WslHostClient.hostExited(client.handle))
+      if (!await client.dispose() && !await RemoteHostClient.hostExited(client.handle))
         throw new Error("Could not confirm the isolated host exited");
     }
-    else if (startedHandle && !await WslHostClient.hostExited(startedHandle)) {
-      const cleanup = await WslHostClient.reattach(startedHandle);
+    else if (startedHandle && !await RemoteHostClient.hostExited(startedHandle)) {
+      const cleanup = await RemoteHostClient.reattach(startedHandle);
       try {
         if (!await cleanup.shutdownIfIdle()) throw new Error("Isolated host declined idle shutdown");
       } finally { await cleanup.abandon(); }

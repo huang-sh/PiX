@@ -82,7 +82,7 @@ test("on-demand reads return exact original bytes and reject stale references or
     const readonly = sessionImageEncoder()(controller.current).projection.messages[0]!.images![0]!;
     assert.ok("reference" in readonly && readonly.reference.digest);
     if (!("reference" in readonly)) assert.fail("Expected a reference");
-    Object.defineProperty(controller, "wsl", { value: { request: () => assert.fail("Images already in memory must not use remote routes") } });
+    Object.defineProperty(controller, "remoteClient", { value: { request: () => assert.fail("Images already in memory must not use remote routes") } });
     assert.deepEqual(await controller.invoke("session.image", readonly.reference), image);
     controller.current.entries[0]!.message = { role: "user", content: [{ type: "text", text: "inspect" }, { ...image, data: "different" }] };
     await assert.rejects(controller.invoke("session.image", readonly.reference), /changed/);
@@ -106,7 +106,7 @@ test("image references preserve Windows, UNC and WSL paths without local filesys
   try {
     // A current snapshot must be sufficient even if its host is disconnected.
     Object.defineProperty(controller, "entryFor", { value: () => assert.fail("Current images must not probe the local filesystem") });
-    Object.defineProperty(controller, "wsl", { value: { request: () => assert.fail("Image reads must not depend on a remote route") } });
+    Object.defineProperty(controller, "remoteClient", { value: { request: () => assert.fail("Image reads must not depend on a remote route") } });
     for (const path of [String.raw`C:\Users\测试 用户\.pi\sessions\image.jsonl`,
       String.raw`\\server\共享文件\sessions\image.jsonl`, "/home/测试 用户/.pi/sessions/image.jsonl", "/mnt/c/Users/test/sessions/image.jsonl"]) {
       for (const readonly of [false, true]) {

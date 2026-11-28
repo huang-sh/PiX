@@ -6,7 +6,7 @@ import { projectId } from "../../shared/types.js";
 import type { MainController } from "../controller.js";
 
 /** Desktop routes of one view: local files it opens, its project selection, and the dialogs it answers. */
-export function createAppRoutes(view: Pick<MainController, "configure" | "dialogs" | "platform" | "pool" | "project" | "projectBundle" | "projectGroups" | "registry" | "remotePool" | "settings" | "viewRequest" | "wsl" | "workspace">) {
+export function createAppRoutes(view: Pick<MainController, "configure" | "dialogs" | "platform" | "pool" | "project" | "projectBundle" | "projectGroups" | "registry" | "remotePool" | "remoteClient" | "settings" | "viewRequest" | "workspace">) {
   return {
     "ui.respond": async (v) => {
       if (v.projectId) {
@@ -139,11 +139,11 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
       return view.projectGroups();
     },
     "app.bootstrap": async () => {
-      if (view.project?.remote && !view.wsl) {
+      if (view.project?.remote && !view.remoteClient) {
         const { path, remote } = view.project;
         return remote.kind === "ssh" ? view.pool.connectSsh(remote.host, path) : view.pool.connectWsl(remote.distro, path);
       }
-      if (view.wsl) return view.pool.wslBootstrap();
+      if (view.remoteClient) return view.pool.activeBootstrap();
       const last = view.settings.bundle().app.lastProject;
       if (last && existsSync(last) && resolve(last) !== view.project?.path)
         view.configure(last);

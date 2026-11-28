@@ -1,10 +1,12 @@
 // Shared by the renderer, terminal and Electron window chrome.
-export type ThemeId = "light" | "dark" | "teal" | "peach" | "paper" | "graphite";
+export const THEME_IDS = ["light", "dark", "teal", "peach", "paper", "graphite"] as const;
+export type ThemeId = (typeof THEME_IDS)[number];
+export const THEME_PREFERENCES = [...THEME_IDS, "system"] as const;
 export type ThemePreference = ThemeId | "system";
 export type ColorScheme = "light" | "dark";
 
 export function normalizeTheme(value: unknown): ThemePreference {
-  return value === "dark" || value === "system" || value === "teal" || value === "peach" || value === "paper" || value === "graphite" ? value : "light";
+  return (THEME_PREFERENCES as readonly unknown[]).includes(value) ? value as ThemePreference : "light";
 }
 
 export function resolveTheme(preference: ThemePreference, systemDark: boolean): ThemeId {
