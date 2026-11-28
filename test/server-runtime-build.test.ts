@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-test("the server build removes obsolete output after a successful compile", t => {
+test("the server build removes obsolete output after a successful compile", (t) => {
   const root = mkdtempSync(join(tmpdir(), "pix-server-build-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const build = join(root, "scripts", "build-server-runtime.mjs");
@@ -16,10 +25,13 @@ test("the server build removes obsolete output after a successful compile", t =>
   }
   copyFileSync(resolve("scripts", "build-server-runtime.mjs"), build);
   symlinkSync(resolve("node_modules", "typescript"), join(root, "node_modules", "typescript"), "junction");
-  writeFileSync(join(root, "tsconfig.server.json"), JSON.stringify({
-    compilerOptions: { rootDir: "src", outDir: "server/dist", noEmitOnError: true, types: [] },
-    files: ["src/entry.ts"],
-  }));
+  writeFileSync(
+    join(root, "tsconfig.server.json"),
+    JSON.stringify({
+      compilerOptions: { rootDir: "src", outDir: "server/dist", noEmitOnError: true, types: [] },
+      files: ["src/entry.ts"],
+    }),
+  );
   const compile = (...args: string[]) => spawnSync(process.execPath, [build, ...args], { encoding: "utf8" });
   writeFileSync(join(dist, "main", "old.js"), "legacy output\n");
   writeFileSync(join(root, "src", "helper.ts"), "export const value = 1;\n");

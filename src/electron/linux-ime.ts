@@ -11,13 +11,15 @@ export function applyLinuxImeWorkaround(input: LinuxImeWorkaroundInput): void {
   const { env, hasSwitch, getSwitchValue, appendSwitch } = input;
   const ozone = getSwitchValue("ozone-platform");
   if (ozone && ozone !== "auto" && ozone !== "x11" && ozone !== "wayland") return;
-  const wayland = ozone === "wayland" || (
-    ozone !== "x11" && Boolean(env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === "wayland")
-  );
+  const wayland =
+    ozone === "wayland" || (ozone !== "x11" && Boolean(env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === "wayland"));
   if (wayland) {
     // GTK4 and the compositor protocol are alternative IME paths.
-    if (getSwitchValue("gtk-version") !== "4" &&
-        !hasSwitch("disable-wayland-ime") && !hasSwitch("enable-wayland-ime")) {
+    if (
+      getSwitchValue("gtk-version") !== "4" &&
+      !hasSwitch("disable-wayland-ime") &&
+      !hasSwitch("enable-wayland-ime")
+    ) {
       appendSwitch("enable-wayland-ime");
     }
     return;
@@ -40,10 +42,9 @@ export function inferLinuxIm(env: NodeJS.ProcessEnv): "fcitx" | "ibus" | undefin
     return undefined;
   };
   if (env.GTK_IM_MODULE !== undefined) return normalize(env.GTK_IM_MODULE);
-  const methods = [
-    env.XMODIFIERS?.replace(/^@im=/, ""),
-    env.INPUT_METHOD,
-  ].filter((value): value is string => value !== undefined);
+  const methods = [env.XMODIFIERS?.replace(/^@im=/, ""), env.INPUT_METHOD].filter(
+    (value): value is string => value !== undefined,
+  );
   if (!methods.length) return undefined;
   const im = normalize(methods[0]);
   return im && methods.every((value) => normalize(value) === im) ? im : undefined;

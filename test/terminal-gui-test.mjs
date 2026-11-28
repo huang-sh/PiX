@@ -14,10 +14,7 @@ const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 mkdirSync(artifacts, { recursive: true });
 mkdirSync(join(testHome, ".pix", "agent"), { recursive: true });
-writeFileSync(
-  join(testHome, ".pix", "agent", "settings.json"),
-  JSON.stringify({ defaultProjectTrust: "always" }),
-);
+writeFileSync(join(testHome, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 
 const port = 9900 + Math.floor(Math.random() * 90);
 const env = {
@@ -27,7 +24,13 @@ const env = {
   PI_OFFLINE: "1",
   ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
 };
-const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port, env, xvfb: true });
+const { child, stop } = launchElectron(root, {
+  binary: electron,
+  userDataDir: join(testHome, "electron"),
+  port,
+  env,
+  xvfb: true,
+});
 
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
@@ -36,8 +39,7 @@ async function retry(fn, timeout = 30_000) {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
-    if (child.exitCode !== null)
-      throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
+    if (child.exitCode !== null) throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
     try {
       return await fn();
     } catch (cause) {
@@ -77,9 +79,7 @@ try {
 
   await retry(async () => {
     if (
-      !(await cdp.evaluate(
-        "window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))",
-      ))
+      !(await cdp.evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))"))
     )
       throw new Error("PiX renderer is not ready");
   });
@@ -101,11 +101,7 @@ try {
       throw new Error("Interactive terminal did not mount");
   });
   await retry(async () => {
-    if (
-      !(await cdp.evaluate(
-        "window.__terminalGuiEvents.some(event => Boolean(event.data?.trim()))",
-      ))
-    )
+    if (!(await cdp.evaluate("window.__terminalGuiEvents.some(event => Boolean(event.data?.trim()))")))
       throw new Error("Interactive shell is not ready");
   });
 
@@ -141,9 +137,7 @@ try {
 
   await typeCommand(
     cdp,
-    process.platform === "win32"
-      ? "Write-Output $global:PiXGuiState"
-      : "printf '%s\\n' \"$PIX_GUI_STATE\"",
+    process.platform === "win32" ? "Write-Output $global:PiXGuiState" : "printf '%s\\n' \"$PIX_GUI_STATE\"",
   );
   await retry(async () => {
     if (
@@ -170,32 +164,24 @@ try {
     };
   })()`);
   const screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, "gui-terminal.png"),
-    Buffer.from(screenshot.data, "base64"),
-  );
-  writeFileSync(
-    join(artifacts, "gui-terminal.json"),
-    `${JSON.stringify(result, null, 2)}\n`,
-  );
+  writeFileSync(join(artifacts, "gui-terminal.png"), Buffer.from(screenshot.data, "base64"));
+  writeFileSync(join(artifacts, "gui-terminal.json"), `${JSON.stringify(result, null, 2)}\n`);
   console.log(JSON.stringify(result, null, 2));
 } catch (error) {
   if (cdp) {
     const diagnostic = await cdp
-      .evaluate(`({
+      .evaluate(
+        `({
         tool: window.__pixTest?.state().contentSection,
         terminalText: document.querySelector('.terminal-host .xterm-rows')?.textContent,
         terminalEvents: window.__terminalGuiEvents,
         terminalMounted: Boolean(document.querySelector('.terminal-host .xterm-helper-textarea'))
-      })`)
+      })`,
+      )
       .catch(() => undefined);
     if (diagnostic) console.error(JSON.stringify(diagnostic, null, 2));
     const screenshot = await cdp.send("Page.captureScreenshot", { format: "png" }).catch(() => undefined);
-    if (screenshot)
-      writeFileSync(
-        join(artifacts, "gui-terminal-failure.png"),
-        Buffer.from(screenshot.data, "base64"),
-      );
+    if (screenshot) writeFileSync(join(artifacts, "gui-terminal-failure.png"), Buffer.from(screenshot.data, "base64"));
   }
   throw error;
 } finally {

@@ -41,8 +41,7 @@ async function serve() {
   // real directory, so a symlink alias cannot create a second pooled owner.
   // Let filesystem errors retain their code and path (e.g. EACCES or ELOOP).
   const cwd = realpathSync(resolve(requestedCwd)).split(sep).join("/");
-  if (!statSync(cwd).isDirectory())
-    throw new Error(`Project path is not a directory: ${cwd}`);
+  if (!statSync(cwd).isDirectory()) throw new Error(`Project path is not a directory: ${cwd}`);
   const readyFile = option("--ready-file");
   // Credential deployment is a desktop decision: the host accepts
   // loginApiKey/logout only when the desktop started it with this flag.
@@ -104,8 +103,13 @@ async function serve() {
   let shuttingDown = false;
   const activity = async (): Promise<HostActivity> => {
     const work = await controller.workActivity(await controller.scanWork());
-    return { running: controller.registry.runningPaths().size, pending: controller.hasPendingWork,
-      commands: work.commands, terminals: work.terminals, terminalUnknown: work.terminalUnknown };
+    return {
+      running: controller.registry.runningPaths().size,
+      pending: controller.hasPendingWork,
+      commands: work.commands,
+      terminals: work.terminals,
+      terminalUnknown: work.terminalUnknown,
+    };
   };
   const shutdown = async (acknowledge?: () => Promise<void>) => {
     if (shuttingDown) return;
@@ -126,17 +130,23 @@ async function serve() {
     } finally {
       controller.dispose();
       for (const socket of wss.clients) socket.close();
-      wss.close(() => { clearTimeout(timeout); process.exit(process.exitCode ?? 0); });
+      wss.close(() => {
+        clearTimeout(timeout);
+        process.exit(process.exitCode ?? 0);
+      });
     }
   };
 
   wss.on("connection", (socket) => {
     const peer = new WebSocketPeer<ClientMessage | HostEvent>(socket, {
       closed: () => new Error("Desktop client disconnected"),
-      receive: message => void serve(message),
+      receive: (message) => void serve(message),
     });
     const models = new HostModelBridge(peer);
-    if (shuttingDown) { socket.close(); return; }
+    if (shuttingDown) {
+      socket.close();
+      return;
+    }
     lastLive = Date.now();
     peers.set(socket, peer);
     brokerOwner = socket;
@@ -190,9 +200,7 @@ async function serve() {
           throw new Error("Invalid remote request");
         if (
           request.route === "agent.control" &&
-          ["loginApiKey", "logout"].includes(
-            String((request.input as { action?: unknown } | undefined)?.action),
-          ) &&
+          ["loginApiKey", "logout"].includes(String((request.input as { action?: unknown } | undefined)?.action)) &&
           !allowCredentialDeploy
         )
           throw new Error("Model credentials are desktop-only");
@@ -205,14 +213,21 @@ async function serve() {
           } else {
             // Commit shutdown after the live check; acknowledge only after
             // locks and sessions have been released so replacement is safe.
-            await shutdown(() => new Promise<void>((resolve, reject) => {
-              peer.send({ type: "response", id: request!.id, ok: true, result: { stopped: true } },
-                error => error ? reject(error) : resolve());
-            }));
+            await shutdown(
+              () =>
+                new Promise<void>((resolve, reject) => {
+                  peer.send({ type: "response", id: request!.id, ok: true, result: { stopped: true } }, (error) =>
+                    error ? reject(error) : resolve(),
+                  );
+                }),
+            );
           }
           return;
         }
-        const result = request.route === "host.activity" ? await activity() : await controller.invoke(request.route, request.input, request.sessionPath);
+        const result =
+          request.route === "host.activity"
+            ? await activity()
+            : await controller.invoke(request.route, request.input, request.sessionPath);
         peer.send({
           type: "response",
           id: request.id,
@@ -238,10 +253,7 @@ async function serve() {
   // A lingering host outlives its desktop connection: an unplanned disconnect
   // leaves running work alive. It exits once nobody is connected and nothing
   // has run for the whole linger window.
-  const lingerMs = Math.max(
-    30_000,
-    Number.parseInt(process.env.PIX_HOST_LINGER_MS ?? "600000", 10) || 600_000,
-  );
+  const lingerMs = Math.max(30_000, Number.parseInt(process.env.PIX_HOST_LINGER_MS ?? "600000", 10) || 600_000);
   const idleCheck = setInterval(() => {
     if (wss.clients.size > 0) {
       lastLive = Date.now();
@@ -261,20 +273,23 @@ async function serve() {
     })();
   }, 30_000);
   idleCheck.unref();
-  const readyLine =
-    `${READY_MARKER}${JSON.stringify({
-      protocol: PIX_REMOTE_PROTOCOL,
-      port,
-      token,
-      pid: process.pid,
-    })}\n`;
+  const readyLine = `${READY_MARKER}${JSON.stringify({
+    protocol: PIX_REMOTE_PROTOCOL,
+    port,
+    token,
+    pid: process.pid,
+  })}\n`;
   process.stdout.write(readyLine);
   if (readyFile) {
     writeFileSync(readyFile, readyLine, { mode: 0o600 });
     // The launcher only reads this file; removing it here keeps the host in
     // charge of its own artifact even when the launching session dies first.
     const cleanup = setTimeout(() => {
-      try { unlinkSync(readyFile); } catch { /* already gone */ }
+      try {
+        unlinkSync(readyFile);
+      } catch {
+        /* already gone */
+      }
     }, 10_000);
     cleanup.unref();
     sweepStaleReadyFiles(readyFile);
@@ -297,22 +312,22 @@ function sweepStaleReadyFiles(current: string) {
       const file = join(dir, name);
       try {
         if (file !== current && statSync(file).mtimeMs < cutoff) unlinkSync(file);
-      } catch { /* raced with another sweep */ }
+      } catch {
+        /* raced with another sweep */
+      }
     }
-  } catch { /* best-effort housekeeping */ }
+  } catch {
+    /* best-effort housekeeping */
+  }
 }
 
 const command = process.argv[2];
 function report(error: unknown) {
-  process.stderr.write(
-    `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
-  );
+  process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
 }
 if (command === "version") {
   const piVersion = await piSdkVersion();
-  process.stdout.write(
-    `${JSON.stringify({ version: PIX_HOST_VERSION, protocol: PIX_REMOTE_PROTOCOL, piVersion })}\n`,
-  );
+  process.stdout.write(`${JSON.stringify({ version: PIX_HOST_VERSION, protocol: PIX_REMOTE_PROTOCOL, piVersion })}\n`);
 } else if (command === "serve") {
   // Node aborts the process on unhandled rejections and on stream 'error'
   // events with no listener (e.g. an extension writing to a dead helper

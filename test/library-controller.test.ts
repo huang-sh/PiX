@@ -28,9 +28,10 @@ const platform: Platform = {
   async openExternal() {},
   async openPath() {},
   async openWith() {},
-  async openWithApps() { return []; },
+  async openWithApps() {
+    return [];
+  },
   async openWithApp() {},
-
 
   showItemInFolder() {},
   quit() {},

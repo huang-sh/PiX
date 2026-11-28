@@ -36,7 +36,8 @@ export const en = {
     historyLoading: "Loading conversations…",
     untitledConversation: "Untitled conversation",
     conversationRunning: "Conversation running",
-    foreignConversation: "Recorded for another project. Canvas and memory tools stay unavailable until that project is selected.",
+    foreignConversation:
+      "Recorded for another project. Canvas and memory tools stay unavailable until that project is selected.",
     tasksRunning: "{n} running",
     tasksAttention: "{n} needs a look | {n} need a look",
     pinConversation: "Pin conversation",

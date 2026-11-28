@@ -11,7 +11,15 @@ import type {
   SessionSummary,
 } from "../shared/types.js";
 import { projectId } from "../shared/types.js";
-import { desktopRoutes, parseRoute, runsOnHost, shouldForward, type HostRoute, type RouteHandlers, type RouteRequest } from "../shared/contracts.js";
+import {
+  desktopRoutes,
+  parseRoute,
+  runsOnHost,
+  shouldForward,
+  type HostRoute,
+  type RouteHandlers,
+  type RouteRequest,
+} from "../shared/contracts.js";
 import type { BootstrapData } from "../shared/desktop-routes.js";
 import { HostContext } from "./host-context.js";
 import { sessionEventEncoder } from "../shared/session-updates.js";
@@ -53,7 +61,9 @@ interface WorkSample {
 export class MainController {
   readonly host: HostContext;
   readonly sharedView: boolean;
-  get dialogs() { return this.host.dialogs; }
+  get dialogs() {
+    return this.host.dialogs;
+  }
   project: ProjectInfo | null;
   settings: SettingsService;
   library: LibraryService;
@@ -82,7 +92,9 @@ export class MainController {
   private detachTaskHost?: () => void;
   private detachHistory?: () => void;
   viewRequest = 0;
-  get hasPendingWork() { return this.host.hasPendingWork; }
+  get hasPendingWork() {
+    return this.host.hasPendingWork;
+  }
   listeners = new Set<(e: DesktopEvent) => void>();
   /**
    * Starts the scans that decide whether this view may stop: its shell's child
@@ -92,8 +104,9 @@ export class MainController {
   scanWork(includeRemote = true) {
     const terminalRevision = this.shell.terminalRevision;
     const remoteRevision = this.remotePool?.activityRevision;
-    return Promise.all([this.shell.terminalWork(), includeRemote ? this.remotePool?.activity() : undefined])
-      .then(([terminal, remote]) => ({ terminalRevision, remoteRevision, terminal, remote }));
+    return Promise.all([this.shell.terminalWork(), includeRemote ? this.remotePool?.activity() : undefined]).then(
+      ([terminal, remote]) => ({ terminalRevision, remoteRevision, terminal, remote }),
+    );
   }
   /**
    * Every scan yields, so a terminal or remote workspace another frame created
@@ -101,19 +114,23 @@ export class MainController {
    * rather than idle. A view without a sample was not scanned at all.
    */
   workActivity(sample: WorkSample | undefined, includeRemote = true): WorkActivity {
-    const terminal = sample?.terminalRevision === this.shell.terminalRevision
-      ? sample.terminal : { commands: 0, unknown: this.shell.terminals.size };
+    const terminal =
+      sample?.terminalRevision === this.shell.terminalRevision
+        ? sample.terminal
+        : { commands: 0, unknown: this.shell.terminals.size };
     const pooled = Boolean(includeRemote && this.remotePool?.hasConnectedClients);
     const remote = pooled
-      ? sample?.remote ?? { running: 0, commands: 0, unknown: 0 }
+      ? (sample?.remote ?? { running: 0, commands: 0, unknown: 0 })
       : { running: 0, commands: 0, unknown: 0 };
     return {
       commands: this.shell.running.size + terminal.commands + remote.commands,
       terminals: this.shell.terminals.size,
       terminalUnknown: terminal.unknown,
       remoteRunning: remote.running,
-      remoteUnknown: pooled && sample?.remoteRevision !== this.remotePool?.activityRevision
-        ? Math.max(remote.unknown, 1) : remote.unknown,
+      remoteUnknown:
+        pooled && sample?.remoteRevision !== this.remotePool?.activityRevision
+          ? Math.max(remote.unknown, 1)
+          : remote.unknown,
     };
   }
   /** Progress baselines of background runs, replayed when their session returns to view. */
@@ -134,37 +151,50 @@ export class MainController {
     this.sharedView = host !== "remote-project";
     // A remote project host owns a host of its own: its entries stream through
     // the broker the desktop installs on the project runtime once connected.
-    this.host = host === "remote-project"
-      ? new HostContext(platform, this.settings, entry => this.createSessionRuntime(entry), "remote-project")
-      : host;
+    this.host =
+      host === "remote-project"
+        ? new HostContext(platform, this.settings, (entry) => this.createSessionRuntime(entry), "remote-project")
+        : host;
     // A remote project host has no client of its own: its extension dialogs
     // reach the desktop as events. Its registry's "sessions" events stay here,
     // where the view's own routing republishes them.
-    if (host === "remote-project") this.host.onEvent(event => {
-      if (event.type !== "sessions") this.emit(event);
-    });
+    if (host === "remote-project")
+      this.host.onEvent((event) => {
+        if (event.type !== "sessions") this.emit(event);
+      });
     this.library = new LibraryService();
     this.workspace = new WorkspaceService(path);
     this.git = new GitService(path);
     this.shell = new ShellService(path, (e) => this.emit(e));
-    const dir = path
-      ? configuredSessionDir(path, this.settings.bundle())
-      : null;
+    const dir = path ? configuredSessionDir(path, this.settings.bundle()) : null;
     this.files = new SessionFiles(path, dir, path && dir ? sessionReadDirs(path, dir) : []);
-    this.projectRuntime = new PiRuntime(path, dir, (e) => this.emit(e), (url) => this.platform.openExternal(url), this.dialogs);
-    this.projectRuntime.getPromptCustomization = () => this.host.promptCustomization ?? this.settings.bundle().app.promptCustomization;
-    this.registry = new SessionRegistry(this.host.registry.store, (entry, event) => this.routeSessionEvent(entry, event));
-    this.detachHistory = this.host.onHistoryRefreshed(entry => {
+    this.projectRuntime = new PiRuntime(
+      path,
+      dir,
+      (e) => this.emit(e),
+      (url) => this.platform.openExternal(url),
+      this.dialogs,
+    );
+    this.projectRuntime.getPromptCustomization = () =>
+      this.host.promptCustomization ?? this.settings.bundle().app.promptCustomization;
+    this.registry = new SessionRegistry(this.host.registry.store, (entry, event) =>
+      this.routeSessionEvent(entry, event),
+    );
+    this.detachHistory = this.host.onHistoryRefreshed((entry) => {
       // The session in view drives its own row through its snapshots.
       if (this.registry.isActive(entry)) return;
       // Decorated project groups carry running markers and fresh rows for
       // every project, not just the one in view.
-      try { this.emit({ type: "sessions", payload: { projects: this.projectGroups() } }); } catch (e) { debugLog("controller: project groups emit", e); }
+      try {
+        this.emit({ type: "sessions", payload: { projects: this.projectGroups() } });
+      } catch (e) {
+        debugLog("controller: project groups emit", e);
+      }
     });
     if (host === "remote-project") return;
 
     this.remotePool = new RemoteWorkspacePool({
-      emit: e => this.emit(e),
+      emit: (e) => this.emit(e),
       projectRuntime: this.projectRuntime,
       settings: this.settings,
       projectGroups: () => this.projectGroups(),
@@ -173,17 +203,19 @@ export class MainController {
       view: {
         nextRequest: () => ++this.viewRequest,
         request: () => this.viewRequest,
-        isCurrent: request => request === this.viewRequest,
+        isCurrent: (request) => request === this.viewRequest,
         project: () => this.project,
         current: () => this.current,
-        setCurrent: snapshot => { this.current = snapshot; },
+        setCurrent: (snapshot) => {
+          this.current = snapshot;
+        },
         // A committed workspace adopts the registry's own restore, like configure().
-        enter: project => {
+        enter: (project) => {
           this.setViewedProject(project);
           return this.restoreCurrent();
         },
         // A reactivated pooled workspace restores through its host instead.
-        enterEmpty: project => {
+        enterEmpty: (project) => {
           this.setViewedProject(project);
           this.registry.viewProject(projectId(project));
           this.current = undefined;
@@ -236,7 +268,7 @@ export class MainController {
       routed = { ...pushed, payload: p };
     }
     if (this.registry.isActive(entry)) this.emit(routed);
-    else this.progress.record(routed);   // token streams of background runs are recorded for their return, never forwarded
+    else this.progress.record(routed); // token streams of background runs are recorded for their return, never forwarded
     // GraphRuntime publishes child snapshots after updating its worker. Taking
     // one here would broadcast the old worker state, then the new state again.
     const childEvent = Boolean(p?.graphId && p.branchId && p.branchId !== "main");
@@ -247,7 +279,9 @@ export class MainController {
         if (p.type !== "entry_appended") this.host.publishSnapshot(entry.project, snapshot);
         this.current = snapshot;
         this.emit({ type: "sessions", payload: { current: snapshot } });
-      } catch (e) { debugLog("controller: live snapshot refresh", e); }
+      } catch (e) {
+        debugLog("controller: live snapshot refresh", e);
+      }
     }
   }
   /** The entry the view is showing in the active project, if any. */
@@ -300,9 +334,7 @@ export class MainController {
     this.workspace.setRoot(path);
     this.git.setRoot(path);
     this.shell.setRoot(path);
-    const dir = path
-      ? configuredSessionDir(path, this.settings.bundle())
-      : null;
+    const dir = path ? configuredSessionDir(path, this.settings.bundle()) : null;
     this.files = new SessionFiles(path, dir, path && dir ? sessionReadDirs(path, dir) : []);
     this.projectRuntime.setProject(path, dir);
     // Session entries survive project switches; the view restores whatever was
@@ -330,9 +362,10 @@ export class MainController {
         ...this.host.confirmedRow(session.path),
         pinned: pinned.has(session.path) || undefined,
         archived: archivedSessions.has(session.path) || undefined,
-        running: (record.project.remote
-          ? this.remotePool?.slot(record.id)?.client.connected && session.running
-          : running.has(session.path)) || undefined,
+        running:
+          (record.project.remote
+            ? this.remotePool?.slot(record.id)?.client.connected && session.running
+            : running.has(session.path)) || undefined,
       })),
     }));
   }
@@ -373,14 +406,20 @@ export class MainController {
         archived: archivedSessions.has(x.path) || undefined,
       }));
     };
-    const lists = await Promise.all(files.dirs.filter(dir => existsSync(dir)).map(async dir => {
-      try {
-        const inHistory = projectHistoryFilter(dir);
-        return (await this.projectRuntime.list(dir)).filter(session => inHistory(session.path));
-      } catch { /* Fall back per directory so one failure does not hide other history. */ }
-      return files.listDirectory(dir);
-    }));
-    const sessions = [...new Map(lists.flat().map(session => [session.path, session])).values()];
+    const lists = await Promise.all(
+      files.dirs
+        .filter((dir) => existsSync(dir))
+        .map(async (dir) => {
+          try {
+            const inHistory = projectHistoryFilter(dir);
+            return (await this.projectRuntime.list(dir)).filter((session) => inHistory(session.path));
+          } catch {
+            /* Fall back per directory so one failure does not hide other history. */
+          }
+          return files.listDirectory(dir);
+        }),
+    );
+    const sessions = [...new Map(lists.flat().map((session) => [session.path, session])).values()];
     return decorate(sessions.sort((a, b) => b.modified.localeCompare(a.modified)));
   }
   private setViewedProject(project: ProjectInfo | null) {
@@ -395,7 +434,9 @@ export class MainController {
     if (route !== "shell.run") return this.invokeRoute(route, raw, sessionPath);
     const pending = Symbol();
     this.host.pendingShellRuns.add(pending);
-    return this.invokeRoute(route, raw, sessionPath).finally(() => { this.host.pendingShellRuns.delete(pending); });
+    return this.invokeRoute(route, raw, sessionPath).finally(() => {
+      this.host.pendingShellRuns.delete(pending);
+    });
   }
   private async invokeRoute(route: DesktopRoute, raw?: unknown, sessionPath?: string): Promise<unknown> {
     const parsed = parseRoute(route, raw);
@@ -404,18 +445,27 @@ export class MainController {
       if ((parsed.route === "settings.update" || parsed.route === "settings.reset") && parsed.input.scope === "app")
         throw new Error("App settings are local-only");
     }
-    const request = route === "session.open" || route === "remote.disconnect"
-      || (parsed.route === "agent.control" && parsed.input.action === "newSession") ? ++this.viewRequest : this.viewRequest;
-    if (this.remoteClient && route === "session.import") throw new Error("Importing sessions into a remote host is not available yet");
+    const request =
+      route === "session.open" ||
+      route === "remote.disconnect" ||
+      (parsed.route === "agent.control" && parsed.input.action === "newSession")
+        ? ++this.viewRequest
+        : this.viewRequest;
+    if (this.remoteClient && route === "session.import")
+      throw new Error("Importing sessions into a remote host is not available yet");
     if (this.remoteClient && shouldForward(parsed)) {
       const result = await forwardRemoteRoute(this, parsed, request, sessionPath);
-      if ((parsed.route === "settings.update" || parsed.route === "settings.reset") && parsed.input.scope === "app"
-        && (parsed.route === "settings.reset" || Object.hasOwn(parsed.input.patch, "promptCustomization")))
+      if (
+        (parsed.route === "settings.update" || parsed.route === "settings.reset") &&
+        parsed.input.scope === "app" &&
+        (parsed.route === "settings.reset" || Object.hasOwn(parsed.input.patch, "promptCustomization"))
+      )
         await this.pool.syncPromptCustomization();
       return result;
     }
     const scope = desktopRoutes[route].scope;
-    if (scope === "localProject" && (!this.project || this.project.remote)) throw new Error("The project session host is unavailable");
+    if (scope === "localProject" && (!this.project || this.project.remote))
+      throw new Error("The project session host is unavailable");
     if (scope === "project" && !this.project) throw new Error("Open a project first");
     if (!runsOnHost(parsed)) throw new Error("This route requires the desktop client");
     return this.dispatchLocal(parsed, request, sessionPath);
@@ -454,7 +504,9 @@ export class MainController {
   /** Full shutdown: local sessions, Pixie, and every pooled host, awaited together. */
   closeAll(): Promise<void> {
     this.dialogs.cancel();
-    return Promise.all([this.closeSessions(), this.host.pixie?.close(), this.remotePool?.closeAllRemote()]).then(() => {});
+    return Promise.all([this.closeSessions(), this.host.pixie?.close(), this.remotePool?.closeAllRemote()]).then(
+      () => {},
+    );
   }
   dispose() {
     this.progress.clear();

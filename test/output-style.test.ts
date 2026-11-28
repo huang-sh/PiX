@@ -52,11 +52,7 @@ test("combines the selected content-style skill with PiX's format rules", () => 
 test("model default keeps the format rules and omits the content style", () => {
   const skills = [{ name: "i-have-adhd", disableModelInvocation: false }];
   for (const configured of [undefined, "", "   "]) {
-    const out = appendOutputStyle(
-      ["base"],
-      skills,
-      settings({}, { outputStyle: configured }),
-    );
+    const out = appendOutputStyle(["base"], skills, settings({}, { outputStyle: configured }));
     assert.equal(out.length, 2);
     assert.equal(out[0], "base");
     assert.doesNotMatch(out[1]!, /<content_style>/);
@@ -93,7 +89,11 @@ test("project settings override the global value", () => {
   assert.doesNotMatch(styled[1]!, /i-have-adhd/);
   // A blank project value also wins: unset means unset, not a fallback to global.
   assert.deepEqual(
-    appendOutputStyle(["base"], [{ name: "i-have-adhd", disableModelInvocation: false }], settings({ outputStyle: "" }, { outputStyle: "i-have-adhd" })),
+    appendOutputStyle(
+      ["base"],
+      [{ name: "i-have-adhd", disableModelInvocation: false }],
+      settings({ outputStyle: "" }, { outputStyle: "i-have-adhd" }),
+    ),
     appendOutputStyle(["base"], [], settings()),
   );
 });

@@ -1,9 +1,5 @@
 <script setup lang="ts">
-import {
-  SplitterGroup,
-  SplitterPanel,
-  SplitterResizeHandle,
-} from "reka-ui";
+import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from "reka-ui";
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Maximize2 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
@@ -16,7 +12,13 @@ import ToolPanel from "../tools/ToolPanel.vue";
 import PixieChatPanel from "../pixie/PixieChatPanel.vue";
 import PixieSessionPanel from "../pixie/PixieSessionPanel.vue";
 import WelcomeScreen from "./WelcomeScreen.vue";
-import { whenMeasured, whenPanelsSettle, whenTransitionsSettle, whenVisible, type PanelSettleTarget } from "../../lib/frame";
+import {
+  whenMeasured,
+  whenPanelsSettle,
+  whenTransitionsSettle,
+  whenVisible,
+  type PanelSettleTarget,
+} from "../../lib/frame";
 import { equalSplitWidth } from "../../lib/split";
 import { usePanelResize } from "../../composables/usePanelResize";
 import { usePixieStore } from "../../stores/pixie";
@@ -62,20 +64,28 @@ const navigatorCollapsed = computed(() => pixie.visible || layout.layout.collaps
 const navigatorWidth = computed(() => Math.min(420, Math.max(210, layout.layout.widths.navigator)));
 const pixieMainWidth = computed(() => shellWidth.value - pixieSessionWidth.value);
 const pixiePreviewHidden = computed(() => pixie.visible && !layout.pixiePreviewOpen);
-const pixiePreviewReserve = computed(() => layout.pixiePreviewOpen ? PIXIE_CANVAS_MIN_WIDTH : 0);
-const toolMinWidth = computed(() => pixie.visible ? PIXIE_TOOLS_MIN_WIDTH : 300);
-const toolMaxWidth = computed(() => pixie.visible
-  ? Math.max(toolMinWidth.value, pixieMainWidth.value - PIXIE_CHAT_MIN_WIDTH - pixiePreviewReserve.value - 1)
-  : undefined);
+const pixiePreviewReserve = computed(() => (layout.pixiePreviewOpen ? PIXIE_CANVAS_MIN_WIDTH : 0));
+const toolMinWidth = computed(() => (pixie.visible ? PIXIE_TOOLS_MIN_WIDTH : 300));
+const toolMaxWidth = computed(() =>
+  pixie.visible
+    ? Math.max(toolMinWidth.value, pixieMainWidth.value - PIXIE_CHAT_MIN_WIDTH - pixiePreviewReserve.value - 1)
+    : undefined,
+);
 const pixieToolPreference = ref<number>();
-const toolWidth = computed(() => toolMaxWidth.value === undefined ? layout.layout.widths.content
-  : Math.min(toolMaxWidth.value, Math.max(toolMinWidth.value, pixieToolPreference.value ?? 260)));
+const toolWidth = computed(() =>
+  toolMaxWidth.value === undefined
+    ? layout.layout.widths.content
+    : Math.min(toolMaxWidth.value, Math.max(toolMinWidth.value, pixieToolPreference.value ?? 260)),
+);
 const pixieWorkAreaWidth = computed(() => pixieMainWidth.value - (toolsOpen.value ? toolWidth.value + 1 : 0));
-const pixiePreviewWidth = computed(() => Math.min(400, Math.max(PIXIE_CANVAS_MIN_WIDTH, Math.round(pixieWorkAreaWidth.value * 0.35))));
+const pixiePreviewWidth = computed(() =>
+  Math.min(400, Math.max(PIXIE_CANVAS_MIN_WIDTH, Math.round(pixieWorkAreaWidth.value * 0.35))),
+);
 const pixieChatMaxWidth = computed(() => Math.max(0, pixieWorkAreaWidth.value - pixiePreviewReserve.value));
-const pixieChatMinWidth = computed(() => pixiePreviewHidden.value ? pixieChatMaxWidth.value : PIXIE_CHAT_MIN_WIDTH);
-const pixieChatDefaultWidth = computed(() => layout.pixiePreviewOpen
-  ? pixieWorkAreaWidth.value - pixiePreviewWidth.value : pixieWorkAreaWidth.value);
+const pixieChatMinWidth = computed(() => (pixiePreviewHidden.value ? pixieChatMaxWidth.value : PIXIE_CHAT_MIN_WIDTH));
+const pixieChatDefaultWidth = computed(() =>
+  layout.pixiePreviewOpen ? pixieWorkAreaWidth.value - pixiePreviewWidth.value : pixieWorkAreaWidth.value,
+);
 const chatPanel = ref<PanelHandle>();
 const contentPanel = ref<PanelHandle>();
 const saveTimer = ref<ReturnType<typeof setTimeout>>();
@@ -122,8 +132,10 @@ function splitKeyboardResize(panel: PanelId, event: KeyboardEvent) {
 }
 
 function userResizing(panel: PanelId) {
-  return (keyboardResize?.panel === panel && keyboardResize.event.eventPhase !== Event.NONE)
-    || !!shell.value?.querySelector("[data-resize-handle-active]");
+  return (
+    (keyboardResize?.panel === panel && keyboardResize.event.eventPhase !== Event.NONE) ||
+    !!shell.value?.querySelector("[data-resize-handle-active]")
+  );
 }
 
 function resized(panel: PanelId, size: number) {
@@ -207,17 +219,28 @@ function cancelNavigatorHide() {
 
 function navigatorBusy() {
   const focused = document.activeElement;
-  return navigatorHovered || navigatorMenus > 0 || !!navigatorDrag ||
-    !!(focused && navigatorElement.value?.contains(focused) &&
-      focused.matches('input, textarea, select, [contenteditable="true"], :focus-visible'));
+  return (
+    navigatorHovered ||
+    navigatorMenus > 0 ||
+    !!navigatorDrag ||
+    !!(
+      focused &&
+      navigatorElement.value?.contains(focused) &&
+      focused.matches('input, textarea, select, [contenteditable="true"], :focus-visible')
+    )
+  );
 }
 
 function scheduleNavigatorHide() {
   cancelNavigatorHide();
   if (pixie.visible || layout.layout.navigatorPinned || layout.layout.collapsed.navigator || navigatorBusy()) return;
-  navigatorHideTimer = setTimeout(() => {
-    if (!pixie.visible && !layout.layout.navigatorPinned && !navigatorBusy()) void layout.setCollapsed("navigator", true);
-  }, Math.max(1000, navigatorProtectedUntil - Date.now()));
+  navigatorHideTimer = setTimeout(
+    () => {
+      if (!pixie.visible && !layout.layout.navigatorPinned && !navigatorBusy())
+        void layout.setCollapsed("navigator", true);
+    },
+    Math.max(1000, navigatorProtectedUntil - Date.now()),
+  );
 }
 
 function navigatorHover(inside: boolean) {
@@ -233,8 +256,12 @@ function navigatorMenuChanged(open: boolean) {
 function outsideNavigator(event: PointerEvent) {
   if (navigatorCollapsed.value || layout.layout.navigatorPinned || navigatorDrag) return;
   const target = event.target;
-  if (!(target instanceof Element) || navigatorElement.value?.contains(target) ||
-    target.closest('[data-action="navigator-panel"], [data-navigator-menu], [role="dialog"]')) return;
+  if (
+    !(target instanceof Element) ||
+    navigatorElement.value?.contains(target) ||
+    target.closest('[data-action="navigator-panel"], [data-navigator-menu], [role="dialog"]')
+  )
+    return;
   cancelNavigatorHide();
   void layout.setCollapsed("navigator", true);
 }
@@ -261,7 +288,10 @@ function finishNavigatorResize() {
 function resizeNavigatorWithKeyboard(event: KeyboardEvent) {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   event.preventDefault();
-  void layout.setWidth("navigator", Math.min(420, Math.max(210, navigatorWidth.value + (event.key === "ArrowLeft" ? -10 : 10))));
+  void layout.setWidth(
+    "navigator",
+    Math.min(420, Math.max(210, navigatorWidth.value + (event.key === "ArrowLeft" ? -10 : 10))),
+  );
 }
 
 // Shared by the chat panel's :min-size and the equal-split clamp below.
@@ -333,34 +363,57 @@ function removeProjectSession(record: ProjectGroup, path: string) {
   emit("removeProjectSession", record, path);
 }
 
-watch(() => [navigatorCollapsed.value, layout.layout.navigatorPinned, layout.mode], ([collapsed], previous) => {
-  cancelNavigatorHide();
-  if (collapsed) navigatorHovered = false;
-  else {
-    if (previous?.[0]) navigatorProtectedUntil = Date.now() + 2000;
-    scheduleNavigatorHide();
-  }
-}, { immediate: true });
+watch(
+  () => [navigatorCollapsed.value, layout.layout.navigatorPinned, layout.mode],
+  ([collapsed], previous) => {
+    cancelNavigatorHide();
+    if (collapsed) navigatorHovered = false;
+    else {
+      if (previous?.[0]) navigatorProtectedUntil = Date.now() + 2000;
+      scheduleNavigatorHide();
+    }
+  },
+  { immediate: true },
+);
 
 // Pinned chat columns die with their node or their session, and a column that
 // submitted follows its branch (pending pin → real node, failed run → parent).
-watch(() => session.current?.session.path, () => layout.clearChatColumns());
+watch(
+  () => session.current?.session.path,
+  () => layout.clearChatColumns(),
+);
 watch([() => session.current?.projection.nodes, () => session.current?.graph?.runs, () => layout.chatColumns], () => {
   const current = session.current;
-  layout.trackChatColumns(
-    new Set(current?.projection.nodes.map((node) => node.id)),
-    current?.graph?.runs ?? [],
-  );
+  layout.trackChatColumns(new Set(current?.projection.nodes.map((node) => node.id)), current?.graph?.runs ?? []);
 });
-watch(() => layout.layout.collapsed.chat, () => sync("chat", chatPanel.value));
-watch(() => layout.layout.widths.chat, () => {
-  if (!restoringLayout) reconcileChatWidth();
-});
-watch(() => layout.layout.collapsed.content, () => sync("content", contentPanel.value));
-watch(toolMaxWidth, () => {
-  if (pixie.visible) void reconcilePanels();
-}, { flush: "post" });
-watch(() => layout.mode, () => { void reconcilePanels(); }, { flush: "sync" });
+watch(
+  () => layout.layout.collapsed.chat,
+  () => sync("chat", chatPanel.value),
+);
+watch(
+  () => layout.layout.widths.chat,
+  () => {
+    if (!restoringLayout) reconcileChatWidth();
+  },
+);
+watch(
+  () => layout.layout.collapsed.content,
+  () => sync("content", contentPanel.value),
+);
+watch(
+  toolMaxWidth,
+  () => {
+    if (pixie.visible) void reconcilePanels();
+  },
+  { flush: "post" },
+);
+watch(
+  () => layout.mode,
+  () => {
+    void reconcilePanels();
+  },
+  { flush: "sync" },
+);
 
 let disposed = false;
 async function reconcilePanels() {
@@ -380,9 +433,12 @@ async function reconcilePanels() {
     await nextTick();
     if (disposed || !shell.value?.clientWidth) return;
     // Intermediate panel widths must not become the next drag baseline.
-    await whenTransitionsSettle(element => element === navigatorElement.value
-      || element === shell.value?.querySelector("#chat-panel")
-      || element === shell.value?.querySelector("#content-panel"));
+    await whenTransitionsSettle(
+      (element) =>
+        element === navigatorElement.value ||
+        element === shell.value?.querySelector("#chat-panel") ||
+        element === shell.value?.querySelector("#content-panel"),
+    );
     if (disposed || !shell.value?.clientWidth) return;
     await whenMeasured(group);
     await nextTick();
@@ -398,15 +454,19 @@ async function reconcilePanels() {
   } finally {
     panelReconcilePhase = undefined;
     // Coalesce switches that arrived during the previous measurement.
-    if (reconcileRequested && !disposed && shell.value?.clientWidth)
-      void reconcilePanels();
+    if (reconcileRequested && !disposed && shell.value?.clientWidth) void reconcilePanels();
   }
 }
-const shellObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
-  const width = shell.value?.clientWidth;
-  if (width) shellWidth.value = width;
+const shellObserver =
+  typeof ResizeObserver === "undefined"
+    ? undefined
+    : new ResizeObserver(() => {
+        const width = shell.value?.clientWidth;
+        if (width) shellWidth.value = width;
+      });
+onActivated(() => {
+  void reconcilePanels();
 });
-onActivated(() => { void reconcilePanels(); });
 onMounted(() => {
   if (shell.value) shellObserver?.observe(shell.value);
   document.addEventListener("pointerdown", outsideNavigator, true);
@@ -437,27 +497,36 @@ function restoreTargets(): PanelSettleTarget[] {
       targets.push({
         element,
         collapsed: panel === "navigator" ? navigatorCollapsed.value : layout.layout.collapsed[panel],
-        width: panel === "navigator" ? navigatorWidth.value : panel === "content" ? toolWidth.value : layout.layout.widths[panel],
+        width:
+          panel === "navigator"
+            ? navigatorWidth.value
+            : panel === "content"
+              ? toolWidth.value
+              : layout.layout.widths[panel],
       });
     }
   }
   return targets;
 }
 
-watch(() => layout.hydrated, async (hydrated) => {
-  if (!hydrated || !restoringLayout) return;
-  await whenVisible();
-  await nextTick();
-  if (shell.value) await whenMeasured(shell.value);
-  sync("chat", chatPanel.value);
-  sync("content", contentPanel.value);
-  await whenPanelsSettle(restoreTargets());
-  restoringLayout = false;
-  layout.panelsSettled = true;
-  // A pin during the restore window skipped the width watcher: reconcile it now
-  // that the splitter can absorb a resize.
-  reconcileChatWidth();
-}, { immediate: true });
+watch(
+  () => layout.hydrated,
+  async (hydrated) => {
+    if (!hydrated || !restoringLayout) return;
+    await whenVisible();
+    await nextTick();
+    if (shell.value) await whenMeasured(shell.value);
+    sync("chat", chatPanel.value);
+    sync("content", contentPanel.value);
+    await whenPanelsSettle(restoreTargets());
+    restoringLayout = false;
+    layout.panelsSettled = true;
+    // A pin during the restore window skipped the width watcher: reconcile it now
+    // that the splitter can absorb a resize.
+    reconcileChatWidth();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -533,7 +602,9 @@ watch(() => layout.hydrated, async (hydrated) => {
           />
           <!-- Keep a measured graph surface available to canvas tools while the preview is hidden. -->
           <SplitterGroup
-            id="pix-primary" direction="horizontal" class="workbench-splitter canvas-panels"
+            id="pix-primary"
+            direction="horizontal"
+            class="workbench-splitter canvas-panels"
             :class="{ 'pixie-preview-hidden': pixiePreviewHidden }"
             :style="pixiePreviewHidden ? { width: `${pixiePreviewWidth}px` } : undefined"
             :inert="pixiePreviewHidden"
@@ -641,16 +712,49 @@ watch(() => layout.hydrated, async (hydrated) => {
 
 <style scoped>
 /* Splitter handles are the splitter's own elements, so reach them with :deep. */
-:deep(.resize-handle.is-hidden) { display: none; flex-basis: 0; width: 0; opacity: 0; pointer-events: none; }
+:deep(.resize-handle.is-hidden) {
+  display: none;
+  flex-basis: 0;
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 
-.shell, .workbench-splitter { width: 100%; height: 100%; }
-.shell { display: flex; position: relative; overflow: clip; background: var(--surface); }
-.canvas-region { position: relative; display: flex; flex: 1; min-width: 0; }
-.canvas-region > .workbench-splitter { flex: 1; min-width: 0; }
-.pixie-session-sidebar { flex: 0 0 auto; }
-.canvas-panels { position: relative; }
-.pixie-work-area { display: flex; position: relative; }
-.pixie-work-area > .canvas-panels { flex: 1; min-width: 0; }
+.shell,
+.workbench-splitter {
+  width: 100%;
+  height: 100%;
+}
+.shell {
+  display: flex;
+  position: relative;
+  overflow: clip;
+  background: var(--surface);
+}
+.canvas-region {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.canvas-region > .workbench-splitter {
+  flex: 1;
+  min-width: 0;
+}
+.pixie-session-sidebar {
+  flex: 0 0 auto;
+}
+.canvas-panels {
+  position: relative;
+}
+.pixie-work-area {
+  display: flex;
+  position: relative;
+}
+.pixie-work-area > .canvas-panels {
+  flex: 1;
+  min-width: 0;
+}
 .pixie-work-area > .pixie-preview-hidden {
   position: absolute;
   inset: var(--panel-header-height) 0 0 auto;
@@ -659,12 +763,35 @@ watch(() => layout.hydrated, async (hydrated) => {
   /* Vue Flow can set visibility on individual measured nodes. */
   opacity: 0;
 }
-.pixie-canvas-preview { display: flex; flex-direction: column; }
-.pixie-canvas-header { justify-content: flex-start; gap: 4px; padding: 0 8px; }
-.pixie-canvas-header > strong { flex: 1; color: var(--muted); font-weight: 600; }
-.pixie-canvas-preview > :deep(:is(.graph, .welcome)) { flex: 1 1 0; min-height: 0; }
-.pixie-canvas-preview :deep(.session-flow .graph-overview) { width: 120px; height: 84px; }
-.pixie-canvas-empty { margin: auto; padding: 16px; color: var(--muted); text-align: center; font-size: var(--font-size-ui); }
+.pixie-canvas-preview {
+  display: flex;
+  flex-direction: column;
+}
+.pixie-canvas-header {
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0 8px;
+}
+.pixie-canvas-header > strong {
+  flex: 1;
+  color: var(--muted);
+  font-weight: 600;
+}
+.pixie-canvas-preview > :deep(:is(.graph, .welcome)) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.pixie-canvas-preview :deep(.session-flow .graph-overview) {
+  width: 120px;
+  height: 84px;
+}
+.pixie-canvas-empty {
+  margin: auto;
+  padding: 16px;
+  color: var(--muted);
+  text-align: center;
+  font-size: var(--font-size-ui);
+}
 .shell #chat-panel.branch-overlay {
   position: absolute;
   inset: var(--panel-header-height) 0 0 auto;
@@ -676,37 +803,86 @@ watch(() => layout.hydrated, async (hydrated) => {
   box-shadow: -8px 0 24px #0002;
   opacity: 1;
 }
-.shell #chat-panel.branch-overlay[data-open="false"] { visibility: hidden; }
-.navigator-container { position: relative; flex: 0 0 auto; height: 100%; max-width: 100%; border-right: 1px solid var(--border); }
-.navigator-container.floating { position: absolute; inset: 0 auto 0 0; z-index: 30; box-shadow: 8px 0 24px #0002; }
-.navigator-container > .navigator-resize { position: absolute; top: 0; right: -1px; bottom: 0; width: 1px; touch-action: none; }
-.navigator-enter-active, .navigator-leave-active {
-  transition: transform 260ms cubic-bezier(.22,1,.36,1),
-    margin-left 260ms cubic-bezier(.22,1,.36,1), opacity 180ms ease;
+.shell #chat-panel.branch-overlay[data-open="false"] {
+  visibility: hidden;
 }
-.navigator-enter-from, .navigator-leave-to {
+.navigator-container {
+  position: relative;
+  flex: 0 0 auto;
+  height: 100%;
+  max-width: 100%;
+  border-right: 1px solid var(--border);
+}
+.navigator-container.floating {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 30;
+  box-shadow: 8px 0 24px #0002;
+}
+.navigator-container > .navigator-resize {
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 1px;
+  touch-action: none;
+}
+.navigator-enter-active,
+.navigator-leave-active {
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+.navigator-enter-from,
+.navigator-leave-to {
   margin-left: calc(-1 * var(--navigator-width));
   opacity: 0;
 }
-.navigator-container.floating { margin-left: 0; }
-.floating.navigator-enter-from, .floating.navigator-leave-to { transform: translateX(-100%); }
-.workbench-splitter { display: flex; }
+.navigator-container.floating {
+  margin-left: 0;
+}
+.floating.navigator-enter-from,
+.floating.navigator-leave-to {
+  transform: translateX(-100%);
+}
+.workbench-splitter {
+  display: flex;
+}
 .workbench-splitter > [data-panel] {
   min-width: 0;
   overflow: hidden;
   /* Apply splitter size corrections immediately when the pinned navigator changes width. */
   transition: opacity 220ms ease;
 }
-.workbench-splitter > [data-state="collapsed"] { opacity: 0; }
+.workbench-splitter > [data-state="collapsed"] {
+  opacity: 0;
+}
 /* Animate explicit pixel widths, not the splitter's responsive flex ratios. */
-.panels-ready #chat-panel, .panels-ready #content-panel {
-  transition: flex-basis 260ms cubic-bezier(.22,1,.36,1), opacity 180ms ease;
+.panels-ready #chat-panel,
+.panels-ready #content-panel {
+  transition:
+    flex-basis 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
 }
 .shell:has([data-resize-handle-active], [data-resize-handle]:focus-visible) #chat-panel,
-.shell:has([data-resize-handle-active], [data-resize-handle]:focus-visible) #content-panel { transition: none; }
+.shell:has([data-resize-handle-active], [data-resize-handle]:focus-visible) #content-panel {
+  transition: none;
+}
 /* The chat slot holds the selection-following column plus up to two pinned
    columns; equal widths, no per-column resize. */
-.chat-columns { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; }
-.chat-columns > .chat { flex: 1 1 0; min-width: 0; }
-.chat-columns > .chat + .chat { border-left: 1px solid var(--border); }
+.chat-columns {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.chat-columns > .chat {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.chat-columns > .chat + .chat {
+  border-left: 1px solid var(--border);
+}
 </style>

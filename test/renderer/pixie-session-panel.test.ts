@@ -10,13 +10,22 @@ import { usePixieStore } from "../../src/renderer/stores/pixie";
 import { useNoticeStore } from "../../src/renderer/stores/notice";
 
 const row = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary => ({
-  id, path: `/sessions/${id}.jsonl`, cwd: "/pixie", created: "2026-11-01T00:00:00Z", modified: "2026-11-01T00:00:00Z",
-  messageCount: 1, firstMessage: `${id} prompt`, ...extra,
+  id,
+  path: `/sessions/${id}.jsonl`,
+  cwd: "/pixie",
+  created: "2026-11-01T00:00:00Z",
+  modified: "2026-11-01T00:00:00Z",
+  messageCount: 1,
+  firstMessage: `${id} prompt`,
+  ...extra,
 });
-const conversation = (id: string, extra: { path?: string; isStreaming?: boolean } = {}): SessionSnapshot => ({
-  session: { ...row(id), path: extra.path ?? `/sessions/${id}.jsonl` }, entries: [], projection: projectSession([], null),
-  runtime: { isStreaming: Boolean(extra.isStreaming) },
-} as unknown as SessionSnapshot);
+const conversation = (id: string, extra: { path?: string; isStreaming?: boolean } = {}): SessionSnapshot =>
+  ({
+    session: { ...row(id), path: extra.path ?? `/sessions/${id}.jsonl` },
+    entries: [],
+    projection: projectSession([], null),
+    runtime: { isStreaming: Boolean(extra.isStreaming) },
+  }) as unknown as SessionSnapshot;
 
 beforeEach(() => {
   i18n.global.locale.value = "en";
@@ -26,11 +35,17 @@ beforeEach(() => {
 async function panel(rows: SessionSummary[]) {
   const pinia = createPinia();
   setActivePinia(pinia);
-  vi.mocked(window.pix!.invoke!).mockImplementation(async route => route === "pixie.sessions" ? { sessions: rows } : undefined);
+  vi.mocked(window.pix!.invoke!).mockImplementation(async (route) =>
+    route === "pixie.sessions" ? { sessions: rows } : undefined,
+  );
   const pixie = usePixieStore();
   pixie.sessions = rows;
   const resize = usePanelResize("pixieSession", () => ({ minWidth: 184, maxWidth: 600, defaultWidth: 220 }));
-  const wrapper = mount(PixieSessionPanel, { attachTo: document.body, props: { resize }, global: { plugins: [pinia, i18n] } });
+  const wrapper = mount(PixieSessionPanel, {
+    attachTo: document.body,
+    props: { resize },
+    global: { plugins: [pinia, i18n] },
+  });
   // The menu portals are teleported into the body: unmount first, then clear what is left.
   onTestFinished(() => {
     wrapper.unmount();
@@ -40,8 +55,9 @@ async function panel(rows: SessionSummary[]) {
   return { wrapper, pixie };
 }
 const rows = (wrapper: VueWrapper) => wrapper.findAll("[data-pixie-sessions] .pixie-session");
-const ids = (wrapper: VueWrapper) => rows(wrapper).map(row => row.attributes("data-conversation"));
-const menuItem = (action: string) => document.querySelector<HTMLElement>(`[data-pixie-menu] [data-action="pixie-session-${action}"]`)!;
+const ids = (wrapper: VueWrapper) => rows(wrapper).map((row) => row.attributes("data-conversation"));
+const menuItem = (action: string) =>
+  document.querySelector<HTMLElement>(`[data-pixie-menu] [data-action="pixie-session-${action}"]`)!;
 const choose = async (row: Awaited<ReturnType<typeof rows>>[number], action: string) => {
   await row!.trigger("contextmenu", { button: 2, clientX: 100, clientY: 100 });
   await flushPromises();
@@ -54,9 +70,17 @@ it("lists the project's conversations with pinned ones on top and other projects
     row("older", { modified: "2026-11-01T00:00:00Z" }),
     row("newer", { modified: "2026-11-03T00:00:00Z" }),
     row("pinned", { modified: "2026-10-01T00:00:00Z", pinned: true }),
-    row("elsewhere", { modified: "2026-11-05T00:00:00Z", foreign: true,
-      project: { id: "local:/elsewhere", name: "elsewhere", cwd: "/elsewhere" }, tasks: { total: 3, running: 0, attention: 0 } }),
-    row("remote", { modified: "2026-11-04T00:00:00Z", foreign: true, project: { id: "wsl:Ubuntu:/srv", name: "srv", cwd: "/srv" } }),
+    row("elsewhere", {
+      modified: "2026-11-05T00:00:00Z",
+      foreign: true,
+      project: { id: "local:/elsewhere", name: "elsewhere", cwd: "/elsewhere" },
+      tasks: { total: 3, running: 0, attention: 0 },
+    }),
+    row("remote", {
+      modified: "2026-11-04T00:00:00Z",
+      foreign: true,
+      project: { id: "wsl:Ubuntu:/srv", name: "srv", cwd: "/srv" },
+    }),
   ]);
   expect(ids(wrapper)).toEqual(["pinned", "newer", "older"]);
   const toggle = wrapper.get('[data-action="pixie-other-projects"]');
@@ -109,8 +133,10 @@ it("shows what each conversation delegated and which one is answering", async ()
     row("single", { tasks: { total: 1, running: 0, attention: 1 } }),
     row("quiet", { modified: new Date().toISOString() }),
   ]);
-  const byId = (id: string) => rows(wrapper).find(row => row.attributes("data-conversation") === id)!;
-  const running = byId("running"), failed = byId("failed"), quiet = byId("quiet");
+  const byId = (id: string) => rows(wrapper).find((row) => row.attributes("data-conversation") === id)!;
+  const running = byId("running"),
+    failed = byId("failed"),
+    quiet = byId("quiet");
   expect(running.get(".conversation-task-running").exists()).toBe(true);
   expect(running.get(".conversation-meta-text").text()).toBe("3 tasks");
   expect(running.get(".conversation-meta").attributes("title")).toBe("3 tasks · 1 running");
@@ -144,7 +170,10 @@ it("renames, pins, archives, reveals, copies and deletes from a row's context me
   await choose(target, "pin");
   expect(window.pix!.invoke).toHaveBeenCalledWith("library.pin", { path: "/sessions/plans.jsonl", pinned: true });
   await choose(target, "archive");
-  expect(window.pix!.invoke).toHaveBeenCalledWith("library.archiveSession", { path: "/sessions/plans.jsonl", archived: true });
+  expect(window.pix!.invoke).toHaveBeenCalledWith("library.archiveSession", {
+    path: "/sessions/plans.jsonl",
+    archived: true,
+  });
   // Each mark is confirmed by a fresh list.
   expect(window.pix!.invoke).toHaveBeenCalledWith("pixie.sessions");
 
@@ -176,15 +205,25 @@ it("resizes with the pointer and the keyboard, and a double click restores the d
   const { wrapper } = await panel([row("plans")]);
   const handle = wrapper.get("[data-pixie-session-resize]");
   (handle.element as HTMLElement).setPointerCapture = vi.fn();
-  for (const [type, clientX] of [["pointerdown", 220], ["pointermove", 300], ["pointerup", 300]] as const) {
+  for (const [type, clientX] of [
+    ["pointerdown", 220],
+    ["pointermove", 300],
+    ["pointerup", 300],
+  ] as const) {
     const event = new MouseEvent(type, { button: 0, clientX, bubbles: true });
     Object.defineProperty(event, "pointerId", { value: 1 });
     handle.element.dispatchEvent(event);
   }
   await flushPromises();
   expect(wrapper.get("#pixie-session-panel").attributes("style")).toContain("width: 300px");
-  expect(window.pix!.invoke).toHaveBeenCalledWith("layout.save", expect.objectContaining({ layout: expect.objectContaining({
-    widths: expect.objectContaining({ pixieSession: 300 }) }) }));
+  expect(window.pix!.invoke).toHaveBeenCalledWith(
+    "layout.save",
+    expect.objectContaining({
+      layout: expect.objectContaining({
+        widths: expect.objectContaining({ pixieSession: 300 }),
+      }),
+    }),
+  );
   await handle.trigger("keydown", { key: "ArrowLeft" });
   expect(handle.attributes("aria-valuenow")).toBe("290");
   await handle.trigger("keydown", { key: "End" });

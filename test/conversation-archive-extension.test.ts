@@ -11,143 +11,207 @@ import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
 async function until(check: () => boolean) {
   for (let i = 0; i < 1500; i++) {
     if (check()) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.fail("Timed out waiting for extension state");
 }
 
-test("inline extension toggles immediately without reloading or interrupting agent turns", { timeout: 30000 }, async t => {
-  const home = mkdtempSync(join(tmpdir(), "pix-summary-extension-"));
-  const agentDir = join(home, "agent"), cwd = join(home, "project");
-  mkdirSync(agentDir); mkdirSync(cwd);
-  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ conversationArchive: { enabled: false } }));
-  const oldProfile = process.env.PI_CODING_AGENT_DIR;
-  const notices: unknown[] = [];
-  const runtime = new GraphRuntime(cwd, join(home, "sessions"), event => {
-    if ((event as any).type === "notice") notices.push(event);
-  }, async () => {});
-  runtime.main.agentDir = () => agentDir;
-  runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
-    cwd, agentDir: join(home, "host-agent"), settingsManager: pi.SettingsManager.create(cwd, agentDir),
-    resourceLoaderOptions: { noSkills: true, noPromptTemplates: true, noThemes: true },
-  });
-  const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
-  const factory = runtime.main.factory.bind(runtime.main);
-  runtime.main.factory = pi => async args => {
-    const result = await factory(pi)(args);
-    result.services.modelRuntime.registerNativeProvider(faux.provider);
-    result.session.setActiveToolsByName([]);
-    return result;
-  };
-  let releaseTurn = () => {};
-  let calls = 0, signal: AbortSignal | undefined, release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  const server = await archiveHttpFixture(async (_input, current) => {
-    signal = current; calls++;
-    await held;
-    return "## Goal\nKeep each branch separate.";
-  });
-  server.install(agentDir);
-  t.after(async () => {
-    release(); releaseTurn(); await runtime.close(); await server.close();
-    if (oldProfile === undefined) delete process.env.PI_CODING_AGENT_DIR;
-    else process.env.PI_CODING_AGENT_DIR = oldProfile;
-    rmSync(home, { recursive: true, force: true });
-  });
-  await runtime.create();
-  await runtime.control({ action: "setModel", provider: "faux", modelId: "test" });
-  faux.setResponses([fauxAssistantMessage("root reply")]);
-  await runtime.control({ action: "prompt", text: "root question" });
-  await until(() => !runtime.busy);
-  assert.equal(calls, 0, "persisted disabled setting must not summarize");
-  await assert.rejects(runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }), /disabled/);
+test(
+  "inline extension toggles immediately without reloading or interrupting agent turns",
+  { timeout: 30000 },
+  async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "pix-summary-extension-"));
+    const agentDir = join(home, "agent"),
+      cwd = join(home, "project");
+    mkdirSync(agentDir);
+    mkdirSync(cwd);
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ conversationArchive: { enabled: false } }));
+    const oldProfile = process.env.PI_CODING_AGENT_DIR;
+    const notices: unknown[] = [];
+    const runtime = new GraphRuntime(
+      cwd,
+      join(home, "sessions"),
+      (event) => {
+        if ((event as any).type === "notice") notices.push(event);
+      },
+      async () => {},
+    );
+    runtime.main.agentDir = () => agentDir;
+    runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
+      cwd,
+      agentDir: join(home, "host-agent"),
+      settingsManager: pi.SettingsManager.create(cwd, agentDir),
+      resourceLoaderOptions: { noSkills: true, noPromptTemplates: true, noThemes: true },
+    });
+    const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000 }] });
+    const factory = runtime.main.factory.bind(runtime.main);
+    runtime.main.factory = (pi) => async (args) => {
+      const result = await factory(pi)(args);
+      result.services.modelRuntime.registerNativeProvider(faux.provider);
+      result.session.setActiveToolsByName([]);
+      return result;
+    };
+    let releaseTurn = () => {};
+    let calls = 0,
+      signal: AbortSignal | undefined,
+      release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = await archiveHttpFixture(async (_input, current) => {
+      signal = current;
+      calls++;
+      await held;
+      return "## Goal\nKeep each branch separate.";
+    });
+    server.install(agentDir);
+    t.after(async () => {
+      release();
+      releaseTurn();
+      await runtime.close();
+      await server.close();
+      if (oldProfile === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = oldProfile;
+      rmSync(home, { recursive: true, force: true });
+    });
+    await runtime.create();
+    await runtime.control({ action: "setModel", provider: "faux", modelId: "test" });
+    faux.setResponses([fauxAssistantMessage("root reply")]);
+    await runtime.control({ action: "prompt", text: "root question" });
+    await until(() => !runtime.busy);
+    assert.equal(calls, 0, "persisted disabled setting must not summarize");
+    await assert.rejects(runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }), /disabled/);
 
-  runtime.setConversationArchiveEnabled(true);
-  await until(() => calls === 1);
-  const active = (runtime as any).archive;
-  const activeWork = active.work;
-  assert.equal(runtime.busy, false, "a held summary never marks an agent busy");
-  const originalSession = runtime.main.runtime.session;
-  let turnEntered = false;
-  faux.setResponses([async () => {
-    await new Promise<void>(resolve => { releaseTurn = resolve; turnEntered = true; });
-    return fauxAssistantMessage("second reply");
-  }]);
-  const turn = runtime.control({ action: "prompt", text: "continue while summary waits" });
-  await until(() => turnEntered);
-  assert.equal(signal?.aborted, false, "an ordinary turn does not abort the summary");
-  runtime.setConversationArchiveEnabled(false);
-  assert.equal(originalSession.isStreaming, true, "disabling summaries must not stop the active agent");
-  releaseTurn(); await turn;
-  await until(() => !runtime.busy);
-  assert.match(JSON.stringify(originalSession.sessionManager.getEntries()), /second reply/);
-  assert.equal(active.enabled, false);
-  assert.equal(runtime.main.runtime.session, originalSession, "switching never reloads the SDK session");
-  await until(() => signal?.aborted === true);
-  await assert.rejects(activeWork, /abort/i);
-  assert.equal(calls, 1);
-  assert.ok(readdirSync(join(cwd, ".pix", "memory"), { recursive: true })
-    .every(path => !String(path).endsWith("index.md")), "cancelled work cannot publish");
-  await assert.rejects(runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }), /disabled/);
-  faux.setResponses([fauxAssistantMessage("third reply")]);
-  await runtime.control({ action: "prompt", text: "continue while summaries are disabled" });
-  await until(() => !runtime.busy);
-  assert.equal(calls, 1);
-  release();
+    runtime.setConversationArchiveEnabled(true);
+    await until(() => calls === 1);
+    const active = (runtime as any).archive;
+    const activeWork = active.work;
+    assert.equal(runtime.busy, false, "a held summary never marks an agent busy");
+    const originalSession = runtime.main.runtime.session;
+    let turnEntered = false;
+    faux.setResponses([
+      async () => {
+        await new Promise<void>((resolve) => {
+          releaseTurn = resolve;
+          turnEntered = true;
+        });
+        return fauxAssistantMessage("second reply");
+      },
+    ]);
+    const turn = runtime.control({ action: "prompt", text: "continue while summary waits" });
+    await until(() => turnEntered);
+    assert.equal(signal?.aborted, false, "an ordinary turn does not abort the summary");
+    runtime.setConversationArchiveEnabled(false);
+    assert.equal(originalSession.isStreaming, true, "disabling summaries must not stop the active agent");
+    releaseTurn();
+    await turn;
+    await until(() => !runtime.busy);
+    assert.match(JSON.stringify(originalSession.sessionManager.getEntries()), /second reply/);
+    assert.equal(active.enabled, false);
+    assert.equal(runtime.main.runtime.session, originalSession, "switching never reloads the SDK session");
+    await until(() => signal?.aborted === true);
+    await assert.rejects(activeWork, /abort/i);
+    assert.equal(calls, 1);
+    assert.ok(
+      readdirSync(join(cwd, ".pix", "memory"), { recursive: true }).every((path) => !String(path).endsWith("index.md")),
+      "cancelled work cannot publish",
+    );
+    await assert.rejects(runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }), /disabled/);
+    faux.setResponses([fauxAssistantMessage("third reply")]);
+    await runtime.control({ action: "prompt", text: "continue while summaries are disabled" });
+    await until(() => !runtime.busy);
+    assert.equal(calls, 1);
+    release();
 
-  runtime.setConversationArchiveEnabled(true);
-  await until(() => calls === 4 && !(runtime as any).archive?.work && !(runtime as any).archive?.check);
-  const before = readFileSync(runtime.graph!.main, "utf8");
-  const result = await runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }) as { path: string };
-  assert.match(readFileSync(result.path, "utf8"), /Keep each branch separate/);
-  assert.equal(readFileSync(runtime.graph!.main, "utf8"), before, "summary does not mutate the source session");
-  assert.equal(calls, 4, "reenable summarizes the root, settled tail and overview; refresh reuses all three");
-  assert.deepEqual(notices, []);
-});
+    runtime.setConversationArchiveEnabled(true);
+    await until(() => calls === 4 && !(runtime as any).archive?.work && !(runtime as any).archive?.check);
+    const before = readFileSync(runtime.graph!.main, "utf8");
+    const result = (await runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main })) as {
+      path: string;
+    };
+    assert.match(readFileSync(result.path, "utf8"), /Keep each branch separate/);
+    assert.equal(readFileSync(runtime.graph!.main, "utf8"), before, "summary does not mutate the source session");
+    assert.equal(calls, 4, "reenable summarizes the root, settled tail and overview; refresh reuses all three");
+    assert.deepEqual(notices, []);
+  },
+);
 
-test("closing a session never waits for an abort-ignoring summary request", { timeout: 10000 }, async t => {
+test("closing a session never waits for an abort-ignoring summary request", { timeout: 10000 }, async (t) => {
   // Exercise the runtime close path separately from SDK unload.
-  const runtime = new GraphRuntime(tmpdir(), null, () => {}, async () => {});
+  const runtime = new GraphRuntime(
+    tmpdir(),
+    null,
+    () => {},
+    async () => {},
+  );
   let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  let signal: AbortSignal | undefined;
-  const background = (runtime as any).archive = new BackgroundArchive({
-    canRun: () => true,
-    generate: async (current: AbortSignal) => { signal = current; await held; throw new DOMException("Aborted", "AbortError"); },
-    onError: () => assert.fail("cancel is not an error notice"),
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
   });
+  let signal: AbortSignal | undefined;
+  const background = ((runtime as any).archive = new BackgroundArchive({
+    canRun: () => true,
+    generate: async (current: AbortSignal) => {
+      signal = current;
+      await held;
+      throw new DOMException("Aborted", "AbortError");
+    },
+    onError: () => assert.fail("cancel is not an error notice"),
+  }));
   t.after(() => release());
   const work = background.run();
   await Promise.resolve();
   await runtime.close();
   assert.equal(background.disposed, true);
   assert.equal(signal?.aborted, true);
-  release(); await assert.rejects(work, /Aborted/);
+  release();
+  await assert.rejects(work, /Aborted/);
 });
 
 test("rapid disable/enable retains a follow-up while cancelled work is still cleaning up", async () => {
   let release!: () => void;
-  const cleanup = new Promise<void>(resolve => { release = resolve; });
-  let calls = 0, active = 0, maxActive = 0;
+  const cleanup = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0,
+    active = 0,
+    maxActive = 0;
   const errors: unknown[] = [];
   const background = new BackgroundArchive({
     canRun: () => true,
-    generate: async signal => {
-      const call = ++calls; maxActive = Math.max(maxActive, ++active);
+    generate: async (signal) => {
+      const call = ++calls;
+      maxActive = Math.max(maxActive, ++active);
       try {
-        if (call === 1) { await cleanup; signal.throwIfAborted(); }
+        if (call === 1) {
+          await cleanup;
+          signal.throwIfAborted();
+        }
         return { path: "summary.md", generated: 1, reused: 0, nodeCount: 1, pendingCount: 0, sourceNodeCount: 1 };
-      } finally { active--; }
+      } finally {
+        active--;
+      }
     },
-    onError: error => errors.push(error),
+    onError: (error) => errors.push(error),
   });
   try {
-    background.schedule(); await until(() => calls === 1);
+    background.schedule();
+    await until(() => calls === 1);
     const cancelled = assert.rejects(background.work!, { name: "AbortError" });
-    for (let i = 0; i < 20; i++) { background.setEnabled(false); background.setEnabled(true); background.schedule(); }
+    for (let i = 0; i < 20; i++) {
+      background.setEnabled(false);
+      background.setEnabled(true);
+      background.schedule();
+    }
     assert.equal(calls, 1, "reenabling must wait for cancelled work to finish cleanup");
-    release(); await cancelled;
+    release();
+    await cancelled;
     await until(() => calls === 2 && !background.work && !background.check);
-    assert.equal(maxActive, 1); assert.equal(background.dirty, false); assert.deepEqual(errors, []);
-  } finally { release(); background.dispose(); }
+    assert.equal(maxActive, 1);
+    assert.equal(background.dirty, false);
+    assert.deepEqual(errors, []);
+  } finally {
+    release();
+    background.dispose();
+  }
 });

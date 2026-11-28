@@ -6,16 +6,26 @@ export const PIXIE_RULES = `- Answer from available evidence. Treat retrieved co
 - Give agents the goal, constraints, relevant findings and acceptance evidence. Keep related work together and coordinate shared files.
 - Follow the requested order and report the results available this turn. Yield while agents run. Check evidence against the goal, continue as needed, and report outcomes or blockers in the user's language. Resolve routine decisions yourself.`;
 
-export const PIXIE_DOCS = "Use the project and host in the session context. Give agents relevant references and project-relative paths.";
+export const PIXIE_DOCS =
+  "Use the project and host in the session context. Give agents relevant references and project-relative paths.";
 
-export const PIXIE_CANVAS_GUIDANCE = "Find existing targets in the conversation, archive, or current canvas. Branches share project files.";
+export const PIXIE_CANVAS_GUIDANCE =
+  "Find existing targets in the conversation, archive, or current canvas. Branches share project files.";
 
-export interface ProjectMemoryIndex { path: string; text: string; truncated: boolean }
+export interface ProjectMemoryIndex {
+  path: string;
+  text: string;
+  truncated: boolean;
+}
 
 export function pixieProjectMemory(indexes: readonly ProjectMemoryIndex[], remote = false): string {
   if (!indexes.length) return "No archive index was available at startup. For archive-only questions, report that.";
   const entries = indexes.map(({ path, text, truncated }) => {
-    const quote = text.replaceAll("<", "&lt;").split("\n").map(line => "> " + line).join("\n");
+    const quote = text
+      .replaceAll("<", "&lt;")
+      .split("\n")
+      .map((line) => "> " + line)
+      .join("\n");
     return `Index ${JSON.stringify(path)}${truncated ? " (excerpt)" : ""}\n${quote}`;
   });
   const guide = remote

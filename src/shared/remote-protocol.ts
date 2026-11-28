@@ -7,14 +7,15 @@ export const PIX_REMOTE_PROTOCOL = 24;
 export const PIX_HOST_VERSION = "0.1.0";
 
 const hostRoutes = ["host.activity", "host.shutdown"] as const;
-export type ProjectRoute = RemoteDesktopRoute | typeof hostRoutes[number];
+export type ProjectRoute = RemoteDesktopRoute | (typeof hostRoutes)[number];
 export const PROJECT_ROUTES: readonly ProjectRoute[] = [
-  ...(Object.keys(desktopRoutes) as DesktopRoute[]).filter((route): route is RemoteDesktopRoute => desktopRoutes[route].remote),
+  ...(Object.keys(desktopRoutes) as DesktopRoute[]).filter(
+    (route): route is RemoteDesktopRoute => desktopRoutes[route].remote,
+  ),
   ...hostRoutes,
 ];
 export const isProjectRoute = (value: unknown): value is ProjectRoute =>
-  typeof value === "string" &&
-  (PROJECT_ROUTES as readonly string[]).includes(value);
+  typeof value === "string" && (PROJECT_ROUTES as readonly string[]).includes(value);
 
 export interface HostRequest {
   type: "request";
@@ -109,14 +110,5 @@ export interface HostHandle {
   pid: number;
 }
 
-export type HostMessage =
-  | HostHello
-  | HostResponse
-  | HostEvent
-  | HostModelRequest
-  | HostModelCancel;
-export type ClientMessage =
-  | HostRequest
-  | ClientModelEvent
-  | ClientModelFailure
-  | ClientShutdown;
+export type HostMessage = HostHello | HostResponse | HostEvent | HostModelRequest | HostModelCancel;
+export type ClientMessage = HostRequest | ClientModelEvent | ClientModelFailure | ClientShutdown;

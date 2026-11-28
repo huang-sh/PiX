@@ -17,7 +17,9 @@ export function useExtensions(focus: InspectorFocus) {
   const extensionBusy = ref(false);
   const extensionError = ref("");
   const selectedExtensionPath = ref("");
-  const selectedExtension = computed(() => extensions.value.find((extension) => extension.resolvedPath === selectedExtensionPath.value));
+  const selectedExtension = computed(() =>
+    extensions.value.find((extension) => extension.resolvedPath === selectedExtensionPath.value),
+  );
   const packageBusySource = ref("");
   const packageError = ref<{ source: string; message: string } | undefined>();
 
@@ -25,17 +27,28 @@ export function useExtensions(focus: InspectorFocus) {
     const query = extensionQuery.value.trim().toLowerCase();
     return extensions.value
       .filter((extension) => extensionScope.value === "all" || extension.scope === extensionScope.value)
-      .filter((extension) => !query || [
-        extensionName(extension.path),
-        extension.path,
-        extension.source,
-        ...extension.tools.flatMap((tool) => [tool.name, tool.label, tool.description]),
-        ...extension.commands.flatMap((command) => [command.name, command.description]),
-      ].join(" ").toLowerCase().includes(query))
+      .filter(
+        (extension) =>
+          !query ||
+          [
+            extensionName(extension.path),
+            extension.path,
+            extension.source,
+            ...extension.tools.flatMap((tool) => [tool.name, tool.label, tool.description]),
+            ...extension.commands.flatMap((command) => [command.name, command.description]),
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(query),
+      )
       .sort((a, b) => extensionName(a.path).localeCompare(extensionName(b.path)));
   });
-  const extensionFilters = computed(() => (["all", "project", "user", "temporary"] as const)
-    .map((scope) => ({ scope, count: extensions.value.filter((extension) => scope === "all" || extension.scope === scope).length })));
+  const extensionFilters = computed(() =>
+    (["all", "project", "user", "temporary"] as const).map((scope) => ({
+      scope,
+      count: extensions.value.filter((extension) => scope === "all" || extension.scope === scope).length,
+    })),
+  );
 
   function extensionName(path: string) {
     // pi identifies inline (factory-registered) extensions by a synthetic
@@ -47,9 +60,9 @@ export function useExtensions(focus: InspectorFocus) {
     if (modules >= 0)
       return parts[modules + 1]?.startsWith("@")
         ? `${parts[modules + 1]}/${parts[modules + 2]}`
-        : parts[modules + 1] ?? path;
+        : (parts[modules + 1] ?? path);
     const name = (parts.pop() ?? path).replace(/\.[^.]+$/, "");
-    return name === "index" ? parts.pop() ?? name : name;
+    return name === "index" ? (parts.pop() ?? name) : name;
   }
 
   /** Inline extensions carry no tool or command descriptions; use their own copy. */
@@ -58,9 +71,11 @@ export function useExtensions(focus: InspectorFocus) {
       const key = `settings.internalExtensions.${extensionName(extension.path)}.description`;
       if (te(key)) return t(key);
     }
-    return extension.tools.find(tool => tool.description)?.description
-      || extension.commands.find(command => command.description)?.description
-      || t("settings.extensionNoDescription");
+    return (
+      extension.tools.find((tool) => tool.description)?.description ||
+      extension.commands.find((command) => command.description)?.description ||
+      t("settings.extensionNoDescription")
+    );
   }
 
   function openExtensionDetails(extension: RuntimeExtension, event: MouseEvent) {

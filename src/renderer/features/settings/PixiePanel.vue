@@ -30,11 +30,16 @@ const draft = ref<PixiePromptCustomization>({});
 const promptSaving = ref(false);
 type PromptSection = keyof PixiePromptCustomization;
 const defaults = { identity: PIXIE_IDENTITY, rules: PIXIE_RULES, docs: PIXIE_DOCS, full: "" };
-const labels = { identity: "pixiePromptIdentity", rules: "pixiePromptRules", docs: "pixiePromptDocs", full: "pixiePromptFull" };
+const labels = {
+  identity: "pixiePromptIdentity",
+  rules: "pixiePromptRules",
+  docs: "pixiePromptDocs",
+  full: "pixiePromptFull",
+};
 const editing = ref<PromptSection | null>(null);
 const root = ref<HTMLElement>();
 let editBackup: PixiePromptCustomization = {};
-const sections = computed<PromptSection[]>(() => fullMode.value ? ["full"] : ["identity", "rules", "docs"]);
+const sections = computed<PromptSection[]>(() => (fullMode.value ? ["full"] : ["identity", "rules", "docs"]));
 const contentOf = (name: PromptSection) => draft.value[name]?.trim() || defaults[name];
 async function startEdit(name: PromptSection, backup = { ...draft.value }) {
   editBackup = backup;
@@ -52,13 +57,22 @@ function cancelEdit() {
 // draft resets only when the saved prompt itself changed — unsaved edits
 // survive anything else. A local save adopts the normalized result.
 let adopted: PixiePromptCustomization | undefined;
-watch(() => settings.settings?.app.pixie?.prompt, saved => {
-  if (saved?.identity === adopted?.identity && saved?.rules === adopted?.rules
-    && saved?.docs === adopted?.docs && saved?.full === adopted?.full) return;
-  adopted = saved;
-  draft.value = { ...saved };
-  editing.value = null;
-}, { immediate: true });
+watch(
+  () => settings.settings?.app.pixie?.prompt,
+  (saved) => {
+    if (
+      saved?.identity === adopted?.identity &&
+      saved?.rules === adopted?.rules &&
+      saved?.docs === adopted?.docs &&
+      saved?.full === adopted?.full
+    )
+      return;
+    adopted = saved;
+    draft.value = { ...saved };
+    editing.value = null;
+  },
+  { immediate: true },
+);
 // Switching modes starts an edit; cancelling restores the previous mode and
 // sections. Saving a full replacement removes the section overrides.
 const fullMode = computed({
@@ -74,7 +88,7 @@ const personas = computed(() => settings.settings?.app.personas ?? []);
 
 function seedIdentity(event: Event) {
   const select = event.target as HTMLSelectElement;
-  const persona = personas.value.find(item => item.name === select.value);
+  const persona = personas.value.find((item) => item.name === select.value);
   if (persona) {
     if (editing.value !== "identity") void startEdit("identity");
     draft.value.identity = persona.text;
@@ -106,12 +120,12 @@ const rows = computed<Row[]>(() => [
     label: "settings.rows.pixieDefaultModel",
     scope: "app",
     type: "select",
-    options: ["default", ...session.models.map(model => `${model.provider}/${model.id}`)],
+    options: ["default", ...session.models.map((model) => `${model.provider}/${model.id}`)],
     fallback: "default",
     description: "settings.rows.pixieDefaultModelDesc",
   },
 ]);
-const modelRow = computed(() => rows.value.find(row => row.path === "pixie.defaultModel"));
+const modelRow = computed(() => rows.value.find((row) => row.path === "pixie.defaultModel"));
 // The raw "default" entry reads as a model id until the catalog loads; keep
 // the picker disabled for that window instead of showing a broken list.
 const modelOptionsReady = computed(() => (modelRow.value?.options?.length ?? 0) > 1);
@@ -135,8 +149,12 @@ async function savePrompt() {
       ? { full, identity: null, rules: null, docs: null }
       : {
           identity: identity && identity !== PIXIE_IDENTITY.trim() ? identity : null,
-          rules: draft.value.rules?.trim() && draft.value.rules.trim() !== PIXIE_RULES.trim() ? draft.value.rules.trim() : null,
-          docs: draft.value.docs?.trim() && draft.value.docs.trim() !== PIXIE_DOCS.trim() ? draft.value.docs.trim() : null,
+          rules:
+            draft.value.rules?.trim() && draft.value.rules.trim() !== PIXIE_RULES.trim()
+              ? draft.value.rules.trim()
+              : null,
+          docs:
+            draft.value.docs?.trim() && draft.value.docs.trim() !== PIXIE_DOCS.trim() ? draft.value.docs.trim() : null,
           full: null,
         };
     await settings.update("app", { pixie: { prompt } });
@@ -183,15 +201,21 @@ async function loadPreview() {
     if (!preview.value) previewError.value = t("settings.promptEmpty");
   } catch (error) {
     if (request !== previewRequest) return;
-    previewError.value = t("settings.promptLoadFailed", { message: error instanceof Error ? error.message : String(error) });
+    previewError.value = t("settings.promptLoadFailed", {
+      message: error instanceof Error ? error.message : String(error),
+    });
   } finally {
     if (request === previewRequest) previewBusy.value = false;
   }
 }
-watch(draft, () => {
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(loadPreview, 300);
-}, { deep: true, immediate: true });
+watch(
+  draft,
+  () => {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(loadPreview, 300);
+  },
+  { deep: true, immediate: true },
+);
 onBeforeUnmount(() => clearTimeout(previewTimer));
 
 async function clearHistory() {
@@ -213,21 +237,28 @@ async function clearHistory() {
 <template>
   <section class="pixie-settings" data-pixie-settings>
     <div class="settings-card pixie-basics">
-      <SettingRow
-        v-for="row in rows"
-        :key="row.path"
-        :row="row"
-        :disabled="row === modelRow && !modelOptionsReady"
-      />
+      <SettingRow v-for="row in rows" :key="row.path" :row="row" :disabled="row === modelRow && !modelOptionsReady" />
     </div>
     <section class="settings-card">
-      <div ref="root" class="prompt-section" :class="{ 'is-highlighted': highlightedPath === 'pixie.prompt' }" data-setting-path="pixie.prompt" data-pixie-prompt-section>
+      <div
+        ref="root"
+        class="prompt-section"
+        :class="{ 'is-highlighted': highlightedPath === 'pixie.prompt' }"
+        data-setting-path="pixie.prompt"
+        data-pixie-prompt-section
+      >
         <header class="settings-section-head">
           <div>
             <h2>{{ t("settings.rows.pixieSystemPrompt") }}</h2>
             <p>{{ t("settings.rows.pixieSystemPromptDesc") }}</p>
           </div>
-          <Button variant="outline" size="icon" :title="t('settings.promptRefresh')" :disabled="previewBusy || promptSaving" @click="loadPreview">
+          <Button
+            variant="outline"
+            size="icon"
+            :title="t('settings.promptRefresh')"
+            :disabled="previewBusy || promptSaving"
+            @click="loadPreview"
+          >
             <RefreshCw :size="15" :class="{ spin: previewBusy }" />
           </Button>
         </header>
@@ -240,16 +271,45 @@ async function clearHistory() {
           <header>
             <strong>{{ t(`settings.${labels[name]}`) }}</strong>
             <span class="ui-badge" :class="{ 'is-accent': !!settings.settings?.app.pixie?.prompt?.[name] }">
-              {{ t(settings.settings?.app.pixie?.prompt?.[name] ? "settings.promptCustomized" : "settings.pixiePromptBuiltin") }}
+              {{
+                t(
+                  settings.settings?.app.pixie?.prompt?.[name]
+                    ? "settings.promptCustomized"
+                    : "settings.pixiePromptBuiltin",
+                )
+              }}
             </span>
             <span class="prompt-block-actions">
-              <Button v-if="!editing" variant="ghost" size="icon" :title="t('settings.promptCustomize')" :disabled="promptSaving" :data-pixie-edit="name" @click="startEdit(name)"><Pencil :size="13" /></Button>
-              <Button v-if="settings.settings?.app.pixie?.prompt?.[name]" variant="ghost" size="icon" :title="t('settings.promptReset')" :disabled="promptSaving || !!editing" :data-pixie-reset="name" @click="resetPrompt(name)"><RotateCcw :size="13" /></Button>
+              <Button
+                v-if="!editing"
+                variant="ghost"
+                size="icon"
+                :title="t('settings.promptCustomize')"
+                :disabled="promptSaving"
+                :data-pixie-edit="name"
+                @click="startEdit(name)"
+                ><Pencil :size="13"
+              /></Button>
+              <Button
+                v-if="settings.settings?.app.pixie?.prompt?.[name]"
+                variant="ghost"
+                size="icon"
+                :title="t('settings.promptReset')"
+                :disabled="promptSaving || !!editing"
+                :data-pixie-reset="name"
+                @click="resetPrompt(name)"
+                ><RotateCcw :size="13"
+              /></Button>
             </span>
           </header>
           <label v-if="name === 'identity' && personas.length" class="prompt-persona-picker">
             <span>{{ t("settings.promptChoosePersona") }}</span>
-            <SelectField model-value="" data-pixie-prompt-persona :disabled="promptSaving || !!(editing && editing !== 'identity')" @change="seedIdentity">
+            <SelectField
+              model-value=""
+              data-pixie-prompt-persona
+              :disabled="promptSaving || !!(editing && editing !== 'identity')"
+              @change="seedIdentity"
+            >
               <option value="">{{ t("settings.pixiePromptSeedPersona") }}</option>
               <option v-for="persona in personas" :key="persona.name" :value="persona.name">{{ persona.name }}</option>
             </SelectField>
@@ -257,7 +317,10 @@ async function clearHistory() {
           <form v-if="editing === name" class="prompt-editor" :aria-busy="promptSaving" @submit.prevent="savePrompt">
             <label>
               <span>{{ t("settings.promptEditing", { section: t(`settings.${labels[name]}`) }) }}</span>
-              <textarea v-model="draft[name]" rows="10" :disabled="promptSaving"
+              <textarea
+                v-model="draft[name]"
+                rows="10"
+                :disabled="promptSaving"
                 :data-pixie-prompt-identity="name === 'identity' ? '' : undefined"
                 :data-pixie-prompt-rules="name === 'rules' ? '' : undefined"
                 :data-pixie-prompt-docs="name === 'docs' ? '' : undefined"
@@ -265,11 +328,23 @@ async function clearHistory() {
               />
             </label>
             <footer>
-              <Button variant="outline" size="sm" type="button" :disabled="promptSaving" data-action="pixie-prompt-cancel" @click="cancelEdit">{{ t("common.cancel") }}</Button>
-              <Button size="sm" type="submit" :disabled="promptSaving" data-action="pixie-prompt-save">{{ t(promptSaving ? "settings.saving" : "common.save") }}</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                :disabled="promptSaving"
+                data-action="pixie-prompt-cancel"
+                @click="cancelEdit"
+                >{{ t("common.cancel") }}</Button
+              >
+              <Button size="sm" type="submit" :disabled="promptSaving" data-action="pixie-prompt-save">{{
+                t(promptSaving ? "settings.saving" : "common.save")
+              }}</Button>
             </footer>
           </form>
-          <pre v-else :class="{ 'is-empty': !contentOf(name) }">{{ contentOf(name) || t("settings.promptNotSet") }}</pre>
+          <pre v-else :class="{ 'is-empty': !contentOf(name) }">{{
+            contentOf(name) || t("settings.promptNotSet")
+          }}</pre>
         </article>
         <details class="pixie-preview-section">
           <summary><ChevronRight :size="15" />{{ t("settings.pixiePromptPreview") }}</summary>
@@ -280,7 +355,13 @@ async function clearHistory() {
           </article>
         </details>
         <div class="pixie-prompt-actions">
-          <Button variant="ghost" size="sm" :disabled="promptSaving || !!editing" data-action="pixie-prompt-reset" @click="resetPrompt()">
+          <Button
+            variant="ghost"
+            size="sm"
+            :disabled="promptSaving || !!editing"
+            data-action="pixie-prompt-reset"
+            @click="resetPrompt()"
+          >
             <RotateCcw :size="14" /> {{ t("settings.pixiePromptReset") }}
           </Button>
         </div>
@@ -310,13 +391,50 @@ async function clearHistory() {
 </template>
 
 <style scoped>
-.pixie-settings { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--settings-section-gap); }
-.pixie-settings :deep(.setting-row:last-child) { border-bottom: 0; }
-.pixie-storage button { justify-self: end; }
-.pixie-prompt-mode { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); font-size: var(--font-size-small); cursor: pointer; }
-.pixie-preview-section summary { display: flex; align-items: center; gap: 7px; width: fit-content; cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; }
-.pixie-preview-section summary::-webkit-details-marker { display: none; }
-.pixie-preview-section[open] summary { margin-bottom: 10px; }
-.pixie-preview-section[open] summary svg { transform: rotate(90deg); }
-.pixie-prompt-actions { display: flex; justify-content: flex-end; }
+.pixie-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--settings-section-gap);
+}
+.pixie-settings :deep(.setting-row:last-child) {
+  border-bottom: 0;
+}
+.pixie-storage button {
+  justify-self: end;
+}
+.pixie-prompt-mode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  font-size: var(--font-size-small);
+  cursor: pointer;
+}
+.pixie-preview-section summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  list-style: none;
+}
+.pixie-preview-section summary::-webkit-details-marker {
+  display: none;
+}
+.pixie-preview-section[open] summary {
+  margin-bottom: 10px;
+}
+.pixie-preview-section[open] summary svg {
+  transform: rotate(90deg);
+}
+.pixie-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+}
 </style>

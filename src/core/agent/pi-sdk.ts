@@ -7,13 +7,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { coreDir } from "../paths.js";
-import type { CreateAgentSessionServicesOptions, InlineExtension, SessionManager } from "@earendil-works/pi-coding-agent";
-import {
-  detectWindowsBash,
-  memoizeOnce,
-  withDefaultPowershellTool,
-  withDetectedBashShell,
-} from "./bash-resolution.js";
+import type {
+  CreateAgentSessionServicesOptions,
+  InlineExtension,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import { detectWindowsBash, memoizeOnce, withDefaultPowershellTool, withDetectedBashShell } from "./bash-resolution.js";
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { debugLog } from "../debug-log.js";
 import { appendOutputStyle, isOutputStyleFile, type OutputStyleSkill } from "./output-style.js";
@@ -37,7 +36,13 @@ export async function loadPiSdk(agentDir: string): Promise<any> {
 }
 
 /** Shared SDK services for canvas sessions and the isolated Pixie worker. */
-export function sessionServicesOptions(pi: any, cwd: string, agentDir: string, openExternal: (url: string) => Promise<void>, projectTrusted = true): CreateAgentSessionServicesOptions {
+export function sessionServicesOptions(
+  pi: any,
+  cwd: string,
+  agentDir: string,
+  openExternal: (url: string) => Promise<void>,
+  projectTrusted = true,
+): CreateAgentSessionServicesOptions {
   // Pi's bash tool otherwise only finds Git Bash under Program Files or
   // directly on PATH; derive it from git.exe so custom install roots
   // (e.g. D:\software\Git) get a POSIX shell without user setup. The
@@ -46,10 +51,7 @@ export function sessionServicesOptions(pi: any, cwd: string, agentDir: string, o
   // executable itself when the tool runs.
   const moduleDir = coreDir();
   const settingsManager = withDefaultPowershellTool(
-    withDetectedBashShell(
-      pi.SettingsManager.create(cwd, agentDir, { projectTrusted }),
-      detectBash(),
-    ),
+    withDetectedBashShell(pi.SettingsManager.create(cwd, agentDir, { projectTrusted }), detectBash()),
   );
   // One loader pass resolves skills before the append-system prompt, so
   // this holder already holds the opted-in list when the output style
@@ -63,9 +65,15 @@ export function sessionServicesOptions(pi: any, cwd: string, agentDir: string, o
     resourceLoaderOptions: {
       extensionFactories: [
         { name: "codemode", builtin: true, factory: pi.createCodemodeExtension() },
-        { name: "mcp", builtin: true, factory: pi.createMcpExtension({
-          openUrl: (url: string) => { void openExternal(url).catch(error => debugLog("mcp: open sign-in URL", error)); },
-        }) },
+        {
+          name: "mcp",
+          builtin: true,
+          factory: pi.createMcpExtension({
+            openUrl: (url: string) => {
+              void openExternal(url).catch((error) => debugLog("mcp: open sign-in URL", error));
+            },
+          }),
+        },
         { name: "tool-search", builtin: true, factory: pi.createToolSearchExtension() },
       ] as InlineExtension[],
       additionalExtensionPaths: [],
@@ -80,16 +88,13 @@ export function sessionServicesOptions(pi: any, cwd: string, agentDir: string, o
       skillsOverride: (base) => {
         const resolved = applyBuiltinSkillOverrides(moduleDir, base);
         outputStyleSkills.length = 0;
-        outputStyleSkills.push(
-          ...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))),
-        );
+        outputStyleSkills.push(...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))));
         return resolved;
       },
       // File links are an app convention shared by every output style.
       // Reload re-runs both closures, so a saved style switch takes effect
       // like the other pi settings.
-      appendSystemPromptOverride: (base: string[]) =>
-        appendOutputStyle(base, outputStyleSkills, settingsManager),
+      appendSystemPromptOverride: (base: string[]) => appendOutputStyle(base, outputStyleSkills, settingsManager),
     },
   };
 }
@@ -103,9 +108,8 @@ export function storedApiKeys(agentDir: string): Record<string, string> {
     const stored = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")) as Record<string, unknown>;
     const keys: Record<string, string> = {};
     for (const [provider, credential] of Object.entries(stored)) {
-      const key = (credential as { type?: string; key?: unknown } | null);
-      if (key?.type === "api_key" && typeof key.key === "string" && key.key)
-        keys[provider] = key.key;
+      const key = credential as { type?: string; key?: unknown } | null;
+      if (key?.type === "api_key" && typeof key.key === "string" && key.key) keys[provider] = key.key;
     }
     return keys;
   } catch {

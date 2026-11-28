@@ -33,31 +33,48 @@ mkdirSync(join(testHome, ".pix"), { recursive: true });
 process.env.PIX_HOME = testHome;
 process.env.PI_CODING_AGENT_DIR = join(testHome, ".pix", "agent");
 writeFileSync(join(testHome, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
-writeFileSync(join(testHome, ".pix", "gui.settings.json"), JSON.stringify({
-  language: "zh-CN",
-  openLastSessionOnStartup: true,
-  layout: {
-    version: 4,
-    widths: { navigator: 248, chat: 356, content: 320 },
-    collapsed: { navigator: true, chat: false, content: true },
-    minimap: false,
-    utility: { open: false, collapsed: false, height: 250, activeTab: "terminal" },
-  },
-}));
+writeFileSync(
+  join(testHome, ".pix", "gui.settings.json"),
+  JSON.stringify({
+    language: "zh-CN",
+    openLastSessionOnStartup: true,
+    layout: {
+      version: 4,
+      widths: { navigator: 248, chat: 356, content: 320 },
+      collapsed: { navigator: true, chat: false, content: true },
+      minimap: false,
+      utility: { open: false, collapsed: false, height: 250, activeTab: "terminal" },
+    },
+  }),
+);
 writeFileSync(join(project, "src", "main.ts"), 'const greeting = "Hello";\nconsole.log(greeting);\n');
 
 // One real turn that writes three files without a Git repository.
-const runtime = new PiRuntime(project, join(project, ".pi", "sessions"), () => {}, async () => {});
+const runtime = new PiRuntime(
+  project,
+  join(project, ".pi", "sessions"),
+  () => {},
+  async () => {},
+);
 await runtime.create();
 const faux = fauxProvider({ models: [{ id: "test" }] });
 runtime.runtime.session.modelRuntime.registerNativeProvider(faux.provider);
 await runtime.control({ action: "setModel", provider: "faux", modelId: "test" });
 faux.setResponses([
-  fauxAssistantMessage([
-    fauxToolCall("write", { path: "src/main.ts", content: 'const greeting = "你好，PiX";\nconsole.log(greeting);\nexport { greeting };\n' }),
-    fauxToolCall("write", { path: "src/settings.json", content: '{\n  "theme": "dark",\n  "language": "zh-CN"\n}\n' }),
-    fauxToolCall("write", { path: "README.md", content: "# PiX\n\n每轮改动均可查看历史差异。\n" }),
-  ], { stopReason: "toolUse" }),
+  fauxAssistantMessage(
+    [
+      fauxToolCall("write", {
+        path: "src/main.ts",
+        content: 'const greeting = "你好，PiX";\nconsole.log(greeting);\nexport { greeting };\n',
+      }),
+      fauxToolCall("write", {
+        path: "src/settings.json",
+        content: '{\n  "theme": "dark",\n  "language": "zh-CN"\n}\n',
+      }),
+      fauxToolCall("write", { path: "README.md", content: "# PiX\n\n每轮改动均可查看历史差异。\n" }),
+    ],
+    { stopReason: "toolUse" },
+  ),
   fauxAssistantMessage("已更新问候语与设置，并补充项目说明。"),
 ]);
 await runtime.control({ action: "prompt", text: "更新问候语和设置，并添加项目说明。" });
@@ -66,9 +83,21 @@ assert.equal(snapshot.projection.nodes[0].fileChanges.length, 3, "the turn shoul
 await runtime.close();
 
 const port = 9900 + Math.floor(Math.random() * 80);
-const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port, env: testEnv(), xvfb: true });
+const { child, stop } = launchElectron(root, {
+  binary: electron,
+  userDataDir: join(testHome, "electron"),
+  port,
+  env: testEnv(),
+  xvfb: true,
+});
 function testEnv() {
-  return { ...process.env, PIX_HOME: testHome, PIX_PROJECT: project, PI_OFFLINE: "1", ELECTRON_DISABLE_SECURITY_WARNINGS: "true" };
+  return {
+    ...process.env,
+    PIX_HOME: testHome,
+    PIX_PROJECT: project,
+    PI_OFFLINE: "1",
+    ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+  };
 }
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
@@ -77,8 +106,7 @@ async function retry(fn, timeout = 20_000) {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
-    if (child.exitCode !== null)
-      throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
+    if (child.exitCode !== null) throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
     try {
       return await fn();
     } catch (cause) {
@@ -110,7 +138,10 @@ try {
   cdp = new Cdp(target.webSocketDebuggerUrl);
   await cdp.open();
   await cdp.send("Page.enable");
-  await waitFor("window.__pixTest && window.__pixTest.state().loading === false && Boolean(document.querySelector('.shell'))", "the renderer shell");
+  await waitFor(
+    "window.__pixTest && window.__pixTest.state().loading === false && Boolean(document.querySelector('.shell'))",
+    "the renderer shell",
+  );
 
   // Boot renders the chat panel collapsed even when the saved layout has it
   // open, so drive it by the rendered width rather than the stored flag.
@@ -147,11 +178,14 @@ try {
   assert.deepEqual(card.statuses, ["A", "M", "A"], "README added, main.ts modified, settings.json added");
   await cdp.evaluate("document.querySelector('.file-changes')?.scrollIntoView({ block: 'center' })");
   await new Promise((resolve) => setTimeout(resolve, 250));
-  await cdp.send("Page.captureScreenshot").then((shot) =>
-    writeFileSync(join(artifacts, "file-changes-card.png"), Buffer.from(shot.data, "base64")));
+  await cdp
+    .send("Page.captureScreenshot")
+    .then((shot) => writeFileSync(join(artifacts, "file-changes-card.png"), Buffer.from(shot.data, "base64")));
 
   // View diff opens this turn's immutable patch, not the working tree.
-  await cdp.evaluate(`Array.from(document.querySelectorAll('.file-changes li')).find((li) => li.innerText.includes('main.ts')).querySelector('button').click()`);
+  await cdp.evaluate(
+    `Array.from(document.querySelectorAll('.file-changes li')).find((li) => li.innerText.includes('main.ts')).querySelector('button').click()`,
+  );
   const diff = await retry(async () => {
     const value = await cdp.evaluate(`(() => {
       const view = document.querySelector('.file-diff');
@@ -166,8 +200,9 @@ try {
   assert.match(diff.tab, /main\.ts/);
   await cdp.evaluate("document.querySelector('.file-diff')?.scrollIntoView({ block: 'center' })");
   await new Promise((resolve) => setTimeout(resolve, 250));
-  await cdp.send("Page.captureScreenshot").then((shot) =>
-    writeFileSync(join(artifacts, "file-changes-diff.png"), Buffer.from(shot.data, "base64")));
+  await cdp
+    .send("Page.captureScreenshot")
+    .then((shot) => writeFileSync(join(artifacts, "file-changes-diff.png"), Buffer.from(shot.data, "base64")));
 
   // A narrow dock keeps the filename on one ellipsized line with its directory
   // and moves the actions to their own line, instead of wrapping every row into
@@ -208,7 +243,9 @@ try {
   await cdp.evaluate(`window.__pixTest.selectNode(${JSON.stringify(snapshot.projection.activeNodeId)})`);
   await waitFor("document.querySelectorAll('.file-changes li').length === 3", "the file rows after reload");
   await cdp.evaluate("document.querySelector('.toast')?.click()");
-  await cdp.evaluate(`Array.from(document.querySelectorAll('.file-changes li')).find((li) => li.innerText.includes('main.ts')).querySelector('button').click()`);
+  await cdp.evaluate(
+    `Array.from(document.querySelectorAll('.file-changes li')).find((li) => li.innerText.includes('main.ts')).querySelector('button').click()`,
+  );
   const dark = await retry(async () => {
     const value = await cdp.evaluate(`document.documentElement.dataset.theme === 'dark'
       ? document.querySelector('.file-diff .added')?.textContent : null`);
@@ -218,10 +255,24 @@ try {
   assert.match(dark, /你好/);
   await cdp.evaluate("document.querySelector('.file-changes')?.scrollIntoView({ block: 'center' })");
   await new Promise((resolve) => setTimeout(resolve, 250));
-  await cdp.send("Page.captureScreenshot").then((shot) =>
-    writeFileSync(join(artifacts, "file-changes-dark.png"), Buffer.from(shot.data, "base64")));
+  await cdp
+    .send("Page.captureScreenshot")
+    .then((shot) => writeFileSync(join(artifacts, "file-changes-dark.png"), Buffer.from(shot.data, "base64")));
 
-  console.log(JSON.stringify({ passed: true, statuses: card.statuses, naturalCardWidth: card.naturalWidth, tab: diff.tab, wide: layout.wide, narrow: layout.narrow }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        passed: true,
+        statuses: card.statuses,
+        naturalCardWidth: card.naturalWidth,
+        tab: diff.tab,
+        wide: layout.wide,
+        narrow: layout.narrow,
+      },
+      null,
+      2,
+    ),
+  );
 } finally {
   await cdp?.close();
   await stop();

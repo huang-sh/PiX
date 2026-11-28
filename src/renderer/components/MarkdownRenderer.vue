@@ -16,14 +16,17 @@ import { readCodeTypography } from "../lib/typography";
 // first formula, so non-math content pays nothing.
 enableKatex();
 
-const props = withDefaults(defineProps<{
-  content: string;
-  customId: string;
-  filePath?: string;
-  streaming?: boolean;
-}>(), {
-  streaming: false,
-});
+const props = withDefaults(
+  defineProps<{
+    content: string;
+    customId: string;
+    filePath?: string;
+    streaming?: boolean;
+  }>(),
+  {
+    streaming: false,
+  },
+);
 
 const codeBlockOptions = readCodeTypography();
 const layout = useLayoutStore();
@@ -34,20 +37,36 @@ const { t } = useI18n();
 const markdown = ref<HTMLElement | null>(null);
 let listObserver: MutationObserver | undefined;
 const linkMenuOpen = ref(false);
-const contextLink = shallowRef<{ href: string; url?: string; project: ProjectInfo | undefined; x: number; y: number }>();
+const contextLink = shallowRef<{
+  href: string;
+  url?: string;
+  project: ProjectInfo | undefined;
+  x: number;
+  y: number;
+}>();
 const linkMenuAnchor = computed(() => ({
   getBoundingClientRect: () => new DOMRect(contextLink.value?.x ?? 0, contextLink.value?.y ?? 0, 0, 0),
 }));
 const externalFileBlocked = computed(() => {
   const link = contextLink.value;
-  return !link || (!link.url && (!link.project || link.project !== workspace.project
-    || Boolean(link.project.remote) || (!absoluteFilePath(fileLinkPath(link.href)) && !resolveProjectPath(link.href, link.project.path))));
+  return (
+    !link ||
+    (!link.url &&
+      (!link.project ||
+        link.project !== workspace.project ||
+        Boolean(link.project.remote) ||
+        (!absoluteFilePath(fileLinkPath(link.href)) && !resolveProjectPath(link.href, link.project.path))))
+  );
 });
 
 function linkUrl(href: string) {
   // Drive-letter paths are files even though URL parses their drive as a scheme.
   if (/^[a-zA-Z]:[\\/]/.test(decodePath(href))) return;
-  try { return new URL(href); } catch { return; }
+  try {
+    return new URL(href);
+  } catch {
+    return;
+  }
 }
 
 function fileLinkPath(href: string) {
@@ -78,8 +97,13 @@ function onContentContextMenu(event: MouseEvent) {
   if (!href || href.startsWith("#")) return;
   const url = linkUrl(href);
   if (url && !["http:", "https:", "mailto:", "file:"].includes(url.protocol)) return;
-  contextLink.value = { href, url: url && url.protocol !== "file:" ? url.href : undefined,
-    project: workspace.project, x: event.clientX, y: event.clientY };
+  contextLink.value = {
+    href,
+    url: url && url.protocol !== "file:" ? url.href : undefined,
+    project: workspace.project,
+    x: event.clientX,
+    y: event.clientY,
+  };
   event.preventDefault();
   event.stopPropagation();
   linkMenuOpen.value = true;
@@ -95,7 +119,10 @@ async function openContextLink() {
     }
   } catch (error) {
     if (link.url || workspace.project === link.project)
-      notice.showNotice(t("links.openFailed", { error: error instanceof Error ? error.message : String(error) }), "error");
+      notice.showNotice(
+        t("links.openFailed", { error: error instanceof Error ? error.message : String(error) }),
+        "error",
+      );
   }
 }
 
@@ -116,8 +143,7 @@ function updateListIndents() {
   for (const list of markdown.value?.querySelectorAll("ol.list-node") ?? []) {
     let digits = 1;
     for (const item of list.children) {
-      if (item instanceof HTMLLIElement)
-        digits = Math.max(digits, String(item.value).length);
+      if (item instanceof HTMLLIElement) digits = Math.max(digits, String(item.value).length);
     }
     // Include punctuation and a gap; ch also follows compact/hover font sizes.
     (list as HTMLOListElement).style.setProperty("--ms-flow-list-indent", `${digits + 2}ch`);
@@ -128,15 +154,24 @@ onMounted(() => {
   if (!markdown.value) return;
   // The renderer patches descendants asynchronously. Only list structure and
   // counter changes matter; prose tokens and our own style writes do not.
-  listObserver = new MutationObserver(records => {
-    if (records.some(record => record.type === "attributes"
-      || record.target instanceof HTMLOListElement
-      || [...record.addedNodes].some(node => node instanceof Element
-        && (node.matches("ol.list-node") || node.querySelector("ol.list-node")))))
+  listObserver = new MutationObserver((records) => {
+    if (
+      records.some(
+        (record) =>
+          record.type === "attributes" ||
+          record.target instanceof HTMLOListElement ||
+          [...record.addedNodes].some(
+            (node) => node instanceof Element && (node.matches("ol.list-node") || node.querySelector("ol.list-node")),
+          ),
+      )
+    )
       updateListIndents();
   });
   listObserver.observe(markdown.value, {
-    childList: true, subtree: true, attributes: true, attributeFilter: ["value"],
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["value"],
   });
   updateListIndents();
 });
@@ -172,12 +207,10 @@ async function onContentClick(event: MouseEvent) {
   if (url) {
     // Only web links and file: URLs are ours; mailto: and other schemes keep
     // the default path (the main process allowlists them anyway).
-    if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "file:")
-      return;
+    if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "file:") return;
     if (url.protocol !== "file:") {
       if (!inApp) return;
-      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
-        return;
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       workspace.openBrowser(url.href);
       void layout.openTool("browser");
@@ -256,8 +289,7 @@ function resolveProjectPath(href: string, root: string | undefined): string | nu
   const normalized = decodePath(href).replaceAll("\\", "/");
   const segments = hrefSegments(normalized);
   if (!segments) return null;
-  if (/^[a-zA-Z]:\//.test(normalized) || normalized.startsWith("//"))
-    return sliceUnderRoot(segments, root);
+  if (/^[a-zA-Z]:\//.test(normalized) || normalized.startsWith("//")) return sliceUnderRoot(segments, root);
   // A lone leading "/" is ambiguous in chat: "/README.md" is root-relative
   // shorthand, but "/Users/me/proj/x" spells out a POSIX absolute path. The
   // absolute reading only wins when it lands under the root; otherwise the
@@ -304,7 +336,13 @@ function decodePath(value: string): string {
 </script>
 
 <template>
-  <div ref="markdown" class="agent-markdown" :data-streaming="streaming" @click="onContentClick" @contextmenu="onContentContextMenu">
+  <div
+    ref="markdown"
+    class="agent-markdown"
+    :data-streaming="streaming"
+    @click="onContentClick"
+    @contextmenu="onContentContextMenu"
+  >
     <NodeRenderer
       :is-dark="colorScheme === 'dark'"
       :content="content"
@@ -320,12 +358,21 @@ function decodePath(value: string): string {
     />
     <DropdownMenuRoot v-model:open="linkMenuOpen" :modal="false">
       <DropdownMenuPortal>
-        <DropdownMenuContent class="menu-content" :reference="linkMenuAnchor" side="bottom" align="start" @close-auto-focus.prevent>
-          <DropdownMenuItem class="menu-item" data-action="markdown-open-external"
+        <DropdownMenuContent
+          class="menu-content"
+          :reference="linkMenuAnchor"
+          side="bottom"
+          align="start"
+          @close-auto-focus.prevent
+        >
+          <DropdownMenuItem
+            class="menu-item"
+            data-action="markdown-open-external"
             :disabled="externalFileBlocked"
             :title="!contextLink?.url && contextLink?.project?.remote ? t('tools.openExternallyRemote') : undefined"
             @select="openContextLink"
-          >{{ t("tools.openExternally") }}</DropdownMenuItem>
+            >{{ t("tools.openExternally") }}</DropdownMenuItem
+          >
           <DropdownMenuItem class="menu-item" data-action="markdown-copy-address" @select="copyContextLink">
             {{ t("links.copyAddress") }}
           </DropdownMenuItem>
@@ -373,8 +420,8 @@ function decodePath(value: string): string {
   --ms-flow-heading-2-mb: 8px;
   --ms-flow-heading-3-mt: 24px;
   --ms-flow-heading-3-mb: 8px;
-  --ms-flow-table-y: .85em;
-  --ms-flow-codeblock-y: .85em;
+  --ms-flow-table-y: 0.85em;
+  --ms-flow-codeblock-y: 0.85em;
   --inline-code-fg: currentColor;
   --inline-code-bg: color-mix(in srgb, var(--text) 5%, var(--surface));
   --code-bg: var(--surface);
@@ -383,24 +430,53 @@ function decodePath(value: string): string {
   --code-action-fg: var(--muted);
   --ms-shadow-subtle: none;
 }
-.agent-markdown :deep(.markstream-vue .strong-node) { font-weight: 600; }
+.agent-markdown :deep(.markstream-vue .strong-node) {
+  font-weight: 600;
+}
 /* The renderer's mobile list rule otherwise replaces the configured spacing. */
-.agent-markdown :deep(.markstream-vue .list-node) { --ms-flow-list-indent: 20px; margin-block: var(--ms-flow-list-y); }
+.agent-markdown :deep(.markstream-vue .list-node) {
+  --ms-flow-list-indent: 20px;
+  margin-block: var(--ms-flow-list-y);
+}
 /* Compatibility override: markstream-vue's li:has(.checkbox-node) also hides
    ancestor markers. Match only this item's own paragraph, rendered directly or
    through the nested renderer. These selectors depend on the library's DOM/classes.
    After upgrades, run npm run test:gui:typography. Once the upstream rule is fixed,
    remove the list-style-type/margin-left overrides below, keeping padding-left. */
-.agent-markdown :deep(.markstream-vue .list-item) { list-style-type: inherit; margin-left: 0; padding-left: 0; }
-.agent-markdown :deep(.markstream-vue .list-item:has(
-  > .paragraph-node > .checkbox-node,
-  > .markstream-vue > .node-slot[data-node-type="paragraph"] > .node-content > .paragraph-node > .checkbox-node
-)) { list-style-type: none; margin-left: calc(-1 * var(--ms-flow-list-indent)); }
+.agent-markdown :deep(.markstream-vue .list-item) {
+  list-style-type: inherit;
+  margin-left: 0;
+  padding-left: 0;
+}
+.agent-markdown
+  :deep(
+    .markstream-vue
+      .list-item:has(
+        > .paragraph-node > .checkbox-node,
+        > .markstream-vue > .node-slot[data-node-type="paragraph"] > .node-content > .paragraph-node > .checkbox-node
+      )
+  ) {
+  list-style-type: none;
+  margin-left: calc(-1 * var(--ms-flow-list-indent));
+}
 /* Keep wrapped identifiers readable without making each fragment look like a badge. */
-.agent-markdown :deep(.markstream-vue .inline-code) { padding: 0 4px; border-radius: 3px; font-size: max(13px, .875em); }
+.agent-markdown :deep(.markstream-vue .inline-code) {
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: max(13px, 0.875em);
+}
 /* The library's code "⋯" menu uses text-xs (10.5px); hold the caption floor. */
-.agent-markdown :deep(.markstream-vue .code-more-menu button) { font-size: var(--font-size-caption); }
-.agent-markdown :deep(.markstream-vue > .node-slot:first-child > .node-content > :is(.paragraph-node, .heading-node)) { margin-top: 0; }
-.agent-markdown :deep(.node-slot:last-of-type .paragraph-node) { margin-bottom: 0; }
-.process-item .agent-markdown { color: var(--text); --markdown-body-size: var(--font-size-ui); }
+.agent-markdown :deep(.markstream-vue .code-more-menu button) {
+  font-size: var(--font-size-caption);
+}
+.agent-markdown :deep(.markstream-vue > .node-slot:first-child > .node-content > :is(.paragraph-node, .heading-node)) {
+  margin-top: 0;
+}
+.agent-markdown :deep(.node-slot:last-of-type .paragraph-node) {
+  margin-bottom: 0;
+}
+.process-item .agent-markdown {
+  color: var(--text);
+  --markdown-body-size: var(--font-size-ui);
+}
 </style>

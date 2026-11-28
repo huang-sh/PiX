@@ -11,9 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const exe =
-  process.env.PIX_PACKAGED_EXE ??
-  (process.argv[2] ? join(root, process.argv[2]) : "");
+const exe = process.env.PIX_PACKAGED_EXE ?? (process.argv[2] ? join(root, process.argv[2]) : "");
 const defaultTarget =
   process.platform === "darwin"
     ? join(root, "release", "mac", "PiX.app", "Contents", "MacOS", "PiX")
@@ -21,24 +19,29 @@ const defaultTarget =
       ? join(root, "release", "linux-unpacked", "pix-desktop")
       : join(root, "release", "win-unpacked", "PiX.exe");
 const target = exe || defaultTarget;
-if (!existsSync(target))
-  throw new Error(`Packaged PiX executable not found: ${target}`);
-const resources = process.platform === "darwin"
-  ? join(dirname(target), "..", "Resources") : join(dirname(target), "resources");
+if (!existsSync(target)) throw new Error(`Packaged PiX executable not found: ${target}`);
+const resources =
+  process.platform === "darwin" ? join(dirname(target), "..", "Resources") : join(dirname(target), "resources");
 // A portable launcher extracts resources only after startup; run this direct
 // SDK check for the unpacked executable, where the resources are addressable.
 // pi-web-access is no longer bundled; its install layout is covered by
 // test:web against the dev dependency tree.
 const bundledChecks = existsSync(join(resources, "app.asar"));
 if (bundledChecks) {
-  const result = spawnSync(target, [
-    join(root, "test", "builtin-fff-smoke-test.mjs"),
-    join(resources, "pi-builtin", "node_modules"),
-    join(resources, "app.asar", "node_modules"),
-  ], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    encoding: "utf8", timeout: 60_000, windowsHide: true,
-  });
+  const result = spawnSync(
+    target,
+    [
+      join(root, "test", "builtin-fff-smoke-test.mjs"),
+      join(resources, "pi-builtin", "node_modules"),
+      join(resources, "app.asar", "node_modules"),
+    ],
+    {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      encoding: "utf8",
+      timeout: 60_000,
+      windowsHide: true,
+    },
+  );
   if (result.status !== 0)
     throw new Error(`Packaged fff check failed: ${result.error ?? ""}\n${result.stdout}\n${result.stderr}`);
   console.log(result.stdout.trim());
@@ -46,10 +49,7 @@ if (bundledChecks) {
 const artifacts = join(root, "artifacts");
 const testHome = join(artifacts, "packaged-home");
 mkdirSync(join(testHome, ".pix", "agent"), { recursive: true });
-writeFileSync(
-  join(testHome, ".pix", "agent", "settings.json"),
-  JSON.stringify({ defaultProjectTrust: "always" }),
-);
+writeFileSync(join(testHome, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 writeFileSync(
   join(testHome, ".pix", "gui.settings.json"),
   JSON.stringify({
@@ -65,7 +65,11 @@ writeFileSync(
 );
 
 const port = 9900 + Math.floor(Math.random() * 100);
-const child = spawnElectron(root, { binary: target, entry: null, userDataDir: join(testHome, "electron"), port,
+const child = spawnElectron(root, {
+  binary: target,
+  entry: null,
+  userDataDir: join(testHome, "electron"),
+  port,
   cwd: root,
   windowsHide: true,
   env: {
@@ -83,8 +87,7 @@ async function retry(fn, timeout = 20_000) {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
-    if (child.exitCode !== null)
-      throw new Error(`Packaged PiX exited early (${child.exitCode})\n${stderr}`);
+    if (child.exitCode !== null) throw new Error(`Packaged PiX exited early (${child.exitCode})\n${stderr}`);
     try {
       return await fn();
     } catch (cause) {
@@ -98,11 +101,8 @@ async function retry(fn, timeout = 20_000) {
 let cdp;
 try {
   const page = await retry(async () => {
-    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`))
-      .json();
-    const found = targets.find(
-      (item) => item.type === "page" && item.webSocketDebuggerUrl,
-    );
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const found = targets.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
     if (!found) throw new Error("Packaged PiX page target missing");
     return found;
   });
@@ -127,8 +127,7 @@ try {
     const value = await cdp.evaluate(
       "({ sessions: window.__pixTest.state().sessions.length, current: Boolean(window.__pixTest.state().current) })",
     );
-    if (!value.sessions || !value.current)
-      throw new Error(`Fixture session did not open: ${JSON.stringify(value)}`);
+    if (!value.sessions || !value.current) throw new Error(`Fixture session did not open: ${JSON.stringify(value)}`);
     return value;
   });
   await retry(async () => {
@@ -174,9 +173,7 @@ try {
       while (Date.now() < deadline && !chunks.length)
         await new Promise((resolve) => setTimeout(resolve, 200));
       await window.pix.invoke("terminal.write", { id, data: ${JSON.stringify(
-        process.platform === "win32"
-          ? "Write-Output pix-packaged-ok\\r"
-          : "printf 'pix-packaged-ok\\\\n'\\n",
+        process.platform === "win32" ? "Write-Output pix-packaged-ok\\r" : "printf 'pix-packaged-ok\\\\n'\\n",
       )} });
       while (Date.now() < deadline && !chunks.join("").includes("pix-packaged-ok"))
         await new Promise((resolve) => setTimeout(resolve, 200));
@@ -186,10 +183,7 @@ try {
       off();
     }
   })()`);
-  if (!terminal.ok)
-    throw new Error(
-      `Packaged PTY did not execute input: ${JSON.stringify(terminal)}\n${stderr}`,
-    );
+  if (!terminal.ok) throw new Error(`Packaged PTY did not execute input: ${JSON.stringify(terminal)}\n${stderr}`);
   // Bundled skills in their packaged form (<resources>/skills): listed with
   // the read-only builtin badge, openable in the viewer, and toggleable via
   // the override table — all through the real IPC channel.
@@ -200,7 +194,11 @@ try {
       if (!zotero) throw new Error("bundled zotero-cli not listed");
       return { scope: zotero.scope, editable: zotero.editable, path: zotero.path };
     })()`);
-    if (meta.scope !== "builtin" || meta.editable !== false || !/[\\/]skills[\\/]zotero-cli[\\/]SKILL\.md$/.test(meta.path))
+    if (
+      meta.scope !== "builtin" ||
+      meta.editable !== false ||
+      !/[\\/]skills[\\/]zotero-cli[\\/]SKILL\.md$/.test(meta.path)
+    )
       throw new Error(`bundled skill metadata wrong: ${JSON.stringify(meta)}`);
     return meta;
   });
@@ -215,13 +213,9 @@ try {
     const skills = await window.pix.invoke("agent.control", { action: "getSkills" });
     return skills.find((skill) => skill.name === "zotero-cli").disableModelInvocation;
   })()`);
-  if (manualOnly !== true)
-    throw new Error("bundled skill manual-only toggle did not take effect");
+  if (manualOnly !== true) throw new Error("bundled skill manual-only toggle did not take effect");
   const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, "packaged-smoke.png"),
-    Buffer.from(shot.data, "base64"),
-  );
+  writeFileSync(join(artifacts, "packaged-smoke.png"), Buffer.from(shot.data, "base64"));
   const result = {
     exe: target,
     rendererReady: true,
@@ -232,10 +226,7 @@ try {
     ffgrep: bundledChecks,
     passed: true,
   };
-  writeFileSync(
-    join(artifacts, "packaged-smoke.json"),
-    JSON.stringify(result, null, 2) + "\n",
-  );
+  writeFileSync(join(artifacts, "packaged-smoke.json"), JSON.stringify(result, null, 2) + "\n");
   console.log(JSON.stringify(result, null, 2));
 } finally {
   await cdp?.close();
@@ -243,25 +234,47 @@ try {
   // SIGTERM alone ends the desktop and leaves that host running.
   const addressFile = join(testHome, ".pix", "run", "host.json");
   let cleanupError;
-  try { if (existsSync(addressFile)) {
-    const address = JSON.parse(readFileSync(addressFile, "utf8"));
-    const socket = new WebSocket(`ws://127.0.0.1:${address.port}/?token=${encodeURIComponent(address.token)}`);
-    try {
-      await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("Test host cleanup timed out")), 10000);
-        const finish = error => { clearTimeout(timer); error ? reject(error) : resolve(); };
-        socket.addEventListener("error", () => finish(new Error("Test host cleanup failed")), { once: true });
-        socket.addEventListener("open", () => socket.send(JSON.stringify({
-          type: "request", id: "cleanup", method: "shutdown", force: true, quitClients: true,
-        })), { once: true });
-        socket.addEventListener("message", event => {
-          const reply = JSON.parse(String(event.data));
-          if (reply.type === "reply" && reply.id === "cleanup")
-            finish(reply.result?.stopped === true ? undefined : new Error(reply.error ?? "Test host refused cleanup"));
+  try {
+    if (existsSync(addressFile)) {
+      const address = JSON.parse(readFileSync(addressFile, "utf8"));
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}/?token=${encodeURIComponent(address.token)}`);
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Test host cleanup timed out")), 10000);
+          const finish = (error) => {
+            clearTimeout(timer);
+            error ? reject(error) : resolve();
+          };
+          socket.addEventListener("error", () => finish(new Error("Test host cleanup failed")), { once: true });
+          socket.addEventListener(
+            "open",
+            () =>
+              socket.send(
+                JSON.stringify({
+                  type: "request",
+                  id: "cleanup",
+                  method: "shutdown",
+                  force: true,
+                  quitClients: true,
+                }),
+              ),
+            { once: true },
+          );
+          socket.addEventListener("message", (event) => {
+            const reply = JSON.parse(String(event.data));
+            if (reply.type === "reply" && reply.id === "cleanup")
+              finish(
+                reply.result?.stopped === true ? undefined : new Error(reply.error ?? "Test host refused cleanup"),
+              );
+          });
         });
-      });
-    } finally { socket.close(); }
-  } } catch (error) { cleanupError = error; }
+      } finally {
+        socket.close();
+      }
+    }
+  } catch (error) {
+    cleanupError = error;
+  }
   if (process.platform === "win32" && child.pid)
     spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
       stdio: "ignore",

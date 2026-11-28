@@ -50,7 +50,8 @@ export const usePixieStore = defineStore("pixie", {
     showArchived: false,
     activity: undefined as AgentActivity | undefined,
     /** Optimistic user turn, shown until the send reply carries the real entry. */
-    pending: undefined as { text: string; images?: PromptImage[]; timestamp: string; knownEntryIds: Set<string> } | undefined,
+    pending: undefined as
+      { text: string; images?: PromptImage[]; timestamp: string; knownEntryIds: Set<string> } | undefined,
     draft: { text: "", images: [], busy: false, readingImages: false, error: "" } as PixieDraft,
     models: [] as RuntimeModel[],
     /** Local model/thinking overrides; undefined follows the session's own. */
@@ -120,7 +121,7 @@ export const usePixieStore = defineStore("pixie", {
         const { tasks } = await desktop.invoke("pixie.tasks", { conversationId });
         if (request !== this.tasksRequest) return;
         // Older hosts return global rows without destinations.
-        this.tasks = tasks.filter(task => task.destination);
+        this.tasks = tasks.filter((task) => task.destination);
         this.tasksError = "";
       } catch (error) {
         if (request !== this.tasksRequest) return;
@@ -158,8 +159,13 @@ export const usePixieStore = defineStore("pixie", {
     /** The live section dies with the run, but only once its turn is in the
      *  history (pending gone) — otherwise the reply could flash it away. */
     retireSettledActivity() {
-      if (this.snapshot && !this.snapshot.runtime.isStreaming &&
-        this.activity && !this.activity.active && !this.pending)
+      if (
+        this.snapshot &&
+        !this.snapshot.runtime.isStreaming &&
+        this.activity &&
+        !this.activity.active &&
+        !this.pending
+      )
         this.activity = undefined;
     },
     async send(text: string, images?: PromptImage[]) {
@@ -170,11 +176,12 @@ export const usePixieStore = defineStore("pixie", {
         text,
         images: images?.length ? images : undefined,
         timestamp: new Date().toISOString(),
-        knownEntryIds: new Set(this.snapshot.entries.map(entry => entry.id)),
+        knownEntryIds: new Set(this.snapshot.entries.map((entry) => entry.id)),
       };
       try {
         const snapshot = await desktop.invoke("pixie.send", {
-          text, expectedSessionId,
+          text,
+          expectedSessionId,
           ...(images?.length ? { images } : {}),
           ...(this.model ? { provider: this.model.provider, modelId: this.model.id } : {}),
           ...(this.thinking ? { thinkingLevel: this.thinking } : {}),
@@ -260,8 +267,11 @@ export const usePixieStore = defineStore("pixie", {
       if (event.type === "snapshot") {
         // A dead or mismatched peer is reported like any other Pixie error; it
         // must not throw out of the shared desktop event pipeline.
-        try { this.applySnapshot(event.payload as SessionSnapshot); }
-        catch (error) { this.error = error instanceof Error ? error.message : String(error); }
+        try {
+          this.applySnapshot(event.payload as SessionSnapshot);
+        } catch (error) {
+          this.error = error instanceof Error ? error.message : String(error);
+        }
       } else if (event.type === "agent") {
         this.activity = reduceAgentActivity(this.activity, event.payload);
         // The turn's reply snapshot usually wins the race against this event

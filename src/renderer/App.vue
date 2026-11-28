@@ -26,29 +26,65 @@ import { useLayoutStore } from "./stores/layout";
 import { useNoticeStore } from "./stores/notice";
 import { useSettingsStore } from "./stores/settings";
 import { conversationTitle, usePixieStore } from "./stores/pixie";
-import { handleHistoryKeys, history, historyEnabled, HistoryButton, HistoryPanel, togglePanel } from "./experimental/history";
+import {
+  handleHistoryKeys,
+  history,
+  historyEnabled,
+  HistoryButton,
+  HistoryPanel,
+  togglePanel,
+} from "./experimental/history";
 import { useSessionStore } from "./stores/session";
 import { useWorkspaceStore } from "./stores/workspace";
 
 import { useWorkspaceConnection } from "./features/workbench/use-workspace-connection";
 
 const {
-  wslOpen, wslBusy, wslError, remoteStages, remoteDisconnected,
-  remoteReconnecting, remoteDisconnectNotice, wslDistributions, wslNamesLoading, sshHosts,
-  sshLoading, remoteBrowseRoot, remoteDirectories, remoteDirectoryBusy, hostRecovery,
-  hostBusy, bootstrap, restartHost, pickProject, openRemote,
-  probeWslHomes, connectSsh, connectWsl, browseRemoteDirectory, openRemoteDirectory,
-  resetRemoteConnection, closeRemoteDialog, disconnectRemote, activateProject, reconnectRemote,
-  connectionEvent, invalidateHostStatus,
+  wslOpen,
+  wslBusy,
+  wslError,
+  remoteStages,
+  remoteDisconnected,
+  remoteReconnecting,
+  remoteDisconnectNotice,
+  wslDistributions,
+  wslNamesLoading,
+  sshHosts,
+  sshLoading,
+  remoteBrowseRoot,
+  remoteDirectories,
+  remoteDirectoryBusy,
+  hostRecovery,
+  hostBusy,
+  bootstrap,
+  restartHost,
+  pickProject,
+  openRemote,
+  probeWslHomes,
+  connectSsh,
+  connectWsl,
+  browseRemoteDirectory,
+  openRemoteDirectory,
+  resetRemoteConnection,
+  closeRemoteDialog,
+  disconnectRemote,
+  activateProject,
+  reconnectRemote,
+  connectionEvent,
+  invalidateHostStatus,
 } = useWorkspaceConnection();
 const settingsPage = ref<InstanceType<typeof SettingsPage>>();
-function closeSettings() { return settingsPage.value?.close() ?? Promise.resolve(false); }
+function closeSettings() {
+  return settingsPage.value?.close() ?? Promise.resolve(false);
+}
 const session = useSessionStore();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
 const notice = useNoticeStore();
 const settings = useSettingsStore();
-async function revealWorkbench() { return layout.screen !== "settings" || await closeSettings(); }
+async function revealWorkbench() {
+  return layout.screen !== "settings" || (await closeSettings());
+}
 provide(revealWorkbenchKey, revealWorkbench);
 async function activatePixie() {
   if (layout.screen === "settings") {
@@ -73,8 +109,8 @@ const deleteTarget = ref<{ path: string; name: string; remove: () => Promise<voi
 const isDarwin = /Macintosh/i.test(navigator.userAgent);
 
 async function inProject(record: ProjectGroup, action: () => Promise<void>) {
-  const request = record.id === session.activeProjectId && record.connected
-    ? session.viewRequest : ++session.viewRequest;
+  const request =
+    record.id === session.activeProjectId && record.connected ? session.viewRequest : ++session.viewRequest;
   if (!(await activateProject(record, request)) || request !== session.viewRequest) return;
   try {
     await action();
@@ -97,12 +133,14 @@ async function renameProjectSession(record: ProjectGroup, path: string, current:
 }
 
 function renameConversation(path: string, current: string) {
-  return requestRename(path, current, name => pixie.renameSession(path, name));
+  return requestRename(path, current, (name) => pixie.renameSession(path, name));
 }
 
 async function removeProjectSession(record: ProjectGroup, path: string) {
   const item = record.sessions.find((session) => session.path === path);
-  await confirmRemoval(path, item?.name || item?.firstMessage || path, () => inProject(record, () => session.remove(path, true)));
+  await confirmRemoval(path, item?.name || item?.firstMessage || path, () =>
+    inProject(record, () => session.remove(path, true)),
+  );
 }
 
 async function removeConversation(row: SessionSummary) {
@@ -171,11 +209,18 @@ async function submitCompact() {
     notice.showNotice(t("notice.contextCompacted"));
   } catch (error) {
     notice.showNotice(error instanceof Error ? error.message : String(error), "error");
-  } finally { compactBusy.value = false; }
+  } finally {
+    compactBusy.value = false;
+  }
 }
 
-const { runCommand, openSettings } = createRunCommand({ requestRename, closeSettings,
-  requestCompact: () => { compactInstructions.value = ""; compactOpen.value = true; },
+const { runCommand, openSettings } = createRunCommand({
+  requestRename,
+  closeSettings,
+  requestCompact: () => {
+    compactInstructions.value = "";
+    compactOpen.value = true;
+  },
 });
 provide(runCommandKey, runCommand);
 
@@ -209,13 +254,27 @@ function keydown(event: KeyboardEvent) {
   if (action) {
     event.preventDefault();
     switch (action) {
-      case "pixie": void activatePixie(); break;
-      case "commands": layout.commandOpen = true; break;
-      case "terminal": void layout.openTool("terminal"); break;
-      case "navigator": if (!pixie.visible) void layout.toggle("navigator"); break;
-      case "tools": void layout.toggle("content"); break;
-      case "settings": openSettings(); break;
-      case "history": togglePanel(); break;
+      case "pixie":
+        void activatePixie();
+        break;
+      case "commands":
+        layout.commandOpen = true;
+        break;
+      case "terminal":
+        void layout.openTool("terminal");
+        break;
+      case "navigator":
+        if (!pixie.visible) void layout.toggle("navigator");
+        break;
+      case "tools":
+        void layout.toggle("content");
+        break;
+      case "settings":
+        openSettings();
+        break;
+      case "history":
+        togglePanel();
+        break;
     }
   } else if (event.key === "Escape" && layout.screen === "settings") closeSettings();
 }
@@ -225,25 +284,28 @@ onMounted(() => {
   window.addEventListener("keydown", keydown);
   Object.assign(window, {
     __pixTest: {
-      state: () => JSON.parse(JSON.stringify({
-        loading: session.loading,
-        hostRecovery: hostRecovery.value,
-        project: workspace.project,
-        welcome: !workspace.project,
-        sessions: session.sessions,
-        current: session.current,
-        commands: session.commands,
-        focusedNode: session.focusedNode,
-        windowAttempts: [...session.windowAttempts],
-        layout: layout.layout,
-        contentSection: layout.contentSection,
-        contentTabs: layout.contentTabs,
-        chatColumns: layout.chatColumns,
-        remoteBrowseRoot: remoteBrowseRoot.value,
-      })),
+      state: () =>
+        JSON.parse(
+          JSON.stringify({
+            loading: session.loading,
+            hostRecovery: hostRecovery.value,
+            project: workspace.project,
+            welcome: !workspace.project,
+            sessions: session.sessions,
+            current: session.current,
+            commands: session.commands,
+            focusedNode: session.focusedNode,
+            windowAttempts: [...session.windowAttempts],
+            layout: layout.layout,
+            contentSection: layout.contentSection,
+            contentTabs: layout.contentTabs,
+            chatColumns: layout.chatColumns,
+            remoteBrowseRoot: remoteBrowseRoot.value,
+          }),
+        ),
       openSession: session.open,
       renameSession: (path: string) => {
-        const record = session.projects.find(item => item.id === session.activeProjectId);
+        const record = session.projects.find((item) => item.id === session.activeProjectId);
         if (!record) throw new Error("No active project");
         return renameProjectSession(record, path, "");
       },
@@ -269,8 +331,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-frame" :class="{ 'platform-darwin': isDarwin }">
-    <header v-if="hostRecovery" class="app-titlebar"><span class="window-controls-spacer left" /><span class="app-titlebar-name">PiX</span></header>
-    <AppTitlebar v-else
+    <header v-if="hostRecovery" class="app-titlebar">
+      <span class="window-controls-spacer left" /><span class="app-titlebar-name">PiX</span>
+    </header>
+    <AppTitlebar
+      v-else
       @pick-project="pickProject"
       @connect-remote="openRemote"
       @disconnect-remote="disconnectRemote"
@@ -278,7 +343,15 @@ onBeforeUnmount(() => {
     <div class="app-body">
       <ActivityBar v-if="!hostRecovery" />
       <div class="app-content">
-        <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />
+        <HostRecovery
+          v-if="hostRecovery"
+          :state="hostRecovery"
+          :busy="hostBusy"
+          @retry="bootstrap"
+          @restart="restartHost"
+          @logs="desktop.invoke('app.revealLogs')"
+          @quit="desktop.invoke('app.quit')"
+        />
         <div v-show="!hostRecovery" class="app-stage">
           <SettingsPage v-if="layout.screen === 'settings'" ref="settingsPage" />
           <KeepAlive>
@@ -325,26 +398,64 @@ onBeforeUnmount(() => {
   </div>
   <ImagePreview />
   <ExtensionDialogHost />
-  <Dialog v-if="renameOpen" as="form" size="sm" :title="t('renameDialog.title')" data-rename-dialog close-on-outside @submit.prevent="submitRename" @cancel="renameOpen = false">
+  <Dialog
+    v-if="renameOpen"
+    as="form"
+    size="sm"
+    :title="t('renameDialog.title')"
+    data-rename-dialog
+    close-on-outside
+    @submit.prevent="submitRename"
+    @cancel="renameOpen = false"
+  >
     <input ref="renameInput" v-model="renameName" data-session-name :aria-label="t('renameDialog.label')" />
     <template #footer>
-      <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{ t("common.cancel") }}</Button>
+      <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{
+        t("common.cancel")
+      }}</Button>
       <Button type="submit" :disabled="!renameName.trim()">{{ t("renameDialog.rename") }}</Button>
     </template>
   </Dialog>
-  <Dialog v-if="compactOpen" as="form" size="sm" :title="t('command.compact')" data-compact-dialog close-on-outside @submit.prevent="submitCompact" @cancel="compactOpen = false">
-    <input v-model="compactInstructions" :placeholder="t('compactPrompt')" :aria-label="t('compactPrompt')" :disabled="compactBusy" />
+  <Dialog
+    v-if="compactOpen"
+    as="form"
+    size="sm"
+    :title="t('command.compact')"
+    data-compact-dialog
+    close-on-outside
+    @submit.prevent="submitCompact"
+    @cancel="compactOpen = false"
+  >
+    <input
+      v-model="compactInstructions"
+      :placeholder="t('compactPrompt')"
+      :aria-label="t('compactPrompt')"
+      :disabled="compactBusy"
+    />
     <template #footer>
-      <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{ t("common.cancel") }}</Button>
+      <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{
+        t("common.cancel")
+      }}</Button>
       <Button type="submit" :disabled="compactBusy">{{ t(compactBusy ? "draft.working" : "command.compact") }}</Button>
     </template>
   </Dialog>
-  <Dialog v-if="deleteOpen" size="sm" :title="t('deleteDialog.title')" data-delete-dialog close-on-outside @cancel="deleteOpen = false">
+  <Dialog
+    v-if="deleteOpen"
+    size="sm"
+    :title="t('deleteDialog.title')"
+    data-delete-dialog
+    close-on-outside
+    @cancel="deleteOpen = false"
+  >
     <p class="confirm-body">{{ t("deleteDialog.body", { name: deleteTarget?.name ?? "" }) }}</p>
     <p v-if="deleteTarget" class="confirm-detail">{{ deleteTarget.path }}</p>
     <template #footer>
-      <Button data-action="delete-cancel" type="button" variant="ghost" @click="deleteOpen = false">{{ t("common.cancel") }}</Button>
-      <Button data-action="delete-confirm" type="button" variant="danger" @click="submitDelete">{{ t("deleteDialog.delete") }}</Button>
+      <Button data-action="delete-cancel" type="button" variant="ghost" @click="deleteOpen = false">{{
+        t("common.cancel")
+      }}</Button>
+      <Button data-action="delete-confirm" type="button" variant="danger" @click="submitDelete">{{
+        t("deleteDialog.delete")
+      }}</Button>
     </template>
   </Dialog>
   <WslConnectDialog
@@ -385,18 +496,104 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.app-titlebar-name { justify-self: center; }
-.app-stage { display: contents; }
+.app-titlebar-name {
+  justify-self: center;
+}
+.app-stage {
+  display: contents;
+}
 
-.confirm-body { margin: 0; color: var(--text); font-size: var(--font-size-ui); line-height: 1.6; }
-.confirm-detail { margin: 8px 0 0; overflow-wrap: anywhere; color: var(--faint); font-size: var(--font-size-caption); }
-.toast { position: fixed; right: 14px; bottom: 14px; z-index: 180; max-width: 500px; min-height: 39px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); }
-.toast.error { border-color: var(--danger); }
-.toast.warning { border-color: var(--warn); }
-.toast-history { left: 14px; right: auto; }
-.toast { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow-y: auto; }
-.update-banner { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 170; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 8px 12px; border: 1px solid var(--accent); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); font-size: var(--font-size-ui); }
-.loading-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 200; height: 2px; background: linear-gradient(90deg,transparent,var(--accent),transparent); animation: loading 1s infinite; }
-@keyframes loading { from { transform: translateX(-70%); } to { transform: translateX(70%); } }
-.remote-disconnected { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 180; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 8px 12px; border: 1px solid var(--danger); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow); font-size: var(--font-size-ui); }
+.confirm-body {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-ui);
+  line-height: 1.6;
+}
+.confirm-detail {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+}
+.toast {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 180;
+  max-width: 500px;
+  min-height: 39px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.toast.error {
+  border-color: var(--danger);
+}
+.toast.warning {
+  border-color: var(--warn);
+}
+.toast-history {
+  left: 14px;
+  right: auto;
+}
+.toast {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.update-banner {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 170;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: var(--font-size-ui);
+}
+.loading-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 200;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: loading 1s infinite;
+}
+@keyframes loading {
+  from {
+    transform: translateX(-70%);
+  }
+  to {
+    transform: translateX(70%);
+  }
+}
+.remote-disconnected {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 180;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: var(--font-size-ui);
+}
 </style>

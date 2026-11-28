@@ -16,9 +16,11 @@ for (const name of Object.keys(manifest.dependencies)) {
   if (!spec) throw new Error(`Server dependency ${name} is missing from the root package.json`);
   manifest.dependencies[name] = spec;
 }
-manifest.allowScripts = Object.fromEntries(Object.entries(root.allowScripts).filter(([selector]) => {
-  return Object.keys(manifest.dependencies).some(name => selector === name || selector.startsWith(name + "@"));
-}));
+manifest.allowScripts = Object.fromEntries(
+  Object.entries(root.allowScripts).filter(([selector]) => {
+    return Object.keys(manifest.dependencies).some((name) => selector === name || selector.startsWith(name + "@"));
+  }),
+);
 manifest.version = root.version;
 manifest.engines = root.engines;
 const json = JSON.stringify(manifest, null, 2) + "\n";
@@ -26,14 +28,22 @@ if (original !== json) writeFileSync(manifestFile, json);
 
 const locked = JSON.parse(readFileSync(new URL("package-lock.json", server), "utf8"));
 const lockedRoot = locked.packages[""];
-if (locked.version !== manifest.version || lockedRoot.version !== manifest.version ||
-    !isDeepStrictEqual(lockedRoot.engines, manifest.engines) ||
-    !isDeepStrictEqual(lockedRoot.dependencies, manifest.dependencies)) {
+if (
+  locked.version !== manifest.version ||
+  lockedRoot.version !== manifest.version ||
+  !isDeepStrictEqual(lockedRoot.engines, manifest.engines) ||
+  !isDeepStrictEqual(lockedRoot.dependencies, manifest.dependencies)
+) {
   const npm = process.env.npm_execpath;
   if (!npm) throw new Error("Run npm run build:server to update the server lockfile");
-  execFileSync(process.execPath, [npm, "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"], {
-    cwd: server, stdio: "inherit",
-  });
+  execFileSync(
+    process.execPath,
+    [npm, "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"],
+    {
+      cwd: server,
+      stdio: "inherit",
+    },
+  );
 }
 
 for (const name of ["skills", "pixie-skills"]) {

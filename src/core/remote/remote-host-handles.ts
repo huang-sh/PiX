@@ -9,8 +9,11 @@ import { pixHome } from "../paths.js";
 /** Host workspace paths may differ from the slot's by a trailing slash. */
 export const sameHostPath = (a: string, b: string) => a.replace(/\/+$/u, "") === b.replace(/\/+$/u, "");
 export const sameHostHandle = (expected: HostHandle, candidate: HostHandle | undefined) =>
-  candidate?.pid === expected.pid && candidate.token === expected.token && candidate.port === expected.port
-  && candidate.kind === expected.kind && candidate.target === expected.target;
+  candidate?.pid === expected.pid &&
+  candidate.token === expected.token &&
+  candidate.port === expected.port &&
+  candidate.kind === expected.kind &&
+  candidate.target === expected.target;
 
 /** A persisted reattachment handle: lingering hosts outlive desktop sessions. */
 export interface StoredHostHandle extends HostHandle {
@@ -67,9 +70,10 @@ export class RemoteHostHandles {
   }
   private load(): Map<string, StoredHostHandle> {
     try {
-      const raw = JSON.parse(
-        readFileSync(join(pixHome(), ".pix", "remote-hosts.json"), "utf8"),
-      ) as Record<string, StoredHostHandle>;
+      const raw = JSON.parse(readFileSync(join(pixHome(), ".pix", "remote-hosts.json"), "utf8")) as Record<
+        string,
+        StoredHostHandle
+      >;
       return new Map(Object.entries(raw));
     } catch {
       return new Map();

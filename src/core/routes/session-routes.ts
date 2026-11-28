@@ -4,8 +4,22 @@ import { dirname, resolve } from "node:path";
 import type { RouteHandlers } from "../../shared/contracts.js";
 import { isPromptImage } from "../../shared/images.js";
 import { PromptAdmissionRejected } from "../../shared/request-status.js";
-import { parseSessionJsonl, promptRecall, searchGraphNodeIds, unavailableRuntime, validateHistoryWindow, windowEntries } from "../../shared/session.js";
-import { projectId, type AgentControl, type RawSessionEntry, type SessionHistoryWindow, type SessionSnapshot, type SessionSummary } from "../../shared/types.js";
+import {
+  parseSessionJsonl,
+  promptRecall,
+  searchGraphNodeIds,
+  unavailableRuntime,
+  validateHistoryWindow,
+  windowEntries,
+} from "../../shared/session.js";
+import {
+  projectId,
+  type AgentControl,
+  type RawSessionEntry,
+  type SessionHistoryWindow,
+  type SessionSnapshot,
+  type SessionSummary,
+} from "../../shared/types.js";
 import type { MainController } from "../controller.js";
 import { catalogPolicy, isCatalogControl } from "../agent/catalog-control.js";
 import { debugLog } from "../debug-log.js";
@@ -38,21 +52,48 @@ export function fallback(path: string, files: SessionFiles, warn?: (message: str
   return readOnlySnapshot({ session: summary, entries: x.entries, runtime: unavailableRuntime() }, warn);
 }
 
-type SessionView = Pick<MainController,
-  "activeEntry" | "current" | "emit" | "entryFor" | "files" | "host" | "platform" | "pool" | "progress" | "project" | "projectGroups" | "projectRuntime"
-  | "registry" | "rememberProject" | "rememberSnapshot" | "remotePool" | "sessions" | "settings" | "sharedView" | "viewRequest" | "remoteClient">;
+type SessionView = Pick<
+  MainController,
+  | "activeEntry"
+  | "current"
+  | "emit"
+  | "entryFor"
+  | "files"
+  | "host"
+  | "platform"
+  | "pool"
+  | "progress"
+  | "project"
+  | "projectGroups"
+  | "projectRuntime"
+  | "registry"
+  | "rememberProject"
+  | "rememberSnapshot"
+  | "remotePool"
+  | "sessions"
+  | "settings"
+  | "sharedView"
+  | "viewRequest"
+  | "remoteClient"
+>;
 
 /** Session and agent routes: the view's own domain, served through its registry and the runtimes. */
 export function createSessionRoutes(view: SessionView) {
   /** Entries read from the remote host's history, for the images a windowed snapshot no longer holds. */
-  let remoteImages: {
-    client: RemoteHostClient; session: string; epoch?: string; source?: WeakRef<SessionSnapshot>; bytes: number;
-    entries: Map<string, { promise: Promise<RawSessionEntry | undefined>; bytes: number }>;
-  } | undefined;
+  let remoteImages:
+    | {
+        client: RemoteHostClient;
+        session: string;
+        epoch?: string;
+        source?: WeakRef<SessionSnapshot>;
+        bytes: number;
+        entries: Map<string, { promise: Promise<RawSessionEntry | undefined>; bytes: number }>;
+      }
+    | undefined;
   /** Keeps a background project's own history in step with what happened to one of its sessions. */
   const rememberOwnerProject = (entry: SessionEntry, update: (sessions: SessionSummary[]) => SessionSummary[]) => {
     if (!view.project || projectId(entry.project) === projectId(view.project)) return;
-    const record = view.settings.projectHistory().find(item => item.id === projectId(entry.project));
+    const record = view.settings.projectHistory().find((item) => item.id === projectId(entry.project));
     if (record) view.settings.rememberProject(entry.project, update(record.sessions));
   };
   /** The snapshot a full-history read (paging, search, recall) falls back to
@@ -61,8 +102,12 @@ export function createSessionRoutes(view: SessionView) {
    * those reads — serving it would fabricate the end of history — so it counts
    * as not open and the caller keeps its state and retries. */
   const readableSnapshotOf = (session: string, entry?: SessionEntry): SessionSnapshot => {
-    const snapshot = view.current?.session.path === resolve(session) ? view.current
-      : entry ? view.registry.snapshotOf(entry) : undefined;
+    const snapshot =
+      view.current?.session.path === resolve(session)
+        ? view.current
+        : entry
+          ? view.registry.snapshotOf(entry)
+          : undefined;
     if (snapshot?.entriesComplete) return snapshot;
     throw new Error("Session is not open");
   };
@@ -70,18 +115,32 @@ export function createSessionRoutes(view: SessionView) {
    * across thumbnails/full-size views and all images in the same message. */
   const remoteImageEntry = async (snapshot: SessionSnapshot, entryId: string) => {
     const client = view.remoteClient!;
-    const sameHistory = (other?: SessionSnapshot) => other?.session.path === snapshot.session.path
-      && (snapshot.graph?.epoch ? other.graph?.epoch === snapshot.graph.epoch : other === snapshot);
+    const sameHistory = (other?: SessionSnapshot) =>
+      other?.session.path === snapshot.session.path &&
+      (snapshot.graph?.epoch ? other.graph?.epoch === snapshot.graph.epoch : other === snapshot);
     let cache = remoteImages;
     const epoch = snapshot.graph?.epoch;
-    if (!cache || cache.client !== client || cache.session !== snapshot.session.path || cache.epoch !== epoch
-      || (!epoch && cache.source?.deref() !== snapshot))
-      remoteImages = cache = { client, session: snapshot.session.path, epoch,
-        source: epoch ? undefined : new WeakRef(snapshot), bytes: 0, entries: new Map() };
+    if (
+      !cache ||
+      cache.client !== client ||
+      cache.session !== snapshot.session.path ||
+      cache.epoch !== epoch ||
+      (!epoch && cache.source?.deref() !== snapshot)
+    )
+      remoteImages = cache = {
+        client,
+        session: snapshot.session.path,
+        epoch,
+        source: epoch ? undefined : new WeakRef(snapshot),
+        bytes: 0,
+        entries: new Map(),
+      };
     const valid = () => view.remoteClient === client && sameHistory(view.current);
     let item = cache.entries.get(entryId);
-    if (item) { cache.entries.delete(entryId); cache.entries.set(entryId, item); }
-    else {
+    if (item) {
+      cache.entries.delete(entryId);
+      cache.entries.set(entryId, item);
+    } else {
       const target = cache;
       const trim = () => {
         while (target.bytes > 48 * 1024 * 1024 || target.entries.size > 128) {
@@ -92,26 +151,37 @@ export function createSessionRoutes(view: SessionView) {
       };
       item = { bytes: 0, promise: Promise.resolve(undefined) };
       const pending = item;
-      item.promise = forwardRemoteRoute(view, { route: "session.branchWindow", input: {
-        session: snapshot.session.path, leafId: entryId, limit: 1, bytes: 4 << 20,
-      } }, view.viewRequest).then(value => {
-        const page = value as SessionHistoryWindow;
-        validateHistoryWindow(page, snapshot.session.path, snapshot.graph?.epoch);
-        if (!valid())
-          throw new Error("Session changed; reopen the image");
-        const record = page.entries.find(entry => entry.id === entryId);
-        if (target.entries.get(entryId) === pending) {
-          pending.bytes = record ? JSON.stringify(record).length * 2 : 0;
-          target.bytes += pending.bytes;
-          // Evict settled data as well as bounding the number of pending reads.
-          trim();
-          if (!record) target.entries.delete(entryId);
-        }
-        return record;
-      }).catch(error => {
-        if (target.entries.get(entryId) === pending) target.entries.delete(entryId);
-        throw error;
-      });
+      item.promise = forwardRemoteRoute(
+        view,
+        {
+          route: "session.branchWindow",
+          input: {
+            session: snapshot.session.path,
+            leafId: entryId,
+            limit: 1,
+            bytes: 4 << 20,
+          },
+        },
+        view.viewRequest,
+      )
+        .then((value) => {
+          const page = value as SessionHistoryWindow;
+          validateHistoryWindow(page, snapshot.session.path, snapshot.graph?.epoch);
+          if (!valid()) throw new Error("Session changed; reopen the image");
+          const record = page.entries.find((entry) => entry.id === entryId);
+          if (target.entries.get(entryId) === pending) {
+            pending.bytes = record ? JSON.stringify(record).length * 2 : 0;
+            target.bytes += pending.bytes;
+            // Evict settled data as well as bounding the number of pending reads.
+            trim();
+            if (!record) target.entries.delete(entryId);
+          }
+          return record;
+        })
+        .catch((error) => {
+          if (target.entries.get(entryId) === pending) target.entries.delete(entryId);
+          throw error;
+        });
       cache.entries.set(entryId, item);
       trim();
     }
@@ -126,25 +196,39 @@ export function createSessionRoutes(view: SessionView) {
    */
   const followRuntimeFile = (entry: SessionEntry) => {
     let file = "";
-    try { file = entry.runtime?.state().sessionFile ?? ""; } catch { /* closed underneath us */ }
+    try {
+      file = entry.runtime?.state().sessionFile ?? "";
+    } catch {
+      /* closed underneath us */
+    }
     if (!file || file === entry.path) return;
-    try { file = managedSessionFile(entry.dir, file); } catch { /* keep the runtime's spelling */ }
+    try {
+      file = managedSessionFile(entry.dir, file);
+    } catch {
+      /* keep the runtime's spelling */
+    }
     view.registry.rekey(entry, file);
   };
   /** Points every open session runtime at the project runtime's broker catalog. */
   const adoptProjectBroker = async () => {
-    for (const entry of view.registry.liveEntries())
-      await entry.runtime?.adoptBroker(view.projectRuntime);
+    for (const entry of view.registry.liveEntries()) await entry.runtime?.adoptBroker(view.projectRuntime);
   };
   /** Re-reads the project runtime's catalog change into every open session, Pixie's worker included. */
   const pushCatalogs = async (input: AgentControl) => {
     for (const entry of view.registry.liveEntries())
       // Best-effort per session: one stale runtime must not fail the settings reply.
-      try { await entry.runtime?.adoptCatalog(input); } catch (e) { debugLog("controller: adoptCatalog", e); }
+      try {
+        await entry.runtime?.adoptCatalog(input);
+      } catch (e) {
+        debugLog("controller: adoptCatalog", e);
+      }
     await reloadPixie(view.host);
   };
   /** Routes project defaults and catalogs independently of the selected session. */
-  const controlAgent = async (input: AgentControl, sessionPath?: string): Promise<{ result: unknown; entry?: SessionEntry }> => {
+  const controlAgent = async (
+    input: AgentControl,
+    sessionPath?: string,
+  ): Promise<{ result: unknown; entry?: SessionEntry }> => {
     if (input.action === "setPromptCustomization") {
       // Remote desktops sync a host-wide default, including future sessions.
       // Existing runtimes and workers read this same source before each run.
@@ -156,8 +240,13 @@ export function createSessionRoutes(view: SessionView) {
       // A failed node deletion recovers by reusing the old close-and-create
       // semantics on the same runtime; otherwise a new session is a new entry
       // and the previous one keeps running in the background.
-      if (entry?.runtime?.recovering && !view.sharedView && entry.dir && view.files.dir
-        && canonicalPath(entry.dir) === canonicalPath(view.files.dir)) {
+      if (
+        entry?.runtime?.recovering &&
+        !view.sharedView &&
+        entry.dir &&
+        view.files.dir &&
+        canonicalPath(entry.dir) === canonicalPath(view.files.dir)
+      ) {
         const result = await entry.runtime.control(input);
         followRuntimeFile(entry);
         return { result, entry };
@@ -194,8 +283,9 @@ export function createSessionRoutes(view: SessionView) {
     if (!entry?.runtime) throw new Error("Open a session first");
     if (view.sharedView && (input.action === "fork" || input.action === "clone")) {
       const runtime = entry.runtime;
-      const result = await view.registry.create(entry.project, entry.dir,
-        () => runtime.copySession(input.action === "fork" ? input.entryId : undefined));
+      const result = await view.registry.create(entry.project, entry.dir, () =>
+        runtime.copySession(input.action === "fork" ? input.entryId : undefined),
+      );
       return { result, entry: view.registry.entry(result.session.path) };
     }
     const result = await entry.runtime.control(input);
@@ -208,12 +298,15 @@ export function createSessionRoutes(view: SessionView) {
     const entry = view.entryFor(path)?.entry;
     if (entry?.runtime && (!owner || projectId(entry.project) === owner)) {
       const runtime = entry.runtime;
-      const runs = view.registry.snapshotOf(entry)?.graph?.runs.filter(run => run.status === "running") ?? [];
+      const runs = view.registry.snapshotOf(entry)?.graph?.runs.filter((run) => run.status === "running") ?? [];
       // Aborts are best-effort per run: one refusal must not fail the stop
       // while the other runs' aborts are already in flight.
-      await Promise.allSettled(runs.map(run => runtime.control({ action: "branchAbort", branchId: run.branchId, runId: run.runId })));
+      await Promise.allSettled(
+        runs.map((run) => runtime.control({ action: "branchAbort", branchId: run.branchId, runId: run.runId })),
+      );
       view.host.scheduleHistoryRefresh(entry);
-      if (runtime.needsReopen) throw new Error(runtime.snapshot().graph?.storageError ?? "Session storage needs recovery");
+      if (runtime.needsReopen)
+        throw new Error(runtime.snapshot().graph?.storageError ?? "Session storage needs recovery");
       return { stopped: Boolean(runs.length) };
     }
     const slot = owner ? view.remotePool?.slot(owner) : view.remotePool?.active();
@@ -240,44 +333,53 @@ export function createSessionRoutes(view: SessionView) {
       if (!snapshot) throw new Error("Image unavailable; reopen the session and try again");
       if (v.epoch && snapshot.graph?.epoch !== v.epoch) throw new Error("Session changed; reopen the image");
       // The snapshot's entries are a bounded window; the runtime holds the rest.
-      let record = entry?.runtime?.entryById(v.entryId)
-        ?? snapshot.entries.find(item => item.id === v.entryId);
+      let record = entry?.runtime?.entryById(v.entryId) ?? snapshot.entries.find((item) => item.id === v.entryId);
       if (!record && current && view.remoteClient) record = await remoteImageEntry(snapshot, v.entryId);
       const message = record?.message as { content?: unknown } | undefined;
       const image = Array.isArray(message?.content) ? message.content[v.index] : undefined;
       if (!isPromptImage(image)) throw new Error("Image unavailable; reopen the session and try again");
-      if (v.digest && v.digest !== createHash("sha256").update(image.mimeType).update("\0").update(image.data).digest("hex"))
+      if (
+        v.digest &&
+        v.digest !== createHash("sha256").update(image.mimeType).update("\0").update(image.data).digest("hex")
+      )
         throw new Error("Image changed; reopen the image");
       return image;
     },
     "session.branchWindow": async (v) => {
       const leafId = v.leafId ?? null;
       if (v.cold) {
-        if (!view.project || !leafId) throw new Error("A project and branch leaf are required for a persisted history read");
+        if (!view.project || !leafId)
+          throw new Error("A project and branch leaf are required for a persisted history read");
         return view.host.taskHistoryPage(view.project, v.session, leafId, v.limit);
       }
-      const entry = view.entryFor(v.session)?.entry
-        ?? (view.current?.session.path === resolve(v.session) ? view.activeEntry() : undefined);
+      const entry =
+        view.entryFor(v.session)?.entry ??
+        (view.current?.session.path === resolve(v.session) ? view.activeEntry() : undefined);
       const byteLimit = v.bytes;
       if (entry?.runtime) return entry.runtime.branchWindow(leafId, v.limit, byteLimit);
       // A read-only fallback keeps its full entries; window them the same way.
       const snapshot = readableSnapshotOf(v.session, entry);
-      return { ...windowEntries(snapshot.entries, leafId, v.limit, byteLimit),
-        session: snapshot.session.path, epoch: snapshot.graph?.epoch };
+      return {
+        ...windowEntries(snapshot.entries, leafId, v.limit, byteLimit),
+        session: snapshot.session.path,
+        epoch: snapshot.graph?.epoch,
+      };
     },
     "memory.indexes": async () => {
       return projectMemoryIndexes(view.project!.path);
     },
     "session.search": async (v) => {
-      const entry = view.entryFor(v.session)?.entry
-        ?? (view.current?.session.path === resolve(v.session) ? view.activeEntry() : undefined);
+      const entry =
+        view.entryFor(v.session)?.entry ??
+        (view.current?.session.path === resolve(v.session) ? view.activeEntry() : undefined);
       if (entry?.runtime) return { nodeIds: entry.runtime.searchEntries(v.query) };
       const snapshot = readableSnapshotOf(v.session, entry);
       return { nodeIds: searchGraphNodeIds(snapshot.projection, snapshot.entries, v.query) };
     },
     "session.prompts": async (v) => {
-      const entry = view.entryFor(v.session)?.entry
-        ?? (view.current?.session.path === resolve(v.session) ? view.activeEntry() : undefined);
+      const entry =
+        view.entryFor(v.session)?.entry ??
+        (view.current?.session.path === resolve(v.session) ? view.activeEntry() : undefined);
       if (entry?.runtime) return { prompts: entry.runtime.promptRecall() };
       return { prompts: promptRecall(readableSnapshotOf(v.session, entry).entries) };
     },
@@ -297,7 +399,8 @@ export function createSessionRoutes(view: SessionView) {
         view.current = current;
         view.emit({ type: "sessions", payload: { current, resync: true } });
         // Replay only the session in view; other buckets wait for their turn.
-        const ledger = view.sharedView && view.registry.entry(current.graph?.id ?? "") ? view.host.progress : view.progress;
+        const ledger =
+          view.sharedView && view.registry.entry(current.graph?.id ?? "") ? view.host.progress : view.progress;
         for (const progress of ledger.replay(current.graph?.id)) view.emit(progress);
       }
       return current;
@@ -315,24 +418,18 @@ export function createSessionRoutes(view: SessionView) {
       const files = view.files;
       const p = v.projectOnly ? await projectSessionFile(files, v.path) : files.managed(v.path);
       if (request !== view.viewRequest) throw new Error("Project selection changed");
-      const snapshot = await view.registry.open(
-        project,
-        dirname(p),
-        p,
-        error => {
-          const warn = (message: string) => {
-            if (request === view.viewRequest) view.emit({ type: "notice", payload: { level: "warning", message } });
-          };
-          warn(`Read-only session: ${error instanceof Error ? error.message : String(error)}`);
-          return fallback(p, files, warn);
-        },
-      );
+      const snapshot = await view.registry.open(project, dirname(p), p, (error) => {
+        const warn = (message: string) => {
+          if (request === view.viewRequest) view.emit({ type: "notice", payload: { level: "warning", message } });
+        };
+        warn(`Read-only session: ${error instanceof Error ? error.message : String(error)}`);
+        return fallback(p, files, warn);
+      });
       // The registry refuses a snapshot for an entry it no longer owns, and a
       // concurrent delete or project removal can dispose this one between the
       // two steps; publishing then would resurrect what was just removed.
       if (!view.registry.entry(p)) throw new Error("Session was closed while opening");
-      if (request === view.viewRequest && view.registry.isActive(view.registry.entry(p)!))
-        view.current = snapshot;
+      if (request === view.viewRequest && view.registry.isActive(view.registry.entry(p)!)) view.current = snapshot;
       view.rememberSnapshot(project, snapshot);
       return snapshot;
     },
@@ -341,24 +438,26 @@ export function createSessionRoutes(view: SessionView) {
       if (!p) return null;
       try {
         await view.projectRuntime.validate(p);
-      } catch (e) { debugLog("controller: session import validation", e); }
+      } catch (e) {
+        debugLog("controller: session import validation", e);
+      }
       const imported = view.files.import(p);
       return { imported, sessions: await view.sessions() };
     },
     "session.rename": async (v) => {
-      const raw = v.path, name = v.name;
+      const raw = v.path,
+        name = v.name;
       const resolved = view.entryFor(raw);
       let renamed: SessionSnapshot | undefined;
       if (resolved?.entry.runtime) {
         // Renames go through the owning runtime; a static append would race
         // the background session's own writes.
-        renamed = await resolved.entry.runtime.control({ action: "setName", name }) as SessionSnapshot;
+        renamed = (await resolved.entry.runtime.control({ action: "setName", name })) as SessionSnapshot;
         // A list shows an open session as the host last confirmed it; nothing
         // else confirms the rename before the runtime's next snapshot.
         view.host.publishSnapshot(resolved.entry.project, renamed);
         if (view.registry.isActive(resolved.entry)) view.current = renamed;
-      }
-      else {
+      } else {
         // Unopened or read-only sessions append the rename on disk; the
         // path is either entry-validated or checked against the project in view.
         const p = resolved?.path ?? view.files.managed(raw);
@@ -369,9 +468,13 @@ export function createSessionRoutes(view: SessionView) {
         }
       }
       if (resolved)
-        rememberOwnerProject(resolved.entry, sessions => sessions.map(session =>
-          session.path === resolved.path || session.path === raw
-            ? renamed?.session ?? { ...session, name } : session));
+        rememberOwnerProject(resolved.entry, (sessions) =>
+          sessions.map((session) =>
+            session.path === resolved.path || session.path === raw
+              ? (renamed?.session ?? { ...session, name })
+              : session,
+          ),
+        );
       const sessions = await view.sessions();
       view.rememberProject(sessions);
       return { sessions, current: view.current };
@@ -379,7 +482,7 @@ export function createSessionRoutes(view: SessionView) {
     "session.delete": async (v) => {
       const resolved = view.entryFor(v.path);
       const p = resolved?.path ?? view.files.managed(v.path);
-      if (!await confirmDeletion(view.platform, view.settings.bundle(), p, v.confirmed))
+      if (!(await confirmDeletion(view.platform, view.settings.bundle(), p, v.confirmed)))
         return { cancelled: true, sessions: await view.sessions() };
       if (resolved?.entry && view.registry.busy(resolved.entry))
         throw new Error("Stop the running session before deleting it");
@@ -389,7 +492,7 @@ export function createSessionRoutes(view: SessionView) {
         // be unlinked, and anything unreadable counts as grown.
         let pristine = false;
         try {
-          pristine = !parseSessionJsonl(readFileSync(p, "utf8")).entries.some(e => e.type === "message");
+          pristine = !parseSessionJsonl(readFileSync(p, "utf8")).entries.some((e) => e.type === "message");
         } catch {}
         if (!pristine) return { skipped: true, sessions: await view.sessions() };
       }
@@ -403,9 +506,9 @@ export function createSessionRoutes(view: SessionView) {
       const currentPath = view.current?.session.path;
       const deletingCurrent = Boolean(currentPath && canonicalPath(currentPath) === p);
       if (resolved)
-        rememberOwnerProject(resolved.entry, sessions => sessions.filter(
-          session => session.path !== p && session.path !== v.path,
-        ));
+        rememberOwnerProject(resolved.entry, (sessions) =>
+          sessions.filter((session) => session.path !== p && session.path !== v.path),
+        );
       if (deletingCurrent) view.current = undefined;
       const sessions = await view.sessions();
       view.rememberProject(sessions);
@@ -418,11 +521,19 @@ export function createSessionRoutes(view: SessionView) {
       if (sessionPath && !target) throw new AdmissionError("Target session is not open");
       const owner = target ? projectId(target.project) : view.project ? projectId(view.project) : "";
       const startsWork = ["prompt", "promptAt", "steer", "followUp", "bash", "compact"].includes(v.action);
-      if (startsWork && view.host.gitSwitches.has(owner)) throw new AdmissionError("Wait for the Git branch switch to finish");
+      if (startsWork && view.host.gitSwitches.has(owner))
+        throw new AdmissionError("Wait for the Git branch switch to finish");
       if (startsWork) view.host.pendingAgentControls.set(owner, (view.host.pendingAgentControls.get(owner) ?? 0) + 1);
       try {
         const { result: r, entry } = await controlAgent(v, sessionPath);
-        if (request === view.viewRequest && r && typeof r === "object" && "projection" in r && entry && view.registry.isActive(entry)) {
+        if (
+          request === view.viewRequest &&
+          r &&
+          typeof r === "object" &&
+          "projection" in r &&
+          entry &&
+          view.registry.isActive(entry)
+        ) {
           view.current = r as SessionSnapshot;
           // Mutating actions append entries after the last agent event (e.g.
           // the node-footer usage record written when a prompt settles), and

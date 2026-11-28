@@ -33,10 +33,13 @@ export class RemoteRecycler {
   /** Arms one periodic pass for the whole pool. */
   schedule() {
     if (this.timer || !this.port.slots().length) return;
-    const timer = setTimeout(() => {
-      this.timer = undefined;
-      void this.run().catch(e => debugLog("remote-recycler: recycle", e));
-    }, Math.min(5_000, this.idleMs));
+    const timer = setTimeout(
+      () => {
+        this.timer = undefined;
+        void this.run().catch((e) => debugLog("remote-recycler: recycle", e));
+      },
+      Math.min(5_000, this.idleMs),
+    );
     timer.unref();
     this.timer = timer;
   }
@@ -48,18 +51,24 @@ export class RemoteRecycler {
   }
   async run(): Promise<void> {
     const activeId = this.port.activeId();
-    const idle = this.port.slots()
-      .filter(slot => projectId(slot.project) !== activeId)
+    const idle = this.port
+      .slots()
+      .filter((slot) => projectId(slot.project) !== activeId)
       .sort((a, b) => b.lastActivity - a.lastActivity);
-    const victims = idle.filter((slot, index) =>
-      index >= this.maxConnections || !slot.client.connected
-      || Date.now() - slot.lastActivity >= this.idleMs);
+    const victims = idle.filter(
+      (slot, index) =>
+        index >= this.maxConnections || !slot.client.connected || Date.now() - slot.lastActivity >= this.idleMs,
+    );
     for (const slot of victims) {
       const revision = slot.activityRevision;
-      const busy = slot.client.connected && await this.port.busy(slot);
+      const busy = slot.client.connected && (await this.port.busy(slot));
       // Selection, replacement and new events can invalidate an idle sample.
-      if (!this.port.holds(slot) || this.port.activeId() === projectId(slot.project)
-        || slot.activityRevision !== revision) continue;
+      if (
+        !this.port.holds(slot) ||
+        this.port.activeId() === projectId(slot.project) ||
+        slot.activityRevision !== revision
+      )
+        continue;
       // Confirmed running work counts as activity: the next liveness probe
       // waits a full idle window instead of firing every tick.
       if (busy) {
@@ -75,7 +84,7 @@ export class RemoteRecycler {
     for (const slot of this.port.slots()) {
       if (keepOpen()) return;
       const revision = slot.activityRevision;
-      if (slot.client.connected && await this.port.busy(slot)) continue;
+      if (slot.client.connected && (await this.port.busy(slot))) continue;
       if (keepOpen()) return;
       if (slot.activityRevision !== revision) continue;
       if (this.port.holds(slot)) await this.port.dropIdle(slot);

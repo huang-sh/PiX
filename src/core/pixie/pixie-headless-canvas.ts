@@ -20,10 +20,18 @@ export interface HeadlessCanvasDeps {
 }
 
 const nodeSummary = (node: SessionSnapshot["projection"]["nodes"][number]) => {
-  return { id: node.id, parentId: node.parentId, title: node.title,
-    label: node.label, preview: node.preview.slice(0, 240), ...(node.preview.length > 240 ? { previewTruncated: true } : {}),
-    running: node.running, hasError: node.hasError,
-    forkable: node.forkable, continuable: node.continuable };
+  return {
+    id: node.id,
+    parentId: node.parentId,
+    title: node.title,
+    label: node.label,
+    preview: node.preview.slice(0, 240),
+    ...(node.preview.length > 240 ? { previewTruncated: true } : {}),
+    running: node.running,
+    hasError: node.hasError,
+    forkable: node.forkable,
+    continuable: node.continuable,
+  };
 };
 
 export function headlessCanvas(deps: HeadlessCanvasDeps, currentPath?: string, remember?: (path: string) => void) {
@@ -46,13 +54,19 @@ export function headlessCanvas(deps: HeadlessCanvasDeps, currentPath?: string, r
   const checkContext = (command: CanvasCommand) => {
     if (command.context !== context()) throw new Error("The canvas session changed. Inspect it again before acting.");
   };
-  const scope = (snapshot: SessionSnapshot) => ({ context: context(), project: deps.project(),
-    session: { id: snapshot.session.id, path: snapshot.session.path }, available: snapshot.runtime.available });
+  const scope = (snapshot: SessionSnapshot) => ({
+    context: context(),
+    project: deps.project(),
+    session: { id: snapshot.session.id, path: snapshot.session.path },
+    available: snapshot.runtime.available,
+  });
   /** The running run of a node's branch, mirroring the renderer's queue target. */
   const runningRun = (snapshot: SessionSnapshot, nodeId: string) => {
-    const node = snapshot.projection.nodes.find(node => node.id === nodeId);
+    const node = snapshot.projection.nodes.find((node) => node.id === nodeId);
     if (!node) throw new Error(`Canvas node not found: ${nodeId}. Inspect the canvas for current IDs.`);
-    const run = snapshot.graph?.runs.find(run => run.branchId === (node.branchId ?? "main") && run.status === "running");
+    const run = snapshot.graph?.runs.find(
+      (run) => run.branchId === (node.branchId ?? "main") && run.status === "running",
+    );
     if (!run) throw new Error("That branch is no longer running");
     return { graphId: snapshot.graph!.id, branchId: run.branchId, runId: run.runId };
   };
@@ -67,18 +81,41 @@ export function headlessCanvas(deps: HeadlessCanvasDeps, currentPath?: string, r
       const path = await resolvePath(checkProject);
       const expectedContext = context();
       checkProject();
-      if (!path) return { context: context(), project: deps.project(), session: null, available: false,
-        selectedNodeId: null, nodes: [], totalNodes: 0, offset: command.offset ?? 0, nextOffset: null, runs: [] };
+      if (!path)
+        return {
+          context: context(),
+          project: deps.project(),
+          session: null,
+          available: false,
+          selectedNodeId: null,
+          nodes: [],
+          totalNodes: 0,
+          offset: command.offset ?? 0,
+          nextOffset: null,
+          runs: [],
+        };
       const snapshot = await deps.openSession(path);
       checkContext({ ...command, context: expectedContext });
       checkProject();
-      const offset = command.offset ?? 0, limit = command.limit ?? 40;
+      const offset = command.offset ?? 0,
+        limit = command.limit ?? 40;
       const nodes = snapshot.projection.nodes;
-      return { selectedNodeId: null, ...scope(snapshot),
+      return {
+        selectedNodeId: null,
+        ...scope(snapshot),
         nodes: nodes.slice(offset, offset + limit).map(nodeSummary),
-        totalNodes: nodes.length, offset, nextOffset: offset + limit < nodes.length ? offset + limit : null,
-        runs: snapshot.graph?.runs.filter(run => run.nodeId || run.runId || run.error || run.status !== "idle")
-          .map(run => ({ nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null), status: run.status, error: run.error })) ?? [] };
+        totalNodes: nodes.length,
+        offset,
+        nextOffset: offset + limit < nodes.length ? offset + limit : null,
+        runs:
+          snapshot.graph?.runs
+            .filter((run) => run.nodeId || run.runId || run.error || run.status !== "idle")
+            .map((run) => ({
+              nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null),
+              status: run.status,
+              error: run.error,
+            })) ?? [],
+      };
     }
     if (command.action === "openSession") {
       checkContext(command);
@@ -106,17 +143,27 @@ export function headlessCanvas(deps: HeadlessCanvasDeps, currentPath?: string, r
     checkProject();
     checkContext(command);
     switch (command.action) {
-      case "steer": case "followUp": {
+      case "steer":
+      case "followUp": {
         if (!command.text?.trim() && !command.images?.length) throw new Error("Provide text or images");
-        await deps.control(path, snapshot.graph
-          ? { action: command.action, text: command.text ?? "", images: command.images, ...runningRun(snapshot, command.nodeId!) }
-          : { action: command.action, text: command.text ?? "", images: command.images });
+        await deps.control(
+          path,
+          snapshot.graph
+            ? {
+                action: command.action,
+                text: command.text ?? "",
+                images: command.images,
+                ...runningRun(snapshot, command.nodeId!),
+              }
+            : { action: command.action, text: command.text ?? "", images: command.images },
+        );
         return { ok: true, context: context(), action: command.action, nodeId: command.nodeId };
       }
       case "stop": {
-        await deps.control(path, snapshot.graph
-          ? { action: "branchAbort", ...runningRun(snapshot, command.nodeId!) }
-          : { action: "abort" });
+        await deps.control(
+          path,
+          snapshot.graph ? { action: "branchAbort", ...runningRun(snapshot, command.nodeId!) } : { action: "abort" },
+        );
         return { ok: true, context: context(), action: command.action, nodeId: command.nodeId };
       }
       default:

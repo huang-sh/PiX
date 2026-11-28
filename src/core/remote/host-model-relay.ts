@@ -7,7 +7,13 @@ import type { WebSocketPeer } from "../websocket-peer.js";
 export type ModelBroker = (
   request: HostModelRequest,
   signal: AbortSignal,
-) => Promise<AsyncIterable<unknown> | import("@earendil-works/pi-ai").AssistantImages | import("@earendil-works/pi-ai").ClassifierResult> | AsyncIterable<unknown>;
+) =>
+  | Promise<
+      | AsyncIterable<unknown>
+      | import("@earendil-works/pi-ai").AssistantImages
+      | import("@earendil-works/pi-ai").ClassifierResult
+    >
+  | AsyncIterable<unknown>;
 
 /**
  * The desktop's half of the model link: a host's model requests run against
@@ -28,7 +34,7 @@ export class HostModelRelay {
 
   /** Serves one request in the background; its failure is reported to the host, never thrown. */
   serve(request: HostModelRequest) {
-    void this.run(request).catch(e => debugLog("remote-host-client: model request", e));
+    void this.run(request).catch((e) => debugLog("remote-host-client: model request", e));
   }
 
   cancel(id: string) {

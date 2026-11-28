@@ -48,7 +48,10 @@ async function mountWithLink(markdown: string, streaming = false, filePath?: str
 }
 
 /** True when a trusted-style click on the first link got preventDefault'ed. */
-async function clickFirstLink(wrapper: { get: (sel: string) => { trigger: (t: string, o?: object) => Promise<void> } }, options?: object) {
+async function clickFirstLink(
+  wrapper: { get: (sel: string) => { trigger: (t: string, o?: object) => Promise<void> } },
+  options?: object,
+) {
   const prevented: boolean[] = [];
   const record = (event: Event) => prevented.push(event.defaultPrevented);
   document.addEventListener("click", record);
@@ -95,9 +98,11 @@ describe("MarkdownRenderer", () => {
         ["1. item", "3ch"],
       ]) {
         await wrapper.setProps({ content });
-        await vi.waitFor(() => expect(
-          (wrapper.get("ol").element as HTMLOListElement).style.getPropertyValue("--ms-flow-list-indent"),
-        ).toBe(indent));
+        await vi.waitFor(() =>
+          expect((wrapper.get("ol").element as HTMLOListElement).style.getPropertyValue("--ms-flow-list-indent")).toBe(
+            indent,
+          ),
+        );
       }
       await wrapper.setProps({ streaming: false });
       expect(wrapper.get("li").attributes("value")).toBe("1");
@@ -109,9 +114,13 @@ describe("MarkdownRenderer", () => {
   it("sizes nested and sibling ordered lists independently", async () => {
     const wrapper = await mountWithLink("99999. outer\n\n       1. inner\n\n## Separate\n\n1. sibling\n\n- bullet");
     try {
-      await vi.waitFor(() => expect(wrapper.findAll("ol").map(list =>
-        (list.element as HTMLOListElement).style.getPropertyValue("--ms-flow-list-indent"),
-      )).toEqual(["7ch", "3ch", "3ch"]));
+      await vi.waitFor(() =>
+        expect(
+          wrapper
+            .findAll("ol")
+            .map((list) => (list.element as HTMLOListElement).style.getPropertyValue("--ms-flow-list-indent")),
+        ).toEqual(["7ch", "3ch", "3ch"]),
+      );
       expect((wrapper.get("ul").element as HTMLUListElement).style.getPropertyValue("--ms-flow-list-indent")).toBe("");
     } finally {
       wrapper.unmount();
@@ -172,28 +181,42 @@ describe("MarkdownRenderer", () => {
     ["binary project file", "[data](./assets/model.onnx)", "./assets/model.onnx", "Binary file"],
     // Absolute targets outside the project root resolve as root-relative in
     // the built-in viewer; the miss hands them to the system handler.
-    ["outside project", "[manual](</Users/foo/Downloads/manual.docx>)", "/Users/foo/Downloads/manual.docx", "ENOENT: no such file"],
-  ])("opens what the built-in viewer cannot show with the system app: %s", async (_name, markdown, expectedHref, readError) => {
-    const layout = useLayoutStore(); useSettingsStore().settings = settingsWith(true);
-    const workspace = useWorkspaceStore(); workspace.project = macProject;
-    const invoke = vi.mocked(window.pix!.invoke).mockImplementation(async route => {
-      if (route === "workspace.read") throw new Error(readError);
-      return {};
-    });
-    const wrapper = await mountWithLink(markdown);
-    try {
-      await wrapper.get("a").trigger("click");
-      await flushPromises();
-      expect(invoke).toHaveBeenCalledWith("app.openFileLink", { href: expectedHref });
-      expect(useNoticeStore().notice).toBeUndefined();
-      expect(workspace.tabs).toHaveLength(0);
-    } finally { wrapper.unmount(); }
-  });
+    [
+      "outside project",
+      "[manual](</Users/foo/Downloads/manual.docx>)",
+      "/Users/foo/Downloads/manual.docx",
+      "ENOENT: no such file",
+    ],
+  ])(
+    "opens what the built-in viewer cannot show with the system app: %s",
+    async (_name, markdown, expectedHref, readError) => {
+      const layout = useLayoutStore();
+      useSettingsStore().settings = settingsWith(true);
+      const workspace = useWorkspaceStore();
+      workspace.project = macProject;
+      const invoke = vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
+        if (route === "workspace.read") throw new Error(readError);
+        return {};
+      });
+      const wrapper = await mountWithLink(markdown);
+      try {
+        await wrapper.get("a").trigger("click");
+        await flushPromises();
+        expect(invoke).toHaveBeenCalledWith("app.openFileLink", { href: expectedHref });
+        expect(useNoticeStore().notice).toBeUndefined();
+        expect(workspace.tabs).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   it("still reports not found when no application path works", async () => {
-    const layout = useLayoutStore(); useSettingsStore().settings = settingsWith(true);
-    const workspace = useWorkspaceStore(); workspace.project = macProject;
-    vi.mocked(window.pix!.invoke).mockImplementation(async route => {
+    const layout = useLayoutStore();
+    useSettingsStore().settings = settingsWith(true);
+    const workspace = useWorkspaceStore();
+    workspace.project = macProject;
+    vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
       if (route === "workspace.read") throw new Error("ENOENT: no such file or directory");
       throw new Error("Path was not found or is inaccessible");
     });
@@ -204,7 +227,9 @@ describe("MarkdownRenderer", () => {
       expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: "./nope.yaml" });
       expect(useNoticeStore().notice?.message).toContain("nope.yaml");
       expect(useNoticeStore().notice?.level).toBe("warning");
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it.each([
@@ -218,8 +243,10 @@ describe("MarkdownRenderer", () => {
     [project, "[notes](D:/dev/PiX/test/workspace/notes.md)"],
     [project, "[外部文档](<D:/Downloads/中文 文档/报告.docx:3>)"],
   ])("opens file links with the default app from their context menu: %s %s", async (root, markdown) => {
-    const layout = useLayoutStore(); useSettingsStore().settings = settingsWith(false);
-    const workspace = useWorkspaceStore(); workspace.project = root;
+    const layout = useLayoutStore();
+    useSettingsStore().settings = settingsWith(false);
+    const workspace = useWorkspaceStore();
+    workspace.project = root;
     const wrapper = await mountWithLink(markdown);
     try {
       await wrapper.get("a").trigger("contextmenu", { button: 2, clientX: 100, clientY: 100 });
@@ -227,43 +254,62 @@ describe("MarkdownRenderer", () => {
       const item = document.querySelector<HTMLElement>('[data-action="markdown-open-external"]');
       expect(item).not.toBeNull();
       expect(item!.hasAttribute("data-disabled")).toBe(false);
-      item!.click(); await flushPromises();
-      expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: wrapper.get("a").attributes("href") });
+      item!.click();
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", {
+        href: wrapper.get("a").attributes("href"),
+      });
       expect(workspace.tabs).toHaveLength(0);
       expect(layout.contentSection).toBe("home");
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
-  it.each(["https://pi.dev/docs", "mailto:support@example.com"])("opens external links through the system handler: %s", async url => {
-    useSettingsStore().settings = settingsWith(true);
-    const wrapper = await mountWithLink(`[**link**](${url})`);
-    try {
-      await wrapper.get("a strong").trigger("contextmenu", { button: 2 });
-      await flushPromises();
-      document.querySelector<HTMLElement>('[data-action="markdown-open-external"]')!.click();
-      await flushPromises();
-      expect(window.pix!.invoke).toHaveBeenCalledWith("app.openExternal", { url });
-      expect(useWorkspaceStore().tabs).toHaveLength(0);
-    } finally { wrapper.unmount(); }
-  });
+  it.each(["https://pi.dev/docs", "mailto:support@example.com"])(
+    "opens external links through the system handler: %s",
+    async (url) => {
+      useSettingsStore().settings = settingsWith(true);
+      const wrapper = await mountWithLink(`[**link**](${url})`);
+      try {
+        await wrapper.get("a strong").trigger("contextmenu", { button: 2 });
+        await flushPromises();
+        document.querySelector<HTMLElement>('[data-action="markdown-open-external"]')!.click();
+        await flushPromises();
+        expect(window.pix!.invoke).toHaveBeenCalledWith("app.openExternal", { url });
+        expect(useWorkspaceStore().tabs).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
-  it.each(["remote", "changed project", "outside project"])("disables local opening for %s", async scenario => {
+  it.each(["remote", "changed project", "outside project"])("disables local opening for %s", async (scenario) => {
     const workspace = useWorkspaceStore();
     workspace.project = scenario === "remote" ? { ...macProject, remote: { kind: "ssh", host: "server" } } : macProject;
-    const wrapper = await mountWithLink(scenario === "outside project" ? "[report](../report.pdf)" : "[report](report.pdf)");
+    const wrapper = await mountWithLink(
+      scenario === "outside project" ? "[report](../report.pdf)" : "[report](report.pdf)",
+    );
     try {
       await wrapper.get("a").trigger("contextmenu", { button: 2 });
       if (scenario === "changed project") workspace.project = { name: "other", path: "/other" };
       await flushPromises();
       const item = document.querySelector<HTMLElement>('[data-action="markdown-open-external"]')!;
       expect(item.hasAttribute("data-disabled")).toBe(true);
-      item.click(); await flushPromises();
+      item.click();
+      await flushPromises();
       expect(window.pix!.invoke).not.toHaveBeenCalled();
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it.each([
-    ["[文档](https://example.com/report?q=a%20b%26c%3Dd#section)", "https://example.com/report?q=a%20b%26c%3Dd#section", false],
+    [
+      "[文档](https://example.com/report?q=a%20b%26c%3Dd#section)",
+      "https://example.com/report?q=a%20b%26c%3Dd#section",
+      false,
+    ],
     ["[报告](<./My Report.pdf:12>)", "./My Report.pdf:12", false],
     ["[中文文件](示例文档.txt)", "示例文档.txt", false],
     ["[特殊文件](./a%2Bb%23c%3Fd%2520.txt)", "./a+b#c?d%20.txt", false],
@@ -279,12 +325,15 @@ describe("MarkdownRenderer", () => {
       await flushPromises();
       const item = document.querySelector<HTMLElement>('[data-action="markdown-copy-address"]')!;
       expect(item.hasAttribute("data-disabled")).toBe(false);
-      item.click(); await flushPromises();
+      item.click();
+      await flushPromises();
       expect(window.pix!.copy).toHaveBeenCalledWith(address);
       expect(useNoticeStore().notice?.message).toBe(i18n.global.t("common.copied"));
       expect(window.pix!.invoke).not.toHaveBeenCalled();
       expect(useWorkspaceStore().tabs).toHaveLength(0);
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("reports clipboard failures without reporting success", async () => {
@@ -297,7 +346,9 @@ describe("MarkdownRenderer", () => {
       await flushPromises();
       expect(useNoticeStore().notice?.message).toBe(i18n.global.t("common.copyFailed"));
       expect(useNoticeStore().notice?.level).toBe("error");
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("leaves non-link context menus alone and does not offer anchors to the OS", async () => {
@@ -310,10 +361,16 @@ describe("MarkdownRenderer", () => {
         expect(event.defaultPrevented).toBe(false);
         expect(document.querySelector('[data-action="markdown-open-external"]')).toBeNull();
       }
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
-  it.each(["no default application", "Path was not found or is inaccessible: /project/report.docx", "Path escapes project"])("reports the actual link opening failure: %s", async error => {
+  it.each([
+    "no default application",
+    "Path was not found or is inaccessible: /project/report.docx",
+    "Path escapes project",
+  ])("reports the actual link opening failure: %s", async (error) => {
     useWorkspaceStore().project = macProject;
     const wrapper = await mountWithLink("[report](report.pdf)");
     vi.mocked(window.pix!.invoke).mockRejectedValueOnce(new Error(error));
@@ -324,7 +381,9 @@ describe("MarkdownRenderer", () => {
       await flushPromises();
       expect(useNoticeStore().notice?.message).toBe(i18n.global.t("links.openFailed", { error }));
       expect(useWorkspaceStore().tabs).toHaveLength(0);
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it.each([
@@ -340,7 +399,9 @@ describe("MarkdownRenderer", () => {
       await clickFirstLink(wrapper);
       await flushPromises();
       expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path });
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("uses the document directory for system opening and preserves literal percent signs", async () => {
@@ -353,7 +414,9 @@ describe("MarkdownRenderer", () => {
       document.querySelector<HTMLElement>('[data-action="markdown-open-external"]')!.click();
       await flushPromises();
       expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: "docs/100%2520/./report.pdf" });
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it.each([
@@ -367,7 +430,9 @@ describe("MarkdownRenderer", () => {
       expect(await clickFirstLink(wrapper)).toBe(true);
       await flushPromises();
       expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path });
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("opens relative links to project files in the Files tool", async () => {
@@ -392,9 +457,7 @@ describe("MarkdownRenderer", () => {
   it("opens file:// links under the project root as workspace files", async () => {
     useSettingsStore().settings = settingsWith(true);
     useWorkspaceStore().project = project;
-    const wrapper = await mountWithLink(
-      "see [notes](file:///D:/dev/PiX/test/workspace/docs/notes.md)",
-    );
+    const wrapper = await mountWithLink("see [notes](file:///D:/dev/PiX/test/workspace/docs/notes.md)");
 
     await wrapper.get("a").trigger("click");
     await flushPromises();
@@ -407,9 +470,7 @@ describe("MarkdownRenderer", () => {
   it("opens drive-letter links under the project root as workspace files", async () => {
     useSettingsStore().settings = settingsWith(true);
     useWorkspaceStore().project = project;
-    const wrapper = await mountWithLink(
-      "see [example](D:/dev/PiX/test/workspace/src/example.ts)",
-    );
+    const wrapper = await mountWithLink("see [example](D:/dev/PiX/test/workspace/src/example.ts)");
 
     expect(await clickFirstLink(wrapper)).toBe(true);
     await flushPromises();
@@ -422,9 +483,7 @@ describe("MarkdownRenderer", () => {
   it("opens backslash drive-letter links under the project root", async () => {
     useSettingsStore().settings = settingsWith(true);
     useWorkspaceStore().project = project;
-    const wrapper = await mountWithLink(
-      "see [example](D:\\dev\\PiX\\test\\workspace\\src\\example.ts)",
-    );
+    const wrapper = await mountWithLink("see [example](D:\\dev\\PiX\\test\\workspace\\src\\example.ts)");
 
     expect(await clickFirstLink(wrapper)).toBe(true);
     await flushPromises();
@@ -452,9 +511,7 @@ describe("MarkdownRenderer", () => {
   it("opens POSIX absolute links under the project root as workspace files", async () => {
     useSettingsStore().settings = settingsWith(true);
     useWorkspaceStore().project = macProject;
-    const wrapper = await mountWithLink(
-      "see [example](/Users/foo/project/src/example.ts)",
-    );
+    const wrapper = await mountWithLink("see [example](/Users/foo/project/src/example.ts)");
 
     expect(await clickFirstLink(wrapper)).toBe(true);
     await flushPromises();
@@ -481,7 +538,12 @@ describe("MarkdownRenderer", () => {
     [macProject, "[My Report.md](</Users/foo/project/My Project/My Report.md>)", "My Project/My Report.md", undefined],
     [macProject, "[报告.md:12](</Users/foo/project/My Project/报告.md:12>)", "My Project/报告.md", 12],
     [project, "[example.ts:12](D:/dev/PiX/test/workspace/src/example.ts:12)", "src/example.ts", 12],
-    [project, "[My Report.md:12](<D:/dev/PiX/test/workspace/My Project/My Report.md:12>)", "My Project/My Report.md", 12],
+    [
+      project,
+      "[My Report.md:12](<D:/dev/PiX/test/workspace/My Project/My Report.md:12>)",
+      "My Project/My Report.md",
+      12,
+    ],
     [project, "[notes:3](file:///D:/dev/PiX/test/workspace/docs/notes.md:3)", "docs/notes.md", 3],
     [macProject, "[literal colon](/Users/foo/project/notes%3A12)", "notes:12", undefined],
   ])("opens formatted file links: %s %s", async (root, markdown, path, line) => {
@@ -523,79 +585,103 @@ describe("MarkdownRenderer", () => {
       expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", { path: path.replace(/:\d+$/, "") });
       expect(workspace.active?.path).toBe(path);
       expect(workspace.active?.line).toBeUndefined();
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
-  it.each(["//server/share/project", "\\\\server\\share\\project"])("resolves line links on Windows UNC projects without probing alternate data streams: %s", async root => {
-    useSettingsStore().settings = settingsWith(true);
-    const workspace = useWorkspaceStore();
-    workspace.project = { name: "project", path: root };
-    const wrapper = await mountWithLink("[example](./src/example.ts:12)");
-    try {
-      await clickFirstLink(wrapper);
-      await flushPromises();
-      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "src/example.ts" });
-      expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", { path: "src/example.ts:12" });
-      expect(workspace.active?.line).toBe(12);
-    } finally { wrapper.unmount(); }
-  });
+  it.each(["//server/share/project", "\\\\server\\share\\project"])(
+    "resolves line links on Windows UNC projects without probing alternate data streams: %s",
+    async (root) => {
+      useSettingsStore().settings = settingsWith(true);
+      const workspace = useWorkspaceStore();
+      workspace.project = { name: "project", path: root };
+      const wrapper = await mountWithLink("[example](./src/example.ts:12)");
+      try {
+        await clickFirstLink(wrapper);
+        await flushPromises();
+        expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "src/example.ts" });
+        expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", { path: "src/example.ts:12" });
+        expect(workspace.active?.line).toBe(12);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
-  it.each(["EACCES: permission denied", "Binary file"])("does not reinterpret an unreadable literal file as a line link: %s", async error => {
-    const layout = useLayoutStore();
-    useSettingsStore().settings = settingsWith(true);
-    useWorkspaceStore().project = macProject;
-    vi.mocked(window.pix!.invoke).mockRejectedValueOnce(new Error(error));
-    const wrapper = await mountWithLink("[report](/Users/foo/project/report:12)");
-    try {
-      await clickFirstLink(wrapper);
-      await flushPromises();
-      expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", { path: "report" });
-      expect(useWorkspaceStore().tabs).toHaveLength(0);
-      // Unreadable for the built-in viewer, but the file exists: the system's
-      // default application takes over instead of a "not found" notice.
-      expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: "/Users/foo/project/report:12" });
-      expect(useNoticeStore().notice).toBeUndefined();
-    } finally { wrapper.unmount(); }
-  });
+  it.each(["EACCES: permission denied", "Binary file"])(
+    "does not reinterpret an unreadable literal file as a line link: %s",
+    async (error) => {
+      const layout = useLayoutStore();
+      useSettingsStore().settings = settingsWith(true);
+      useWorkspaceStore().project = macProject;
+      vi.mocked(window.pix!.invoke).mockRejectedValueOnce(new Error(error));
+      const wrapper = await mountWithLink("[report](/Users/foo/project/report:12)");
+      try {
+        await clickFirstLink(wrapper);
+        await flushPromises();
+        expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", { path: "report" });
+        expect(useWorkspaceStore().tabs).toHaveLength(0);
+        // Unreadable for the built-in viewer, but the file exists: the system's
+        // default application takes over instead of a "not found" notice.
+        expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: "/Users/foo/project/report:12" });
+        expect(useNoticeStore().notice).toBeUndefined();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
-  it.each(["ENOENT", "ENOTDIR"])("does not treat an errno name in a denied filename as the error code: %s", async name => {
-    const layout = useLayoutStore();
-    useSettingsStore().settings = settingsWith(true);
-    const workspace = useWorkspaceStore();
-    workspace.project = macProject;
-    vi.mocked(window.pix!.invoke).mockImplementation(async (route, payload) => {
-      if (route === "workspace.read" && (payload as { path: string }).path === `${name}:12`)
-        throw new Error(`EACCES: permission denied, open '/Users/foo/project/${name}:12'`);
-      return {};
-    });
-    const wrapper = await mountWithLink(`[report](/Users/foo/project/${name}:12)`);
-    try {
-      await clickFirstLink(wrapper);
-      await flushPromises();
-      expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", { path: name });
-      expect(workspace.tabs).toHaveLength(0);
-      expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: `/Users/foo/project/${name}:12` });
-      expect(useNoticeStore().notice).toBeUndefined();
-    } finally { wrapper.unmount(); }
-  });
+  it.each(["ENOENT", "ENOTDIR"])(
+    "does not treat an errno name in a denied filename as the error code: %s",
+    async (name) => {
+      const layout = useLayoutStore();
+      useSettingsStore().settings = settingsWith(true);
+      const workspace = useWorkspaceStore();
+      workspace.project = macProject;
+      vi.mocked(window.pix!.invoke).mockImplementation(async (route, payload) => {
+        if (route === "workspace.read" && (payload as { path: string }).path === `${name}:12`)
+          throw new Error(`EACCES: permission denied, open '/Users/foo/project/${name}:12'`);
+        return {};
+      });
+      const wrapper = await mountWithLink(`[report](/Users/foo/project/${name}:12)`);
+      try {
+        await clickFirstLink(wrapper);
+        await flushPromises();
+        expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", { path: name });
+        expect(workspace.tabs).toHaveLength(0);
+        expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: `/Users/foo/project/${name}:12` });
+        expect(useNoticeStore().notice).toBeUndefined();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
-  it.each(["ENOENT", "ENOTDIR"])("resolves a line link only when the errno prefix means the literal file is missing: %s", async code => {
-    const layout = useLayoutStore();
-    useSettingsStore().settings = settingsWith(true);
-    const workspace = useWorkspaceStore();
-    workspace.project = macProject;
-    vi.mocked(window.pix!.invoke).mockRejectedValueOnce(new Error(`${code}: cannot open '/Users/foo/project/report.ts:12'`));
-    const wrapper = await mountWithLink("[report](/Users/foo/project/report.ts:12)");
-    try {
-      await clickFirstLink(wrapper);
-      await flushPromises();
-      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "report.ts:12" });
-      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "report.ts" });
-      expect(workspace.active?.path).toBe("report.ts");
-      expect(workspace.active?.line).toBe(12);
-      expect(useNoticeStore().notice).toBeUndefined();
-    } finally { wrapper.unmount(); }
-  });
+  it.each(["ENOENT", "ENOTDIR"])(
+    "resolves a line link only when the errno prefix means the literal file is missing: %s",
+    async (code) => {
+      const layout = useLayoutStore();
+      useSettingsStore().settings = settingsWith(true);
+      const workspace = useWorkspaceStore();
+      workspace.project = macProject;
+      vi.mocked(window.pix!.invoke).mockRejectedValueOnce(
+        new Error(`${code}: cannot open '/Users/foo/project/report.ts:12'`),
+      );
+      const wrapper = await mountWithLink("[report](/Users/foo/project/report.ts:12)");
+      try {
+        await clickFirstLink(wrapper);
+        await flushPromises();
+        expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "report.ts:12" });
+        expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "report.ts" });
+        expect(workspace.active?.path).toBe("report.ts");
+        expect(workspace.active?.line).toBe(12);
+        expect(useNoticeStore().notice).toBeUndefined();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   it("does not resolve an old project's line link against a newly selected project", async () => {
     const layout = useLayoutStore();
@@ -603,7 +689,12 @@ describe("MarkdownRenderer", () => {
     const workspace = useWorkspaceStore();
     workspace.project = macProject;
     let reject!: (error: Error) => void;
-    vi.mocked(window.pix!.invoke).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    vi.mocked(window.pix!.invoke).mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
     const wrapper = await mountWithLink("[report](/Users/foo/project/report:12)");
     try {
       await clickFirstLink(wrapper);
@@ -613,7 +704,9 @@ describe("MarkdownRenderer", () => {
       expect(window.pix!.invoke).toHaveBeenCalledTimes(1);
       expect(workspace.tabs).toHaveLength(0);
       expect(useNoticeStore().notice).toBeUndefined();
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("warns instead of navigating for links that escape the project", async () => {
@@ -621,7 +714,7 @@ describe("MarkdownRenderer", () => {
     useWorkspaceStore().project = project;
     const layout = useLayoutStore();
     // The main process refuses escaping paths on the system route too.
-    vi.mocked(window.pix!.invoke).mockImplementation(async route => {
+    vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
       if (route === "app.openFileLink") throw new Error("Path escapes project");
       return {};
     });
@@ -640,7 +733,7 @@ describe("MarkdownRenderer", () => {
     useSettingsStore().settings = settingsWith(true);
     useWorkspaceStore().project = project;
     const layout = useLayoutStore();
-    vi.mocked(window.pix!.invoke).mockImplementation(async route => {
+    vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
       if (route === "workspace.read") throw new Error("not found");
       throw new Error("Path was not found or is inaccessible");
     });

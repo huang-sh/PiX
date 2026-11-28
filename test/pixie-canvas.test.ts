@@ -8,18 +8,31 @@ import { pixieProjectMemory } from "../src/shared/pixie-prompt.js";
 import { PixieRpc } from "../src/core/pixie/pixie-rpc.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
-import { CANVAS_ACTIONS, CANVAS_TOOLS, CANVAS_SKILLS, PIXIE_DEFAULT_TOOLS, canvasToolName, canvasToolCommand, canvasCommand, type CanvasAction, type CanvasCommand } from "../src/shared/pixie-tools.js";
+import {
+  CANVAS_ACTIONS,
+  CANVAS_TOOLS,
+  CANVAS_SKILLS,
+  PIXIE_DEFAULT_TOOLS,
+  canvasToolName,
+  canvasToolCommand,
+  canvasCommand,
+  type CanvasAction,
+  type CanvasCommand,
+} from "../src/shared/pixie-tools.js";
 
 test("each canvas operation has a scoped native schema and cannot be redirected by arguments", () => {
   assert.equal(CANVAS_TOOLS.length, Object.keys(CANVAS_ACTIONS).length);
-  assert.equal(new Set(CANVAS_TOOLS.map(tool => tool.name)).size, CANVAS_TOOLS.length);
+  assert.equal(new Set(CANVAS_TOOLS.map((tool) => tool.name)).size, CANVAS_TOOLS.length);
   for (const tool of CANVAS_TOOLS) {
     assert.ok(!Object.hasOwn(tool.parameters.properties, "action"));
     assert.equal(tool.parameters.additionalProperties, false);
   }
   const validate = (action: CanvasAction, args: Parameters<typeof validateToolArguments>[1]["arguments"]) => {
-    const tool = CANVAS_TOOLS.find(tool => tool.action === action)!;
-    return canvasToolCommand(action, validateToolArguments(tool, { type: "toolCall", id: "call", name: tool.name, arguments: args }));
+    const tool = CANVAS_TOOLS.find((tool) => tool.action === action)!;
+    return canvasToolCommand(
+      action,
+      validateToolArguments(tool, { type: "toolCall", id: "call", name: tool.name, arguments: args }),
+    );
   };
   assert.deepEqual(validate("inspect", {}), { action: "inspect" });
   assert.throws(() => validate("newSession", {}), /context/);
@@ -37,12 +50,21 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
   assert.equal(validate("delegate", { ...work, newSession: true }).newSession, true);
   for (const extra of [{ taskId: "t" }, { context: "c" }, { sessionPath: "p", nodeId: "n" }, { branch: true }])
     assert.throws(() => canvasToolCommand("delegate", { ...work, newSession: true, ...extra }), /newSession/);
-  assert.equal(validate("delegate", { ...work, sessionPath: "/project/history.jsonl", nodeId: "turn:abc" }).nodeId, "turn:abc");
+  assert.equal(
+    validate("delegate", { ...work, sessionPath: "/project/history.jsonl", nodeId: "turn:abc" }).nodeId,
+    "turn:abc",
+  );
   assert.throws(() => validate("delegate", { ...work, nodeId: "turn:abc" }), /Validation failed/);
   for (const extra of [{}, { nodeId: null }, { nodeId: "n", context: "c" }, { nodeId: "n", taskId: "t" }])
-    assert.throws(() => canvasToolCommand("delegate", { ...work, sessionPath: "/project/history.jsonl", ...extra }), /only target/);
+    assert.throws(
+      () => canvasToolCommand("delegate", { ...work, sessionPath: "/project/history.jsonl", ...extra }),
+      /only target/,
+    );
   assert.equal(validate("delegate", { context: "c", text: "work", purpose: "why", acceptance: "proof" }).nodeId, null);
-  assert.equal(validate("delegate", { taskId: "t", text: "work", purpose: "why", acceptance: "proof" }).nodeId, undefined);
+  assert.equal(
+    validate("delegate", { taskId: "t", text: "work", purpose: "why", acceptance: "proof" }).nodeId,
+    undefined,
+  );
   assert.throws(() => canvasToolCommand("inspect", { action: "delete" }), /Unexpected argument/);
   assert.throws(() => validate("minimap", { context: "c", enabled: true, text: "unused" }), /text/);
 });
@@ -58,25 +80,43 @@ test("canvas commands reject unknown actions, missing context and malformed atta
   assert.equal(canvasCommand({ action: "delegate", taskId: "task-1" }).nodeId, undefined);
 });
 
-test("a concurrent Pixie send cannot take over the current turn's canvas", async t => {
-  const home = mkdtempSync(join(tmpdir(), "pixie-canvas-owner-")), previous = process.env.PIX_HOME;
+test("a concurrent Pixie send cannot take over the current turn's canvas", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "pixie-canvas-owner-")),
+    previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
-  t.after(() => { if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous; rmSync(home, { recursive: true, force: true }); });
-  const runtime = new PixieRuntime(() => {}, () => ({}));
+  t.after(() => {
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
   const snapshot = {} as SessionSnapshot;
   t.mock.method(runtime, "ensure", async () => snapshot);
   t.mock.method(runtime as any, "snapshot", async () => snapshot);
   let entered!: () => void, release!: () => void;
-  const started = new Promise<void>(resolve => { entered = resolve; });
-  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   t.mock.method(runtime["rpc"], "request", async (...[command]: Parameters<PixieRpc["request"]>) => {
-    if (command.type === "prompt") { entered(); await gate; }
+    if (command.type === "prompt") {
+      entered();
+      await gate;
+    }
     return {};
   });
   const first = runtime.send({ text: "first" }, async () => "window-a");
   await started;
   assert.equal(runtime.busy, true);
-  await assert.rejects(runtime.send({ text: "second" }, async () => "window-b"), /already answering/);
+  await assert.rejects(
+    runtime.send({ text: "second" }, async () => "window-b"),
+    /already answering/,
+  );
   assert.equal(await runtime["rpc"]["canvas"]!({ action: "inspect" }), "window-a");
   release();
   runtime["onWireEvent"]({ type: "agent_settled" });
@@ -85,15 +125,21 @@ test("a concurrent Pixie send cannot take over the current turn's canvas", async
   await assert.rejects(async () => runtime["rpc"]["canvas"]!({ action: "inspect" }), /no live canvas/);
 });
 
-test("the real Pi subprocess loads skills on demand, preserves core tools and resets auxiliary tools next turn", { timeout: 60_000 }, async t => {
-  const home = mkdtempSync(join(tmpdir(), "pixie-canvas-"));
-  const previousHome = process.env.PIX_HOME;
-  process.env.PIX_HOME = home;
-  const agentDir = join(home, "agent"); mkdirSync(agentDir);
-  const index = join(home, "index.md");
-  writeFileSync(index, "archive page fixture");
-  const extension = join(home, "faux.mjs");
-  writeFileSync(extension, `
+test(
+  "the real Pi subprocess loads skills on demand, preserves core tools and resets auxiliary tools next turn",
+  { timeout: 60_000 },
+  async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "pixie-canvas-"));
+    const previousHome = process.env.PIX_HOME;
+    process.env.PIX_HOME = home;
+    const agentDir = join(home, "agent");
+    mkdirSync(agentDir);
+    const index = join(home, "index.md");
+    writeFileSync(index, "archive page fixture");
+    const extension = join(home, "faux.mjs");
+    writeFileSync(
+      extension,
+      `
     import { getCurrentSystemMessage, getCurrentTools } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
     import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
     export default pi => {
@@ -111,7 +157,7 @@ test("the real Pi subprocess loads skills on demand, preserves core tools and re
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
-          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map(tool => tool.name).sort())})) throw new Error('Unexpected active tool set: ' + names.join(','));
+          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Unexpected active tool set: ' + names.join(','));
           const section = getCurrentSystemMessage(context.messages)?.sections?.preamble;
           if (!section?.includes('<project_memory>') || !section.includes(${JSON.stringify(index)})) throw new Error('Missing project memory section');
           return fauxAssistantMessage([fauxToolCall("read", { path: ${JSON.stringify(index)} })], { stopReason: "toolUse" });
@@ -124,7 +170,7 @@ test("the real Pi subprocess loads skills on demand, preserves core tools and re
         fauxAssistantMessage([fauxToolCall("canvas_skill", { name: "canvas-editing" })], { stopReason: "toolUse" }),
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
-          const expected = ${JSON.stringify([...PIXIE_DEFAULT_TOOLS.map(tool => tool.name), ...CANVAS_SKILLS.find(s => s.name === "canvas-editing")!.actions.map(canvasToolName)].sort())};
+          const expected = ${JSON.stringify([...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), ...CANVAS_SKILLS.find((s) => s.name === "canvas-editing")!.actions.map(canvasToolName)].sort())};
           if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error('Skill activated incorrect tools: ' + names);
           const result = context.messages.findLast(m => m.role === 'toolResult');
           if (!JSON.stringify(result).includes('Drafts and direct session editing')) throw new Error('Skill instructions missing');
@@ -145,56 +191,86 @@ test("the real Pi subprocess loads skills on demand, preserves core tools and re
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
-          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map(tool => tool.name).sort())})) throw new Error('Auxiliary tools leaked into the next turn: ' + names);
+          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Auxiliary tools leaked into the next turn: ' + names);
           const section = getCurrentSystemMessage(context.messages)?.sections?.preamble;
           if (!section?.includes(${JSON.stringify(index)})) throw new Error('Lost startup memory');
           return fauxAssistantMessage('Core tools restored.');
         }
       ]);
     }
-  `);
-  const commands: CanvasCommand[] = [];
-  let indexes = [index], memoryLoads = 0;
-  const rpc = new PixieRpc(async command => {
-    commands.push(command);
-    if (command.action === "delete") throw new Error("The branch is running");
-    return command.action === "inspect" ? { context: "fixture", nodes: [{ id: "turn:root" }] } : { submitted: true, nodeId: "turn:new" };
-  }, { projectContext: async () => { memoryLoads++; return { host: "local", cwd: home, memory: pixieProjectMemory(indexes.map(path => ({ path, text: "archive fixture", truncated: false }))) }; } });
-  t.after(async () => {
-    await rpc.stop();
-    if (previousHome === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previousHome;
-    rmSync(home, { recursive: true, force: true });
-  });
-  await rpc.start(home, { PI_CODING_AGENT_DIR: agentDir, PIX_HOME: home, PI_OFFLINE: "1" }, { extensions: [extension], noSkills: true, noPromptTemplates: true });
-  await rpc.request({ type: "set_model", provider: "faux", modelId: "canvas-test" });
-  const events: any[] = [];
-  rpc.onEvent(event => events.push(event));
-  assert.match(await nextTurn("Hello."), /Archive available/);
-  indexes = [];
-  assert.match(await nextTurn("Continue in an empty project."), /Archive retained/);
-  indexes = [index];
-  await nextTurn("Create a canvas branch, then try deleting a busy node.");
-  assert.deepEqual(commands.map(command => command.action), ["inspect", "send", "label", "delete"], JSON.stringify(events.filter(event => event.type === "message_end")));
-  const results = events.filter(event => event.type === "tool_execution_end");
-  assert.equal(results.length, 7);
-  assert.match(JSON.stringify(results[3].result), /turn:new/);
-  assert.match(JSON.stringify(results[6].result), /branch is running/);
-  assert.equal(results[6].isError, true);
-  async function nextTurn(message: string) {
-    const nextSettled = new Promise<void>(resolve => {
-      const off = rpc.onEvent(event => { if (event.type === "agent_settled") { off(); resolve(); } });
+  `,
+    );
+    const commands: CanvasCommand[] = [];
+    let indexes = [index],
+      memoryLoads = 0;
+    const rpc = new PixieRpc(
+      async (command) => {
+        commands.push(command);
+        if (command.action === "delete") throw new Error("The branch is running");
+        return command.action === "inspect"
+          ? { context: "fixture", nodes: [{ id: "turn:root" }] }
+          : { submitted: true, nodeId: "turn:new" };
+      },
+      {
+        projectContext: async () => {
+          memoryLoads++;
+          return {
+            host: "local",
+            cwd: home,
+            memory: pixieProjectMemory(indexes.map((path) => ({ path, text: "archive fixture", truncated: false }))),
+          };
+        },
+      },
+    );
+    t.after(async () => {
+      await rpc.stop();
+      if (previousHome === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previousHome;
+      rmSync(home, { recursive: true, force: true });
     });
-    await rpc.request({ type: "prompt", message });
-    await nextSettled;
-    return JSON.stringify(events.filter(e => e.type === "message_end").at(-1));
-  }
-  indexes = ["/second/index.md"];
-  assert.match(await nextTurn("Continue in the other project."), /Project memory retained/);
-  indexes = [];
-  assert.match(await nextTurn("An unrelated coordination question."), /Core tools restored/);
-  assert.equal(memoryLoads, 1);
-});
-
+    await rpc.start(
+      home,
+      { PI_CODING_AGENT_DIR: agentDir, PIX_HOME: home, PI_OFFLINE: "1" },
+      { extensions: [extension], noSkills: true, noPromptTemplates: true },
+    );
+    await rpc.request({ type: "set_model", provider: "faux", modelId: "canvas-test" });
+    const events: any[] = [];
+    rpc.onEvent((event) => events.push(event));
+    assert.match(await nextTurn("Hello."), /Archive available/);
+    indexes = [];
+    assert.match(await nextTurn("Continue in an empty project."), /Archive retained/);
+    indexes = [index];
+    await nextTurn("Create a canvas branch, then try deleting a busy node.");
+    assert.deepEqual(
+      commands.map((command) => command.action),
+      ["inspect", "send", "label", "delete"],
+      JSON.stringify(events.filter((event) => event.type === "message_end")),
+    );
+    const results = events.filter((event) => event.type === "tool_execution_end");
+    assert.equal(results.length, 7);
+    assert.match(JSON.stringify(results[3].result), /turn:new/);
+    assert.match(JSON.stringify(results[6].result), /branch is running/);
+    assert.equal(results[6].isError, true);
+    async function nextTurn(message: string) {
+      const nextSettled = new Promise<void>((resolve) => {
+        const off = rpc.onEvent((event) => {
+          if (event.type === "agent_settled") {
+            off();
+            resolve();
+          }
+        });
+      });
+      await rpc.request({ type: "prompt", message });
+      await nextSettled;
+      return JSON.stringify(events.filter((e) => e.type === "message_end").at(-1));
+    }
+    indexes = ["/second/index.md"];
+    assert.match(await nextTurn("Continue in the other project."), /Project memory retained/);
+    indexes = [];
+    assert.match(await nextTurn("An unrelated coordination question."), /Core tools restored/);
+    assert.equal(memoryLoads, 1);
+  },
+);
 
 test("canvas schema exposes opt-in details and rejects ignored address combinations", () => {
   assert.deepEqual(canvasCommand({ action: "inspect", include: ["models", "queue"] }).include, ["models", "queue"]);
@@ -208,7 +284,10 @@ test("canvas schema exposes opt-in details and rejects ignored address combinati
 });
 
 test("opening a known session requires its path and canvas context", () => {
-  assert.equal(canvasToolCommand("openSession", { context: "c", sessionPath: "/project/session.jsonl" }).sessionPath, "/project/session.jsonl");
+  assert.equal(
+    canvasToolCommand("openSession", { context: "c", sessionPath: "/project/session.jsonl" }).sessionPath,
+    "/project/session.jsonl",
+  );
   assert.throws(() => canvasCommand({ action: "sessions" }), /Unknown canvas action/);
   assert.equal(canvasToolCommand("inspect", { context: "c" }).context, "c");
   assert.throws(() => canvasToolCommand("openSession", { sessionPath: "/project/session.jsonl" }), /context/);

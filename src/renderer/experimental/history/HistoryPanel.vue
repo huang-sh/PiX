@@ -5,14 +5,7 @@ import { useI18n } from "vue-i18n";
 import { shortcutsBlocked } from "../../keyboard-shortcuts";
 import { relativeTimeUnit } from "../../lib/relative-time";
 import type { HistoryEntry } from "./store";
-import {
-  closePanel,
-  history,
-  lockIndex,
-  redoTo,
-  undoDepth,
-  undoTo,
-} from "./store";
+import { closePanel, history, lockIndex, redoTo, undoDepth, undoTo } from "./store";
 
 const { t } = useI18n();
 
@@ -118,7 +111,9 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
-  clock = setInterval(() => { now.value = Date.now(); }, 30_000);
+  clock = setInterval(() => {
+    now.value = Date.now();
+  }, 30_000);
 });
 
 onUnmounted(() => {
@@ -130,61 +125,58 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <div v-if="history.panelOpen" class="history-panel" :aria-label="t('history.panel.title')">
-    <div class="history-panel-head">
-      <strong class="history-panel-title">{{ t("history.panel.title") }}</strong>
-      <span class="history-panel-meta">
-        {{ t("history.panel.meta", { n: history.entries.length, depth: undoDepth() }) }}
-      </span>
-      <button
-        type="button"
-        class="history-panel-close"
-        :title="t('common.close')"
-        :aria-label="t('common.close')"
-        @click="closePanel()"
-      >
-        <X :size="14" />
-      </button>
-    </div>
-    <div class="history-panel-body">
-      <p v-if="history.entries.length === 0" class="history-panel-empty">
-        {{ t("history.panel.empty") }}
-      </p>
-      <template v-else>
-        <div
-          v-for="(row, idx) in rows"
-          :key="row.kind === 'separator' ? `sep-${idx}` : `entry-${row.entry!.id}`"
+      <div class="history-panel-head">
+        <strong class="history-panel-title">{{ t("history.panel.title") }}</strong>
+        <span class="history-panel-meta">
+          {{ t("history.panel.meta", { n: history.entries.length, depth: undoDepth() }) }}
+        </span>
+        <button
+          type="button"
+          class="history-panel-close"
+          :title="t('common.close')"
+          :aria-label="t('common.close')"
+          @click="closePanel()"
         >
-          <div v-if="row.kind === 'separator'" class="history-separator">
-            <span class="history-separator-line" />
-            <span class="history-separator-text">{{ row.label }}</span>
-            <span class="history-separator-line" />
+          <X :size="14" />
+        </button>
+      </div>
+      <div class="history-panel-body">
+        <p v-if="history.entries.length === 0" class="history-panel-empty">
+          {{ t("history.panel.empty") }}
+        </p>
+        <template v-else>
+          <div v-for="(row, idx) in rows" :key="row.kind === 'separator' ? `sep-${idx}` : `entry-${row.entry!.id}`">
+            <div v-if="row.kind === 'separator'" class="history-separator">
+              <span class="history-separator-line" />
+              <span class="history-separator-text">{{ row.label }}</span>
+              <span class="history-separator-line" />
+            </div>
+            <button
+              v-else
+              type="button"
+              class="history-row"
+              :class="{
+                'history-row-applied': row.applied,
+                'history-row-undone': !row.applied && !row.failed,
+                'history-row-locked': row.locked,
+                'history-row-lock': !row.entry!.undoable,
+                'history-row-failed': row.failed,
+              }"
+              :title="rowTitle(row)"
+              :disabled="!row.clickable"
+              @click="onRowClick(row)"
+            >
+              <span class="history-row-icon"><component :is="row.icon" :size="14" /></span>
+              <span class="history-row-label">{{ row.entry!.label }}</span>
+              <span class="history-row-time">{{ relative(row.entry!.time) }}</span>
+            </button>
           </div>
-          <button
-            v-else
-            type="button"
-            class="history-row"
-            :class="{
-              'history-row-applied': row.applied,
-              'history-row-undone': !row.applied && !row.failed,
-              'history-row-locked': row.locked,
-              'history-row-lock': !row.entry!.undoable,
-              'history-row-failed': row.failed,
-            }"
-            :title="rowTitle(row)"
-            :disabled="!row.clickable"
-            @click="onRowClick(row)"
-          >
-            <span class="history-row-icon"><component :is="row.icon" :size="14" /></span>
-            <span class="history-row-label">{{ row.entry!.label }}</span>
-            <span class="history-row-time">{{ relative(row.entry!.time) }}</span>
-          </button>
-        </div>
-      </template>
+        </template>
+      </div>
+      <div class="history-panel-foot">
+        {{ t("history.panel.footer") }}
+      </div>
     </div>
-    <div class="history-panel-foot">
-      {{ t("history.panel.footer") }}
-    </div>
-  </div>
   </Teleport>
 </template>
 

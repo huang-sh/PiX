@@ -9,8 +9,7 @@ export class PixieCdp extends Cdp {
     this.until = until;
     this.artifacts = artifacts;
     this.on("notification", (message) => {
-      if (message.method === "Runtime.exceptionThrown")
-        this.errors.push(message.params.exceptionDetails);
+      if (message.method === "Runtime.exceptionThrown") this.errors.push(message.params.exceptionDetails);
     });
   }
 
@@ -30,11 +29,7 @@ export class PixieCdp extends Cdp {
         const x = left + width / 2, y = top + height / 2;
         return width && height && el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
       })()`);
-      const stable =
-        point &&
-        previous &&
-        Math.abs(point.x - previous.x) < 1 &&
-        Math.abs(point.y - previous.y) < 1;
+      const stable = point && previous && Math.abs(point.x - previous.x) < 1 && Math.abs(point.y - previous.y) < 1;
       previous = point;
       return stable ? point : null;
     });

@@ -84,13 +84,54 @@ onMounted(refresh);
 </template>
 
 <style scoped>
-.remote-subheading { margin: 0; padding: 16px 18px 4px; color: var(--text); }
-.remote-hint { margin: 0; padding: 10px 18px 16px; color: var(--muted); font-size: var(--font-size-caption); }
-.remote-deployed-row { display: flex; align-items: center; gap: 12px; padding: 13px 18px; border-top: 1px solid var(--border); color: var(--text); }
-.remote-deployed-row > svg { flex: none; color: var(--muted); }
-.remote-deployed-main { display: grid; gap: 2px; min-width: 0; flex: 1; }
-.remote-deployed-path { color: var(--muted); font-size: var(--font-size-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.remote-deployed-state { color: var(--muted); font-size: var(--font-size-caption); }
-.remote-deployed-state[data-connected="true"] { color: var(--accent-strong); }
-.remote-deployed-side { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--font-size-caption); }
+.remote-subheading {
+  margin: 0;
+  padding: 16px 18px 4px;
+  color: var(--text);
+}
+.remote-hint {
+  margin: 0;
+  padding: 10px 18px 16px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.remote-deployed-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+.remote-deployed-row > svg {
+  flex: none;
+  color: var(--muted);
+}
+.remote-deployed-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.remote-deployed-path {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-deployed-state {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.remote-deployed-state[data-connected="true"] {
+  color: var(--accent-strong);
+}
+.remote-deployed-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
 </style>

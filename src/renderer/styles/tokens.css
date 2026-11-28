@@ -2,12 +2,12 @@
   color-scheme: light;
   --panel-header-height: 48px;
   /* Native screen fonts, with explicit CJK fallbacks; no network font download. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
-    "Noto Sans CJK SC", "Noto Sans SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas,
-    "Liberation Mono", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei",
-    "Noto Sans CJK SC", "Noto Sans SC", monospace;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono:
+    ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", monospace;
   --font-size-micro: 11px;
   --font-size-caption: 12px;
   --font-size-small: 13px;
@@ -31,4 +31,6 @@
   line-height: 1.5;
 }
 /* Density changes spacing, not the size of text people need to read. */
-:root[data-density="compact"] { --panel-header-height: 42px; }
+:root[data-density="compact"] {
+  --panel-header-height: 42px;
+}

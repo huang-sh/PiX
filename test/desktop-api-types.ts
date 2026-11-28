@@ -1,5 +1,13 @@
 import type { DesktopRouteMap } from "../src/shared/desktop-routes.js";
-import type { DesktopApi, DesktopRoute, PromptImage, RuntimeModel, SessionHistoryWindow, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
+import type {
+  DesktopApi,
+  DesktopRoute,
+  PromptImage,
+  RuntimeModel,
+  SessionHistoryWindow,
+  SessionSnapshot,
+  SessionSummary,
+} from "../src/shared/types.js";
 
 // Checked by npm run typecheck; never executed. Invalid calls must remain compile errors.
 async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
@@ -7,7 +15,9 @@ async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
   const sessions: SessionSummary[] = await api.invoke("session.list");
   const current: SessionSnapshot | undefined = await api.invoke("session.snapshot");
   const page: SessionHistoryWindow = await api.invoke("session.branchWindow", {
-    session: "session.jsonl", limit: 40, bytes: 4 << 20,
+    session: "session.jsonl",
+    limit: 40,
+    bytes: 4 << 20,
   });
   const sent: SessionSnapshot = await api.invoke("pixie.send", { text: "Hello" });
   const imageOnly: SessionSnapshot = await api.invoke("pixie.send", { images: [image] });
@@ -68,8 +78,8 @@ async function checkDesktopRoutes(api: DesktopApi, image: PromptImage) {
   api.invoke(uncertainRoute);
   // @ts-expect-error a union route cannot accept the wrong variant's payload
   api.invoke(uncertainRoute, { path: "session.jsonl" });
-  const correlated: ["session.open", { path: string }] | ["pixie.stop"] = Math.random() > 0.5
-    ? ["session.open", { path: "session.jsonl" }] : ["pixie.stop"];
+  const correlated: ["session.open", { path: string }] | ["pixie.stop"] =
+    Math.random() > 0.5 ? ["session.open", { path: "session.jsonl" }] : ["pixie.stop"];
   const unionResult: SessionSnapshot | void = await api.invoke(...correlated);
   void unionResult;
   void [wrongResult, missingSession, cancelledSnapshot, models];

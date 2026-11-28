@@ -14,7 +14,10 @@ export const useCanvasStore = defineStore("canvas", {
     executing: false,
   }),
   actions: {
-    register(handler: (command: CanvasCommand) => Promise<unknown>, revealNode?: (id: string, openChat?: boolean) => Promise<void>) {
+    register(
+      handler: (command: CanvasCommand) => Promise<unknown>,
+      revealNode?: (id: string, openChat?: boolean) => Promise<void>,
+    ) {
       this.handler = markRaw(handler);
       this.revealNode = revealNode;
       return () => {
@@ -32,13 +35,19 @@ export const useCanvasStore = defineStore("canvas", {
         await nextTick();
         if (!this.handler) throw new Error("The canvas is not available yet");
         return await this.handler(command);
-      } finally { this.executing = false; }
+      } finally {
+        this.executing = false;
+      }
     },
     // Runs a host request and reports its outcome back under the same id.
     respond(request: CanvasRequest) {
       return this.execute(request.command).then(
-        result => desktop.invoke("canvas.respond", { id: request.id, result: JSON.parse(JSON.stringify(result)) }),
-        error => desktop.invoke("canvas.respond", { id: request.id, error: error instanceof Error ? error.message : String(error) }),
+        (result) => desktop.invoke("canvas.respond", { id: request.id, result: JSON.parse(JSON.stringify(result)) }),
+        (error) =>
+          desktop.invoke("canvas.respond", {
+            id: request.id,
+            error: error instanceof Error ? error.message : String(error),
+          }),
       );
     },
   },

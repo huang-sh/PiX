@@ -9,20 +9,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import {
-  basename,
-  dirname,
-  extname,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
-import type {
-  DirectoryListing,
-  FileDocument,
-  FileNode,
-} from "../shared/types.js";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import type { DirectoryListing, FileDocument, FileNode } from "../shared/types.js";
 
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 export const MAX_BINARY_PREVIEW_BYTES = 20 * 1024 * 1024;
@@ -56,13 +44,11 @@ export class WorkspaceService {
     if (!root) throw new Error("Open a project first");
     const target = resolve(root, p),
       r = relative(root, target);
-    if (r === ".." || r.startsWith(`..${sep}`))
-      throw new Error("Path escapes project");
+    if (r === ".." || r.startsWith(`..${sep}`)) throw new Error("Path escapes project");
     const realRoot = realpathSync(root),
       resolved = realpathSync(existsSync(target) ? target : dirname(target)),
       real = relative(realRoot, resolved);
-    if (real === ".." || real.startsWith(`..${sep}`))
-      throw new Error("Path escapes project through a symbolic link");
+    if (real === ".." || real.startsWith(`..${sep}`)) throw new Error("Path escapes project through a symbolic link");
     return target;
   }
   tree(p = "") {
@@ -94,9 +80,7 @@ export class WorkspaceService {
       .flatMap((name): FileNode[] => {
         const entry = join(target, name);
         try {
-          return statSync(entry).isDirectory()
-            ? [{ name, path: entry.split(sep).join("/"), kind: "directory" }]
-            : [];
+          return statSync(entry).isDirectory() ? [{ name, path: entry.split(sep).join("/"), kind: "directory" }] : [];
         } catch {
           return [];
         }

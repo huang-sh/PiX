@@ -17,8 +17,11 @@ const wrap = (obj, name, label) => {
   const orig = obj[name];
   obj[name] = async function (...args) {
     const t = performance.now();
-    try { return await orig.apply(this, args); }
-    finally { phases.set(label, (phases.get(label) ?? 0) + performance.now() - t); }
+    try {
+      return await orig.apply(this, args);
+    } finally {
+      phases.set(label, (phases.get(label) ?? 0) + performance.now() - t);
+    }
   };
 };
 const GraphFiles = gf.GraphFiles.prototype;
@@ -28,10 +31,19 @@ wrap(GraphFiles, "countMainLines", "countMainLines");
 wrap(GraphFiles, "readBranch", "readBranch (hydration parse)");
 
 let events = 0;
-const runtime = new GraphRuntime(home, join(file, ".."), () => { events++; }, async () => {});
+const runtime = new GraphRuntime(
+  home,
+  join(file, ".."),
+  () => {
+    events++;
+  },
+  async () => {},
+);
 wrap(runtime.main, "openAt", "openAt (SDK session runtime)");
 runtime.main["sessionServicesOptions"] = (pi, cwd) => ({
-  cwd, agentDir: home, settingsManager: pi.SettingsManager.inMemory({}),
+  cwd,
+  agentDir: home,
+  settingsManager: pi.SettingsManager.inMemory({}),
   resourceLoaderOptions: { additionalExtensionPaths: [], noExtensions: true },
 });
 
@@ -42,10 +54,14 @@ const tSnap = performance.now();
 runtime.snapshot();
 const snapMs = performance.now() - tSnap;
 
-let last = events, lastChange = performance.now();
+let last = events,
+  lastChange = performance.now();
 while (performance.now() - lastChange < 1500 && performance.now() - t0 < 180000) {
-  await new Promise(r => setTimeout(r, 200));
-  if (events !== last) { last = events; lastChange = performance.now(); }
+  await new Promise((r) => setTimeout(r, 200));
+  if (events !== last) {
+    last = events;
+    lastChange = performance.now();
+  }
 }
 const tClose = performance.now();
 await runtime.close();
@@ -56,6 +72,11 @@ console.log("open(total)              ", Math.round(openMs), "ms");
 for (const [k, v] of phases) console.log("  ", k.padEnd(36), Math.round(v), "ms");
 console.log("   ", "(unattributed: SDK main parse + snapshot build)".padEnd(36), Math.round(sdkParse), "ms");
 console.log("snapshot() after open    ", Math.round(snapMs), "ms");
-console.log("hydration settle         ", Math.round(performance.now() - t0 - closeMs), "ms  (notify events:", events + ")");
+console.log(
+  "hydration settle         ",
+  Math.round(performance.now() - t0 - closeMs),
+  "ms  (notify events:",
+  events + ")",
+);
 console.log("close                    ", Math.round(closeMs), "ms");
 process.exit(0);

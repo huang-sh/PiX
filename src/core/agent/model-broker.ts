@@ -19,14 +19,8 @@ export const brokerModelKey = (model: { provider: string; id: string; type?: str
   `${model.provider}\0${model.id}${model.type && model.type !== "chat" ? `\0${model.type}` : ""}`;
 
 export function brokerOptions(input: unknown) {
-  const source = input && typeof input === "object"
-    ? input as Record<string, unknown>
-    : {};
-  return Object.fromEntries(
-    optionNames.flatMap((name) =>
-      source[name] === undefined ? [] : [[name, source[name]]],
-    ),
-  );
+  const source = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  return Object.fromEntries(optionNames.flatMap((name) => (source[name] === undefined ? [] : [[name, source[name]]])));
 }
 
 export function brokerEvent(event: any) {
@@ -117,11 +111,18 @@ export class BrokerModelStream implements AsyncIterable<any> {
 
   fail(message: string, aborted = false) {
     if (this.model.type === "image" || this.model.type === "classifier") {
-      this.push({ type: "result", result: {
-        api: this.model.api, provider: this.model.provider, model: this.model.id,
-        ...(this.model.type === "image" ? { output: [] } : { answers: {} }),
-        stopReason: aborted ? "aborted" : "error", errorMessage: message, timestamp: Date.now(),
-      } });
+      this.push({
+        type: "result",
+        result: {
+          api: this.model.api,
+          provider: this.model.provider,
+          model: this.model.id,
+          ...(this.model.type === "image" ? { output: [] } : { answers: {} }),
+          stopReason: aborted ? "aborted" : "error",
+          errorMessage: message,
+          timestamp: Date.now(),
+        },
+      });
       return;
     }
     this.push({

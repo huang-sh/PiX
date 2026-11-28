@@ -6,7 +6,24 @@ import { projectId } from "../../shared/types.js";
 import type { MainController } from "../controller.js";
 
 /** Desktop routes of one view: local files it opens, its project selection, and the dialogs it answers. */
-export function createAppRoutes(view: Pick<MainController, "configure" | "dialogs" | "platform" | "pool" | "project" | "projectBundle" | "projectGroups" | "registry" | "remotePool" | "remoteClient" | "settings" | "viewRequest" | "workspace">) {
+export function createAppRoutes(
+  view: Pick<
+    MainController,
+    | "configure"
+    | "dialogs"
+    | "platform"
+    | "pool"
+    | "project"
+    | "projectBundle"
+    | "projectGroups"
+    | "registry"
+    | "remotePool"
+    | "remoteClient"
+    | "settings"
+    | "viewRequest"
+    | "workspace"
+  >,
+) {
   return {
     "ui.respond": async (v) => {
       if (v.projectId) {
@@ -17,7 +34,7 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
       return view.dialogs.respond(v.id, v.value);
     },
     "ui.pending": async () => {
-      return [...view.dialogs.list(), ...(await view.remotePool?.pendingDialogs() ?? [])];
+      return [...view.dialogs.list(), ...((await view.remotePool?.pendingDialogs()) ?? [])];
     },
     "app.revealSession": async (v) => {
       const record = view.projectGroups().find((record) => record.id === v.id);
@@ -27,7 +44,13 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
       if (remote?.kind === "ssh") throw new Error("SSH sessions cannot be shown in the local file manager");
       let path = session.path;
       if (remote?.kind === "wsl") {
-        if (process.platform !== "win32" || !remote.distro || /[\\/\x00]/.test(remote.distro) || !posix.isAbsolute(path) || /[\\\x00]/.test(path))
+        if (
+          process.platform !== "win32" ||
+          !remote.distro ||
+          /[\\/\x00]/.test(remote.distro) ||
+          !posix.isAbsolute(path) ||
+          /[\\\x00]/.test(path)
+        )
           throw new Error("Invalid WSL session path");
         path = `\\\\wsl.localhost\\${remote.distro}${posix.normalize(path).replaceAll("/", "\\")}`;
       } else {
@@ -46,10 +69,18 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
       if (view.project?.remote) throw new Error("Remote files cannot be opened with local applications");
       const href = v.href;
       let decoded: string;
-      try { decoded = decodeURIComponent(href); } catch { decoded = href; }
+      try {
+        decoded = decodeURIComponent(href);
+      } catch {
+        decoded = href;
+      }
       let url: URL | undefined;
       if (!/^[a-zA-Z]:[\\/]/.test(decoded)) {
-        try { url = new URL(href); } catch { /* A relative or absolute filesystem path. */ }
+        try {
+          url = new URL(href);
+        } catch {
+          /* A relative or absolute filesystem path. */
+        }
       }
       if (url && url.protocol !== "file:") throw new Error("Expected a file link or filesystem path");
       let path = url ? fileURLToPath(url) : decoded;
@@ -64,7 +95,9 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
         try {
           const relative = view.workspace.safe(input.replace(/^[/\\]+/, ""));
           if (existsSync(relative)) return relative;
-        } catch { /* No project-relative alternative; keep the absolute path. */ }
+        } catch {
+          /* No project-relative alternative; keep the absolute path. */
+        }
         return path;
       };
       // Parse before decoding so an encoded colon remains a filename character.
@@ -74,8 +107,9 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
         // :digits filenames; Windows must never probe alternate data streams.
         if (process.platform === "win32") path = path.slice(0, -suffix[0].length);
         else {
-          try { statSync(resolvePath(path)); }
-          catch (error) {
+          try {
+            statSync(resolvePath(path));
+          } catch (error) {
             if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
             path = path.slice(0, -suffix[0].length);
           }
@@ -99,11 +133,8 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
       return;
     },
     "app.openProject": async (v) => {
-      const record = view.settings.projectHistory().find(
-        (item) => item.id === v.id,
-      );
-      if (!record || record.project.remote)
-        throw new Error("Local project is not in the project history");
+      const record = view.settings.projectHistory().find((item) => item.id === v.id);
+      if (!record || record.project.remote) throw new Error("Local project is not in the project history");
       // The remote workspace stays pooled; its host keeps serving it.
       view.configure(record.project.path);
       return view.projectBundle();
@@ -114,19 +145,22 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
         throw new Error("The open project cannot be removed from the list");
       const slot = view.pool.slot(id);
       const revision = slot?.activityRevision;
-      if (slot && slot.client.connected && await view.pool.slotBusy(slot))
-        throw new Error("Stop the running sessions and shell commands or disconnect the remote workspace before removing this project");
+      if (slot && slot.client.connected && (await view.pool.slotBusy(slot)))
+        throw new Error(
+          "Stop the running sessions and shell commands or disconnect the remote workspace before removing this project",
+        );
       if (request !== view.viewRequest || view.pool.slot(id) !== slot || slot?.activityRevision !== revision)
         throw new Error("Remote workspace activity changed. Retry removing this project.");
-      if (view.registry.hasBusy(id))
-        throw new Error("Stop the running sessions before removing this project");
+      if (view.registry.hasBusy(id)) throw new Error("Stop the running sessions before removing this project");
       // Pooled hosts and live entries would write the forgotten project back
       // into the history through their events; they go with the entry.
       if (slot) {
         const connected = slot.client.connected;
         const stopped = await view.pool.dropIdleSlot(slot);
         if (connected && !stopped)
-          throw new Error("The remote workspace did not confirm shutdown. Reconnect or disconnect it before removing this project.");
+          throw new Error(
+            "The remote workspace did not confirm shutdown. Reconnect or disconnect it before removing this project.",
+          );
       }
       if (request !== view.viewRequest || view.pool.slot(id))
         throw new Error("Remote workspace changed. Retry removing this project.");
@@ -141,12 +175,13 @@ export function createAppRoutes(view: Pick<MainController, "configure" | "dialog
     "app.bootstrap": async () => {
       if (view.project?.remote && !view.remoteClient) {
         const { path, remote } = view.project;
-        return remote.kind === "ssh" ? view.pool.connectSsh(remote.host, path) : view.pool.connectWsl(remote.distro, path);
+        return remote.kind === "ssh"
+          ? view.pool.connectSsh(remote.host, path)
+          : view.pool.connectWsl(remote.distro, path);
       }
       if (view.remoteClient) return view.pool.activeBootstrap();
       const last = view.settings.bundle().app.lastProject;
-      if (last && existsSync(last) && resolve(last) !== view.project?.path)
-        view.configure(last);
+      if (last && existsSync(last) && resolve(last) !== view.project?.path) view.configure(last);
       return view.projectBundle();
     },
     "app.pickProject": async () => {

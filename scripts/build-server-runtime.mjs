@@ -16,14 +16,17 @@ if (result.error) throw result.error;
 
 const expected = new Set();
 const prefix = "TSFILE: ";
-const output = result.stdout.split(/\r?\n/).filter(line => {
-  if (!line.startsWith(prefix)) return true;
-  const file = relative(dist, line.slice(prefix.length));
-  if (file && file !== ".." && !file.startsWith(`..${sep}`) && !isAbsolute(file)) {
-    for (let path = file; path !== "."; path = dirname(path)) expected.add(path);
-  }
-  return false;
-}).join("\n");
+const output = result.stdout
+  .split(/\r?\n/)
+  .filter((line) => {
+    if (!line.startsWith(prefix)) return true;
+    const file = relative(dist, line.slice(prefix.length));
+    if (file && file !== ".." && !file.startsWith(`..${sep}`) && !isAbsolute(file)) {
+      for (let path = file; path !== "."; path = dirname(path)) expected.add(path);
+    }
+    return false;
+  })
+  .join("\n");
 process.stdout.write(output);
 process.stderr.write(result.stderr);
 

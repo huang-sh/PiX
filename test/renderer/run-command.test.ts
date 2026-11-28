@@ -25,10 +25,14 @@ it("dispatches every app command and sends dynamic commands to the selected chat
   const session = useSessionStore();
   const layout = useLayoutStore();
   const workspace = useWorkspaceStore();
-  session.current = { session: { path: "session.jsonl", name: "Test" }, projection: {
-    activeNodeId: "turn:user", nodes: [{ id: "turn:user", userEntryId: "user" }],
-    messages: [{ role: "assistant", text: "Answer" }],
-  } } as any;
+  session.current = {
+    session: { path: "session.jsonl", name: "Test" },
+    projection: {
+      activeNodeId: "turn:user",
+      nodes: [{ id: "turn:user", userEntryId: "user" }],
+      messages: [{ role: "assistant", text: "Answer" }],
+    },
+  } as any;
   const control = vi.spyOn(session, "control").mockResolvedValue({ path: "export.html" } as never);
   const prompt = vi.spyOn(session, "promptAt").mockResolvedValue(undefined);
   const effects = ["importSession", "refresh", "create", "loadCommands"] as const;
@@ -38,15 +42,29 @@ it("dispatches every app command and sends dynamic commands to the selected chat
   const copy = vi.spyOn(window.pix!, "copy").mockResolvedValue(undefined);
   const deps = { requestRename: vi.fn().mockResolvedValue(undefined), requestCompact: vi.fn(), closeSettings: vi.fn() };
   let run!: (name: string) => Promise<void>;
-  const wrapper = mount(defineComponent({ setup() {
-    run = createRunCommand(deps).runCommand;
-    return () => null;
-  } }), { global: { plugins: [i18n] } });
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        run = createRunCommand(deps).runCommand;
+        return () => null;
+      },
+    }),
+    { global: { plugins: [i18n] } },
+  );
   for (const { name } of APP_COMMANDS) {
     control.mockClear();
     await run(name);
     expect(prompt, name).not.toHaveBeenCalled();
-    const action = ({ export: "exportHtml", share: "exportHtml", session: "stats", fork: "fork", clone: "clone", reload: "reload" } as Record<string, string>)[name];
+    const action = (
+      {
+        export: "exportHtml",
+        share: "exportHtml",
+        session: "stats",
+        fork: "fork",
+        clone: "clone",
+        reload: "reload",
+      } as Record<string, string>
+    )[name];
     if (action) expect(control, name).toHaveBeenCalledWith(expect.objectContaining({ action }));
     if (["settings", "model", "thinking", "scoped-models", "hotkeys", "trust", "login", "logout"].includes(name))
       expect(layout.screen, name).toBe("settings");

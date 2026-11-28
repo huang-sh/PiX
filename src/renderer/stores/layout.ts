@@ -8,14 +8,7 @@ import type { SessionImage } from "../../shared/types";
 import { sessionImageUrl } from "../lib/session-images";
 import { useNoticeStore } from "./notice";
 
-export type ContentSection =
-  | "home"
-  | "files"
-  | "browser"
-  | "changes"
-  | "terminal"
-  | "output"
-  | "events";
+export type ContentSection = "home" | "files" | "browser" | "changes" | "terminal" | "output" | "events";
 export type ContentTab = Exclude<ContentSection, "home">;
 type GraphRunState = NonNullable<SessionSnapshot["graph"]>["runs"][number];
 
@@ -113,11 +106,16 @@ export const useLayoutStore = defineStore("layout", {
       const pixieSessionWidth = this.layout.widths.pixieSession;
       if (!Number.isFinite(pixieSessionWidth) || (pixieSessionWidth ?? 0) <= 0) delete this.layout.widths.pixieSession;
       const sprite = this.layout.pixieSprite;
-      if (!sprite || !Number.isFinite(sprite.left) || !Number.isFinite(sprite.top))
-        this.layout.pixieSprite = undefined;
+      if (!sprite || !Number.isFinite(sprite.left) || !Number.isFinite(sprite.top)) this.layout.pixieSprite = undefined;
       const pixieSize = this.layout.pixieSize;
-      if (!pixieSize || !Number.isFinite(pixieSize.width) || !Number.isFinite(pixieSize.height)
-        || pixieSize.width <= 0 || pixieSize.height <= 0) this.layout.pixieSize = undefined;
+      if (
+        !pixieSize ||
+        !Number.isFinite(pixieSize.width) ||
+        !Number.isFinite(pixieSize.height) ||
+        pixieSize.width <= 0 ||
+        pixieSize.height <= 0
+      )
+        this.layout.pixieSize = undefined;
       if (!this.layout.navigatorPinned) this.layout.collapsed.navigator = true;
       if (version < 5) {
         this.layout.version = 5;
@@ -212,7 +210,7 @@ export const useLayoutStore = defineStore("layout", {
       await this.setCollapsed("chat", false);
     },
     closeChatColumn(nodeId: string) {
-      this.chatColumns = this.chatColumns.filter(id => id !== nodeId);
+      this.chatColumns = this.chatColumns.filter((id) => id !== nodeId);
       delete this.chatColumnParents[nodeId];
       delete this.chatColumnComposers[nodeId];
       this.settleChatWidth();
@@ -265,7 +263,7 @@ export const useLayoutStore = defineStore("layout", {
           this.closeChatColumn(id);
           continue;
         }
-        const run = runs.find(run => `pending:${run.runId}` === id);
+        const run = runs.find((run) => `pending:${run.runId}` === id);
         if (run?.nodeId && nodeIds.has(run.nodeId)) this.advanceChatColumn(id, run.nodeId);
         else if (run && run.status !== "running") {
           // A settled run carries no pending of its own; the parent comes from
@@ -273,8 +271,7 @@ export const useLayoutStore = defineStore("layout", {
           const parent = run.pending?.parentNodeId ?? this.chatColumnParents[id];
           if (parent && nodeIds.has(parent)) this.advanceChatColumn(id, parent);
           else this.closeChatColumn(id);
-        } else if (run?.pending?.parentNodeId)
-          this.chatColumnParents[id] = run.pending.parentNodeId;
+        } else if (run?.pending?.parentNodeId) this.chatColumnParents[id] = run.pending.parentNodeId;
         else if (!run) this.closeChatColumn(id);
       }
       this.settleChatWidth();

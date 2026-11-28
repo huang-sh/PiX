@@ -50,8 +50,7 @@ export class ModelBrokerOverlay {
   async replace(modelRuntime: any, providers: Set<string>, models: BrokerModel[]): Promise<void> {
     const overlays = this.overlays.get(modelRuntime);
     if (overlays)
-      for (const provider of [...overlays])
-        if (!providers.has(provider)) await this.strip(modelRuntime, provider);
+      for (const provider of [...overlays]) if (!providers.has(provider)) await this.strip(modelRuntime, provider);
     this.providers = providers;
     this.models = models;
     await this.apply(modelRuntime);
@@ -71,7 +70,9 @@ export class ModelBrokerOverlay {
         // A host with its own login (pi CLI, env, or deployed credentials)
         // serves that provider directly; the desktop brokers only the rest.
         if (await modelRuntime.checkAuth(provider)) local.add(provider);
-      } catch { /* unreachable credentials fall back to the broker */ }
+      } catch {
+        /* unreachable credentials fall back to the broker */
+      }
     }
     this.localCredentialProviders = local;
     for (const provider of this.providers) {
@@ -123,7 +124,11 @@ export class ModelBrokerOverlay {
     // Best-effort: a provider the SDK cannot fully restore still reaches the
     // broker on the next catalog sync.
     await modelRuntime.removeRuntimeApiKey(provider).catch(() => {});
-    try { modelRuntime.unregisterProvider(provider); } catch { /* see above */ }
+    try {
+      modelRuntime.unregisterProvider(provider);
+    } catch {
+      /* see above */
+    }
   }
 
   private route(

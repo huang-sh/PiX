@@ -12,7 +12,7 @@ import type { SettingsBundle } from "../../src/shared/types";
 enableAutoUnmount(afterEach);
 afterEach(() => vi.restoreAllMocks());
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 360));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 360));
 
 async function openPixieSettings(stored: SettingsBundle) {
   const pinia = createPinia();
@@ -32,8 +32,7 @@ async function openPixieSettings(stored: SettingsBundle) {
       return structuredClone(stored);
     }
     if (route === "pixie.reload") return [];
-    if (route === "pixie.previewPrompt")
-      return { text: `PREVIEW ${JSON.stringify(input)}` };
+    if (route === "pixie.previewPrompt") return { text: `PREVIEW ${JSON.stringify(input)}` };
     return [];
   });
   const layout = useLayoutStore();
@@ -47,8 +46,16 @@ async function openPixieSettings(stored: SettingsBundle) {
 it("saves the customized prompt as a complete snapshot and reloads the idle agent", async () => {
   i18n.global.locale.value = "en";
   const stored = {
-    app: { language: "en", theme: "light", density: "comfortable", personas: [{ name: "reviewer", text: "Review carefully." }] },
-    piGlobal: {}, piProject: {}, effective: {}, paths: {},
+    app: {
+      language: "en",
+      theme: "light",
+      density: "comfortable",
+      personas: [{ name: "reviewer", text: "Review carefully." }],
+    },
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
   } as unknown as SettingsBundle;
   const { wrapper, invoke } = await openPixieSettings(stored);
 
@@ -69,16 +76,28 @@ it("saves the customized prompt as a complete snapshot and reloads the idle agen
   await wrapper.get('[data-pixie-edit="docs"]').trigger("click");
   await wrapper.get("[data-pixie-prompt-docs]").setValue("Notes.");
   await settle();
-  expect(invoke).toHaveBeenCalledWith("pixie.previewPrompt",
-    { identity: "My Pixie.", rules: "Always cite files.", docs: "Notes.", full: undefined });
+  expect(invoke).toHaveBeenCalledWith("pixie.previewPrompt", {
+    identity: "My Pixie.",
+    rules: "Always cite files.",
+    docs: "Notes.",
+    full: undefined,
+  });
   expect(wrapper.get("[data-pixie-prompt-preview]").text()).toContain("PREVIEW");
 });
 
 it("keeps unsaved prompt edits when an unrelated settings row saves", async () => {
   i18n.global.locale.value = "en";
   const stored = {
-    app: { language: "en", theme: "light", density: "comfortable", pixie: { prompt: { identity: "Saved." }, sprite: true } },
-    piGlobal: {}, piProject: {}, effective: {}, paths: {},
+    app: {
+      language: "en",
+      theme: "light",
+      density: "comfortable",
+      pixie: { prompt: { identity: "Saved." }, sprite: true },
+    },
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
   } as unknown as SettingsBundle;
   const { wrapper } = await openPixieSettings(stored);
   await wrapper.get('[data-pixie-edit="identity"]').trigger("click");
@@ -99,7 +118,10 @@ it("adopts a prompt changed by another writer", async () => {
   i18n.global.locale.value = "en";
   const stored = {
     app: { language: "en", theme: "light", density: "comfortable" },
-    piGlobal: {}, piProject: {}, effective: {}, paths: {},
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
   } as unknown as SettingsBundle;
   const { wrapper, layout } = await openPixieSettings(stored);
   expect(wrapper.find("textarea").exists()).toBe(false);
@@ -119,10 +141,15 @@ it("full replacement saves only the verbatim text and resets everything together
   i18n.global.locale.value = "en";
   const stored = {
     app: {
-      language: "en", theme: "light", density: "comfortable",
+      language: "en",
+      theme: "light",
+      density: "comfortable",
       pixie: { prompt: { identity: "Old identity.", rules: "Old rules." } },
     },
-    piGlobal: {}, piProject: {}, effective: {}, paths: {},
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
   } as unknown as SettingsBundle;
   const { wrapper } = await openPixieSettings(stored);
   expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe("Old identity.");
@@ -141,11 +168,13 @@ it("full replacement saves only the verbatim text and resets everything together
   expect((wrapper.get("[data-pixie-prompt-full-mode]").element as HTMLInputElement).checked).toBe(false);
 });
 
-
 it("edits one section at a time and cancels without changing saved settings", async () => {
   const stored = {
     app: { language: "en", pixie: { prompt: { rules: "Saved rules." } } },
-    piGlobal: {}, piProject: {}, effective: {}, paths: {},
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
   } as unknown as SettingsBundle;
   const { wrapper } = await openPixieSettings(stored);
   expect(wrapper.find("textarea").exists()).toBe(false);

@@ -12,8 +12,11 @@ export function routeRemoteEvent(event: DesktopEvent, slot: RemoteSlot, host: Re
   const project = slot.project;
   if (event.type === "ui.request" || event.type === "ui.dismiss") {
     const id = projectId(project);
-    host.emit(event.type === "ui.request" ? { ...event, payload: { ...event.payload, projectId: id } }
-      : { ...event, payload: { ...event.payload, projectId: id } });
+    host.emit(
+      event.type === "ui.request"
+        ? { ...event, payload: { ...event.payload, projectId: id } }
+        : { ...event, payload: { ...event.payload, projectId: id } },
+    );
     return;
   }
   const viewed = host.view.project();
@@ -22,12 +25,13 @@ export function routeRemoteEvent(event: DesktopEvent, slot: RemoteSlot, host: Re
     const payload = event.payload;
     // A host's history uses host-local project ids; only this workspace's
     // rows belong to the slot, never to the project currently on screen.
-    const sessions = payload.sessions ?? payload.projects?.find(record =>
-      !record.project.remote && sameHostPath(record.project.path, project.path))?.sessions;
+    const sessions =
+      payload.sessions ??
+      payload.projects?.find((record) => !record.project.remote && sameHostPath(record.project.path, project.path))
+        ?.sessions;
     if (sessions) host.rememberProject(sessions, project);
     if (payload.current) host.rememberSnapshot(project, payload.current);
-    if (sessions || payload.current)
-      host.emit({ type: "sessions", payload: { projects: host.projectGroups() } });
+    if (sessions || payload.current) host.emit({ type: "sessions", payload: { projects: host.projectGroups() } });
     if (!active) return;
     if (payload.deletedPath) {
       if (payload.deletedPath === slot.activePath) {

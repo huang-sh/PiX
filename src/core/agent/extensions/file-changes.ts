@@ -24,7 +24,7 @@ export function pixFileChangesExtension(getSessionFile: () => string | undefined
 }
 
 function fileChangesFactory(getSessionFile: () => string | undefined): ExtensionFactory {
-  return async pi => {
+  return async (pi) => {
     const tracker = new FileChangeTracker();
     // Match the installed SDK's path rules, including Windows shell paths, ~ and @ prefixes.
     const { resolveToCwd } = await toolPathUtils();
@@ -37,15 +37,25 @@ function fileChangesFactory(getSessionFile: () => string | undefined): Extension
       try {
         const session = getSessionFile();
         if (!session) return;
-        await tracker.before(event.toolCallId, resolveToCwd(input.path, ctx.cwd), ctx.cwd, session, ctx.sessionManager.getBranch() as RawSessionEntry[]);
-      } catch (error) { ctx.ui.notify(`File change tracking: ${String(error)}`, "warning"); }
+        await tracker.before(
+          event.toolCallId,
+          resolveToCwd(input.path, ctx.cwd),
+          ctx.cwd,
+          session,
+          ctx.sessionManager.getBranch() as RawSessionEntry[],
+        );
+      } catch (error) {
+        ctx.ui.notify(`File change tracking: ${String(error)}`, "warning");
+      }
     });
     pi.on("tool_result", async (event, ctx) => {
       try {
         const path = typeof event.input.path === "string" ? resolveToCwd(event.input.path, ctx.cwd) : "";
         const change = await tracker.after(event.toolCallId, path, event.isError);
         if (change) pi.appendEntry(FILE_CHANGE_CUSTOM_TYPE, change);
-      } catch (error) { ctx.ui.notify(`File change tracking: ${String(error)}`, "warning"); }
+      } catch (error) {
+        ctx.ui.notify(`File change tracking: ${String(error)}`, "warning");
+      }
     });
     pi.on("agent_settled", () => tracker.clear());
     pi.on("session_shutdown", () => tracker.clear());

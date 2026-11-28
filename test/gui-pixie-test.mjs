@@ -23,11 +23,15 @@ const canvasWorkspace = join(testHome, "workspace");
 mkdirSync(canvasWorkspace, { recursive: true });
 writeFileSync(join(canvasWorkspace, "README.md"), "# Pixie link preview\n");
 mkdirSync(join(agentDir, "extensions"), { recursive: true });
-writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "canvas-test",
-  conversationArchive: { enabled: false } }));
+writeFileSync(
+  join(agentDir, "settings.json"),
+  JSON.stringify({ defaultProvider: "faux", defaultModel: "canvas-test", conversationArchive: { enabled: false } }),
+);
 // A real model/tool loop, entirely offline: Pixie controls the actual renderer,
 // while graph agents answer normally through their own runtime instances.
-writeFileSync(join(agentDir, "extensions", "canvas-test.js"), `
+writeFileSync(
+  join(agentDir, "extensions", "canvas-test.js"),
+  `
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
 export default pi => {
   const faux = fauxProvider({ models: [{ id: "canvas-test", contextWindow: 128000 }] });
@@ -70,7 +74,8 @@ export default pi => {
   };
   faux.setResponses([respond]);
 }
-`);
+`,
+);
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 
@@ -79,7 +84,12 @@ const retry = async (fn, timeout = 15_000) => {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
-    try { return await fn(); } catch (cause) { error = cause; await new Promise(r => setTimeout(r, 150)); }
+    try {
+      return await fn();
+    } catch (cause) {
+      error = cause;
+      await new Promise((r) => setTimeout(r, 150));
+    }
   }
   throw error;
 };
@@ -97,8 +107,22 @@ class PixieCdp extends Cdp {
   }
   async rightClick(x, y) {
     await this.mouse("mouseMoved", x, y);
-    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", pointerType: "mouse", clickCount: 1 });
-    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", pointerType: "mouse", clickCount: 1 });
+    await this.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x,
+      y,
+      button: "right",
+      pointerType: "mouse",
+      clickCount: 1,
+    });
+    await this.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x,
+      y,
+      button: "right",
+      pointerType: "mouse",
+      clickCount: 1,
+    });
   }
   async shot(name) {
     await this.screenshot(join(artifacts, name));
@@ -108,7 +132,10 @@ class PixieCdp extends Cdp {
 let stderr = "";
 async function launch() {
   const port = 9900 + Math.floor(Math.random() * 90);
-  const { child, stop } = launchElectron(root, { userDataDir: join(testHome, "electron"), port, binary: electron,
+  const { child, stop } = launchElectron(root, {
+    userDataDir: join(testHome, "electron"),
+    port,
+    binary: electron,
     cwd: root,
     env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: canvasWorkspace, PI_OFFLINE: "1" },
     windowsHide: true,
@@ -136,7 +163,8 @@ async function launch() {
   }
 }
 
-const spriteRect = (cdp) => cdp.evaluate(`(() => {
+const spriteRect = (cdp) =>
+  cdp.evaluate(`(() => {
   const el = document.querySelector("[data-pixie-sprite]");
   if (!el) return null;
   const r = el.getBoundingClientRect();
@@ -145,7 +173,8 @@ const spriteRect = (cdp) => cdp.evaluate(`(() => {
 const spriteSrc = (cdp) => cdp.evaluate(`document.querySelector("[data-pixie-sprite] img")?.getAttribute("src")`);
 const cardVisible = (cdp) => cdp.evaluate(`document.querySelector("[data-pixie-card]")?.checkVisibility() === true`);
 const previewToggle = '[data-action="pixie-toggle-preview"]';
-const previewIs = (cdp, open) => cdp.evaluate(`(() => {
+const previewIs = (cdp, open) =>
+  cdp.evaluate(`(() => {
   const button = document.querySelector('${previewToggle}');
   const paintedNodes = [...document.querySelectorAll('#graph-panel .prompt-node')]
     .some(node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
@@ -163,16 +192,18 @@ async function clickPreviewToggle(cdp) {
       const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
       return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
     })()`);
-    if (!point) throw new Error('Canvas preview toggle is not reachable');
+    if (!point) throw new Error("Canvas preview toggle is not reachable");
     return point;
   });
   await cdp.click(button.x, button.y);
 }
-const cardRect = cdp => cdp.evaluate(`(() => {
+const cardRect = (cdp) =>
+  cdp.evaluate(`(() => {
   const r = document.querySelector('[data-pixie-card]').getBoundingClientRect();
   return { left:r.left, top:r.top, width:r.width, height:r.height, right:r.right, bottom:r.bottom };
 })()`);
-const pixieColumns = cdp => cdp.evaluate(`(() => {
+const pixieColumns = (cdp) =>
+  cdp.evaluate(`(() => {
   const panels = {
     activity: '.activity-bar', conversations: '#pixie-session-panel', chat: '#pixie-chat-panel',
     graph: '[data-pixie-preview]', tools: '#content-panel',
@@ -191,9 +222,11 @@ const pixieColumns = cdp => cdp.evaluate(`(() => {
     projectBrowserVisible: document.querySelector('#navigator-panel')?.checkVisibility() === true,
     ...Object.fromEntries(Object.entries(panels).map(([name, selector]) => [name, bounds(document.querySelector(selector))])) };
 })()`);
-const canvasWidths = cdp => cdp.evaluate(`['#navigator-panel', '#graph-panel', '#chat-panel', '#content-panel']
+const canvasWidths = (cdp) =>
+  cdp.evaluate(`['#navigator-panel', '#graph-panel', '#chat-panel', '#content-panel']
   .map(selector => document.querySelector(selector).getBoundingClientRect().width)`);
-const setTools = (cdp, open) => cdp.evaluate(`(() => {
+const setTools = (cdp, open) =>
+  cdp.evaluate(`(() => {
   const button = document.querySelector('[data-action="tool-panel"]');
   if ((button.getAttribute('aria-expanded') === 'true') !== ${open}) button.click();
 })()`);
@@ -203,12 +236,23 @@ async function expectPrimaryChat(cdp, viewport, toolsOpen, previewOpen = true) {
     const columns = await pixieColumns(cdp);
     const { activity, conversations, chat, graph, tools } = columns;
     const ordered = [activity, conversations, chat, ...(previewOpen ? [graph] : []), ...(toolsOpen ? [tools] : [])];
-    if (columns.viewport !== viewport || columns.projectBrowserVisible || graph.visible !== previewOpen || !await previewIs(cdp, previewOpen)
-      || (previewOpen && (Math.abs(graph.left - chat.right) > 2 || chat.width <= graph.width || graph.width < 259))
-      || columns.toolsAnimating || chat.width < 389
-      || (toolsOpen ? tools.width < 219 || columns.toolsOpacity < 0.99 : tools.width > 1)
-      || !ordered.every((region, index) => region.visible && region.width > 0
-        && region.right <= viewport + 1 && (!index || region.left >= ordered[index - 1].right - 1)))
+    if (
+      columns.viewport !== viewport ||
+      columns.projectBrowserVisible ||
+      graph.visible !== previewOpen ||
+      !(await previewIs(cdp, previewOpen)) ||
+      (previewOpen && (Math.abs(graph.left - chat.right) > 2 || chat.width <= graph.width || graph.width < 259)) ||
+      columns.toolsAnimating ||
+      chat.width < 389 ||
+      (toolsOpen ? tools.width < 219 || columns.toolsOpacity < 0.99 : tools.width > 1) ||
+      !ordered.every(
+        (region, index) =>
+          region.visible &&
+          region.width > 0 &&
+          region.right <= viewport + 1 &&
+          (!index || region.left >= ordered[index - 1].right - 1),
+      )
+    )
       throw new Error(`Pixie chat did not have the primary column: ${JSON.stringify(columns)}`);
     return columns;
   });
@@ -224,34 +268,57 @@ async function checkFloatingTaskList(cdp, baseline) {
   await retry(async () => {
     const { card, chat, graph } = await pixieColumns(cdp);
     const inset = card && chat.right - card.right;
-    if (!card?.visible || card.width < 100 || card.width > 280 || inset < 1 || inset > 32 || card.left < chat.left
-      || card.top - chat.top < 1 || card.top - chat.top > 96 || card.bottom > chat.bottom + 1
-      || Math.abs(chat.width - baseline.chat.width) > 2 || Math.abs(graph.width - baseline.graph.width) > 2
-      || Math.abs(graph.left - baseline.graph.left) > 2
-      || await cdp.evaluate(`document.querySelector('${selector}').getAttribute('aria-expanded')`) !== 'true')
-      throw new Error(`The task list did not float at the top right of Pixie chat: ${JSON.stringify({ card, chat, graph,
-        beforeChat: baseline.chat.width, beforeGraph: baseline.graph.width })}`);
+    if (
+      !card?.visible ||
+      card.width < 100 ||
+      card.width > 280 ||
+      inset < 1 ||
+      inset > 32 ||
+      card.left < chat.left ||
+      card.top - chat.top < 1 ||
+      card.top - chat.top > 96 ||
+      card.bottom > chat.bottom + 1 ||
+      Math.abs(chat.width - baseline.chat.width) > 2 ||
+      Math.abs(graph.width - baseline.graph.width) > 2 ||
+      Math.abs(graph.left - baseline.graph.left) > 2 ||
+      (await cdp.evaluate(`document.querySelector('${selector}').getAttribute('aria-expanded')`)) !== "true"
+    )
+      throw new Error(
+        `The task list did not float at the top right of Pixie chat: ${JSON.stringify({
+          card,
+          chat,
+          graph,
+          beforeChat: baseline.chat.width,
+          beforeGraph: baseline.graph.width,
+        })}`,
+      );
   });
   await cdp.evaluate(`document.querySelector('${selector}').focus()`);
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-mode="pixie"]')
-      && document.querySelector('${selector}').getAttribute('aria-expanded') === 'false')`)))
+    if (
+      !(await cdp.evaluate(`Boolean(document.querySelector('[data-mode="pixie"]')
+      && document.querySelector('${selector}').getAttribute('aria-expanded') === 'false')`))
+    )
       throw new Error("Escape did not close the task list while keeping Pixie mode open");
   });
   await cdp.click(button.x, button.y);
   await retry(async () => {
-    if (!(await pixieColumns(cdp)).card?.visible)
-      throw new Error("The Tasks button did not reopen its card");
+    if (!(await pixieColumns(cdp)).card?.visible) throw new Error("The Tasks button did not reopen its card");
   });
   await cdp.click(button.x, button.y);
   await retry(async () => {
-    if ((await pixieColumns(cdp)).card?.visible)
-      throw new Error("The Tasks button did not close its card");
+    if ((await pixieColumns(cdp)).card?.visible) throw new Error("The Tasks button did not close its card");
   });
 }
-const spriteCenter = (cdp) => cdp.evaluate(`(() => {
+const spriteCenter = (cdp) =>
+  cdp.evaluate(`(() => {
   const r = document.querySelector("[data-pixie-sprite]").getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 })()`);
@@ -288,11 +355,13 @@ try {
   if (initial.right > 40 || initial.bottom < 62 || initial.bottom > 90 || Math.round(initial.width) !== 96)
     throw new Error(`sprite not parked above the graph controls: ${JSON.stringify(initial)}`);
   results.defaultCorner = true;
-  if (!(await cdp.evaluate(`(() => new Promise(resolve => {
+  if (
+    !(await cdp.evaluate(`(() => new Promise(resolve => {
     const img = document.querySelector("[data-pixie-sprite] img");
     const done = () => resolve(img.complete && img.naturalWidth === 256);
     if (img.complete) done(); else { img.onload = done; img.onerror = done; setTimeout(done, 3000); }
-  }))()`)))
+  }))()`))
+  )
     throw new Error("sprite webp did not decode");
   results.decodedWebp = true;
   await retry(async () => {
@@ -305,13 +374,18 @@ try {
   const canvasBeforePixie = await canvasWidths(cdp);
   const center = await spriteCenter(cdp);
   await cdp.click(center.x, center.y);
-  await retry(async () => { if (!(await cardVisible(cdp))) throw new Error("card did not open"); });
+  await retry(async () => {
+    if (!(await cardVisible(cdp))) throw new Error("card did not open");
+  });
   results.clickOpensCard = true;
   if (!(await spriteSrc(cdp)).endsWith("wave.webp")) throw new Error(`no wave on summon: ${await spriteSrc(cdp)}`);
   results.summonWaves = true;
   await cdp.shot("gui-pixie-wave.png");
   await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1600, height: 850, deviceScaleFactor: 1, mobile: false,
+    width: 1600,
+    height: 850,
+    deviceScaleFactor: 1,
+    mobile: false,
   });
   const chatOnly = await expectPrimaryChat(cdp, 1600, false, false);
   results.previewDefaultsClosed = true;
@@ -327,16 +401,22 @@ try {
   results.previewCanOpenAndCloseManually = true;
   await clickPreviewToggle(cdp);
   await checkFloatingTaskList(cdp, await expectPrimaryChat(cdp, 1600, true));
-  if (!(await cdp.evaluate(`(() => {
+  if (
+    !(await cdp.evaluate(`(() => {
     const list = document.querySelector('[data-pixie-tasks]');
     return !list?.checkVisibility() && !list?.querySelector('[data-pixie-task]')
       && !document.querySelector('#navigator-panel')?.checkVisibility();
-  })()`))) throw new Error("A fresh Pixie conversation showed the project browser or task rows");
+  })()`))
+  )
+    throw new Error("A fresh Pixie conversation showed the project browser or task rows");
   results.primaryChatWide = true;
   await cdp.shot("gui-pixie-workbench.png");
 
   await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1080, height: 800, deviceScaleFactor: 1, mobile: false,
+    width: 1080,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false,
   });
   await checkFloatingTaskList(cdp, await expectPrimaryChat(cdp, 1080, true));
   await cdp.shot("gui-pixie-workbench-narrow.png");
@@ -345,7 +425,10 @@ try {
   results.floatingTaskListStaysTopRightWithoutReflow = true;
 
   await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1600, height: 850, deviceScaleFactor: 1, mobile: false,
+    width: 1600,
+    height: 850,
+    deviceScaleFactor: 1,
+    mobile: false,
   });
   await expectPrimaryChat(cdp, 1600, false);
   const originalCard = await retry(async () => {
@@ -377,26 +460,29 @@ try {
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: virtualKey });
   const savedWidth = originalCard.width + dragBy + direction * 10;
   await retry(async () => {
-    if (Math.abs((await cardRect(cdp)).width - savedWidth) > 1)
-      throw new Error("Pixie keyboard resize failed");
+    if (Math.abs((await cardRect(cdp)).width - savedWidth) > 1) throw new Error("Pixie keyboard resize failed");
   });
   results.chatPanelResizable = true;
   await cdp.shot("gui-pixie-chat-resized.png");
   const summonedAt = await spriteCenter(cdp);
   await cdp.click(summonedAt.x, summonedAt.y);
-  await retry(async () => { if (await cardVisible(cdp)) throw new Error("sprite did not return to Canvas"); });
+  await retry(async () => {
+    if (await cardVisible(cdp)) throw new Error("sprite did not return to Canvas");
+  });
   await cdp.send("Emulation.clearDeviceMetricsOverride");
   results.clickCollapses = true;
   const pixieModeButton = '[data-action="activity-pixie"]';
   const canvasModeButton = '[data-action="activity-canvas"]';
   await cdp.evaluate(`document.querySelector('${pixieModeButton}').click()`);
-  await retry(async () => { if (!(await cardVisible(cdp))) throw new Error('activity icon did not select Pixie mode'); });
+  await retry(async () => {
+    if (!(await cardVisible(cdp))) throw new Error("activity icon did not select Pixie mode");
+  });
   await cdp.evaluate(`document.querySelector('${pixieModeButton}').click()`);
-  if (!(await cardVisible(cdp))) throw new Error('reselecting Pixie left Pixie mode');
+  if (!(await cardVisible(cdp))) throw new Error("reselecting Pixie left Pixie mode");
   await cdp.evaluate(`document.querySelector('${canvasModeButton}').click()`);
   await retry(async () => {
-    if (await cardVisible(cdp) || !(await cdp.evaluate(`Boolean(document.querySelector('[data-mode="canvas"]'))`)))
-      throw new Error('activity icon did not select Canvas mode');
+    if ((await cardVisible(cdp)) || !(await cdp.evaluate(`Boolean(document.querySelector('[data-mode="canvas"]'))`)))
+      throw new Error("activity icon did not select Canvas mode");
     const restored = await canvasWidths(cdp);
     if (restored.some((width, index) => Math.abs(width - canvasBeforePixie[index]) > 1))
       throw new Error(`Visiting Pixie changed Canvas panel widths: ${canvasBeforePixie} → ${restored}`);
@@ -410,7 +496,8 @@ try {
   await cdp.mouse("mouseMoved", center.x + 120, center.y - 80, { buttons: 1 });
   await cdp.mouse("mouseReleased", center.x + 120, center.y - 80);
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]").style.left)`))) throw new Error("not pinned");
+    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]").style.left)`)))
+      throw new Error("not pinned");
   });
   if (await cardVisible(cdp)) throw new Error("drag opened the card");
   results.dragPins = true;
@@ -444,10 +531,14 @@ try {
   })()`);
   await new Promise((resolve) => setTimeout(resolve, 150));
   await cdp.evaluate(`document.querySelector("[data-pixie-sprite]").click()`);
-  await retry(async () => { if (!(await cardVisible(cdp))) throw new Error("guard outlived the cancelled drag"); });
+  await retry(async () => {
+    if (!(await cardVisible(cdp))) throw new Error("guard outlived the cancelled drag");
+  });
   results.cancelledDragGuard = true;
   await cdp.evaluate(`document.querySelector("[data-pixie-sprite]").click()`);
-  await retry(async () => { if (await cardVisible(cdp)) throw new Error("card stuck open"); });
+  await retry(async () => {
+    if (await cardVisible(cdp)) throw new Error("card stuck open");
+  });
 
   // Reduced motion swaps every mood for its static poster.
   await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
@@ -471,7 +562,7 @@ try {
   });
   await cdp.evaluate(`document.querySelector('.settings-back').click()`);
   await retry(async () => {
-    if (await cdp.evaluate(`Boolean(document.querySelector(".settings-page"))`) || await spriteRect(cdp))
+    if ((await cdp.evaluate(`Boolean(document.querySelector(".settings-page"))`)) || (await spriteRect(cdp)))
       throw new Error("sprite still shown after turning it off");
   });
   results.settingHides = true;
@@ -479,7 +570,10 @@ try {
   const enableBox = await openSpriteToggle(cdp);
   await cdp.click(enableBox.x, enableBox.y);
   await retry(async () => {
-    if (!(await cdp.evaluate(`document.querySelector('[data-setting-path="pixie.sprite"] input').checked`)) || await spriteRect(cdp))
+    if (
+      !(await cdp.evaluate(`document.querySelector('[data-setting-path="pixie.sprite"] input').checked`)) ||
+      (await spriteRect(cdp))
+    )
       throw new Error("sprite was not enabled or is visible over settings");
   });
   const clearReachable = await cdp.evaluate(`(() => {
@@ -492,7 +586,9 @@ try {
   results.clearButtonUnobstructed = true;
   await cdp.shot("gui-pixie-settings.png");
   await cdp.evaluate(`document.querySelector('.settings-back').click()`);
-  await retry(async () => { if (!(await spriteRect(cdp))) throw new Error("sprite not restored in the workbench"); });
+  await retry(async () => {
+    if (!(await spriteRect(cdp))) throw new Error("sprite not restored in the workbench");
+  });
   results.settingRestores = true;
 
   // Right-click opens the function menu; the settings entry jumps straight
@@ -500,7 +596,8 @@ try {
   const menuAt = await spriteCenter(cdp);
   await cdp.rightClick(menuAt.x, menuAt.y);
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-menu]"))`))) throw new Error("menu did not open");
+    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-menu]"))`)))
+      throw new Error("menu did not open");
   });
   results.menuOpens = true;
   await cdp.shot("gui-pixie-menu.png");
@@ -510,7 +607,8 @@ try {
   })()`);
   await cdp.click(settingsItem.x, settingsItem.y);
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-settings]"))`))) throw new Error("menu did not jump to pixie settings");
+    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-settings]"))`)))
+      throw new Error("menu did not jump to pixie settings");
   });
   results.menuJumpsToSettings = true;
   await cdp.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
@@ -534,8 +632,10 @@ try {
     const openAt = await spriteCenter(second.cdp);
     await second.cdp.click(openAt.x, openAt.y);
     await retry(async () => {
-      const saved = await second.cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').layout.widths.pixie`);
-      if (!(await cardVisible(second.cdp)) || Math.abs(saved-savedWidth)>1)
+      const saved = await second.cdp.evaluate(
+        `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').layout.widths.pixie`,
+      );
+      if (!(await cardVisible(second.cdp)) || Math.abs(saved - savedWidth) > 1)
         throw new Error("chat did not reopen with its preferred width after restart");
     });
     results.chatPanelReopensAfterRestart = true;
@@ -547,7 +647,8 @@ try {
     const hideAt = await spriteCenter(second.cdp);
     await second.cdp.rightClick(hideAt.x, hideAt.y);
     await retry(async () => {
-      if (!(await second.cdp.evaluate(`Boolean(document.querySelector("[data-pixie-menu]"))`))) throw new Error("menu did not open");
+      if (!(await second.cdp.evaluate(`Boolean(document.querySelector("[data-pixie-menu]"))`)))
+        throw new Error("menu did not open");
     });
     const hideItem = await second.cdp.evaluate(`(() => {
       const r = document.querySelector('[data-action="pixie-menu-hide"]').getBoundingClientRect();
@@ -555,7 +656,8 @@ try {
     })()`);
     await second.cdp.click(hideItem.x, hideItem.y);
     await retry(async () => {
-      if (await second.cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]"))`)) throw new Error("hide entry left the sprite shown");
+      if (await second.cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]"))`))
+        throw new Error("hide entry left the sprite shown");
     }, 8000);
     results.menuHides = true;
     const row = await openSpriteToggle(second.cdp);
@@ -566,10 +668,17 @@ try {
     }, 8000);
     results.spriteReenabled = true;
     await second.cdp.evaluate(`document.querySelector('${pixieModeButton}').click()`);
-    await retry(async () => { if (!(await cardVisible(second.cdp))) throw new Error('Pixie chat did not open'); });
-    await retry(async () => { if (!(await previewIs(second.cdp, false))) throw new Error('Canvas preview opened before the first canvas action'); });
-    await second.cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('canvas').execute({action:'inspect'})`);
-    if (!(await previewIs(second.cdp, false))) throw new Error('Inspecting the canvas opened the preview');
+    await retry(async () => {
+      if (!(await cardVisible(second.cdp))) throw new Error("Pixie chat did not open");
+    });
+    await retry(async () => {
+      if (!(await previewIs(second.cdp, false)))
+        throw new Error("Canvas preview opened before the first canvas action");
+    });
+    await second.cdp.evaluate(
+      `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('canvas').execute({action:'inspect'})`,
+    );
+    if (!(await previewIs(second.cdp, false))) throw new Error("Inspecting the canvas opened the preview");
     results.inspectKeepsPreviewClosed = true;
     const canvasResult = await second.cdp.evaluate(`(async () => {
       const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
@@ -580,13 +689,19 @@ try {
       return { sent, error: pixie.error, path: session.current?.session.path, nodes: session.current?.projection.nodes,
         messages: pixie.snapshot?.projection.messages.map(message => message.text) };
     })()`);
-    const rootNode = canvasResult.nodes?.find(node => node.label === "Created by Pixie");
-    if (!canvasResult.sent || !rootNode || canvasResult.nodes.some(node => node.hasError)
-      || canvasResult.nodes.filter(node => node.parentId === rootNode.id).length !== 2
-      || !canvasResult.messages.some(text => text.includes("Canvas integration complete.")))
+    const rootNode = canvasResult.nodes?.find((node) => node.label === "Created by Pixie");
+    if (
+      !canvasResult.sent ||
+      !rootNode ||
+      canvasResult.nodes.some((node) => node.hasError) ||
+      canvasResult.nodes.filter((node) => node.parentId === rootNode.id).length !== 2 ||
+      !canvasResult.messages.some((text) => text.includes("Canvas integration complete."))
+    )
       throw new Error(`Pixie did not operate the real canvas: ${JSON.stringify(canvasResult)}`);
     results.canvasCreatesNodesAndBranches = true;
-    await retry(async () => { if (!(await previewIs(second.cdp, true))) throw new Error('The direct canvas actions did not open the preview'); });
+    await retry(async () => {
+      if (!(await previewIs(second.cdp, true))) throw new Error("The direct canvas actions did not open the preview");
+    });
     results.directCanvasActionsOpenPreview = true;
     await retry(async () => {
       const list = await second.cdp.evaluate(`(() => {
@@ -594,11 +709,17 @@ try {
         return { visible: card?.checkVisibility(), rows: card?.querySelectorAll('[data-pixie-task]').length };
       })()`);
       if (list.visible || list.rows !== 0)
-        throw new Error(`Creating a canvas directly should keep the task list empty and closed: ${JSON.stringify(list)}`);
+        throw new Error(
+          `Creating a canvas directly should keep the task list empty and closed: ${JSON.stringify(list)}`,
+        );
     });
     results.directCanvasCreationDoesNotAddTask = true;
     await second.cdp.shot("gui-pixie-canvas.png");
-    if (await second.cdp.evaluate(`Boolean(document.querySelector('#graph-panel .graph-controls, #graph-panel .graph-footer'))`))
+    if (
+      await second.cdp.evaluate(
+        `Boolean(document.querySelector('#graph-panel .graph-controls, #graph-panel .graph-footer'))`,
+      )
+    )
       throw new Error("The Pixie preview showed the full Canvas workspace controls");
     const expand = await retry(async () => {
       const point = await second.cdp.evaluate(`(() => {
@@ -618,22 +739,29 @@ try {
         return { mode: p._s.get('layout').mode, path: p._s.get('session').current?.session.path,
           controls: document.querySelector('#graph-panel .graph-controls')?.checkVisibility() };
       })()`);
-      if (expanded.mode !== 'canvas' || !expanded.controls || expanded.path !== canvasResult.path)
-        throw new Error(`The expanded preview did not show the same canvas with full controls: ${JSON.stringify(expanded)}`);
+      if (expanded.mode !== "canvas" || !expanded.controls || expanded.path !== canvasResult.path)
+        throw new Error(
+          `The expanded preview did not show the same canvas with full controls: ${JSON.stringify(expanded)}`,
+        );
     });
     results.previewExpandsIntoFullCanvas = true;
     await second.cdp.evaluate(`document.querySelector('${pixieModeButton}').click()`);
     await retry(async () => {
       if (!(await cardVisible(second.cdp)) || !(await previewIs(second.cdp, false)))
-        throw new Error('Pixie did not reopen with the preview closed');
+        throw new Error("Pixie did not reopen with the preview closed");
     });
     await clickPreviewToggle(second.cdp);
-    await retry(async () => { if (!(await previewIs(second.cdp, true))) throw new Error('Preview did not open before Settings'); });
+    await retry(async () => {
+      if (!(await previewIs(second.cdp, true))) throw new Error("Preview did not open before Settings");
+    });
     // Settings gets the entire area beside the activity bar. Returning to
     // Pixie must preserve the running conversation, draft and preferred width.
     await second.cdp.evaluate(`window.__pixTest.settings()`);
     await second.cdp.send("Emulation.setDeviceMetricsOverride", {
-      width: 1080, height: 800, deviceScaleFactor: 1, mobile: false,
+      width: 1080,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
     });
     await second.cdp.evaluate(`(() => {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
@@ -641,24 +769,32 @@ try {
       p._s.get('pixie').draft.text='Draft survives Settings';
     })()`);
     await retry(async () => {
-      if (!(await second.cdp.evaluate(`(() => {
+      if (
+        !(await second.cdp.evaluate(`(() => {
         const page=document.querySelector('.settings-page');
         const rail=document.querySelector('.activity-bar').getBoundingClientRect();
         return page && !document.querySelector('[data-pixie-card]')?.checkVisibility()
           && Math.abs(page.getBoundingClientRect().left-rail.right)<1
           && Math.abs(page.getBoundingClientRect().right-innerWidth)<1
           && document.querySelector('[data-action="activity-pixie"]').getAttribute('aria-pressed')==='false';
-      })()`))) throw new Error("Settings did not occupy the full content area");
+      })()`))
+      )
+        throw new Error("Settings did not occupy the full content area");
     });
     await second.cdp.shot("gui-pixie-full-settings.png");
     await second.cdp.evaluate(`document.querySelector('[data-action="activity-pixie"]').click()`);
     await retry(async () => {
-      if (!(await cardVisible(second.cdp)) || !(await previewIs(second.cdp, true)) || (await cardRect(second.cdp)).width >= 800
-        || !(await second.cdp.evaluate(`(() => {
+      if (
+        !(await cardVisible(second.cdp)) ||
+        !(await previewIs(second.cdp, true)) ||
+        (await cardRect(second.cdp)).width >= 800 ||
+        !(await second.cdp.evaluate(`(() => {
           const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
           return p._s.get('layout').screen==='workbench' && p._s.get('layout').layout.widths.pixie===800
             && p._s.get('pixie').draft.text==='Draft survives Settings';
-        })()`))) throw new Error("Returning from Settings lost Pixie state");
+        })()`))
+      )
+        throw new Error("Returning from Settings lost Pixie state");
     });
     results.fullWidthSettingsPreservesPixie = true;
 
@@ -680,15 +816,19 @@ try {
         resolve({x:r.left+r.width/2,y:r.top+r.height/2});
       })));
     })()`);
-    await second.cdp.send('Input.dispatchMouseEvent', {
-      type:'mouseWheel', x:scrollRace.x, y:scrollRace.y, deltaX:0, deltaY:-500,
+    await second.cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: scrollRace.x,
+      y: scrollRace.y,
+      deltaX: 0,
+      deltaY: -500,
     });
     const scrolledUp = await retry(async () => {
-      const state=await second.cdp.evaluate(`(() => {
+      const state = await second.cdp.evaluate(`(() => {
         const root=document.querySelector('.pixie-messages');
         return {top:root.scrollTop,gap:root.scrollHeight-root.clientHeight-root.scrollTop};
       })()`);
-      if (state.gap<100) throw new Error('queued follow overrode wheel input: '+JSON.stringify(state));
+      if (state.gap < 100) throw new Error("queued follow overrode wheel input: " + JSON.stringify(state));
       return state;
     });
     await second.cdp.evaluate(`(() => {
@@ -696,9 +836,9 @@ try {
       const pixie=p._s.get('pixie'), item=pixie.activity.items[0];
       pixie.activity={...pixie.activity,items:[{...item,text:item.text+'later growth\\n'.repeat(100)}]};
     })()`);
-    await new Promise(resolve => setTimeout(resolve,100));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const heldTop = await second.cdp.evaluate(`document.querySelector('.pixie-messages').scrollTop`);
-    if (Math.abs(heldTop-scrolledUp.top)>2)
+    if (Math.abs(heldTop - scrolledUp.top) > 2)
       throw new Error(`streaming growth moved an unpinned reader: ${scrolledUp.top} → ${heldTop}`);
     await second.cdp.evaluate(`(() => {
       const root=document.querySelector('.pixie-messages');
@@ -715,10 +855,10 @@ try {
       const root=document.querySelector('.pixie-messages');
       return root.scrollHeight-root.clientHeight-root.scrollTop;
     })()`);
-    if (followedGap>=48) throw new Error(`returning to bottom did not restore follow: gap ${followedGap}`);
+    if (followedGap >= 48) throw new Error(`returning to bottom did not restore follow: gap ${followedGap}`);
     results.streamingScrollRaceRespectsUser = true;
 
-    await second.cdp.send('Emulation.setTouchEmulationEnabled', {enabled:true,maxTouchPoints:1});
+    await second.cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     const touchDownward = await second.cdp.evaluate(`(() => {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       const pixie=p._s.get('pixie'), root=document.querySelector('.pixie-messages');
@@ -729,21 +869,27 @@ try {
       const r=root.getBoundingClientRect();
       return {x:r.left+r.width/2,y:r.top+r.height/2};
     })()`);
-    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{...touchDownward,id:1}]});
-    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:touchDownward.x,y:touchDownward.y-120,id:1}]});
-    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
-    await new Promise(resolve => setTimeout(resolve,100));
+    await second.cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ ...touchDownward, id: 1 }],
+    });
+    await second.cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: touchDownward.x, y: touchDownward.y - 120, id: 1 }],
+    });
+    await second.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await new Promise((resolve) => setTimeout(resolve, 100));
     await second.cdp.evaluate(`(() => {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       const pixie=p._s.get('pixie'), item=pixie.activity.items[0];
       pixie.activity={...pixie.activity,items:[{...item,text:item.text+'touch newer later\\n'.repeat(100)}]};
     })()`);
-    await new Promise(resolve => setTimeout(resolve,100));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const touchDownwardGap = await second.cdp.evaluate(`(() => {
       const root=document.querySelector('.pixie-messages');
       return root.scrollHeight-root.clientHeight-root.scrollTop;
     })()`);
-    if (touchDownwardGap>=48)
+    if (touchDownwardGap >= 48)
       throw new Error(`bottom touch toward newer output stopped follow: gap ${touchDownwardGap}`);
     results.touchTowardNewerKeepsFollowing = true;
 
@@ -757,40 +903,47 @@ try {
       const r=root.getBoundingClientRect();
       return {x:r.left+r.width/2,y:r.top+r.height/2};
     })()`);
-    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[{...touchOlder,id:2}]});
-    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:touchOlder.x,y:touchOlder.y+120,id:2}]});
-    await second.cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+    await second.cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...touchOlder, id: 2 }] });
+    await second.cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: touchOlder.x, y: touchOlder.y + 120, id: 2 }],
+    });
+    await second.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     // Chromium applies touch momentum after touchEnd. Let it settle before
     // testing that later content growth preserves the resulting reading spot.
-    await new Promise(resolve => setTimeout(resolve,2000));
+    await new Promise((resolve) => setTimeout(resolve, 2000));
     const touchOlderState = await second.cdp.evaluate(`(() => {
       const root=document.querySelector('.pixie-messages');
       return {top:root.scrollTop,gap:root.scrollHeight-root.clientHeight-root.scrollTop};
     })()`);
-    if (touchOlderState.gap<100)
-      throw new Error('queued follow overrode touch toward older output: '+JSON.stringify(touchOlderState));
+    if (touchOlderState.gap < 100)
+      throw new Error("queued follow overrode touch toward older output: " + JSON.stringify(touchOlderState));
     await second.cdp.evaluate(`(() => {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       const pixie=p._s.get('pixie'), item=pixie.activity.items[0];
       pixie.activity={...pixie.activity,items:[{...item,text:item.text+'touch older later\\n'.repeat(100)}]};
     })()`);
-    await new Promise(resolve => setTimeout(resolve,100));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const touchOlderHeld = await second.cdp.evaluate(`(() => {
       const root=document.querySelector('.pixie-messages');
       return {top:root.scrollTop,gap:root.scrollHeight-root.clientHeight-root.scrollTop};
     })()`);
-    if (touchOlderHeld.gap<100)
-      throw new Error(`streaming growth repinned touch reader: ${JSON.stringify(touchOlderState)} → ${JSON.stringify(touchOlderHeld)}`);
-    await second.cdp.send('Emulation.setTouchEmulationEnabled', {enabled:false});
+    if (touchOlderHeld.gap < 100)
+      throw new Error(
+        `streaming growth repinned touch reader: ${JSON.stringify(touchOlderState)} → ${JSON.stringify(touchOlderHeld)}`,
+      );
+    await second.cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
     results.touchTowardOlderCancelsFollowing = true;
 
-    await second.cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('pixie').activity=undefined`);
+    await second.cdp.evaluate(
+      `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('pixie').activity=undefined`,
+    );
 
     const preferredWithoutTools = (await cardRect(second.cdp)).width;
     const previewWasOpen = await previewIs(second.cdp, true);
     await second.cdp.evaluate(`document.querySelector('[data-pixie-card] a[href="README.md"]').click()`);
     await retry(async () => {
-      const state=await second.cdp.evaluate(`(() => {
+      const state = await second.cdp.evaluate(`(() => {
         const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
         return {screen:p._s.get('layout').screen, section:p._s.get('layout').contentSection,
           fileOpen:p._s.get('workspace').tabs.some(tab => tab.path === 'README.md'),
@@ -799,28 +952,39 @@ try {
           previewWidth:document.querySelector('[data-pixie-preview]')?.getBoundingClientRect().width,
           collapsed:p._s.get('layout').layout.collapsed.content};
       })()`);
-      if (state.screen !== 'workbench' || state.section !== 'files' || state.collapsed
-        || !state.fileOpen || !(state.toolWidth >= 160) || state.toolOpacity < 0.99
-        || (previewWasOpen ? !(state.previewWidth >= 160) : state.previewWidth !== undefined))
-        throw new Error('Pixie file link did not reveal Tools: '+JSON.stringify(state));
+      if (
+        state.screen !== "workbench" ||
+        state.section !== "files" ||
+        state.collapsed ||
+        !state.fileOpen ||
+        !(state.toolWidth >= 160) ||
+        state.toolOpacity < 0.99 ||
+        (previewWasOpen ? !(state.previewWidth >= 160) : state.previewWidth !== undefined)
+      )
+        throw new Error("Pixie file link did not reveal Tools: " + JSON.stringify(state));
     });
     results.markdownFileRevealsTools = true;
     await second.cdp.shot("gui-pixie-markdown-tools.png");
-    await second.cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').setCollapsed('content',true)`);
+    await second.cdp.evaluate(
+      `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').setCollapsed('content',true)`,
+    );
     await retry(async () => {
       if (Math.abs((await cardRect(second.cdp)).width - preferredWithoutTools) > 1)
-        throw new Error('Closing Tools did not restore the preferred Pixie width');
+        throw new Error("Closing Tools did not restore the preferred Pixie width");
     });
     await second.cdp.evaluate(`document.querySelector('[data-pixie-card] a[href="https://example.com"]').click()`);
     await retry(async () => {
-      if (!(await second.cdp.evaluate(`(() => {
+      if (
+        !(await second.cdp.evaluate(`(() => {
         const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
         return p._s.get('layout').contentSection === 'browser' && !p._s.get('layout').layout.collapsed.content
           && document.querySelector('#content-panel').getBoundingClientRect().width >= 160
           && (${previewWasOpen} ? document.querySelector('[data-pixie-preview]')?.getBoundingClientRect().width >= 160
             : !document.querySelector('[data-pixie-preview]'))
           && p._s.get('workspace').tabs.some(tab => tab.kind === 'browser');
-      })()`))) throw new Error('Pixie web link did not open Browser');
+      })()`))
+      )
+        throw new Error("Pixie web link did not open Browser");
     });
     results.markdownWebOpensBrowser = true;
     await second.cdp.evaluate(`(() => {
@@ -833,7 +997,8 @@ try {
       const box=card.getBoundingClientRect(), send=card.querySelector('.composer-submit').getBoundingClientRect();
       return { height:box.height, bottom:box.bottom, sendBottom:send.bottom, sendTop:send.top };
     })()`);
-    if (small.sendBottom>small.bottom || small.sendTop<0) throw new Error(`small card hid its send control: ${JSON.stringify(small)}`);
+    if (small.sendBottom > small.bottom || small.sendTop < 0)
+      throw new Error(`small card hid its send control: ${JSON.stringify(small)}`);
     results.smallCardKeepsComposerUsable = true;
     await second.cdp.evaluate(`(() => {
       const p=document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
@@ -846,7 +1011,7 @@ try {
       const box=card.getBoundingClientRect(), send=card.querySelector('.composer-submit').getBoundingClientRect();
       return { bottom:box.bottom, sendBottom:send.bottom, scroll:composer.scrollTop };
     })()`);
-    if (tallInput.sendBottom>tallInput.bottom)
+    if (tallInput.sendBottom > tallInput.bottom)
       throw new Error(`resized textarea hid its send control: ${JSON.stringify(tallInput)}`);
     results.tallInputRemainsScrollable = true;
     await second.cdp.close();

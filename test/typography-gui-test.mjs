@@ -14,7 +14,10 @@ const artifacts = join(root, "artifacts");
 for (const path of [artifacts, join(home, ".pix", "agent"), join(home, ".pix"), join(workspace, ".pi", "sessions")])
   mkdirSync(path, { recursive: true });
 writeFileSync(join(home, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
-writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({ language: "zh-CN", openLastSessionOnStartup: false }));
+writeFileSync(
+  join(home, ".pix", "gui.settings.json"),
+  JSON.stringify({ language: "zh-CN", openLastSessionOnStartup: false }),
+);
 writeFileSync(join(workspace, "typography.txt"), "中文注释 English comment\nconst value = 1;\n");
 const text = "中文阅读应该清晰舒适，English text should feel natural. PiX 支持分支会话、文件编辑和工具调用。";
 const numberedLists = `## 编号空间
@@ -84,49 +87,148 @@ const numberedLists = `## 编号空间
    - [ ] 多段落子任务
 `;
 const taskListMarkers = {
-  "编号父项": "decimal", "普通编号项": "decimal", "项目符号父项": "disc",
-  "深层编号父项": "decimal", "多段落编号父项": "decimal",
-  "未完成子项": "none", "已完成子项": "none", "深层任务项": "none",
-  "任务父项": "none", "任务子项": "none", "有序完成任务": "none", "多段落子任务": "none",
+  编号父项: "decimal",
+  普通编号项: "decimal",
+  项目符号父项: "disc",
+  深层编号父项: "decimal",
+  多段落编号父项: "decimal",
+  未完成子项: "none",
+  已完成子项: "none",
+  深层任务项: "none",
+  任务父项: "none",
+  任务子项: "none",
+  有序完成任务: "none",
+  多段落子任务: "none",
 };
 const sessionFile = join(workspace, ".pi", "sessions", "typography.jsonl");
 const timestamp = new Date().toISOString();
 const branch = "feature/node-card-information-display";
 const commit = "0123456789abcdef0123456789abcdef01234567";
-const usage = { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-writeFileSync(sessionFile, [
-  { type: "session", version: 3, id: "823f88f0-fb22-42cb-abcd-dc983145b642", cwd: workspace, timestamp },
-  { type: "custom", id: "branch01", parentId: null, timestamp, customType: "pix.git-branch", data: { branch, commit } },
-  { type: "message", id: "user0001", parentId: "branch01", timestamp, message: { role: "user", content: text, timestamp: Date.now() } },
-  { type: "message", id: "reply001", parentId: "user0001", timestamp, message: {
-    role: "assistant", api: "openai-responses", provider: "openai", model: "gpt-5.6", usage, stopReason: "stop", timestamp: Date.now(),
-    content: [{ type: "text", text: `# 中文与 English\n\n${text}\n\n**清晰的层级，让长段落也容易阅读。** 正文、标题与代码采用统一的排版规则，重点信息保留强调。\n\n## 阅读与排版 Typography\n\n- 中英混排：${text}\n- 行内代码：\`const 中文 = 'Hello PiX'\`\n- 长标识符：\`resourceLoaderOptions.additionalExtensionPaths\` 可以在窄栏内自然换行。\n\n\`\`\`typescript\n// 中文注释 English comment\nconst greeting = '你好，PiX';\nconsole.log(greeting);\n\`\`\`\n\n${numberedLists}` }],
-  } },
-].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+const usage = {
+  input: 10,
+  output: 10,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 20,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+writeFileSync(
+  sessionFile,
+  [
+    { type: "session", version: 3, id: "823f88f0-fb22-42cb-abcd-dc983145b642", cwd: workspace, timestamp },
+    {
+      type: "custom",
+      id: "branch01",
+      parentId: null,
+      timestamp,
+      customType: "pix.git-branch",
+      data: { branch, commit },
+    },
+    {
+      type: "message",
+      id: "user0001",
+      parentId: "branch01",
+      timestamp,
+      message: { role: "user", content: text, timestamp: Date.now() },
+    },
+    {
+      type: "message",
+      id: "reply001",
+      parentId: "user0001",
+      timestamp,
+      message: {
+        role: "assistant",
+        api: "openai-responses",
+        provider: "openai",
+        model: "gpt-5.6",
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
+        content: [
+          {
+            type: "text",
+            text: `# 中文与 English\n\n${text}\n\n**清晰的层级，让长段落也容易阅读。** 正文、标题与代码采用统一的排版规则，重点信息保留强调。\n\n## 阅读与排版 Typography\n\n- 中英混排：${text}\n- 行内代码：\`const 中文 = 'Hello PiX'\`\n- 长标识符：\`resourceLoaderOptions.additionalExtensionPaths\` 可以在窄栏内自然换行。\n\n\`\`\`typescript\n// 中文注释 English comment\nconst greeting = '你好，PiX';\nconsole.log(greeting);\n\`\`\`\n\n${numberedLists}`,
+          },
+        ],
+      },
+    },
+  ]
+    .map((entry) => JSON.stringify(entry))
+    .join("\n") + "\n",
+);
 const footerSessionFile = join(workspace, ".pi", "sessions", "node-footer.jsonl");
-writeFileSync(footerSessionFile, [
-  { type: "session", version: 3, id: "footer-layout", cwd: workspace, timestamp },
-  { type: "custom", id: "git", parentId: null, timestamp, customType: "pix.git-branch", data: { branch, commit } },
-  { type: "message", id: "prompt", parentId: "git", timestamp: new Date(Date.now() - 83000).toISOString(), message: { role: "user", content: "Footer layout", timestamp: Date.now() - 83000 } },
-  { type: "message", id: "answer", parentId: "prompt", timestamp, message: { role: "assistant", provider: "anthropic", model: "claude-sonnet", content: [{ type: "text", text: "Done" }], usage: { ...usage, input: 1200, output: 300, cacheRead: 800, cacheWrite: 100, cost: { total: 0.0123 } } } },
-  { type: "custom", id: "footer", parentId: "answer", timestamp, customType: "pix.node-footer", data: {
-    model: { provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet with a very long model name" }, thinkingLevel: "high",
-    contextUsage: { tokens: 41000, contextWindow: 128000, percent: 32 },
-  } },
-].map(entry => JSON.stringify(entry)).join("\n") + "\n");
+writeFileSync(
+  footerSessionFile,
+  [
+    { type: "session", version: 3, id: "footer-layout", cwd: workspace, timestamp },
+    { type: "custom", id: "git", parentId: null, timestamp, customType: "pix.git-branch", data: { branch, commit } },
+    {
+      type: "message",
+      id: "prompt",
+      parentId: "git",
+      timestamp: new Date(Date.now() - 83000).toISOString(),
+      message: { role: "user", content: "Footer layout", timestamp: Date.now() - 83000 },
+    },
+    {
+      type: "message",
+      id: "answer",
+      parentId: "prompt",
+      timestamp,
+      message: {
+        role: "assistant",
+        provider: "anthropic",
+        model: "claude-sonnet",
+        content: [{ type: "text", text: "Done" }],
+        usage: { ...usage, input: 1200, output: 300, cacheRead: 800, cacheWrite: 100, cost: { total: 0.0123 } },
+      },
+    },
+    {
+      type: "custom",
+      id: "footer",
+      parentId: "answer",
+      timestamp,
+      customType: "pix.node-footer",
+      data: {
+        model: { provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet with a very long model name" },
+        thinkingLevel: "high",
+        contextUsage: { tokens: 41000, contextWindow: 128000, percent: 32 },
+      },
+    },
+  ]
+    .map((entry) => JSON.stringify(entry))
+    .join("\n") + "\n",
+);
 const port = 10000 + Math.floor(Math.random() * 1000);
-const env = { ...process.env, PIX_HOME: home, PIX_PROJECT: workspace, PI_OFFLINE: "1", ELECTRON_DISABLE_SECURITY_WARNINGS: "true" };
-const { child, stop } = launchElectron(root, { binary: process.env.ELECTRON_BINARY, userDataDir: join(home, "electron"), port, env, xvfb: true });
+const env = {
+  ...process.env,
+  PIX_HOME: home,
+  PIX_PROJECT: workspace,
+  PI_OFFLINE: "1",
+  ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+};
+const { child, stop } = launchElectron(root, {
+  binary: process.env.ELECTRON_BINARY,
+  userDataDir: join(home, "electron"),
+  port,
+  env,
+  xvfb: true,
+});
 let stderr = "";
-child.stderr.on("data", chunk => { stderr += String(chunk); });
+child.stderr.on("data", (chunk) => {
+  stderr += String(chunk);
+});
 let cdp;
 async function retry(fn) {
   const deadline = Date.now() + 30000;
   let error;
   do {
     if (child.exitCode !== null) throw new Error(`Electron exited: ${stderr}`);
-    try { return await fn(); } catch (cause) { error = cause; }
-    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      return await fn();
+    } catch (cause) {
+      error = cause;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   } while (Date.now() < deadline);
   throw error;
 }
@@ -135,39 +237,73 @@ const evaluate = (expression) => cdp.evaluate(expression);
 try {
   const target = await retry(async () => {
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    const page = targets.find(item => item.type === "page" && item.webSocketDebuggerUrl);
-    assert.ok(page); return page;
+    const page = targets.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
+    assert.ok(page);
+    return page;
   });
   cdp = new Cdp(target.webSocketDebuggerUrl, { timeoutMs: 30_000 });
   await cdp.open();
   await send("Page.enable");
   await send("Page.bringToFront");
-  await retry(async () => assert.equal(await evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))"), true));
+  await retry(async () =>
+    assert.equal(
+      await evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))"),
+      true,
+    ),
+  );
   await evaluate(`window.__pixTest.openSession(${JSON.stringify(sessionFile)})`);
   await evaluate("window.__pixTest.state().layout.collapsed.chat ? window.__pixTest.toggle('chat') : undefined");
-  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.final-response .paragraph-node') && document.querySelector('.final-response pre code'))"), true));
+  await retry(async () =>
+    assert.equal(
+      await evaluate(
+        "Boolean(document.querySelector('.final-response .paragraph-node') && document.querySelector('.final-response pre code'))",
+      ),
+      true,
+    ),
+  );
   await evaluate("document.querySelector('.composer-collapsed')?.click()");
-  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true));
+  await retry(async () =>
+    assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true),
+  );
   await evaluate("window.__pixTest.state().layout.collapsed.content ? window.__pixTest.toggle('content') : undefined");
-  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-tool-section=files]'))"), true));
+  await retry(async () =>
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-tool-section=files]'))"), true),
+  );
   await evaluate("document.querySelector('[data-tool-section=files]').click()");
-  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-file-path=\"typography.txt\"]'))"), true));
+  await retry(async () =>
+    assert.equal(await evaluate("Boolean(document.querySelector('[data-file-path=\"typography.txt\"]'))"), true),
+  );
   await evaluate("document.querySelector('[data-file-path=\"typography.txt\"]').click()");
-  await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.code-editor .file-editor'))"), true));
+  await retry(async () =>
+    assert.equal(await evaluate("Boolean(document.querySelector('.code-editor .file-editor'))"), true),
+  );
   // Clone the mounted editor so its scoped styles apply to the narrow fixture.
   await evaluate("window.typographyEditor = document.querySelector('.code-editor').cloneNode(true); undefined");
   await evaluate("window.__pixTest.toggle('content')");
 
   const report = [];
-  for (const theme of ['light', 'dark', 'teal', 'peach', 'paper', 'graphite']) {
+  for (const theme of ["light", "dark", "teal", "peach", "paper", "graphite"]) {
     await evaluate("window.__pixTest.settings()");
-    await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-settings-category=appearance]'))"), true));
+    await retry(async () =>
+      assert.equal(await evaluate("Boolean(document.querySelector('[data-settings-category=appearance]'))"), true),
+    );
     await evaluate("document.querySelector('[data-settings-category=appearance]').click()");
-    await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('[data-theme-option]'))"), true));
+    await retry(async () =>
+      assert.equal(await evaluate("Boolean(document.querySelector('[data-theme-option]'))"), true),
+    );
     await evaluate(`document.querySelector('[data-theme-option="${theme}"]').click()`);
-    await retry(async () => assert.equal(await evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)} && !document.querySelector('[data-theme-option]').disabled`), true));
+    await retry(async () =>
+      assert.equal(
+        await evaluate(
+          `document.documentElement.dataset.theme === ${JSON.stringify(theme)} && !document.querySelector('[data-theme-option]').disabled`,
+        ),
+        true,
+      ),
+    );
     await evaluate("document.querySelector('.settings-page > aside > button').click()");
-    await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true));
+    await retry(async () =>
+      assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true),
+    );
     for (const density of ["comfortable", "compact"]) {
       const measurements = await evaluate(`(() => {
         const root = document.documentElement;
@@ -314,54 +450,112 @@ try {
       assert.equal(measurements.code.family, measurements.editor.family, "code block font");
       assert.equal(measurements.inline.family, measurements.editor.family, "inline code font");
       assert.equal(measurements.caption.size, 12, "node caption");
-      assert.deepEqual(measurements.nodeFooter.fields, ["branch", "context", "model", "thinking"], 'long branch names must not hide the default footer fields');
+      assert.deepEqual(
+        measurements.nodeFooter.fields,
+        ["branch", "context", "model", "thinking"],
+        "long branch names must not hide the default footer fields",
+      );
       assert.equal(measurements.nodeFooter.branch, branch);
-      assert.equal(measurements.nodeFooter.branchTruncated, true, 'long branches must truncate inside their existing column');
+      assert.equal(
+        measurements.nodeFooter.branchTruncated,
+        true,
+        "long branches must truncate inside their existing column",
+      );
       assert.equal(measurements.graph.family, measurements.ui.family, "graph font");
       assert.equal(measurements.navigation.family, measurements.ui.family, "navigation font");
-      assert.equal(measurements['process-item'].size, 14);
-      assert.equal(measurements['node-hover-card'].size, 14);
+      assert.equal(measurements["process-item"].size, 14);
+      assert.equal(measurements["node-hover-card"].size, 14);
       assert.equal(measurements.gutter.size, measurements.editor.size);
       assert.equal(measurements.gutter.line, measurements.editor.line, "line numbers must align");
       assert.equal(measurements.editor.size, 13);
       assert.ok(measurements.gutter.width >= 52);
-      assert.ok(measurements.nodeRows.every(item => item.sameRow), 'node context, model and thinking must share one row without overlap');
-      assert.ok(measurements.narrow.every(item => item.sameRow), 'composer attachment, model, thinking and send must share one row without overlap');
-      assert.ok(measurements.narrow.every(item => item.fits), "narrow composer controls must fit");
+      assert.ok(
+        measurements.nodeRows.every((item) => item.sameRow),
+        "node context, model and thinking must share one row without overlap",
+      );
+      assert.ok(
+        measurements.narrow.every((item) => item.sameRow),
+        "composer attachment, model, thinking and send must share one row without overlap",
+      );
+      assert.ok(
+        measurements.narrow.every((item) => item.fits),
+        "narrow composer controls must fit",
+      );
       for (const { variant, width, markers, tasks } of measurements.numberedLists) {
         for (const number of [10, 99, 100, 1000, 10000, 999999999])
-          assert.ok(markers.some(marker => marker.number === number), 'numbered-list fixture includes ' + number);
-        assert.ok(markers.every(marker => marker.reserved >= marker.needed), 'numbered-list markers must fit: ' + JSON.stringify({ variant, width, markers }));
-        assert.equal(tasks.length, Object.keys(taskListMarkers).length, 'mixed task-list fixture must render completely');
+          assert.ok(
+            markers.some((marker) => marker.number === number),
+            "numbered-list fixture includes " + number,
+          );
+        assert.ok(
+          markers.every((marker) => marker.reserved >= marker.needed),
+          "numbered-list markers must fit: " + JSON.stringify({ variant, width, markers }),
+        );
+        assert.equal(
+          tasks.length,
+          Object.keys(taskListMarkers).length,
+          "mixed task-list fixture must render completely",
+        );
         for (const task of tasks) {
-          assert.equal(task.marker, taskListMarkers[task.text], 'only the task itself hides its marker: ' + task.text);
-          assert.equal(task.margin, task.marker === 'none' ? -task.indent : 0, 'task-list indentation: ' + task.text);
+          assert.equal(task.marker, taskListMarkers[task.text], "only the task itself hides its marker: " + task.text);
+          assert.equal(task.margin, task.marker === "none" ? -task.indent : 0, "task-list indentation: " + task.text);
         }
       }
     }
     const screenshot = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(artifacts, `typography-${theme}.png`), Buffer.from(screenshot.data, "base64"));
   }
-  await send("DOM.enable"); await send("CSS.enable");
+  await send("DOM.enable");
+  await send("CSS.enable");
   const doc = await send("DOM.getDocument");
   const fonts = {};
-  for (const selector of ['.final-response .paragraph-node', '.turn-copy p', '.chat-composer textarea', '.node-footer']) {
+  for (const selector of [
+    ".final-response .paragraph-node",
+    ".turn-copy p",
+    ".chat-composer textarea",
+    ".node-footer",
+  ]) {
     const element = await send("DOM.querySelector", { nodeId: doc.root.nodeId, selector });
     fonts[selector] = (await send("CSS.getPlatformFontsForNode", { nodeId: element.nodeId })).fonts;
   }
-  writeFileSync(join(artifacts, "typography-markdown.html"), await evaluate("document.querySelector('.final-response .agent-markdown').outerHTML"));
+  writeFileSync(
+    join(artifacts, "typography-markdown.html"),
+    await evaluate("document.querySelector('.final-response .agent-markdown').outerHTML"),
+  );
   const footerReport = [];
-  const fieldOrders = [[], ['branch', 'context'], ['duration', 'cost', 'tokens', 'context', 'branch'], ['branch', 'duration', 'tokens', 'cost', 'context'], ['context', 'branch', 'tokens', 'cost', 'duration'], ['tokens', 'cost', 'duration', 'branch', 'context']];
-  for (const density of ['comfortable', 'compact']) for (const fields of fieldOrders) {
-    await evaluate(`window.pix.invoke('settings.update', { scope: 'app', patch: ${JSON.stringify({ nodeCardFields: fields, nodeCardShowCommit: true, density })} })`);
-    await send('Page.reload');
-    await send('Page.bringToFront');
-    await retry(async () => assert.equal(await evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))"), true));
-    await evaluate(`window.__pixTest.openSession(${JSON.stringify(footerSessionFile)})`);
-    await retry(async () => assert.equal(await evaluate("document.querySelector('.node-model-value > span')?.textContent.includes('very long model name')"), true));
-    // Let both Vue's update and the browser's ResizeObserver settle.
-    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-    const measurements = await evaluate(`(() => {
+  const fieldOrders = [
+    [],
+    ["branch", "context"],
+    ["duration", "cost", "tokens", "context", "branch"],
+    ["branch", "duration", "tokens", "cost", "context"],
+    ["context", "branch", "tokens", "cost", "duration"],
+    ["tokens", "cost", "duration", "branch", "context"],
+  ];
+  for (const density of ["comfortable", "compact"])
+    for (const fields of fieldOrders) {
+      await evaluate(
+        `window.pix.invoke('settings.update', { scope: 'app', patch: ${JSON.stringify({ nodeCardFields: fields, nodeCardShowCommit: true, density })} })`,
+      );
+      await send("Page.reload");
+      await send("Page.bringToFront");
+      await retry(async () =>
+        assert.equal(
+          await evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))"),
+          true,
+        ),
+      );
+      await evaluate(`window.__pixTest.openSession(${JSON.stringify(footerSessionFile)})`);
+      await retry(async () =>
+        assert.equal(
+          await evaluate(
+            "document.querySelector('.node-model-value > span')?.textContent.includes('very long model name')",
+          ),
+          true,
+        ),
+      );
+      // Let both Vue's update and the browser's ResizeObserver settle.
+      await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+      const measurements = await evaluate(`(() => {
       const footer = document.querySelector('.prompt-node .node-footer');
       const bounds = footer.getBoundingClientRect();
       const items = [...footer.querySelectorAll('[data-node-info]')].filter(el => getComputedStyle(el).display !== 'none').map(el => {
@@ -373,20 +567,44 @@ try {
       });
       return { items, left: bounds.left, right: bounds.right };
     })()`);
-    const details = JSON.stringify({ density, fields, measurements });
-    assert.deepEqual(measurements.items.slice(-2).map(item => item.id), ['model', 'thinking'], details);
-    assert.deepEqual(measurements.items.slice(0, -2).map(item => item.id), fields.slice(0, measurements.items.length - 2), details);
-    assert.ok(!fields.length || measurements.items.length > 2, 'the highest priority optional field must fit: ' + details);
-    assert.ok(measurements.items.find(item => item.id === 'model').textWidth >= 60, 'model must keep readable space: ' + details);
-    assert.ok(measurements.items.every(item => item.commitVisible !== false), 'short commit SHA must remain fully visible: ' + details);
-    assert.ok(measurements.items.every((item, index, items) => item.left >= measurements.left - 1 && item.right <= measurements.right + 1
-      && (!index || item.left >= items[index - 1].right - 1 && Math.abs(item.top - items[index - 1].top) <= 1)), 'footer fields must fit without overlap: ' + details);
-    footerReport.push({ density, fields, ...measurements });
-  }
+      const details = JSON.stringify({ density, fields, measurements });
+      assert.deepEqual(
+        measurements.items.slice(-2).map((item) => item.id),
+        ["model", "thinking"],
+        details,
+      );
+      assert.deepEqual(
+        measurements.items.slice(0, -2).map((item) => item.id),
+        fields.slice(0, measurements.items.length - 2),
+        details,
+      );
+      assert.ok(
+        !fields.length || measurements.items.length > 2,
+        "the highest priority optional field must fit: " + details,
+      );
+      assert.ok(
+        measurements.items.find((item) => item.id === "model").textWidth >= 60,
+        "model must keep readable space: " + details,
+      );
+      assert.ok(
+        measurements.items.every((item) => item.commitVisible !== false),
+        "short commit SHA must remain fully visible: " + details,
+      );
+      assert.ok(
+        measurements.items.every(
+          (item, index, items) =>
+            item.left >= measurements.left - 1 &&
+            item.right <= measurements.right + 1 &&
+            (!index || (item.left >= items[index - 1].right - 1 && Math.abs(item.top - items[index - 1].top) <= 1)),
+        ),
+        "footer fields must fit without overlap: " + details,
+      );
+      footerReport.push({ density, fields, ...measurements });
+    }
   const click = async (point, clickCount = 1) => {
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount });
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount });
   };
   const footerPoint = await retry(async () => {
     const point = await evaluate(`(() => {
@@ -400,10 +618,16 @@ try {
   });
   await click(footerPoint);
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.node-info-details'))"), true));
-  assert.equal(await evaluate("document.activeElement.matches('.node-footer')"), true, 'clicking the footer must focus it');
+  assert.equal(
+    await evaluate("document.activeElement.matches('.node-footer')"),
+    true,
+    "clicking the footer must focus it",
+  );
   // The card mounts invisible at the origin and is placed in the next frame.
   // A point measured before that lies on the canvas, where a press closes it.
-  await retry(async () => assert.equal(await evaluate("document.querySelector('.node-hover-card').style.visibility"), 'visible'));
+  await retry(async () =>
+    assert.equal(await evaluate("document.querySelector('.node-hover-card').style.visibility"), "visible"),
+  );
   const textPoint = await evaluate(`(() => {
     const range = document.createRange();
     range.selectNodeContents(document.querySelector('.node-info-details dd'));
@@ -412,32 +636,56 @@ try {
   })()`);
   // Native clicks reproduce the browser's blur after entering the floating card.
   await click(textPoint, 2);
-  assert.equal(await evaluate("document.activeElement.matches('.node-footer')"), false, 'clicking detail text must exercise footer blur');
-  await new Promise(resolve => setTimeout(resolve, 750));
-  assert.equal(await evaluate("Boolean(document.querySelector('.node-info-details'))"), true, 'clicking details must keep the hovered card open after footer blur');
-  assert.ok(await evaluate("window.getSelection().toString().length > 0"), 'detail text must remain selectable');
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  assert.equal(
+    await evaluate("document.activeElement.matches('.node-footer')"),
+    false,
+    "clicking detail text must exercise footer blur",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  assert.equal(
+    await evaluate("Boolean(document.querySelector('.node-info-details'))"),
+    true,
+    "clicking details must keep the hovered card open after footer blur",
+  );
+  assert.ok(await evaluate("window.getSelection().toString().length > 0"), "detail text must remain selectable");
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.node-hover-card'))"), false));
   await evaluate("document.querySelector('.node-footer').focus()");
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.node-info-details'))"), true));
   await evaluate("document.querySelector('.node-footer').blur()");
   await retry(async () => assert.equal(await evaluate("Boolean(document.querySelector('.node-hover-card'))"), false));
-  writeFileSync(join(artifacts, "typography-checks.json"), JSON.stringify({ passed: true, report, footerReport, fonts }, null, 2));
-  console.log(JSON.stringify({ passed: true, combinations: report.length, footerCombinations: footerReport.length, fonts }, null, 2));
+  writeFileSync(
+    join(artifacts, "typography-checks.json"),
+    JSON.stringify({ passed: true, report, footerReport, fonts }, null, 2),
+  );
+  console.log(
+    JSON.stringify(
+      { passed: true, combinations: report.length, footerCombinations: footerReport.length, fonts },
+      null,
+      2,
+    ),
+  );
 } catch (error) {
   if (cdp?.socket.readyState === WebSocket.OPEN) {
-    const diagnostics = await evaluate("({ state: window.__pixTest?.state(), html: document.querySelector('.chat')?.outerHTML, text: document.body.innerText.slice(-4000) })").catch(() => null);
-    writeFileSync(join(artifacts, 'typography-failure.json'), JSON.stringify(diagnostics, null, 2));
-    const screenshot = await send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
-    if (screenshot) writeFileSync(join(artifacts, 'typography-failure.png'), Buffer.from(screenshot.data, 'base64'));
+    const diagnostics = await evaluate(
+      "({ state: window.__pixTest?.state(), html: document.querySelector('.chat')?.outerHTML, text: document.body.innerText.slice(-4000) })",
+    ).catch(() => null);
+    writeFileSync(join(artifacts, "typography-failure.json"), JSON.stringify(diagnostics, null, 2));
+    const screenshot = await send("Page.captureScreenshot", { format: "png" }).catch(() => null);
+    if (screenshot) writeFileSync(join(artifacts, "typography-failure.png"), Buffer.from(screenshot.data, "base64"));
   }
   throw error;
 } finally {
   if (cdp?.socket.readyState === WebSocket.OPEN && child.exitCode === null) {
-    const exited = new Promise(resolve => child.once('exit', resolve));
+    const exited = new Promise((resolve) => child.once("exit", resolve));
     await evaluate("setTimeout(() => window.pix.invoke('app.quit'), 50)").catch(() => {});
     let timer;
-    await Promise.race([exited, new Promise(resolve => { timer = setTimeout(resolve, 5000); })]);
+    await Promise.race([
+      exited,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 5000);
+      }),
+    ]);
     clearTimeout(timer);
   }
   await cdp?.close();

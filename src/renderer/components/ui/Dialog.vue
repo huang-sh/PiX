@@ -9,39 +9,58 @@ import Button from "./Button.vue";
 // attributes and listeners (data-*, `as`, open-auto-focus) reach the content
 // element, so a caller can make the dialog itself a <form>.
 defineOptions({ inheritAttrs: false });
-const props = withDefaults(defineProps<{
-  title: string;
-  /** The line under the title, and the dialog's accessible description. */
-  description?: string;
-  size?: "sm" | "md" | "lg";
-  /** Work is in flight: Esc, an outside press and the close button no longer dismiss. */
-  busy?: boolean;
-  /** An outside press dismisses. Forms leave it off so a stray click cannot drop a draft. */
-  closeOnOutside?: boolean;
-  closable?: boolean;
-}>(), { size: "md" });
+const props = withDefaults(
+  defineProps<{
+    title: string;
+    /** The line under the title, and the dialog's accessible description. */
+    description?: string;
+    size?: "sm" | "md" | "lg";
+    /** Work is in flight: Esc, an outside press and the close button no longer dismiss. */
+    busy?: boolean;
+    /** An outside press dismisses. Forms leave it off so a stray click cannot drop a draft. */
+    closeOnOutside?: boolean;
+    closable?: boolean;
+  }>(),
+  { size: "md" },
+);
 const emit = defineEmits<{ cancel: [] }>();
 const { t } = useI18n();
 const attrs = useAttrs();
 // reka always points aria-describedby at an id that nothing renders without
 // a Description, and warns about it; take the attribute away instead.
-const contentAttrs = computed(() => props.description || "aria-describedby" in attrs ? attrs : { ...attrs, "aria-describedby": undefined });
+const contentAttrs = computed(() =>
+  props.description || "aria-describedby" in attrs ? attrs : { ...attrs, "aria-describedby": undefined },
+);
 </script>
 
 <template>
   <DialogRoot :open="true" @update:open="!$event && !busy && emit('cancel')">
     <DialogPortal>
       <DialogOverlay class="dialog-overlay" />
-      <DialogContent v-bind="contentAttrs" class="ui-dialog" :class="`is-${size}`"
+      <DialogContent
+        v-bind="contentAttrs"
+        class="ui-dialog"
+        :class="`is-${size}`"
         @interact-outside="!closeOnOutside && $event.preventDefault()"
-        @escape-key-down="busy && $event.preventDefault()">
+        @escape-key-down="busy && $event.preventDefault()"
+      >
         <header class="ui-dialog-head">
           <div class="ui-dialog-heading">
             <DialogTitle class="ui-dialog-title">{{ title }}</DialogTitle>
             <DialogDescription v-if="description" class="ui-dialog-description">{{ description }}</DialogDescription>
           </div>
           <!-- Inside an `as="form"` dialog a button without a type would submit. -->
-          <Button v-if="closable" type="button" variant="ghost" size="icon" class="ui-dialog-close" :aria-label="t('common.close')" :disabled="busy" @click="emit('cancel')"><X :size="16" /></Button>
+          <Button
+            v-if="closable"
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="ui-dialog-close"
+            :aria-label="t('common.close')"
+            :disabled="busy"
+            @click="emit('cancel')"
+            ><X :size="16"
+          /></Button>
         </header>
         <div class="ui-dialog-body"><slot /></div>
         <footer v-if="$slots.footer" class="ui-dialog-foot"><slot name="footer" /></footer>
@@ -73,17 +92,70 @@ const contentAttrs = computed(() => props.description || "aria-describedby" in a
     box-shadow: var(--shadow);
     color: var(--text);
   }
-  .ui-dialog.is-sm { --dialog-width: 420px; }
-  .ui-dialog.is-lg { --dialog-width: 680px; }
-  .ui-dialog-head { display: flex; flex: none; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 14px 14px 18px; border-bottom: 1px solid var(--border); }
-  .ui-dialog-heading { min-width: 0; }
-  .ui-dialog-title { margin: 0; font-size: var(--font-size-body); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
-  .ui-dialog-description { margin-top: 2px; color: var(--muted); font-size: var(--font-size-small); line-height: 1.5; }
+  .ui-dialog.is-sm {
+    --dialog-width: 420px;
+  }
+  .ui-dialog.is-lg {
+    --dialog-width: 680px;
+  }
+  .ui-dialog-head {
+    display: flex;
+    flex: none;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 14px 14px 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .ui-dialog-heading {
+    min-width: 0;
+  }
+  .ui-dialog-title {
+    margin: 0;
+    font-size: var(--font-size-body);
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .ui-dialog-description {
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: var(--font-size-small);
+    line-height: 1.5;
+  }
   /* The close button shares the title's row without pushing it down. */
-  .ui-dialog-close { margin: -4px -4px 0 0; }
-  .ui-dialog-body { display: grid; flex: 1; align-content: start; gap: 12px; min-height: 0; overflow-y: auto; padding: 18px; }
-  .ui-dialog-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 18px 18px; }
-  .ui-dialog-body :deep(input:not([type="checkbox"], [type="radio"])), .ui-dialog-body :deep(select) { width: 100%; height: var(--control-height); padding: 0 11px; border-radius: var(--radius-md); }
-  .ui-dialog-body :deep(textarea) { width: 100%; padding: 8px 11px; border-radius: var(--radius-md); }
+  .ui-dialog-close {
+    margin: -4px -4px 0 0;
+  }
+  .ui-dialog-body {
+    display: grid;
+    flex: 1;
+    align-content: start;
+    gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px;
+  }
+  .ui-dialog-foot {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 18px 18px;
+  }
+  .ui-dialog-body :deep(input:not([type="checkbox"], [type="radio"])),
+  .ui-dialog-body :deep(select) {
+    width: 100%;
+    height: var(--control-height);
+    padding: 0 11px;
+    border-radius: var(--radius-md);
+  }
+  .ui-dialog-body :deep(textarea) {
+    width: 100%;
+    padding: 8px 11px;
+    border-radius: var(--radius-md);
+  }
 }
 </style>

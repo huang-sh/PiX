@@ -25,7 +25,9 @@ try {
   const pi = await import(pathToFileURL(join(sdkModules, "@earendil-works/pi-coding-agent/dist/index.js")).href);
   const settingsManager = pi.SettingsManager.create(project, agentDir);
   const services = await pi.createAgentSessionServices({
-    cwd: project, agentDir, settingsManager,
+    cwd: project,
+    agentDir,
+    settingsManager,
     resourceLoaderOptions: {
       additionalExtensionPaths: [join(modules, "@ff-labs/pi-fff")],
       extensionFactories: [{ name: "codemode", builtin: true, factory: pi.createCodemodeExtension() }],
@@ -33,7 +35,8 @@ try {
   });
   assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
   ({ session } = await pi.createAgentSessionFromServices({
-    services, sessionManager: pi.SessionManager.inMemory(project),
+    services,
+    sessionManager: pi.SessionManager.inMemory(project),
   }));
   await session.bindExtensions({});
   const extension = services.resourceLoader.getExtensions().extensions.find((entry) => entry.commands.has("fff-mode"));
@@ -46,22 +49,39 @@ try {
     assert.ok(tool, `${name} was not registered`);
     assert.equal(tool.sourceInfo.source, "cli");
     assert.equal(tool.sourceInfo.scope, "temporary");
-    const result = await tool.definition.execute(name, { pattern }, undefined, undefined, session.extensionRunner.createContext());
-    assert.match(result.content.filter((item) => item.type === "text").map((item) => item.text).join("\n"), expected);
+    const result = await tool.definition.execute(
+      name,
+      { pattern },
+      undefined,
+      undefined,
+      session.extensionRunner.createContext(),
+    );
+    assert.match(
+      result.content
+        .filter((item) => item.type === "text")
+        .map((item) => item.text)
+        .join("\n"),
+      expected,
+    );
   }
   assert.deepEqual(settingsManager.getPackages(), []);
   // A real nested call also exercises Codemode's worker and QuickJS WASM in app.asar.
-  const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import(pathToFileURL(join(sdkModules, "@earendil-works/pi-ai/dist/providers/faux.js")).href);
+  const { fauxProvider, fauxAssistantMessage, fauxToolCall } = await import(
+    pathToFileURL(join(sdkModules, "@earendil-works/pi-ai/dist/providers/faux.js")).href
+  );
   const faux = fauxProvider();
   session.modelRuntime.registerNativeProvider(faux.provider);
   await session.setModel(session.modelRuntime.getModel("faux", "faux-1"));
   session.setActiveToolsByName(["codemode", "ffgrep"]);
   faux.setResponses([
-    fauxAssistantMessage([fauxToolCall("codemode", { code: 'text(await tools.ffgrep({ pattern: "pixFffNeedle" }));' })], { stopReason: "toolUse" }),
+    fauxAssistantMessage(
+      [fauxToolCall("codemode", { code: 'text(await tools.ffgrep({ pattern: "pixFffNeedle" }));' })],
+      { stopReason: "toolUse" },
+    ),
     fauxAssistantMessage("done"),
   ]);
   await session.prompt("Search the fixture with Codemode");
-  const call = session.sessionManager.getEntries().find(entry => entry.message?.toolName === "codemode")?.message;
+  const call = session.sessionManager.getEntries().find((entry) => entry.message?.toolName === "codemode")?.message;
   assert.equal(call?.isError, false);
   assert.match(JSON.stringify(call.content), /export const pixFffNeedle = 42/);
   assert.equal(call.nestedCalls.calls[0].name, "ffgrep");

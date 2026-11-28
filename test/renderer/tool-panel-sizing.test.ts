@@ -18,10 +18,18 @@ describe("file tree sizing during panel expansion", () => {
 
   class TestResizeObserver {
     elements = new Set<Element>();
-    constructor(readonly callback: ResizeObserverCallback) { observers.add(this); }
-    observe(element: Element) { this.elements.add(element); }
-    unobserve(element: Element) { this.elements.delete(element); }
-    disconnect() { this.elements.clear(); }
+    constructor(readonly callback: ResizeObserverCallback) {
+      observers.add(this);
+    }
+    observe(element: Element) {
+      this.elements.add(element);
+    }
+    unobserve(element: Element) {
+      this.elements.delete(element);
+    }
+    disconnect() {
+      this.elements.clear();
+    }
   }
   class TestEffect {
     constructor(readonly target: Element) {}
@@ -36,12 +44,16 @@ describe("file tree sizing during panel expansion", () => {
   function transition(target: Element = host) {
     let finish!: () => void;
     let cancel!: (error: Error) => void;
-    const finished = new Promise<void>((resolve, reject) => { finish = resolve; cancel = reject; });
+    const finished = new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      cancel = reject;
+    });
     const animation = { effect: new TestEffect(target), finished } as unknown as Animation;
     animations.push(animation);
     return (cancelled = false) => {
-      animations = animations.filter(item => item !== animation);
-      if (cancelled) cancel(new DOMException("Transition cancelled", "AbortError")); else finish();
+      animations = animations.filter((item) => item !== animation);
+      if (cancelled) cancel(new DOMException("Transition cancelled", "AbortError"));
+      else finish();
     };
   }
   async function open() {
@@ -53,9 +65,11 @@ describe("file tree sizing during panel expansion", () => {
     wrapper = mount(ToolPanel, { attachTo: host, global: { plugins: [pinia, i18n], stubs: { PdfView: true } } });
     await flushPromises();
   }
-  const tree = () => wrapper!.findAllComponents(SplitterPanel).find(panel => panel.attributes("id") === "file-tree-panel");
-  const editor = () => wrapper!.findAllComponents(SplitterPanel).find(panel => panel.attributes("id") === "file-editor-panel")!;
-  const percent = (px: number) => px / width * 100;
+  const tree = () =>
+    wrapper!.findAllComponents(SplitterPanel).find((panel) => panel.attributes("id") === "file-tree-panel");
+  const editor = () =>
+    wrapper!.findAllComponents(SplitterPanel).find((panel) => panel.attributes("id") === "file-editor-panel")!;
+  const percent = (px: number) => (px / width) * 100;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -67,9 +81,11 @@ describe("file tree sizing during panel expansion", () => {
     document.body.append(host);
     vi.stubGlobal("ResizeObserver", TestResizeObserver);
     vi.stubGlobal("KeyframeEffect", TestEffect);
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(performance.now()), 0),
+    );
     Object.defineProperty(document, "getAnimations", { configurable: true, value: () => animations });
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return new DOMRect(0, 0, this.classList.contains("file-workspace") ? width : 0, 400);
     });
   });
@@ -97,7 +113,7 @@ describe("file tree sizing during panel expansion", () => {
     finish();
     await flushPromises();
     expect(wrapper!.find(".file-explorer").exists()).toBe(true);
-    expect(tree()!.props("defaultSize")).toBeCloseTo(200 / 600 * 100);
+    expect(tree()!.props("defaultSize")).toBeCloseTo((200 / 600) * 100);
   });
 
   it("keeps waiting at zero width and freezes bounds across later resizes and rerenders", async () => {
@@ -109,7 +125,11 @@ describe("file tree sizing during panel expansion", () => {
     deliver();
     await vi.advanceTimersByTimeAsync(32);
     await flushPromises();
-    const constraints = { min: tree()!.props("minSize"), max: tree()!.props("maxSize"), default: tree()!.props("defaultSize") };
+    const constraints = {
+      min: tree()!.props("minSize"),
+      max: tree()!.props("maxSize"),
+      default: tree()!.props("defaultSize"),
+    };
 
     width = 900;
     deliver();
@@ -117,7 +137,11 @@ describe("file tree sizing during panel expansion", () => {
     await flushPromises();
     await wrapper!.get('[data-action="toggle-file-tree"]').trigger("click");
     await wrapper!.get('[data-action="toggle-file-tree"]').trigger("click");
-    expect({ min: tree()!.props("minSize"), max: tree()!.props("maxSize"), default: tree()!.props("defaultSize") }).toEqual(constraints);
+    expect({
+      min: tree()!.props("minSize"),
+      max: tree()!.props("maxSize"),
+      default: tree()!.props("defaultSize"),
+    }).toEqual(constraints);
   });
 
   it("measures a newly mounted Files group again after switching tools", async () => {
@@ -175,7 +199,7 @@ describe("file tree sizing during panel expansion", () => {
     deliver();
     finish();
     await flushPromises();
-    expect(tree()!.props("defaultSize")).toBeCloseTo(200 / 600 * 100);
+    expect(tree()!.props("defaultSize")).toBeCloseTo((200 / 600) * 100);
   });
 
   it("preserves a hide clicked before the tree is measured", async () => {
@@ -283,7 +307,9 @@ describe("file tree sizing during panel expansion", () => {
     const signal = wait.mock.calls.at(-1)![2]!;
     const pending = wait.mock.results.at(-1)!.value as Promise<void>;
     let completed = false;
-    void pending.then(() => { completed = true; });
+    void pending.then(() => {
+      completed = true;
+    });
     try {
       expect(signal.aborted).toBe(false);
       wrapper!.unmount();
@@ -291,7 +317,10 @@ describe("file tree sizing during panel expansion", () => {
       await flushPromises();
       expect(signal.aborted).toBe(true);
       expect(completed).toBe(true);
-      expect([...observers].some(observer => observer.elements.has(group))).toBe(false);
-    } finally { finish(); await pending; }
+      expect([...observers].some((observer) => observer.elements.has(group))).toBe(false);
+    } finally {
+      finish();
+      await pending;
+    }
   });
 });

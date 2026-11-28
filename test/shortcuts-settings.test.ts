@@ -29,7 +29,6 @@ test("shortcut overrides persist atomically, reset independently, and reject inv
   }
 });
 
-
 test("saved custom bindings survive new default collisions and unrelated settings writes", () => {
   const directory = mkdtempSync(join(tmpdir(), "pix-shortcut-upgrade-"));
   try {
@@ -55,5 +54,7 @@ test("saved custom bindings survive new default collisions and unrelated setting
     // A claimed alias must leave the other default alias available.
     writeFileSync(service.appPath, JSON.stringify({ keyboardShortcuts: { navigator: ["Mod+Shift+p"] } }));
     assert.deepEqual(service.bundle().app.keyboardShortcuts, { navigator: ["Mod+Shift+p"], commands: ["Mod+k"] });
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

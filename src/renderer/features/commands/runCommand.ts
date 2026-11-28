@@ -43,7 +43,10 @@ export function createRunCommand(deps: AppCommandDeps) {
       const generation = session.poolGeneration;
       const text = await session.lastAssistantText();
       if (generation !== session.poolGeneration) return;
-      if (!text) { notice.showNotice(t("notice.noAssistantMessage"), "warning"); return; }
+      if (!text) {
+        notice.showNotice(t("notice.noAssistantMessage"), "warning");
+        return;
+      }
       await copyText(text);
       notice.showNotice(t("notice.copiedLast"));
     },
@@ -52,11 +55,7 @@ export function createRunCommand(deps: AppCommandDeps) {
       if (current) await deps.requestRename(current.session.path, current.session.name ?? "");
     },
     session: async () => {
-      workspace.utilityOutput = JSON.stringify(
-        await session.control({ action: "stats" }),
-        null,
-        2,
-      );
+      workspace.utilityOutput = JSON.stringify(await session.control({ action: "stats" }), null, 2);
       await layout.openTool("output");
     },
     changelog: async () => {
@@ -96,8 +95,7 @@ export function createRunCommand(deps: AppCommandDeps) {
 
   async function runCommand(name: string) {
     try {
-      if (Object.hasOwn(commandHandlers, name))
-        await commandHandlers[name as AppCommandName]();
+      if (Object.hasOwn(commandHandlers, name)) await commandHandlers[name as AppCommandName]();
       else {
         await layout.setCollapsed("chat", false);
         await session.promptAt(session.selectedNode?.id ?? null, `/${name}`);

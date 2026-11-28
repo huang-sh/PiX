@@ -45,8 +45,7 @@ export function isOutputStyleFile(path: string): boolean {
 }
 
 function configuredName(settings: OutputStyleSettings): string {
-  const value = settings.getProjectSettings().outputStyle
-    ?? settings.getGlobalSettings().outputStyle;
+  const value = settings.getProjectSettings().outputStyle ?? settings.getGlobalSettings().outputStyle;
   return typeof value === "string" ? value.trim() : "";
 }
 
@@ -54,11 +53,7 @@ function configuredName(settings: OutputStyleSettings): string {
  * Appends one output-style block. Model default or an unavailable skill omits
  * only the content style; PiX's format rules remain in every session.
  */
-export function appendOutputStyle(
-  base: string[],
-  skills: OutputStyleSkill[],
-  settings: OutputStyleSettings,
-): string[] {
+export function appendOutputStyle(base: string[], skills: OutputStyleSkill[], settings: OutputStyleSettings): string[] {
   const name = configuredName(settings);
   const skill = skills.find((item) => item.name === name);
   const sections: string[] = [];

@@ -16,7 +16,9 @@ let applies = 0;
 beforeEach(() => {
   setDomains({ app, graph, workbench, remote, settings, history });
   applies = 0;
-  onDomainChange(() => { applies += 1; });
+  onDomainChange(() => {
+    applies += 1;
+  });
 });
 
 /** Names of the domains whose messages disappeared from the composed dictionary. */
@@ -35,7 +37,9 @@ describe("i18n hot updates", () => {
       for (const key of Object.keys(domains[name].zhCN)) expect(composedZh.has(key), `${name}.zhCN.${key}`).toBe(true);
     }
     expect(Object.keys(messages.en).sort()).toEqual(names.flatMap((name) => Object.keys(domains[name].en)).sort());
-    expect(Object.keys(messages["zh-CN"]).sort()).toEqual(names.flatMap((name) => Object.keys(domains[name].zhCN)).sort());
+    expect(Object.keys(messages["zh-CN"]).sort()).toEqual(
+      names.flatMap((name) => Object.keys(domains[name].zhCN)).sort(),
+    );
     expect(messages.en.fileChanges.oldLine).toBe(app.en.fileChanges.oldLine);
   });
 

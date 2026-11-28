@@ -17,10 +17,10 @@ export function resolveBuiltinSkills(moduleDir: string): string[] {
   const path = resolve(moduleDir);
   const archive = (path + sep).lastIndexOf(`${sep}app.asar${sep}`);
   // Electron ships skills beside the archive, regardless of the chunk depth.
-  const candidates = archive >= 0 ? [resolve(path.slice(0, archive + 1), "skills")] : [
-    resolve(path, "..", "..", "..", "skills"),
-    resolve(path, "..", "..", "skills"),
-  ];
+  const candidates =
+    archive >= 0
+      ? [resolve(path.slice(0, archive + 1), "skills")]
+      : [resolve(path, "..", "..", "..", "skills"), resolve(path, "..", "..", "skills")];
   const root = candidates.find(existsSync);
   return root ? [root] : [];
 }
@@ -76,7 +76,10 @@ export function setBuiltinSkillManualOnly(name: string, manualOnly: boolean) {
 export function applyBuiltinSkillOverrides<
   Skill extends { name: string; filePath: string; disableModelInvocation: boolean },
   Diagnostic,
->(moduleDir: string, base: { skills: Skill[]; diagnostics: Diagnostic[] }): {
+>(
+  moduleDir: string,
+  base: { skills: Skill[]; diagnostics: Diagnostic[] },
+): {
   skills: Skill[];
   diagnostics: Diagnostic[];
 } {
@@ -87,8 +90,7 @@ export function applyBuiltinSkillOverrides<
   return {
     ...base,
     skills: base.skills.map((skill) =>
-      Object.hasOwn(overrides, skill.name) &&
-      roots.some((root) => isPathInside(root, String(skill.filePath)))
+      Object.hasOwn(overrides, skill.name) && roots.some((root) => isPathInside(root, String(skill.filePath)))
         ? { ...skill, disableModelInvocation: overrides[skill.name]! }
         : skill,
     ),

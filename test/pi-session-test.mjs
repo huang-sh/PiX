@@ -1,12 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,12 +13,7 @@ function findPi() {
     process.env.PI_BINARY,
     join(root, "vendor", "pi", "pi"),
     join(root, "vendor", "pi", "bin", "pi"),
-    join(
-      root,
-      "node_modules",
-      ".bin",
-      process.platform === "win32" ? "pi.cmd" : "pi",
-    ),
+    join(root, "node_modules", ".bin", process.platform === "win32" ? "pi.cmd" : "pi"),
   ].filter(Boolean);
   for (const p of candidates) if (existsSync(p)) return p;
   const walk = (d) => {
@@ -52,7 +39,12 @@ const agentDir = join(dir, "agent");
 mkdirSync(agentDir);
 writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" };
-const version = spawnSync(command, [...prefixArgs, "--version"], { env, encoding: "utf8", timeout: 15_000, windowsHide: true });
+const version = spawnSync(command, [...prefixArgs, "--version"], {
+  env,
+  encoding: "utf8",
+  timeout: 15_000,
+  windowsHide: true,
+});
 if (version.error || version.status !== 0)
   throw new Error(`Pi version check failed: ${version.error ?? version.stderr}`);
 const files = readdirSync(fixtureDir).filter((n) => n.endsWith(".jsonl"));
@@ -123,8 +115,7 @@ async function request(file) {
   try {
     const entries = await send("get_entries"),
       tree = await send("get_tree");
-    if (!entries.entries?.length || !tree.tree?.length)
-      throw new Error(`${file}: Pi returned an empty session`);
+    if (!entries.entries?.length || !tree.tree?.length) throw new Error(`${file}: Pi returned an empty session`);
     return {
       file,
       entries: entries.entries.length,

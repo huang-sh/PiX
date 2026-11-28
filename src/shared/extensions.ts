@@ -23,17 +23,9 @@ export const RECOMMENDED_EXTENSIONS: RecommendedExtension[] = [
 ];
 
 /** Sources the install action accepts; contracts validation uses this list. */
-export const INSTALLABLE_PACKAGE_SOURCES = RECOMMENDED_EXTENSIONS.map(
-  (extension) => extension.source,
-);
+export const INSTALLABLE_PACKAGE_SOURCES = RECOMMENDED_EXTENSIONS.map((extension) => extension.source);
 
 /** Whether an extension list entry came from the named npm package. */
-export function isNpmPackageExtension(
-  extension: { source: string },
-  name: string,
-): boolean {
-  return (
-    extension.source === `npm:${name}` ||
-    extension.source.startsWith(`npm:${name}@`)
-  );
+export function isNpmPackageExtension(extension: { source: string }, name: string): boolean {
+  return extension.source === `npm:${name}` || extension.source.startsWith(`npm:${name}@`);
 }

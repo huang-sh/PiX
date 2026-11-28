@@ -10,7 +10,9 @@ import { activeTheme } from "../../theme";
 import { terminalTheme } from "./terminal-theme";
 import { readCodeTypography } from "../../lib/typography";
 
-const props = withDefaults(defineProps<{ active: boolean; projectKey: string; connected?: boolean }>(), { connected: true });
+const props = withDefaults(defineProps<{ active: boolean; projectKey: string; connected?: boolean }>(), {
+  connected: true,
+});
 const { t } = useI18n();
 const host = ref<HTMLElement>();
 const terminal = new Terminal({
@@ -22,7 +24,9 @@ const terminal = new Terminal({
   scrollback: 10_000,
   theme: terminalTheme(activeTheme.value),
 });
-watch(activeTheme, (theme) => { terminal.options.theme = terminalTheme(theme); });
+watch(activeTheme, (theme) => {
+  terminal.options.theme = terminalTheme(theme);
+});
 const fit = new FitAddon();
 terminal.loadAddon(fit);
 terminal.options.disableStdin = true;
@@ -58,11 +62,13 @@ function fitTerminal() {
   if (!props.active || !host.value?.offsetWidth || !host.value.offsetHeight) return;
   fit.fit();
   if (sessionId)
-    void desktop.invoke("terminal.resize", {
-      id: sessionId,
-      cols: terminal.cols,
-      rows: terminal.rows,
-    }).catch(() => undefined);
+    void desktop
+      .invoke("terminal.resize", {
+        id: sessionId,
+        cols: terminal.cols,
+        rows: terminal.rows,
+      })
+      .catch(() => undefined);
 }
 
 async function start() {
@@ -91,7 +97,9 @@ async function start() {
     earlyEvents.delete(sessionId);
     terminal.focus();
   } catch (error) {
-    terminal.writeln(`\r\n${t("terminal.failed", { message: error instanceof Error ? error.message : String(error) })}`);
+    terminal.writeln(
+      `\r\n${t("terminal.failed", { message: error instanceof Error ? error.message : String(error) })}`,
+    );
   }
 }
 
@@ -163,6 +171,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.terminal-view { background: var(--surface); color: var(--text); overflow: hidden; }
-.terminal-host { width: 100%; height: 100%; padding: 18px 24px; }
+.terminal-view {
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+}
+.terminal-host {
+  width: 100%;
+  height: 100%;
+  padding: 18px 24px;
+}
 </style>

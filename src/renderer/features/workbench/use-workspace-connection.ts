@@ -6,12 +6,23 @@ import { useNoticeStore } from "../../stores/notice";
 import { useSessionStore } from "../../stores/session";
 import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
-import type { DesktopEvent, DirectoryListing, ProjectGroup, RemoteConnectStage, SettingsBundle, WslDistribution } from "../../../shared/types";
+import type {
+  DesktopEvent,
+  DirectoryListing,
+  ProjectGroup,
+  RemoteConnectStage,
+  SettingsBundle,
+  WslDistribution,
+} from "../../../shared/types";
 import type { BootstrapData } from "../../../shared/desktop-routes";
 import type { HostConnectionState } from "../../../shared/host-protocol";
 
 export function useWorkspaceConnection() {
-  const layout = useLayoutStore(), notice = useNoticeStore(), session = useSessionStore(), settings = useSettingsStore(), workspace = useWorkspaceStore();
+  const layout = useLayoutStore(),
+    notice = useNoticeStore(),
+    session = useSessionStore(),
+    settings = useSettingsStore(),
+    workspace = useWorkspaceStore();
   const { locale, t } = useI18n();
   const wslOpen = ref(false);
   const wslBusy = ref(false);
@@ -40,9 +51,8 @@ export function useWorkspaceConnection() {
   let hostStatusRequest = 0;
 
   function applyLanguage(bundle: SettingsBundle) {
-    locale.value = bundle.app.language === "system"
-      ? navigator.language === "zh-CN" ? "zh-CN" : "en"
-      : bundle.app.language;
+    locale.value =
+      bundle.app.language === "system" ? (navigator.language === "zh-CN" ? "zh-CN" : "en") : bundle.app.language;
   }
 
   // Opening or switching a project never auto-opens a session — the user
@@ -55,8 +65,9 @@ export function useWorkspaceConnection() {
     layout.hydrate(data.layout);
     applyLanguage(data.settings);
     session.hydrate(data.project, data.sessions ?? [], data.projects ?? [], data.current, request);
-    remoteDisconnected.value = Boolean(data.project?.remote &&
-      !data.projects?.find((record) => record.id === session.activeProjectId)?.connected);
+    remoteDisconnected.value = Boolean(
+      data.project?.remote && !data.projects?.find((record) => record.id === session.activeProjectId)?.connected,
+    );
     // A degraded remote bootstrap means the main process is already retrying the
     // connection; the banner reflects that instead of asking for a manual click.
     remoteReconnecting.value = remoteDisconnected.value;
@@ -71,8 +82,7 @@ export function useWorkspaceConnection() {
     if (request !== session.viewRequest) return;
     await workspace.load();
     if (request !== session.viewRequest) return;
-    if (openFirst && !session.current && session.sessions[0])
-      await session.open(session.sessions[0].path, request);
+    if (openFirst && !session.current && session.sessions[0]) await session.open(session.sessions[0].path, request);
     if (request !== session.viewRequest) return;
     await Promise.all([session.loadCommands(), session.loadModels().catch(() => {})]);
     if (request === session.viewRequest) session.loading = false;
@@ -82,16 +92,23 @@ export function useWorkspaceConnection() {
     const request = ++hostStatusRequest;
     const view = session.viewRequest;
     let state: HostConnectionState;
-    try { state = await desktop.invoke("app.hostStatus"); }
-    catch (error) {
+    try {
+      state = await desktop.invoke("app.hostStatus");
+    } catch (error) {
       if (request !== hostStatusRequest || view !== session.viewRequest) return;
       throw error;
     }
     if (request !== hostStatusRequest || view !== session.viewRequest) return;
     if (state.connected === false) {
-      if (state.language) locale.value = state.language === "system" ? navigator.language.startsWith("zh") ? "zh-CN" : "en" : state.language;
-      hostRecovery.value = { ...state, error: state.error ?? (error === undefined
-        ? hostRecovery.value?.error : error instanceof Error ? error.message : String(error)) };
+      if (state.language)
+        locale.value =
+          state.language === "system" ? (navigator.language.startsWith("zh") ? "zh-CN" : "en") : state.language;
+      hostRecovery.value = {
+        ...state,
+        error:
+          state.error ??
+          (error === undefined ? hostRecovery.value?.error : error instanceof Error ? error.message : String(error)),
+      };
       session.loading = false;
     } else if (state.connected === true) hostRecovery.value = null;
     return state;
@@ -116,9 +133,13 @@ export function useWorkspaceConnection() {
       try {
         const state = await refreshHostRecovery(error);
         if (!state || state.connected === false) return;
-      } catch { /* A non-host bootstrap failure still uses the regular notice. */ }
+      } catch {
+        /* A non-host bootstrap failure still uses the regular notice. */
+      }
       notice.showNotice(error instanceof Error ? error.message : String(error), "error");
-    } finally { hostBusy.value = false; }
+    } finally {
+      hostBusy.value = false;
+    }
   }
 
   async function restartHost(id: string) {
@@ -134,7 +155,9 @@ export function useWorkspaceConnection() {
         if (state?.connected) notice.showNotice(error instanceof Error ? error.message : String(error), "error");
       } catch {}
       return;
-    } finally { hostBusy.value = false; }
+    } finally {
+      hostBusy.value = false;
+    }
     await bootstrap();
   }
 
@@ -176,13 +199,10 @@ export function useWorkspaceConnection() {
   // Per-distro home probing boots the whole WSL VM, so it only runs once the
   // user actually picks the WSL branch, and its result is cached per distro.
   function probeWslHomes() {
-    if (wslDistributions.value.every((item) => wslHomeCache.has(item.name)))
-      return Promise.resolve();
+    if (wslDistributions.value.every((item) => wslHomeCache.has(item.name))) return Promise.resolve();
     wslHomesProbe ??= (async () => {
       try {
-        const probed = await desktop
-          .invoke("wsl.list")
-          .catch(() => []);
+        const probed = await desktop.invoke("wsl.list").catch(() => []);
         for (const item of probed) wslHomeCache.set(item.name, item.home);
         wslDistributions.value = wslDistributions.value.map((item) => ({
           name: item.name,
@@ -331,17 +351,18 @@ export function useWorkspaceConnection() {
     session.loading = true;
     try {
       const remote = record.project.remote;
-      const data = remote?.kind === "wsl"
-        ? await desktop.invoke("wsl.connect", {
-            distro: remote.distro,
-            cwd: record.project.path,
-          })
-        : remote?.kind === "ssh"
-          ? await desktop.invoke("ssh.connect", {
-              host: remote.host,
+      const data =
+        remote?.kind === "wsl"
+          ? await desktop.invoke("wsl.connect", {
+              distro: remote.distro,
               cwd: record.project.path,
             })
-          : await desktop.invoke("app.openProject", { id: record.id });
+          : remote?.kind === "ssh"
+            ? await desktop.invoke("ssh.connect", {
+                host: remote.host,
+                cwd: record.project.path,
+              })
+            : await desktop.invoke("app.openProject", { id: record.id });
       if (!("settings" in data)) throw new Error("Incomplete project response");
       await hydrate(data, false, request);
       return request === session.viewRequest;
@@ -349,8 +370,9 @@ export function useWorkspaceConnection() {
       if (request !== session.viewRequest) return false;
       // A failed remote preparation leaves the old workspace and session intact.
       if (!record.project.remote) {
-        try { await hydrate(await desktop.invoke("app.bootstrap"), false, request); }
-        catch {}
+        try {
+          await hydrate(await desktop.invoke("app.bootstrap"), false, request);
+        } catch {}
       }
       notice.showNotice(error instanceof Error ? error.message : String(error), "error");
       return false;
@@ -366,8 +388,11 @@ export function useWorkspaceConnection() {
     const creationDraft = session.creating || session.creation?.status === "failed";
     if (await activateProject(record)) {
       if (path && !creationDraft) {
-        try { await session.open(path); }
-        catch (error) { notice.showNotice(String(error), "error"); }
+        try {
+          await session.open(path);
+        } catch (error) {
+          notice.showNotice(String(error), "error");
+        }
       }
     }
   }
@@ -379,9 +404,11 @@ export function useWorkspaceConnection() {
       // Normal transport recovery restores its own view. Rehydrating here would
       // reset open panels and drafts after an otherwise transparent reconnect.
       if (!reconnecting && !connected) {
-        void refreshHostRecovery().then(state => {
-          if (state?.connected && state.error) notice.showNotice(state.error, "error");
-        }).catch(error => notice.showNotice(error instanceof Error ? error.message : String(error), "error"));
+        void refreshHostRecovery()
+          .then((state) => {
+            if (state?.connected && state.error) notice.showNotice(state.error, "error");
+          })
+          .catch((error) => notice.showNotice(error instanceof Error ? error.message : String(error), "error"));
       } else if (!reconnecting && hostRecovery.value) void bootstrap();
       return;
     }
@@ -414,14 +441,41 @@ export function useWorkspaceConnection() {
       return;
     }
   }
-  function invalidateHostStatus() { hostStatusRequest++; }
+  function invalidateHostStatus() {
+    hostStatusRequest++;
+  }
   return {
-    wslOpen, wslBusy, wslError, remoteStages, remoteDisconnected,
-    remoteReconnecting, remoteDisconnectNotice, wslDistributions, wslNamesLoading, sshHosts,
-    sshLoading, remoteBrowseRoot, remoteDirectories, remoteDirectoryBusy, hostRecovery,
-    hostBusy, bootstrap, restartHost, pickProject, openRemote,
-    probeWslHomes, connectSsh, connectWsl, browseRemoteDirectory, openRemoteDirectory,
-    resetRemoteConnection, closeRemoteDialog, disconnectRemote, activateProject, reconnectRemote,
-    connectionEvent, invalidateHostStatus
+    wslOpen,
+    wslBusy,
+    wslError,
+    remoteStages,
+    remoteDisconnected,
+    remoteReconnecting,
+    remoteDisconnectNotice,
+    wslDistributions,
+    wslNamesLoading,
+    sshHosts,
+    sshLoading,
+    remoteBrowseRoot,
+    remoteDirectories,
+    remoteDirectoryBusy,
+    hostRecovery,
+    hostBusy,
+    bootstrap,
+    restartHost,
+    pickProject,
+    openRemote,
+    probeWslHomes,
+    connectSsh,
+    connectWsl,
+    browseRemoteDirectory,
+    openRemoteDirectory,
+    resetRemoteConnection,
+    closeRemoteDialog,
+    disconnectRemote,
+    activateProject,
+    reconnectRemote,
+    connectionEvent,
+    invalidateHostStatus,
   };
 }

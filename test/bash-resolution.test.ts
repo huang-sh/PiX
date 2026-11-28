@@ -46,10 +46,7 @@ test("deriveBashPathsFromGit maps every git.exe location to Git\\bin", () => {
       join(root, "bin", "bash.exe"),
       join(dirname(root), "bin", "bash.exe"),
     ]);
-    assert.equal(
-      deriveBashPathsFromGit(join(root, "usr", "bin", "git.exe"))[1],
-      join(root, "bin", "bash.exe"),
-    );
+    assert.equal(deriveBashPathsFromGit(join(root, "usr", "bin", "git.exe"))[1], join(root, "bin", "bash.exe"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -202,32 +199,15 @@ test("withDefaultPowershellTool appends powershell to any default set", () => {
   assert.equal(withDefaultPowershellTool(manager, "linux"), manager);
   const fallback = withDefaultPowershellTool(manager, "win32");
   assert.notEqual(fallback, manager);
-  assert.deepEqual(fallback.getDefaultTools(), [
-    "read",
-    "bash",
-    "edit",
-    "write",
-    "powershell",
-  ]);
+  assert.deepEqual(fallback.getDefaultTools(), ["read", "bash", "edit", "write", "powershell"]);
   assert.equal(fallback.settingCount(), 1);
   // A migrated pi CLI config that lists tools without powershell still gets
   // it appended, without rewriting the configured order.
   manager.configured = ["read", "bash", "edit", "write"];
-  assert.deepEqual(fallback.getDefaultTools(), [
-    "read",
-    "bash",
-    "edit",
-    "write",
-    "powershell",
-  ]);
+  assert.deepEqual(fallback.getDefaultTools(), ["read", "bash", "edit", "write", "powershell"]);
   // An explicit list already containing powershell passes through untouched.
   manager.configured = ["read", "powershell", "edit", "write"];
-  assert.deepEqual(fallback.getDefaultTools(), [
-    "read",
-    "powershell",
-    "edit",
-    "write",
-  ]);
+  assert.deepEqual(fallback.getDefaultTools(), ["read", "powershell", "edit", "write"]);
   // An explicitly empty list is a deliberate "no built-in tools"; forcing a
   // shell back on would grant execution the user turned away.
   manager.configured = [];
@@ -253,13 +233,7 @@ test("wrappers read settings mutated through the wrapper", () => {
     withDetectedBashShell(manager, "D:\\software\\Git\\bin\\bash.exe"),
     "win32",
   );
-  assert.deepEqual(wrapped.getDefaultTools(), [
-    "read",
-    "bash",
-    "edit",
-    "write",
-    "powershell",
-  ]);
+  assert.deepEqual(wrapped.getDefaultTools(), ["read", "bash", "edit", "write", "powershell"]);
   assert.equal(wrapped.getShellPath(), "D:\\software\\Git\\bin\\bash.exe");
   wrapped.applyOverrides({ shellPath: "C:\\custom\\bash.exe" });
   assert.equal(wrapped.getShellPath(), "C:\\custom\\bash.exe");

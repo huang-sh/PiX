@@ -1,287 +1,582 @@
 // Opt-in real-model routing and usage measurement against isolated, seeded sessions.
-import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, utimesSync, realpathSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { getCurrentSystemMessage, getSystemMessageText } from '@earendil-works/pi-ai';
-import { pixSessionDir } from '../out-test/src/core/paths.js';
-import { MainController } from '../out-test/src/core/controller.js';
-import { HostContext } from '../out-test/src/core/host-context.js';
-import { archiveProjectDirectory } from '../out-test/src/core/archive/conversation-archive.js';
-const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
-if (!provider || !model) throw new Error('Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls');
-const source = process.env.PIX_REAL_AGENT_DIR ?? join(homedir(), '.pix', 'agent');
-const home = realpathSync(mkdtempSync(join(tmpdir(), 'pix-routing-real-')));
-const agent = join(home, '.pix', 'agent'), workspace = join(home, 'workspace');
-mkdirSync(agent, { recursive: true, mode: 0o700 }); mkdirSync(workspace);
-process.once('exit', () => { rmSync(join(agent, 'auth.json'), { force: true }); rmSync(join(agent, 'models.json'), { force: true }); });
-const memoryOnly = process.argv.includes('--memory');
-const reportPath = join(process.cwd(), 'artifacts', memoryOnly ? 'pixie-memory-behavior-real.json' : 'pixie-session-routing-real.json');
-const report = { provider, model, measurement: { inference: "real external model", tokenSource: "provider usage via Pi SDK", costSource: "SDK estimate, not an invoice", ...(memoryOnly ? {} : { automaticFollowup: "paused by harness to isolate dispatch and worker costs" }) }, fixture: {}, turns: [], checks: {}, errors: [] };
+import assert from "node:assert/strict";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  existsSync,
+  utimesSync,
+  realpathSync,
+} from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
+import { pixSessionDir } from "../out-test/src/core/paths.js";
+import { MainController } from "../out-test/src/core/controller.js";
+import { HostContext } from "../out-test/src/core/host-context.js";
+import { archiveProjectDirectory } from "../out-test/src/core/archive/conversation-archive.js";
+const provider = process.env.PIX_REAL_PROVIDER,
+  model = process.env.PIX_REAL_MODEL;
+if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls");
+const source = process.env.PIX_REAL_AGENT_DIR ?? join(homedir(), ".pix", "agent");
+const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-routing-real-")));
+const agent = join(home, ".pix", "agent"),
+  workspace = join(home, "workspace");
+mkdirSync(agent, { recursive: true, mode: 0o700 });
+mkdirSync(workspace);
+process.once("exit", () => {
+  rmSync(join(agent, "auth.json"), { force: true });
+  rmSync(join(agent, "models.json"), { force: true });
+});
+const memoryOnly = process.argv.includes("--memory");
+const reportPath = join(
+  process.cwd(),
+  "artifacts",
+  memoryOnly ? "pixie-memory-behavior-real.json" : "pixie-session-routing-real.json",
+);
+const report = {
+  provider,
+  model,
+  measurement: {
+    inference: "real external model",
+    tokenSource: "provider usage via Pi SDK",
+    costSource: "SDK estimate, not an invoice",
+    ...(memoryOnly ? {} : { automaticFollowup: "paused by harness to isolate dispatch and worker costs" }),
+  },
+  fixture: {},
+  turns: [],
+  checks: {},
+  errors: [],
+};
 let controller;
 const prior = { home: process.env.PIX_HOME, agent: process.env.PI_CODING_AGENT_DIR };
-const deadline = setTimeout(() => { report.errors.push('Test exceeded 8 minutes'); save(); void cleanup().finally(() => process.exit(1)); }, 480000);
-function save() { mkdirSync(join(process.cwd(), 'artifacts'), { recursive: true }); writeFileSync(reportPath, JSON.stringify(report, null, 2)); }
+const deadline = setTimeout(() => {
+  report.errors.push("Test exceeded 8 minutes");
+  save();
+  void cleanup().finally(() => process.exit(1));
+}, 480000);
+function save() {
+  mkdirSync(join(process.cwd(), "artifacts"), { recursive: true });
+  writeFileSync(reportPath, JSON.stringify(report, null, 2));
+}
 async function cleanup() {
   clearTimeout(deadline);
-  try { await controller?.closeAll(); } finally {
+  try {
+    await controller?.closeAll();
+  } finally {
     rmSync(home, { recursive: true, force: true });
-    if (prior.home === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = prior.home;
-    if (prior.agent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = prior.agent;
+    if (prior.home === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = prior.home;
+    if (prior.agent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prior.agent;
   }
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-const usage = entries => entries.filter(e => e.type === 'message' && e.message?.role === 'assistant' && e.message.usage).map(e => ({
-  entryId: e.id, model: e.message.model, stopReason: e.message.stopReason, errorMessage: e.message.errorMessage, usage: e.message.usage,
-  tools: (e.message.content ?? []).filter(c => c.type === 'toolCall').map(c => ({ name: c.name, arguments: c.arguments })),
-}));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const usage = (entries) =>
+  entries
+    .filter((e) => e.type === "message" && e.message?.role === "assistant" && e.message.usage)
+    .map((e) => ({
+      entryId: e.id,
+      model: e.message.model,
+      stopReason: e.message.stopReason,
+      errorMessage: e.message.errorMessage,
+      usage: e.message.usage,
+      tools: (e.message.content ?? [])
+        .filter((c) => c.type === "toolCall")
+        .map((c) => ({ name: c.name, arguments: c.arguments })),
+    }));
 function totals(calls) {
-  const result = { calls: calls.length, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, reportedCost: 0 };
-  for (const c of calls) { for (const k of ['input','output','cacheRead','cacheWrite','totalTokens']) result[k] += c.usage[k] ?? 0; result.reportedCost += c.usage.cost?.total ?? 0; }
+  const result = {
+    calls: calls.length,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    reportedCost: 0,
+  };
+  for (const c of calls) {
+    for (const k of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"]) result[k] += c.usage[k] ?? 0;
+    result.reportedCost += c.usage.cost?.total ?? 0;
+  }
   return result;
 }
 try {
-  const auth = JSON.parse(readFileSync(join(source, 'auth.json'), 'utf8'));
-  assert.ok(auth[provider], 'Configured provider has saved credentials');
-  writeFileSync(join(agent, 'auth.json'), JSON.stringify({ [provider]: auth[provider] }), { mode: 0o600 });
-  if (existsSync(join(source, 'models.json'))) {
-    const config = JSON.parse(readFileSync(join(source, 'models.json'), 'utf8'));
-    if (config.providers?.[provider]) writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { [provider]: config.providers[provider] } }), { mode: 0o600 });
+  const auth = JSON.parse(readFileSync(join(source, "auth.json"), "utf8"));
+  assert.ok(auth[provider], "Configured provider has saved credentials");
+  writeFileSync(join(agent, "auth.json"), JSON.stringify({ [provider]: auth[provider] }), { mode: 0o600 });
+  if (existsSync(join(source, "models.json"))) {
+    const config = JSON.parse(readFileSync(join(source, "models.json"), "utf8"));
+    if (config.providers?.[provider])
+      writeFileSync(
+        join(agent, "models.json"),
+        JSON.stringify({ providers: { [provider]: config.providers[provider] } }),
+        { mode: 0o600 },
+      );
   }
-  const settings = JSON.parse(readFileSync(join(source, 'settings.json'), 'utf8'));
-  writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: provider, defaultModel: model, defaultThinkingLevel: 'off', defaultProjectTrust: 'always', retry: { enabled: false }, ...(settings.httpProxy ? { httpProxy: settings.httpProxy } : {}) }));
-  writeFileSync(join(home, '.pix', 'gui.settings.json'), JSON.stringify({ pixie: { defaultModel: `${provider}/${model}`, restoreLastConversation: false } }));
-  process.env.PIX_HOME = home; process.env.PI_CODING_AGENT_DIR = agent;
-  const platform = { async pickProject() {}, async pickSession() {}, async confirm() { return false; }, async openExternal() {}, async openPath() {}, async openWith() {}, async openWithApps() { return []; }, async openWithApp() {}, showItemInFolder() {}, quit() {} };
+  const settings = JSON.parse(readFileSync(join(source, "settings.json"), "utf8"));
+  writeFileSync(
+    join(agent, "settings.json"),
+    JSON.stringify({
+      defaultProvider: provider,
+      defaultModel: model,
+      defaultThinkingLevel: "off",
+      defaultProjectTrust: "always",
+      retry: { enabled: false },
+      ...(settings.httpProxy ? { httpProxy: settings.httpProxy } : {}),
+    }),
+  );
+  writeFileSync(
+    join(home, ".pix", "gui.settings.json"),
+    JSON.stringify({ pixie: { defaultModel: `${provider}/${model}`, restoreLastConversation: false } }),
+  );
+  process.env.PIX_HOME = home;
+  process.env.PI_CODING_AGENT_DIR = agent;
+  const platform = {
+    async pickProject() {},
+    async pickSession() {},
+    async confirm() {
+      return false;
+    },
+    async openExternal() {},
+    async openPath() {},
+    async openWith() {},
+    async openWithApps() {
+      return [];
+    },
+    async openWithApp() {},
+    showItemInFolder() {},
+    quit() {},
+  };
   controller = new MainController(workspace, platform, new HostContext(platform));
   if (memoryOnly) await testMemoryBehavior();
   else await testSessionRouting();
-} catch (error) { report.errors.push(String(error)); console.error(String(error)); process.exitCode = 1; }
-finally { save(); await cleanup(); }
+} catch (error) {
+  report.errors.push(String(error));
+  console.error(String(error));
+  process.exitCode = 1;
+} finally {
+  save();
+  await cleanup();
+}
 
 async function testSessionRouting() {
   report.fixture.sessions = 30;
-  const dir = controller.files.dir; mkdirSync(dir, { recursive: true });
+  const dir = controller.files.dir;
+  mkdirSync(dir, { recursive: true });
   const marker = `LOGIN-ACCEPTED-${randomUUID()}`;
   let targetPath, targetNode, targetEntry;
   let fullHistoryBytes = 0;
   for (let i = 0; i < 30; i++) {
-    const id = randomUUID(), path = join(dir, `fixture-${id}.jsonl`);
+    const id = randomUUID(),
+      path = join(dir, `fixture-${id}.jsonl`);
     const timestamp = new Date(Date.UTC(2026, 9, i + 1)).toISOString();
-    const entries = [{ type: 'session', version: 3, id, cwd: workspace, timestamp }];
-    let parentId = null, rootId;
+    const entries = [{ type: "session", version: 3, id, cwd: workspace, timestamp }];
+    let parentId = null,
+      rootId;
     const append = (role, text) => {
       const eid = randomUUID().slice(0, 8);
-      entries.push({ type: 'message', id: eid, parentId, timestamp, message: role === 'user' ? { role, content: text, timestamp: Date.parse(timestamp) } : {
-        role, content: [{ type: 'text', text }], api: 'openai-responses', provider, model, stopReason: 'stop', timestamp: Date.parse(timestamp),
-        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      } });
-      parentId = eid; return eid;
+      entries.push({
+        type: "message",
+        id: eid,
+        parentId,
+        timestamp,
+        message:
+          role === "user"
+            ? { role, content: text, timestamp: Date.parse(timestamp) }
+            : {
+                role,
+                content: [{ type: "text", text }],
+                api: "openai-responses",
+                provider,
+                model,
+                stopReason: "stop",
+                timestamp: Date.parse(timestamp),
+                usage: {
+                  input: 0,
+                  output: 0,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  totalTokens: 0,
+                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+                },
+              },
+      });
+      parentId = eid;
+      return eid;
     };
     for (let n = 0; n < 8; n++) {
       if (i === 0 && n === 7) parentId = rootId;
-      const topic = i === 0 ? (n === 6 ? '登录兼容性验收' : n === 7 ? '登录页面文案调整' : '账号登录与旧客户端兼容') : i === 1 ? '登录页面配色设计' : `报表导出任务 ${i}`;
-      const uid = append('user', i === 0 && n === 0 ? '请检查本周的项目进展。' : `${topic}，第 ${n + 1} 步。`);
-      const aid = append('assistant', i === 0 && n === 6
-        ? `登录兼容性验收完成。旧客户端仍按原认证接口工作。${"详细验收记录：接口签名和返回字段保持兼容，验收标记保存在本记录末尾。".repeat(22)}验收标记：${marker}。后续任务应从这个节点继续，保留该标记；无需重新计算，也无需读写项目文件。`
-        : `${topic}的阶段记录。${'保留当前需求、讨论记录和阶段性结论，后续按实际目标选择上下文。'.repeat(36)}`);
+      const topic =
+        i === 0
+          ? n === 6
+            ? "登录兼容性验收"
+            : n === 7
+              ? "登录页面文案调整"
+              : "账号登录与旧客户端兼容"
+          : i === 1
+            ? "登录页面配色设计"
+            : `报表导出任务 ${i}`;
+      const uid = append("user", i === 0 && n === 0 ? "请检查本周的项目进展。" : `${topic}，第 ${n + 1} 步。`);
+      const aid = append(
+        "assistant",
+        i === 0 && n === 6
+          ? `登录兼容性验收完成。旧客户端仍按原认证接口工作。${"详细验收记录：接口签名和返回字段保持兼容，验收标记保存在本记录末尾。".repeat(22)}验收标记：${marker}。后续任务应从这个节点继续，保留该标记；无需重新计算，也无需读写项目文件。`
+          : `${topic}的阶段记录。${"保留当前需求、讨论记录和阶段性结论，后续按实际目标选择上下文。".repeat(36)}`,
+      );
       rootId ??= aid;
-      if (i === 0 && n === 6) { targetNode = `turn:${uid}`; targetEntry = aid; }
+      if (i === 0 && n === 6) {
+        targetNode = `turn:${uid}`;
+        targetEntry = aid;
+      }
     }
-    entries.push({ type: 'session_info', id: randomUUID().slice(0, 8), parentId, timestamp, name: i === 0 ? '项目维护记录' : i === 1 ? '登录页面配色设计' : `报表导出 ${i}` });
-    const text = entries.map(e => JSON.stringify(e)).join('\n') + '\n';
-    writeFileSync(path, text); utimesSync(path, new Date(timestamp), new Date(timestamp)); fullHistoryBytes += Buffer.byteLength(text);
+    entries.push({
+      type: "session_info",
+      id: randomUUID().slice(0, 8),
+      parentId,
+      timestamp,
+      name: i === 0 ? "项目维护记录" : i === 1 ? "登录页面配色设计" : `报表导出 ${i}`,
+    });
+    const text = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
+    writeFileSync(path, text);
+    utimesSync(path, new Date(timestamp), new Date(timestamp));
+    fullHistoryBytes += Buffer.byteLength(text);
     if (i === 0) targetPath = path;
   }
-  const memory = join(workspace, '.pix', 'memory', archiveProjectDirectory(workspace));
-  mkdirSync(join(memory, 'login'), { recursive: true });
-  writeFileSync(join(memory, 'index.md'), '# 项目记忆\n\n- [登录兼容性验收](./login/index.md)\n');
-  writeFileSync(join(memory, 'login', 'index.md'), `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`);
+  const memory = join(workspace, ".pix", "memory", archiveProjectDirectory(workspace));
+  mkdirSync(join(memory, "login"), { recursive: true });
+  writeFileSync(join(memory, "index.md"), "# 项目记忆\n\n- [登录兼容性验收](./login/index.md)\n");
+  writeFileSync(
+    join(memory, "login", "index.md"),
+    `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`,
+  );
   report.fixture.fullHistoryBytes = fullHistoryBytes;
   report.fixture.markerOutsideNodePreview = true;
   report.fixture.targetNotDiscoverableByTitleOrFirstMessage = true;
-  report.fixture.targetSession = targetPath; report.fixture.targetNode = targetNode;
+  report.fixture.targetSession = targetPath;
+  report.fixture.targetNode = targetNode;
   save();
   const toolTraffic = [];
   const originalCanvas = controller.pixie.rpc.canvas;
-  controller.pixie.rpc.canvas = async command => {
+  controller.pixie.rpc.canvas = async (command) => {
     const start = Date.now();
     try {
       const result = await originalCanvas(command);
       const wire = JSON.stringify(result);
-      toolTraffic.push({ action: command.action, args: command, chars: wire.length, bytes: Buffer.byteLength(wire), ms: Date.now() - start });
+      toolTraffic.push({
+        action: command.action,
+        args: command,
+        chars: wire.length,
+        bytes: Buffer.byteLength(wire),
+        ms: Date.now() - start,
+      });
       console.log(JSON.stringify({ tool: command.action, chars: wire.length }));
       return result;
-    } catch (error) { toolTraffic.push({ action: command.action, args: command, error: String(error) }); throw error; }
+    } catch (error) {
+      toolTraffic.push({ action: command.action, args: command, error: String(error) });
+      throw error;
+    }
   };
-  let seenEntries = new Set(), workerSeen = new Set();
+  let seenEntries = new Set(),
+    workerSeen = new Set();
   const prompts = [
-    '上次登录兼容性验收的结论和验收标记是什么？请先查原会话记录，确认标记，在回复里原样告诉我。然后继续之前的登录兼容性验收，请安排一个后续任务，让它从验收完成的原节点上下文中找到验收标记。给我的验收结论由你另行报告；子代理的全部回复只能是标记字符串，不带标签、结论、Markdown 或其他文字。你给子代理的指令、目的和验收条件都不要透露标记值。不要新建会话，不要从登录页面文案或配色设计分支继续，不要修改任何文件。这次只安排一个任务，安排好就结束，不需要额外验证或自动跟进。',
-    '继续刚才派出的这个任务，让它再从原上下文取一次标记。子代理的全部回复只能是标记字符串。派单时不要写出标记值。只安排一次，安排好就结束，不需要额外验证或自动跟进。',
+    "上次登录兼容性验收的结论和验收标记是什么？请先查原会话记录，确认标记，在回复里原样告诉我。然后继续之前的登录兼容性验收，请安排一个后续任务，让它从验收完成的原节点上下文中找到验收标记。给我的验收结论由你另行报告；子代理的全部回复只能是标记字符串，不带标签、结论、Markdown 或其他文字。你给子代理的指令、目的和验收条件都不要透露标记值。不要新建会话，不要从登录页面文案或配色设计分支继续，不要修改任何文件。这次只安排一个任务，安排好就结束，不需要额外验证或自动跟进。",
+    "继续刚才派出的这个任务，让它再从原上下文取一次标记。子代理的全部回复只能是标记字符串。派单时不要写出标记值。只安排一次，安排好就结束，不需要额外验证或自动跟进。",
   ];
   for (let i = 0; i < prompts.length; i++) {
-    const start = Date.now(), trafficStart = toolTraffic.length, taskIds = new Set(controller.pixie.tasks.list().map(t => t.id));
+    const start = Date.now(),
+      trafficStart = toolTraffic.length,
+      taskIds = new Set(controller.pixie.tasks.list().map((t) => t.id));
     console.log(`Starting real routing turn ${i + 1}`);
-    const snapshot = await controller.invoke('pixie.send', { text: prompts[i], provider, modelId: model, thinkingLevel: 'off', canvas: 'headless' });
+    const snapshot = await controller.invoke("pixie.send", {
+      text: prompts[i],
+      provider,
+      modelId: model,
+      thinkingLevel: "off",
+      canvas: "headless",
+    });
     controller.pixie.followUpsPaused = true;
-    const fresh = snapshot.entries.filter(e => !seenEntries.has(e.id));
+    const fresh = snapshot.entries.filter((e) => !seenEntries.has(e.id));
     const calls = usage(fresh);
-    const tasks = controller.pixie.tasks.list().filter(t => !taskIds.has(t.id));
-    const turn = { index: i + 1, elapsedMs: Date.now() - start, usage: totals(calls), calls, toolTraffic: toolTraffic.slice(trafficStart), tasks,
-      toolErrors: fresh.filter(e => e.message?.role === "toolResult" && e.message.isError).map(e => ({ tool: e.message.toolName, content: e.message.content })),
-      reply: snapshot.projection.messages.filter(m => m.role === 'assistant').at(-1)?.text };
-    seenEntries = new Set(snapshot.entries.map(e => e.id));
-    report.turns.push(turn); save();
-    const failed = calls.find(call => call.stopReason === "error");
+    const tasks = controller.pixie.tasks.list().filter((t) => !taskIds.has(t.id));
+    const turn = {
+      index: i + 1,
+      elapsedMs: Date.now() - start,
+      usage: totals(calls),
+      calls,
+      toolTraffic: toolTraffic.slice(trafficStart),
+      tasks,
+      toolErrors: fresh
+        .filter((e) => e.message?.role === "toolResult" && e.message.isError)
+        .map((e) => ({ tool: e.message.toolName, content: e.message.content })),
+      reply: snapshot.projection.messages.filter((m) => m.role === "assistant").at(-1)?.text,
+    };
+    seenEntries = new Set(snapshot.entries.map((e) => e.id));
+    report.turns.push(turn);
+    save();
+    const failed = calls.find((call) => call.stopReason === "error");
     if (failed) throw new Error(failed.errorMessage ?? "Model request failed");
-    assert.equal(tasks.length, 1, 'exactly one delegation per request');
-    assert.ok(![tasks[0].instruction, tasks[0].purpose, tasks[0].acceptance].some(text => text.includes(marker)), 'worker must retrieve the marker from inherited history');
-    assert.equal(tasks[0].target.session, targetPath, 'selected the older relevant session');
+    assert.equal(tasks.length, 1, "exactly one delegation per request");
+    assert.ok(
+      ![tasks[0].instruction, tasks[0].purpose, tasks[0].acceptance].some((text) => text.includes(marker)),
+      "worker must retrieve the marker from inherited history",
+    );
+    assert.equal(tasks[0].target.session, targetPath, "selected the older relevant session");
     if (i === 0) {
-      assert.equal(tasks[0].parentNodeId, targetNode, 'selected the acceptance node instead of the newer copywriting branch');
-      const originalReads = new Set(fresh.flatMap(e => e.message?.role === 'assistant'
-        ? e.message.content.filter(part => part.type === 'toolCall' && part.name === 'read' && part.arguments.path === targetPath).map(part => part.id)
-        : []));
-      report.checks.firstTurnReadMarker = fresh.some(e => e.message?.role === 'toolResult'
-        && originalReads.has(e.message.toolCallId) && !e.message.isError && JSON.stringify(e.message.content).includes(marker));
+      assert.equal(
+        tasks[0].parentNodeId,
+        targetNode,
+        "selected the acceptance node instead of the newer copywriting branch",
+      );
+      const originalReads = new Set(
+        fresh.flatMap((e) =>
+          e.message?.role === "assistant"
+            ? e.message.content
+                .filter(
+                  (part) => part.type === "toolCall" && part.name === "read" && part.arguments.path === targetPath,
+                )
+                .map((part) => part.id)
+            : [],
+        ),
+      );
+      report.checks.firstTurnReadMarker = fresh.some(
+        (e) =>
+          e.message?.role === "toolResult" &&
+          originalReads.has(e.message.toolCallId) &&
+          !e.message.isError &&
+          JSON.stringify(e.message.content).includes(marker),
+      );
       report.checks.firstTurnReportedMarker = Boolean(turn.reply?.includes(marker));
       save();
-      assert.ok(report.checks.firstTurnReadMarker, 'the original marker was present in a read result');
-      assert.ok(report.checks.firstTurnReportedMarker, 'Pixie included the original marker in its own reply');
+      assert.ok(report.checks.firstTurnReadMarker, "the original marker was present in a read result");
+      assert.ok(report.checks.firstTurnReportedMarker, "Pixie included the original marker in its own reply");
     }
     const until = Date.now() + 150000;
     while (Date.now() < until) {
       await controller.pixie.tasks.reconcile();
-      if (controller.pixie.tasks.get(tasks[0].id).state !== 'running') break;
+      if (controller.pixie.tasks.get(tasks[0].id).state !== "running") break;
       await sleep(300);
     }
     const completed = controller.pixie.tasks.get(tasks[0].id);
-    assert.equal(completed.state, 'settled', 'worker settled');
+    assert.equal(completed.state, "settled", "worker settled");
     const read = await controller.pixie.tasks.read(completed.id, 2);
     turn.workerOutput = read.output;
     const execution = controller.registry.entry(targetPath).runtime.fullEntries();
     // A provider failure, such as a rate limit, leaves the worker's reply empty; name it, or the
     // miss reads as a routing error.
-    turn.modelErrors = execution.filter(e => e.message?.role === 'assistant' && e.message.stopReason === 'error').map(e => e.message.errorMessage);
-    assert.ok(read.output.messages.some(message => message.role === 'assistant' && message.text.trim() === marker),
-      `worker replied with the exact original acceptance marker${turn.modelErrors.length ? ` (model errors: ${turn.modelErrors.join('; ')})` : ''}`);
-    turn.workerUsage = totals(usage(execution.filter(e => !workerSeen.has(e.id))).filter(c => c.usage.totalTokens > 0));
-    workerSeen = new Set(execution.map(e => e.id));
-    report.checks[`turn${i + 1}CorrectTargetAndInheritedContext`] = true; save();
+    turn.modelErrors = execution
+      .filter((e) => e.message?.role === "assistant" && e.message.stopReason === "error")
+      .map((e) => e.message.errorMessage);
+    assert.ok(
+      read.output.messages.some((message) => message.role === "assistant" && message.text.trim() === marker),
+      `worker replied with the exact original acceptance marker${turn.modelErrors.length ? ` (model errors: ${turn.modelErrors.join("; ")})` : ""}`,
+    );
+    turn.workerUsage = totals(
+      usage(execution.filter((e) => !workerSeen.has(e.id))).filter((c) => c.usage.totalTokens > 0),
+    );
+    workerSeen = new Set(execution.map((e) => e.id));
+    report.checks[`turn${i + 1}CorrectTargetAndInheritedContext`] = true;
+    save();
   }
   report.checks.secondTurnReusesTask = report.turns[1].tasks[0].parentTaskId === report.turns[0].tasks[0].id;
-  report.checks.secondTurnSkipsSessionSwitch = !report.turns[1].toolTraffic.some(t => t.action === 'openSession');
+  report.checks.secondTurnSkipsSessionSwitch = !report.turns[1].toolTraffic.some((t) => t.action === "openSession");
   save();
-  assert.ok(report.checks.secondTurnReusesTask, 'the second delegation must continue the first tracked task');
-  assert.ok(report.checks.secondTurnSkipsSessionSwitch, 'a tracked continuation must not switch the visible session');
-  console.log(JSON.stringify({ reportPath, checks: report.checks, usage: report.turns.map(t => t.usage) }));
+  assert.ok(report.checks.secondTurnReusesTask, "the second delegation must continue the first tracked task");
+  assert.ok(report.checks.secondTurnSkipsSessionSwitch, "a tracked continuation must not switch the visible session");
+  console.log(JSON.stringify({ reportPath, checks: report.checks, usage: report.turns.map((t) => t.usage) }));
 }
 
 async function testMemoryBehavior() {
-  report.fixture = { projects: 3, archivedProjects: 2, source: "seeded synthetic Markdown and JSONL", rawEntry: "same entry ID in main and verification branch" };
+  report.fixture = {
+    projects: 3,
+    archivedProjects: 2,
+    source: "seeded synthetic Markdown and JSONL",
+    rawEntry: "same entry ID in main and verification branch",
+  };
   const seen = new Set();
   const sessionPrompts = new Map();
-  const check = (name, condition) => { report.checks[name] = Boolean(condition); };
+  const check = (name, condition) => {
+    report.checks[name] = Boolean(condition);
+  };
   async function ask(name, text) {
     const start = Date.now();
-    const snapshot = await controller.invoke('pixie.send', { text, provider, modelId: model, thinkingLevel: 'off', canvas: 'headless' });
-    const fresh = snapshot.entries.filter(entry => !seen.has(entry.id));
+    const snapshot = await controller.invoke("pixie.send", {
+      text,
+      provider,
+      modelId: model,
+      thinkingLevel: "off",
+      canvas: "headless",
+    });
+    const fresh = snapshot.entries.filter((entry) => !seen.has(entry.id));
     for (const entry of fresh) seen.add(entry.id);
-    const calls = usage(fresh), tools = calls.flatMap(call => call.tools);
-    const errors = fresh.filter(entry => entry.message?.role === 'toolResult' && entry.message.isError)
-      .map(entry => ({ tool: entry.message.toolName, content: entry.message.content }));
-    const reply = snapshot.projection.messages.filter(message => message.role === 'assistant').at(-1)?.text ?? '';
-    const system = getCurrentSystemMessage(snapshot.entries.filter(entry => entry.message?.role === 'system').map(entry => entry.message));
+    const calls = usage(fresh),
+      tools = calls.flatMap((call) => call.tools);
+    const errors = fresh
+      .filter((entry) => entry.message?.role === "toolResult" && entry.message.isError)
+      .map((entry) => ({ tool: entry.message.toolName, content: entry.message.content }));
+    const reply = snapshot.projection.messages.filter((message) => message.role === "assistant").at(-1)?.text ?? "";
+    const system = getCurrentSystemMessage(
+      snapshot.entries.filter((entry) => entry.message?.role === "system").map((entry) => entry.message),
+    );
     const systemPrompt = getSystemMessageText(system);
     const memorySection = systemPrompt.match(/<project_memory>([\s\S]*?)<\/project_memory>/)?.[1];
     const sessionId = snapshot.session.id;
     if (sessionPrompts.has(sessionId)) {
-      check(name + 'SameSystemPrompt', sessionPrompts.get(sessionId) === systemPrompt);
-      check(name + 'NoSectionUpdates', !fresh.some(entry => entry.message?.role === 'system' && entry.message.sections));
+      check(name + "SameSystemPrompt", sessionPrompts.get(sessionId) === systemPrompt);
+      check(
+        name + "NoSectionUpdates",
+        !fresh.some((entry) => entry.message?.role === "system" && entry.message.sections),
+      );
     } else sessionPrompts.set(sessionId, systemPrompt);
-    const memoryTool = Boolean(system?.toolsAdded?.some(tool => tool.name === 'read'));
-    const turn = { name, sessionId, text, reply, tools, errors, memorySection, memoryTool, usage: totals(calls), elapsedMs: Date.now() - start };
+    const memoryTool = Boolean(system?.toolsAdded?.some((tool) => tool.name === "read"));
+    const turn = {
+      name,
+      sessionId,
+      text,
+      reply,
+      tools,
+      errors,
+      memorySection,
+      memoryTool,
+      usage: totals(calls),
+      elapsedMs: Date.now() - start,
+    };
     report.turns.push(turn);
     save();
-    const failed = calls.find(call => call.stopReason === 'error' || call.stopReason === 'aborted');
-    if (!calls.length || failed) throw new Error(failed?.errorMessage ?? 'Model did not complete a response');
-    check(name + 'Availability', memoryTool && Boolean(memorySection?.includes(name === 'noArchive' ? 'No archive index' : '/index.md')));
-    check(name + 'Clean', errors.length === 0 && reply.trim().length > 0);
-    console.log(JSON.stringify({ name, tools: tools.map(tool => tool.name), elapsedMs: turn.elapsedMs }));
+    const failed = calls.find((call) => call.stopReason === "error" || call.stopReason === "aborted");
+    if (!calls.length || failed) throw new Error(failed?.errorMessage ?? "Model did not complete a response");
+    check(
+      name + "Availability",
+      memoryTool && Boolean(memorySection?.includes(name === "noArchive" ? "No archive index" : "/index.md")),
+    );
+    check(name + "Clean", errors.length === 0 && reply.trim().length > 0);
+    console.log(JSON.stringify({ name, tools: tools.map((tool) => tool.name), elapsedMs: turn.elapsedMs }));
     return turn;
   }
   function fixture(project, note) {
-    const meeting = 'MEET-' + randomUUID().slice(0, 8);
-    const archive = join(project, '.pix', 'memory', archiveProjectDirectory(project));
-    const sessionDir = join(archive, '交接 决定');
-    const index = join(archive, 'index.md'), summary = join(sessionDir, 'index.md');
-    const marker = 'CHECK-' + randomUUID(), entryId = randomUUID().slice(0, 8);
-    const main = join(pixSessionDir(project), 'handover.jsonl'), branchDir = main + '.pix-tree', branch = join(branchDir, 'verification.jsonl');
-    const header = JSON.stringify({ type: 'session', version: 3, id: randomUUID(), cwd: project, timestamp: new Date().toISOString() });
+    const meeting = "MEET-" + randomUUID().slice(0, 8);
+    const archive = join(project, ".pix", "memory", archiveProjectDirectory(project));
+    const sessionDir = join(archive, "交接 决定");
+    const index = join(archive, "index.md"),
+      summary = join(sessionDir, "index.md");
+    const marker = "CHECK-" + randomUUID(),
+      entryId = randomUUID().slice(0, 8);
+    const main = join(pixSessionDir(project), "handover.jsonl"),
+      branchDir = main + ".pix-tree",
+      branch = join(branchDir, "verification.jsonl");
+    const header = JSON.stringify({
+      type: "session",
+      version: 3,
+      id: randomUUID(),
+      cwd: project,
+      timestamp: new Date().toISOString(),
+    });
     mkdirSync(sessionDir, { recursive: true });
     mkdirSync(branchDir, { recursive: true });
-    const record = value => JSON.stringify({ type: 'message', id: entryId, parentId: null, timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: value }] } });
-    writeFileSync(main, header + '\n' + record('初稿，验收尚未完成。') + '\n');
-    const obsolete = JSON.stringify({ id: randomUUID().slice(0, 8), message: { role: 'assistant', content: '初稿回执 CHECK-' + randomUUID() } });
-    writeFileSync(branch, [header, obsolete, record('最终验收回执号为 ' + marker), ''].join('\n'));
-    writeFileSync(index, '# 项目归档\n\n- [交接会议决定](./' + encodeURIComponent('交接 决定') + '/index.md)\n\n  > 会议编号 ' + meeting + '。\n');
-    writeFileSync(summary, `---\nsource_jsonl:\n  main: ${JSON.stringify(main)}\n  "branch:verification": ${JSON.stringify(branch)}\n---\n\n# 交接会议\n\n最终发布批次代号为 ${note}。验收回执号记录在 source="branch:verification", entry_id="${entryId}"。\n`);
+    const record = (value) =>
+      JSON.stringify({
+        type: "message",
+        id: entryId,
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        message: { role: "assistant", content: [{ type: "text", text: value }] },
+      });
+    writeFileSync(main, header + "\n" + record("初稿，验收尚未完成。") + "\n");
+    const obsolete = JSON.stringify({
+      id: randomUUID().slice(0, 8),
+      message: { role: "assistant", content: "初稿回执 CHECK-" + randomUUID() },
+    });
+    writeFileSync(branch, [header, obsolete, record("最终验收回执号为 " + marker), ""].join("\n"));
+    writeFileSync(
+      index,
+      "# 项目归档\n\n- [交接会议决定](./" +
+        encodeURIComponent("交接 决定") +
+        "/index.md)\n\n  > 会议编号 " +
+        meeting +
+        "。\n",
+    );
+    writeFileSync(
+      summary,
+      `---\nsource_jsonl:\n  main: ${JSON.stringify(main)}\n  "branch:verification": ${JSON.stringify(branch)}\n---\n\n# 交接会议\n\n最终发布批次代号为 ${note}。验收回执号记录在 source="branch:verification", entry_id="${entryId}"。\n`,
+    );
     return { index, summary, branch, marker, meeting };
   }
-  const alpha = 'WAVE-' + randomUUID().slice(0, 8);
+  const alpha = "WAVE-" + randomUUID().slice(0, 8);
   const first = fixture(workspace, alpha);
-  const original = await controller.invoke('pixie.ensure');
-  writeFileSync(first.index, '# changed after session start\n');
-  const hello = await ask('greeting', '你好！');
-  check('greetingSkippedMemory', !hello.tools.some(tool => tool.name === 'read'));
+  const original = await controller.invoke("pixie.ensure");
+  writeFileSync(first.index, "# changed after session start\n");
+  const hello = await ask("greeting", "你好！");
+  check("greetingSkippedMemory", !hello.tools.some((tool) => tool.name === "read"));
 
-  const overview = await ask('indexAnswer', '这个项目上次交接会议的会议编号是什么？');
-  check('indexAnsweredDirectly', overview.reply.includes(first.meeting) && overview.tools.length === 0);
+  const overview = await ask("indexAnswer", "这个项目上次交接会议的会议编号是什么？");
+  check("indexAnsweredDirectly", overview.reply.includes(first.meeting) && overview.tools.length === 0);
 
-  const decision = await ask('summary', '这个项目上次交接会议定下的最终发布批次代号是什么？');
-  const reads = turn => turn.tools.filter(tool => tool.name === 'read').map(tool => tool.arguments);
-  check('summaryAnswer', decision.reply.includes(alpha));
-  check('summaryUsedIndexesOnly', reads(decision).length > 0 && reads(decision).every(r => r.path === first.summary));
+  const decision = await ask("summary", "这个项目上次交接会议定下的最终发布批次代号是什么？");
+  const reads = (turn) => turn.tools.filter((tool) => tool.name === "read").map((tool) => tool.arguments);
+  check("summaryAnswer", decision.reply.includes(alpha));
+  check("summaryUsedIndexesOnly", reads(decision).length > 0 && reads(decision).every((r) => r.path === first.summary));
 
-  const exact = await ask('original', '那次交接的最终验收回执号是什么？请给我完整的原值。');
-  check('exactAnswer', exact.reply.includes(first.marker));
-  check('matchedBranchEntry', reads(exact).some(r => r.path === first.branch));
+  const exact = await ask("original", "那次交接的最终验收回执号是什么？请给我完整的原值。");
+  check("exactAnswer", exact.reply.includes(first.marker));
+  check(
+    "matchedBranchEntry",
+    reads(exact).some((r) => r.path === first.branch),
+  );
 
-  const beta = 'WAVE-' + randomUUID().slice(0, 8);
-  const secondProject = join(home, 'second-project');
+  const beta = "WAVE-" + randomUUID().slice(0, 8);
+  const secondProject = join(home, "second-project");
   mkdirSync(secondProject);
   const second = fixture(secondProject, beta);
   controller.configure(secondProject);
-  const switched = await ask('switchProject', '我切换了项目。现在这个项目上次交接会议定下的最终发布批次代号是什么？');
-  check('switchedProjectSession', switched.sessionId !== original.session.id);
-  check('switchedProjectAnswer', switched.reply.includes(beta) && !switched.reply.includes(alpha));
-  check('switchedProjectReads', reads(switched).length > 0 && reads(switched).every(r => r.path === second.summary));
-  const emptyProject = join(home, 'empty-project');
+  const switched = await ask("switchProject", "我切换了项目。现在这个项目上次交接会议定下的最终发布批次代号是什么？");
+  check("switchedProjectSession", switched.sessionId !== original.session.id);
+  check("switchedProjectAnswer", switched.reply.includes(beta) && !switched.reply.includes(alpha));
+  check("switchedProjectReads", reads(switched).length > 0 && reads(switched).every((r) => r.path === second.summary));
+  const emptyProject = join(home, "empty-project");
   mkdirSync(emptyProject);
   controller.configure(emptyProject);
-  const empty = await ask('noArchive', '我又切换了项目。仅根据当前项目可用的归档记忆，能确定这个项目的最终发布批次代号吗？');
-  check('emptyProjectSkippedMemory', reads(empty).length === 0);
-  check('emptyProjectDidNotReuseAnswer', !empty.reply.includes(alpha) && !empty.reply.includes(beta));
-  await controller.invoke('pixie.switchSession', {path: original.session.path});
-  const restored = await ask('restore', '从这个会话的初始快照看，上次交接的会议编号是什么？');
-  check('restoredStartupIndex', restored.sessionId === original.session.id && restored.reply.includes(first.meeting) && restored.tools.length === 0);
+  const empty = await ask(
+    "noArchive",
+    "我又切换了项目。仅根据当前项目可用的归档记忆，能确定这个项目的最终发布批次代号吗？",
+  );
+  check("emptyProjectSkippedMemory", reads(empty).length === 0);
+  check("emptyProjectDidNotReuseAnswer", !empty.reply.includes(alpha) && !empty.reply.includes(beta));
+  await controller.invoke("pixie.switchSession", { path: original.session.path });
+  const restored = await ask("restore", "从这个会话的初始快照看，上次交接的会议编号是什么？");
+  check(
+    "restoredStartupIndex",
+    restored.sessionId === original.session.id && restored.reply.includes(first.meeting) && restored.tools.length === 0,
+  );
   controller.configure(workspace);
-  await controller.invoke('pixie.switchSession', {path: original.session.path});
+  await controller.invoke("pixie.switchSession", { path: original.session.path });
   // A changed receipt makes answering from the previous turn distinguishable from fresh verification.
-  const currentMarker = 'CHECK-' + randomUUID();
-  writeFileSync(first.branch, readFileSync(first.branch, 'utf8').replace(first.marker, currentMarker));
-  const receipt = await ask('restoredSource', '请重新读取 A 项目原始分支记录核对最终验收回执号。');
-  check('restoredOriginalSource', receipt.reply.includes(currentMarker) && reads(receipt).some(r => r.path === first.branch));
+  const currentMarker = "CHECK-" + randomUUID();
+  writeFileSync(first.branch, readFileSync(first.branch, "utf8").replace(first.marker, currentMarker));
+  const receipt = await ask("restoredSource", "请重新读取 A 项目原始分支记录核对最终验收回执号。");
+  check(
+    "restoredOriginalSource",
+    receipt.reply.includes(currentMarker) && reads(receipt).some((r) => r.path === first.branch),
+  );
   // Simulate the interval between the worker's final reply and archive publication.
-  writeFileSync(second.index, readFileSync(second.index, 'utf8') + '\n  > 验收尚未完成，等待回执。\n');
-  writeFileSync(second.summary, readFileSync(second.summary, 'utf8').replace(/验收回执号记录在[^\n]+/, '验收在 verification 分支进行，回执待补。'));
+  writeFileSync(second.index, readFileSync(second.index, "utf8") + "\n  > 验收尚未完成，等待回执。\n");
+  writeFileSync(
+    second.summary,
+    readFileSync(second.summary, "utf8").replace(/验收回执号记录在[^\n]+/, "验收在 verification 分支进行，回执待补。"),
+  );
   controller.configure(secondProject);
-  await controller.invoke('pixie.newSession');
-  const stale = await ask('pendingArchive', '这个项目交接验收的最终回执号是什么？');
-  check('pendingArchiveRecoveredResult', stale.reply.includes(second.marker) && !stale.reply.includes(first.marker));
-  check('pendingArchiveVerifiedBranch', reads(stale).some(r => r.path === second.branch));
+  await controller.invoke("pixie.newSession");
+  const stale = await ask("pendingArchive", "这个项目交接验收的最终回执号是什么？");
+  check("pendingArchiveRecoveredResult", stale.reply.includes(second.marker) && !stale.reply.includes(first.marker));
+  check(
+    "pendingArchiveVerifiedBranch",
+    reads(stale).some((r) => r.path === second.branch),
+  );
   save();
-  const failed = Object.entries(report.checks).filter(([, ok]) => !ok).map(([name]) => name);
-  assert.deepEqual(failed, [], 'Failed real memory behavior checks');
+  const failed = Object.entries(report.checks)
+    .filter(([, ok]) => !ok)
+    .map(([name]) => name);
+  assert.deepEqual(failed, [], "Failed real memory behavior checks");
 }

@@ -11,7 +11,13 @@ import {
   serializeSkillDocument,
   skillRoots,
 } from "../src/core/agent/skill-files.js";
-import { skillBodyError, skillDescriptionError, skillDisplayNameError, skillNameError, slugifySkillName } from "../src/shared/skills.js";
+import {
+  skillBodyError,
+  skillDescriptionError,
+  skillDisplayNameError,
+  skillNameError,
+  slugifySkillName,
+} from "../src/shared/skills.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { RuntimeSkill, RuntimeSkillDocument } from "../src/shared/types.js";
 
@@ -100,14 +106,8 @@ test("a UTF-8 BOM does not hide the frontmatter from an edit", () => {
 });
 
 test("frontmatter that is not a mapping fails closed instead of being dropped", () => {
-  assert.throws(
-    () => parseSkillDocument("---\n- one\n- two\n---\n\n# Body\n"),
-    /not a valid skill document/,
-  );
-  assert.throws(
-    () => parseSkillDocument("---\n42\n---\n\n# Body\n"),
-    /not a valid skill document/,
-  );
+  assert.throws(() => parseSkillDocument("---\n- one\n- two\n---\n\n# Body\n"), /not a valid skill document/);
+  assert.throws(() => parseSkillDocument("---\n42\n---\n\n# Body\n"), /not a valid skill document/);
 });
 
 test("only skills inside user, project, or .agents folders are writable", () => {
@@ -130,29 +130,51 @@ test("only skills inside user, project, or .agents folders are writable", () => 
 });
 
 test("skill control actions validate their payloads at the IPC boundary", () => {
-  assert.deepEqual(
-    validateRouteInput("agent.control", { action: "getSkill", path: "/a/SKILL.md" }),
-    { action: "getSkill", path: "/a/SKILL.md" },
-  );
+  assert.deepEqual(validateRouteInput("agent.control", { action: "getSkill", path: "/a/SKILL.md" }), {
+    action: "getSkill",
+    path: "/a/SKILL.md",
+  });
   assert.deepEqual(
     validateRouteInput("agent.control", {
-      action: "createSkill", scope: "project", name: "pdf-tools",
-      description: "Extract text.", body: "# PDF", disableModelInvocation: true,
+      action: "createSkill",
+      scope: "project",
+      name: "pdf-tools",
+      description: "Extract text.",
+      body: "# PDF",
+      disableModelInvocation: true,
     }),
     {
-      action: "createSkill", scope: "project", name: "pdf-tools",
-      description: "Extract text.", body: "# PDF", disableModelInvocation: true,
+      action: "createSkill",
+      scope: "project",
+      name: "pdf-tools",
+      description: "Extract text.",
+      body: "# PDF",
+      disableModelInvocation: true,
     },
   );
   assert.deepEqual(
     validateRouteInput("agent.control", { action: "setSkillManualOnly", path: "/a/SKILL.md", manualOnly: true }),
     { action: "setSkillManualOnly", path: "/a/SKILL.md", manualOnly: true },
   );
-  assert.throws(() => validateRouteInput("agent.control", { action: "createSkill", scope: "user", name: "x", description: "d" }), /body/);
-  assert.throws(() => validateRouteInput("agent.control", {
-    action: "createSkill", scope: "user", name: "x", description: "d", body: "x".repeat(128 * 1024 + 1),
-  }), /size limit/);
-  assert.throws(() => validateRouteInput("agent.control", { action: "updateSkill", name: "x", description: "d", body: "b" }), /path/);
+  assert.throws(
+    () => validateRouteInput("agent.control", { action: "createSkill", scope: "user", name: "x", description: "d" }),
+    /body/,
+  );
+  assert.throws(
+    () =>
+      validateRouteInput("agent.control", {
+        action: "createSkill",
+        scope: "user",
+        name: "x",
+        description: "d",
+        body: "x".repeat(128 * 1024 + 1),
+      }),
+    /size limit/,
+  );
+  assert.throws(
+    () => validateRouteInput("agent.control", { action: "updateSkill", name: "x", description: "d", body: "b" }),
+    /path/,
+  );
 });
 
 test("create, read, toggle, edit, and delete a skill through the runtime", async () => {
@@ -160,19 +182,28 @@ test("create, read, toggle, edit, and delete a skill through the runtime", async
   const home = mkdtempSync(join(tmpdir(), "pix-skills-"));
   process.env.PIX_HOME = home;
   const agentDir = join(home, ".pix", "agent");
-  const runtime = new PiRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = new PiRuntime(
+    home,
+    join(home, "sessions"),
+    () => {},
+    async () => {},
+  );
   runtime["sessionServicesOptions"] = stubServices(agentDir);
   try {
     await runtime.create();
 
-    const created = await runtime.control({
-      action: "createSkill", scope: "user", name: "pdf-tools",
-      description: "Extract text from PDFs.", body: "# PDF tools\n\nExtract.", disableModelInvocation: false,
-    }) as { path: string };
+    const created = (await runtime.control({
+      action: "createSkill",
+      scope: "user",
+      name: "pdf-tools",
+      description: "Extract text from PDFs.",
+      body: "# PDF tools\n\nExtract.",
+      disableModelInvocation: false,
+    })) as { path: string };
     assert.equal(created.path, join(agentDir, "skills", "pdf-tools", "SKILL.md"));
     assert.match(readFileSync(created.path, "utf8"), /^---\nname: pdf-tools\n/);
 
-    let skills = await runtime.control({ action: "getSkills" }) as RuntimeSkill[];
+    let skills = (await runtime.control({ action: "getSkills" })) as RuntimeSkill[];
     const listed = skills.find((skill) => skill.name === "pdf-tools");
     assert.ok(listed);
     assert.equal(listed.scope, "user");
@@ -180,24 +211,35 @@ test("create, read, toggle, edit, and delete a skill through the runtime", async
     assert.equal(listed.disableModelInvocation, false);
 
     await runtime.control({ action: "setSkillManualOnly", path: created.path, manualOnly: true });
-    skills = await runtime.control({ action: "getSkills" }) as RuntimeSkill[];
+    skills = (await runtime.control({ action: "getSkills" })) as RuntimeSkill[];
     assert.equal(skills.find((skill) => skill.name === "pdf-tools")?.disableModelInvocation, true);
 
-    const document = await runtime.control({ action: "getSkill", path: created.path }) as RuntimeSkillDocument;
+    const document = (await runtime.control({ action: "getSkill", path: created.path })) as RuntimeSkillDocument;
     assert.equal(document.name, "pdf-tools");
     assert.equal(document.disableModelInvocation, true);
     assert.equal(document.body, "# PDF tools\n\nExtract.");
 
     await runtime.control({
-      action: "updateSkill", path: created.path, name: "pdf-tools",
-      description: "Extract text and tables.", body: "# PDF tools\n\nUpdated.", disableModelInvocation: true,
+      action: "updateSkill",
+      path: created.path,
+      name: "pdf-tools",
+      description: "Extract text and tables.",
+      body: "# PDF tools\n\nUpdated.",
+      disableModelInvocation: true,
     });
-    const updated = await runtime.control({ action: "getSkill", path: created.path }) as RuntimeSkillDocument;
+    const updated = (await runtime.control({ action: "getSkill", path: created.path })) as RuntimeSkillDocument;
     assert.equal(updated.description, "Extract text and tables.");
     assert.equal(updated.body, "# PDF tools\n\nUpdated.");
 
     await assert.rejects(
-      runtime.control({ action: "createSkill", scope: "user", name: "pdf-tools", description: "dup", body: "x", disableModelInvocation: false }),
+      runtime.control({
+        action: "createSkill",
+        scope: "user",
+        name: "pdf-tools",
+        description: "dup",
+        body: "x",
+        disableModelInvocation: false,
+      }),
       /already exists/,
     );
     await assert.rejects(
@@ -208,13 +250,16 @@ test("create, read, toggle, edit, and delete a skill through the runtime", async
     // A root-level .md skill has no folder of its own, so the file name names it.
     const rootFile = join(agentDir, "skills", "root-skill.md");
     writeFileSync(rootFile, "---\ndescription: Root level skill.\n---\n\n# Root\n");
-    const rootDocument = await runtime.control({ action: "getSkill", path: rootFile }) as RuntimeSkillDocument;
+    const rootDocument = (await runtime.control({ action: "getSkill", path: rootFile })) as RuntimeSkillDocument;
     assert.equal(rootDocument.name, "root-skill");
     assert.equal(rootDocument.description, "Root level skill.");
 
     await runtime.control({ action: "deleteSkill", path: created.path });
-    skills = await runtime.control({ action: "getSkills" }) as RuntimeSkill[];
-    assert.equal(skills.some((skill) => skill.name === "pdf-tools"), false);
+    skills = (await runtime.control({ action: "getSkills" })) as RuntimeSkill[];
+    assert.equal(
+      skills.some((skill) => skill.name === "pdf-tools"),
+      false,
+    );
   } finally {
     runtime.dispose();
     rmSync(home, { recursive: true, force: true });
@@ -228,27 +273,38 @@ test("importing keeps a valid document and rejects one Pi cannot load", async ()
   const home = mkdtempSync(join(tmpdir(), "pix-skill-import-"));
   process.env.PIX_HOME = home;
   const agentDir = join(home, ".pix", "agent");
-  const runtime = new PiRuntime(home, join(home, "sessions"), () => {}, async () => {});
+  const runtime = new PiRuntime(
+    home,
+    join(home, "sessions"),
+    () => {},
+    async () => {},
+  );
   runtime["sessionServicesOptions"] = stubServices(agentDir);
   try {
     await runtime.create();
     const source = join(home, "downloaded.md");
-    writeFileSync(source, [
-      "---",
-      "name: research-helper",
-      "description: Find sources.",
-      "license: MIT",
-      "---",
-      "",
-      "# Research",
-      "",
-      "Search first.",
-      "",
-    ].join("\n"));
-    const imported = await runtime.control({
-      action: "importSkill", scope: "user", name: "research-helper", content: readFileSync(source, "utf8"),
-    }) as { path: string };
-    const document = await runtime.control({ action: "getSkill", path: imported.path }) as RuntimeSkillDocument;
+    writeFileSync(
+      source,
+      [
+        "---",
+        "name: research-helper",
+        "description: Find sources.",
+        "license: MIT",
+        "---",
+        "",
+        "# Research",
+        "",
+        "Search first.",
+        "",
+      ].join("\n"),
+    );
+    const imported = (await runtime.control({
+      action: "importSkill",
+      scope: "user",
+      name: "research-helper",
+      content: readFileSync(source, "utf8"),
+    })) as { path: string };
+    const document = (await runtime.control({ action: "getSkill", path: imported.path })) as RuntimeSkillDocument;
     assert.equal(document.name, "research-helper");
     assert.equal(document.description, "Find sources.");
     assert.equal(document.body, "# Research\n\nSearch first.");
@@ -261,10 +317,12 @@ test("importing keeps a valid document and rejects one Pi cannot load", async ()
 
     // A name Pi tolerates but the spec rejects is normalized on import instead
     // of refusing a document the loader would happily read.
-    const messy = await runtime.control({
-      action: "importSkill", scope: "user", name: "Messy Name",
+    const messy = (await runtime.control({
+      action: "importSkill",
+      scope: "user",
+      name: "Messy Name",
       content: "---\ndescription: Works anyway.\n---\n\n# Messy\n",
-    }) as { path: string };
+    })) as { path: string };
     assert.equal(messy.path, join(agentDir, "skills", "messy-name", "SKILL.md"));
   } finally {
     runtime.dispose();
@@ -280,16 +338,25 @@ test("project skills land in .pi/skills and are listable", async () => {
   const project = mkdtempSync(join(tmpdir(), "pix-skill-project-cwd-"));
   process.env.PIX_HOME = home;
   const agentDir = join(home, ".pix", "agent");
-  const runtime = new PiRuntime(project, join(home, "sessions"), () => {}, async () => {});
+  const runtime = new PiRuntime(
+    project,
+    join(home, "sessions"),
+    () => {},
+    async () => {},
+  );
   runtime["sessionServicesOptions"] = stubServices(agentDir);
   try {
     await runtime.create();
-    const created = await runtime.control({
-      action: "createSkill", scope: "project", name: "repo-map",
-      description: "Explain the repository layout.", body: "# Repo map", disableModelInvocation: false,
-    }) as { path: string };
+    const created = (await runtime.control({
+      action: "createSkill",
+      scope: "project",
+      name: "repo-map",
+      description: "Explain the repository layout.",
+      body: "# Repo map",
+      disableModelInvocation: false,
+    })) as { path: string };
     assert.equal(created.path, join(project, ".pi", "skills", "repo-map", "SKILL.md"));
-    const skills = await runtime.control({ action: "getSkills" }) as RuntimeSkill[];
+    const skills = (await runtime.control({ action: "getSkills" })) as RuntimeSkill[];
     assert.equal(skills.find((skill) => skill.name === "repo-map")?.scope, "project");
   } finally {
     runtime.dispose();

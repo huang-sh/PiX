@@ -33,11 +33,11 @@
 
 ## 2. 三个运行上下文，一份日志
 
-| 上下文 | 通道 | 说明 |
-| --- | --- | --- |
-| Electron main | 直接写文件 | 唯一的落盘方，logger 本体在这里 |
-| renderer（无 Node） | `ipcRenderer.send("pix:log", ...)` 单向 | 与既有 `pix:copy` 同类的专用通道，不走 `DesktopRoute` 白名单 |
-| 远程宿主（SSH/WSL） | stderr 既有协议不变；连接建立后由桌面端把宿主 stderr 行转发进本地日志，scope 固定 `remote-host` | 宿主文件留在原地不动，桌面拥有日志文件 |
+| 上下文              | 通道                                                                                            | 说明                                                         |
+| ------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Electron main       | 直接写文件                                                                                      | 唯一的落盘方，logger 本体在这里                              |
+| renderer（无 Node） | `ipcRenderer.send("pix:log", ...)` 单向                                                         | 与既有 `pix:copy` 同类的专用通道，不走 `DesktopRoute` 白名单 |
+| 远程宿主（SSH/WSL） | stderr 既有协议不变；连接建立后由桌面端把宿主 stderr 行转发进本地日志，scope 固定 `remote-host` | 宿主文件留在原地不动，桌面拥有日志文件                       |
 
 ## 3. API 与记录格式
 
@@ -55,7 +55,16 @@ export const log = {
 - 记录格式：**每行一个 JSON**（JSONL），不发明人类格式化，grep/jq 友好：
 
 ```jsonl
-{"t":"2026-09-14T12:00:00.123Z","lvl":"error","scope":"controller","event":"session-refresh-failed","detail":{"event":"message_end","error":"..."}}
+{
+  "t": "2026-09-14T12:00:00.123Z",
+  "lvl": "error",
+  "scope": "controller",
+  "event": "session-refresh-failed",
+  "detail": {
+    "event": "message_end",
+    "error": "..."
+  }
+}
 ```
 
 - 级别门槛：`error`/`warn`/`info` 恒写；`debug` 在以下任一条件成立时写：`PIX_DEBUG=1`、`~/.pix/logs/.debug` 标志文件存在（重启生效）、`!app.isPackaged`（开发态）。标志文件是低成本版 VS Code `Set Log Level`：支持人员让用户建一个空文件即可打开 debug，不必碰终端环境变量。开发态另将 `warn`/`error` 镜像到 stderr，保证 `electron-vite dev` 终端可见。
@@ -98,21 +107,21 @@ export const log = {
 
 ## 9. 接线表（现状 catch 站点 → 级别）
 
-| 站点 | 级别 | 理由 |
-| --- | --- | --- |
-| `controller.ts:246` 事件后快照刷新/推送失败 | **error** | 界面停更的元凶，必须最高可见 |
-| `session-routes.ts:383` import 前 validate 失败 | debug | best-effort 预检，后续 import 自会报错 |
-| `graph-runtime.ts:113` 分支事件 emit 失败 | warn | 监听器抛异常 = renderer bug 信号 |
-| `graph-runtime.ts:50/117` notify/snapshot 刷新 | debug | best-effort 通知 |
-| `graph-runtime.ts:395/424` worker 清理 | debug | 已失败路径上的收尾 |
-| `graph-files.ts:346` 会话严格解析失败走恢复路径 | warn | 会话文件损坏，用户资产风险 |
-| `graph-files.ts:109` `.bak` 写失败 | warn | 备份缺失但主写继续 |
-| `graph-files.ts:386` 恢复尝试失败 | warn | 同 346 |
-| `settings.ts:79` 损坏设置隔离失败 | error | 用户设置可能丢失 |
-| `ssh-host-installer.ts:54` 非法 host 行 | warn | 用户可自行修复的配置问题 |
-| `pi-runtime.ts:320` 事件转发失败 | debug | 高频路径，仅 debug |
-| `index.ts:241/250` 既有 console.error | 改走 log | 统一出口 |
-| renderer 各站点（CopyButton、MarkdownRenderer、Navigator 等） | 逐个定级 | 外观类=debug，面板破坏类=warn |
+| 站点                                                          | 级别      | 理由                                   |
+| ------------------------------------------------------------- | --------- | -------------------------------------- |
+| `controller.ts:246` 事件后快照刷新/推送失败                   | **error** | 界面停更的元凶，必须最高可见           |
+| `session-routes.ts:383` import 前 validate 失败               | debug     | best-effort 预检，后续 import 自会报错 |
+| `graph-runtime.ts:113` 分支事件 emit 失败                     | warn      | 监听器抛异常 = renderer bug 信号       |
+| `graph-runtime.ts:50/117` notify/snapshot 刷新                | debug     | best-effort 通知                       |
+| `graph-runtime.ts:395/424` worker 清理                        | debug     | 已失败路径上的收尾                     |
+| `graph-files.ts:346` 会话严格解析失败走恢复路径               | warn      | 会话文件损坏，用户资产风险             |
+| `graph-files.ts:109` `.bak` 写失败                            | warn      | 备份缺失但主写继续                     |
+| `graph-files.ts:386` 恢复尝试失败                             | warn      | 同 346                                 |
+| `settings.ts:79` 损坏设置隔离失败                             | error     | 用户设置可能丢失                       |
+| `ssh-host-installer.ts:54` 非法 host 行                       | warn      | 用户可自行修复的配置问题               |
+| `pi-runtime.ts:320` 事件转发失败                              | debug     | 高频路径，仅 debug                     |
+| `index.ts:241/250` 既有 console.error                         | 改走 log  | 统一出口                               |
+| renderer 各站点（CopyButton、MarkdownRenderer、Navigator 等） | 逐个定级  | 外观类=debug，面板破坏类=warn          |
 
 接线原则：**只加日志行，不改控制流**——try/catch 保留原样（它们保护事件循环的本意不变），这是日志补丁不是行为变更。
 

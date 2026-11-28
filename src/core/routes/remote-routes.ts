@@ -14,7 +14,9 @@ export const migratesSession = (action: unknown) =>
   action === "newSession" || (SESSION_MIGRATING_ACTIONS as readonly unknown[]).includes(action);
 
 /** Remote workspace connections of the desktop's view. */
-export function createRemoteRoutes(view: Pick<MainController, "pool" | "viewRequest" | "configure" | "localProjectPath" | "projectBundle">) {
+export function createRemoteRoutes(
+  view: Pick<MainController, "pool" | "viewRequest" | "configure" | "localProjectPath" | "projectBundle">,
+) {
   /** Detaches the active remote workspace; pooled hosts of other projects keep serving them. */
   const disconnect = async (request: number) => {
     await view.pool.closeActive();
@@ -64,8 +66,17 @@ export function createRemoteRoutes(view: Pick<MainController, "pool" | "viewRequ
  * desktop is answered here and never forwarded.
  */
 export async function forwardRemoteRoute(
-  view: Pick<MainController,
-    "current" | "platform" | "pool" | "projectRuntime" | "rememberProject" | "rememberSnapshot" | "settings" | "viewRequest">,
+  view: Pick<
+    MainController,
+    | "current"
+    | "platform"
+    | "pool"
+    | "projectRuntime"
+    | "rememberProject"
+    | "rememberSnapshot"
+    | "settings"
+    | "viewRequest"
+  >,
   { route, input: v }: RouteRequest<ForwardRoute>,
   request: number,
   sessionPath?: string,
@@ -90,7 +101,7 @@ export async function forwardRemoteRoute(
     }
   }
   if (route === "session.delete") {
-    if (!await confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed, true))
+    if (!(await confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed, true)))
       return { cancelled: true, sessions: await client.request("session.list") };
   } else if (route === "shell.run") {
     const command = String(v.command);
@@ -108,10 +119,7 @@ export async function forwardRemoteRoute(
     return remoteSettings();
   } else if (route === "settings.update" || route === "settings.reset") {
     if (v.scope === "app") {
-      const local =
-        route === "settings.update"
-          ? view.settings.update(v.patch)
-          : view.settings.reset();
+      const local = route === "settings.update" ? view.settings.update(v.patch) : view.settings.reset();
       return { ...mergedRemoteSettings(slot.settings, view.settings.bundle()), app: local.app };
     }
     return remoteSettings();
@@ -121,8 +129,7 @@ export async function forwardRemoteRoute(
   const approved = route === "session.delete" || route === "shell.run";
   const result = await client.request(route, approved ? { ...v, confirmed: true } : v, undefined, sessionPath);
   if (view.pool.slot(projectId(project)) !== slot) return result;
-  if (route === "session.list" && Array.isArray(result))
-    view.rememberProject(result as SessionSummary[], project);
+  if (route === "session.list" && Array.isArray(result)) view.rememberProject(result as SessionSummary[], project);
   else if (
     result &&
     typeof result === "object" &&
@@ -133,13 +140,14 @@ export async function forwardRemoteRoute(
   else if (
     result &&
     typeof result === "object" &&
-    "session" in result && "projection" in result && "runtime" in result
+    "session" in result &&
+    "projection" in result &&
+    "runtime" in result
   ) {
     const snapshot = result as SessionSnapshot;
     // Selection replies and path-migrating actions move the slot's session; a
     // prompt reply can finish long after the desktop has moved elsewhere.
-    if (snapshot.projection && snapshot.session?.path && slot === view.pool.active()
-      && request === view.viewRequest) {
+    if (snapshot.projection && snapshot.session?.path && slot === view.pool.active() && request === view.viewRequest) {
       if (route === "session.open" || (route === "agent.control" && migratesSession(v.action)))
         slot.activePath = snapshot.session.path;
       if (snapshot.session.path === slot.activePath) view.current = snapshot;

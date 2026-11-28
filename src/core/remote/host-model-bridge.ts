@@ -59,8 +59,7 @@ export class HostModelBridge {
 
   /** Nothing can reach the desktop any more: every open stream fails together. */
   release() {
-    for (const stream of this.streams.values())
-      stream.fail("Desktop model broker disconnected");
+    for (const stream of this.streams.values()) stream.fail("Desktop model broker disconnected");
     this.streams.clear();
   }
 }

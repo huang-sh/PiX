@@ -49,9 +49,7 @@ test("CDP matches concurrent replies and rejects failures, timeouts, and disconn
   await cdp.open();
   const notification = once(cdp, "notification");
   assert.deepEqual(await Promise.all([cdp.send("First"), cdp.send("Second")]), [1, 2]);
-  assert.deepEqual(await notification, [
-    { method: "Runtime.consoleAPICalled", params: { type: "log" } },
-  ]);
+  assert.deepEqual(await notification, [{ method: "Runtime.consoleAPICalled", params: { type: "log" } }]);
   assert.equal(await cdp.evaluate("value"), "value");
   await assert.rejects(cdp.evaluate("invalid"), /evaluation failed/);
   await assert.rejects(cdp.send("Rejected"), /request failed/);

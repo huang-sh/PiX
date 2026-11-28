@@ -23,7 +23,9 @@ mkdirSync(join(agent, "extensions"), { recursive: true });
 writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({}));
 writeFileSync(join(cwd, "input.txt"), `marker content: ${SENTINEL}\n`);
 writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "dual" }));
-writeFileSync(join(agent, "extensions", "dual-faux.js"), `
+writeFileSync(
+  join(agent, "extensions", "dual-faux.js"),
+  `
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
 export default pi => {
   const faux = fauxProvider({ models: [{ id: "dual", contextWindow: 128000 }] });
@@ -64,28 +66,59 @@ export default pi => {
   };
   faux.setResponses([respond]);
 }
-`);
-const env = { ...process.env, PIX_HOME: home, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1",
-  PI_SKIP_VERSION_CHECK: "1", PIX_HOST_LINGER_MS: "180000" };
+`,
+);
+const env = {
+  ...process.env,
+  PIX_HOME: home,
+  PI_CODING_AGENT_DIR: agent,
+  PI_OFFLINE: "1",
+  PI_SKIP_VERSION_CHECK: "1",
+  PIX_HOST_LINGER_MS: "180000",
+};
 const journal = join(agent, "pixie", "delegations.json");
-const readJournal = () => { try { return JSON.parse(readFileSync(journal, "utf8")).tasks ?? []; } catch { return []; } };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const readJournal = () => {
+  try {
+    return JSON.parse(readFileSync(journal, "utf8")).tasks ?? [];
+  } catch {
+    return [];
+  }
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (check, timeout = 90_000, what = "condition") => {
   const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) { try { const value = await check(); if (value) return value; } catch { /* retry */ } await sleep(200); }
-  throw new Error(`timeout waiting for ${what}; journal: ${JSON.stringify(readJournal().map(t => [t.purpose.slice(0, 30), t.state, t.notification]))}`);
+  while (Date.now() < deadline) {
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch {
+      /* retry */
+    }
+    await sleep(200);
+  }
+  throw new Error(
+    `timeout waiting for ${what}; journal: ${JSON.stringify(readJournal().map((t) => [t.purpose.slice(0, 30), t.state, t.notification]))}`,
+  );
 };
 
 // Pixie has no host commands: `host stop` must go through `pix`, or it runs as a prompt.
-const cli = (args, launcher = "pixie") => new Promise(resolve => {
-  const child = spawn(process.execPath, [join(root, "bin", `${launcher}.mjs`), "--cwd", cwd, ...args],
-    { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", chunk => stdout += chunk);
-  child.stderr.on("data", chunk => stderr += chunk);
-  const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
-  child.on("exit", code => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
-});
+const cli = (args, launcher = "pixie") =>
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(root, "bin", `${launcher}.mjs`), "--cwd", cwd, ...args], {
+      cwd: root,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "",
+      stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+  });
 
 let desktop, cdp;
 const results = {};
@@ -93,23 +126,38 @@ try {
   // --- GUI surface: live canvas through the renderer -------------------------
   const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
   const port = 9963;
-  desktop = spawnElectron(root, { userDataDir: join(home, "electron"), port, binary: electron, cwd: root, env: { ...env, PIX_PROJECT: cwd }, windowsHide: true });
-  cdp = await until(async () => {
-    if (desktop.exitCode !== null) throw new Error(`desktop exited ${desktop.exitCode}`);
-    const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-    const page = list.find(item => item.type === "page" && item.webSocketDebuggerUrl);
-    if (!page) return;
-    const cdp = new Cdp(page.webSocketDebuggerUrl);
-    await cdp.open();
-    await cdp.send("Runtime.enable");
-    return (await cdp.evaluate("Boolean(window.__pixTest && window.pix)")) ? cdp : undefined;
-  }, 40_000, "GUI to mount");
+  desktop = spawnElectron(root, {
+    userDataDir: join(home, "electron"),
+    port,
+    binary: electron,
+    cwd: root,
+    env: { ...env, PIX_PROJECT: cwd },
+    windowsHide: true,
+  });
+  cdp = await until(
+    async () => {
+      if (desktop.exitCode !== null) throw new Error(`desktop exited ${desktop.exitCode}`);
+      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
+      if (!page) return;
+      const cdp = new Cdp(page.webSocketDebuggerUrl);
+      await cdp.open();
+      await cdp.send("Runtime.enable");
+      return (await cdp.evaluate("Boolean(window.__pixTest && window.pix)")) ? cdp : undefined;
+    },
+    40_000,
+    "GUI to mount",
+  );
 
   await cdp.evaluate(`window.pix.invoke("pixie.send", { text: "PIXIE-GUI-FLOW dispatch the read task" })`);
-  const guiTask = await until(() => {
-    const task = readJournal().find(task => task.purpose === "Quote the file");
-    return task?.notification === "delivered" ? task : undefined;
-  }, 90_000, "GUI delegation to settle and be reviewed");
+  const guiTask = await until(
+    () => {
+      const task = readJournal().find((task) => task.purpose === "Quote the file");
+      return task?.notification === "delivered" ? task : undefined;
+    },
+    90_000,
+    "GUI delegation to settle and be reviewed",
+  );
   results.guiDispatch = { state: guiTask.state, notification: guiTask.notification };
 
   // --- CLI surface: headless continuation of the SAME task line --------------
@@ -118,20 +166,42 @@ try {
   results.cliSentinelEchoed = new RegExp(SENTINEL).test(cliRun.stdout);
   let lineage;
   try {
-    lineage = await until(() => {
-      const tasks = readJournal();
-      const child = tasks.find(task => task.purpose === "Second quote from the CLI line");
-      return child?.notification === "delivered" ? { child, parent: tasks.find(task => task.id === child.parentTaskId) } : undefined;
-    }, 90_000, "CLI continuation to settle and be reviewed");
+    lineage = await until(
+      () => {
+        const tasks = readJournal();
+        const child = tasks.find((task) => task.purpose === "Second quote from the CLI line");
+        return child?.notification === "delivered"
+          ? { child, parent: tasks.find((task) => task.id === child.parentTaskId) }
+          : undefined;
+      },
+      90_000,
+      "CLI continuation to settle and be reviewed",
+    );
   } catch (error) {
     console.log("CLI stdout:", cliRun.stdout.slice(-1200));
     console.log("CLI stderr:", cliRun.stderr.slice(-400));
-    console.log("journal:", JSON.stringify(readJournal().map(({ id, purpose, state, notification, retryAt, error }) =>
-      ({ id: id.slice(0, 8), purpose, state, notification, retryAt, error })), null, 2));
+    console.log(
+      "journal:",
+      JSON.stringify(
+        readJournal().map(({ id, purpose, state, notification, retryAt, error }) => ({
+          id: id.slice(0, 8),
+          purpose,
+          state,
+          notification,
+          retryAt,
+          error,
+        })),
+        null,
+        2,
+      ),
+    );
     throw error;
   }
-  results.cliLineage = { parentFromGui: lineage.parent?.purpose === "Quote the file",
-    childState: lineage.child.state, childNotification: lineage.child.notification };
+  results.cliLineage = {
+    parentFromGui: lineage.parent?.purpose === "Quote the file",
+    childState: lineage.child.state,
+    childNotification: lineage.child.notification,
+  };
 
   // --- Shared conversation: the GUI sees the CLI's turn ----------------------
   const shared = await cdp.evaluate(`(async () => {
@@ -145,7 +215,10 @@ try {
   const tasks = await cli(["tasks", "--json"]);
   results.tasksJson = tasks.code === 0 ? JSON.parse(tasks.stdout).length : -1;
 } finally {
-  if (desktop && desktop.exitCode === null) { desktop.kill("SIGKILL"); await sleep(400); }
+  if (desktop && desktop.exitCode === null) {
+    desktop.kill("SIGKILL");
+    await sleep(400);
+  }
   // A plain stop refuses while the host still counts the killed window or has work pending;
   // it would then outlive the test and keep writing into the home removed below.
   const stopped = await cli(["host", "stop", "--force"], "pix");
@@ -154,10 +227,14 @@ try {
 }
 
 console.log(JSON.stringify(results, null, 2));
-const ok = results.guiDispatch.state === "settled" && results.guiDispatch.notification === "delivered"
-  && results.cliSentinelEchoed
-  && results.cliLineage.parentFromGui && results.cliLineage.childState === "settled"
-  && results.sharedConversation.gui && results.sharedConversation.cli
-  && results.tasksJson === 2;
+const ok =
+  results.guiDispatch.state === "settled" &&
+  results.guiDispatch.notification === "delivered" &&
+  results.cliSentinelEchoed &&
+  results.cliLineage.parentFromGui &&
+  results.cliLineage.childState === "settled" &&
+  results.sharedConversation.gui &&
+  results.sharedConversation.cli &&
+  results.tasksJson === 2;
 console.log(ok ? "\nDUAL-SURFACE CONSISTENCY: PASS" : "\nDUAL-SURFACE CONSISTENCY: FAIL");
 process.exit(ok ? 0 : 1);

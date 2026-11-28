@@ -6,14 +6,24 @@ import { spawnElectron } from "../lib/gui-electron.mjs";
 // optionally PIX_KEEP_REMOTE=1 to preserve the workspace for inspection.
 import { Cdp } from "../lib/gui-cdp.mjs";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const provider = process.env.PIX_REAL_PROVIDER, model = process.env.PIX_REAL_MODEL;
+const provider = process.env.PIX_REAL_PROVIDER,
+  model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MODEL (local Pixie brain)");
 const HOST = "stempdac.hpc4ai.unito.it";
 const SSH = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", HOST];
@@ -30,12 +40,27 @@ const source = join(homedir(), ".pix", "agent");
 const credentials = JSON.parse(readFileSync(join(source, "auth.json"), "utf8"));
 writeFileSync(join(agent, "auth.json"), JSON.stringify({ [provider]: credentials[provider] }), { mode: 0o600 });
 if (existsSync(join(source, "models.json"))) copyFileSync(join(source, "models.json"), join(agent, "models.json"));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: provider, defaultModel: model,
-  defaultThinkingLevel: "off", defaultProjectTrust: "always", retry: { enabled: false } }));
-writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({ language: "zh-CN", closeToTray: false,
-  pixie: { defaultModel: `${provider}/${model}`, restoreLastConversation: true } }));
+writeFileSync(
+  join(agent, "settings.json"),
+  JSON.stringify({
+    defaultProvider: provider,
+    defaultModel: model,
+    defaultThinkingLevel: "off",
+    defaultProjectTrust: "always",
+    retry: { enabled: false },
+  }),
+);
+writeFileSync(
+  join(home, ".pix", "gui.settings.json"),
+  JSON.stringify({
+    language: "zh-CN",
+    closeToTray: false,
+    pixie: { defaultModel: `${provider}/${model}`, restoreLastConversation: true },
+  }),
+);
 const remoteWorkspace = String(ssh(`mktemp -d /tmp/pix-remote-pixie-XXXXXX`).stdout).trim();
-if (!/^\/tmp\/pix-remote-pixie-[A-Za-z0-9]+$/.test(remoteWorkspace)) throw new Error(`workspace failed: ${remoteWorkspace}`);
+if (!/^\/tmp\/pix-remote-pixie-[A-Za-z0-9]+$/.test(remoteWorkspace))
+  throw new Error(`workspace failed: ${remoteWorkspace}`);
 ssh(`printf '真实远程标记行：%s\\n' '${marker}' > '${remoteWorkspace}/input.txt'`);
 process.once("exit", () => {
   rmSync(join(agent, "auth.json"), { force: true });
@@ -45,14 +70,29 @@ process.once("exit", () => {
 
 const env = { ...process.env, PIX_HOME: home, PI_CODING_AGENT_DIR: agent, PI_SKIP_VERSION_CHECK: "1" };
 const journal = join(agent, "pixie", "delegations.json");
-const readJournal = () => { try { return JSON.parse(readFileSync(journal, "utf8")).tasks ?? []; } catch { return []; } };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const readJournal = () => {
+  try {
+    return JSON.parse(readFileSync(journal, "utf8")).tasks ?? [];
+  } catch {
+    return [];
+  }
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (check, timeout, what) => {
   const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) { try { const value = await check(); if (value) return value; } catch { /* retry */ } await sleep(1000); }
+  while (Date.now() < deadline) {
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch {
+      /* retry */
+    }
+    await sleep(1000);
+  }
   throw new Error(`timeout waiting for ${what}`);
 };
-const snapshotView = cdp => cdp.evaluate(`(async () => {
+const snapshotView = (cdp) =>
+  cdp.evaluate(`(async () => {
   const snapshot = await window.pix.invoke("pixie.ensure");
   const tools = snapshot.entries
     .filter(e => e.type === "message" && e.message?.role === "toolResult")
@@ -78,53 +118,77 @@ const results = { marker, remoteWorkspace };
 try {
   const port = 9969;
   desktop = spawnElectron(root, { userDataDir: join(home, "electron"), port, cwd: root, env, windowsHide: true });
-  let cdp = await until(async () => {
-    if (desktop.exitCode !== null) throw new Error(`desktop exited ${desktop.exitCode}`);
-    const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-    const page = list.find(item => item.type === "page" && item.webSocketDebuggerUrl);
-    if (!page) return;
-    const cdp = new Cdp(page.webSocketDebuggerUrl);
-    await cdp.open();
-    return (await cdp.evaluate("Boolean(window.__pixTest && window.pix)")) ? cdp : undefined;
-  }, 40_000, "GUI to mount");
+  let cdp = await until(
+    async () => {
+      if (desktop.exitCode !== null) throw new Error(`desktop exited ${desktop.exitCode}`);
+      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
+      if (!page) return;
+      const cdp = new Cdp(page.webSocketDebuggerUrl);
+      await cdp.open();
+      return (await cdp.evaluate("Boolean(window.__pixTest && window.pix)")) ? cdp : undefined;
+    },
+    40_000,
+    "GUI to mount",
+  );
 
-  await cdp.evaluate(`window.pix.invoke("ssh.connect", ${JSON.stringify({ host: HOST, cwd: remoteWorkspace, browse: false })})`);
+  await cdp.evaluate(
+    `window.pix.invoke("ssh.connect", ${JSON.stringify({ host: HOST, cwd: remoteWorkspace, browse: false })})`,
+  );
   await cdp.evaluate(`window.pix.invoke("remote.openProject", { path: ${JSON.stringify(remoteWorkspace)} })`);
   // Entering a project is renderer-side hydration; a reload re-bootstraps the
   // now-current remote workspace exactly like a real app start.
   await cdp.evaluate("location.reload()");
   await sleep(4000);
-  cdp = await until(async () => {
-    const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-    const page = list.find(item => item.type === "page" && item.webSocketDebuggerUrl);
-    if (!page) return;
-    const cdp = new Cdp(page.webSocketDebuggerUrl);
-    await cdp.open();
-    if (!(await cdp.evaluate("Boolean(window.__pixTest && window.pix)"))) return;
-    return (await cdp.evaluate("window.__pixTest.state().project?.remote")) ? cdp : undefined;
-  }, 120_000, "remote workspace to become the current view");
+  cdp = await until(
+    async () => {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      const page = list.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
+      if (!page) return;
+      const cdp = new Cdp(page.webSocketDebuggerUrl);
+      await cdp.open();
+      if (!(await cdp.evaluate("Boolean(window.__pixTest && window.pix)"))) return;
+      return (await cdp.evaluate("window.__pixTest.state().project?.remote")) ? cdp : undefined;
+    },
+    120_000,
+    "remote workspace to become the current view",
+  );
   results.enteredRemote = true;
 
-  await cdp.evaluate(`window.pix.invoke("pixie.send", { text: ${JSON.stringify(
-    `当前画布连接的是远程服务器上的工作区。请派一个任务（模型指定 deepseek/deepseek-chat）：读取工作区根目录的 input.txt，并在报告中原样引用其中的标记行。任务结果到达后，把标记内容告诉我。`)} })`);
-  const task = await until(() => {
-    const found = readJournal().find(task => task.notification === "delivered");
-    return found?.state === "settled" ? found : undefined;
-  }, 420_000, "remote delegation to settle and be reviewed");
+  await cdp.evaluate(
+    `window.pix.invoke("pixie.send", { text: ${JSON.stringify(
+      `当前画布连接的是远程服务器上的工作区。请派一个任务（模型指定 deepseek/deepseek-chat）：读取工作区根目录的 input.txt，并在报告中原样引用其中的标记行。任务结果到达后，把标记内容告诉我。`,
+    )} })`,
+  );
+  const task = await until(
+    () => {
+      const found = readJournal().find((task) => task.notification === "delivered");
+      return found?.state === "settled" ? found : undefined;
+    },
+    420_000,
+    "remote delegation to settle and be reviewed",
+  );
   const view = await snapshotView(cdp);
   results.task = { state: task.state, purpose: task.purpose.slice(0, 60), target: task.target.session };
   results.markerReported = view.replies.includes(marker);
   results.toolTrace = view.tools;
-  results.remoteSessionFiles = String(ssh(`ls '${remoteWorkspace}/.pi/sessions/' 2>/dev/null | head -3`).stdout).trim().split("\n").filter(Boolean);
+  results.remoteSessionFiles = String(ssh(`ls '${remoteWorkspace}/.pi/sessions/' 2>/dev/null | head -3`).stdout)
+    .trim()
+    .split("\n")
+    .filter(Boolean);
 } catch (error) {
   results.error = String(error.message ?? error);
 } finally {
-  if (desktop && desktop.exitCode === null) { desktop.kill("SIGKILL"); await sleep(500); }
+  if (desktop && desktop.exitCode === null) {
+    desktop.kill("SIGKILL");
+    await sleep(500);
+  }
 }
 
 console.log(JSON.stringify(results, null, 2));
-const ok = results.markerReported === true
-  && results.remoteSessionFiles?.length > 0
-  && results.task?.target.startsWith(results.remoteWorkspace);
+const ok =
+  results.markerReported === true &&
+  results.remoteSessionFiles?.length > 0 &&
+  results.task?.target.startsWith(results.remoteWorkspace);
 console.log(ok ? "\nREAL REMOTE PIXIE: PASS" : "\nREAL REMOTE PIXIE: FAIL");
 process.exit(ok ? 0 : 1);

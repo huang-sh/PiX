@@ -103,25 +103,19 @@ export class SkillControls {
       if (isBundledSkillPath(moduleDir, collision.loserPath))
         shadowsBuiltin.set(collision.winnerPath, collision.loserPath);
     }
-    return loaded.map(
-      (skill): RuntimeSkill => ({
-        name: skill.name,
-        description: skill.description,
-        path: skill.filePath,
-        source: skill.sourceInfo.source,
-        // Bundled skills carry no pi scope of their own; show them as a
-        // read-only category instead of a misleading "project" badge.
-        scope: isBundledSkillPath(moduleDir, skill.filePath)
-          ? "builtin"
-          : skill.sourceInfo.scope,
-        disableModelInvocation: skill.disableModelInvocation,
-        outputStyle: isOutputStyleFile(skill.filePath),
-        editable: isEditableSkillPath(skill.filePath, editable),
-        ...(shadowsBuiltin.has(skill.filePath)
-          ? { shadowsBuiltin: shadowsBuiltin.get(skill.filePath) }
-          : {}),
-      }),
-    );
+    return loaded.map((skill): RuntimeSkill => ({
+      name: skill.name,
+      description: skill.description,
+      path: skill.filePath,
+      source: skill.sourceInfo.source,
+      // Bundled skills carry no pi scope of their own; show them as a
+      // read-only category instead of a misleading "project" badge.
+      scope: isBundledSkillPath(moduleDir, skill.filePath) ? "builtin" : skill.sourceInfo.scope,
+      disableModelInvocation: skill.disableModelInvocation,
+      outputStyle: isOutputStyleFile(skill.filePath),
+      editable: isEditableSkillPath(skill.filePath, editable),
+      ...(shadowsBuiltin.has(skill.filePath) ? { shadowsBuiltin: shadowsBuiltin.get(skill.filePath) } : {}),
+    }));
   }
 
   private async getSkill(path: string): Promise<RuntimeSkillDocument> {
@@ -135,44 +129,47 @@ export class SkillControls {
     if (!s) await this.host.ensureModelServices();
     const loader = (s?.resourceLoader ?? this.host.modelServices()?.resourceLoader) as SkillsLoader;
     const requested = resolve(path);
-    const listed = loader
-      .getSkills()
-      .skills.find((skill) => resolve(skill.filePath) === requested);
-    const file = listed || isBundledSkillPath(coreDir(), requested)
-      ? requested
-      : (await this.skillTarget(path)).file;
+    const listed = loader.getSkills().skills.find((skill) => resolve(skill.filePath) === requested);
+    const file = listed || isBundledSkillPath(coreDir(), requested) ? requested : (await this.skillTarget(path)).file;
     const document = parseSkillDocument(await readFile(file, "utf8"));
     // A skill file may omit the frontmatter name. Pi then falls back to the
     // containing folder for a SKILL.md, or to the file name for a root .md
     // (case-insensitive, matching the editable-path check), so the editor
     // starts from the same name the list shows.
-    const fallback = basename(file).toLowerCase() === "skill.md"
-      ? basename(dirname(file))
-      : basename(file).replace(/\.md$/i, "");
+    const fallback =
+      basename(file).toLowerCase() === "skill.md" ? basename(dirname(file)) : basename(file).replace(/\.md$/i, "");
     return {
       path: file,
       name: document.name || fallback,
       description: document.description,
       body: document.body,
       // The loader's value is the effective one (post override table).
-      disableModelInvocation: listed
-        ? Boolean(listed.disableModelInvocation)
-        : document.disableModelInvocation,
+      disableModelInvocation: listed ? Boolean(listed.disableModelInvocation) : document.disableModelInvocation,
     } satisfies RuntimeSkillDocument;
   }
 
-  private async createSkill(scope: "user" | "project", name: string, description: string, body: string, disableModelInvocation: boolean) {
+  private async createSkill(
+    scope: "user" | "project",
+    name: string,
+    description: string,
+    body: string,
+    disableModelInvocation: boolean,
+  ) {
     const root = await this.skillRoot(scope);
     this.assertSkillFields(name, description, body);
     const target = this.skillFile(root, name);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, serializeSkillDocument({
-      name: name.trim(),
-      description: description.trim(),
-      body,
-      disableModelInvocation,
-      extra: {},
-    }), "utf8");
+    await writeFile(
+      target,
+      serializeSkillDocument({
+        name: name.trim(),
+        description: description.trim(),
+        body,
+        disableModelInvocation,
+        extra: {},
+      }),
+      "utf8",
+    );
     await this.reloadSkills();
     return { path: target };
   }
@@ -190,26 +187,40 @@ export class SkillControls {
     await mkdir(dirname(target), { recursive: true });
     // Rewriting through the parser normalizes the document so Pi is
     // guaranteed to load it, while unmanaged frontmatter survives.
-    await writeFile(target, serializeSkillDocument({
-      ...document,
-      name,
-      description: document.description.trim(),
-    }), "utf8");
+    await writeFile(
+      target,
+      serializeSkillDocument({
+        ...document,
+        name,
+        description: document.description.trim(),
+      }),
+      "utf8",
+    );
     await this.reloadSkills();
     return { path: target };
   }
 
-  private async updateSkill(path: string, name: string, description: string, body: string, disableModelInvocation: boolean) {
+  private async updateSkill(
+    path: string,
+    name: string,
+    description: string,
+    body: string,
+    disableModelInvocation: boolean,
+  ) {
     const { file } = await this.skillTarget(path);
     this.assertSkillFields(name, description, body);
     const existing = parseSkillDocument(await readFile(file, "utf8"));
-    await writeFile(file, serializeSkillDocument({
-      ...existing,
-      name: name.trim(),
-      description: description.trim(),
-      body,
-      disableModelInvocation,
-    }), "utf8");
+    await writeFile(
+      file,
+      serializeSkillDocument({
+        ...existing,
+        name: name.trim(),
+        description: description.trim(),
+        body,
+        disableModelInvocation,
+      }),
+      "utf8",
+    );
     await this.reloadSkills();
     return { path: file };
   }
@@ -217,7 +228,8 @@ export class SkillControls {
   private async deleteSkill(path: string) {
     const { roots, file } = await this.skillTarget(path);
     const directory = dirname(file);
-    const ownsDirectory = basename(file).toLowerCase() === "skill.md" &&
+    const ownsDirectory =
+      basename(file).toLowerCase() === "skill.md" &&
       roots.editable.some((root) => resolve(root) !== directory && isPathInside(root, directory));
     if (ownsDirectory) await rm(directory, { recursive: true, force: true });
     else await rm(file, { force: true });
@@ -235,19 +247,24 @@ export class SkillControls {
     const requested = resolve(path);
     if (isBundledSkillPath(moduleDir, requested)) {
       const document = parseSkillDocument(await readFile(requested, "utf8"));
-      const fallback = basename(requested).toLowerCase() === "skill.md"
-        ? basename(dirname(requested))
-        : basename(requested).replace(/\.md$/i, "");
+      const fallback =
+        basename(requested).toLowerCase() === "skill.md"
+          ? basename(dirname(requested))
+          : basename(requested).replace(/\.md$/i, "");
       setBuiltinSkillManualOnly(document.name || fallback, manualOnly);
       await this.reloadSkills();
       return { ok: true };
     }
     const { file } = await this.skillTarget(path);
     const document = parseSkillDocument(await readFile(file, "utf8"));
-    await writeFile(file, serializeSkillDocument({
-      ...document,
-      disableModelInvocation: manualOnly,
-    }), "utf8");
+    await writeFile(
+      file,
+      serializeSkillDocument({
+        ...document,
+        disableModelInvocation: manualOnly,
+      }),
+      "utf8",
+    );
     await this.reloadSkills();
     return { ok: true };
   }

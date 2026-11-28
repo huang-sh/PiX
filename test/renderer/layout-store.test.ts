@@ -84,9 +84,12 @@ describe("layout store", () => {
     const layout = useLayoutStore();
     for (const pinned of [true, false]) {
       for (const collapsed of [true, false]) {
-        const saved = structuredClone({ ...toRaw(layout.layout), navigatorPinned: pinned,
+        const saved = structuredClone({
+          ...toRaw(layout.layout),
+          navigatorPinned: pinned,
           widths: { navigator: 312, chat: 356, content: 320 },
-          collapsed: { navigator: collapsed, chat: true, content: true } });
+          collapsed: { navigator: collapsed, chat: true, content: true },
+        });
         layout.hydrate(saved);
         expect(layout.layout.navigatorPinned).toBe(pinned);
         expect(layout.layout.collapsed.navigator).toBe(pinned ? collapsed : true);
@@ -142,7 +145,10 @@ describe("layout store", () => {
     expect(layout.layout.collapsed.chat).toBe(true);
   });
 
-  it.each([[380, undefined], [562, 562]])("migrates the old Pixie width %s without losing custom widths", (pixie, expected) => {
+  it.each([
+    [380, undefined],
+    [562, 562],
+  ])("migrates the old Pixie width %s without losing custom widths", (pixie, expected) => {
     const layout = useLayoutStore();
     const saved = structuredClone(toRaw(layout.layout));
     saved.version = 4;
@@ -154,7 +160,12 @@ describe("layout store", () => {
     expect(layout.layout.widths.pixie).toBe(expected);
   });
 
-  it.each([[312, 312], [Number.NaN, undefined], [0, undefined], [-1, undefined]])("restores the conversation sidebar width %s only when usable", (pixieSession, expected) => {
+  it.each([
+    [312, 312],
+    [Number.NaN, undefined],
+    [0, undefined],
+    [-1, undefined],
+  ])("restores the conversation sidebar width %s only when usable", (pixieSession, expected) => {
     const layout = useLayoutStore();
     const saved = structuredClone(toRaw(layout.layout));
     saved.widths.pixieSession = pixieSession;

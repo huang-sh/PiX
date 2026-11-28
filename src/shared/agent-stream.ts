@@ -3,9 +3,7 @@ import { withoutToolLabels } from "./session.js";
 import { isSessionImage } from "./images.js";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 export function agentMessageContent(message: unknown, key: "text" | "thinking") {
   const parts = record(message)?.content;
@@ -46,34 +44,35 @@ function failureText(message: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : "";
 }
 
-function updateItem(
-  activity: AgentActivity,
-  id: string,
-  patch: Partial<AgentActivityItem>,
-): AgentActivity {
+function updateItem(activity: AgentActivity, id: string, patch: Partial<AgentActivityItem>): AgentActivity {
   return {
     ...activity,
-    items: activity.items.map((item) => item.id === id ? { ...item, ...patch } : item),
+    items: activity.items.map((item) => (item.id === id ? { ...item, ...patch } : item)),
   };
 }
 
 /** Mirrors Pi TUI's message/tool lifecycle while keeping Electron events untyped. */
-export function reduceAgentActivity(
-  activity: AgentActivity | undefined,
-  raw: unknown,
-): AgentActivity | undefined {
+export function reduceAgentActivity(activity: AgentActivity | undefined, raw: unknown): AgentActivity | undefined {
   const event = record(raw);
   if (!event) return activity;
   const type = event?.type;
-  const assistantEvent = ["message_start", "message_update", "message_end"].includes(String(type))
-    && record(event.message)?.role === "assistant";
+  const assistantEvent =
+    ["message_start", "message_update", "message_end"].includes(String(type)) &&
+    record(event.message)?.role === "assistant";
   const toolEvent = ["tool_execution_start", "tool_execution_update", "tool_execution_end"].includes(String(type));
   // A view may miss the start while a reused branch's new run is being
   // admitted. Cumulative progress must recover instead of being lost forever.
   if (!activity && (assistantEvent || toolEvent)) {
     // Output exists, so this pass's opening echo already happened before the
     // view attached; a user message from here on is a steered turn.
-    activity = { startedAt: new Date().toISOString(), pass: 1, active: true, items: [], partial: true, promptEchoed: true };
+    activity = {
+      startedAt: new Date().toISOString(),
+      pass: 1,
+      active: true,
+      items: [],
+      partial: true,
+      promptEchoed: true,
+    };
   }
   if (type === "agent_start") {
     if (!activity || !activity.active) {
@@ -103,22 +102,31 @@ export function reduceAgentActivity(
     // persisted history, so dropping it keeps the live view from rendering
     // that output again under the new message.
     if (!activity.promptEchoed && !activity.items.length) return { ...activity, promptEchoed: true };
-    return { startedAt: new Date().toISOString(), pass: activity.pass + 1, active: true, items: [], promptEchoed: true };
+    return {
+      startedAt: new Date().toISOString(),
+      pass: activity.pass + 1,
+      active: true,
+      items: [],
+      promptEchoed: true,
+    };
   }
   if (type === "message_start" && role === "assistant") {
     const id = `assistant:${activity.pass}:${activity.items.length}`;
     return {
       ...activity,
       currentAssistantId: id,
-      items: [...activity.items, {
-        id,
-        kind: "assistant",
-        text: agentMessageContent(message, "text"),
-        thinking: agentMessageContent(message, "thinking"),
-        timestamp: new Date().toISOString(),
-        status: "running",
-        pass: activity.pass,
-      }],
+      items: [
+        ...activity.items,
+        {
+          id,
+          kind: "assistant",
+          text: agentMessageContent(message, "text"),
+          thinking: agentMessageContent(message, "thinking"),
+          timestamp: new Date().toISOString(),
+          status: "running",
+          pass: activity.pass,
+        },
+      ],
     };
   }
   if ((type === "message_update" || type === "message_end") && role === "assistant") {
@@ -141,7 +149,7 @@ export function reduceAgentActivity(
   const toolCallId = typeof event.toolCallId === "string" ? event.toolCallId : undefined;
   if (!toolCallId) return activity;
   const id = `tool:${toolCallId}`;
-  if (type !== "tool_execution_start" && toolEvent && !activity.items.some(item => item.id === id)) {
+  if (type !== "tool_execution_start" && toolEvent && !activity.items.some((item) => item.id === id)) {
     activity = reduceAgentActivity(activity, { ...event, type: "tool_execution_start" })!;
     // Joining an existing call gives no reliable start time.
     activity = updateItem(activity, id, { timestamp: undefined });
@@ -149,17 +157,20 @@ export function reduceAgentActivity(
   if (type === "tool_execution_start") {
     return {
       ...activity,
-      items: [...activity.items.filter((item) => item.id !== id), {
-        id,
-        kind: "tool",
-        title: typeof event.toolName === "string" ? event.toolName : "Tool",
-        input: inputText(event.args),
-        ...(typeof event.parentToolCallId === "string" ? { parentToolCallId: event.parentToolCallId } : {}),
-        text: "",
-        timestamp: new Date().toISOString(),
-        status: "running",
-        pass: activity.pass,
-      }],
+      items: [
+        ...activity.items.filter((item) => item.id !== id),
+        {
+          id,
+          kind: "tool",
+          title: typeof event.toolName === "string" ? event.toolName : "Tool",
+          input: inputText(event.args),
+          ...(typeof event.parentToolCallId === "string" ? { parentToolCallId: event.parentToolCallId } : {}),
+          text: "",
+          timestamp: new Date().toISOString(),
+          status: "running",
+          pass: activity.pass,
+        },
+      ],
     };
   }
   if (type === "tool_execution_update") {

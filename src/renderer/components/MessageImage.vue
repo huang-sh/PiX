@@ -18,16 +18,21 @@ async function load() {
   try {
     const url = await sessionImageUrl(props.image, true);
     if (request === ticket) src.value = url;
-  } catch { if (request === ticket) failed.value = true; }
+  } catch {
+    if (request === ticket) failed.value = true;
+  }
 }
 function observe() {
   observer?.disconnect();
   src.value = "";
   failed.value = false;
   ++ticket;
-  if (typeof IntersectionObserver === "undefined") { void load(); return; }
-  observer = new IntersectionObserver(entries => {
-    if (!entries.some(entry => entry.isIntersecting)) return;
+  if (typeof IntersectionObserver === "undefined") {
+    void load();
+    return;
+  }
+  observer = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
     observer?.disconnect();
     void load();
   });
@@ -35,22 +40,50 @@ function observe() {
 }
 onMounted(observe);
 onActivated(observe);
-onDeactivated(() => { ++ticket; observer?.disconnect(); });
+onDeactivated(() => {
+  ++ticket;
+  observer?.disconnect();
+});
 watch(() => props.image, observe, { flush: "post" });
-onBeforeUnmount(() => { ++ticket; observer?.disconnect(); });
+onBeforeUnmount(() => {
+  ++ticket;
+  observer?.disconnect();
+});
 </script>
 
 <template>
-  <button ref="button" type="button" :title="t('draft.previewImage', { n: index + 1 })"
-    :aria-label="t('draft.previewImage', { n: index + 1 })" :aria-busy="!src && !failed"
-    @click.stop="useLayoutStore().previewImage(image, t('draft.imageLabel', { n: index + 1 }))">
+  <button
+    ref="button"
+    type="button"
+    :title="t('draft.previewImage', { n: index + 1 })"
+    :aria-label="t('draft.previewImage', { n: index + 1 })"
+    :aria-busy="!src && !failed"
+    @click.stop="useLayoutStore().previewImage(image, t('draft.imageLabel', { n: index + 1 }))"
+  >
     <img v-if="src" :src="src" :alt="t('draft.imageLabel', { n: index + 1 })" />
-    <span v-else>{{ failed ? t('draft.imageLoadError') : t('draft.imagesReading') }}</span>
+    <span v-else>{{ failed ? t("draft.imageLoadError") : t("draft.imagesReading") }}</span>
   </button>
 </template>
 
 <style scoped>
-button { cursor: zoom-in; padding: 0; width: 96px; height: 76px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
-button img { display: block; width: 100%; height: 100%; object-fit: cover; }
-button span { display: block; font-size: 11px; color: var(--muted); }
+button {
+  cursor: zoom-in;
+  padding: 0;
+  width: 96px;
+  height: 76px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+button span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
 </style>

@@ -25,9 +25,7 @@ export interface BuiltinPackageSettings {
  * combined getPackages() view), so every scope must be checked for an
  * existing install of a bundled package.
  */
-function configuredPackages(
-  settingsManager: BuiltinPackageSettings,
-): unknown[] {
+function configuredPackages(settingsManager: BuiltinPackageSettings): unknown[] {
   return [
     ...(settingsManager.getGlobalSettings?.().packages ?? []),
     ...(settingsManager.getProjectSettings?.().packages ?? []),
@@ -45,14 +43,10 @@ function configuredPackages(
  * every session creation, so `pi remove` falls back to the bundled copy on
  * the next session.
  */
-function userManagesPackage(
-  settingsManager: BuiltinPackageSettings,
-  name: string,
-): boolean {
+function userManagesPackage(settingsManager: BuiltinPackageSettings, name: string): boolean {
   const npmSource = `npm:${name}`;
   for (const pkg of configuredPackages(settingsManager)) {
-    const source =
-      typeof pkg === "string" ? pkg : String((pkg as { source?: unknown })?.source ?? "");
+    const source = typeof pkg === "string" ? pkg : String((pkg as { source?: unknown })?.source ?? "");
     if (source === npmSource || source.startsWith(`${npmSource}@`)) return true;
   }
   return false;
@@ -78,10 +72,7 @@ function resolveBuiltinPackage(moduleDir: string, name: string): string | undefi
  * Directories of bundled pi packages that should load for the next session.
  * Empty when none are found on disk or when the user already manages one.
  */
-export function resolveBuiltinPackages(
-  moduleDir: string,
-  settingsManager?: BuiltinPackageSettings,
-): string[] {
+export function resolveBuiltinPackages(moduleDir: string, settingsManager?: BuiltinPackageSettings): string[] {
   const packages: string[] = [];
   for (const name of BUILTIN_PACKAGE_NAMES) {
     if (settingsManager && userManagesPackage(settingsManager, name)) continue;
@@ -97,8 +88,7 @@ export function isBundledExtension(moduleDir: string, extensionPath: string): bo
     const root = resolveBuiltinPackage(moduleDir, name);
     if (!root) continue;
     const child = relative(root, extensionPath);
-    if (child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child))
-      return true;
+    if (child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child)) return true;
   }
   return false;
 }

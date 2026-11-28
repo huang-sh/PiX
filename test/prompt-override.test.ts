@@ -15,10 +15,20 @@ import { validateRouteInput } from "../src/shared/contracts.js";
 import { composeSystemPrompt, latestPromptOverride } from "../src/core/agent/extensions/prompt-override.js";
 import { systemPromptBuilder } from "../src/core/agent/sdk-internals.js";
 import { projectSession } from "../src/shared/session.js";
-import { PROMPT_OVERRIDE_CUSTOM_TYPE, type PromptOverrideInput, type PromptOverrideRecord, type RawSessionEntry } from "../src/shared/types.js";
+import {
+  PROMPT_OVERRIDE_CUSTOM_TYPE,
+  type PromptOverrideInput,
+  type PromptOverrideRecord,
+  type RawSessionEntry,
+} from "../src/shared/types.js";
 
 const persona = "You are a laconic reviewer.";
-const record = (over: Partial<PromptOverrideRecord>): PromptOverrideRecord => ({ mode: "strict", name: "reviewer", text: persona, ...over });
+const record = (over: Partial<PromptOverrideRecord>): PromptOverrideRecord => ({
+  mode: "strict",
+  name: "reviewer",
+  text: persona,
+  ...over,
+});
 
 const options = { cwd: "/tmp/work", selectedTools: ["read"], toolSnippets: { read: "reads a file" } };
 
@@ -33,8 +43,14 @@ const options = { cwd: "/tmp/work", selectedTools: ["read"], toolSnippets: { rea
 async function sdkStock(): Promise<{ preamble: string; docs: string }> {
   const { buildSystemPromptState } = await systemPromptBuilder();
   const sections = buildSystemPromptState({ cwd: "/tmp", selectedTools: [], toolSnippets: {} }).sections;
-  assert.ok(typeof sections?.preamble === "string" && sections.preamble.length > 20, "the SDK must expose a stock preamble section");
-  assert.ok(typeof sections?.docs === "string" && sections.docs.includes("<docs>"), "the SDK must expose a stock docs section");
+  assert.ok(
+    typeof sections?.preamble === "string" && sections.preamble.length > 20,
+    "the SDK must expose a stock preamble section",
+  );
+  assert.ok(
+    typeof sections?.docs === "string" && sections.docs.includes("<docs>"),
+    "the SDK must expose a stock docs section",
+  );
   return { preamble: sections.preamble, docs: sections.docs };
 }
 
@@ -52,8 +68,10 @@ test("composeSystemPrompt composes each mode and preserves the stock sections", 
   assert.deepEqual(await composeSystemPrompt(options, undefined, record({ text: "  " })), stock);
   const custom = { preamble: "Custom assistant persona." };
   assert.equal((await composeSystemPrompt(options, custom, record({ mode: "replace" }))).preamble, persona);
-  assert.equal((await composeSystemPrompt(options, custom, record({ mode: "append" }))).preamble,
-    `${persona}\n\n${custom.preamble}`);
+  assert.equal(
+    (await composeSystemPrompt(options, custom, record({ mode: "append" }))).preamble,
+    `${persona}\n\n${custom.preamble}`,
+  );
 });
 
 test("custom section examples remain opaque to composition and preview", async () => {
@@ -64,8 +82,8 @@ test("custom section examples remain opaque to composition and preview", async (
   };
   const result = await composeSystemPrompt(options, custom, null);
   assert.equal(result.preamble, custom.preamble);
-  assert.equal(result.sections.find(s => s.name === "rules")?.content, custom.rules);
-  assert.equal(result.sections.find(s => s.name === "docs")?.content, custom.docs);
+  assert.equal(result.sections.find((s) => s.name === "rules")?.content, custom.rules);
+  assert.equal(result.sections.find((s) => s.name === "docs")?.content, custom.docs);
   assert.ok(result.text.includes(`<rules>\n${custom.rules}\n</rules>`));
   assert.ok(result.text.includes(`<docs>\n${custom.docs}\n</docs>`));
   const replaced = await composeSystemPrompt(options, custom, record({ mode: "replace" }));
@@ -74,32 +92,53 @@ test("custom section examples remain opaque to composition and preview", async (
 });
 
 test("customization adds sections missing from a custom base prompt", async () => {
-  const result = await composeSystemPrompt({ ...options, customPrompt: "Base persona" }, { rules: "Custom rules" }, null);
+  const result = await composeSystemPrompt(
+    { ...options, customPrompt: "Base persona" },
+    { rules: "Custom rules" },
+    null,
+  );
   assert.equal(result.preamble, "Base persona");
   assert.deepEqual(result.sections, [
-    { name: "cwd", content: "/tmp/work" }, { name: "rules", content: "Custom rules" },
+    { name: "cwd", content: "/tmp/work" },
+    { name: "rules", content: "Custom rules" },
   ]);
 });
 
 test("picker provenance changes neither the model prompt nor the remote runtime configuration", async () => {
   const custom = { preamble: "Same body", rules: "Keep rules" };
   for (const preamblePersona of ["second", null]) {
-    assert.deepEqual(await composeSystemPrompt(options, { ...custom, preamblePersona }, null),
-      await composeSystemPrompt(options, custom, null));
-    assert.deepEqual(validateRouteInput("agent.control", {
-      action: "setPromptCustomization", customization: { ...custom, preamblePersona },
-    }), { action: "setPromptCustomization", customization: custom });
+    assert.deepEqual(
+      await composeSystemPrompt(options, { ...custom, preamblePersona }, null),
+      await composeSystemPrompt(options, custom, null),
+    );
+    assert.deepEqual(
+      validateRouteInput("agent.control", {
+        action: "setPromptCustomization",
+        customization: { ...custom, preamblePersona },
+      }),
+      { action: "setPromptCustomization", customization: custom },
+    );
   }
 });
 
 test("prompt admission validates persona snapshots", () => {
-  const input = { action: "promptAt", requestId: "persona", nodeId: null, text: "hello", promptOverride: { mode: "strict", name: "reviewer", text: persona } };
+  const input = {
+    action: "promptAt",
+    requestId: "persona",
+    nodeId: null,
+    text: "hello",
+    promptOverride: { mode: "strict", name: "reviewer", text: persona },
+  };
   {
     const checked = validateRouteInput("agent.control", input);
     assert.equal(checked.action, "promptAt");
     assert.deepEqual(checked.promptOverride, input.promptOverride);
   }
-  for (const promptOverride of [null, { mode: "strict", name: "reviewer", text: " " }, { mode: "unknown", name: "reviewer", text: persona }])
+  for (const promptOverride of [
+    null,
+    { mode: "strict", name: "reviewer", text: " " },
+    { mode: "unknown", name: "reviewer", text: persona },
+  ])
     assert.throws(() => validateRouteInput("agent.control", { ...input, promptOverride }));
   {
     const checked = validateRouteInput("agent.control", { ...input, promptOverride: { off: true } });
@@ -134,25 +173,38 @@ test("pi 1.5 system prompt structure backs each mode", async () => {
 
 test("overrides resolve by ancestry, inherit across forks, and revert with off", () => {
   const override = (id: string, parentId: string | null, data: unknown) => ({
-    type: "custom", customType: PROMPT_OVERRIDE_CUSTOM_TYPE, id, parentId, timestamp: "2026-01-01", data,
+    type: "custom",
+    customType: PROMPT_OVERRIDE_CUSTOM_TYPE,
+    id,
+    parentId,
+    timestamp: "2026-01-01",
+    data,
   });
   const user = (id: string, parentId: string | null): RawSessionEntry => ({
-    type: "message", id, parentId, timestamp: "2026-01-01", message: { role: "user", content: id },
+    type: "message",
+    id,
+    parentId,
+    timestamp: "2026-01-01",
+    message: { role: "user", content: id },
   });
   const assistant = (id: string, parentId: string) => ({
-    type: "message", id, parentId, timestamp: "2026-01-01", message: { role: "assistant", content: "ok" },
+    type: "message",
+    id,
+    parentId,
+    timestamp: "2026-01-01",
+    message: { role: "assistant", content: "ok" },
   });
   const strict = { mode: "strict", name: "reviewer", text: persona };
   const entries = [
     user("u1", null),
     assistant("a1", "u1"),
     override("o1", "a1", strict),
-    user("u2", "o1"),          // runs under reviewer
+    user("u2", "o1"), // runs under reviewer
     assistant("a2", "u2"),
-    user("u3", "a2"),          // inherits reviewer by ancestry
+    user("u3", "a2"), // inherits reviewer by ancestry
     assistant("a3", "u3"),
     override("off1", "a3", { off: true }),
-    user("u4", "off1"),        // back to stock
+    user("u4", "off1"), // back to stock
     // fork from u2's answer: inherits reviewer at the fork point
     override("o2", "a2", { mode: "append", name: "writer", text: "be terse." }),
     user("u5", "o2"),
@@ -161,7 +213,8 @@ test("overrides resolve by ancestry, inherit across forks, and revert with off",
     override("bad", "a5", { mode: "append", name: "bad" }),
     user("u6", "bad"),
   ];
-  const projection = projectSession(entries, "u6");  const overrideOf = (title: string) => projection.nodes.find(node => node.title === title)?.promptOverride;
+  const projection = projectSession(entries, "u6");
+  const overrideOf = (title: string) => projection.nodes.find((node) => node.title === title)?.promptOverride;
   assert.deepEqual(overrideOf("u1"), undefined);
   assert.deepEqual(overrideOf("u2"), { mode: "strict", name: "reviewer" });
   assert.deepEqual(overrideOf("u3"), { mode: "strict", name: "reviewer" });
@@ -178,19 +231,27 @@ test("overrides resolve by ancestry, inherit across forks, and revert with off",
   assert.equal(projectSession(entries, "u1").activePromptOverride, undefined);
 });
 
-test("previewSystemPrompt renders without an open session", { timeout: 60000 }, async t => {
+test("previewSystemPrompt renders without an open session", { timeout: 60000 }, async (t) => {
   const home = mkdtempSync(join(tmpdir(), "pix-preview-"));
   const cwd = join(home, "workspace");
   mkdirSync(cwd);
   writeFileSync(join(cwd, "AGENTS.md"), "Always answer briefly.");
-  const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
+  const previous = process.env.PIX_HOME,
+    previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home;
   process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new PiRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
+  const runtime = new PiRuntime(
+    cwd,
+    join(home, "sessions"),
+    () => {},
+    async () => {},
+  );
   t.after(async () => {
     await runtime.close();
-    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
-    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
     rmSync(home, { recursive: true, force: true });
   });
   const stockPreamble = (await sdkStock()).preamble;
@@ -202,16 +263,19 @@ test("previewSystemPrompt renders without an open session", { timeout: 60000 }, 
   runtime.promptCustomization = { preamble: "Custom preamble", rules: "Custom rules" };
   const custom = await runtime.previewSystemPrompt();
   assert.equal(custom.preamble, "Custom preamble");
-  assert.equal(custom.sections.find(section => section.name === "rules")?.content, "Custom rules");
+  assert.equal(custom.sections.find((section) => section.name === "rules")?.content, "Custom rules");
   // The model/skills catalog may have been loaded before a style was saved.
   // Preview must read both new settings and new skills independently of it.
   await runtime.modelRuntime();
   const skillDir = join(runtime.agentDir(), "skills", "preview-style");
   mkdirSync(skillDir, { recursive: true });
-  writeFileSync(join(skillDir, "SKILL.md"), "---\nname: preview-style\ndescription: Preview style\noutput-style: true\n---\nAnswer briefly.\n");
+  writeFileSync(
+    join(skillDir, "SKILL.md"),
+    "---\nname: preview-style\ndescription: Preview style\noutput-style: true\n---\nAnswer briefly.\n",
+  );
   writeFileSync(join(runtime.agentDir(), "settings.json"), JSON.stringify({ outputStyle: "preview-style" }));
   const styled = await runtime.previewSystemPrompt();
-  assert.match(styled.sections.find(s => s.name === "addendum")!.content, /Use the preview-style skill/);
+  assert.match(styled.sections.find((s) => s.name === "addendum")!.content, /Use the preview-style skill/);
   mkdirSync(join(cwd, ".pi"), { recursive: true });
   writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ outputStyle: "" }));
   const defaultStyle = await runtime.previewSystemPrompt();
@@ -220,75 +284,117 @@ test("previewSystemPrompt renders without an open session", { timeout: 60000 }, 
   // Nothing was written to disk for the throwaway session (the directory may
   // not even exist when no session has ever been created).
   const written = existsSync(join(home, "sessions"))
-    ? readdirSync(join(home, "sessions")).filter(name => name.endsWith(".jsonl"))
+    ? readdirSync(join(home, "sessions")).filter((name) => name.endsWith(".jsonl"))
     : [];
   assert.deepEqual(written, []);
   await runtime.create();
   writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ outputStyle: "preview-style" }));
-  assert.ok(!(await runtime.previewSystemPrompt()).text.includes("<content_style>"), "open sessions preview their effective state until reload");
+  assert.ok(
+    !(await runtime.previewSystemPrompt()).text.includes("<content_style>"),
+    "open sessions preview their effective state until reload",
+  );
   await runtime.control({ action: "reload" });
-  assert.match((await runtime.previewSystemPrompt()).sections.find(s => s.name === "addendum")!.content, /Use the preview-style skill/);
+  assert.match(
+    (await runtime.previewSystemPrompt()).sections.find((s) => s.name === "addendum")!.content,
+    /Use the preview-style skill/,
+  );
 });
 
-test("controller defaults reach background projects, future sessions and shared host views", { timeout: 60000 }, async t => {
-  const home = mkdtempSync(join(tmpdir(), "pix-prompt-settings-"));
-  const cwd = join(home, "workspace"), other = join(home, "other");
-  mkdirSync(cwd); mkdirSync(other);
-  const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
-  process.env.PIX_HOME = home;
-  process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const controller = new MainController(cwd, { ...headlessPlatform }, new HostContext({ ...headlessPlatform }));
-  const view = new MainController(cwd, { ...headlessPlatform }, controller.host);
-  t.after(async () => {
-    await controller.closeAll(); view.detach(); controller.detach();
-    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
-    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
-    rmSync(home, { recursive: true, force: true });
-  });
-  await controller.invoke("settings.update", { scope: "app", patch: { promptCustomization: { preamble: "Old preamble", rules: "Old rules" } } });
-  assert.equal((await controller.projectRuntime.previewSystemPrompt()).preamble, "Old preamble");
-  await controller.invoke("agent.control", { action: "newSession" });
-  const background = controller.registry.liveEntries()[0]!.runtime!;
-  controller.configure(other);
-  await controller.invoke("agent.control", { action: "newSession" });
-  await controller.invoke("settings.update", { scope: "app", patch: { promptCustomization: { rules: "New rules" } } });
-  assert.deepEqual(controller.settings.bundle().app.promptCustomization, { rules: "New rules" }, "omitted preamble resets instead of merging back");
-  const stockPreamble = (await sdkStock()).preamble;
-  const updated = await background.main.previewSystemPrompt();
-  assert.ok(updated.preamble.startsWith(stockPreamble));
-  assert.equal(updated.sections.find(s => s.name === "rules")?.content, "New rules");
-  controller.configure(cwd);
-  assert.equal((await background.main.previewSystemPrompt()).text, updated.text, "restoring a project needs no renderer sync");
+test(
+  "controller defaults reach background projects, future sessions and shared host views",
+  { timeout: 60000 },
+  async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "pix-prompt-settings-"));
+    const cwd = join(home, "workspace"),
+      other = join(home, "other");
+    mkdirSync(cwd);
+    mkdirSync(other);
+    const previous = process.env.PIX_HOME,
+      previousAgent = process.env.PI_CODING_AGENT_DIR;
+    process.env.PIX_HOME = home;
+    process.env.PI_CODING_AGENT_DIR = join(home, "agent");
+    const controller = new MainController(cwd, { ...headlessPlatform }, new HostContext({ ...headlessPlatform }));
+    const view = new MainController(cwd, { ...headlessPlatform }, controller.host);
+    t.after(async () => {
+      await controller.closeAll();
+      view.detach();
+      controller.detach();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+      if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previousAgent;
+      rmSync(home, { recursive: true, force: true });
+    });
+    await controller.invoke("settings.update", {
+      scope: "app",
+      patch: { promptCustomization: { preamble: "Old preamble", rules: "Old rules" } },
+    });
+    assert.equal((await controller.projectRuntime.previewSystemPrompt()).preamble, "Old preamble");
+    await controller.invoke("agent.control", { action: "newSession" });
+    const background = controller.registry.liveEntries()[0]!.runtime!;
+    controller.configure(other);
+    await controller.invoke("agent.control", { action: "newSession" });
+    await controller.invoke("settings.update", {
+      scope: "app",
+      patch: { promptCustomization: { rules: "New rules" } },
+    });
+    assert.deepEqual(
+      controller.settings.bundle().app.promptCustomization,
+      { rules: "New rules" },
+      "omitted preamble resets instead of merging back",
+    );
+    const stockPreamble = (await sdkStock()).preamble;
+    const updated = await background.main.previewSystemPrompt();
+    assert.ok(updated.preamble.startsWith(stockPreamble));
+    assert.equal(updated.sections.find((s) => s.name === "rules")?.content, "New rules");
+    controller.configure(cwd);
+    assert.equal(
+      (await background.main.previewSystemPrompt()).text,
+      updated.text,
+      "restoring a project needs no renderer sync",
+    );
 
-  // A remote client's configuration arrives before it opens any session. All
-  // views share the registry's runtime factory and must share this default too.
-  await view.invoke("agent.control", { action: "setPromptCustomization", customization: { preamble: "Synced host default" } });
-  assert.equal((await background.main.previewSystemPrompt()).preamble, "Synced host default");
-  await view.invoke("agent.control", { action: "newSession" });
-  for (const entry of controller.registry.liveEntries())
-    assert.equal((await entry.runtime!.main.previewSystemPrompt()).preamble, "Synced host default");
-  await view.invoke("agent.control", { action: "setPromptCustomization", customization: {} });
-  assert.ok((await background.main.previewSystemPrompt()).preamble.startsWith(stockPreamble));
-});
+    // A remote client's configuration arrives before it opens any session. All
+    // views share the registry's runtime factory and must share this default too.
+    await view.invoke("agent.control", {
+      action: "setPromptCustomization",
+      customization: { preamble: "Synced host default" },
+    });
+    assert.equal((await background.main.previewSystemPrompt()).preamble, "Synced host default");
+    await view.invoke("agent.control", { action: "newSession" });
+    for (const entry of controller.registry.liveEntries())
+      assert.equal((await entry.runtime!.main.previewSystemPrompt()).preamble, "Synced host default");
+    await view.invoke("agent.control", { action: "setPromptCustomization", customization: {} });
+    assert.ok((await background.main.previewSystemPrompt()).preamble.startsWith(stockPreamble));
+  },
+);
 
-test("runtime persona pick rewrites the next turn and forks inherit it", { timeout: 60000 }, async t => {
+test("runtime persona pick rewrites the next turn and forks inherit it", { timeout: 60000 }, async (t) => {
   const home = mkdtempSync(join(tmpdir(), "pix-persona-"));
   const cwd = join(home, "workspace");
   const promptCwd = cwd.replace(/\\/g, "/");
   mkdirSync(cwd);
-  const previous = process.env.PIX_HOME, previousAgent = process.env.PI_CODING_AGENT_DIR;
+  const previous = process.env.PIX_HOME,
+    previousAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home;
   process.env.PI_CODING_AGENT_DIR = join(home, "agent");
-  const runtime = new GraphRuntime(cwd, join(home, "sessions"), () => {}, async () => {});
+  const runtime = new GraphRuntime(
+    cwd,
+    join(home, "sessions"),
+    () => {},
+    async () => {},
+  );
   t.after(async () => {
     await runtime.close();
-    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
-    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousAgent;
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+    if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgent;
     rmSync(home, { recursive: true, force: true });
   });
   const faux = fauxProvider({ models: [{ id: "test" }] });
   const factory = runtime.main.factory.bind(runtime.main);
-  runtime.main.factory = pi => async args => {
+  runtime.main.factory = (pi) => async (args) => {
     const created = await factory(pi)(args);
     created.services.modelRuntime.registerNativeProvider(faux.provider);
     return created;
@@ -299,19 +405,30 @@ test("runtime persona pick rewrites the next turn and forks inherit it", { timeo
   let sentSystemPrompt = "";
   let sentSystemMessageCount = 0;
   const prompt = async (text: string, nodeId: string | null, promptOverride?: PromptOverrideInput) => {
-    faux.setResponses([context => {
-      const systems = context.messages.filter((message: { role: string }) => message.role === "system");
-      sentSystemMessageCount = systems.length;
-      sentSystemPrompt = getSystemMessageText(systems.at(-1) as SystemMessage);
-      return fauxAssistantMessage("done");
-    }]);
-    await runtime.control({ action: "promptAt", requestId: randomUUID(), nodeId, text, provider: "faux", modelId: "test", promptOverride });
-    for (let i = 0; i < 500 && runtime.snapshot().graph!.runs.some(run => run.status === "running"); i++)
-      await new Promise(resolve => setTimeout(resolve, 10));
-    return runtime.snapshot().projection.nodes.find(node => node.title === text)!;
+    faux.setResponses([
+      (context) => {
+        const systems = context.messages.filter((message: { role: string }) => message.role === "system");
+        sentSystemMessageCount = systems.length;
+        sentSystemPrompt = getSystemMessageText(systems.at(-1) as SystemMessage);
+        return fauxAssistantMessage("done");
+      },
+    ]);
+    await runtime.control({
+      action: "promptAt",
+      requestId: randomUUID(),
+      nodeId,
+      text,
+      provider: "faux",
+      modelId: "test",
+      promptOverride,
+    });
+    for (let i = 0; i < 500 && runtime.snapshot().graph!.runs.some((run) => run.status === "running"); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    return runtime.snapshot().projection.nodes.find((node) => node.title === text)!;
   };
 
-  const stockPreamble = (await sdkStock()).preamble, stockDocs = (await sdkStock()).docs;
+  const stockPreamble = (await sdkStock()).preamble,
+    stockDocs = (await sdkStock()).docs;
   const root = await prompt("stock turn", null);
   assert.equal(root.promptOverride, undefined);
   assert.ok(sentSystemPrompt.startsWith(stockPreamble));
@@ -322,7 +439,11 @@ test("runtime persona pick rewrites the next turn and forks inherit it", { timeo
   assert.ok(preview.text.startsWith(persona), "idle preview composes the pending persona");
   const under = await prompt("persona turn", root.id);
   assert.equal(sentSystemPrompt, preview.text, "preview matches the provider request");
-  assert.equal(sentSystemMessageCount, 1, "the provider must not receive the old system prompt alongside the replacement");
+  assert.equal(
+    sentSystemMessageCount,
+    1,
+    "the provider must not receive the old system prompt alongside the replacement",
+  );
   assert.deepEqual(under.promptOverride, { mode: "replace", name: "reviewer" });
   assert.ok(sentSystemPrompt.startsWith(persona), "the run must compose the persona");
   assert.ok(!sentSystemPrompt.includes(stockPreamble), "replace swaps the preamble only");
@@ -349,7 +470,11 @@ test("runtime persona pick rewrites the next turn and forks inherit it", { timeo
   assert.equal(tuned.promptOverride, undefined);
   assert.ok((await runtime.main.previewSystemPrompt()).text.includes("Always answer in rhyme"));
 
-  const customization = { preamble: "CUSTOM_PERSONA_SENT_TO_PROVIDER", rules: "CUSTOM_RULES_SENT_TO_PROVIDER", docs: "CUSTOM_DOCS_SENT_TO_PROVIDER" };
+  const customization = {
+    preamble: "CUSTOM_PERSONA_SENT_TO_PROVIDER",
+    rules: "CUSTOM_RULES_SENT_TO_PROVIDER",
+    docs: "CUSTOM_DOCS_SENT_TO_PROVIDER",
+  };
   await runtime.control({ action: "setPromptCustomization", customization });
   const customizedPreview = await runtime.main.previewSystemPrompt();
   const customized = await prompt("all customized sections", tuned.id);
@@ -382,7 +507,11 @@ test("runtime persona pick rewrites the next turn and forks inherit it", { timeo
   const disabled = await prompt("fork persona off", continuation.id, { off: true });
   assert.equal(disabled.promptOverride, undefined);
   assert.ok(sentSystemPrompt.startsWith(stockPreamble));
-  const main = await prompt("main persona after first turn", tuned.id, { mode: "append", name: "main", text: "Main persona" });
+  const main = await prompt("main persona after first turn", tuned.id, {
+    mode: "append",
+    name: "main",
+    text: "Main persona",
+  });
   assert.deepEqual(main.promptOverride, { mode: "append", name: "main" });
   assert.ok(sentSystemPrompt.startsWith("Main persona"));
 });

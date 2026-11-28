@@ -3,20 +3,35 @@ import assert from "node:assert/strict";
 import { reduceAgentActivity } from "../src/shared/agent-stream.js";
 
 test("recovers cumulative assistant and tool output without their start events", () => {
-  let activity = reduceAgentActivity(undefined, { type: "message_update", message: {
-    role: "assistant", content: [{ type: "text", text: "already streaming" }],
-  } });
+  let activity = reduceAgentActivity(undefined, {
+    type: "message_update",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "already streaming" }],
+    },
+  });
   assert.equal(activity?.partial, true);
   assert.equal(activity?.items[0]?.text, "already streaming");
-  activity = reduceAgentActivity(activity, { type: "message_end", message: {
-    role: "assistant", content: [{ type: "text", text: "complete" }],
-  } });
+  activity = reduceAgentActivity(activity, {
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "complete" }],
+    },
+  });
   assert.equal(activity?.items.length, 1);
   assert.equal(activity?.items[0]?.status, "complete");
-  activity = reduceAgentActivity(activity, { type: "tool_execution_update", toolCallId: "read", toolName: "read",
-    partialResult: { content: [{ type: "text", text: "partial tool output" }] } });
-  activity = reduceAgentActivity(activity, { type: "tool_execution_end", toolCallId: "read",
-    result: { content: [{ type: "text", text: "tool completed" }] } });
+  activity = reduceAgentActivity(activity, {
+    type: "tool_execution_update",
+    toolCallId: "read",
+    toolName: "read",
+    partialResult: { content: [{ type: "text", text: "partial tool output" }] },
+  });
+  activity = reduceAgentActivity(activity, {
+    type: "tool_execution_end",
+    toolCallId: "read",
+    result: { content: [{ type: "text", text: "tool completed" }] },
+  });
   assert.equal(activity?.items.length, 2);
   assert.equal(activity?.items[1]?.text, "tool completed");
   assert.equal(activity?.items[1]?.status, "complete");
@@ -27,20 +42,38 @@ test("recovers cumulative assistant and tool output without their start events",
 });
 
 test("tool timing uses SDK durations for successful, failed and recovered calls", () => {
-  let activity = reduceAgentActivity(undefined, { type: "tool_execution_start", toolCallId: "outer", toolName: "codemode" });
+  let activity = reduceAgentActivity(undefined, {
+    type: "tool_execution_start",
+    toolCallId: "outer",
+    toolName: "codemode",
+  });
   const timestamp = activity?.items[0]?.timestamp;
   assert.ok(timestamp && Number.isFinite(Date.parse(timestamp)));
-  activity = reduceAgentActivity(activity, { type: "tool_execution_end", toolCallId: "outer", durationMs: 1234,
-    result: { content: [] } });
+  activity = reduceAgentActivity(activity, {
+    type: "tool_execution_end",
+    toolCallId: "outer",
+    durationMs: 1234,
+    result: { content: [] },
+  });
   assert.equal(activity?.items[0]?.timestamp, timestamp);
   assert.equal(activity?.items[0]?.durationMs, 1234);
-  activity = reduceAgentActivity(activity, { type: "tool_execution_end", toolCallId: "failed", durationMs: 0,
-    isError: true, result: { content: [] } });
+  activity = reduceAgentActivity(activity, {
+    type: "tool_execution_end",
+    toolCallId: "failed",
+    durationMs: 0,
+    isError: true,
+    result: { content: [] },
+  });
   assert.equal(activity?.items[1]?.timestamp, undefined);
   assert.equal(activity?.items[1]?.durationMs, 0);
   assert.equal(activity?.items[1]?.status, "error");
   for (const durationMs of [undefined, -1, NaN, Infinity, "12"]) {
-    const recovered = reduceAgentActivity(undefined, { type: "tool_execution_end", toolCallId: "old", durationMs, result: {} });
+    const recovered = reduceAgentActivity(undefined, {
+      type: "tool_execution_end",
+      toolCallId: "old",
+      durationMs,
+      result: {},
+    });
     assert.equal(recovered?.items[0]?.durationMs, undefined);
   }
 });
@@ -175,9 +208,23 @@ test("a mid-run user message starts a fresh live view for the new turn", () => {
     type: "message_start",
     message: { role: "assistant", content: [{ type: "toolCall", id: "a", name: "toolA" }] },
   });
-  for (const [id, name] of [["a", "toolA"], ["b", "toolB"], ["c", "toolC"]] as const) {
-    activity = reduceAgentActivity(activity, { type: "tool_execution_start", toolCallId: id, toolName: name, args: {} });
-    activity = reduceAgentActivity(activity, { type: "tool_execution_end", toolCallId: id, result: { content: [] }, isError: false });
+  for (const [id, name] of [
+    ["a", "toolA"],
+    ["b", "toolB"],
+    ["c", "toolC"],
+  ] as const) {
+    activity = reduceAgentActivity(activity, {
+      type: "tool_execution_start",
+      toolCallId: id,
+      toolName: name,
+      args: {},
+    });
+    activity = reduceAgentActivity(activity, {
+      type: "tool_execution_end",
+      toolCallId: id,
+      result: { content: [] },
+      isError: false,
+    });
   }
   // The steered user message lands between tool c and tool d.
   activity = reduceAgentActivity(activity, {
@@ -188,10 +235,13 @@ test("a mid-run user message starts a fresh live view for the new turn", () => {
   assert.equal(activity?.items.length, 0);
   assert.equal(activity?.pass, 2);
   activity = reduceAgentActivity(activity, {
-    type: "tool_execution_start", toolCallId: "d", toolName: "toolD", args: {},
+    type: "tool_execution_start",
+    toolCallId: "d",
+    toolName: "toolD",
+    args: {},
   });
   assert.deepEqual(
-    activity?.items.map(item => (item as { title?: string }).title),
+    activity?.items.map((item) => (item as { title?: string }).title),
     ["toolD"],
   );
 });

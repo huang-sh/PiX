@@ -35,9 +35,12 @@ export interface RpcLine {
  * The worker uses PiX's own executable as Node, with no external runtime required.
  */
 export class PixieRpc {
-  constructor(private readonly canvas?: (command: CanvasCommand) => Promise<unknown>, private readonly platform: PixiePlatform = {}) {}
+  constructor(
+    private readonly canvas?: (command: CanvasCommand) => Promise<unknown>,
+    private readonly platform: PixiePlatform = {},
+  ) {}
   private child?: ChildProcess;
-  private replies = new PendingRequests(sequence => `pix-${sequence}`);
+  private replies = new PendingRequests((sequence) => `pix-${sequence}`);
   private listeners = new Set<(event: RpcLine) => void>();
   private exitListeners = new Set<(error: Error) => void>();
   private exitError?: Error;
@@ -82,12 +85,16 @@ export class PixieRpc {
             else {
               const url = new URL(message.url ?? "");
               if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid network URL");
-              if (message.method === "resolveProxy") result = await this.platform.resolveProxy?.(url.href) ?? "DIRECT";
-              else if (message.method === "openExternal" && this.platform.openExternal) result = await this.platform.openExternal(url.href);
+              if (message.method === "resolveProxy")
+                result = (await this.platform.resolveProxy?.(url.href)) ?? "DIRECT";
+              else if (message.method === "openExternal" && this.platform.openExternal)
+                result = await this.platform.openExternal(url.href);
               else throw new Error("Unsupported Pixie host request");
             }
             reply = { result };
-          } catch (error) { reply = { error: error instanceof Error ? error.message : String(error) }; }
+          } catch (error) {
+            reply = { error: error instanceof Error ? error.message : String(error) };
+          }
           if (this.child === child && child.connected)
             child.send({ type: "pixie.host.reply", id: message.id, ...reply }, () => {});
         })();
@@ -103,7 +110,9 @@ export class PixieRpc {
         try {
           if (!this.canvas) throw new Error("Canvas tools are unavailable");
           reply = { result: await this.canvas(canvasCommand(message.command)) };
-        } catch (error) { reply = { error: error instanceof Error ? error.message : String(error) }; }
+        } catch (error) {
+          reply = { error: error instanceof Error ? error.message : String(error) };
+        }
         if (this.child === child && child.connected)
           child.send({ type: "pixie.canvas.reply", id: message.id, ...reply }, () => {});
       })();
@@ -120,7 +129,7 @@ export class PixieRpc {
     });
     child.stderr?.setEncoding("utf8");
     let stderr = "";
-    child.stderr?.on("data", chunk => {
+    child.stderr?.on("data", (chunk) => {
       stderr = (stderr + String(chunk)).slice(-2048);
       debugLog("pixie-rpc:", chunk.toString().trim());
     });
@@ -131,12 +140,14 @@ export class PixieRpc {
     };
     child.once("exit", (code, signal) => {
       if (this.child !== child) return;
-      const error = this.exitError ??= new Error(`Pixie process exited (code=${code} signal=${signal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`);
+      const error = (this.exitError ??= new Error(
+        `Pixie process exited (code=${code} signal=${signal})${stderr.trim() ? `: ${stderr.trim()}` : ""}`,
+      ));
       this.replies.fail(error);
       for (const listener of [...this.exitListeners]) listener(error);
     });
-    child.once("error", error => fail(new Error(`Pixie process error: ${error.message}`)));
-    child.stdin?.on("error", error => fail(new Error(`Pixie process stdin error: ${error.message}`)));
+    child.once("error", (error) => fail(new Error(`Pixie process error: ${error.message}`)));
+    child.stdin?.on("error", (error) => fail(new Error(`Pixie process stdin error: ${error.message}`)));
   }
 
   private dispatch(line: string) {
@@ -167,13 +178,18 @@ export class PixieRpc {
     const stdin = this.child?.stdin;
     if (!this.running || !stdin || this.exitError)
       return Promise.reject(this.exitError ?? new Error("Pixie process is not running"));
-    return this.replies.request(id => {
-      // Task traffic rides the Node IPC channel so the pixie extension can
-      // append it to the conversation; every other command uses stdin.
-      if (command.type === "pixie.task.event" || command.type === "pixie.task.publish")
-        this.child!.send({ id, ...command }, error => { if (error) this.replies.reject(id, error); });
-      else stdin.write(`${JSON.stringify({ id, ...command })}\n`);
-    }, { ms: timeoutMs, message: "Pixie command timed out" });
+    return this.replies.request(
+      (id) => {
+        // Task traffic rides the Node IPC channel so the pixie extension can
+        // append it to the conversation; every other command uses stdin.
+        if (command.type === "pixie.task.event" || command.type === "pixie.task.publish")
+          this.child!.send({ id, ...command }, (error) => {
+            if (error) this.replies.reject(id, error);
+          });
+        else stdin.write(`${JSON.stringify({ id, ...command })}\n`);
+      },
+      { ms: timeoutMs, message: "Pixie command timed out" },
+    );
   }
 
   /** Sends a line that expects no response (e.g. an extension UI cancel). */
@@ -189,9 +205,12 @@ export class PixieRpc {
     this.replies.fail(stopped);
     for (const listener of [...this.exitListeners]) listener(stopped);
     child.kill();
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 2_000);
-      child.once("exit", () => { clearTimeout(timer); resolve(); });
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
     });
     if (child.exitCode === null) child.kill("SIGKILL");
   }

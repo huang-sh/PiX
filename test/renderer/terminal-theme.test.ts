@@ -9,16 +9,38 @@ import TerminalView from "../../src/renderer/features/tools/TerminalView.vue";
 const terminal = vi.hoisted(() => ({
   options: {} as { theme?: { background: string; foreground: string }; disableStdin?: boolean },
   buffer: "existing terminal output",
-  open: vi.fn(), loadAddon: vi.fn(), onData: vi.fn(), dispose: vi.fn(), reset: vi.fn(),
+  open: vi.fn(),
+  loadAddon: vi.fn(),
+  onData: vi.fn(),
+  dispose: vi.fn(),
+  reset: vi.fn(),
 }));
-vi.mock("@xterm/xterm", () => ({ Terminal: class {
-  constructor(options: typeof terminal.options) { terminal.options = options; return terminal; }
-} }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
-afterEach(() => { applyTheme("light"); vi.unstubAllGlobals(); });
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class {
+    constructor(options: typeof terminal.options) {
+      terminal.options = options;
+      return terminal;
+    }
+  },
+}));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
+afterEach(() => {
+  applyTheme("light");
+  vi.unstubAllGlobals();
+});
 
 it("recolors an existing terminal without recreating it or clearing its output", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   applyTheme("light");
   const wrapper = mount(TerminalView, { props: { active: false, projectKey: "local" }, global: { plugins: [i18n] } });
   await nextTick();

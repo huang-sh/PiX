@@ -11,7 +11,12 @@ import type {
   SessionSnapshot,
   SessionHistoryWindow,
 } from "./types.js";
-import { GIT_BRANCH_CUSTOM_TYPE, NODE_FOOTER_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "./types.js";
+import {
+  GIT_BRANCH_CUSTOM_TYPE,
+  NODE_FOOTER_CUSTOM_TYPE,
+  PROMPT_DISPLAY_CUSTOM_TYPE,
+  PROMPT_OVERRIDE_CUSTOM_TYPE,
+} from "./types.js";
 import { turnFileChanges } from "./file-changes.js";
 import { isSessionImage } from "./images.js";
 import { emptyAmount, sumAmount, usageRecordsOf } from "./usage.js";
@@ -36,9 +41,15 @@ export function unavailableRuntime(): RuntimeState {
 
 export function isSessionRunning(snapshot: SessionSnapshot): boolean {
   const runtime = snapshot.runtime;
-  return runtime?.available !== false && Boolean(
-    snapshot.graph?.runs.some(run => run.status === "running")
-    || runtime?.isStreaming || runtime?.isCompacting || runtime?.isRetrying || runtime?.pendingMessageCount,
+  return (
+    runtime?.available !== false &&
+    Boolean(
+      snapshot.graph?.runs.some((run) => run.status === "running") ||
+      runtime?.isStreaming ||
+      runtime?.isCompacting ||
+      runtime?.isRetrying ||
+      runtime?.pendingMessageCount,
+    )
   );
 }
 
@@ -54,24 +65,21 @@ export function deliversPendingTurn(
   knownEntryIds: Iterable<string>,
 ): boolean {
   const known = knownEntryIds instanceof Set ? knownEntryIds : new Set(knownEntryIds);
-  return messages.some(message =>
-    message.role === "user" && message.text === text && !known.has(message.entryId));
+  return messages.some((message) => message.role === "user" && message.text === text && !known.has(message.entryId));
 }
 
 const entryIndexes = new WeakMap<RawSessionEntry[], Map<string, RawSessionEntry>>();
 export function sessionEntryIndex(entries: RawSessionEntry[]) {
   let index = entryIndexes.get(entries);
   if (!index || index.size !== entries.length) {
-    index = new Map(entries.map(entry => [entry.id, entry]));
+    index = new Map(entries.map((entry) => [entry.id, entry]));
     entryIndexes.set(entries, index);
   }
   return index;
 }
 
 const rec = (v: unknown): Record<string, unknown> | null =>
-  v && typeof v === "object" && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 export function contentText(v: unknown): string {
   if (typeof v === "string") return v;
   if (!Array.isArray(v)) return "";
@@ -115,13 +123,12 @@ function text(e: RawSessionEntry) {
     const value = contentText(m.content);
     return m.role === "assistant" ? withoutToolLabels(value) : value;
   }
-  if (e.type === "branch_summary" || e.type === "compaction")
-    return String(e.summary ?? "");
+  if (e.type === "branch_summary" || e.type === "compaction") return String(e.summary ?? "");
   if (e.type === "bash_execution") return String(e.output ?? "");
   return contentText(e.content);
 }
 function promptDisplayState(entries: RawSessionEntry[]) {
-  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const markerIds = new Set<string>();
   const markerTexts = new Map<string, string | undefined>();
   const texts = new Map<string, string>();
@@ -151,8 +158,14 @@ function promptDisplayState(entries: RawSessionEntry[]) {
     let found: string | undefined;
     while (cursor && !seen.has(cursor)) {
       seen.add(cursor);
-      if (markerIds.has(cursor)) { found = cursor; break; }
-      if (nearestCache.has(cursor)) { found = nearestCache.get(cursor); break; }
+      if (markerIds.has(cursor)) {
+        found = cursor;
+        break;
+      }
+      if (nearestCache.has(cursor)) {
+        found = nearestCache.get(cursor);
+        break;
+      }
       path.push(cursor);
       cursor = byId.get(cursor)?.parentId ?? null;
     }
@@ -179,9 +192,9 @@ export function promptRecall(entries: RawSessionEntry[], limit = 200): string[] 
   const texts = promptDisplayTextMap(entries);
   const history: string[] = [];
   // Merged graph sources are stored branch-by-branch, not chronologically.
-  const users = entries.filter(entry => entry.type === "message"
-    && (entry.message as { role?: string } | undefined)?.role === "user")
-    .sort((a, b) => a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0);
+  const users = entries
+    .filter((entry) => entry.type === "message" && (entry.message as { role?: string } | undefined)?.role === "user")
+    .sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
   for (let i = users.length - 1; i >= 0 && history.length < limit; i--) {
     const entry = users[i]!;
     const text = sessionEntryDisplayText(entry, texts).trim();
@@ -190,7 +203,7 @@ export function promptRecall(entries: RawSessionEntry[], limit = 200): string[] 
   return history;
 }
 export function needsPromptDisplayBoundary(entries: RawSessionEntry[], leafId: string | null) {
-  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const seen = new Set<string>();
   let cursor = leafId;
   while (cursor && !seen.has(cursor)) {
@@ -199,7 +212,9 @@ export function needsPromptDisplayBoundary(entries: RawSessionEntry[], leafId: s
     if (!entry) return false;
     if (entry.type === "custom" && entry.customType === PROMPT_DISPLAY_CUSTOM_TYPE) {
       const data = rec(entry.data);
-      return (typeof data?.text === "string" || typeof data?.requestId === "string") && typeof data.targetId !== "string";
+      return (
+        (typeof data?.text === "string" || typeof data?.requestId === "string") && typeof data.targetId !== "string"
+      );
     }
     // Reaching a user proves any older marker already acquired its owner.
     if (entry.type === "message" && role(entry) === "user") return false;
@@ -208,7 +223,7 @@ export function needsPromptDisplayBoundary(entries: RawSessionEntry[], leafId: s
   return false;
 }
 export function sessionEntryDisplayText(e: RawSessionEntry, prompts: Map<string, string>) {
-  return role(e) === "user" ? prompts.get(e.id) ?? text(e) : text(e);
+  return role(e) === "user" ? (prompts.get(e.id) ?? text(e)) : text(e);
 }
 function tool(e: RawSessionEntry) {
   const n = msg(e)?.toolName ?? e.toolName;
@@ -224,19 +239,26 @@ function toolInput(v: unknown): string {
 }
 function calls(e: RawSessionEntry) {
   const c = msg(e)?.content;
-  return (Array.isArray(c)
-    ? c.filter((x) => rec(x)?.type === "toolCall").length
-    : 0) + nestedCalls(e).length;
+  return (Array.isArray(c) ? c.filter((x) => rec(x)?.type === "toolCall").length : 0) + nestedCalls(e).length;
 }
 function nestedCalls(e: RawSessionEntry): NonNullable<BranchMessage["nestedCalls"]> {
   const calls = rec(msg(e)?.nestedCalls)?.calls;
   if (!Array.isArray(calls)) return [];
-  return calls.flatMap(value => {
+  return calls.flatMap((value) => {
     const call = rec(value);
     if (!call || typeof call.id !== "string" || typeof call.name !== "string") return [];
-    return [{ id: call.id, name: call.name, input: toolInput(call.arguments), status: String(call.status),
-      ...(typeof call.durationMs === "number" && Number.isFinite(call.durationMs) && call.durationMs >= 0 ? { durationMs: call.durationMs } : {}),
-      ...(typeof call.error === "string" ? { error: call.error } : {}) }];
+    return [
+      {
+        id: call.id,
+        name: call.name,
+        input: toolInput(call.arguments),
+        status: String(call.status),
+        ...(typeof call.durationMs === "number" && Number.isFinite(call.durationMs) && call.durationMs >= 0
+          ? { durationMs: call.durationMs }
+          : {}),
+        ...(typeof call.error === "string" ? { error: call.error } : {}),
+      },
+    ];
   });
 }
 function error(e: RawSessionEntry) {
@@ -306,9 +328,7 @@ function footerState(path: RawSessionEntry[], inherited?: SettingsState): NodeFo
       applySettingEntry(entry, state);
     }
   }
-  return saved || state.model
-    ? { contextUsage, model: state.model, thinkingLevel: state.thinkingLevel }
-    : undefined;
+  return saved || state.model ? { contextUsage, model: state.model, thinkingLevel: state.thinkingLevel } : undefined;
 }
 const clip = (s: string, n: number) => {
   const c = s.replace(/\s+/g, " ").trim();
@@ -322,10 +342,12 @@ function turnMetrics(entries: RawSessionEntry[], user: RawSessionEntry): GraphNo
   for (const record of records) {
     sumAmount(usage, record.usage);
     const provider = record.model.split("/")[0]!;
-    costs[provider] = record.source === "none" || costs[provider] === null
-      ? null : (costs[provider] ?? 0) + record.usage.cost;
+    costs[provider] =
+      record.source === "none" || costs[provider] === null ? null : (costs[provider] ?? 0) + record.usage.cost;
   }
-  const footer = [...entries].reverse().find(entry => entry.type === "custom" && entry.customType === NODE_FOOTER_CUSTOM_TYPE);
+  const footer = [...entries]
+    .reverse()
+    .find((entry) => entry.type === "custom" && entry.customType === NODE_FOOTER_CUSTOM_TYPE);
   const timing = readRunTiming(rec(footer?.data)?.timing);
   const elapsed = footer ? Date.parse(footer.timestamp) - Date.parse(user.timestamp) : NaN;
   return {
@@ -352,27 +374,24 @@ function branch(byId: Map<string, RawSessionEntry>, leaf: string | null) {
 export const turnNodeId = (userEntry: string) => `turn:${userEntry}`;
 /** The entry a node id names; an id that is not a turn's passes through. */
 export const userEntryOf = (nodeId: string) => nodeId.replace(/^turn:/, "");
-export function projectSession(
-  entries: RawSessionEntry[],
-  leafId: string | null,
-): SessionProjection {
+export function projectSession(entries: RawSessionEntry[], leafId: string | null): SessionProjection {
   const byId = new Map(entries.map((e) => [e.id, e]));
   const entryOrder = new Map(entries.map((entry, index) => [entry.id, index]));
   const promptDisplays = promptDisplayState(entries);
   const promptTexts = promptDisplays.texts;
   const labels = new Map<string, string>();
-  for (const entry of entries) if (entry.type === "label" && typeof entry.targetId === "string") {
-    if (typeof entry.label === "string" && entry.label.trim()) labels.set(entry.targetId, entry.label.trim());
-    else labels.delete(entry.targetId);
-  }
+  for (const entry of entries)
+    if (entry.type === "label" && typeof entry.targetId === "string") {
+      if (typeof entry.label === "string" && entry.label.trim()) labels.set(entry.targetId, entry.label.trim());
+      else labels.delete(entry.targetId);
+    }
   const toolInputs = new Map<string, string>();
   for (const entry of entries) {
     const content = msg(entry)?.content;
     if (!Array.isArray(content)) continue;
     for (const part of content) {
       const call = rec(part);
-      if (call?.type === "toolCall" && typeof call.id === "string")
-        toolInputs.set(call.id, toolInput(call.arguments));
+      if (call?.type === "toolCall" && typeof call.id === "string") toolInputs.set(call.id, toolInput(call.arguments));
     }
   }
   // Prompt display metadata may sit between the Git record and user message,
@@ -381,9 +400,18 @@ export function projectSession(
   const gitHeads = new Map<string, { gitBranch: string; gitCommit?: string }>();
   for (const entry of entries) {
     const data = rec(entry.data);
-    if (entry.type === "custom" && entry.customType === GIT_BRANCH_CUSTOM_TYPE && typeof data?.branch === "string" && data.branch)
-      gitHeads.set(entry.id, { gitBranch: data.branch,
-        ...(typeof data.commit === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(data.commit) ? { gitCommit: data.commit } : {}) });
+    if (
+      entry.type === "custom" &&
+      entry.customType === GIT_BRANCH_CUSTOM_TYPE &&
+      typeof data?.branch === "string" &&
+      data.branch
+    )
+      gitHeads.set(entry.id, {
+        gitBranch: data.branch,
+        ...(typeof data.commit === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(data.commit)
+          ? { gitCommit: data.commit }
+          : {}),
+      });
   }
   const gitHeadOf = (start: string | null) => {
     const seen = new Set<string>();
@@ -410,8 +438,12 @@ export function projectSession(
       const mode = data?.mode;
       // Malformed records are skipped, not treated as off: ancestry keeps looking up.
       if (data?.off === true) overrides.set(entry.id, null);
-      else if ((mode === "append" || mode === "replace" || mode === "strict")
-        && typeof data?.name === "string" && typeof data?.text === "string" && data.text.trim())
+      else if (
+        (mode === "append" || mode === "replace" || mode === "strict") &&
+        typeof data?.name === "string" &&
+        typeof data?.text === "string" &&
+        data.text.trim()
+      )
         overrides.set(entry.id, { mode, name: data.name });
     }
   const overrideCache = new Map<string | null, NodePromptOverride | null | undefined>();
@@ -482,15 +514,11 @@ export function projectSession(
     group.sort((a, b) => (entryOrder.get(a.id) ?? 0) - (entryOrder.get(b.id) ?? 0));
     ownedEntries.set(targetId, group);
   }
-  const users = entries.filter(
-    (e) => e.type === "message" && role(e) === "user",
-  );
+  const users = entries.filter((e) => e.type === "message" && role(e) === "user");
   const nodes: GraphNode[] = users.map((e) => {
     const owned = ownedEntries.get(e.id) ?? [];
     const leafEntryId = owned.at(-1)?.id ?? e.id;
-    const finalAssistantReply = owned
-      .filter((x) => x.type === "message" && role(x) === "assistant")
-      .at(-1);
+    const finalAssistantReply = owned.filter((x) => x.type === "message" && role(x) === "assistant").at(-1);
     const gitHead = gitHeadOf(e.parentId);
     const promptOverride = overrideOf(e.parentId) ?? undefined;
     return {
@@ -500,7 +528,9 @@ export function projectSession(
       ...(gitHead ?? {}),
       ...(promptOverride ? { promptOverride } : {}),
       parentId: ((p) => (p ? turnNodeId(p) : null))(context(e.parentId).owner),
-      title: clip(sessionEntryDisplayText(e, promptTexts), 58) || (images(e).length ? `🖼 × ${images(e).length}` : "Untitled prompt"),
+      title:
+        clip(sessionEntryDisplayText(e, promptTexts), 58) ||
+        (images(e).length ? `🖼 × ${images(e).length}` : "Untitled prompt"),
       ...(images(e).length ? { imageCount: images(e).length } : {}),
       preview: clip(
         owned
@@ -555,37 +585,39 @@ export function projectSession(
         isError: r === "assistant" ? error(e) || undefined : undefined,
         errorMessage: r === "assistant" ? errorMessageText(e) : undefined,
       });
-    else if (
-      (e.type === "message" && (r === "toolResult" || r === "tool")) ||
-      e.type === "bash_execution"
-    )
+    else if ((e.type === "message" && (r === "toolResult" || r === "tool")) || e.type === "bash_execution")
       messages.push({
         entryId: id,
         turnId,
         role: "tool",
         text: text(e),
         ...(images(e).length ? { images: images(e) } : {}),
-        ...(nestedCalls(e).length ? { nestedCalls: nestedCalls(e), nestedCallsComplete: rec(msg(e)?.nestedCalls)?.complete === true } : {}),
+        ...(nestedCalls(e).length
+          ? { nestedCalls: nestedCalls(e), nestedCallsComplete: rec(msg(e)?.nestedCalls)?.complete === true }
+          : {}),
         timestamp: e.timestamp,
         toolName: tool(e),
         ...(typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 ? { durationMs } : {}),
-        toolInput: e.type === "bash_execution"
-          ? toolInput(e.command)
-          : toolInputs.get(String(msg(e)?.toolCallId ?? "")),
+        toolInput:
+          e.type === "bash_execution" ? toolInput(e.command) : toolInputs.get(String(msg(e)?.toolCallId ?? "")),
         isError: error(e),
       });
-    else if (
-      ["branch_summary", "compaction", "custom_message"].includes(e.type) &&
-      text(e)
-    )
+    else if (["branch_summary", "compaction", "custom_message"].includes(e.type) && text(e))
       messages.push({
         entryId: id,
         turnId,
         role: "system",
         text: text(e),
         timestamp: e.timestamp,
-        ...(e.type === "compaction" ? { compaction: { status: "complete" as const, entryTimestamp: e.timestamp,
-          ...(typeof e.tokensBefore === "number" ? { tokensBefore: e.tokensBefore } : {}) } } : {}),
+        ...(e.type === "compaction"
+          ? {
+              compaction: {
+                status: "complete" as const,
+                entryTimestamp: e.timestamp,
+                ...(typeof e.tokensBefore === "number" ? { tokensBefore: e.tokensBefore } : {}),
+              },
+            }
+          : {}),
       });
   }
   // Context edits are branch-local and last-write-wins. Compaction drops the
@@ -595,8 +627,8 @@ export function projectSession(
   // current path) clamps keptFrom to 0 instead of the SDK's summary-only reading,
   // and an older compaction inside the newest retained range stays unbadged even
   // though the SDK projects older compactions to no model messages.
-  const path = activeBranchEntryIds.map(id => byId.get(id)!);
-  const compaction = [...path].reverse().find(entry => entry.type === "compaction");
+  const path = activeBranchEntryIds.map((id) => byId.get(id)!);
+  const compaction = [...path].reverse().find((entry) => entry.type === "compaction");
   const keptFrom = compaction ? Math.max(0, activeBranchEntryIds.indexOf(String(compaction.firstKeptEntryId))) : 0;
   const kept = new Set(activeBranchEntryIds.slice(keptFrom));
   const edits = new Map<string, NonNullable<BranchMessage["contextStatus"]>>();
@@ -661,9 +693,11 @@ function wireEntry(entry: RawSessionEntry): { entry: RawSessionEntry; bytes: num
       if (value.length > MAX_DETAIL_FIELD_BYTES) {
         // Keep both ends: a tool log's outcome sits at its tail, its context
         // at its head — the unreadable middle is what gets dropped.
-        const head = MAX_DETAIL_FIELD_BYTES >> 1, tail = MAX_DETAIL_FIELD_BYTES - head;
+        const head = MAX_DETAIL_FIELD_BYTES >> 1,
+          tail = MAX_DETAIL_FIELD_BYTES - head;
         const omitted = value.length - MAX_DETAIL_FIELD_BYTES;
-        trimmed[key] = `${value.slice(0, head)}\n… (${omitted} characters omitted for display) …\n${value.slice(-tail)}`;
+        trimmed[key] =
+          `${value.slice(0, head)}\n… (${omitted} characters omitted for display) …\n${value.slice(-tail)}`;
         changed = true;
       } else trimmed[key] = value;
       continue;
@@ -673,8 +707,12 @@ function wireEntry(entry: RawSessionEntry): { entry: RawSessionEntry; bytes: num
     if ((JSON.stringify(value)?.length ?? 0) > MAX_DETAIL_FIELD_BYTES) changed = true;
     else trimmed[key] = value;
   }
-  if (!changed) { const whole = { entry, bytes: JSON.stringify(entry).length }; wireEntries.set(entry, whole); return whole; }
-  const copy = { ...entry, message: { ...entry.message as object, details: trimmed } } as RawSessionEntry;
+  if (!changed) {
+    const whole = { entry, bytes: JSON.stringify(entry).length };
+    wireEntries.set(entry, whole);
+    return whole;
+  }
+  const copy = { ...entry, message: { ...(entry.message as object), details: trimmed } } as RawSessionEntry;
   const whole = { entry: copy, bytes: JSON.stringify(copy).length };
   wireEntries.set(entry, whole);
   return whole;
@@ -682,8 +720,7 @@ function wireEntry(entry: RawSessionEntry): { entry: RawSessionEntry; bytes: num
 
 /** Never merge a page from a replacement history, even if entry IDs overlap. */
 export function validateHistoryWindow(page: SessionHistoryWindow, session: string, epoch?: string): void {
-  if ((page.session !== undefined && page.session !== session)
-    || (page.epoch !== undefined && page.epoch !== epoch))
+  if ((page.session !== undefined && page.session !== session) || (page.epoch !== undefined && page.epoch !== epoch))
     throw new Error("Session changed; reopen the session");
 }
 
@@ -692,13 +729,21 @@ export function validateHistoryWindow(page: SessionHistoryWindow, session: strin
  * (or the newest entry). Shared by snapshot payloads and window fetches so
  * both agree on where a turn boundary falls.
  */
-export function windowEntries(entries: RawSessionEntry[], leafId: string | null, limit: number,
-  byteLimit = Number.POSITIVE_INFINITY): { entries: RawSessionEntry[]; hasEarlier: boolean } {
+export function windowEntries(
+  entries: RawSessionEntry[],
+  leafId: string | null,
+  limit: number,
+  byteLimit = Number.POSITIVE_INFINITY,
+): { entries: RawSessionEntry[]; hasEarlier: boolean } {
   const index = sessionEntryIndex(entries);
   const path: RawSessionEntry[] = [];
   const seen = new Set<string>();
   let entry = leafId ? index.get(leafId) : entries.at(-1);
-  let turns = 0, cut = 0, hasEarlier = false, bytes = 0, promptPrefix = false;
+  let turns = 0,
+    cut = 0,
+    hasEarlier = false,
+    bytes = 0,
+    promptPrefix = false;
   while (entry && !seen.has(entry.id)) {
     seen.add(entry.id);
     const shipped = wireEntry(entry);
@@ -706,13 +751,18 @@ export function windowEntries(entries: RawSessionEntry[], leafId: string | null,
     bytes += shipped.bytes;
     // Pre-prompt compactions and image display markers belong with the
     // retained user turn, without admitting the previous turn's messages.
-    if (promptPrefix && (entry.type === "compaction"
-      || (entry.type === "custom" && entry.customType === PROMPT_DISPLAY_CUSTOM_TYPE)))
+    if (
+      promptPrefix &&
+      (entry.type === "compaction" || (entry.type === "custom" && entry.customType === PROMPT_DISPLAY_CUSTOM_TYPE))
+    )
       cut = path.length;
     if (entry.type === "message") promptPrefix = false;
     if (entry.type === "message" && (entry.message as { role?: string })?.role === "user") {
       // At least one complete turn always ships; beyond that, either limit bounds the window.
-      if (turns >= limit || (bytes > byteLimit && turns >= 1)) { hasEarlier = true; break; }
+      if (turns >= limit || (bytes > byteLimit && turns >= 1)) {
+        hasEarlier = true;
+        break;
+      }
       turns++;
       cut = path.length;
       promptPrefix = true;
@@ -734,8 +784,12 @@ export function graphNodeBlobs(projection: SessionProjection, entries: RawSessio
   if (cached && cached.entries === entries) return cached.blobs;
   const index = sessionEntryIndex(entries);
   const promptTexts = promptDisplayTextMap(entries);
-  const blobs = projection.nodes.map(node =>
-    [node.title, node.label, ...node.rawEntryIds.flatMap(id => index.get(id) ?? []).map(entry => entrySearchText(entry, promptTexts))]
+  const blobs = projection.nodes.map((node) =>
+    [
+      node.title,
+      node.label,
+      ...node.rawEntryIds.flatMap((id) => index.get(id) ?? []).map((entry) => entrySearchText(entry, promptTexts)),
+    ]
       .filter(Boolean)
       .join("\n"),
   );
@@ -747,9 +801,7 @@ export function searchGraphNodeIds(projection: SessionProjection, entries: RawSe
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
   const blobs = graphNodeBlobs(projection, entries);
-  return projection.nodes
-    .filter((_, i) => blobs[i]!.toLowerCase().includes(needle))
-    .map(node => node.id);
+  return projection.nodes.filter((_, i) => blobs[i]!.toLowerCase().includes(needle)).map((node) => node.id);
 }
 
 export function parseSessionJsonl(raw: string) {
@@ -775,9 +827,7 @@ export function summarizeSession(
   entries: RawSessionEntry[],
   modified: string,
 ): SessionSummary {
-  const name = [...entries]
-    .reverse()
-    .find((e) => e.type === "session_info")?.name;
+  const name = [...entries].reverse().find((e) => e.type === "session_info")?.name;
   const first = entries.find((e) => e.type === "message" && role(e) === "user");
   const promptTexts = promptDisplayTextMap(entries);
   return {

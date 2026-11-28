@@ -25,18 +25,29 @@ describe("session project navigator", () => {
     setActivePinia(pinia);
     const session = useSessionStore();
     const row = summary("live");
-    const record: ProjectGroup = { id: "local:/project", project: { name: "project", path: "/project" },
-      sessions: [row], lastOpened: "", connected: true };
-    const idle = { session: row, entries: [], projection: projectSession([], null),
-      runtime: { available: true, isStreaming: false }, graph: { id: row.path, epoch: "e", revision: 1, runs: [] },
+    const record: ProjectGroup = {
+      id: "local:/project",
+      project: { name: "project", path: "/project" },
+      sessions: [row],
+      lastOpened: "",
+      connected: true,
+    };
+    const idle = {
+      session: row,
+      entries: [],
+      projection: projectSession([], null),
+      runtime: { available: true, isStreaming: false },
+      graph: { id: row.path, epoch: "e", revision: 1, runs: [] },
     } as unknown as SessionSnapshot;
     session.hydrate(record.project, [row], [record], idle);
     const stop = vi.spyOn(session, "stop").mockResolvedValue();
     const wrapper = mount(SessionNavigator, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
     try {
       await wrapper.get(".project-main").trigger("click");
-      session.applySnapshot({ ...idle, graph: { ...idle.graph!, revision: 2,
-        runs: [{ branchId: "b", runId: "r", status: "running" }] as never } });
+      session.applySnapshot({
+        ...idle,
+        graph: { ...idle.graph!, revision: 2, runs: [{ branchId: "b", runId: "r", status: "running" }] as never },
+      });
       await flushPromises();
       expect(wrapper.find(".session-item i.running").exists()).toBe(true);
       await wrapper.get(".session-item").trigger("contextmenu", { button: 2 });
@@ -50,7 +61,9 @@ describe("session project navigator", () => {
       await wrapper.get(".session-item").trigger("contextmenu", { button: 2 });
       await flushPromises();
       expect(document.querySelector('[data-action="session-stop"]')).toBeNull();
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+    }
   });
   it("opens rename and delete from the session context menu without opening the session", async () => {
     const pinia = createPinia();
@@ -86,7 +99,10 @@ describe("session project navigator", () => {
         expect(wrapper.emitted(event)?.[0]).toEqual(args);
         expect(wrapper.emitted("menuOpenChange")?.at(-1)).toEqual([false]);
       }
-      for (const [action, value] of [["session-copy-path", record.sessions[0]!.path], ["session-copy-id", "session-title"]]) {
+      for (const [action, value] of [
+        ["session-copy-path", record.sessions[0]!.path],
+        ["session-copy-id", "session-title"],
+      ]) {
         await row.trigger("contextmenu", { button: 2 });
         await flushPromises();
         document.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click();
@@ -98,7 +114,10 @@ describe("session project navigator", () => {
       await flushPromises();
       document.querySelector<HTMLElement>('[data-action="session-reveal"]')!.click();
       await flushPromises();
-      expect(window.pix!.invoke).toHaveBeenLastCalledWith("app.revealSession", { id: record.id, path: record.sessions[0]!.path });
+      expect(window.pix!.invoke).toHaveBeenLastCalledWith("app.revealSession", {
+        id: record.id,
+        path: record.sessions[0]!.path,
+      });
       expect(wrapper.emitted("openProjectSession")).toBeUndefined();
       vi.mocked(window.pix!.copy!).mockRejectedValueOnce(new Error("clipboard unavailable"));
       await row.trigger("contextmenu", { button: 2 });

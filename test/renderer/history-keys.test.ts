@@ -38,9 +38,15 @@ describe("handleHistoryKeys", () => {
     resetForTest();
     vi.useFakeTimers();
   });
-  afterEach(() => { vi.useRealTimers(); resetForTest(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    resetForTest();
+  });
 
-  function trackEntry(undoImpl: () => Promise<boolean> = async () => true, redoImpl: () => Promise<boolean> = async () => true) {
+  function trackEntry(
+    undoImpl: () => Promise<boolean> = async () => true,
+    redoImpl: () => Promise<boolean> = async () => true,
+  ) {
     const undo = vi.fn(undoImpl);
     const redo = vi.fn(redoImpl);
     const entry = track({ kind: "pin" as HistoryKind, label: "Pin", undo, redo });

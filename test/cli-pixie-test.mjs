@@ -17,7 +17,9 @@ const agent = join(home, ".pix", "agent");
 mkdirSync(cwd, { recursive: true });
 mkdirSync(join(agent, "extensions"), { recursive: true });
 writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "pixie-e2e" }));
-writeFileSync(join(agent, "extensions", "pixie-e2e.js"), `
+writeFileSync(
+  join(agent, "extensions", "pixie-e2e.js"),
+  `
 import { getCurrentTools } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
 export default pi => {
@@ -55,23 +57,48 @@ export default pi => {
   };
   faux.setResponses([respond]);
 }
-`);
-const env = { ...process.env, PIX_HOME: home, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1",
-  PI_SKIP_VERSION_CHECK: "1", PIX_HOST_LINGER_MS: "90000" };
+`,
+);
+const env = {
+  ...process.env,
+  PIX_HOME: home,
+  PI_CODING_AGENT_DIR: agent,
+  PI_OFFLINE: "1",
+  PI_SKIP_VERSION_CHECK: "1",
+  PIX_HOST_LINGER_MS: "90000",
+};
 const journal = join(agent, "pixie", "delegations.json");
-const readJournal = () => { try { return JSON.parse(readFileSync(journal, "utf8")).tasks ?? []; } catch { return []; } };
-const cli = (entry, args) => new Promise(resolve => {
-  const child = spawn(process.execPath, [join(root, entry), "--cwd", cwd, ...args],
-    { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
-  let stdout = "", stderr = "";
-  child.stdout.on("data", chunk => stdout += chunk);
-  child.stderr.on("data", chunk => stderr += chunk);
-  const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
-  child.on("exit", code => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
-});
+const readJournal = () => {
+  try {
+    return JSON.parse(readFileSync(journal, "utf8")).tasks ?? [];
+  } catch {
+    return [];
+  }
+};
+const cli = (entry, args) =>
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(root, entry), "--cwd", cwd, ...args], {
+      cwd: root,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "",
+      stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+  });
 const until = async (check, timeout = 60_000) => {
   const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) { const value = await check(); if (value) return value; await new Promise(r => setTimeout(r, 200)); }
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   throw new Error("Timed out waiting for the Pixie delegation cycle");
 };
 
@@ -81,18 +108,28 @@ try {
   if (dispatch.code !== 0) throw new Error(`pixie one-shot failed: ${dispatch.stderr}`);
   if (!/Delegated/.test(dispatch.stdout)) throw new Error(`no dispatch reply: ${JSON.stringify(dispatch)}`);
   const task = await until(() => {
-    const found = readJournal().find(task => task.purpose === "Complete the item");
+    const found = readJournal().find((task) => task.purpose === "Complete the item");
     return found && ["running", "settled"].includes(found.state) ? found : undefined;
   });
   // 2. The graph agent settles and the source conversation commissions verification.
-  const settled = await until(() => readJournal().find(entry => entry.id === task.id && entry.notification === "delivered"));
+  const settled = await until(() =>
+    readJournal().find((entry) => entry.id === task.id && entry.notification === "delivered"),
+  );
   if (settled.state !== "settled") throw new Error(`unexpected state: ${settled.state}`);
 
-  const child = await until(() => readJournal().find(entry => entry.parentTaskId === task.id && entry.notification === "delivered"));
-  const transcript = readFileSync(task.source.sessionFile, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  if (child.completion !== "notify" || !transcript.some(e => e.customType === "pixie.task-notice" && e.content.includes("Verification complete.")))
+  const child = await until(() =>
+    readJournal().find((entry) => entry.parentTaskId === task.id && entry.notification === "delivered"),
+  );
+  const transcript = readFileSync(task.source.sessionFile, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  if (
+    child.completion !== "notify" ||
+    !transcript.some((e) => e.customType === "pixie.task-notice" && e.content.includes("Verification complete."))
+  )
     throw new Error("The execution and verification results did not reach the originating Pixie chat");
-  if (transcript.filter(e => e.customType === "pixie.task-delivered").length !== 1)
+  if (transcript.filter((e) => e.customType === "pixie.task-delivered").length !== 1)
     throw new Error("The notification-only child should not require a model turn");
   // 3. The delegation list is readable from the terminal.
   const tasks = await cli("bin/pixie.mjs", ["tasks"]);
@@ -101,8 +138,7 @@ try {
 
   // 4. The shared entry (`pix pixie ...`) reaches the same Pixie.
   const shared = await cli("bin/pix.mjs", ["pixie", "hello there"]);
-  if (shared.code !== 0 || !/ok\./.test(shared.stdout))
-    throw new Error(`pix pixie failed: ${JSON.stringify(shared)}`);
+  if (shared.code !== 0 || !/ok\./.test(shared.stdout)) throw new Error(`pix pixie failed: ${JSON.stringify(shared)}`);
 
   // 5. Saved conversations list from the terminal, and switching repoints Pixie.
   const sessions = await cli("bin/pixie.mjs", ["sessions"]);
@@ -119,16 +155,25 @@ try {
 
   // The next CLI process must retain the conversation's canvas even after a newer graph appears.
   const foreignSelection = join(dirname(task.target.session), "newer.jsonl");
-  writeFileSync(foreignSelection, JSON.stringify({
-    type: "session", version: 3, id: "newer", cwd, timestamp: new Date().toISOString(),
-  }) + "\n");
+  writeFileSync(
+    foreignSelection,
+    JSON.stringify({
+      type: "session",
+      version: 3,
+      id: "newer",
+      cwd,
+      timestamp: new Date().toISOString(),
+    }) + "\n",
+  );
   const inspect = await cli("bin/pixie.mjs", ["PIXIE-E2E-INSPECT"]);
   if (inspect.code !== 0 || !inspect.stdout.includes(task.target.session))
     throw new Error(`reconnected CLI lost its selected session: ${JSON.stringify(inspect)}`);
 
-  console.log("cli pixie e2e passed: headless dispatch, source-chat follow-up, notification-only verification, tasks listing, shared entry, session switch");
+  console.log(
+    "cli pixie e2e passed: headless dispatch, source-chat follow-up, notification-only verification, tasks listing, shared entry, session switch",
+  );
 } finally {
   await cli("bin/pix.mjs", ["host", "stop"]).catch(() => {});
-  await new Promise(r => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 500));
   rmSync(home, { recursive: true, force: true });
 }

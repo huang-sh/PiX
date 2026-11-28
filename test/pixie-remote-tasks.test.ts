@@ -14,13 +14,21 @@ import { projectId } from "../src/shared/types.js";
 import type { ProjectInfo, SessionSnapshot } from "../src/shared/types.js";
 
 const platform: Platform = {
-  async pickProject() { return undefined; },
-  async pickSession() { return undefined; },
-  async confirm() { return false; },
+  async pickProject() {
+    return undefined;
+  },
+  async pickSession() {
+    return undefined;
+  },
+  async confirm() {
+    return false;
+  },
   async openExternal() {},
   async openPath() {},
   async openWith() {},
-  async openWithApps() { return []; },
+  async openWithApps() {
+    return [];
+  },
   async openWithApp() {},
   showItemInFolder() {},
   quit() {},
@@ -33,11 +41,25 @@ const source = { id: "user-1", text: "fix the remote build", sessionId: "pixie-1
 function snapshot(requestId: string, status: "running" | "idle") {
   const entries = [
     { type: "message", id: "u", parentId: null, timestamp: "2026-11-08", message: { role: "user", content: "work" } },
-    { type: "message", id: "a", parentId: "u", timestamp: "2026-11-08", message: { role: "assistant", content: "done" } },
+    {
+      type: "message",
+      id: "a",
+      parentId: "u",
+      timestamp: "2026-11-08",
+      message: { role: "assistant", content: "done" },
+    },
   ] as never;
-  return { session: { id: "remote", path: target.session }, entries, projection: projectSession(entries, "a"),
-    runtime: { available: true }, graph: { id: target.session, revision: 1,
-      runs: [{ requestId, runId: "run-r", branchId: "main", nodeId: "turn:u", status }] } } as unknown as SessionSnapshot;
+  return {
+    session: { id: "remote", path: target.session },
+    entries,
+    projection: projectSession(entries, "a"),
+    runtime: { available: true },
+    graph: {
+      id: target.session,
+      revision: 1,
+      runs: [{ requestId, runId: "run-r", branchId: "main", nodeId: "turn:u", status }],
+    },
+  } as unknown as SessionSnapshot;
 }
 
 test("a connected remote project serves delegation, control and reads over the pool client", async (t: TestContext) => {
@@ -47,7 +69,8 @@ test("a connected remote project serves delegation, control and reads over the p
   const controller = new MainController(null, platform, new HostContext(platform));
   t.after(async () => {
     await controller.pixie.close();
-    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
     rmSync(home, { recursive: true, force: true });
   });
 
@@ -56,8 +79,12 @@ test("a connected remote project serves delegation, control and reads over the p
   let connected = true;
   let durableStatus = false;
   const client = {
-    get connected() { return connected; },
-    get hello() { return { requestStatus: durableStatus }; },
+    get connected() {
+      return connected;
+    },
+    get hello() {
+      return { requestStatus: durableStatus };
+    },
     request: async (route: string, input: unknown, _signal: unknown, session?: string) => {
       requests.push({ route, input, session });
       if (route === "session.snapshot") return current;
@@ -66,46 +93,81 @@ test("a connected remote project serves delegation, control and reads over the p
         if (action === "promptAt") current = snapshot((input as { requestId: string }).requestId, "running");
         return current;
       }
-      if (route === "session.branchWindow")
-        return { entries: current.entries, hasEarlier: false, leafId: "a" };
-      if (route === "session.requestStatus") return { requestId: (input as { requestId: string }).requestId,
-        status: "settled", branchId: "main", runId: "run-r", nodeId: "turn:u", leafId: "a" };
+      if (route === "session.branchWindow") return { entries: current.entries, hasEarlier: false, leafId: "a" };
+      if (route === "session.requestStatus")
+        return {
+          requestId: (input as { requestId: string }).requestId,
+          status: "settled",
+          branchId: "main",
+          runId: "run-r",
+          nodeId: "turn:u",
+          leafId: "a",
+        };
       throw new Error(`unexpected route ${route}`);
     },
   };
   controller.pool["remotePool"].set(projectId(remoteProject), {
-    client: client as never, project: remoteProject, settings: {} as never, activePath: target.session,
-    stopEvents: () => {}, stopDisconnect: () => {}, lastActivity: 0,
+    client: client as never,
+    project: remoteProject,
+    settings: {} as never,
+    activePath: target.session,
+    stopEvents: () => {},
+    stopDisconnect: () => {},
+    lastActivity: 0,
   } as never);
 
   const hosts = [...controller.pixie.tasks["hosts"]];
-  assert.ok(hosts.some(host => host.available(target)), "a connected slot serves the remote target");
+  assert.ok(
+    hosts.some((host) => host.available(target)),
+    "a connected slot serves the remote target",
+  );
   connected = false;
-  assert.ok(hosts.every(host => !host.available(target)), "a dropped connection stops serving it");
+  assert.ok(
+    hosts.every((host) => !host.available(target)),
+    "a dropped connection stops serving it",
+  );
   connected = true;
 
   const journal = controller.pixie.tasks;
-  const { task } = await journal.delegate({ action: "delegate", context: "c", nodeId: "turn:u",
-    text: "Fix the remote build", purpose: "Restore the remote build", acceptance: "Build passes" } as never,
-    source, target);
+  const { task } = await journal.delegate(
+    {
+      action: "delegate",
+      context: "c",
+      nodeId: "turn:u",
+      text: "Fix the remote build",
+      purpose: "Restore the remote build",
+      acceptance: "Build passes",
+    } as never,
+    source,
+    target,
+  );
   assert.equal(task.state, "running", "admission observed the remote run");
   assert.deepEqual(requests[0], { route: "session.snapshot", input: undefined, session: target.session });
   const prompt = requests.at(-1)!;
   assert.equal(prompt.route, "agent.control");
   assert.equal(prompt.session, target.session);
-  assert.equal((prompt.input as { action: string; requestId: string }).requestId, task.requestId,
-    "the prompt lands on the remote session with the request identity");
+  assert.equal(
+    (prompt.input as { action: string; requestId: string }).requestId,
+    task.requestId,
+    "the prompt lands on the remote session with the request identity",
+  );
 
   await journal.read(task.id, 5);
-  const window = requests.find(request => request.route === "session.branchWindow")!;
-  assert.deepEqual(window.input, { session: target.session, leafId: "a", limit: 5, bytes: 4 << 20 },
-    "reads page the remote session's transcript window inside the wire contract");
+  const window = requests.find((request) => request.route === "session.branchWindow")!;
+  assert.deepEqual(
+    window.input,
+    { session: target.session, leafId: "a", limit: 5, bytes: 4 << 20 },
+    "reads page the remote session's transcript window inside the wire contract",
+  );
 
   await journal.control({ action: "steer", taskId: task.id, text: "hurry" } as never, source);
   const steer = requests.at(-1)!;
   assert.equal(steer.route, "agent.control");
   assert.equal((steer.input as { action: string }).action, "steer");
-  assert.ok(controller.pool.slot(projectId(remoteProject))!.lastActivity > 0, "remote control refreshes the slot's activity");
+  assert.ok(
+    controller.pool.slot(projectId(remoteProject))!.lastActivity > 0,
+    "remote control refreshes the slot's activity",
+  );
 
   // An offline remote host keeps its durable journal state instead of failing.
   connected = false;
@@ -119,13 +181,23 @@ test("a connected remote project serves delegation, control and reads over the p
   assert.equal(journal.get(task.id).state, "settled");
   await journal.read(task.id, 5);
   assert.deepEqual(requests, [
-    { route: "session.requestStatus", input: { session: target.session, requestId: task.requestId }, session: undefined },
-    { route: "session.branchWindow", input: { session: target.session, leafId: "a", limit: 5, bytes: 4 << 20, cold: true }, session: target.session },
+    {
+      route: "session.requestStatus",
+      input: { session: target.session, requestId: task.requestId },
+      session: undefined,
+    },
+    {
+      route: "session.branchWindow",
+      input: { session: target.session, leafId: "a", limit: 5, bytes: 4 << 20, cold: true },
+      session: target.session,
+    },
   ]);
   const fullReply = "Opening\n" + "Remote reply. ".repeat(3_000) + "\nClosing\n";
   current.entries[1]!.message = { role: "assistant", content: fullReply };
   assert.deepEqual((await journal.read(task.id, "report")).output, { text: fullReply });
   assert.deepEqual(requests.at(-1), {
-    route: "session.branchWindow", input: { session: target.session, leafId: "a", limit: 1, bytes: 4 << 20, cold: true }, session: target.session,
+    route: "session.branchWindow",
+    input: { session: target.session, leafId: "a", limit: 1, bytes: 4 << 20, cold: true },
+    session: target.session,
   });
 });

@@ -34,9 +34,12 @@ export const catalogActions = {
   // catalog is global — project-less fetch is fine, the runtime serves model
   // actions without an open session.
   async loadModels(this: CatalogView, allTypes = false): Promise<RuntimeModel[]> {
-    const models = await desktop.invoke<RuntimeModel[]>("agent.control", { action: "getModels", ...(allTypes ? { allTypes: true } : {}) });
+    const models = await desktop.invoke<RuntimeModel[]>("agent.control", {
+      action: "getModels",
+      ...(allTypes ? { allTypes: true } : {}),
+    });
     // Settings can inspect every type; prompt pickers only accept chat models.
-    this.models = models.filter(model => !model.type || model.type === "chat");
+    this.models = models.filter((model) => !model.type || model.type === "chat");
     return models;
   },
   // A deliberate pick in a model menu is what "last set" means: it becomes the

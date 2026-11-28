@@ -17,16 +17,33 @@ function summary(path: string, name?: string, firstMessage = "Hello"): SessionSu
 function snapshot(path: string): SessionSnapshot {
   const entries = [
     { type: "message", id: "u1", parentId: null, timestamp: "2026-01-01", message: { role: "user", content: "first" } },
-    { type: "message", id: "a1", parentId: "u1", timestamp: "2026-01-01", message: { role: "assistant", content: "answer" } },
+    {
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      timestamp: "2026-01-01",
+      message: { role: "assistant", content: "answer" },
+    },
   ];
   return {
     session: { id: path, path, cwd: ".", created: "", modified: "", messageCount: 2, firstMessage: "first" },
     entries,
     projection: projectSession(entries as never, "a1"),
     graph: { id: path, epoch: "epoch", revision: 1, runs: [], recoveredInputs: [] },
-    runtime: { available: true, model: null, thinkingLevel: "off", availableThinkingLevels: [], isStreaming: false,
-      isCompacting: false, isRetrying: false, autoCompactionEnabled: true, autoRetryEnabled: true,
-      steeringMode: "all", followUpMode: "all", pendingMessageCount: 0 },
+    runtime: {
+      available: true,
+      model: null,
+      thinkingLevel: "off",
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      isRetrying: false,
+      autoCompactionEnabled: true,
+      autoRetryEnabled: true,
+      steeringMode: "all",
+      followUpMode: "all",
+      pendingMessageCount: 0,
+    },
   } as unknown as SessionSnapshot;
 }
 

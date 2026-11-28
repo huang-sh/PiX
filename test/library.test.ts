@@ -37,7 +37,11 @@ test("archiving a session unpins it", () => {
   const library = new LibraryService(home());
   library.setSessionPinned("/p/.pi/sessions/a.jsonl", true);
   library.setSessionArchived("/p/.pi/sessions/a.jsonl", true);
-  assert.deepEqual(library.marks(), { pinned: [], archivedSessions: ["/p/.pi/sessions/a.jsonl"], archivedProjects: [] });
+  assert.deepEqual(library.marks(), {
+    pinned: [],
+    archivedSessions: ["/p/.pi/sessions/a.jsonl"],
+    archivedProjects: [],
+  });
 
   library.setSessionArchived("/p/.pi/sessions/a.jsonl", false);
   assert.deepEqual(library.marks().archivedSessions, []);

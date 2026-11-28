@@ -8,8 +8,7 @@ const equals = (a: unknown, b: unknown): boolean => {
   if (Array.isArray(a) && Array.isArray(b))
     return a.length === b.length && a.every((item, index) => equals(item, b[index]));
   if (isPlainObject(a) && isPlainObject(b))
-    return Object.keys(a).length === Object.keys(b).length
-      && Object.keys(a).every((key) => equals(a[key], b[key]));
+    return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((key) => equals(a[key], b[key]));
   return false;
 };
 
@@ -26,7 +25,8 @@ const equals = (a: unknown, b: unknown): boolean => {
 export function settingsDiff(next: Json, base: Json): Json {
   const out: Json = {};
   for (const key of new Set([...Object.keys(next), ...Object.keys(base)])) {
-    const before = base[key], after = next[key];
+    const before = base[key],
+      after = next[key];
     if (equals(after, before)) continue;
     if (isPlainObject(after) && isPlainObject(before)) out[key] = settingsDiff(after, before);
     else if (after === undefined) out[key] = null;

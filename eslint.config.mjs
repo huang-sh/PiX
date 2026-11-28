@@ -11,8 +11,7 @@ const nodeBuiltins = (message) => [...new Set(builtinModules)].map((name) => ({ 
 const rendererMessage = "Use the typed preload bridge for host operations.";
 const electronMessage =
   "Only the desktop shell and its preload import Electron; this source also runs on a plain Node host.";
-const sharedNodeMessage =
-  "Shared modules also load in the renderer; Node builtins belong to a host layer.";
+const sharedNodeMessage = "Shared modules also load in the renderer; Node builtins belong to a host layer.";
 
 function importRestrictions({ paths = [], patterns = [] }) {
   const dynamic = (condition, message) => ({
@@ -25,9 +24,7 @@ function importRestrictions({ paths = [], patterns = [] }) {
     "no-restricted-syntax": [
       "error",
       ...paths.map(({ name, message }) => dynamic(`=${JSON.stringify(name)}`, message)),
-      ...patterns.map(({ regex, message }) =>
-        dynamic(`=/${regex.replaceAll("/", "\\u002f")}/iu`, message),
-      ),
+      ...patterns.map(({ regex, message }) => dynamic(`=/${regex.replaceAll("/", "\\u002f")}/iu`, message)),
     ],
   };
 }
@@ -74,10 +71,7 @@ export default [
       paths: [{ name: "electron", message: rendererMessage }, ...nodeBuiltins(rendererMessage)],
       patterns: [
         { regex: "^(?:node:|electron/|@earendil-works/)", message: rendererMessage },
-        outsideLayer(
-          platformLayers,
-          "The renderer may import shared contracts and renderer modules.",
-        ),
+        outsideLayer(platformLayers, "The renderer may import shared contracts and renderer modules."),
       ],
     }),
   },
@@ -102,10 +96,7 @@ export default [
       patterns: [
         electronSubpaths,
         { regex: "^node:", message: sharedNodeMessage },
-        outsideLayer(
-          `${platformLayers}|renderer`,
-          "Shared modules cannot depend on an application layer.",
-        ),
+        outsideLayer(`${platformLayers}|renderer`, "Shared modules cannot depend on an application layer."),
       ],
     }),
   },
@@ -113,10 +104,7 @@ export default [
     files: ["src/preload/**/*.ts"],
     rules: importRestrictions({
       patterns: [
-        outsideLayer(
-          "cli|core|electron|host|installer|renderer|server",
-          "Preload uses shared IPC contracts.",
-        ),
+        outsideLayer("cli|core|electron|host|installer|renderer|server", "Preload uses shared IPC contracts."),
       ],
     }),
   },

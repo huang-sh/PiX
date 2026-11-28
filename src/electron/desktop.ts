@@ -31,18 +31,34 @@ export class DesktopHostController {
   private quitting = false;
   private canvasReplies = new PendingRequests(() => randomUUID());
   hostShutdownRequested = false;
-  private constructor(private client: HostClient | undefined, path: string | null, private platform: Platform, private readonly clientId: string, private legacyClientId?: string) {
+  private constructor(
+    private client: HostClient | undefined,
+    path: string | null,
+    private platform: Platform,
+    private readonly clientId: string,
+    private legacyClientId?: string,
+  ) {
     this.projectPath = path ? resolve(path) : null;
-    this.platform = { ...platform, canvas: command => this.requestCanvas(command) };
+    this.platform = { ...platform, canvas: (command) => this.requestCanvas(command) };
     if (client) this.bind(client);
   }
   /** Create the window independently; a blocked host is recovered inside it. */
   static create(path: string | null, platform: Platform, clientId: string = randomUUID(), legacyClientId?: string) {
     return new DesktopHostController(undefined, path, platform, clientId, legacyClientId);
   }
-  static async connect(path: string | null, platform: Platform, clientId: string = randomUUID(), legacyClientId?: string) {
+  static async connect(
+    path: string | null,
+    platform: Platform,
+    clientId: string = randomUUID(),
+    legacyClientId?: string,
+  ) {
     const desktop = new DesktopHostController(undefined, path, platform, clientId);
-    desktop.client = await connectLocalHost(path, { platform: desktop.platform, clientId, imageReferences: true, legacyClientId });
+    desktop.client = await connectLocalHost(path, {
+      platform: desktop.platform,
+      clientId,
+      imageReferences: true,
+      legacyClientId,
+    });
     desktop.bind(desktop.client);
     return desktop;
   }
@@ -52,24 +68,24 @@ export class DesktopHostController {
   private bind(client: HostClient) {
     // The host's deltas reach the window untouched and its renderer applies
     // them: no full diff and no patch application in the main process.
-    client.onEvent(event => {
+    client.onEvent((event) => {
       if (event.type === "host.shutdown") {
         this.prepareForInstallQuit();
-        void Promise.resolve(this.platform.quit()).catch(error => debugLog("desktop: host requested quit", error));
+        void Promise.resolve(this.platform.quit()).catch((error) => debugLog("desktop: host requested quit", error));
         return;
       }
-      const update = event.type === "sessions" ? event.payload as SessionUpdate : undefined;
+      const update = event.type === "sessions" ? (event.payload as SessionUpdate) : undefined;
       const path = update?.current?.session.path ?? update?.patch?.session.path;
       if (path) this.sessionPath = path;
       this.emit(event);
     }, true);
-    client.onDisconnect(error => {
+    client.onDisconnect((error) => {
       if (this.client === client) this.cancelCanvasRequests();
       if (this.disposed || this.quitting || this.client !== client) return;
       void this.releaseKeepAwake();
       const recovery = this.reconnect();
       this.emit({ type: "host.connection", payload: { connected: false, reconnecting: true } });
-      void recovery.catch(failure => {
+      void recovery.catch((failure) => {
         if (this.disposed || this.quitting || this.hostShutdownRequested) return;
         this.emit({ type: "notice", payload: { level: "error", message: String(failure) } });
         this.emit({ type: "host.connection", payload: { connected: false } });
@@ -79,8 +95,10 @@ export class DesktopHostController {
   private requestCanvas(input: CanvasCommand): Promise<unknown> {
     if (this.disposed || this.quitting) return Promise.reject(new Error("The canvas window is closing"));
     const command = canvasCommand(input);
-    return this.canvasReplies.request(id => this.emit({ type: "canvas.request", payload: { id, command } }),
-      { ms: 300_000, message: "Canvas request timed out; inspect before retrying an operation" });
+    return this.canvasReplies.request((id) => this.emit({ type: "canvas.request", payload: { id, command } }), {
+      ms: 300_000,
+      message: "Canvas request timed out; inspect before retrying an operation",
+    });
   }
   private cancelCanvasRequests() {
     this.canvasReplies.fail(new Error("The canvas window disconnected; inspect before retrying an operation"));
@@ -89,12 +107,20 @@ export class DesktopHostController {
     if (this.reconnecting) return this.reconnecting;
     if (this.disposed || this.quitting || this.hostShutdownRequested) return Promise.resolve();
     const abort = this.connectionAbort;
-    return this.reconnecting = (async () => {
+    return (this.reconnecting = (async () => {
       // Restore subscriptions and snapshots; never replay an execution command.
       const restore = Boolean(this.client);
-      const client = await connectLocalHost(this.projectPath, { platform: this.platform, clientId: this.clientId, imageReferences: true,
-        legacyClientId: this.legacyClientId, signal: abort.signal });
-      if (this.disposed || this.quitting) { await client.close(); return; }
+      const client = await connectLocalHost(this.projectPath, {
+        platform: this.platform,
+        clientId: this.clientId,
+        imageReferences: true,
+        legacyClientId: this.legacyClientId,
+        signal: abort.signal,
+      });
+      if (this.disposed || this.quitting) {
+        await client.close();
+        return;
+      }
       this.client = client;
       this.legacyClientId = undefined;
       this.connectionError = undefined;
@@ -109,7 +135,7 @@ export class DesktopHostController {
       abort.signal.throwIfAborted();
       this.rememberProject(restored.project);
       if (restored.current || path) {
-        const current = restored.current ?? await client.invoke<SessionSnapshot>("session.open", { path });
+        const current = restored.current ?? (await client.invoke<SessionSnapshot>("session.open", { path }));
         abort.signal.throwIfAborted();
         this.sessionPath = current.session.path;
         this.emit({ type: "sessions", payload: { current, resync: true } });
@@ -117,22 +143,27 @@ export class DesktopHostController {
         abort.signal.throwIfAborted();
       }
       this.emit({ type: "host.connection", payload: { connected: true } });
-    })().catch(error => {
-      if (!abort.signal.aborted) this.connectionError = error instanceof Error ? error.message : String(error);
-      throw error;
-    }).finally(() => { this.reconnecting = undefined; });
+    })()
+      .catch((error) => {
+        if (!abort.signal.aborted) this.connectionError = error instanceof Error ? error.message : String(error);
+        throw error;
+      })
+      .finally(() => {
+        this.reconnecting = undefined;
+      }));
   }
   /** Warm the host's shared Pixie and model catalog without delaying the window. */
   prewarmPixie(): void {
-    void this.invoke("pixie.ensure", { prewarm: true }).catch(error => debugLog("prewarm: pixie", error));
-    void this.invoke("agent.control", { action: "getModels" }).catch(error => debugLog("prewarm: models", error));
+    void this.invoke("pixie.ensure", { prewarm: true }).catch((error) => debugLog("prewarm: pixie", error));
+    void this.invoke("agent.control", { action: "getModels" }).catch((error) => debugLog("prewarm: models", error));
   }
   async invoke(route: DesktopRoute, input?: unknown) {
     if (route === "canvas.respond") {
       const value = validateRouteInput(route, input);
-      const settled = value.error !== undefined
-        ? this.canvasReplies.reject(value.id, new Error(value.error))
-        : this.canvasReplies.resolve(value.id, value.result);
+      const settled =
+        value.error !== undefined
+          ? this.canvasReplies.reject(value.id, new Error(value.error))
+          : this.canvasReplies.resolve(value.id, value.result);
       if (!settled) throw new Error("Canvas request expired");
       return { ok: true };
     }
@@ -157,15 +188,21 @@ export class DesktopHostController {
     }
     if (route === "app.hostStatus") {
       const state = await localHostStatus();
-      return { ...state, connected: Boolean(this.client?.connected), language: readAppSettings().language,
-        error: this.connectionError ?? state.error };
+      return {
+        ...state,
+        connected: Boolean(this.client?.connected),
+        language: readAppSettings().language,
+        error: this.connectionError ?? state.error,
+      };
     }
     if (this.disposed || this.quitting) throw new Error("PiX is quitting");
     if (route === "app.hostRestart") {
       const { id, force } = validateRouteInput(route, input);
       await (this.restarting ??= restartLocalHost(id, force, this.connectionAbort.signal)
-        .then(replacement => replacement.close())
-        .finally(() => { this.restarting = undefined; }));
+        .then((replacement) => replacement.close())
+        .finally(() => {
+          this.restarting = undefined;
+        }));
       return { stopped: true };
     }
     if (!this.client?.connected) await this.reconnect();
@@ -182,10 +219,15 @@ export class DesktopHostController {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  emit(event: DesktopEvent) { for (const listener of this.listeners) listener(event); }
+  emit(event: DesktopEvent) {
+    for (const listener of this.listeners) listener(event);
+  }
   private async releaseKeepAwake() {
-    try { await this.platform.setKeepAwake?.(false); }
-    catch (error) { debugLog("desktop: release keep awake", error); }
+    try {
+      await this.platform.setKeepAwake?.(false);
+    } catch (error) {
+      debugLog("desktop: release keep awake", error);
+    }
   }
   async detach() {
     this.cancelCanvasRequests();
@@ -207,8 +249,12 @@ export class DesktopHostController {
     this.quitting = true;
     this.connectionAbort.abort(new Error("PiX is quitting"));
     // A spawned host must publish its address before Quit inspects it again.
-    await Promise.all([this.client?.close(), this.releaseKeepAwake(),
-      this.reconnecting?.catch(() => {}), this.restarting?.catch(() => {})]);
+    await Promise.all([
+      this.client?.close(),
+      this.releaseKeepAwake(),
+      this.reconnecting?.catch(() => {}),
+      this.restarting?.catch(() => {}),
+    ]);
   }
   async resumeAfterCancelledQuit() {
     if (this.disposed || this.hostShutdownRequested) return;
@@ -216,8 +262,9 @@ export class DesktopHostController {
     if (this.disposed || this.hostShutdownRequested) return;
     this.connectionAbort = new AbortController();
     this.quitting = false;
-    try { await this.reconnect(); }
-    catch (error) {
+    try {
+      await this.reconnect();
+    } catch (error) {
       if (this.disposed || this.quitting || this.hostShutdownRequested) return;
       this.emit({ type: "host.connection", payload: { connected: false } });
       throw error;

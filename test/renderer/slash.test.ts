@@ -96,7 +96,7 @@ describe("PromptComposer slash menu", () => {
     useSessionStore().commands = Array.from({ length: 20 }, (_, i) => ({ name: `ext${i}`, source: "extension" }));
     const wrapper = mountComposer(vi.fn().mockResolvedValue(undefined));
     await type(wrapper, "/");
-    const names = [...document.querySelectorAll(".slash-name")].map(item => item.textContent);
+    const names = [...document.querySelectorAll(".slash-name")].map((item) => item.textContent);
     expect(names.slice(0, 3)).toEqual(["/settings", "/model", "/tree"]);
     expect(names).toContain("/compact");
     expect(names).toContain("/session");

@@ -25,14 +25,17 @@ const internal = (path: string) => import(new URL(path, import.meta.resolve("@ea
 
 /** The SDK's settings surface the settings service writes through. */
 interface PiSettingsSdk {
-  FileSettingsStorage: new (cwd: string, agentDir: string) => {
-    withLock: (
-      scope: "global" | "project",
-      fn: (current: string | undefined) => string | undefined,
-    ) => void;
+  FileSettingsStorage: new (
+    cwd: string,
+    agentDir: string,
+  ) => {
+    withLock: (scope: "global" | "project", fn: (current: string | undefined) => string | undefined) => void;
   };
   SettingsManager: {
-    create: (cwd: string, agentDir: string) => {
+    create: (
+      cwd: string,
+      agentDir: string,
+    ) => {
       drainErrors: () => Array<{
         scope: "global" | "project";
         path?: string;

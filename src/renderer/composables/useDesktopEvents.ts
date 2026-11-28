@@ -27,8 +27,9 @@ export function useDesktopEvents(deps: {
   async function openDelegation(destination: DelegationDestination, follow = false) {
     if (!follow) pendingDelegation.value = undefined;
     const conversationId = pixie.snapshot?.session.id;
-    const stillOnConversation = () => pixie.visible && layout.screen === "workbench" && pixie.snapshot?.session.id === conversationId;
-    const record = session.projects.find(project => project.id === destination.projectId);
+    const stillOnConversation = () =>
+      pixie.visible && layout.screen === "workbench" && pixie.snapshot?.session.id === conversationId;
+    const record = session.projects.find((project) => project.id === destination.projectId);
     if (!record) return notice.showNotice(i18n.global.t("pixie.missingProject"), "warning");
     await deps.inProject(record, async () => {
       if (follow && !stillOnConversation()) return;
@@ -38,10 +39,14 @@ export function useDesktopEvents(deps: {
       if ((follow || pixie.visible) && !stillOnConversation()) return;
       if (session.activeProjectId !== record.id || session.current?.session.path !== destination.sessionPath) return;
       const current = session.current;
-      const run = current?.graph?.runs.find(run => run.requestId === destination.taskId);
+      const run = current?.graph?.runs.find((run) => run.requestId === destination.taskId);
       const nodeId = destination.nodeId ?? (run?.requestNodeId !== undefined ? run.requestNodeId : run?.nodeId);
-      const target = nodeId && current?.projection.nodes.some(node => node.id === nodeId) ? nodeId
-        : run?.status === "running" && run.pending ? `pending:${run.runId}` : undefined;
+      const target =
+        nodeId && current?.projection.nodes.some((node) => node.id === nodeId)
+          ? nodeId
+          : run?.status === "running" && run.pending
+            ? `pending:${run.runId}`
+            : undefined;
       if (pixie.visible) {
         if (!layout.chatCollapsed) void layout.setCollapsed("chat", true);
         layout.setPixiePreviewOpen(true);
@@ -53,31 +58,46 @@ export function useDesktopEvents(deps: {
 
   // Follow admissions for the open conversation once. Later progress and
   // settlement update the canvas through its ordinary session event stream.
-  watch(() => {
-    const pending = pendingDelegation.value;
-    if (layout.screen !== "workbench" || !pixie.visible || !pending ||
-      pixie.snapshot?.session.id !== pending.conversationId ||
-      session.activeProjectId !== pending.destination.projectId ||
-      !session.projects.some(project => project.id === pending.destination.projectId)) return;
-    return pending;
-  }, pending => {
-    if (!pending) return;
-    pendingDelegation.value = undefined;
-    void openDelegation(pending.destination, true);
-  }, { flush: "post" });
-
-  watch(() => pixie.snapshot?.session.id, (id, previous) => {
-    if (previous && id !== previous && pendingDelegation.value?.conversationId === previous)
+  watch(
+    () => {
+      const pending = pendingDelegation.value;
+      if (
+        layout.screen !== "workbench" ||
+        !pixie.visible ||
+        !pending ||
+        pixie.snapshot?.session.id !== pending.conversationId ||
+        session.activeProjectId !== pending.destination.projectId ||
+        !session.projects.some((project) => project.id === pending.destination.projectId)
+      )
+        return;
+      return pending;
+    },
+    (pending) => {
+      if (!pending) return;
       pendingDelegation.value = undefined;
-  });
-  watch(() => session.activeProjectId, id => {
-    if (pendingDelegation.value && pendingDelegation.value.destination.projectId !== id)
-      pendingDelegation.value = undefined;
-  });
+      void openDelegation(pending.destination, true);
+    },
+    { flush: "post" },
+  );
 
-  const visiblePixieConversation = () => pixie.visible && layout.screen === "workbench"
-    ? pixie.snapshot?.session.id : undefined;
-  watch(visiblePixieConversation, conversationId => {
+  watch(
+    () => pixie.snapshot?.session.id,
+    (id, previous) => {
+      if (previous && id !== previous && pendingDelegation.value?.conversationId === previous)
+        pendingDelegation.value = undefined;
+    },
+  );
+  watch(
+    () => session.activeProjectId,
+    (id) => {
+      if (pendingDelegation.value && pendingDelegation.value.destination.projectId !== id)
+        pendingDelegation.value = undefined;
+    },
+  );
+
+  const visiblePixieConversation = () =>
+    pixie.visible && layout.screen === "workbench" ? pixie.snapshot?.session.id : undefined;
+  watch(visiblePixieConversation, (conversationId) => {
     if (conversationId) void pixie.loadTasks();
   });
 
@@ -93,7 +113,7 @@ export function useDesktopEvents(deps: {
   const decodeSessionEvent = sessionEventDecoder(() => session.fetchSnapshot());
   function onEvent(wireEvent: DesktopEvent) {
     if (wireEvent.type === "canvas.request") {
-      void canvas.respond(wireEvent.payload).catch(error => console.error("Canvas reply failed", error));
+      void canvas.respond(wireEvent.payload).catch((error) => console.error("Canvas reply failed", error));
       return;
     }
     // Pixie events are already scoped to their own runtime; they must not
@@ -124,20 +144,23 @@ export function useDesktopEvents(deps: {
       if (payload.message) notice.showNotice(payload.message, payload.level);
     } else if (event.type === "sessions") {
       const payload = event.payload;
-      if (payload.deletedPath && payload.sessions)
-        session.applyDeletion(payload.deletedPath, payload.sessions);
+      if (payload.deletedPath && payload.sessions) session.applyDeletion(payload.deletedPath, payload.sessions);
       else if (payload.current) session.applySnapshot(payload.current);
       else if (payload.projects) session.applyProjects(payload.projects);
     } else if (event.type === "update.available") {
       updateNotice.value = event.payload;
     } else {
       switch (event.type) {
-        case "canvas.request": case "pixie": // Handled before session decoding.
-        case "shell": case "terminal": // Workspace and terminal subscribers.
-        case "ui.request": case "ui.dismiss": // ExtensionDialogHost.
+        case "canvas.request":
+        case "pixie": // Handled before session decoding.
+        case "shell":
+        case "terminal": // Workspace and terminal subscribers.
+        case "ui.request":
+        case "ui.dismiss": // ExtensionDialogHost.
         case "host.shutdown": // Desktop transport.
           return;
-        default: event satisfies never;
+        default:
+          event satisfies never;
       }
     }
   }

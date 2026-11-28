@@ -1,12 +1,5 @@
 import { defineStore } from "pinia";
-import type {
-  DesktopEvent,
-  FileDocument,
-  FileNode,
-  GitStatus,
-  ProjectInfo,
-  SessionSnapshot,
-} from "../../shared/types";
+import type { DesktopEvent, FileDocument, FileNode, GitStatus, ProjectInfo, SessionSnapshot } from "../../shared/types";
 import { desktop } from "../api";
 import type { FileChange } from "../../shared/file-changes";
 
@@ -98,15 +91,17 @@ export const useWorkspaceStore = defineStore("workspace", {
           const entries = await desktop.invoke("workspace.tree", { path });
           if (!current()) return previous;
           const old = new Map(previous.map((node) => [node.path, node]));
-          return await Promise.all(entries.map(async (entry) => {
-            const existing = old.get(entry.path);
-            const node = existing?.kind === entry.kind ? Object.assign(existing, entry) : entry;
-            if (node.kind === "directory" && node.children !== undefined) {
-              const children = await refresh(node.path, node.children);
-              if (current()) node.children = children;
-            }
-            return node;
-          }));
+          return await Promise.all(
+            entries.map(async (entry) => {
+              const existing = old.get(entry.path);
+              const node = existing?.kind === entry.kind ? Object.assign(existing, entry) : entry;
+              if (node.kind === "directory" && node.children !== undefined) {
+                const children = await refresh(node.path, node.children);
+                if (current()) node.children = children;
+              }
+              return node;
+            }),
+          );
         } catch {
           // Keep the last listing during transient local or remote failures.
           return previous;
@@ -140,7 +135,7 @@ export const useWorkspaceStore = defineStore("workspace", {
     async switchGitBranch(branch: string) {
       const project = this.project;
       if (!project || this.gitSwitching) return;
-      if (this.tabs.some(tab => tab.kind === "file" && tab.document?.content !== tab.savedContent))
+      if (this.tabs.some((tab) => tab.kind === "file" && tab.document?.content !== tab.savedContent))
         throw new Error("Save your open files before switching Git branches");
       this.gitSwitching = true;
       try {
@@ -149,19 +144,30 @@ export const useWorkspaceStore = defineStore("workspace", {
         this.gitRequest++;
         this.git = status;
         this.diff = "";
-        for (const tab of this.tabs.filter(tab => tab.kind === "changes")) this.closeTab(tab.id);
-        await Promise.all([this.loadFiles(), ...this.tabs.filter(tab => tab.kind === "file").map(async tab => {
-          if (!tab.path) return;
-          const previous = tab.document;
-          const unchanged = () => this.project === project && tab.document === previous && previous?.content === tab.savedContent;
-          try {
-            const document = await desktop.invoke("workspace.read", { path: tab.path });
-            if (unchanged()) { tab.document = document; tab.savedContent = document.content; }
-          } catch {
-            if (unchanged()) this.closeTab(tab.id);
-          }
-        })]);
-      } finally { this.gitSwitching = false; }
+        for (const tab of this.tabs.filter((tab) => tab.kind === "changes")) this.closeTab(tab.id);
+        await Promise.all([
+          this.loadFiles(),
+          ...this.tabs
+            .filter((tab) => tab.kind === "file")
+            .map(async (tab) => {
+              if (!tab.path) return;
+              const previous = tab.document;
+              const unchanged = () =>
+                this.project === project && tab.document === previous && previous?.content === tab.savedContent;
+              try {
+                const document = await desktop.invoke("workspace.read", { path: tab.path });
+                if (unchanged()) {
+                  tab.document = document;
+                  tab.savedContent = document.content;
+                }
+              } catch {
+                if (unchanged()) this.closeTab(tab.id);
+              }
+            }),
+        ]);
+      } finally {
+        this.gitSwitching = false;
+      }
     },
     async openFile(path: string, line?: number) {
       const old = this.tabs.find((tab) => tab.kind === "file" && tab.path === path);
@@ -205,12 +211,18 @@ export const useWorkspaceStore = defineStore("workspace", {
     },
     async openTurnChange(session: string, change: FileChange) {
       const id = `change:${session}:${change.ref}`;
-      const old = this.tabs.find(tab => tab.id === id);
+      const old = this.tabs.find((tab) => tab.id === id);
       if (old) return void (this.activeTab = id);
       const project = this.project;
       const patch = await desktop.invoke("changes.read", { session, ref: change.ref });
       if (this.project !== project) return;
-      this.tabs.push({ id, kind: "turn-change", title: change.path.split("/").at(-1) ?? change.path, path: change.path, patch });
+      this.tabs.push({
+        id,
+        kind: "turn-change",
+        title: change.path.split("/").at(-1) ?? change.path,
+        path: change.path,
+        patch,
+      });
       this.activeTab = id;
     },
     openBrowser(raw?: string) {
@@ -242,20 +254,31 @@ export const useWorkspaceStore = defineStore("workspace", {
     },
     record(event: DesktopEvent) {
       if (event.type === "terminal") return;
-      const payload = event.payload as { type?: string; branchId?: string; runId?: string; toolName?: string;
-        current?: SessionSnapshot; deletedPath?: string } | undefined;
+      const payload = event.payload as
+        | {
+            type?: string;
+            branchId?: string;
+            runId?: string;
+            toolName?: string;
+            current?: SessionSnapshot;
+            deletedPath?: string;
+          }
+        | undefined;
       // Progress is already displayed in activity. Diagnostics must not retain
       // or stringify every cumulative token payload or the full session tree.
       if (event.type === "agent" && ["message_update", "tool_execution_update"].includes(payload?.type ?? "")) return;
-      const detail = event.type === "agent"
-        ? { type: payload?.type, branchId: payload?.branchId, runId: payload?.runId, toolName: payload?.toolName }
-        : event.type === "sessions"
-          ? { path: payload?.current?.session.path, revision: payload?.current?.graph?.revision,
-              nodes: payload?.current?.projection.nodes.length, deletedPath: payload?.deletedPath }
-          : event.payload;
-      this.events.unshift(
-        `${new Date().toLocaleTimeString()} ${event.type} ${JSON.stringify(detail)?.slice(0, 700)}`,
-      );
+      const detail =
+        event.type === "agent"
+          ? { type: payload?.type, branchId: payload?.branchId, runId: payload?.runId, toolName: payload?.toolName }
+          : event.type === "sessions"
+            ? {
+                path: payload?.current?.session.path,
+                revision: payload?.current?.graph?.revision,
+                nodes: payload?.current?.projection.nodes.length,
+                deletedPath: payload?.deletedPath,
+              }
+            : event.payload;
+      this.events.unshift(`${new Date().toLocaleTimeString()} ${event.type} ${JSON.stringify(detail)?.slice(0, 700)}`);
       if (this.events.length > 200) this.events.length = 200;
       if (event.type === "shell") {
         const payload = event.payload;
@@ -263,8 +286,7 @@ export const useWorkspaceStore = defineStore("workspace", {
       }
       if (event.type === "notice") {
         const payload = event.payload;
-        if (payload.source === "extension" && payload.message)
-          this.appendUtility(`${payload.message}\n`);
+        if (payload.source === "extension" && payload.message) this.appendUtility(`${payload.message}\n`);
       }
     },
   },

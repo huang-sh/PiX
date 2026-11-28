@@ -14,8 +14,36 @@ const selected = defineModel<T>({ required: true });
 </template>
 
 <style scoped>
-.ui-segments { display: inline-flex; justify-self: end; max-width: 100%; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted-surface); }
-.ui-segments button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--muted); font-size: var(--font-size-caption); font-weight: 500; }
-.ui-segments button[data-state="checked"] { background: var(--surface); color: var(--text); font-weight: 600; }
-.ui-segments small { color: var(--muted); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
+.ui-segments {
+  display: inline-flex;
+  justify-self: end;
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--muted-surface);
+}
+.ui-segments button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+}
+.ui-segments button[data-state="checked"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.ui-segments small {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
 </style>

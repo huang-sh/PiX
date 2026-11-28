@@ -11,7 +11,9 @@ const MAX_PAYLOAD = 128 * 1024 * 1024;
 
 /** The port answered HTTP instead of upgrading: another service, or a host refusing the token. */
 export class PeerRejected extends Error {
-  constructor(readonly status: number) { super(`Unexpected server response: ${status}`); }
+  constructor(readonly status: number) {
+    super(`Unexpected server response: ${status}`);
+  }
 }
 
 /** A caller is admitted only with the host's token, and never from a web page: a malicious page must not use a stolen token. */
@@ -25,12 +27,19 @@ export function admits(request: IncomingMessage, token: string) {
 /** Starts the loopback listener of a host link; only a caller that knows the returned token is admitted. */
 export async function listen(port = 0) {
   const token = randomBytes(32).toString("base64url");
-  const wss = new WebSocketServer({ host: "127.0.0.1", port, maxPayload: MAX_PAYLOAD,
-    verifyClient: ({ req }, done) => done(admits(req, token), 401) });
+  const wss = new WebSocketServer({
+    host: "127.0.0.1",
+    port,
+    maxPayload: MAX_PAYLOAD,
+    verifyClient: ({ req }, done) => done(admits(req, token), 401),
+  });
   await new Promise<void>((resolve, reject) => {
     const failed = (error: Error) => reject(error);
     wss.once("error", failed);
-    wss.once("listening", () => { wss.off("error", failed); resolve(); });
+    wss.once("listening", () => {
+      wss.off("error", failed);
+      resolve();
+    });
   });
   return { wss, token, port: (wss.address() as AddressInfo).port };
 }
@@ -71,7 +80,10 @@ export class WebSocketPeer<Frame extends { type: string }> {
   private readonly waiting: PendingRequests;
   private failure?: Error;
 
-  constructor(readonly socket: WebSocket, private readonly link: PeerLink<Frame>) {
+  constructor(
+    readonly socket: WebSocket,
+    private readonly link: PeerLink<Frame>,
+  ) {
     this.waiting = new PendingRequests(link.ids);
     // ws emits 'error' right before 'close'; without a listener the event
     // throws and kills the process. The 'close' handler below does the cleanup.
@@ -80,19 +92,29 @@ export class WebSocketPeer<Frame extends { type: string }> {
     if (early) {
       unsettled.delete(socket);
       early.release();
-      queueMicrotask(() => { for (const data of early.frames) this.receive(data); });
+      queueMicrotask(() => {
+        for (const data of early.frames) this.receive(data);
+      });
     }
     socket.on("message", this.receive);
     socket.on("close", () => this.disconnect(link.closed()));
   }
 
-  get connected() { return !this.failure && this.socket.readyState === WebSocket.OPEN; }
-  get failed() { return this.failure !== undefined; }
+  get connected() {
+    return !this.failure && this.socket.readyState === WebSocket.OPEN;
+  }
+  get failed() {
+    return this.failure !== undefined;
+  }
 
   private receive = (data: RawData) => {
     if (this.failure) return;
     let frame: Frame | HostEvent;
-    try { frame = JSON.parse(data.toString()); } catch { return; }
+    try {
+      frame = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
     if (!frame || typeof frame !== "object") return;
     if (frame.type === "event") {
       const event = (frame as HostEvent).event;
@@ -103,8 +125,11 @@ export class WebSocketPeer<Frame extends { type: string }> {
   };
 
   send(frame: unknown, delivered?: (error?: Error) => void) {
-    if (this.socket.readyState !== WebSocket.OPEN) { delivered?.(new Error("Socket is closed")); return; }
-    this.socket.send(JSON.stringify(frame), error => {
+    if (this.socket.readyState !== WebSocket.OPEN) {
+      delivered?.(new Error("Socket is closed"));
+      return;
+    }
+    this.socket.send(JSON.stringify(frame), (error) => {
       if (error) this.disconnect(error);
       delivered?.(error);
     });
@@ -112,20 +137,28 @@ export class WebSocketPeer<Frame extends { type: string }> {
 
   /** Sends a request; the reply that settles it arrives through the link's decode. */
   request<T>(frame: (id: string) => unknown, timeout?: { ms: number; message: string }): Promise<T> {
-    return this.waiting.request<T>(id => this.send(frame(id)), timeout);
+    return this.waiting.request<T>((id) => this.send(frame(id)), timeout);
   }
 
-  resolve(id: string, value: unknown) { return this.waiting.resolve(id, value); }
-  reject(id: string, error: Error) { return this.waiting.reject(id, error); }
+  resolve(id: string, value: unknown) {
+    return this.waiting.resolve(id, value);
+  }
+  reject(id: string, error: Error) {
+    return this.waiting.reject(id, error);
+  }
 
   onEvent(listener: (event: DesktopEvent) => void) {
     this.events.add(listener);
-    return () => { this.events.delete(listener); };
+    return () => {
+      this.events.delete(listener);
+    };
   }
   onDisconnect(listener: (error: Error) => void) {
     this.disconnects.add(listener);
     if (this.failure) listener(this.failure);
-    return () => { this.disconnects.delete(listener); };
+    return () => {
+      this.disconnects.delete(listener);
+    };
   }
 
   /** Nothing more can arrive on this connection: every open request and subscriber learns why, once. */
@@ -139,9 +172,12 @@ export class WebSocketPeer<Frame extends { type: string }> {
   /** Closes gracefully, terminating a socket that has not closed within a second. */
   async close() {
     if (this.socket.readyState === WebSocket.CLOSED) return;
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(() => this.socket.terminate(), 1000);
-      this.socket.once("close", () => { clearTimeout(timer); resolve(); });
+      this.socket.once("close", () => {
+        clearTimeout(timer);
+        resolve();
+      });
       this.socket.close();
     });
   }
@@ -151,53 +187,93 @@ export class WebSocketPeer<Frame extends { type: string }> {
    * once `greeting` has read it. Frames that arrive before the caller's peer
    * takes the socket over are kept for that peer.
    */
-  static open(port: number, token: string, options: { timeoutMs: number; timedOut: string; signal?: AbortSignal }): Promise<WebSocket>;
-  static open<Frame, Hello>(port: number, token: string, options: {
-    timeoutMs: number; timedOut: string; signal?: AbortSignal; greeting: (frame: Frame) => Hello;
-  }): Promise<{ socket: WebSocket; hello: Hello }>;
-  static async open(port: number, token: string, options: {
-    timeoutMs: number; timedOut: string; signal?: AbortSignal; greeting?: (frame: unknown) => unknown;
-  }) {
+  static open(
+    port: number,
+    token: string,
+    options: { timeoutMs: number; timedOut: string; signal?: AbortSignal },
+  ): Promise<WebSocket>;
+  static open<Frame, Hello>(
+    port: number,
+    token: string,
+    options: {
+      timeoutMs: number;
+      timedOut: string;
+      signal?: AbortSignal;
+      greeting: (frame: Frame) => Hello;
+    },
+  ): Promise<{ socket: WebSocket; hello: Hello }>;
+  static async open(
+    port: number,
+    token: string,
+    options: {
+      timeoutMs: number;
+      timedOut: string;
+      signal?: AbortSignal;
+      greeting?: (frame: unknown) => unknown;
+    },
+  ) {
     const { signal, greeting } = options;
     signal?.throwIfAborted();
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`, { maxPayload: MAX_PAYLOAD });
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`, {
+      maxPayload: MAX_PAYLOAD,
+    });
     const abort = () => socket.terminate();
     signal?.addEventListener("abort", abort, { once: true });
     const frames: RawData[] = [];
     try {
       const hello = await new Promise<unknown>((resolve, reject) => {
-        const timer = setTimeout(() => { socket.terminate(); reject(new Error(options.timedOut)); }, options.timeoutMs);
-        const settle = (outcome: () => void) => { clearTimeout(timer); outcome(); };
+        const timer = setTimeout(() => {
+          socket.terminate();
+          reject(new Error(options.timedOut));
+        }, options.timeoutMs);
+        const settle = (outcome: () => void) => {
+          clearTimeout(timer);
+          outcome();
+        };
         const onError = (error: Error) => settle(() => reject(error));
         const onRejected = (_request: ClientRequest, response: IncomingMessage) => {
           response.resume();
           socket.terminate();
           settle(() => reject(new PeerRejected(response.statusCode!)));
         };
-        const onOpen = () => { if (!greeting) settle(() => resolve(undefined)); };
+        const onOpen = () => {
+          if (!greeting) settle(() => resolve(undefined));
+        };
         let greeted = false;
         const onMessage = (data: RawData) => {
-          if (greeted || !greeting) { frames.push(data); return; }
+          if (greeted || !greeting) {
+            frames.push(data);
+            return;
+          }
           greeted = true;
-          try { settle(() => resolve(greeting(JSON.parse(data.toString())))); }
-          catch (error) { socket.terminate(); settle(() => reject(error instanceof Error ? error : new Error(String(error)))); }
+          try {
+            settle(() => resolve(greeting(JSON.parse(data.toString()))));
+          } catch (error) {
+            socket.terminate();
+            settle(() => reject(error instanceof Error ? error : new Error(String(error))));
+          }
         };
         socket.on("message", onMessage);
         socket.once("open", onOpen);
         socket.once("error", onError);
         socket.once("unexpected-response", onRejected);
-        unsettled.set(socket, { frames, release: () => {
-          socket.off("message", onMessage);
-          socket.off("open", onOpen);
-          socket.off("error", onError);
-          socket.off("unexpected-response", onRejected);
-        } });
+        unsettled.set(socket, {
+          frames,
+          release: () => {
+            socket.off("message", onMessage);
+            socket.off("open", onOpen);
+            socket.off("error", onError);
+            socket.off("unexpected-response", onRejected);
+          },
+        });
       });
       signal?.throwIfAborted();
       return greeting ? { socket, hello } : socket;
     } catch (error) {
       signal?.throwIfAborted();
       throw error;
-    } finally { signal?.removeEventListener("abort", abort); }
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
   }
 }

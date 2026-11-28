@@ -7,5 +7,7 @@ const selected = computed({ get: () => props.modelValue, set: (value: T) => emit
 </script>
 
 <template>
-  <select v-model="selected" class="ui-select"><slot /></select>
+  <select v-model="selected" class="ui-select">
+    <slot />
+  </select>
 </template>

@@ -23,10 +23,8 @@ export class RemoteModelAccess {
 
   /** Pushes the enabled catalog; a host routes its other models through the broker. */
   async sync(client: RemoteHostClient) {
-    const models = await this.projectRuntime.control({ action: "getModels", broker: true }) as BrokerModel[];
-    const allowed = new Set(
-      models.map(brokerModelKey),
-    );
+    const models = (await this.projectRuntime.control({ action: "getModels", broker: true })) as BrokerModel[];
+    const allowed = new Set(models.map(brokerModelKey));
     await client.request("agent.control", {
       action: "setBrokerProviders",
       providers: [...new Set(models.map((model) => model.provider))],
@@ -42,12 +40,16 @@ export class RemoteModelAccess {
   async attach(client: RemoteHostClient) {
     client.setModelBroker(async (request, signal) => {
       const operation = request.operation ?? "streamSimple";
-      if (!["stream", "streamSimple", "generateImages", "classify"].includes(operation)) throw new Error("Invalid model operation");
+      if (!["stream", "streamSimple", "generateImages", "classify"].includes(operation))
+        throw new Error("Invalid model operation");
       const type = operation === "generateImages" ? "image" : operation === "classify" ? "classifier" : "chat";
       if (!this.allowed.get(client)?.has(brokerModelKey({ provider: request.provider, id: request.modelId, type })))
         throw new Error("The remote host requested a model that is not enabled locally");
       const runtime = await this.projectRuntime.modelRuntime();
-      const model = type === "chat" ? runtime.getModel(request.provider, request.modelId) : runtime.getModelOfType(type, request.provider, request.modelId);
+      const model =
+        type === "chat"
+          ? runtime.getModel(request.provider, request.modelId)
+          : runtime.getModelOfType(type, request.provider, request.modelId);
       if (!model) throw new Error("The requested desktop model was not found");
       return runtime[operation](model, request.context, {
         ...brokerOptions(request.options),
@@ -81,7 +83,7 @@ export class RemoteModelAccess {
     }
     let customs: Record<string, unknown>[] = [];
     try {
-      customs = await this.projectRuntime.control({ action: "getCustomModels" }) as Record<string, unknown>[];
+      customs = (await this.projectRuntime.control({ action: "getCustomModels" })) as Record<string, unknown>[];
     } catch (error) {
       debugLog("remote-model-access: deploy custom models", error);
     }
@@ -91,15 +93,17 @@ export class RemoteModelAccess {
           await client.request("agent.control", { action, ...model });
           break;
         } catch (error) {
-          debugLog(`remote-model-access: deploy custom model ${String(model.provider)}/${String(model.modelId)}`, error);
+          debugLog(
+            `remote-model-access: deploy custom model ${String(model.provider)}/${String(model.modelId)}`,
+            error,
+          );
         }
       }
     }
     this.handles.setPushed(id, pushed);
     // The catalog push that ran before these keys landed left every session
     // routing through the broker; re-push so they re-evaluate and go direct.
-    await this.sync(client).catch(error =>
-      debugLog("remote-model-access: re-sync after deploy", error));
+    await this.sync(client).catch((error) => debugLog("remote-model-access: re-sync after deploy", error));
   }
   /** Forwards a desktop logout only for providers this desktop deployed. */
   async logout(client: RemoteHostClient, id: string, provider: string): Promise<void> {
@@ -108,7 +112,10 @@ export class RemoteModelAccess {
     if (!pushed.includes(provider)) return;
     try {
       await client.request("agent.control", { action: "logout", provider });
-      this.handles.setPushed(id, pushed.filter((known) => known !== provider));
+      this.handles.setPushed(
+        id,
+        pushed.filter((known) => known !== provider),
+      );
       // Open sessions must hand the provider back to the desktop broker.
       await this.sync(client).catch(() => {});
     } catch (error) {

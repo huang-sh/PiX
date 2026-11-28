@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
@@ -22,9 +32,12 @@ process.env.PIX_HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
 // Registry tests exercise agents and persistence, not native desktop automation.
 mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
-writeFileSync(join(process.env.PI_CODING_AGENT_DIR, "settings.json"), JSON.stringify({
-  packages: [{ source: "npm:@injaneity/pi-computer-use", autoload: false }],
-}));
+writeFileSync(
+  join(process.env.PI_CODING_AGENT_DIR, "settings.json"),
+  JSON.stringify({
+    packages: [{ source: "npm:@injaneity/pi-computer-use", autoload: false }],
+  }),
+);
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));
 
 const platform: Platform = {
@@ -40,16 +53,20 @@ const platform: Platform = {
   async openExternal() {},
   async openPath() {},
   async openWith() {},
-  async openWithApps() { return []; },
+  async openWithApps() {
+    return [];
+  },
   async openWithApp() {},
-
 
   showItemInFolder() {},
   quit() {},
 };
 
 async function until(check: () => boolean) {
-  for (let i = 0; i < 300; i++) { if (check()) return; await new Promise(r => setTimeout(r, 20)); }
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
   throw new Error("Timed out waiting for controller state");
 }
 
@@ -65,24 +82,49 @@ test("opening an owned graph read-only retains sibling and nested branches witho
   const owner = new GraphFiles(join(controller.files.dir!, "owned.jsonl"));
   const header = { type: "session", version: 3, id: "owned", cwd: ws, timestamp: "2026-01-01" };
   const entry = (id: string, parentId: string | null, role = "user") => ({
-    type: "message", id, parentId, timestamp: "2026-01-01", message: { role, content: id, timestamp: 1 },
+    type: "message",
+    id,
+    parentId,
+    timestamp: "2026-01-01",
+    message: { role, content: id, timestamp: 1 },
   });
   const baseline = [entry("root", null), entry("answer", "root", "assistant")];
   const record = (id: string): BranchRecord => ({
-    id, parentId: "main", forkEntryId: "answer", inherited: { root: "root", answer: "answer" },
-    baseline, header: { ...header, id }, request: { text: id }, requestId: id, runId: id, status: "running",
+    id,
+    parentId: "main",
+    forkEntryId: "answer",
+    inherited: { root: "root", answer: "answer" },
+    baseline,
+    header: { ...header, id },
+    request: { text: id },
+    requestId: id,
+    runId: id,
+    status: "running",
   });
   try {
     writeFileSync(owner.main, encodeSession({ header, entries: [...baseline, entry("main", "answer")] }));
-    assert.equal(fallback(owner.main, controller.files).projection.nodes.length, 2, "plain sessions still load without a sidecar");
+    assert.equal(
+      fallback(owner.main, controller.files).projection.nodes.length,
+      2,
+      "plain sessions still load without a sidecar",
+    );
     assert.equal(existsSync(owner.dir), false, "read-only viewing creates no sidecar");
     owner.acquire();
     owner.saveLeaf("answer");
-    const a = record("A"), c = record("C");
-    const aData: SessionData = { header: a.header, entries: [...baseline, entry("a", "answer"), entry("aa", "a", "assistant")] };
+    const a = record("A"),
+      c = record("C");
+    const aData: SessionData = {
+      header: a.header,
+      entries: [...baseline, entry("a", "answer"), entry("aa", "a", "assistant")],
+    };
     owner.create(a, aData);
-    const b = { ...record("B"), parentId: "A", forkEntryId: "A:aa", baseline: aData.entries,
-      inherited: { root: "root", answer: "answer", a: "A:a", aa: "A:aa" } };
+    const b = {
+      ...record("B"),
+      parentId: "A",
+      forkEntryId: "A:aa",
+      baseline: aData.entries,
+      inherited: { root: "root", answer: "answer", a: "A:a", aa: "A:aa" },
+    };
     owner.create(b, { header: b.header, entries: [...aData.entries, entry("b", "aa")] });
     owner.create(c, { header: c.header, entries: [...baseline, entry("c", "answer")] });
     owner.save({ ...record("prepared"), status: "prepared" });
@@ -92,15 +134,27 @@ test("opening an owned graph read-only retains sibling and nested branches witho
     owner.save(c);
     writeFileSync(`${owner.path("C")}.origin.json`, "{in-flight metadata");
     writeFileSync(join(owner.dir, "delete-pending.json"), '{"writes":{},"removes":[]}');
-    const contents = () => new Map([owner.main, ...readdirSync(owner.dir).sort().map(name => join(owner.dir, name))]
-      .map(path => [path, readFileSync(path, "utf8")]));
+    const contents = () =>
+      new Map(
+        [
+          owner.main,
+          ...readdirSync(owner.dir)
+            .sort()
+            .map((name) => join(owner.dir, name)),
+        ].map((path) => [path, readFileSync(path, "utf8")]),
+      );
     const before = contents();
     const notices: string[] = [];
-    controller.onEvent(event => {
+    controller.onEvent((event) => {
       if (event.type === "notice") notices.push((event.payload as { message: string }).message);
     });
 
-    const viewer = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    const viewer = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
       import { MainController } from ${JSON.stringify(new URL("../src/core/controller.js", import.meta.url).href)};
       import { HostContext } from ${JSON.stringify(new URL("../src/core/host-context.js", import.meta.url).href)};
       const controller = new MainController(process.argv[1], {}, new HostContext({}));
@@ -108,55 +162,100 @@ test("opening an owned graph read-only retains sibling and nested branches witho
         const current = await controller.invoke("session.open", { path: process.argv[2] });
         console.log(JSON.stringify({ available: current.runtime.available, ids: current.projection.nodes.map(node => node.id).sort() }));
       } finally { await controller.closeAll(); }
-    `, ws, owner.main], { encoding: "utf8", timeout: 15_000, windowsHide: true });
+    `,
+        ws,
+        owner.main,
+      ],
+      { encoding: "utf8", timeout: 15_000, windowsHide: true },
+    );
     assert.equal(viewer.status, 0, viewer.stderr || String(viewer.error));
-    assert.deepEqual(JSON.parse(viewer.stdout), { available: false,
-      ids: ["turn:root", "turn:main", "turn:A:a", "turn:B:b", "turn:C:c"].sort() }, "a separate process gets the full read-only tree");
+    assert.deepEqual(
+      JSON.parse(viewer.stdout),
+      { available: false, ids: ["turn:root", "turn:main", "turn:A:a", "turn:B:b", "turn:C:c"].sort() },
+      "a separate process gets the full read-only tree",
+    );
 
-    const current = await controller.invoke("session.open", { path: owner.main }) as SessionSnapshot;
+    const current = (await controller.invoke("session.open", { path: owner.main })) as SessionSnapshot;
     assert.equal(current.runtime.available, false);
     assert.equal(controller.registry.entry(owner.main)?.runtime, undefined);
-    assert.deepEqual(current.projection.nodes.map(node => node.id).sort(),
-      ["turn:root", "turn:main", "turn:A:a", "turn:B:b", "turn:C:c"].sort());
+    assert.deepEqual(
+      current.projection.nodes.map((node) => node.id).sort(),
+      ["turn:root", "turn:main", "turn:A:a", "turn:B:b", "turn:C:c"].sort(),
+    );
     assert.equal(current.projection.activeNodeId, "turn:root", "the saved main cursor is retained");
-    assert.equal(current.projection.nodes.find(node => node.id === "turn:root")?.leafEntryId, "answer");
-    assert.equal(current.projection.nodes.find(node => node.id === "turn:B:b")?.parentId, "turn:A:a");
-    assert.ok(current.projection.edges.some(edge => edge.source === "turn:A:a" && edge.target === "turn:B:b"));
-    assert.ok(!notices.some(message => message.includes("source unavailable: B")), "an in-flight partial append is not reported as corruption");
-    assert.deepEqual(contents(), before, "read-only viewing cannot rewrite ownership, origins, transcripts or recovery files");
+    assert.equal(current.projection.nodes.find((node) => node.id === "turn:root")?.leafEntryId, "answer");
+    assert.equal(current.projection.nodes.find((node) => node.id === "turn:B:b")?.parentId, "turn:A:a");
+    assert.ok(current.projection.edges.some((edge) => edge.source === "turn:A:a" && edge.target === "turn:B:b"));
+    assert.ok(
+      !notices.some((message) => message.includes("source unavailable: B")),
+      "an in-flight partial append is not reported as corruption",
+    );
+    assert.deepEqual(
+      contents(),
+      before,
+      "read-only viewing cannot rewrite ownership, origins, transcripts or recovery files",
+    );
 
     writeFileSync(owner.path("A"), encodeSession({ ...aData, entries: [...aData.entries, entry("new", "aa")] }));
-    const updated = await controller.invoke("session.open", { path: owner.main }) as SessionSnapshot;
-    assert.ok(updated.projection.nodes.some(node => node.id === "turn:A:new"), "reopening reads the owner's latest persisted turns");
+    const updated = (await controller.invoke("session.open", { path: owner.main })) as SessionSnapshot;
+    assert.ok(
+      updated.projection.nodes.some((node) => node.id === "turn:A:new"),
+      "reopening reads the owner's latest persisted turns",
+    );
 
     // A syntactically valid source can still violate its inherited baseline.
     // Dropping that branch must be visible to the viewer, not just the log.
-    writeFileSync(owner.path("A"), encodeSession({ ...aData, entries: [
-      entry("root", null), { ...baseline[1]!, message: { role: "assistant", content: "changed baseline", timestamp: 1 } },
-      ...aData.entries.slice(baseline.length),
-    ] }));
+    writeFileSync(
+      owner.path("A"),
+      encodeSession({
+        ...aData,
+        entries: [
+          entry("root", null),
+          { ...baseline[1]!, message: { role: "assistant", content: "changed baseline", timestamp: 1 } },
+          ...aData.entries.slice(baseline.length),
+        ],
+      }),
+    );
     notices.length = 0;
     const damaged = contents();
-    const partial = await controller.invoke("session.open", { path: owner.main }) as SessionSnapshot;
-    assert.ok(!partial.projection.nodes.some(node => node.id === "turn:A:a"));
-    assert.ok(partial.projection.nodes.some(node => node.id === "turn:C:c"), "a healthy sibling remains readable");
-    assert.ok(notices.some(message => message.includes("Branch baseline changed: A")), "the viewer is told why a branch is missing");
+    const partial = (await controller.invoke("session.open", { path: owner.main })) as SessionSnapshot;
+    assert.ok(!partial.projection.nodes.some((node) => node.id === "turn:A:a"));
+    assert.ok(
+      partial.projection.nodes.some((node) => node.id === "turn:C:c"),
+      "a healthy sibling remains readable",
+    );
+    assert.ok(
+      notices.some((message) => message.includes("Branch baseline changed: A")),
+      "the viewer is told why a branch is missing",
+    );
     assert.deepEqual(contents(), damaged, "reporting corruption never repairs the owner's sources");
 
     const invalidTail = encodeSession(aData) + JSON.stringify(entry("orphan", "missing-parent")) + "\n";
     writeFileSync(owner.path("A"), invalidTail);
     notices.length = 0;
-    const prefix = await controller.invoke("session.open", { path: owner.main }) as SessionSnapshot;
-    assert.ok(prefix.projection.nodes.some(node => node.id === "turn:A:a"), "the valid prefix stays readable");
-    assert.ok(notices.some(message => message.includes("Missing or cyclic parent of orphan")), "a complete but invalid final record is reported");
+    const prefix = (await controller.invoke("session.open", { path: owner.main })) as SessionSnapshot;
+    assert.ok(
+      prefix.projection.nodes.some((node) => node.id === "turn:A:a"),
+      "the valid prefix stays readable",
+    );
+    assert.ok(
+      notices.some((message) => message.includes("Missing or cyclic parent of orphan")),
+      "a complete but invalid final record is reported",
+    );
     assert.equal(readFileSync(owner.path("A"), "utf8"), invalidTail);
 
     const corruptMiddle = encodeSession(aData).replace(JSON.stringify(aData.entries[2]), "{broken");
     writeFileSync(owner.path("A"), corruptMiddle);
     notices.length = 0;
-    const checkpoint = await controller.invoke("session.open", { path: owner.main }) as SessionSnapshot;
-    assert.ok(checkpoint.projection.nodes.some(node => node.id === "turn:A:a"), "the last checkpoint remains readable");
-    assert.ok(notices.some(message => message.includes("Read branch checkpoint; source unavailable: A")), "checkpoint fallback is reported");
+    const checkpoint = (await controller.invoke("session.open", { path: owner.main })) as SessionSnapshot;
+    assert.ok(
+      checkpoint.projection.nodes.some((node) => node.id === "turn:A:a"),
+      "the last checkpoint remains readable",
+    );
+    assert.ok(
+      notices.some((message) => message.includes("Read branch checkpoint; source unavailable: A")),
+      "checkpoint fallback is reported",
+    );
     assert.equal(readFileSync(owner.path("A"), "utf8"), corruptMiddle);
   } finally {
     await controller.closeAll();
@@ -171,24 +270,44 @@ test("an invalid branch sidecar does not prevent read-only access to the main tr
   const controller = new MainController(ws, platform, host);
   const path = join(controller.files.dir!, "invalid-sidecar.jsonl");
   const graph = new GraphFiles(path);
-  const source = encodeSession({ header: { type: "session", version: 3, id: "invalid-sidecar", cwd: ws, timestamp: "2026-01-01" },
-    entries: [{ type: "message", id: "root", parentId: null, timestamp: "2026-01-01", message: { role: "user", content: "saved prompt" } }] });
+  const source = encodeSession({
+    header: { type: "session", version: 3, id: "invalid-sidecar", cwd: ws, timestamp: "2026-01-01" },
+    entries: [
+      {
+        type: "message",
+        id: "root",
+        parentId: null,
+        timestamp: "2026-01-01",
+        message: { role: "user", content: "saved prompt" },
+      },
+    ],
+  });
   try {
     writeFileSync(path, source);
     writeFileSync(graph.dir, "unexpected file");
-    const current = await controller.invoke("session.open", { path }) as SessionSnapshot;
+    const current = (await controller.invoke("session.open", { path })) as SessionSnapshot;
     assert.equal(current.runtime.available, false);
-    assert.deepEqual(current.projection.nodes.map(node => node.id), ["turn:root"]);
+    assert.deepEqual(
+      current.projection.nodes.map((node) => node.id),
+      ["turn:root"],
+    );
     assert.equal(readFileSync(path, "utf8"), source);
     assert.equal(readFileSync(graph.dir, "utf8"), "unexpected file");
 
     let rejectOpen!: (error: Error) => void;
-    host.createSessionRuntime = () => ({
-      open: () => new Promise<void>((_, reject) => { rejectOpen = reject; }),
-      state: () => ({}), close: async () => {},
-    }) as never;
+    host.createSessionRuntime = () =>
+      ({
+        open: () =>
+          new Promise<void>((_, reject) => {
+            rejectOpen = reject;
+          }),
+        state: () => ({}),
+        close: async () => {},
+      }) as never;
     const notices: unknown[] = [];
-    controller.onEvent(event => { if (event.type === "notice") notices.push(event.payload); });
+    controller.onEvent((event) => {
+      if (event.type === "notice") notices.push(event.payload);
+    });
     const opening = controller.invoke("session.open", { path });
     controller.configure(null);
     rejectOpen(new Error("Session graph is already open"));
@@ -202,35 +321,45 @@ test("an invalid branch sidecar does not prevent read-only access to the main tr
 });
 
 test("late local opens keep the latest selection, including a project switch", async () => {
-  const ws = workspace(), other = workspace();
+  const ws = workspace(),
+    other = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(ws, platform, host);
   const project = controller.project!;
-  const paths = ["A", "B", "C"].map(name => join(controller.files.dir!, name + ".jsonl"));
+  const paths = ["A", "B", "C"].map((name) => join(controller.files.dir!, name + ".jsonl"));
   for (const path of paths) writeFileSync(path, "");
   const release = new Map<string, () => void>();
-  host.createSessionRuntime = entry => ({
-    open: () => new Promise<void>(resolve => release.set(entry.path, resolve)),
-    snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }),
-    state: () => ({}), close: async () => {},
-  }) as never;
+  host.createSessionRuntime = (entry) =>
+    ({
+      open: () => new Promise<void>((resolve) => release.set(entry.path, resolve)),
+      snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }),
+      state: () => ({}),
+      close: async () => {},
+    }) as never;
   try {
     const a = controller.invoke("session.open", { path: paths[0] });
     const b = controller.invoke("session.open", { path: paths[1] });
-    release.get(paths[1]!)!(); await b;
-    release.get(paths[0]!)!(); await a;
+    release.get(paths[1]!)!();
+    await b;
+    release.get(paths[0]!)!();
+    await a;
     assert.equal(controller.current?.session.path, paths[1]);
     assert.equal(controller.registry.activeOf(projectId(project))?.path, paths[1]);
     assert.equal(controller.registry.isActive(controller.registry.entry(paths[0]!)!), false);
 
     const c = controller.invoke("session.open", { path: paths[2] });
     controller.configure(other);
-    release.get(paths[2]!)!(); await c;
+    release.get(paths[2]!)!();
+    await c;
     assert.equal(controller.project?.path, other);
     assert.equal(controller.current, undefined);
     assert.equal(controller.registry.isActive(controller.registry.entry(paths[2]!)!), false);
     controller.configure(ws);
-    assert.equal((controller.current as SessionSnapshot | undefined)?.session.path, paths[1], "late C must not replace the project's remembered choice");
+    assert.equal(
+      (controller.current as SessionSnapshot | undefined)?.session.path,
+      paths[1],
+      "late C must not replace the project's remembered choice",
+    );
   } finally {
     await controller.closeAll();
     rmSync(ws, { recursive: true, force: true });
@@ -243,37 +372,63 @@ test("late read-only opens and new-session creation cannot undo a later selectio
   const host = new HostContext(platform);
   const controller = new MainController(ws, platform, host);
   let fail!: (error: Error) => void, create!: (path: string) => void;
-  const snapshot = (path: string) => ({ session: { path }, entries: [], projection: { nodes: [] } }) as unknown as SessionSnapshot;
-  host.createSessionRuntime = entry => ({
-    open: () => entry.path === "failed" ? new Promise<void>((_, reject) => { fail = reject; }) : Promise.resolve(),
-    snapshot: () => snapshot(entry.path), state: () => ({}), close: async () => {},
-  }) as never;
+  const snapshot = (path: string) =>
+    ({ session: { path }, entries: [], projection: { nodes: [] } }) as unknown as SessionSnapshot;
+  host.createSessionRuntime = (entry) =>
+    ({
+      open: () =>
+        entry.path === "failed"
+          ? new Promise<void>((_, reject) => {
+              fail = reject;
+            })
+          : Promise.resolve(),
+      snapshot: () => snapshot(entry.path),
+      state: () => ({}),
+      close: async () => {},
+    }) as never;
   try {
     const readonly = controller.registry.open(controller.project!, null, "failed", () => snapshot("failed"));
-    const creating = controller.registry.create(controller.project!, null, () => new Promise(resolve => { create = resolve; }));
+    const creating = controller.registry.create(
+      controller.project!,
+      null,
+      () =>
+        new Promise((resolve) => {
+          create = resolve;
+        }),
+    );
     await controller.registry.open(controller.project!, null, "latest");
-    fail(new Error("read-only")); await readonly;
-    create("created"); await creating;
+    fail(new Error("read-only"));
+    await readonly;
+    create("created");
+    await creating;
     assert.equal(controller.registry.activeOf(projectId(controller.project!))?.path, "latest");
     assert.equal(controller.registry.isActive(controller.registry.entry("created")!), false);
-  } finally { await controller.closeAll(); rmSync(ws, { recursive: true, force: true }); }
+  } finally {
+    await controller.closeAll();
+    rmSync(ws, { recursive: true, force: true });
+  }
 });
 
 test("a background session's notices never reach the view", async () => {
-  const ws = workspace(), other = workspace();
+  const ws = workspace(),
+    other = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(ws, platform, host);
   const path = join(controller.files.dir!, "A.jsonl");
   writeFileSync(path, "");
-  host.createSessionRuntime = entry => ({
-    open: () => Promise.resolve(),
-    snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }),
-    state: () => ({}), close: async () => {},
-  }) as never;
+  host.createSessionRuntime = (entry) =>
+    ({
+      open: () => Promise.resolve(),
+      snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }),
+      state: () => ({}),
+      close: async () => {},
+    }) as never;
   const emit = (event: unknown) =>
     (controller.registry.entry(path)!.runtime as { emit: (e: unknown) => void }).emit(event);
   const notices: unknown[] = [];
-  controller.onEvent(event => { if ((event as { type: string }).type === "notice") notices.push(event); });
+  controller.onEvent((event) => {
+    if ((event as { type: string }).type === "notice") notices.push(event);
+  });
   try {
     await controller.invoke("session.open", { path });
     controller.configure(other);
@@ -292,7 +447,7 @@ test("a background session's notices never reach the view", async () => {
 
 function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
   const original = host.createSessionRuntime.bind(host);
-  host.createSessionRuntime = entry => {
+  host.createSessionRuntime = (entry) => {
     const runtime = original(entry);
     const factory = runtime.main.factory.bind(runtime.main);
     runtime.main.factory = (pi: unknown) => async (args: unknown) => {
@@ -311,24 +466,28 @@ async function startGatedRun(controller: MainController, faux: ReturnType<typeof
   const path = controller.current!.session.path;
   const entry = controller.registry.entry(path)!;
   let release!: () => void;
-  faux.setResponses([async (_context: unknown, options?: { signal?: AbortSignal }) => {
-    await Promise.race([
-      new Promise<void>(r => { release = r; }),
-      new Promise<void>(r => options?.signal?.addEventListener("abort", () => r(), { once: true })),
-    ]);
-    if (options?.signal?.aborted) return fauxAssistantMessage("", { stopReason: "aborted" });
-    return fauxAssistantMessage(text);
-  }]);
+  faux.setResponses([
+    async (_context: unknown, options?: { signal?: AbortSignal }) => {
+      await Promise.race([
+        new Promise<void>((r) => {
+          release = r;
+        }),
+        new Promise<void>((r) => options?.signal?.addEventListener("abort", () => r(), { once: true })),
+      ]);
+      if (options?.signal?.aborted) return fauxAssistantMessage("", { stopReason: "aborted" });
+      return fauxAssistantMessage(text);
+    },
+  ]);
   // A prompt invoke settles only when the whole turn does; keep it pending.
   const pending = controller.invoke("agent.control", { action: "prompt", text: "hello" }).catch(() => {});
-  await until(() => entry.runtime!.snapshot().graph!.runs.some(run => run.status === "running"));
+  await until(() => entry.runtime!.snapshot().graph!.runs.some((run) => run.status === "running"));
   return {
     path,
     entry,
     finish: async () => {
       release();
       await pending;
-      await until(() => entry.runtime!.snapshot().graph!.runs.every(run => run.status !== "running"));
+      await until(() => entry.runtime!.snapshot().graph!.runs.every((run) => run.status !== "running"));
     },
   };
 }
@@ -344,12 +503,20 @@ test("switching sessions keeps a background run alive and returns its full answe
 
     await controller.invoke("agent.control", { action: "newSession" });
     assert.notEqual(controller.current!.session.path, first.path);
-    await until(() => controller.registry.entry(first.path)!.runtime!.snapshot().graph!.runs.some(run => run.status === "running"));
+    await until(() =>
+      controller.registry
+        .entry(first.path)!
+        .runtime!.snapshot()
+        .graph!.runs.some((run) => run.status === "running"),
+    );
     await first.finish();
 
-    const resumed = await controller.invoke("session.open", { path: first.path }) as SessionSnapshot;
+    const resumed = (await controller.invoke("session.open", { path: first.path })) as SessionSnapshot;
     assert.equal(controller.current!.session.path, first.path);
-    assert.ok(JSON.stringify(resumed.entries).includes("the background answer"), "switching back shows the completed answer");
+    assert.ok(
+      JSON.stringify(resumed.entries).includes("the background answer"),
+      "switching back shows the completed answer",
+    );
   } finally {
     await controller.closeSessions();
     controller.dispose();
@@ -363,7 +530,9 @@ test("creating a session is silent and never interrupts the running one", { time
   const controller = new MainController(ws, platform, host);
   try {
     const notices: unknown[] = [];
-    controller.onEvent(event => { if ((event as { type: string }).type === "notice") notices.push(event); });
+    controller.onEvent((event) => {
+      if ((event as { type: string }).type === "notice") notices.push(event);
+    });
     const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
     injectFaux(host, faux);
     const first = await startGatedRun(controller, faux, "settled later");
@@ -371,7 +540,12 @@ test("creating a session is silent and never interrupts the running one", { time
     await controller.invoke("agent.control", { action: "newSession" });
     assert.deepEqual(notices, [], "a new session reports nothing");
     assert.equal(controller.current!.projection.nodes.length, 0, "the fresh graph is empty");
-    await until(() => controller.registry.entry(first.path)!.runtime!.snapshot().graph!.runs.some(run => run.status === "running"));
+    await until(() =>
+      controller.registry
+        .entry(first.path)!
+        .runtime!.snapshot()
+        .graph!.runs.some((run) => run.status === "running"),
+    );
     await first.finish();
   } finally {
     await controller.closeSessions();
@@ -393,7 +567,7 @@ test("background completions refresh history and the list without touching the v
 
     const viewSnapshots: string[] = [];
     let listRefreshes = 0;
-    controller.onEvent(event => {
+    controller.onEvent((event) => {
       const pushed = event as { type: string; payload?: { current?: SessionSnapshot; projects?: unknown[] } };
       if (pushed.type !== "sessions") return;
       if (pushed.payload?.current) viewSnapshots.push(pushed.payload.current.session.path);
@@ -402,10 +576,14 @@ test("background completions refresh history and the list without touching the v
 
     await first.finish();
     await until(() => listRefreshes > 0);
-    assert.ok(viewSnapshots.every(path => path === viewPath), `only the session in view may drive snapshots: ${viewSnapshots}`);
-    const recorded = controller.settings.projectHistory()
-      .find(record => record.project.path === ws)?.sessions
-      .find(session => session.path === first.path);
+    assert.ok(
+      viewSnapshots.every((path) => path === viewPath),
+      `only the session in view may drive snapshots: ${viewSnapshots}`,
+    );
+    const recorded = controller.settings
+      .projectHistory()
+      .find((record) => record.project.path === ws)
+      ?.sessions.find((session) => session.path === first.path);
     assert.equal(recorded?.firstMessage, "hello", "the background run is remembered in its project");
   } finally {
     await controller.closeSessions();
@@ -415,7 +593,8 @@ test("background completions refresh history and the list without touching the v
 });
 
 test("a background run keeps its history in its own project across project switches", { timeout: 30000 }, async () => {
-  const first = workspace(), second = workspace();
+  const first = workspace(),
+    second = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(first, platform, host);
   try {
@@ -427,17 +606,32 @@ test("a background run keeps its history in its own project across project switc
     assert.equal(controller.current, undefined, "entering another project shows no session");
     assert.ok(controller.registry.entry(run.path)?.runtime, "the other project's entry survives the switch");
     assert.equal(controller.registry.isActive(run.entry), false, "only the project in view has an active session");
-    await until(() => controller.registry.entry(run.path)!.runtime!.snapshot().graph!.runs.some(run => run.status === "running"));
+    await until(() =>
+      controller.registry
+        .entry(run.path)!
+        .runtime!.snapshot()
+        .graph!.runs.some((run) => run.status === "running"),
+    );
     await run.finish();
     await controller.invoke("session.list");
     // The run began in view, so its history write is coalesced like a background run's.
-    await until(() => Boolean(controller.projectGroups().find(group => group.project.path === first)?.sessions.some(session => session.path === run.path)));
+    await until(() =>
+      Boolean(
+        controller
+          .projectGroups()
+          .find((group) => group.project.path === first)
+          ?.sessions.some((session) => session.path === run.path),
+      ),
+    );
 
     const groups = controller.projectGroups();
-    const own = groups.find(group => group.project.path === first)?.sessions ?? [];
-    const other = groups.find(group => group.project.path === second)?.sessions ?? [];
-    assert.ok(own.some(session => session.path === run.path && session.firstMessage === "hello"), "history lands in the owning project");
-    assert.ok(!other.some(session => session.path === run.path), "history never leaks into the active project");
+    const own = groups.find((group) => group.project.path === first)?.sessions ?? [];
+    const other = groups.find((group) => group.project.path === second)?.sessions ?? [];
+    assert.ok(
+      own.some((session) => session.path === run.path && session.firstMessage === "hello"),
+      "history lands in the owning project",
+    );
+    assert.ok(!other.some((session) => session.path === run.path), "history never leaks into the active project");
   } finally {
     await controller.closeSessions();
     controller.dispose();
@@ -456,11 +650,13 @@ test("session.stop aborts a background run and preserves its file", { timeout: 3
     const first = await startGatedRun(controller, faux, "never delivered");
     await controller.invoke("agent.control", { action: "newSession" });
 
-    assert.deepEqual(await controller.invoke("session.stop", { path: controller.current!.session.path }), { stopped: false });
+    assert.deepEqual(await controller.invoke("session.stop", { path: controller.current!.session.path }), {
+      stopped: false,
+    });
     assert.deepEqual(await controller.invoke("session.stop", { path: first.path }), { stopped: true });
     await until(() => !controller.registry.busy(controller.registry.entry(first.path)!));
 
-    const reopened = await controller.invoke("session.open", { path: first.path }) as SessionSnapshot;
+    const reopened = (await controller.invoke("session.open", { path: first.path })) as SessionSnapshot;
     assert.ok(JSON.stringify(reopened.entries).includes("hello"), "the submitted prompt is preserved");
     assert.ok(!JSON.stringify(reopened.entries).includes("never delivered"), "the aborted answer never lands");
   } finally {
@@ -470,38 +666,54 @@ test("session.stop aborts a background run and preserves its file", { timeout: 3
   }
 });
 
-test("session.stop reports a failed save instead of claiming the run stopped cleanly", { timeout: 30000 }, async (t) => {
-  const ws = workspace();
-  const host = new HostContext(platform);
-  const controller = new MainController(ws, platform, host);
-  try {
-    const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(host, faux);
-    await controller.invoke("agent.control", { action: "newSession" });
-    await controller.invoke("agent.control", { action: "setModel", provider: "faux", modelId: "faux-1" });
-    const path = controller.current!.session.path;
-    let started = false;
-    faux.setResponses([async (_context: unknown, options?: { signal?: AbortSignal }) => {
-      started = true;
-      await new Promise<void>(resolve => options?.signal?.addEventListener("abort", () => resolve(), { once: true }));
-      return fauxAssistantMessage("", { stopReason: "aborted" });
-    }]);
-    await controller.invoke("agent.control", { action: "promptAt", requestId: "stop-fault", nodeId: null,
-      text: "hello", provider: "faux", modelId: "faux-1" });
-    await until(() => started);
-    const runtime = controller.registry.entry(path)!.runtime!;
-    const seal = t.mock.method(runtime.graph!, "sealMain", () => { throw new Error("simulated stop EIO"); });
-    await assert.rejects(controller.invoke("session.stop", { path }), /storage failure.*stop EIO/);
-    assert.equal(runtime.snapshot().runtime.available, false);
-    seal.mock.restore();
-    const reopened = await controller.invoke("session.open", { path }) as SessionSnapshot;
-    assert.equal(reopened.runtime.available, true);
-  } finally {
-    await controller.closeSessions();
-    controller.dispose();
-    rmSync(ws, { recursive: true, force: true });
-  }
-});
+test(
+  "session.stop reports a failed save instead of claiming the run stopped cleanly",
+  { timeout: 30000 },
+  async (t) => {
+    const ws = workspace();
+    const host = new HostContext(platform);
+    const controller = new MainController(ws, platform, host);
+    try {
+      const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
+      injectFaux(host, faux);
+      await controller.invoke("agent.control", { action: "newSession" });
+      await controller.invoke("agent.control", { action: "setModel", provider: "faux", modelId: "faux-1" });
+      const path = controller.current!.session.path;
+      let started = false;
+      faux.setResponses([
+        async (_context: unknown, options?: { signal?: AbortSignal }) => {
+          started = true;
+          await new Promise<void>((resolve) =>
+            options?.signal?.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          return fauxAssistantMessage("", { stopReason: "aborted" });
+        },
+      ]);
+      await controller.invoke("agent.control", {
+        action: "promptAt",
+        requestId: "stop-fault",
+        nodeId: null,
+        text: "hello",
+        provider: "faux",
+        modelId: "faux-1",
+      });
+      await until(() => started);
+      const runtime = controller.registry.entry(path)!.runtime!;
+      const seal = t.mock.method(runtime.graph!, "sealMain", () => {
+        throw new Error("simulated stop EIO");
+      });
+      await assert.rejects(controller.invoke("session.stop", { path }), /storage failure.*stop EIO/);
+      assert.equal(runtime.snapshot().runtime.available, false);
+      seal.mock.restore();
+      const reopened = (await controller.invoke("session.open", { path })) as SessionSnapshot;
+      assert.equal(reopened.runtime.available, true);
+    } finally {
+      await controller.closeSessions();
+      controller.dispose();
+      rmSync(ws, { recursive: true, force: true });
+    }
+  },
+);
 
 test("concurrent opens of a cold session share one runtime", { timeout: 30000 }, async () => {
   const ws = workspace();
@@ -516,7 +728,10 @@ test("concurrent opens of a cold session share one runtime", { timeout: 30000 },
 
     let builds = 0;
     const original = host.createSessionRuntime.bind(host);
-    host.createSessionRuntime = entry => { builds++; return original(entry); };
+    host.createSessionRuntime = (entry) => {
+      builds++;
+      return original(entry);
+    };
     const [a, b] = await Promise.all([
       controller.invoke("session.open", { path }),
       controller.invoke("session.open", { path }),
@@ -541,7 +756,10 @@ test("deleting a running session is refused", { timeout: 30000 }, async () => {
     const first = await startGatedRun(controller, faux, "protected answer");
     await controller.invoke("agent.control", { action: "newSession" });
 
-    await assert.rejects(controller.invoke("session.delete", { path: first.path, confirmed: true }), /Stop the running session/);
+    await assert.rejects(
+      controller.invoke("session.delete", { path: first.path, confirmed: true }),
+      /Stop the running session/,
+    );
     assert.ok(controller.registry.entry(first.path)?.runtime, "the runtime survives the refused delete");
     await first.finish();
   } finally {
@@ -552,7 +770,8 @@ test("deleting a running session is refused", { timeout: 30000 }, async () => {
 });
 
 test("background sessions stay operable while another project is in view", { timeout: 30000 }, async () => {
-  const first = workspace(), second = workspace();
+  const first = workspace(),
+    second = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(first, platform, host);
   try {
@@ -564,19 +783,28 @@ test("background sessions stay operable while another project is in view", { tim
     assert.deepEqual(await controller.invoke("session.stop", { path: run.path }), { stopped: true });
     await until(() => !controller.registry.busy(controller.registry.entry(run.path)!));
     // The run began in view: its coalesced history write must land before the rename edits that row.
-    await until(() => Boolean(controller.projectGroups().find(group => group.project.path === first)?.sessions.some(session => session.path === run.path)));
+    await until(() =>
+      Boolean(
+        controller
+          .projectGroups()
+          .find((group) => group.project.path === first)
+          ?.sessions.some((session) => session.path === run.path),
+      ),
+    );
 
     await controller.invoke("session.rename", { path: run.path, name: "Renamed from away" });
     assert.equal(controller.registry.entry(run.path)!.runtime!.snapshot().session.name, "Renamed from away");
-    const renamedRow = controller.projectGroups().find(group => group.project.path === first)?.sessions
-      .find(session => session.path === run.path);
+    const renamedRow = controller
+      .projectGroups()
+      .find((group) => group.project.path === first)
+      ?.sessions.find((session) => session.path === run.path);
     assert.equal(renamedRow?.name, "Renamed from away", "the owning project's history row carries the rename");
 
     await controller.invoke("session.delete", { path: run.path, confirmed: true });
     assert.equal(existsSync(run.path), false);
     assert.equal(controller.registry.entry(run.path), undefined);
-    const own = controller.projectGroups().find(group => group.project.path === first)?.sessions ?? [];
-    assert.ok(!own.some(session => session.path === run.path), "the owning project's history drops the deleted row");
+    const own = controller.projectGroups().find((group) => group.project.path === first)?.sessions ?? [];
+    assert.ok(!own.some((session) => session.path === run.path), "the owning project's history drops the deleted row");
   } finally {
     await controller.closeSessions();
     controller.dispose();
@@ -592,8 +820,12 @@ test("closeSessions drains an open that is still in flight", { timeout: 30000 },
   try {
     let closed = false;
     const runtime = {
-      open: async () => { await new Promise(resolve => setTimeout(resolve, 50)); },
-      close: async () => { closed = true; },
+      open: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      },
+      close: async () => {
+        closed = true;
+      },
       state: () => ({}),
       snapshot: () => ({}) as never,
     };
@@ -609,92 +841,144 @@ test("closeSessions drains an open that is still in flight", { timeout: 30000 },
   }
 });
 
-test("background bookkeeping coalesces a burst into one refresh across client detachment", { timeout: 15000 }, async () => {
-  const ws = workspace();
-  const host = new HostContext(platform);
-  const controller = new MainController(ws, platform, host);
-  const otherClient = new MainController(null, platform, host);
-  try {
-    const snapshot = { session: { path: "bg.jsonl" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
-    const runtime: { open(): Promise<void>; close(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void } = {
-      open: async () => {},
-      close: async () => {},
-      snapshot: () => snapshot,
-      state: () => ({}),
-    };
-    host.createSessionRuntime = () => runtime as never;
-    await controller.registry.open(controller.project!, null, "bg.jsonl");
-    controller.registry.viewProject("");   // the entry goes background
-    let pushes = 0;
-    controller.onEvent(event => {
-      const pushed = event as { type: string; payload?: { projects?: unknown } };
-      if (pushed.type === "sessions" && pushed.payload?.projects) pushes++;
-    });
-    for (let i = 0; i < 5; i++) {
-      runtime.emit!({ type: "agent", payload: { type: i ? "entry_appended" : "message_end", graphId: "g", branchId: "main", runId: "r" } });
-      runtime.emit!({ type: "sessions", payload: { current: snapshot } });
+test(
+  "background bookkeeping coalesces a burst into one refresh across client detachment",
+  { timeout: 15000 },
+  async () => {
+    const ws = workspace();
+    const host = new HostContext(platform);
+    const controller = new MainController(ws, platform, host);
+    const otherClient = new MainController(null, platform, host);
+    try {
+      const snapshot = {
+        session: { path: "bg.jsonl" },
+        entries: [],
+        projection: { nodes: [] },
+      } as unknown as SessionSnapshot;
+      const runtime: {
+        open(): Promise<void>;
+        close(): Promise<void>;
+        snapshot(): SessionSnapshot;
+        state(): unknown;
+        emit?(event: unknown): void;
+      } = {
+        open: async () => {},
+        close: async () => {},
+        snapshot: () => snapshot,
+        state: () => ({}),
+      };
+      host.createSessionRuntime = () => runtime as never;
+      await controller.registry.open(controller.project!, null, "bg.jsonl");
+      controller.registry.viewProject(""); // the entry goes background
+      let pushes = 0;
+      controller.onEvent((event) => {
+        const pushed = event as { type: string; payload?: { projects?: unknown } };
+        if (pushed.type === "sessions" && pushed.payload?.projects) pushes++;
+      });
+      for (let i = 0; i < 5; i++) {
+        runtime.emit!({
+          type: "agent",
+          payload: { type: i ? "entry_appended" : "message_end", graphId: "g", branchId: "main", runId: "r" },
+        });
+        runtime.emit!({ type: "sessions", payload: { current: snapshot } });
+      }
+      otherClient.detach();
+      assert.equal(pushes, 0, "disconnecting leaves the shared refresh queued");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      assert.equal(pushes, 1, "one project refresh per burst");
+      const recorded =
+        controller.settings.projectHistory().find((record) => record.project.path === ws)?.sessions ?? [];
+      assert.ok(
+        recorded.some((session) => session.path === "bg.jsonl"),
+        "history still lands once",
+      );
+    } finally {
+      controller.detach();
+      await host.closeAll();
+      rmSync(ws, { recursive: true, force: true });
     }
-    otherClient.detach();
-    assert.equal(pushes, 0, "disconnecting leaves the shared refresh queued");
-    await new Promise(resolve => setTimeout(resolve, 700));
-    assert.equal(pushes, 1, "one project refresh per burst");
-    const recorded = controller.settings.projectHistory().find(record => record.project.path === ws)?.sessions ?? [];
-    assert.ok(recorded.some(session => session.path === "bg.jsonl"), "history still lands once");
-  } finally {
-    controller.detach();
-    await host.closeAll();
-    rmSync(ws, { recursive: true, force: true });
-  }
-});
+  },
+);
 
-test("the session in view writes its history once per burst and drives its row through snapshots only", { timeout: 15000 }, async t => {
-  const ws = workspace();
-  const host = new HostContext(platform);
-  const controller = new MainController(ws, platform, host);
-  try {
-    const snapshot = { session: { path: "view.jsonl", firstMessage: "in view" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
-    const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; emit?(event: unknown): void } = {
-      open: async () => {},
-      snapshot: () => snapshot,
-      state: () => ({}),
-    };
-    host.createSessionRuntime = () => runtime as never;
-    await controller.registry.open(controller.project!, null, "view.jsonl");
-    assert.ok(controller.registry.isActive(controller.registry.entry("view.jsonl")!));
-    // The host coalesces history writes even while the view streams snapshots.
-    const writes = t.mock.method(host.settings, "rememberProject");
-    let pushes = 0, snapshots = 0;
-    controller.onEvent(event => {
-      const pushed = event as { type: string; payload?: { projects?: unknown; current?: unknown } };
-      if (pushed.type !== "sessions") return;
-      if (pushed.payload?.projects) pushes++;
-      if (pushed.payload?.current) snapshots++;
-    });
-    // Every lifecycle event used to rewrite the whole history file at once.
-    for (let i = 0; i < 5; i++) {
-      runtime.emit!({ type: "agent", payload: { type: i ? "entry_appended" : "message_end", graphId: "g", branchId: "main", runId: "r" } });
-      runtime.emit!({ type: "sessions", payload: { current: snapshot } });
+test(
+  "the session in view writes its history once per burst and drives its row through snapshots only",
+  { timeout: 15000 },
+  async (t) => {
+    const ws = workspace();
+    const host = new HostContext(platform);
+    const controller = new MainController(ws, platform, host);
+    try {
+      const snapshot = {
+        session: { path: "view.jsonl", firstMessage: "in view" },
+        entries: [],
+        projection: { nodes: [] },
+      } as unknown as SessionSnapshot;
+      const runtime: {
+        open(): Promise<void>;
+        snapshot(): SessionSnapshot;
+        state(): unknown;
+        emit?(event: unknown): void;
+      } = {
+        open: async () => {},
+        snapshot: () => snapshot,
+        state: () => ({}),
+      };
+      host.createSessionRuntime = () => runtime as never;
+      await controller.registry.open(controller.project!, null, "view.jsonl");
+      assert.ok(controller.registry.isActive(controller.registry.entry("view.jsonl")!));
+      // The host coalesces history writes even while the view streams snapshots.
+      const writes = t.mock.method(host.settings, "rememberProject");
+      let pushes = 0,
+        snapshots = 0;
+      controller.onEvent((event) => {
+        const pushed = event as { type: string; payload?: { projects?: unknown; current?: unknown } };
+        if (pushed.type !== "sessions") return;
+        if (pushed.payload?.projects) pushes++;
+        if (pushed.payload?.current) snapshots++;
+      });
+      // Every lifecycle event used to rewrite the whole history file at once.
+      for (let i = 0; i < 5; i++) {
+        runtime.emit!({
+          type: "agent",
+          payload: { type: i ? "entry_appended" : "message_end", graphId: "g", branchId: "main", runId: "r" },
+        });
+        runtime.emit!({ type: "sessions", payload: { current: snapshot } });
+      }
+      assert.equal(writes.mock.callCount(), 0, "no history write inside the burst");
+      assert.equal(snapshots, 10, "the view still receives every snapshot at once");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      assert.equal(writes.mock.callCount(), 1, "one history write per burst");
+      assert.equal(pushes, 0, "the viewed session's row follows its snapshots, not a project refresh");
+      const recorded =
+        controller.settings.projectHistory().find((record) => record.project.path === ws)?.sessions ?? [];
+      assert.ok(
+        recorded.some((session) => session.path === "view.jsonl"),
+        "history lands once",
+      );
+    } finally {
+      controller.dispose();
+      rmSync(ws, { recursive: true, force: true });
     }
-    assert.equal(writes.mock.callCount(), 0, "no history write inside the burst");
-    assert.equal(snapshots, 10, "the view still receives every snapshot at once");
-    await new Promise(resolve => setTimeout(resolve, 700));
-    assert.equal(writes.mock.callCount(), 1, "one history write per burst");
-    assert.equal(pushes, 0, "the viewed session's row follows its snapshots, not a project refresh");
-    const recorded = controller.settings.projectHistory().find(record => record.project.path === ws)?.sessions ?? [];
-    assert.ok(recorded.some(session => session.path === "view.jsonl"), "history lands once");
-  } finally {
-    controller.dispose();
-    rmSync(ws, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test("a disposed entry's coalesced refresh publishes nothing", { timeout: 15000 }, async () => {
   const ws = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(ws, platform, host);
   try {
-    const snapshot = { session: { path: "bg.jsonl" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
-    const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; close(): Promise<void>; emit?(event: unknown): void } = {
+    const snapshot = {
+      session: { path: "bg.jsonl" },
+      entries: [],
+      projection: { nodes: [] },
+    } as unknown as SessionSnapshot;
+    const runtime: {
+      open(): Promise<void>;
+      snapshot(): SessionSnapshot;
+      state(): unknown;
+      close(): Promise<void>;
+      emit?(event: unknown): void;
+    } = {
       open: async () => {},
       snapshot: () => snapshot,
       state: () => ({}),
@@ -702,16 +986,16 @@ test("a disposed entry's coalesced refresh publishes nothing", { timeout: 15000 
     };
     host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "bg.jsonl");
-    controller.registry.viewProject("");   // background: refreshes are coalesced, not immediate
+    controller.registry.viewProject(""); // background: refreshes are coalesced, not immediate
     runtime.emit!({ type: "sessions", payload: { current: snapshot } });
-    await controller.registry.dispose("bg.jsonl");   // disposed inside the coalescing window
+    await controller.registry.dispose("bg.jsonl"); // disposed inside the coalescing window
 
     let pushes = 0;
-    controller.onEvent(event => {
+    controller.onEvent((event) => {
       const pushed = event as { type: string; payload?: { current?: unknown; projects?: unknown } };
       if (pushed.type === "sessions" && !pushed.payload?.current) pushes++;
     });
-    await new Promise(resolve => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 700));
 
     assert.equal(pushes, 0, "a disposed entry does not publish a stale refresh");
   } finally {
@@ -725,8 +1009,18 @@ test("quitting flushes the pending background history write", { timeout: 15000 }
   const host = new HostContext(platform);
   const controller = new MainController(ws, platform, host);
   try {
-    const snapshot = { session: { path: "late.jsonl", firstMessage: "late" }, entries: [], projection: { nodes: [] } } as unknown as SessionSnapshot;
-    const runtime: { open(): Promise<void>; snapshot(): SessionSnapshot; state(): unknown; close(): Promise<void>; emit?(event: unknown): void } = {
+    const snapshot = {
+      session: { path: "late.jsonl", firstMessage: "late" },
+      entries: [],
+      projection: { nodes: [] },
+    } as unknown as SessionSnapshot;
+    const runtime: {
+      open(): Promise<void>;
+      snapshot(): SessionSnapshot;
+      state(): unknown;
+      close(): Promise<void>;
+      emit?(event: unknown): void;
+    } = {
       open: async () => {},
       snapshot: () => snapshot,
       state: () => ({}),
@@ -735,91 +1029,140 @@ test("quitting flushes the pending background history write", { timeout: 15000 }
     host.createSessionRuntime = () => runtime as never;
     await controller.registry.open(controller.project!, null, "late.jsonl");
     controller.registry.viewProject("");
-    runtime.emit!({ type: "agent", payload: { type: "message_end", graphId: "late.jsonl", branchId: "main", runId: "r" } });
+    runtime.emit!({
+      type: "agent",
+      payload: { type: "message_end", graphId: "late.jsonl", branchId: "main", runId: "r" },
+    });
 
     await controller.closeSessions();
-    const recorded = controller.settings.projectHistory().find(record => record.project.path === ws)?.sessions ?? [];
-    assert.ok(recorded.some(session => session.path === "late.jsonl"),
-      "the coalesced write lands even when quitting inside the window");
+    const recorded = controller.settings.projectHistory().find((record) => record.project.path === ws)?.sessions ?? [];
+    assert.ok(
+      recorded.some((session) => session.path === "late.jsonl"),
+      "the coalesced write lands even when quitting inside the window",
+    );
   } finally {
     controller.dispose();
     rmSync(ws, { recursive: true, force: true });
   }
 });
 
-test("the session list and project groups carry running markers that flip back to idle", { timeout: 30000 }, async () => {
-  const first = workspace(), second = workspace();
-  const host = new HostContext(platform);
-  const controller = new MainController(first, platform, host);
-  try {
-    const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(host, faux);
-    const run = await startGatedRun(controller, faux, "marked answer");
-    await controller.invoke("agent.control", { action: "newSession" });
+test(
+  "the session list and project groups carry running markers that flip back to idle",
+  { timeout: 30000 },
+  async () => {
+    const first = workspace(),
+      second = workspace();
+    const host = new HostContext(platform);
+    const controller = new MainController(first, platform, host);
+    try {
+      const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
+      injectFaux(host, faux);
+      const run = await startGatedRun(controller, faux, "marked answer");
+      await controller.invoke("agent.control", { action: "newSession" });
 
-    const list = await controller.sessions();
-    assert.equal(list.find(session => session.path === run.path)?.running, true, "the background run is marked");
-    assert.equal(list.find(session => session.path === controller.current!.session.path)?.running, undefined);
+      const list = await controller.sessions();
+      assert.equal(list.find((session) => session.path === run.path)?.running, true, "the background run is marked");
+      assert.equal(list.find((session) => session.path === controller.current!.session.path)?.running, undefined);
 
-    controller.configure(second);
-    await controller.invoke("session.list");
-    // The run began in view, so its history write is coalesced like a background run's.
-    await until(() => Boolean(controller.projectGroups().find(record => record.project.path === first)?.sessions.some(session => session.path === run.path)));
-    const group = controller.projectGroups().find(record => record.project.path === first);
-    assert.equal(group?.sessions.find(session => session.path === run.path)?.running, true,
-      "the marker follows the session into its own project group");
+      controller.configure(second);
+      await controller.invoke("session.list");
+      // The run began in view, so its history write is coalesced like a background run's.
+      await until(() =>
+        Boolean(
+          controller
+            .projectGroups()
+            .find((record) => record.project.path === first)
+            ?.sessions.some((session) => session.path === run.path),
+        ),
+      );
+      const group = controller.projectGroups().find((record) => record.project.path === first);
+      assert.equal(
+        group?.sessions.find((session) => session.path === run.path)?.running,
+        true,
+        "the marker follows the session into its own project group",
+      );
 
-    // Rows of a project that is not in view still update when its run settles.
-    const awayRows: Array<{ path: string; running?: boolean; firstMessage?: string }> = [];
-    controller.onEvent(event => {
-      const pushed = event as { type: string; payload?: { projects?: Array<{ project: { path: string }; sessions: Array<{ path: string; running?: boolean; firstMessage?: string }> }> } };
-      if (pushed.type !== "sessions" || !pushed.payload?.projects) return;
-      const rows = pushed.payload.projects.find(record => record.project.path === first)?.sessions
-        .filter(session => session.path === run.path) ?? [];
-      awayRows.push(...rows);
-    });
+      // Rows of a project that is not in view still update when its run settles.
+      const awayRows: Array<{ path: string; running?: boolean; firstMessage?: string }> = [];
+      controller.onEvent((event) => {
+        const pushed = event as {
+          type: string;
+          payload?: {
+            projects?: Array<{
+              project: { path: string };
+              sessions: Array<{ path: string; running?: boolean; firstMessage?: string }>;
+            }>;
+          };
+        };
+        if (pushed.type !== "sessions" || !pushed.payload?.projects) return;
+        const rows =
+          pushed.payload.projects
+            .find((record) => record.project.path === first)
+            ?.sessions.filter((session) => session.path === run.path) ?? [];
+        awayRows.push(...rows);
+      });
 
-    await run.finish();
-    await until(() => awayRows.length > 0);
-    assert.ok(awayRows.some(row => row.firstMessage === "hello"),
-      "the settled row reaches the view without entering its project");
-    assert.equal((await controller.sessions()).find(session => session.path === run.path)?.running, undefined,
-      "the marker clears once the run settles");
-  } finally {
-    await controller.closeSessions();
-    controller.dispose();
-    rmSync(first, { recursive: true, force: true });
-    rmSync(second, { recursive: true, force: true });
-  }
-});
+      await run.finish();
+      await until(() => awayRows.length > 0);
+      assert.ok(
+        awayRows.some((row) => row.firstMessage === "hello"),
+        "the settled row reaches the view without entering its project",
+      );
+      assert.equal(
+        (await controller.sessions()).find((session) => session.path === run.path)?.running,
+        undefined,
+        "the marker clears once the run settles",
+      );
+    } finally {
+      await controller.closeSessions();
+      controller.dispose();
+      rmSync(first, { recursive: true, force: true });
+      rmSync(second, { recursive: true, force: true });
+    }
+  },
+);
 
-test("forgetting a local project refuses while it runs and disposes its entries otherwise", { timeout: 30000 }, async () => {
-  const first = workspace(), second = workspace();
-  const host = new HostContext(platform);
-  const controller = new MainController(first, platform, host);
-  try {
-    const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
-    injectFaux(host, faux);
-    const run = await startGatedRun(controller, faux, "kept alive by the guard");
-    controller.configure(second);
-    await controller.invoke("session.list");
+test(
+  "forgetting a local project refuses while it runs and disposes its entries otherwise",
+  { timeout: 30000 },
+  async () => {
+    const first = workspace(),
+      second = workspace();
+    const host = new HostContext(platform);
+    const controller = new MainController(first, platform, host);
+    try {
+      const faux = fauxProvider({ models: [{ id: "faux-1", name: "Faux", reasoning: false, contextWindow: 128_000 }] });
+      injectFaux(host, faux);
+      const run = await startGatedRun(controller, faux, "kept alive by the guard");
+      controller.configure(second);
+      await controller.invoke("session.list");
 
-    await assert.rejects(controller.invoke("app.forgetProject", { id: `local:${first}` }), /Stop the running sessions/);
-    assert.ok(controller.registry.entry(run.path)?.runtime, "the running entry survives the refused removal");
+      await assert.rejects(
+        controller.invoke("app.forgetProject", { id: `local:${first}` }),
+        /Stop the running sessions/,
+      );
+      assert.ok(controller.registry.entry(run.path)?.runtime, "the running entry survives the refused removal");
 
-    await run.finish();
-    await controller.invoke("app.forgetProject", { id: `local:${first}` });
-    assert.equal(controller.registry.entry(run.path), undefined, "the entry goes with the history row");
-    assert.ok(!controller.projectGroups().some(record => record.id === `local:${first}`), "the project is gone from the list");
-    await new Promise(resolve => setTimeout(resolve, 700));   // past the background coalescing window
-    assert.ok(!controller.projectGroups().some(record => record.id === `local:${first}`), "nothing writes the project back");
-  } finally {
-    await controller.closeSessions();
-    controller.dispose();
-    rmSync(first, { recursive: true, force: true });
-    rmSync(second, { recursive: true, force: true });
-  }
-});
+      await run.finish();
+      await controller.invoke("app.forgetProject", { id: `local:${first}` });
+      assert.equal(controller.registry.entry(run.path), undefined, "the entry goes with the history row");
+      assert.ok(
+        !controller.projectGroups().some((record) => record.id === `local:${first}`),
+        "the project is gone from the list",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700)); // past the background coalescing window
+      assert.ok(
+        !controller.projectGroups().some((record) => record.id === `local:${first}`),
+        "nothing writes the project back",
+      );
+    } finally {
+      await controller.closeSessions();
+      controller.dispose();
+      rmSync(first, { recursive: true, force: true });
+      rmSync(second, { recursive: true, force: true });
+    }
+  },
+);
 
 test("dispose waits for an in-flight open instead of settling it afterwards", { timeout: 30000 }, async () => {
   const ws = workspace();
@@ -828,8 +1171,12 @@ test("dispose waits for an in-flight open instead of settling it afterwards", { 
   try {
     let closed = false;
     const runtime = {
-      open: async () => { await new Promise(resolve => setTimeout(resolve, 50)); },
-      close: async () => { closed = true; },
+      open: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      },
+      close: async () => {
+        closed = true;
+      },
       state: () => ({}),
       snapshot: () => ({}) as never,
     };
@@ -842,10 +1189,17 @@ test("dispose waits for an in-flight open instead of settling it afterwards", { 
     // entry is already being closed.
     await assert.rejects(opening, /Session was closed while opening/);
 
-    assert.equal(Boolean(controller.registry.entry("in-flight.jsonl")), false, "the late open does not settle after disposal");
+    assert.equal(
+      Boolean(controller.registry.entry("in-flight.jsonl")),
+      false,
+      "the late open does not settle after disposal",
+    );
     assert.ok(closed, "the runtime the late open built is closed");
-    assert.equal(controller.registry.activeOf(projectId(controller.project!)), undefined,
-      "the disposed entry is not left as its project's view");
+    assert.equal(
+      controller.registry.activeOf(projectId(controller.project!)),
+      undefined,
+      "the disposed entry is not left as its project's view",
+    );
   } finally {
     controller.dispose();
     rmSync(ws, { recursive: true, force: true });
@@ -853,7 +1207,8 @@ test("dispose waits for an in-flight open instead of settling it afterwards", { 
 });
 
 test("forgetting a project during an in-flight open disposes the late runtime", { timeout: 30000 }, async () => {
-  const first = workspace(), second = workspace();
+  const first = workspace(),
+    second = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(first, platform, host);
   try {
@@ -861,26 +1216,35 @@ test("forgetting a project during an in-flight open disposes the late runtime", 
     injectFaux(host, faux);
     await controller.invoke("agent.control", { action: "newSession" });
     const path = controller.current!.session.path;
-    await controller.registry.dispose(path);   // the file stays behind; only the runtime goes
+    await controller.registry.dispose(path); // the file stays behind; only the runtime goes
 
     const original = host.createSessionRuntime.bind(host);
-    host.createSessionRuntime = entry => {
+    host.createSessionRuntime = (entry) => {
       const runtime = original(entry);
       const open = runtime.open.bind(runtime);
-      runtime.open = async (p: string) => { await new Promise(resolve => setTimeout(resolve, 100)); return open(p); };
+      runtime.open = async (p: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return open(p);
+      };
       return runtime;
     };
 
     const opening = assert.rejects(controller.invoke("session.open", { path }), /Session was closed while opening/);
-    await new Promise(resolve => setTimeout(resolve, 20));   // the open is registered as pending
+    await new Promise((resolve) => setTimeout(resolve, 20)); // the open is registered as pending
     controller.configure(second);
     await controller.invoke("app.forgetProject", { id: `local:${first}` });
     await opening;
 
     assert.equal(Boolean(controller.registry.entry(path)), false, "the late open goes with the history row");
-    assert.ok(!controller.projectGroups().some(record => record.id === `local:${first}`), "the project is gone from the list");
-    await new Promise(resolve => setTimeout(resolve, 700));   // past the background coalescing window
-    assert.ok(!controller.projectGroups().some(record => record.id === `local:${first}`), "nothing writes the project back");
+    assert.ok(
+      !controller.projectGroups().some((record) => record.id === `local:${first}`),
+      "the project is gone from the list",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 700)); // past the background coalescing window
+    assert.ok(
+      !controller.projectGroups().some((record) => record.id === `local:${first}`),
+      "nothing writes the project back",
+    );
   } finally {
     await controller.closeSessions();
     controller.dispose();
@@ -898,25 +1262,31 @@ test("deleting a session drains an open that is still in flight", { timeout: 150
     const path = join(dir, "pending-delete.jsonl");
     writeFileSync(path, "");
     let release!: () => void;
-    host.createSessionRuntime = entry => ({
-      open: () => new Promise<void>(resolve => { release = resolve; }),
-      snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as never,
-      state: () => ({}),
-      close: async () => {},
-    }) as never;
+    host.createSessionRuntime = (entry) =>
+      ({
+        open: () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+        snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as never,
+        state: () => ({}),
+        close: async () => {},
+      }) as never;
 
     const opening = controller.invoke("session.open", { path }).catch(() => {});
-    await new Promise(resolve => setImmediate(resolve));   // the open is registered and in flight
+    await new Promise((resolve) => setImmediate(resolve)); // the open is registered and in flight
     const deleting = controller.invoke("session.delete", { path, confirmed: true });
-    await new Promise(resolve => setImmediate(resolve));   // the delete is draining the open
+    await new Promise((resolve) => setImmediate(resolve)); // the delete is draining the open
     release();
     await deleting;
     await opening;
 
     assert.equal(existsSync(path), false, "the file is unlinked inside the disposal window");
     assert.equal(controller.registry.entry(path), undefined, "the late open never leaves an entry behind");
-    assert.ok(!controller.projectGroups().some(record =>
-      record.sessions.some(row => row.path === path)), "the deleted session stays out of every list");
+    assert.ok(
+      !controller.projectGroups().some((record) => record.sessions.some((row) => row.path === path)),
+      "the deleted session stays out of every list",
+    );
   } finally {
     await controller.closeAll();
     rmSync(ws, { recursive: true, force: true });
@@ -931,10 +1301,14 @@ test("reopening a dead cached entry cannot outlive the disposal that raced it", 
     const dir = controller.files.dir!;
     const path = join(dir, "dead-cache.jsonl");
     writeFileSync(path, "");
-    let broken = 0, release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    let closes = 0, serial = 0;
-    host.createSessionRuntime = entry => {
+    let broken = 0,
+      release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let closes = 0,
+      serial = 0;
+    host.createSessionRuntime = (entry) => {
       const id = ++serial;
       return {
         open: async () => {},
@@ -943,18 +1317,20 @@ test("reopening a dead cached entry cannot outlive the disposal that raced it", 
           return { session: { path: entry.path }, entries: [], projection: { nodes: [] } } as never;
         },
         state: () => ({}),
-        close: async () => { if (++closes === 1) await gate; },
+        close: async () => {
+          if (++closes === 1) await gate;
+        },
       } as never;
     };
 
     await controller.invoke("session.open", { path });
     assert.ok(controller.registry.entry(path), "the first open settles the entry");
 
-    broken = serial;                  // the cached runtime dies underneath the registry
+    broken = serial; // the cached runtime dies underneath the registry
     const reopening = controller.invoke("session.open", { path });
-    await new Promise(resolve => setImmediate(resolve));   // the reopen is parked draining the dead entry
+    await new Promise((resolve) => setImmediate(resolve)); // the reopen is parked draining the dead entry
     const disposing = controller.registry.disposeProject(projectId(controller.project!));
-    await new Promise(resolve => setImmediate(resolve));   // the disposal is draining the reopen
+    await new Promise((resolve) => setImmediate(resolve)); // the disposal is draining the reopen
     release();
     await disposing;
 
@@ -977,23 +1353,29 @@ test("a failed open drained by a deletion settles no read-only fallback", { time
     const path = join(dir, "failing.jsonl");
     writeFileSync(path, "");
     let failOpen!: (error: Error) => void;
-    host.createSessionRuntime = () => ({
-      open: () => new Promise<void>((_resolve, reject) => { failOpen = reject; }),
-      snapshot: () => ({ session: { path }, entries: [], projection: { nodes: [] } }) as never,
-      state: () => ({}),
-      close: async () => {},
-    }) as never;
+    host.createSessionRuntime = () =>
+      ({
+        open: () =>
+          new Promise<void>((_resolve, reject) => {
+            failOpen = reject;
+          }),
+        snapshot: () => ({ session: { path }, entries: [], projection: { nodes: [] } }) as never,
+        state: () => ({}),
+        close: async () => {},
+      }) as never;
 
-    const opening = controller.invoke("session.open", { path }).catch(error => error as Error);
-    await new Promise(resolve => setImmediate(resolve));   // the open is registered and in flight
+    const opening = controller.invoke("session.open", { path }).catch((error) => error as Error);
+    await new Promise((resolve) => setImmediate(resolve)); // the open is registered and in flight
     const deleting = controller.invoke("session.delete", { path, confirmed: true });
-    await new Promise(resolve => setImmediate(resolve));   // the delete is draining the open
+    await new Promise((resolve) => setImmediate(resolve)); // the delete is draining the open
     failOpen(new Error("graph parse failed"));
     await deleting;
 
     const failure = await opening;
-    assert.ok(/Session was closed while opening/.test(String(failure)),
-      "the drained open reports the disposal, not the parse error");
+    assert.ok(
+      /Session was closed while opening/.test(String(failure)),
+      "the drained open reports the disposal, not the parse error",
+    );
     assert.equal(controller.registry.entry(path), undefined, "no read-only fallback is settled");
   } finally {
     await controller.closeSessions();
@@ -1002,7 +1384,8 @@ test("a failed open drained by a deletion settles no read-only fallback", { time
 });
 
 test("forgetting a project during an in-flight create never resurrects it", { timeout: 15000 }, async () => {
-  const first = workspace(), second = workspace();
+  const first = workspace(),
+    second = workspace();
   const controller = new MainController(first, platform, new HostContext(platform));
   try {
     const project = controller.project!;
@@ -1010,25 +1393,32 @@ test("forgetting a project during an in-flight create never resurrects it", { ti
     const path = join(dir, "created.jsonl");
     controller.settings.rememberProject(project, []);
     let release!: () => void;
-    const gate = new Promise<string>(resolve => {
-      release = () => { writeFileSync(path, ""); resolve(path); };
+    const gate = new Promise<string>((resolve) => {
+      release = () => {
+        writeFileSync(path, "");
+        resolve(path);
+      };
     });
 
     const creating = controller.registry.create(project, dir, () => gate);
-    await new Promise(resolve => setImmediate(resolve));   // the create is registered and writing its file
+    await new Promise((resolve) => setImmediate(resolve)); // the create is registered and writing its file
     controller.configure(second);
     const forgetting = controller.invoke("app.forgetProject", { id: projectId(project) });
-    await new Promise(resolve => setImmediate(resolve));   // the forget is draining the create
+    await new Promise((resolve) => setImmediate(resolve)); // the forget is draining the create
     release();
     await forgetting;
 
     await assert.rejects(creating, /cancelled/);
     assert.equal(controller.registry.entry(path), undefined, "the cancelled create settles no entry");
-    assert.ok(!controller.projectGroups().some(record => record.id === projectId(project)),
-      "the forgotten project is not written back");
-    await new Promise(resolve => setTimeout(resolve, 700));   // past the background coalescing window
-    assert.ok(!controller.projectGroups().some(record => record.id === projectId(project)),
-      "nothing writes the project back");
+    assert.ok(
+      !controller.projectGroups().some((record) => record.id === projectId(project)),
+      "the forgotten project is not written back",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 700)); // past the background coalescing window
+    assert.ok(
+      !controller.projectGroups().some((record) => record.id === projectId(project)),
+      "nothing writes the project back",
+    );
   } finally {
     await controller.closeSessions();
     controller.dispose();
@@ -1051,8 +1441,10 @@ test("session.open never publishes a snapshot the registry no longer owns", { ti
 
     await assert.rejects(controller.invoke("session.open", { path }), /closed while opening/);
     assert.equal(controller.current, undefined, "a closed session never becomes the view");
-    assert.ok(!JSON.stringify(controller.projectGroups()).includes("gone.jsonl"),
-      "nothing is written back into the history");
+    assert.ok(
+      !JSON.stringify(controller.projectGroups()).includes("gone.jsonl"),
+      "nothing is written back into the history",
+    );
   } finally {
     controller.dispose();
     rmSync(ws, { recursive: true, force: true });
@@ -1066,13 +1458,13 @@ test("switching the view away shrinks the idle pool", { timeout: 15000 }, async 
   try {
     const runtime = { open: async () => {}, close: async () => {}, state: () => ({}), snapshot: () => ({}) as never };
     host.createSessionRuntime = () => runtime as never;
-    const live = () => ["s0", "s1", "s2", "s3", "s4", "s5", "s6"]
-      .filter(name => controller.registry.entry(`${name}.jsonl`)).length;
+    const live = () =>
+      ["s0", "s1", "s2", "s3", "s4", "s5", "s6"].filter((name) => controller.registry.entry(`${name}.jsonl`)).length;
     for (const name of ["s0", "s1", "s2", "s3", "s4", "s5", "s6"])
       await controller.registry.open(controller.project!, null, `${name}.jsonl`);
     assert.equal(live(), 5, "the idle cap holds beyond the active entry");
     controller.registry.viewProject("");
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(live(), 4, "leaving the view lets the pool shrink");
   } finally {
     await controller.closeSessions();
@@ -1087,22 +1479,30 @@ test("deletion recovery rekeys the entry to the session the runtime moved to", {
   const controller = new MainController(ws, platform, "remote-project");
   try {
     const dir = controller.files.dir!;
-    const old = join(dir, "old.jsonl"), next = join(dir, "new.jsonl");
+    const old = join(dir, "old.jsonl"),
+      next = join(dir, "new.jsonl");
     writeFileSync(old, "");
-    let pathNow = old, recovering = true;
+    let pathNow = old,
+      recovering = true;
     const snapshot = (): SessionSnapshot =>
       ({ session: { path: pathNow }, entries: [], projection: { nodes: [] } }) as never;
-    controller.createSessionRuntime = () => ({
-      get recovering() { return recovering; },
-      async open() {},
-      snapshot,
-      state: () => ({ sessionFile: pathNow }),
-      async control(input: { action: string }) {
-        if (input.action === "newSession") { pathNow = next; recovering = false; }
-        return snapshot();
-      },
-      async close() {},
-    }) as never;
+    controller.createSessionRuntime = () =>
+      ({
+        get recovering() {
+          return recovering;
+        },
+        async open() {},
+        snapshot,
+        state: () => ({ sessionFile: pathNow }),
+        async control(input: { action: string }) {
+          if (input.action === "newSession") {
+            pathNow = next;
+            recovering = false;
+          }
+          return snapshot();
+        },
+        async close() {},
+      }) as never;
     await controller.invoke("session.open", { path: old });
     const entry = controller.registry.entry(old)!;
 
@@ -1125,14 +1525,17 @@ test("a failed open closes the runtime it half-built", { timeout: 15000 }, async
   const controller = new MainController(ws, platform, host);
   try {
     let closed = false;
-    host.createSessionRuntime = () => ({
-      open: () => Promise.reject(new Error("corrupt session")),
-      snapshot: () => ({}) as never,
-      state: () => ({}),
-      close: async () => { closed = true; },
-    }) as never;
+    host.createSessionRuntime = () =>
+      ({
+        open: () => Promise.reject(new Error("corrupt session")),
+        snapshot: () => ({}) as never,
+        state: () => ({}),
+        close: async () => {
+          closed = true;
+        },
+      }) as never;
     await assert.rejects(controller.registry.open(controller.project!, null, "bad.jsonl"), /corrupt session/);
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.ok(closed, "the half-built runtime is closed, not leaked");
   } finally {
     controller.dispose();
@@ -1149,19 +1552,26 @@ test("one refused abort does not fail the stop of the remaining runs", { timeout
     const path = join(dir, "two-runs.jsonl");
     writeFileSync(path, "");
     const actions: unknown[] = [];
-    host.createSessionRuntime = () => ({
-      async open() {},
-      snapshot: () => ({ session: { path }, graph: { runs: [
-        { branchId: "a", runId: "1", status: "running" },
-        { branchId: "b", runId: "2", status: "running" },
-      ] } }) as never,
-      state: () => ({}),
-      async control(input: { action: string; runId: string }) {
-        if (input.runId === "1") throw new Error("abort refused");
-        actions.push(input);
-      },
-      async close() {},
-    }) as never;
+    host.createSessionRuntime = () =>
+      ({
+        async open() {},
+        snapshot: () =>
+          ({
+            session: { path },
+            graph: {
+              runs: [
+                { branchId: "a", runId: "1", status: "running" },
+                { branchId: "b", runId: "2", status: "running" },
+              ],
+            },
+          }) as never,
+        state: () => ({}),
+        async control(input: { action: string; runId: string }) {
+          if (input.runId === "1") throw new Error("abort refused");
+          actions.push(input);
+        },
+        async close() {},
+      }) as never;
     await controller.invoke("session.open", { path });
 
     assert.deepEqual(await controller.invoke("session.stop", { path }), { stopped: true });
@@ -1179,18 +1589,22 @@ test("changing the session directory disposes every entry before repointing the 
   const controller = new MainController(ws, platform, host);
   try {
     const dir = controller.files.dir!;
-    const a = join(dir, "a.jsonl"), b = join(dir, "b.jsonl");
+    const a = join(dir, "a.jsonl"),
+      b = join(dir, "b.jsonl");
     writeFileSync(a, "");
     writeFileSync(b, "");
     const closed: string[] = [];
-    host.createSessionRuntime = entry => ({
-      async open() {},
-      snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as never,
-      state: () => ({}),
-      async close() { closed.push(entry.path); },
-    }) as never;
+    host.createSessionRuntime = (entry) =>
+      ({
+        async open() {},
+        snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as never,
+        state: () => ({}),
+        async close() {
+          closed.push(entry.path);
+        },
+      }) as never;
     await controller.invoke("session.open", { path: a });
-    await controller.invoke("session.open", { path: b });   // the active entry is the last inserted
+    await controller.invoke("session.open", { path: b }); // the active entry is the last inserted
 
     await controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "moved" } });
 
@@ -1213,7 +1627,9 @@ test("deleting still succeeds when the viewed session file is already gone", { t
     writeFileSync(keep, "");
     controller.current = { session: { path: join(dir, "gone.jsonl") } } as never;
 
-    const result = await controller.invoke("session.delete", { path: keep, confirmed: true }) as { sessions: unknown[] };
+    const result = (await controller.invoke("session.delete", { path: keep, confirmed: true })) as {
+      sessions: unknown[];
+    };
 
     assert.equal(existsSync(keep), false, "the requested file is deleted");
     assert.ok(Array.isArray(result.sessions), "the route completes despite the missing viewed file");
@@ -1224,33 +1640,44 @@ test("deleting still succeeds when the viewed session file is already gone", { t
   }
 });
 
-test("a persisted model choice is written to the profile defaults a new session starts from", { timeout: 30000 }, async () => {
-  const ws = workspace();
-  const host = new HostContext(platform);
-  const controller = new MainController(ws, platform, host);
-  try {
-    const faux = fauxProvider({ models: [
-      { id: "faux-1", name: "Faux One", reasoning: false, contextWindow: 128_000 },
-      { id: "faux-2", name: "Faux Two", reasoning: false, contextWindow: 128_000 },
-    ] });
-    injectFaux(host, faux);
-    await controller.invoke("agent.control", { action: "newSession" });
-    // The desktop's "set as default" (Settings writes these keys directly) and
-    // the SDK's persist option are the same profile defaults: a fresh session
-    // resolves its model from exactly these (SDK sdk.js findInitialModel).
-    // (Resolving it here is not observable — the faux provider is injected
-    // after the session is built, past that resolution point.)
-    await controller.invoke("agent.control", { action: "setModel", provider: "faux", modelId: "faux-2", persist: true });
+test(
+  "a persisted model choice is written to the profile defaults a new session starts from",
+  { timeout: 30000 },
+  async () => {
+    const ws = workspace();
+    const host = new HostContext(platform);
+    const controller = new MainController(ws, platform, host);
+    try {
+      const faux = fauxProvider({
+        models: [
+          { id: "faux-1", name: "Faux One", reasoning: false, contextWindow: 128_000 },
+          { id: "faux-2", name: "Faux Two", reasoning: false, contextWindow: 128_000 },
+        ],
+      });
+      injectFaux(host, faux);
+      await controller.invoke("agent.control", { action: "newSession" });
+      // The desktop's "set as default" (Settings writes these keys directly) and
+      // the SDK's persist option are the same profile defaults: a fresh session
+      // resolves its model from exactly these (SDK sdk.js findInitialModel).
+      // (Resolving it here is not observable — the faux provider is injected
+      // after the session is built, past that resolution point.)
+      await controller.invoke("agent.control", {
+        action: "setModel",
+        provider: "faux",
+        modelId: "faux-2",
+        persist: true,
+      });
 
-    const pi = controller.settings.bundle().piGlobal;
-    assert.equal(pi.defaultProvider, "faux", "the pick is written as the profile default provider");
-    assert.equal(pi.defaultModel, "faux-2", "the pick is written as the profile default model");
-  } finally {
-    await controller.closeSessions();
-    controller.dispose();
-    rmSync(ws, { recursive: true, force: true });
-  }
-});
+      const pi = controller.settings.bundle().piGlobal;
+      assert.equal(pi.defaultProvider, "faux", "the pick is written as the profile default provider");
+      assert.equal(pi.defaultModel, "faux-2", "the pick is written as the profile default model");
+    } finally {
+      await controller.closeSessions();
+      controller.dispose();
+      rmSync(ws, { recursive: true, force: true });
+    }
+  },
+);
 
 for (const action of ["fork", "clone"] as const) {
   test(`${action} rekeys the entry to the session the runtime moved to`, { timeout: 15000 }, async () => {
@@ -1259,21 +1686,26 @@ for (const action of ["fork", "clone"] as const) {
     const controller = new MainController(ws, platform, "remote-project");
     try {
       const dir = controller.files.dir!;
-      const old = join(dir, "old.jsonl"), next = join(dir, "next.jsonl");
+      const old = join(dir, "old.jsonl"),
+        next = join(dir, "next.jsonl");
       writeFileSync(old, "");
       let pathNow = old;
       const snapshot = (): SessionSnapshot =>
         ({ session: { path: pathNow }, entries: [], projection: { nodes: [] } }) as never;
-      controller.createSessionRuntime = () => ({
-        async open() {},
-        snapshot,
-        state: () => ({ sessionFile: pathNow }),
-        async control(input: { action: string }) {
-          if (input.action === action) { pathNow = next; writeFileSync(next, ""); }
-          return snapshot();
-        },
-        async close() {},
-      }) as never;
+      controller.createSessionRuntime = () =>
+        ({
+          async open() {},
+          snapshot,
+          state: () => ({ sessionFile: pathNow }),
+          async control(input: { action: string }) {
+            if (input.action === action) {
+              pathNow = next;
+              writeFileSync(next, "");
+            }
+            return snapshot();
+          },
+          async close() {},
+        }) as never;
       await controller.invoke("session.open", { path: old });
       const entry = controller.registry.entry(old)!;
 
@@ -1298,15 +1730,21 @@ test("a cached runtime that died reopens instead of surfacing its error", { time
     const dir = controller.files.dir!;
     const path = join(dir, "dying.jsonl");
     writeFileSync(path, "");
-    let builds = 0, broken = false, needsReopen = false;
-    const snapshot = (): SessionSnapshot =>
-      ({ session: { path }, entries: [], projection: { nodes: [] } }) as never;
+    let builds = 0,
+      broken = false,
+      needsReopen = false;
+    const snapshot = (): SessionSnapshot => ({ session: { path }, entries: [], projection: { nodes: [] } }) as never;
     host.createSessionRuntime = () => {
       const instance = ++builds;
       return {
         async open() {},
-        snapshot: () => { if (instance === 1 && broken) throw new Error("runtime died"); return snapshot(); },
-        get needsReopen() { return instance === 2 && needsReopen; },
+        snapshot: () => {
+          if (instance === 1 && broken) throw new Error("runtime died");
+          return snapshot();
+        },
+        get needsReopen() {
+          return instance === 2 && needsReopen;
+        },
         state: () => ({}),
         async close() {},
       } as never;
@@ -1314,7 +1752,7 @@ test("a cached runtime that died reopens instead of surfacing its error", { time
     await controller.invoke("session.open", { path });
     broken = true;
 
-    const reopened = await controller.invoke("session.open", { path }) as SessionSnapshot;
+    const reopened = (await controller.invoke("session.open", { path })) as SessionSnapshot;
 
     assert.equal(reopened.session.path, path, "the session reopens on a fresh runtime");
     assert.equal(builds, 2, "the dead cached runtime is replaced, not reused");
@@ -1336,25 +1774,43 @@ test("a failed open never leaks a superseded winner's dead runtime error", { tim
     const dir = controller.files.dir!;
     const path = join(dir, "superseded.jsonl");
     writeFileSync(path, "");
-    host.createSessionRuntime = () => ({
-      async open() { throw new Error("launch failed"); },
-      snapshot: () => { throw new Error("runtime died"); },
-      state: () => ({}),
-      async close() {},
-    }) as never;
+    host.createSessionRuntime = () =>
+      ({
+        async open() {
+          throw new Error("launch failed");
+        },
+        snapshot: () => {
+          throw new Error("runtime died");
+        },
+        state: () => ({}),
+        async close() {},
+      }) as never;
     const pending = controller.invoke("session.open", { path });
     // Simulate the interleaving the branch guards: a concurrent open wins the
     // path with a runtime that has died by the time our failed launch's catch
     // looks the entry up again.
     controller.registry.store.settled.set(path, {
-      path, project: controller.project!, dir, lastUsed: Date.now(),
-      runtime: { async open() {}, snapshot: () => { throw new Error("runtime died"); }, state: () => ({}), async close() {} },
+      path,
+      project: controller.project!,
+      dir,
+      lastUsed: Date.now(),
+      runtime: {
+        async open() {},
+        snapshot: () => {
+          throw new Error("runtime died");
+        },
+        state: () => ({}),
+        async close() {},
+      },
     } as never);
 
-    const snapshot = await pending as SessionSnapshot;
+    const snapshot = (await pending) as SessionSnapshot;
 
-    assert.equal(snapshot.session.path, path,
-      "the failed open degrades to the read-only snapshot, not the dead winner's error");
+    assert.equal(
+      snapshot.session.path,
+      path,
+      "the failed open degrades to the read-only snapshot, not the dead winner's error",
+    );
   } finally {
     await controller.closeSessions();
     controller.dispose();
@@ -1371,8 +1827,19 @@ test("a catalog change reaches the sessions that are already open", { timeout: 3
     // A login or a custom model on the desktop re-sends the broker catalog; the
     // host applies it to the project runtime, which open sessions must follow.
     const catalog = {
-      providers: ["faux"], models: [{ provider: "faux", id: "faux-1", name: "Faux", api: "openai-completions",
-        contextWindow: 1000, maxTokens: 100, cost: {} }] };
+      providers: ["faux"],
+      models: [
+        {
+          provider: "faux",
+          id: "faux-1",
+          name: "Faux",
+          api: "openai-completions",
+          contextWindow: 1000,
+          maxTokens: 100,
+          cost: {},
+        },
+      ],
+    };
     await controller.invoke("agent.control", { action: "setBrokerProviders", ...catalog });
     await controller.invoke("agent.control", { action: "setBrokerProviders", ...catalog });
 
@@ -1390,8 +1857,14 @@ test("a custom model reaches the session that was already open", { timeout: 3000
   const ws = workspace();
   const controller = new MainController(ws, platform, new HostContext(platform));
   const definition = {
-    provider: "acme", modelId: "acme-1", name: "Acme 1", api: "openai-completions",
-    baseUrl: "https://api.acme.test/v1", contextWindow: 1000, maxTokens: 100, apiKey: "test-key",
+    provider: "acme",
+    modelId: "acme-1",
+    name: "Acme 1",
+    api: "openai-completions",
+    baseUrl: "https://api.acme.test/v1",
+    contextWindow: 1000,
+    maxTokens: 100,
+    apiKey: "test-key",
   };
   try {
     await controller.invoke("agent.control", { action: "newSession" });
@@ -1399,18 +1872,32 @@ test("a custom model reaches the session that was already open", { timeout: 3000
     await controller.invoke("agent.control", { action: "addCustomModel", ...definition });
 
     // setModel resolves in the session's own catalog copy, which the add must reach.
-    const switched = await controller.invoke("agent.control",
-      { action: "setModel", provider: "acme", modelId: "acme-1" }) as SessionSnapshot;
+    const switched = (await controller.invoke("agent.control", {
+      action: "setModel",
+      provider: "acme",
+      modelId: "acme-1",
+    })) as SessionSnapshot;
     assert.equal(switched.runtime.model?.id, "acme-1", "the open session can pick the added model");
 
     await controller.invoke("agent.control", { action: "updateCustomModel", ...definition, contextWindow: 2000 });
-    assert.equal(entry.runtime!.state().model?.contextWindow, 2000,
-      "a session running the updated model adopts the new definition");
+    assert.equal(
+      entry.runtime!.state().model?.contextWindow,
+      2000,
+      "a session running the updated model adopts the new definition",
+    );
 
-    await controller.invoke("agent.control", { action: "addCustomModels", ...definition,
-      apiKey: "", models: [{ modelId: "acme-2" }, { modelId: "acme-3" }] });
+    await controller.invoke("agent.control", {
+      action: "addCustomModels",
+      ...definition,
+      apiKey: "",
+      models: [{ modelId: "acme-2" }, { modelId: "acme-3" }],
+    });
     for (const modelId of ["acme-2", "acme-3"]) {
-      const selected = await controller.invoke("agent.control", { action: "setModel", provider: "acme", modelId }) as SessionSnapshot;
+      const selected = (await controller.invoke("agent.control", {
+        action: "setModel",
+        provider: "acme",
+        modelId,
+      })) as SessionSnapshot;
       assert.equal(selected.runtime.model?.id, modelId, "every batch model reaches an existing session");
     }
   } finally {
@@ -1438,8 +1925,8 @@ test("a junctioned project keeps one canonical history row and its running marke
 
     await controller.invoke("session.list");
     await controller.invoke("session.open", { path: run.path });
-    const group = controller.projectGroups().find(record => record.project.path === link);
-    assert.equal(group?.sessions.filter(row => row.id === id).length, 1, "history keeps one row");
+    const group = controller.projectGroups().find((record) => record.project.path === link);
+    assert.equal(group?.sessions.filter((row) => row.id === id).length, 1, "history keeps one row");
     await run.finish();
   } finally {
     await controller.closeAll();
@@ -1451,16 +1938,25 @@ test("a junctioned project keeps one canonical history row and its running marke
 test("eviction never disposes an entry that became active while it was closing another", async () => {
   const project = (id: string): ProjectInfo => ({ name: id, path: `/ws/${id}` });
   const gates = new Map<string, () => void>();
-  const registry = new SessionRegistry(new SessionStore(entry => ({
-      open: async () => {},
-      close: () => new Promise<void>(resolve => gates.set(entry.path, resolve)),
-      snapshot: () => ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as unknown as SessionSnapshot,
-      state: () => ({ sessionFile: entry.path }),
-      busy: false,
-    }) as never), () => {});
+  const registry = new SessionRegistry(
+    new SessionStore(
+      (entry) =>
+        ({
+          open: async () => {},
+          close: () => new Promise<void>((resolve) => gates.set(entry.path, resolve)),
+          snapshot: () =>
+            ({ session: { path: entry.path }, entries: [], projection: { nodes: [] } }) as unknown as SessionSnapshot,
+          state: () => ({ sessionFile: entry.path }),
+          busy: false,
+        }) as never,
+    ),
+    () => {},
+  );
   const previousLimit = process.env.PIX_MAX_LIVE_SESSIONS;
   process.env.PIX_MAX_LIVE_SESSIONS = "64";
-  const p1 = project("a"), p2 = project("b"), p3 = project("c");
+  const p1 = project("a"),
+    p2 = project("b"),
+    p3 = project("c");
   const dir = (p: ProjectInfo) => `${p.path}/.pi/sessions`;
   try {
     await registry.open(p3, dir(p3), "/ws/c/.pi/sessions/x.jsonl");
@@ -1471,7 +1967,7 @@ test("eviction never disposes an entry that became active while it was closing a
     // Shrinking the pool queues x, b, and c for eviction in one pass.
     process.env.PIX_MAX_LIVE_SESSIONS = "1";
     const opening = registry.open(p1, dir(p1), "/ws/a/.pi/sessions/e.jsonl");
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
 
     // The user switches back to p2 while x.jsonl is still closing.
     const restored = registry.viewProject(projectId(p2));
@@ -1479,9 +1975,9 @@ test("eviction never disposes an entry that became active while it was closing a
 
     gates.get("/ws/c/.pi/sessions/x.jsonl")?.();
     await opening;
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     for (const release of [...gates.values()]) release();
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
 
     assert.ok(registry.entry("/ws/b/.pi/sessions/b.jsonl"), "the restored entry survives eviction");
     assert.ok(registry.isActive(restored!), "the view keeps the entry it restored");
@@ -1498,69 +1994,99 @@ test("a newly attached client replays the owner's live progress without waiting 
   const first = new MainController(ws, platform, owner);
   let second: MainController | undefined;
   const path = join(first.files.dir!, "live.jsonl");
-  const snapshot = { session: { path }, entries: [], projection: { nodes: [], messages: [], edges: [] },
-    runtime: { isStreaming: true }, graph: { id: path, epoch: "live", revision: 1, runs: [] } } as unknown as SessionSnapshot;
-  owner.createSessionRuntime = () => ({ open: async () => snapshot, snapshot: () => snapshot,
-    state: () => ({ sessionFile: path, isStreaming: true }), close: async () => {} }) as never;
+  const snapshot = {
+    session: { path },
+    entries: [],
+    projection: { nodes: [], messages: [], edges: [] },
+    runtime: { isStreaming: true },
+    graph: { id: path, epoch: "live", revision: 1, runs: [] },
+  } as unknown as SessionSnapshot;
+  owner.createSessionRuntime = () =>
+    ({
+      open: async () => snapshot,
+      snapshot: () => snapshot,
+      state: () => ({ sessionFile: path, isStreaming: true }),
+      close: async () => {},
+    }) as never;
   try {
     await first.registry.open(first.project!, first.files.dir, path);
-    const progress: DesktopEvent = { type: "agent", payload: { type: "message_update", graphId: path, branchId: "main", runId: "run",
-      message: { role: "assistant", content: [{ type: "text", text: "Already streamed" }] } } };
+    const progress: DesktopEvent = {
+      type: "agent",
+      payload: {
+        type: "message_update",
+        graphId: path,
+        branchId: "main",
+        runId: "run",
+        message: { role: "assistant", content: [{ type: "text", text: "Already streamed" }] },
+      },
+    };
     owner.registry.entry(path)!.runtime!.emit(progress);
     first.detach();
     second = new MainController(ws, platform, owner);
     await second.registry.open(second.project!, second.files.dir, path);
     const received: unknown[] = [];
-    second.onEvent(event => { if (event.type === "agent") received.push(event); });
+    second.onEvent((event) => {
+      if (event.type === "agent") received.push(event);
+    });
     await second.invoke("session.snapshot");
     assert.deepEqual(received, [progress]);
   } finally {
-    first.detach(); second?.detach(); await owner.closeAll();
+    first.detach();
+    second?.detach();
+    await owner.closeAll();
     rmSync(ws, { recursive: true, force: true });
   }
 });
 
-test("host clients share runtimes while selection, explicit reads and detachment remain independent", { timeout: 30000 }, async () => {
-  const ws = workspace();
-  const owner = new HostContext(platform);
-  const a = new MainController(ws, platform, owner);
-  const b = new MainController(ws, platform, owner);
-  const previousLimit = process.env.PIX_MAX_LIVE_SESSIONS;
-  process.env.PIX_MAX_LIVE_SESSIONS = "1";
-  try {
-    const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 128000 }] });
-    injectFaux(owner, faux);
-    const run = await startGatedRun(a, faux, "survived client detach");
-    await b.invoke("session.open", { path: run.path });
-    assert.equal(a.registry.entry(run.path)?.runtime, b.registry.entry(run.path)?.runtime);
-    await b.invoke("agent.control", { action: "newSession" });
-    const bPath = b.current!.session.path;
-    assert.equal(a.current?.session.path, run.path);
-    const explicit = await b.invoke("session.snapshot", undefined, run.path) as SessionSnapshot;
-    assert.equal(explicit.session.path, run.path);
-    assert.equal(b.current?.session.path, bPath, "targeted reads do not select their target");
-    a.detach();
-    assert.equal(owner.registry.entry(run.path)?.runtime?.busy, true);
-    await run.finish();
-    await b.invoke("session.open", { path: run.path });
-    assert.ok(JSON.stringify(b.current).includes("survived client detach"));
-    const clone = await b.invoke("agent.control", { action: "clone" }) as SessionSnapshot;
-    assert.notEqual(clone.session.path, run.path);
-    assert.ok(owner.registry.entry(run.path)?.runtime, "cloning leaves the source runtime and lock intact");
-    assert.ok(JSON.stringify(clone).includes("survived client detach"));
-    // An idle session being viewed by another client must survive LRU eviction.
-    const c = new MainController(ws, platform, owner);
+test(
+  "host clients share runtimes while selection, explicit reads and detachment remain independent",
+  { timeout: 30000 },
+  async () => {
+    const ws = workspace();
+    const owner = new HostContext(platform);
+    const a = new MainController(ws, platform, owner);
+    const b = new MainController(ws, platform, owner);
+    const previousLimit = process.env.PIX_MAX_LIVE_SESSIONS;
+    process.env.PIX_MAX_LIVE_SESSIONS = "1";
     try {
-      await c.invoke("session.open", { path: run.path });
-      for (let i = 0; i < 4; i++) await b.invoke("agent.control", { action: "newSession" });
-      await new Promise(resolve => setImmediate(resolve));
-      assert.ok(c.registry.entry(run.path)?.runtime);
-      assert.equal(c.current?.session.path, run.path);
-    } finally { c.detach(); }
-  } finally {
-    a.detach(); b.detach(); await owner.closeAll();
-    if (previousLimit === undefined) delete process.env.PIX_MAX_LIVE_SESSIONS;
-    else process.env.PIX_MAX_LIVE_SESSIONS = previousLimit;
-    rmSync(ws, { recursive: true, force: true });
-  }
-});
+      const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 128000 }] });
+      injectFaux(owner, faux);
+      const run = await startGatedRun(a, faux, "survived client detach");
+      await b.invoke("session.open", { path: run.path });
+      assert.equal(a.registry.entry(run.path)?.runtime, b.registry.entry(run.path)?.runtime);
+      await b.invoke("agent.control", { action: "newSession" });
+      const bPath = b.current!.session.path;
+      assert.equal(a.current?.session.path, run.path);
+      const explicit = (await b.invoke("session.snapshot", undefined, run.path)) as SessionSnapshot;
+      assert.equal(explicit.session.path, run.path);
+      assert.equal(b.current?.session.path, bPath, "targeted reads do not select their target");
+      a.detach();
+      assert.equal(owner.registry.entry(run.path)?.runtime?.busy, true);
+      await run.finish();
+      await b.invoke("session.open", { path: run.path });
+      assert.ok(JSON.stringify(b.current).includes("survived client detach"));
+      const clone = (await b.invoke("agent.control", { action: "clone" })) as SessionSnapshot;
+      assert.notEqual(clone.session.path, run.path);
+      assert.ok(owner.registry.entry(run.path)?.runtime, "cloning leaves the source runtime and lock intact");
+      assert.ok(JSON.stringify(clone).includes("survived client detach"));
+      // An idle session being viewed by another client must survive LRU eviction.
+      const c = new MainController(ws, platform, owner);
+      try {
+        await c.invoke("session.open", { path: run.path });
+        for (let i = 0; i < 4; i++) await b.invoke("agent.control", { action: "newSession" });
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.ok(c.registry.entry(run.path)?.runtime);
+        assert.equal(c.current?.session.path, run.path);
+      } finally {
+        c.detach();
+      }
+    } finally {
+      a.detach();
+      b.detach();
+      await owner.closeAll();
+      if (previousLimit === undefined) delete process.env.PIX_MAX_LIVE_SESSIONS;
+      else process.env.PIX_MAX_LIVE_SESSIONS = previousLimit;
+      rmSync(ws, { recursive: true, force: true });
+    }
+  },
+);

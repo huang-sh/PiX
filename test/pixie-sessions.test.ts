@@ -11,8 +11,13 @@ const line = (value: unknown) => JSON.stringify(value) + "\n";
 const sessionFile = (id: string, text: string) =>
   line({ type: "session", version: 3, id, cwd: pixieWorkspace(), timestamp: "2026-01-01T00:00:00.000Z" }) +
   line({ type: "custom", id: `${id}-owner`, parentId: null, customType: "pixie.owner", data: {} }) +
-  line({ type: "message", id: `${id}-m1`, parentId: `${id}-owner`, timestamp: "2026-01-01T00:00:01.000Z",
-    message: { role: "user", content: text, timestamp: 1 } });
+  line({
+    type: "message",
+    id: `${id}-m1`,
+    parentId: `${id}-owner`,
+    timestamp: "2026-01-01T00:00:01.000Z",
+    message: { role: "user", content: text, timestamp: 1 },
+  });
 
 /** A runtime whose subprocess is mocked out: no boot, no monitor, scripted RPC. */
 function fixture(t: TestContext, files: Array<{ name: string; id: string; text: string; modified: Date }>) {
@@ -29,7 +34,10 @@ function fixture(t: TestContext, files: Array<{ name: string; id: string; text: 
     paths.set(file.id, path);
   }
   const events: DesktopEvent[] = [];
-  const runtime = new PixieRuntime(event => events.push(event), () => ({}));
+  const runtime = new PixieRuntime(
+    (event) => events.push(event),
+    () => ({}),
+  );
   t.after(async () => {
     await runtime.close();
     if (previous === undefined) delete process.env.PIX_HOME;
@@ -41,16 +49,19 @@ function fixture(t: TestContext, files: Array<{ name: string; id: string; text: 
   return { runtime, events, paths, dir };
 }
 
-test("sessions lists conversations newest first and marks the live one", async t => {
+test("sessions lists conversations newest first and marks the live one", async (t) => {
   const { runtime, paths } = fixture(t, [
     { name: "older.jsonl", id: "older", text: "older prompt", modified: new Date("2026-01-01T00:00:00Z") },
     { name: "newer.jsonl", id: "newer", text: "newer prompt", modified: new Date("2026-01-02T00:00:00Z") },
   ]);
   // Without a live process there is nothing to mark active.
-  assert.deepEqual((await runtime.sessions()).map(row => [row.id, row.active]), [
-    ["newer", undefined],
-    ["older", undefined],
-  ]);
+  assert.deepEqual(
+    (await runtime.sessions()).map((row) => [row.id, row.active]),
+    [
+      ["newer", undefined],
+      ["older", undefined],
+    ],
+  );
   assert.equal((await runtime.sessions())[0]!.firstMessage, "newer prompt");
 
   // A live process marks its own session file.
@@ -63,15 +74,20 @@ test("sessions lists conversations newest first and marks the live one", async t
   const rows = await runtime.sessions();
   // The listing degrades to unmarked rows quickly when the subprocess wedges.
   assert.deepEqual(requests, [[{ type: "get_state" }, 2_000]]);
-  assert.equal(rows.find(row => row.id === "older")!.active, true);
-  assert.equal(rows.find(row => row.id === "newer")!.active, undefined);
+  assert.equal(rows.find((row) => row.id === "older")!.active, true);
+  assert.equal(rows.find((row) => row.id === "newer")!.active, undefined);
 });
 
-test("switchSession repoints the runtime at a listed conversation", async t => {
+test("switchSession repoints the runtime at a listed conversation", async (t) => {
   const { runtime, paths, events } = fixture(t, [
     { name: "a.jsonl", id: "aaaa1111", text: "first prompt", modified: new Date("2026-01-01T00:00:00Z") },
   ]);
-  const marker = { session: { path: paths.get("aaaa1111")! }, entries: [], projection: { messages: [], nodes: [] }, runtime: {} };
+  const marker = {
+    session: { path: paths.get("aaaa1111")! },
+    entries: [],
+    projection: { messages: [], nodes: [] },
+    runtime: {},
+  };
   t.mock.method(runtime as any, "snapshot", async () => marker);
   const requests: unknown[] = [];
   Object.defineProperty(runtime["rpc"], "running", { get: () => true });
@@ -87,7 +103,7 @@ test("switchSession repoints the runtime at a listed conversation", async t => {
   assert.equal(runtime.busy, false);
 });
 
-test("returning to the restored conversation's project keeps the same chat and restores its tools", async t => {
+test("returning to the restored conversation's project keeps the same chat and restores its tools", async (t) => {
   const { runtime, paths, events } = fixture(t, [
     { name: "a.jsonl", id: "a-chat", text: "first prompt", modified: new Date("2026-01-01T00:00:00Z") },
   ]);
@@ -99,11 +115,26 @@ test("returning to the restored conversation's project keeps the same chat and r
   t.mock.method(runtime["rpc"], "request", async ({ type }: { type: string }) => {
     requests.push(type);
     if (type === "new_session") active = "new-chat";
-    if (type === "get_entries") return { entries: active === "a-chat" ? [{
-      type: "message", id: "system", parentId: null, timestamp: "2026-01-01T00:00:00.000Z",
-      message: { role: "system", content: "", timestamp: 0,
-        sections: { project_host: "<project_host>\nlocal\n</project_host>", cwd: "<cwd>\n/a\n</cwd>" } },
-    }] : [] };
+    if (type === "get_entries")
+      return {
+        entries:
+          active === "a-chat"
+            ? [
+                {
+                  type: "message",
+                  id: "system",
+                  parentId: null,
+                  timestamp: "2026-01-01T00:00:00.000Z",
+                  message: {
+                    role: "system",
+                    content: "",
+                    timestamp: 0,
+                    sections: { project_host: "<project_host>\nlocal\n</project_host>", cwd: "<cwd>\n/a\n</cwd>" },
+                  },
+                },
+              ]
+            : [],
+      };
     return { sessionId: active, sessionFile: path };
   });
   assert.ok((await runtime.switchSession(path)).toolWarning);
@@ -124,11 +155,14 @@ test("returning to the restored conversation's project keeps the same chat and r
   assert.equal((await runtime.ensure()).session.id, "new-chat");
 });
 
-test("a busy Pixie defers host changes and opens only the final project's session", async t => {
+test("a busy Pixie defers host changes and opens only the final project's session", async (t) => {
   const { runtime, events } = fixture(t, []);
   const path = "/srv/project";
-  const select = (host: string) => runtime.selectProject({ name: "project", path, remote: { kind: "ssh", host } },
-    { memory: async () => `Archive on ${host}` });
+  const select = (host: string) =>
+    runtime.selectProject(
+      { name: "project", path, remote: { kind: "ssh", host } },
+      { memory: async () => `Archive on ${host}` },
+    );
   select("first");
   Object.defineProperty(runtime["rpc"], "running", { get: () => true });
   const requests: string[] = [];
@@ -143,14 +177,19 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
   assert.deepEqual(requests, []);
   runtime["sending"] = false;
   await runtime["checkTasks"]();
-  assert.equal(requests.filter(type => type === "new_session").length, 1);
-  assert.equal(events.filter(event => event.type === "pixie").length, 1);
-  assert.deepEqual(await runtime["rpc"]["platform"].projectContext?.(), { cwd: path, host: "ssh:third", memory: "Archive on third" });
+  assert.equal(requests.filter((type) => type === "new_session").length, 1);
+  assert.equal(events.filter((event) => event.type === "pixie").length, 1);
+  assert.deepEqual(await runtime["rpc"]["platform"].projectContext?.(), {
+    cwd: path,
+    host: "ssh:third",
+    memory: "Archive on third",
+  });
 });
 
-test("another window's project change waits for the active turn and rejects a stale follow-up", async t => {
+test("another window's project change waits for the active turn and rejects a stale follow-up", async (t) => {
   const { runtime, events } = fixture(t, []);
-  const a = {}, b = {};
+  const a = {},
+    b = {};
   runtime.selectProject({ name: "A", path: "/a" }, { memory: async () => "A", view: a });
   Object.defineProperty(runtime["rpc"], "running", { get: () => true });
   const requests: string[] = [];
@@ -159,22 +198,28 @@ test("another window's project change waits for the active turn and rejects a st
     return type === "get_entries" ? { entries: [] } : { sessionId: "b-chat" };
   });
   runtime["sending"] = true;
-  runtime.selectProject({ name: "B", path: "/b" }, { memory: async () => "B", view: b, switched: true, viewChange: true });
+  runtime.selectProject(
+    { name: "B", path: "/b" },
+    { memory: async () => "B", view: b, switched: true, viewChange: true },
+  );
   assert.equal((await runtime["rpc"]["platform"].projectContext?.())?.cwd, "/a");
   runtime["sending"] = false;
   await runtime["checkTasks"]();
   await runtime.ensure();
-  assert.ok(events.some(event => event.type === "pixie" && (event.payload as { type: string }).type === "snapshot"));
+  assert.ok(events.some((event) => event.type === "pixie" && (event.payload as { type: string }).type === "snapshot"));
   assert.equal((await runtime["rpc"]["platform"].projectContext?.())?.cwd, "/b");
   await assert.rejects(runtime.send({ text: "follow-up", expectedSessionId: "a-chat" }), /conversation changed/);
   assert.ok(!requests.includes("prompt"));
 });
 
-test("listings follow file changes: edited summaries re-read, deleted files dropped", async t => {
+test("listings follow file changes: edited summaries re-read, deleted files dropped", async (t) => {
   const { runtime, paths, dir } = fixture(t, [
     { name: "a.jsonl", id: "aaaa1111", text: "first prompt", modified: new Date("2026-01-01T00:00:00Z") },
   ]);
-  assert.deepEqual((await runtime.sessions()).map(row => row.firstMessage), ["first prompt"]);
+  assert.deepEqual(
+    (await runtime.sessions()).map((row) => row.firstMessage),
+    ["first prompt"],
+  );
 
   // A rewrite with a newer mtime must invalidate the cached summary.
   const later = new Date("2026-01-03T00:00:00Z");
@@ -189,12 +234,18 @@ test("listings follow file changes: edited summaries re-read, deleted files drop
   const second = join(dir, "b.jsonl");
   writeFileSync(second, sessionFile("bbbb2222", "second prompt"));
   utimesSync(second, newest, newest);
-  assert.deepEqual((await runtime.sessions()).map(row => row.id), ["bbbb2222", "aaaa1111"]);
+  assert.deepEqual(
+    (await runtime.sessions()).map((row) => row.id),
+    ["bbbb2222", "aaaa1111"],
+  );
   rmSync(paths.get("aaaa1111")!);
-  assert.deepEqual((await runtime.sessions()).map(row => row.id), ["bbbb2222"]);
+  assert.deepEqual(
+    (await runtime.sessions()).map((row) => row.id),
+    ["bbbb2222"],
+  );
 });
 
-test("switchSession refuses files outside Pixie's session dirs and busy runtimes", async t => {
+test("switchSession refuses files outside Pixie's session dirs and busy runtimes", async (t) => {
   const { runtime } = fixture(t, [
     { name: "a.jsonl", id: "aaaa1111", text: "first prompt", modified: new Date("2026-01-01T00:00:00Z") },
   ]);
@@ -204,18 +255,39 @@ test("switchSession refuses files outside Pixie's session dirs and busy runtimes
 });
 
 /** The sections a conversation's prompt recorded for its project. */
-const recorded = (id: string, cwd: string, host: string) => line({
-  type: "message", id: `${id}-prompt`, parentId: null, timestamp: "2026-01-01T00:00:02.000Z",
-  message: { role: "system", timestamp: 0, sections: {
-    cwd: `<cwd>\n${cwd}\n</cwd>`, project_host: `<project_host>\n${host}\n</project_host>` } },
-});
+const recorded = (id: string, cwd: string, host: string) =>
+  line({
+    type: "message",
+    id: `${id}-prompt`,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:02.000Z",
+    message: {
+      role: "system",
+      timestamp: 0,
+      sections: {
+        cwd: `<cwd>\n${cwd}\n</cwd>`,
+        project_host: `<project_host>\n${host}\n</project_host>`,
+      },
+    },
+  });
 
-test("sessions name each conversation's recorded project and flag the ones from elsewhere", async t => {
-  const modified = { remote: new Date("2026-01-01T00:00:00Z"), bare: new Date("2026-01-01T12:00:00Z"),
-    own: new Date("2026-01-02T00:00:00Z"), other: new Date("2026-01-03T00:00:00Z") };
-  const { runtime, paths } = fixture(t, Object.entries(modified).map(([id, date]) => ({ name: `${id}.jsonl`, id, text: `${id} prompt`, modified: date })));
-  const prompts: Array<[string, string, string]> = [["remote", "/srv/app", "wsl:Ubuntu"], ["bare", pixieWorkspace(), "none"],
-    ["own", "/work/app", "local"], ["other", "/elsewhere/app", "local"]];
+test("sessions name each conversation's recorded project and flag the ones from elsewhere", async (t) => {
+  const modified = {
+    remote: new Date("2026-01-01T00:00:00Z"),
+    bare: new Date("2026-01-01T12:00:00Z"),
+    own: new Date("2026-01-02T00:00:00Z"),
+    other: new Date("2026-01-03T00:00:00Z"),
+  };
+  const { runtime, paths } = fixture(
+    t,
+    Object.entries(modified).map(([id, date]) => ({ name: `${id}.jsonl`, id, text: `${id} prompt`, modified: date })),
+  );
+  const prompts: Array<[string, string, string]> = [
+    ["remote", "/srv/app", "wsl:Ubuntu"],
+    ["bare", pixieWorkspace(), "none"],
+    ["own", "/work/app", "local"],
+    ["other", "/elsewhere/app", "local"],
+  ];
   for (const [id, cwd, host] of prompts) {
     appendFileSync(paths.get(id)!, recorded(id, cwd, host));
     utimesSync(paths.get(id)!, modified[id as keyof typeof modified], modified[id as keyof typeof modified]);
@@ -224,20 +296,29 @@ test("sessions name each conversation's recorded project and flag the ones from 
   // The project in view decides which conversations are its own; a prompt
   // recorded without a project names none.
   runtime.selectProject({ name: "app", path: "/work/app" }, { memory: async () => "" });
-  assert.deepEqual((await runtime.sessions()).map(row => [row.id, row.project, row.foreign]), [
-    ["other", { id: "local:/elsewhere/app", name: "app", cwd: "/elsewhere/app" }, true],
-    ["own", { id: "local:/work/app", name: "app", cwd: "/work/app" }, undefined],
-    ["bare", undefined, true],
-    ["remote", { id: "wsl:Ubuntu:/srv/app", name: "app", cwd: "/srv/app" }, true],
-  ]);
+  assert.deepEqual(
+    (await runtime.sessions()).map((row) => [row.id, row.project, row.foreign]),
+    [
+      ["other", { id: "local:/elsewhere/app", name: "app", cwd: "/elsewhere/app" }, true],
+      ["own", { id: "local:/work/app", name: "app", cwd: "/work/app" }, undefined],
+      ["bare", undefined, true],
+      ["remote", { id: "wsl:Ubuntu:/srv/app", name: "app", cwd: "/srv/app" }, true],
+    ],
+  );
   // The files did not change between listings, only the project in view did.
   runtime.selectProject(null, { memory: async () => "" });
-  assert.deepEqual((await runtime.sessions()).map(row => [row.id, row.foreign]), [
-    ["other", true], ["own", true], ["bare", undefined], ["remote", true],
-  ]);
+  assert.deepEqual(
+    (await runtime.sessions()).map((row) => [row.id, row.foreign]),
+    [
+      ["other", true],
+      ["own", true],
+      ["bare", undefined],
+      ["remote", true],
+    ],
+  );
 });
 
-test("renameSession names the conversation the worker holds through it, and an idle one on disk", async t => {
+test("renameSession names the conversation the worker holds through it, and an idle one on disk", async (t) => {
   const { runtime, paths, events } = fixture(t, [
     { name: "live.jsonl", id: "live", text: "live prompt", modified: new Date("2026-01-01T00:00:00Z") },
     { name: "idle.jsonl", id: "idle", text: "idle prompt", modified: new Date("2026-01-02T00:00:00Z") },
@@ -259,11 +340,17 @@ test("renameSession names the conversation the worker holds through it, and an i
   // An idle file gets the rename appended, where the next listing reads it.
   assert.equal(await runtime.renameSession(paths.get("idle")!, "Named idle"), undefined);
   assert.deepEqual(requests.slice(2), [{ type: "get_state" }]);
-  assert.deepEqual(Object.fromEntries((await runtime.sessions()).map(row => [row.id, row.name])), { live: undefined, idle: "Named idle" });
+  assert.deepEqual(Object.fromEntries((await runtime.sessions()).map((row) => [row.id, row.name])), {
+    live: undefined,
+    idle: "Named idle",
+  });
   assert.equal(runtime.busy, false);
 
   await assert.rejects(runtime.renameSession(paths.get("idle")!, " \n "), /cannot be empty/);
-  await assert.rejects(runtime.renameSession(join(tmpdir(), "elsewhere.jsonl"), "Name"), /Not a saved Pixie conversation/);
+  await assert.rejects(
+    runtime.renameSession(join(tmpdir(), "elsewhere.jsonl"), "Name"),
+    /Not a saved Pixie conversation/,
+  );
   runtime["lifecycle"] = true;
   await assert.rejects(runtime.renameSession(paths.get("idle")!, "Name"), /changing conversations/);
   runtime["lifecycle"] = false;
@@ -272,7 +359,7 @@ test("renameSession names the conversation the worker holds through it, and an i
   runtime["followUp"] = undefined;
 });
 
-test("deleteSession drops one conversation with its follow-ups, moving a worker that holds it", async t => {
+test("deleteSession drops one conversation with its follow-ups, moving a worker that holds it", async (t) => {
   const { runtime, paths, events } = fixture(t, [
     { name: "live.jsonl", id: "live", text: "live prompt", modified: new Date("2026-01-02T00:00:00Z") },
     { name: "idle.jsonl", id: "idle", text: "idle prompt", modified: new Date("2026-01-01T00:00:00Z") },
@@ -309,13 +396,19 @@ test("deleteSession drops one conversation with its follow-ups, moving a worker 
   assert.equal(existsSync(paths.get("live")!), false);
   assert.equal(existsSync(paths.get("live")! + ".canvas"), false);
   assert.equal(existsSync(pointer), false, "nothing may restore the deleted conversation");
-  assert.deepEqual((await runtime.sessions()).map(row => row.id), ["idle"]);
+  assert.deepEqual(
+    (await runtime.sessions()).map((row) => row.id),
+    ["idle"],
+  );
   assert.equal(runtime.tasks.ownsCanvas("idle", canvas.projectId, canvas.sessionPath), true);
   assert.equal(runtime.busy, false);
 
   // An idle conversation goes without disturbing the worker.
   assert.equal(await runtime.deleteSession(paths.get("idle")!), undefined);
-  assert.deepEqual(requests.filter(type => type !== "get_state"), ["new_session"]);
+  assert.deepEqual(
+    requests.filter((type) => type !== "get_state"),
+    ["new_session"],
+  );
   assert.equal(existsSync(paths.get("idle")! + ".canvas"), false);
   assert.equal(runtime.tasks.ownsCanvas("idle", canvas.projectId, canvas.sessionPath), false);
   assert.deepEqual(await runtime.sessions(), []);

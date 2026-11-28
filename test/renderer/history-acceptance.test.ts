@@ -20,16 +20,33 @@ function summary(path: string, name?: string, firstMessage = "Hello"): SessionSu
 function snapshot(path: string): SessionSnapshot {
   const entries = [
     { type: "message", id: "u1", parentId: null, timestamp: "2026-01-01", message: { role: "user", content: "first" } },
-    { type: "message", id: "a1", parentId: "u1", timestamp: "2026-01-01", message: { role: "assistant", content: "answer" } },
+    {
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      timestamp: "2026-01-01",
+      message: { role: "assistant", content: "answer" },
+    },
   ];
   return {
     session: { id: path, path, cwd: ".", created: "", modified: "", messageCount: 2, firstMessage: "first" },
     entries,
     projection: projectSession(entries as never, "a1"),
     graph: { id: path, epoch: "epoch", revision: 1, runs: [], recoveredInputs: [] },
-    runtime: { available: true, model: null, thinkingLevel: "off", availableThinkingLevels: [], isStreaming: false,
-      isCompacting: false, isRetrying: false, autoCompactionEnabled: true, autoRetryEnabled: true,
-      steeringMode: "all", followUpMode: "all", pendingMessageCount: 0 },
+    runtime: {
+      available: true,
+      model: null,
+      thinkingLevel: "off",
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      isRetrying: false,
+      autoCompactionEnabled: true,
+      autoRetryEnabled: true,
+      steeringMode: "all",
+      followUpMode: "all",
+      pendingMessageCount: 0,
+    },
   } as unknown as SessionSnapshot;
 }
 
@@ -117,7 +134,8 @@ describe("lock sealing after irreversible ops", () => {
     const view = snapshot("s1");
     store.current = view;
     lib.mockImplementation(async (_route, input) =>
-      (input as { action?: string }).action === "deleteNode" ? view : {});
+      (input as { action?: string }).action === "deleteNode" ? view : {},
+    );
     await store.deleteNode("a1");
     expect(history.history.entries[1]?.kind).toBe("deleteTurn");
 
@@ -133,15 +151,22 @@ describe("rapid consecutive undo (⌘Z mash)", () => {
   it("four un-awaited undos each run exactly once and redo walks them all back", async () => {
     const { history } = await boot();
     // Microtask deferral keeps the walk concurrency deterministic.
-    const undo = vi.fn(async () => { await Promise.resolve(); return true; });
-    const redo = vi.fn(async () => { await Promise.resolve(); return true; });
-    for (let i = 0; i < 4; i += 1)
-      history.track({ kind: "pin", label: "Pin", undo, redo });
+    const undo = vi.fn(async () => {
+      await Promise.resolve();
+      return true;
+    });
+    const redo = vi.fn(async () => {
+      await Promise.resolve();
+      return true;
+    });
+    for (let i = 0; i < 4; i += 1) history.track({ kind: "pin", label: "Pin", undo, redo });
     expect(history.history.cursor).toBe(4);
 
     const results = await Promise.all([
-      history.undoSteps(1), history.undoSteps(1),
-      history.undoSteps(1), history.undoSteps(1),
+      history.undoSteps(1),
+      history.undoSteps(1),
+      history.undoSteps(1),
+      history.undoSteps(1),
     ]);
     expect(results).toEqual([true, true, true, true]);
     expect(undo).toHaveBeenCalledTimes(4); // exactly once per entry
@@ -158,19 +183,36 @@ describe("rapid consecutive undo (⌘Z mash)", () => {
     try {
       const { history } = await boot();
       let release!: () => void;
-      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       const calls: string[] = [];
 
       // B (newest) undo is gated; A undo resolves immediately.
       history.track({
-        kind: "pin", label: "A",
-        undo: async () => { calls.push("undo:A"); return true; },
-        redo: async () => { calls.push("redo:A"); return true; },
+        kind: "pin",
+        label: "A",
+        undo: async () => {
+          calls.push("undo:A");
+          return true;
+        },
+        redo: async () => {
+          calls.push("redo:A");
+          return true;
+        },
       });
       history.track({
-        kind: "pin", label: "B",
-        undo: async () => { calls.push("undo:B"); await gate; return true; },
-        redo: async () => { calls.push("redo:B"); return true; },
+        kind: "pin",
+        label: "B",
+        undo: async () => {
+          calls.push("undo:B");
+          await gate;
+          return true;
+        },
+        redo: async () => {
+          calls.push("redo:B");
+          return true;
+        },
       });
       expect(history.history.cursor).toBe(2);
 
@@ -179,9 +221,16 @@ describe("rapid consecutive undo (⌘Z mash)", () => {
       const first = history.undoSteps(1);
       const second = history.undoSteps(1);
       const fresh = history.track({
-        kind: "pin", label: "C",
-        undo: async () => { calls.push("undo:C"); return true; },
-        redo: async () => { calls.push("redo:C"); return true; },
+        kind: "pin",
+        label: "C",
+        undo: async () => {
+          calls.push("undo:C");
+          return true;
+        },
+        redo: async () => {
+          calls.push("redo:C");
+          return true;
+        },
       });
       expect(history.history.busy).toBe(true);
       expect(calls).toEqual([]); // B suspended at the gate, nothing else ran
@@ -205,7 +254,9 @@ describe("rapid consecutive undo (⌘Z mash)", () => {
 describe("panel click-to-jump integration", () => {
   let wrapper: ReturnType<typeof mount<HistoryPanel>>;
 
-  beforeEach(() => { vi.useFakeTimers(); });
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
 
   afterEach(async () => {
     wrapper?.unmount();
@@ -224,8 +275,8 @@ describe("panel click-to-jump integration", () => {
     const { history: h, store } = await boot();
     store.sessions = [summary("s1", "My Sesh")];
     lib.mockResolvedValue({ projects: [] });
-    await store.pin("s1", true);             // idx0 pin
-    await store.archiveSession("s1", true);  // idx1 archive (newest)
+    await store.pin("s1", true); // idx0 pin
+    await store.archiveSession("s1", true); // idx1 archive (newest)
     expect(h.history.cursor).toBe(2);
 
     h.togglePanel();
@@ -244,9 +295,9 @@ describe("panel click-to-jump integration", () => {
     const { history: h, store } = await boot();
     store.sessions = [summary("s1", "My Sesh")];
     lib.mockResolvedValue({ projects: [] });
-    await store.pin("s1", true);        // idx0
-    await store.pin("s1", false);       // idx1 (unpin) — newest
-    await h.undoSteps(1);               // cursor 1: idx1 undone
+    await store.pin("s1", true); // idx0
+    await store.pin("s1", false); // idx1 (unpin) — newest
+    await h.undoSteps(1); // cursor 1: idx1 undone
     expect(h.history.cursor).toBe(1);
 
     h.togglePanel();
@@ -265,10 +316,10 @@ describe("panel click-to-jump integration", () => {
     const { history: h, store } = await boot();
     store.sessions = [summary("s1", "My Sesh")];
     lib.mockResolvedValue({ projects: [] });
-    await store.pin("s1", true);        // idx0 pin
+    await store.pin("s1", true); // idx0 pin
     store.current = snapshot("s1");
     lib.mockResolvedValue({});
-    await store.prompt("hi");           // idx1 sendPrompt lock
+    await store.prompt("hi"); // idx1 sendPrompt lock
     expect(h.lockIndex()).toBe(1);
 
     h.togglePanel();
@@ -291,26 +342,29 @@ describe("panel click-to-jump integration", () => {
 describe("depth/lock invariants", () => {
   it("undoDepth, redoDepth, and lockIndex agree with entries and cursor", async () => {
     const { history } = await boot();
-    const u = (id: string) => history.track({
-      kind: "pin", label: id,
-      undo: async () => true, redo: async () => true,
-    });
-    u("u0");                    // idx0 undoable
+    const u = (id: string) =>
+      history.track({
+        kind: "pin",
+        label: id,
+        undo: async () => true,
+        redo: async () => true,
+      });
+    u("u0"); // idx0 undoable
     history.trackEvent({ kind: "sendPrompt", label: "lock" }); // idx1 lock
-    u("u1");                    // idx2 undoable
-    u("u2");                    // idx3 undoable
+    u("u1"); // idx2 undoable
+    u("u2"); // idx3 undoable
 
     // All applied.
     expect(history.history.entries).toHaveLength(4);
     expect(history.history.cursor).toBe(4);
-    expect(history.undoDepth()).toBe(2);  // u2,u1 above the lock
+    expect(history.undoDepth()).toBe(2); // u2,u1 above the lock
     expect(history.redoDepth()).toBe(0);
     expect(history.lockIndex()).toBe(1);
 
     // Partial undo above the lock.
     await history.undoSteps(2); // undoes u2 (idx3) and u1 (idx2)
     expect(history.history.cursor).toBe(2);
-    expect(history.undoDepth()).toBe(0);  // the cursor edge is the lock
+    expect(history.undoDepth()).toBe(0); // the cursor edge is the lock
     expect(history.redoDepth()).toBe(2);
     expect(history.lockIndex()).toBe(1);
 

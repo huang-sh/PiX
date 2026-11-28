@@ -9,15 +9,38 @@ import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 const previewBefore = new Set<CanvasCommand["action"]>([
-  "select", "openPanel", "compose", "send", "submit", "retry", "viewport", "center", "tidy",
+  "select",
+  "openPanel",
+  "compose",
+  "send",
+  "submit",
+  "retry",
+  "viewport",
+  "center",
+  "tidy",
 ]);
 const previewAfter = new Set<CanvasCommand["action"]>([
-  "openSession", "highlight", "draft", "label", "delete", "recover", "search", "filter", "move", "minimap",
+  "openSession",
+  "highlight",
+  "draft",
+  "label",
+  "delete",
+  "recover",
+  "search",
+  "filter",
+  "move",
+  "minimap",
 ]);
 
 export interface CanvasView {
   context(): string;
-  draft(): { visible: boolean; parentId: string | null; state: ComposerDraft; model?: RuntimeModel | null; thinkingLevel: string };
+  draft(): {
+    visible: boolean;
+    parentId: string | null;
+    state: ComposerDraft;
+    model?: RuntimeModel | null;
+    thinkingLevel: string;
+  };
   viewport(): { x: number; y: number; zoom: number } | undefined;
   positions(): Array<{ id: string; x: number; y: number }>;
   filter(): GraphFilter;
@@ -44,70 +67,136 @@ export interface CanvasView {
 
 /** Agent and pointer actions share the actual canvas/store operations. */
 export function createCanvasActions(view: CanvasView) {
-  const session = useSessionStore(), layout = useLayoutStore(), settings = useSettingsStore(), workspace = useWorkspaceStore();
-  const chatColumns = () => layout.mode === "canvas" ? layout.chatColumns : [];
+  const session = useSessionStore(),
+    layout = useLayoutStore(),
+    settings = useSettingsStore(),
+    workspace = useWorkspaceStore();
+  const chatColumns = () => (layout.mode === "canvas" ? layout.chatColumns : []);
   function showPreview() {
     if (layout.mode === "pixie" && !layout.pixiePreviewOpen) layout.setPixiePreviewOpen(true);
   }
-  const nodeSummary = (node: GraphNode) => ({ id: node.id, parentId: node.parentId, title: node.title,
-    label: node.label, preview: node.preview.slice(0, 240), ...(node.preview.length > 240 ? { previewTruncated: true } : {}),
-    running: node.running, hasError: node.hasError,
-    forkable: node.forkable, continuable: node.continuable });
+  const nodeSummary = (node: GraphNode) => ({
+    id: node.id,
+    parentId: node.parentId,
+    title: node.title,
+    label: node.label,
+    preview: node.preview.slice(0, 240),
+    ...(node.preview.length > 240 ? { previewTruncated: true } : {}),
+    running: node.running,
+    hasError: node.hasError,
+    forkable: node.forkable,
+    continuable: node.continuable,
+  });
   function scope() {
     const current = session.current;
-    return { context: view.context(), project: workspace.project,
+    return {
+      context: view.context(),
+      project: workspace.project,
       session: current ? { id: current.session.id, path: current.session.path } : null,
-      available: current?.runtime.available ?? false };
+      available: current?.runtime.available ?? false,
+    };
   }
   function draftSummary() {
     const draft = view.draft();
-    return { visible: draft.visible, parentId: draft.parentId, text: draft.state.text,
-      imageCount: draft.state.images.length, busy: draft.state.busy, error: draft.state.error,
+    return {
+      visible: draft.visible,
+      parentId: draft.parentId,
+      text: draft.state.text,
+      imageCount: draft.state.images.length,
+      busy: draft.state.busy,
+      error: draft.state.error,
       model: draft.model ? { provider: draft.model.provider, id: draft.model.id } : draft.model,
-      thinkingLevel: draft.thinkingLevel, promptOverride: draft.state.promptOverride };
+      thinkingLevel: draft.thinkingLevel,
+      promptOverride: draft.state.promptOverride,
+    };
   }
   function inspect(command: CanvasCommand) {
-    const current = session.current, nodes = current?.projection.nodes ?? [];
-    const offset = command.offset ?? 0, limit = command.limit ?? 40;
+    const current = session.current,
+      nodes = current?.projection.nodes ?? [];
+    const offset = command.offset ?? 0,
+      limit = command.limit ?? 40;
     const include = new Set(command.include);
     return {
-      ...scope(), selectedNodeId: session.highlightedNode || session.focusedNode,
+      ...scope(),
+      selectedNodeId: session.highlightedNode || session.focusedNode,
       nodes: nodes.slice(offset, offset + limit).map(nodeSummary),
-      totalNodes: nodes.length, offset, nextOffset: offset + limit < nodes.length ? offset + limit : null,
-      runs: current?.graph?.runs.filter(run => run.nodeId || run.runId || run.error || run.status !== "idle")
-        .map(run => ({ nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null), status: run.status,
-          error: run.error, ...(include.has("queue") ? { queuedMessages: run.runtime?.queuedMessages } : {}) })),
+      totalNodes: nodes.length,
+      offset,
+      nextOffset: offset + limit < nodes.length ? offset + limit : null,
+      runs: current?.graph?.runs
+        .filter((run) => run.nodeId || run.runId || run.error || run.status !== "idle")
+        .map((run) => ({
+          nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null),
+          status: run.status,
+          error: run.error,
+          ...(include.has("queue") ? { queuedMessages: run.runtime?.queuedMessages } : {}),
+        })),
       ...(include.has("draft") ? { draft: draftSummary() } : {}),
-      ...(include.has("models") ? { models: session.models.map(({ provider, id, name, input, thinkingLevels, reasoning, contextWindow }) =>
-        ({ provider, id, name, input, thinkingLevels, reasoning, contextWindow })) } : {}),
-      ...(include.has("personas") ? { personas: (settings.settings?.app.personas ?? []).map(({ name }) => ({ name })) } : {}),
-      ...(include.has("layout") ? { focusedNodeId: session.focusedNode, chatColumns: chatColumns(),
-        viewport: view.viewport(), positions: view.positions().slice(offset, offset + limit),
-        filter: view.filter(), filters: GRAPH_FILTERS, search: view.search(), minimap: layout.minimapEnabled } : {}),
+      ...(include.has("models")
+        ? {
+            models: session.models.map(({ provider, id, name, input, thinkingLevels, reasoning, contextWindow }) => ({
+              provider,
+              id,
+              name,
+              input,
+              thinkingLevels,
+              reasoning,
+              contextWindow,
+            })),
+          }
+        : {}),
+      ...(include.has("personas")
+        ? { personas: (settings.settings?.app.personas ?? []).map(({ name }) => ({ name })) }
+        : {}),
+      ...(include.has("layout")
+        ? {
+            focusedNodeId: session.focusedNode,
+            chatColumns: chatColumns(),
+            viewport: view.viewport(),
+            positions: view.positions().slice(offset, offset + limit),
+            filter: view.filter(),
+            filters: GRAPH_FILTERS,
+            search: view.search(),
+            minimap: layout.minimapEnabled,
+          }
+        : {}),
     };
   }
   function node(id: string | null | undefined) {
-    const found = session.current?.projection.nodes.find(node => node.id === id);
-    if (!found) throw new Error(`Canvas node not found: ${id ?? "(missing nodeId)"}. Inspect the canvas for current IDs.`);
+    const found = session.current?.projection.nodes.find((node) => node.id === id);
+    if (!found)
+      throw new Error(`Canvas node not found: ${id ?? "(missing nodeId)"}. Inspect the canvas for current IDs.`);
     return found;
   }
   function target(id: string | null = null) {
     if (id !== null && node(id).forkable === false) throw new Error("This node cannot start a new branch");
     if (!session.current?.runtime.available) throw new Error("The current session is read-only or unavailable");
-    if (id === null && (session.current.projection.nodes.length || session.current.graph?.runs.some(run => run.status === "running") || session.pendingPrompt))
-      throw new Error("This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.");
-    if (!session.current.graph && (session.current.runtime.isStreaming || session.pendingPrompt)) throw new Error("The current session is still running");
+    if (
+      id === null &&
+      (session.current.projection.nodes.length ||
+        session.current.graph?.runs.some((run) => run.status === "running") ||
+        session.pendingPrompt)
+    )
+      throw new Error(
+        "This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.",
+      );
+    if (!session.current.graph && (session.current.runtime.isStreaming || session.pendingPrompt))
+      throw new Error("The current session is still running");
     return id;
   }
   function checkContext(command: CanvasCommand) {
-    if (command.context !== view.context()) throw new Error("The canvas session changed. Inspect it again before acting.");
+    if (command.context !== view.context())
+      throw new Error("The canvas session changed. Inspect it again before acting.");
   }
   function text(command: CanvasCommand) {
     if (command.text === undefined) throw new Error("text is required");
     return command.text;
   }
   function queueTarget(command: CanvasCommand) {
-    if (!session.current?.graph) { node(command.nodeId); return {}; }
+    if (!session.current?.graph) {
+      node(command.nodeId);
+      return {};
+    }
     const run = session.runFor(command.nodeId ?? null);
     if (!run || run.status !== "running") throw new Error("That branch is no longer running");
     return { graphId: session.current.graph.id, branchId: run.branchId, runId: run.runId };
@@ -117,14 +206,17 @@ export function createCanvasActions(view: CanvasView) {
     if (!draft.visible) throw new Error("Open a draft with compose first");
     if (draft.state.busy || draft.state.readingImages) throw new Error("The draft is busy");
     if (command.provider !== undefined || command.modelId !== undefined) {
-      const model = session.models.find(model => model.provider === command.provider && model.id === command.modelId);
+      const model = session.models.find((model) => model.provider === command.provider && model.id === command.modelId);
       if (!model) throw new Error("Choose provider/modelId from inspect's models list");
       await view.model(model);
       checkContext(command);
     }
     if (command.thinkingLevel !== undefined) view.thinking(command.thinkingLevel);
     if (command.promptOverride !== undefined) {
-      if (command.promptOverride && !settings.settings?.app.personas?.some(persona => persona.name === command.promptOverride?.name))
+      if (
+        command.promptOverride &&
+        !settings.settings?.app.personas?.some((persona) => persona.name === command.promptOverride?.name)
+      )
         throw new Error("Choose an existing persona from inspect");
       draft.state.promptOverride = command.promptOverride;
     }
@@ -163,20 +255,27 @@ export function createCanvasActions(view: CanvasView) {
         showPreview();
         return { ok: true, action: command.action, ...scope() };
       }
-      case "select": await view.select(node(command.nodeId).id); break;
-      case "highlight": session.highlightedNode = node(command.nodeId).id; break;
+      case "select":
+        await view.select(node(command.nodeId).id);
+        break;
+      case "highlight":
+        session.highlightedNode = node(command.nodeId).id;
+        break;
       case "openPanel":
         if (!session.current?.graph) throw new Error("Side panels require a graph session");
-        await view.openPanel(node(command.nodeId).id); break;
+        await view.openPanel(node(command.nodeId).id);
+        break;
       case "closePanel": {
         const id = node(command.nodeId).id;
         if (layout.mode === "canvas") layout.closeChatColumn(id);
         else if (session.focusedNode === id) await layout.setCollapsed("chat", true);
         break;
       }
-      case "compose": case "send":
+      case "compose":
+      case "send":
         if (view.draft().state.busy) throw new Error("The draft is being submitted");
-        if (command.action === "send" && !command.text?.trim() && !command.images?.length) throw new Error("Provide text or images to send");
+        if (command.action === "send" && !command.text?.trim() && !command.images?.length)
+          throw new Error("Provide text or images to send");
         await view.compose(target(command.nodeId), command.direction);
         checkContext(command);
         await editDraft(command);
@@ -184,95 +283,175 @@ export function createCanvasActions(view: CanvasView) {
         // Recheck after asynchronous draft edits in case a root was created meanwhile.
         target(command.nodeId);
         // send uses the same visible draft and submission path as the human.
-        if (!await view.submit()) throw new Error(view.draft().state.error || "The task could not be submitted");
-        result = { submitted: true, nodeId: session.focusedNode }; break;
-      case "draft": await editDraft(command); break;
+        if (!(await view.submit())) throw new Error(view.draft().state.error || "The task could not be submitted");
+        result = { submitted: true, nodeId: session.focusedNode };
+        break;
+      case "draft":
+        await editDraft(command);
+        break;
       case "submit": {
         await editDraft(command);
-        const draft = view.draft(); target(draft.parentId);
-        if (!draft.state.text.trim() && !draft.state.images.length && !draft.state.files?.length) throw new Error("The draft is empty");
-        if (!await view.submit()) throw new Error(draft.state.error || "The task could not be submitted");
-        result = { submitted: true, nodeId: session.focusedNode }; break;
+        const draft = view.draft();
+        target(draft.parentId);
+        if (!draft.state.text.trim() && !draft.state.images.length && !draft.state.files?.length)
+          throw new Error("The draft is empty");
+        if (!(await view.submit())) throw new Error(draft.state.error || "The task could not be submitted");
+        result = { submitted: true, nodeId: session.focusedNode };
+        break;
       }
       case "cancelDraft":
         if (view.draft().state.busy) throw new Error("The draft is being submitted");
-        view.cancel(); break;
+        view.cancel();
+        break;
       case "retry": {
-        const value = node(command.nodeId); target(value.id);
+        const value = node(command.nodeId);
+        target(value.id);
         if (!value.hasError) throw new Error("Only a failed node can be retried");
-        await view.retry(value.id); break;
+        await view.retry(value.id);
+        break;
       }
       case "stop": {
         const scope = queueTarget(command);
-        await session.control(scope.runId && scope.branchId ? { action: "branchAbort", branchId: scope.branchId, runId: scope.runId } : { action: "abort" }); break;
+        await session.control(
+          scope.runId && scope.branchId
+            ? { action: "branchAbort", branchId: scope.branchId, runId: scope.runId }
+            : { action: "abort" },
+        );
+        break;
       }
-      case "followUp": case "steer":
+      case "followUp":
+      case "steer":
         if (!command.text?.trim() && !command.images?.length) throw new Error("Provide text or images");
-        await session.control({ action: command.action, text: command.text ?? "", images: command.images, ...queueTarget(command) }); break;
-      case "editQueued": case "removeQueued": case "steerQueued":
+        await session.control({
+          action: command.action,
+          text: command.text ?? "",
+          images: command.images,
+          ...queueTarget(command),
+        });
+        break;
+      case "editQueued":
+      case "removeQueued":
+      case "steerQueued":
         if (!command.queueId) throw new Error("queueId is required");
-        await session.control({ action: "updateQueuedMessage", id: command.queueId,
-          ...(command.action === "editQueued" ? { operation: "edit", text: text(command) }
-            : { operation: command.action === "removeQueued" ? "remove" : "steer" }), ...queueTarget(command) }); break;
-      case "clearQueue": await session.control({ action: "clearQueue", ...queueTarget(command) }); break;
+        await session.control({
+          action: "updateQueuedMessage",
+          id: command.queueId,
+          ...(command.action === "editQueued"
+            ? { operation: "edit", text: text(command) }
+            : { operation: command.action === "removeQueued" ? "remove" : "steer" }),
+          ...queueTarget(command),
+        });
+        break;
+      case "clearQueue":
+        await session.control({ action: "clearQueue", ...queueTarget(command) });
+        break;
       case "label": {
         const value = node(command.nodeId);
-        if (!view.canLabel(value.id)) throw new Error("This node cannot be labeled while its branch is running or read-only");
-        await session.control({ action: "setLabel", entryId: value.userEntryId, label: text(command) }); break;
+        if (!view.canLabel(value.id))
+          throw new Error("This node cannot be labeled while its branch is running or read-only");
+        await session.control({ action: "setLabel", entryId: value.userEntryId, label: text(command) });
+        break;
       }
       case "delete":
         if (session.deleteBlockedReason) throw new Error(session.deleteBlockedReason);
-        await view.delete(node(command.nodeId).id); break;
+        await view.delete(node(command.nodeId).id);
+        break;
       case "export": {
         if (!session.current?.graph) throw new Error("Export requires a graph session");
         const value = node(command.nodeId);
         if (value.running || !session.current.runtime.available) throw new Error("That node is running or read-only");
         await view.select(value.id);
         checkContext(command);
-        result = await view.export(value.id); break;
+        result = await view.export(value.id);
+        break;
       }
       case "recover":
         if (!session.current) throw new Error("No session is open");
-        await session.open(session.current.session.path); break;
-      case "search": await view.setSearch(text(command)); break;
+        await session.open(session.current.session.path);
+        break;
+      case "search":
+        await view.setSearch(text(command));
+        break;
       case "filter":
         if (!GRAPH_FILTERS.includes(command.filter as GraphFilter)) throw new Error("Unknown canvas filter");
-        view.setFilter(command.filter as GraphFilter); break;
+        view.setFilter(command.filter as GraphFilter);
+        break;
       case "move":
         if (command.x === undefined || command.y === undefined) throw new Error("x and y are required");
-        view.move(node(command.nodeId).id, command.x, command.y, command.branch ?? false); break;
+        view.move(node(command.nodeId).id, command.x, command.y, command.branch ?? false);
+        break;
       case "viewport": {
         const viewport = view.viewport();
         if (!viewport) throw new Error("The canvas viewport is not ready");
         const zoom = command.zoom ?? viewport.zoom;
         if (zoom < 0.25 || zoom > 1.6) throw new Error("zoom must be between 0.25 and 1.6");
-        await view.setViewport({ x: command.x ?? viewport.x, y: command.y ?? viewport.y, zoom }); break;
+        await view.setViewport({ x: command.x ?? viewport.x, y: command.y ?? viewport.y, zoom });
+        break;
       }
-      case "center": await view.center(command.nodeId ? node(command.nodeId).id : undefined); break;
-      case "tidy": await view.tidy(); break;
+      case "center":
+        await view.center(command.nodeId ? node(command.nodeId).id : undefined);
+        break;
+      case "tidy":
+        await view.tidy();
+        break;
       case "minimap":
         if (command.enabled === undefined) throw new Error("enabled is required");
-        if (command.enabled && layout.mode === "pixie" && !session.current) throw new Error("Open a canvas session before showing the minimap");
-        if (layout.minimapEnabled !== command.enabled) await layout.toggleMinimap(); break;
+        if (command.enabled && layout.mode === "pixie" && !session.current)
+          throw new Error("Open a canvas session before showing the minimap");
+        if (layout.minimapEnabled !== command.enabled) await layout.toggleMinimap();
+        break;
     }
-    if (previewAfter.has(command.action) && (command.action !== "search" || command.text)
-      && (command.action !== "minimap" || command.enabled)) showPreview();
+    if (
+      previewAfter.has(command.action) &&
+      (command.action !== "search" || command.text) &&
+      (command.action !== "minimap" || command.enabled)
+    )
+      showPreview();
     await nextTick();
     const reply = { ok: true, context: view.context(), action: command.action, nodeId: command.nodeId ?? undefined };
     switch (command.action) {
-      case "openSession": case "recover": return { ...reply, ...scope() };
-      case "compose": case "draft": case "retry": case "cancelDraft": return { ...reply, draft: draftSummary() };
-      case "send": case "submit": case "export": return { ...reply, result };
-      case "select": case "highlight": return { ...reply, selectedNodeId: session.highlightedNode || session.focusedNode };
-      case "openPanel": case "closePanel": return { ...reply, chatColumns: chatColumns() };
-      case "search": return { ...reply, search: view.search() };
-      case "filter": return { ...reply, filter: view.filter() };
-      case "viewport": case "center": case "tidy": return { ...reply, viewport: view.viewport() };
-      case "move": return { ...reply, position: view.positions().find(item => item.id === command.nodeId), branch: command.branch ?? false };
-      case "minimap": return { ...reply, enabled: layout.minimapEnabled };
-      case "label": return { ...reply, label: node(command.nodeId).label ?? "" };
-      case "editQueued": case "removeQueued": case "steerQueued": return { ...reply, queueId: command.queueId };
-      default: return reply;
+      case "openSession":
+      case "recover":
+        return { ...reply, ...scope() };
+      case "compose":
+      case "draft":
+      case "retry":
+      case "cancelDraft":
+        return { ...reply, draft: draftSummary() };
+      case "send":
+      case "submit":
+      case "export":
+        return { ...reply, result };
+      case "select":
+      case "highlight":
+        return { ...reply, selectedNodeId: session.highlightedNode || session.focusedNode };
+      case "openPanel":
+      case "closePanel":
+        return { ...reply, chatColumns: chatColumns() };
+      case "search":
+        return { ...reply, search: view.search() };
+      case "filter":
+        return { ...reply, filter: view.filter() };
+      case "viewport":
+      case "center":
+      case "tidy":
+        return { ...reply, viewport: view.viewport() };
+      case "move":
+        return {
+          ...reply,
+          position: view.positions().find((item) => item.id === command.nodeId),
+          branch: command.branch ?? false,
+        };
+      case "minimap":
+        return { ...reply, enabled: layout.minimapEnabled };
+      case "label":
+        return { ...reply, label: node(command.nodeId).label ?? "" };
+      case "editQueued":
+      case "removeQueued":
+      case "steerQueued":
+        return { ...reply, queueId: command.queueId };
+      default:
+        return reply;
     }
   };
 }

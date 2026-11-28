@@ -46,8 +46,7 @@ export class ProgressLedger {
     if (!graph?.id) return;
     const known = this.epochs.get(graph.id);
     if (known !== undefined && known !== graph.epoch) {
-      for (const key of [...this.progress.keys()])
-        if (keyGraphId(key) === graph.id) this.progress.delete(key);
+      for (const key of [...this.progress.keys()]) if (keyGraphId(key) === graph.id) this.progress.delete(key);
     }
     this.epochs.set(graph.id, graph.epoch);
     // A record can only invalidate baselines that still exist or could be
@@ -57,15 +56,13 @@ export class ProgressLedger {
     const tracked = new Set([...this.progress.keys()].map(keyGraphId));
     const viewed = this.host.viewedGraphId();
     for (const id of [...this.epochs.keys()])
-      if (id !== graph.id && id !== viewed && !tracked.has(id) && !this.host.isLiveSession(id))
-        this.epochs.delete(id);
+      if (id !== graph.id && id !== viewed && !tracked.has(id) && !this.host.isLiveSession(id)) this.epochs.delete(id);
   }
 
   /** The recorded baselines of one session, for replaying when it becomes the view again. */
   replay(graphId: string | undefined): DesktopEvent[] {
     if (!graphId) return [];
-    return [...this.progress.values()]
-      .filter((e) => (e.payload as { graphId?: string }).graphId === graphId);
+    return [...this.progress.values()].filter((e) => (e.payload as { graphId?: string }).graphId === graphId);
   }
 
   private forgetHostRuns() {

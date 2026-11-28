@@ -39,9 +39,7 @@ export class LibraryService {
     atomic(this.path, marks);
   }
   private toggle(list: string[], value: string, on: boolean): string[] {
-    return on
-      ? list.includes(value) ? list : [...list, value]
-      : list.filter((item) => item !== value);
+    return on ? (list.includes(value) ? list : [...list, value]) : list.filter((item) => item !== value);
   }
   setSessionPinned(path: string, pinned: boolean) {
     const marks = this.marks();

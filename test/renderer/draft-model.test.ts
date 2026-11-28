@@ -9,7 +9,9 @@ import { projectSession } from "../../src/shared/session";
 import type { RuntimeModel, SessionSnapshot, SettingsBundle } from "../../src/shared/types";
 
 vi.mock("../../src/renderer/lib/frame", () => ({
-  nextFrame: async () => {}, whenVisible: async () => {}, whenTransitionsSettle: async () => {},
+  nextFrame: async () => {},
+  whenVisible: async () => {},
+  whenTransitionsSettle: async () => {},
 }));
 enableAutoUnmount(afterEach);
 
@@ -18,14 +20,33 @@ const sibling: RuntimeModel = { provider: "xai", id: "grok-fast", name: "Grok Fa
 const picked: RuntimeModel = { provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet", reasoning: true };
 
 function setup() {
-  const pinia = createPinia(); setActivePinia(pinia);
+  const pinia = createPinia();
+  setActivePinia(pinia);
   const session = useSessionStore();
-  const entries = [["root", null], ["a", "root"], ["b", "root"], ["c", "b"]].map(([id, parentId], i) => ({
-    type: "message", id: id!, parentId, timestamp: String(i), message: { role: "user", content: id! },
+  const entries = [
+    ["root", null],
+    ["a", "root"],
+    ["b", "root"],
+    ["c", "b"],
+  ].map(([id, parentId], i) => ({
+    type: "message",
+    id: id!,
+    parentId,
+    timestamp: String(i),
+    message: { role: "user", content: id! },
   }));
   const current = {
-    session: { id: "draft-model", path: "draft-model.jsonl", cwd: ".", created: "", modified: "", messageCount: 4, firstMessage: "root" },
-    entries, projection: projectSession(entries, "c"),
+    session: {
+      id: "draft-model",
+      path: "draft-model.jsonl",
+      cwd: ".",
+      created: "",
+      modified: "",
+      messageCount: 4,
+      firstMessage: "root",
+    },
+    entries,
+    projection: projectSession(entries, "c"),
     runtime: { available: true, isStreaming: false, model: sibling, thinkingLevel: "off" },
     graph: { id: "draft-model.jsonl", epoch: "one", revision: 1, runs: [] },
   } as unknown as SessionSnapshot;
@@ -54,7 +75,11 @@ describe("draft model defaults", () => {
 
   it("writes an explicit pick as the default a new session starts from", async () => {
     const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue({
-      app: {}, piGlobal: {}, piProject: {}, effective: {}, paths: {},
+      app: {},
+      piGlobal: {},
+      piProject: {},
+      effective: {},
+      paths: {},
     } satisfies SettingsBundle as never);
     const { graph, draftNode } = setup();
 

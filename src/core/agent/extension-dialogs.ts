@@ -7,13 +7,23 @@ export class ExtensionDialogs {
   private pending = new Map<string, { owner: object; request: ExtensionDialog; finish: (value?: string) => void }>();
   constructor(private emit: (event: DesktopEvent) => void) {}
   private publish(event: DesktopEvent) {
-    try { this.emit(event); } catch (error) { debugLog("extension-dialogs: publish", error); }
+    try {
+      this.emit(event);
+    } catch (error) {
+      debugLog("extension-dialogs: publish", error);
+    }
   }
-  list() { return [...this.pending.values()].map(item => item.request); }
-  request(owner: object, input: Omit<ExtensionDialog, "id">, options?: { signal?: AbortSignal; timeout?: number }): Promise<string | undefined> {
+  list() {
+    return [...this.pending.values()].map((item) => item.request);
+  }
+  request(
+    owner: object,
+    input: Omit<ExtensionDialog, "id">,
+    options?: { signal?: AbortSignal; timeout?: number },
+  ): Promise<string | undefined> {
     if (options?.signal?.aborted) return Promise.resolve(undefined);
     const request = { ...input, id: randomUUID() };
-    return new Promise(resolve => {
+    return new Promise((resolve) => {
       let timer: NodeJS.Timeout | undefined;
       const cancel = () => finish();
       const finish = (value?: string) => {

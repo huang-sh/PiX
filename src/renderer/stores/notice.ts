@@ -14,7 +14,9 @@ export const useNoticeStore = defineStore("notice", {
       // Errors stay until dismissed; anything less urgent auto-expires so the
       // corner does not accumulate a stale message the user never clicked.
       if (level !== "error")
-        noticeTimer = setTimeout(() => { this.notice = undefined; }, NOTICE_AUTO_DISMISS_MS);
+        noticeTimer = setTimeout(() => {
+          this.notice = undefined;
+        }, NOTICE_AUTO_DISMISS_MS);
     },
     dismissNotice() {
       clearTimeout(noticeTimer);

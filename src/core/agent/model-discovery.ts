@@ -4,7 +4,7 @@ import type { ModelAuth } from "@earendil-works/pi-ai";
 import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
-  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 async function readCatalog(response: Response): Promise<Record<string, unknown>> {
   if (!response.body) throw new Error("Model endpoint returned an empty response");
@@ -19,7 +19,9 @@ async function readCatalog(response: Response): Promise<Record<string, unknown>>
       if (length > 8 * 1024 * 1024) throw new Error("Model list response exceeds 8 MB");
       chunks.push(value);
     }
-  } finally { await reader.cancel(); }
+  } finally {
+    await reader.cancel();
+  }
   const body = record(JSON.parse(Buffer.concat(chunks).toString("utf8")));
   if (!body) throw new Error("Model endpoint returned an invalid model list");
   return body;
@@ -27,7 +29,9 @@ async function readCatalog(response: Response): Promise<Record<string, unknown>>
 
 /** Discovery is read-only; credentials stay in the main process and never enter results. */
 export async function discoverModels(
-  input: CustomProviderInput, auth: ModelAuth = {}, signal = AbortSignal.timeout(15000),
+  input: CustomProviderInput,
+  auth: ModelAuth = {},
+  signal = AbortSignal.timeout(15000),
 ): Promise<DiscoveredModel[]> {
   const v = customProviderInput({ ...input, baseUrl: auth.baseUrl ?? input.baseUrl });
   const anthropic = v.api === "anthropic-messages";
@@ -50,7 +54,9 @@ export async function discoverModels(
       const response = await fetch(url, { headers, signal, redirect: "error" });
       if (!response.ok) {
         await response.body?.cancel();
-        throw new Error(`Could not fetch models (HTTP ${response.status}). Check the base URL, API key and model-list support.`);
+        throw new Error(
+          `Could not fetch models (HTTP ${response.status}). Check the base URL, API key and model-list support.`,
+        );
       }
       const body = await readCatalog(response);
       const entries = google ? body.models : body.data;
@@ -61,19 +67,29 @@ export async function discoverModels(
         const id = google ? m.name : m.id;
         if (typeof id !== "string" || !id.trim()) throw new Error("Model endpoint returned an invalid model ID");
         // Gemini also lists embedding models, which cannot serve a conversation.
-        if (google && Array.isArray(m.supportedGenerationMethods) && !m.supportedGenerationMethods.includes("generateContent")) continue;
+        if (
+          google &&
+          Array.isArray(m.supportedGenerationMethods) &&
+          !m.supportedGenerationMethods.includes("generateContent")
+        )
+          continue;
         const modelId = google ? id.replace(/^models\//, "") : id.trim();
         if (!modelId) throw new Error("Model endpoint returned an invalid model ID");
         const name = m.display_name ?? m.displayName ?? m.name;
         models.set(modelId, { id: modelId, ...(typeof name === "string" && name.trim() ? { name: name.trim() } : {}) });
         if (models.size > 10000) throw new Error("Model list exceeds 10000 models");
       }
-      const cursor = google ? body.nextPageToken : body.has_more === true ? body.last_id ?? record(entries.at(-1))?.id : undefined;
+      const cursor = google
+        ? body.nextPageToken
+        : body.has_more === true
+          ? (body.last_id ?? record(entries.at(-1))?.id)
+          : undefined;
       if (cursor === undefined || cursor === "" || cursor === null) {
         if (!google && body.has_more === true) throw new Error("Model endpoint returned an invalid pagination cursor");
         return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
       }
-      if (typeof cursor !== "string" || cursors.has(cursor)) throw new Error("Model endpoint returned an invalid pagination cursor");
+      if (typeof cursor !== "string" || cursors.has(cursor))
+        throw new Error("Model endpoint returned an invalid pagination cursor");
       cursors.add(cursor);
       url.searchParams.set(google ? "pageToken" : "after_id", cursor);
     }

@@ -21,7 +21,9 @@ async function copyDetails(kind: "version" | "environment") {
     await navigator.clipboard.writeText(kind === "version" ? version : `PiX ${version}\n${navigator.userAgent}`);
     copied.value = kind;
     clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { copied.value = undefined; }, 1800);
+    copyTimer = setTimeout(() => {
+      copied.value = undefined;
+    }, 1800);
   } catch {
     error.value = t("settings.about.copyFailed");
   }
@@ -55,10 +57,16 @@ async function openDirectory(route: "app.revealLogs" | "app.openConfigDirectory"
       <p class="about-subtitle">{{ t("settings.about.builtOn") }}</p>
       <div class="about-version-row">
         <p class="about-version">{{ t("settings.about.version", { version }) }}</p>
-        <button type="button" class="about-copy-version" :title="t('settings.about.copyVersion')" :aria-label="t('settings.about.copyVersion')" @click="copyDetails('version')">
+        <button
+          type="button"
+          class="about-copy-version"
+          :title="t('settings.about.copyVersion')"
+          :aria-label="t('settings.about.copyVersion')"
+          @click="copyDetails('version')"
+        >
           <Check v-if="copied === 'version'" :size="12" />
           <Copy v-else :size="12" />
-          <span>{{ t(copied === 'version' ? "settings.about.copiedVersion" : "settings.about.copyVersion") }}</span>
+          <span>{{ t(copied === "version" ? "settings.about.copiedVersion" : "settings.about.copyVersion") }}</span>
         </button>
       </div>
     </div>
@@ -91,16 +99,86 @@ async function openDirectory(route: "app.revealLogs" | "app.openConfigDirectory"
 </template>
 
 <style scoped>
-.about-page { display: flex; flex-direction: column; align-items: center; padding: 36px 24px 32px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); text-align: center; }
-.about-hero { display: flex; flex-direction: column; align-items: center; }
-.about-logo { object-fit: contain; border-radius: 16px; }
-.about-page h2 { margin: 16px 0 4px; color: var(--text); font-size: 20px; font-weight: 650; line-height: 1.3; }
-.about-subtitle { margin: 0; color: var(--muted); font-size: var(--font-size-small); line-height: 1.5; }
-.about-version-row { display: inline-flex; align-items: center; gap: 8px; margin: 16px 0 24px; }
-.about-version { margin: 0; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-subtle); color: var(--muted); font-family: var(--font-mono); font-size: var(--font-size-caption); }
-.about-copy-version { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px; color: var(--muted); font-size: 11px; transition: background-color 120ms ease, color 120ms ease; }
-.about-copy-version:hover { background: var(--muted-surface); color: var(--text); }
-.about-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.about-hint { margin: 18px 0 0; color: var(--faint); font-size: var(--font-size-caption); line-height: 1.5; }
-.about-error { margin: 12px 0 0; color: var(--danger); font-size: var(--font-size-small); }
+.about-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px 24px 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  text-align: center;
+}
+.about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.about-logo {
+  object-fit: contain;
+  border-radius: 16px;
+}
+.about-page h2 {
+  margin: 16px 0 4px;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.about-subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-small);
+  line-height: 1.5;
+}
+.about-version-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 24px;
+}
+.about-version {
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption);
+}
+.about-copy-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.about-copy-version:hover {
+  background: var(--muted-surface);
+  color: var(--text);
+}
+.about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.about-hint {
+  margin: 18px 0 0;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+}
+.about-error {
+  margin: 12px 0 0;
+  color: var(--danger);
+  font-size: var(--font-size-small);
+}
 </style>

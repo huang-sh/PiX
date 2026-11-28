@@ -18,20 +18,20 @@ export const pixieWorkspace = () => join(pixAgentDir(), "pixie");
 /** Historical review storage is still recognized when clearing old profiles. */
 export const pixieReviewWorkspace = () => join(pixieWorkspace(), "reviews");
 /** The pi CLI's session-directory slug for a cwd (getDefaultSessionDirPath). */
-const cliSessionSlug = (cwd: string) =>
-  `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+const cliSessionSlug = (cwd: string) => `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 /** Match Pi's default session layout within the PiX agent profile. */
-export const pixSessionDir = (cwd: string) =>
-  join(pixAgentDir(), "sessions", cliSessionSlug(resolve(cwd)));
+export const pixSessionDir = (cwd: string) => join(pixAgentDir(), "sessions", cliSessionSlug(resolve(cwd)));
 export const legacyPixieWorkspace = () => join(pixAgentDir(), "assistant");
 export const pixieHistoryDir = (workspace: string) => join(workspace, "sessions");
 
 /** New transcripts have their own directory. Older SDK releases used the cwd slug. */
 export function pixieSessionDirs(workspace = pixieWorkspace()): string[] {
   const workspaces = workspace === pixieWorkspace() ? [workspace, legacyPixieWorkspace()] : [workspace];
-  return [...new Set(workspaces.flatMap(path => [
-    pixieHistoryDir(path), pixSessionDir(path), pixSessionDir(canonicalPath(path)),
-  ]))];
+  return [
+    ...new Set(
+      workspaces.flatMap((path) => [pixieHistoryDir(path), pixSessionDir(path), pixSessionDir(canonicalPath(path))]),
+    ),
+  ];
 }
 export const pixieReviewSessionDirs = () => pixieSessionDirs(pixieReviewWorkspace());
 /**
@@ -41,11 +41,19 @@ export const pixieReviewSessionDirs = () => pixieSessionDirs(pixieReviewWorkspac
  * spelling, so a stale row still compares.
  */
 export const canonicalPath = (p: string) => {
-  try { return realpathSync(p); } catch { return resolve(p); }
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
 };
 
 /** Directory names can collide. The session header identifies its owning project. */
 export function matchesSessionCwd(project: string | null, cwd: unknown): boolean {
-  return Boolean(project && typeof cwd === "string" && isAbsolute(cwd) &&
-    (cwd === project || canonicalPath(cwd) === canonicalPath(project)));
+  return Boolean(
+    project &&
+    typeof cwd === "string" &&
+    isAbsolute(cwd) &&
+    (cwd === project || canonicalPath(cwd) === canonicalPath(project)),
+  );
 }

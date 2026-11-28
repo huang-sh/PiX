@@ -51,7 +51,11 @@ export const lifecycleActions = {
     const node = this.current.projection.nodes.find((item) => item.id === id);
     this.deletingNode = true;
     try {
-      const snapshot = await desktop.invoke<SessionSnapshot>("agent.control", { action: "deleteNode", nodeId: id, graphId });
+      const snapshot = await desktop.invoke<SessionSnapshot>("agent.control", {
+        action: "deleteNode",
+        nodeId: id,
+        graphId,
+      });
       // The turn is gone from disk the moment the invoke settles, so the
       // lock must be journaled on success alone; the snapshot adoption is
       // the only part tied to the view still matching.
@@ -62,14 +66,21 @@ export const lifecycleActions = {
       if (request === this.viewRequest && this.current?.graph?.id === graphId) {
         this.applySnapshot(snapshot);
       }
-    } finally { this.deletingNode = false; }
+    } finally {
+      this.deletingNode = false;
+    }
   },
   // Copies the chosen conversation range into a new standalone graph; the source
   // graph is untouched, so the list only gains one entry.
   async exportBranchSession(this: LifecycleView, id: string, direction: "ancestors" | "descendants") {
     const graphId = this.current?.graph?.id;
     if (!graphId) return;
-    const result = await this.control<{ path: string }>({ action: "exportBranchSession", nodeId: id, graphId, direction });
+    const result = await this.control<{ path: string }>({
+      action: "exportBranchSession",
+      nodeId: id,
+      graphId,
+      direction,
+    });
     await this.refresh();
     return result;
   },
@@ -79,19 +90,28 @@ export const lifecycleActions = {
       const project = this.activeProjectId;
       const current = this.current;
       const candidates = current
-        ? [this.sessions.find(item => item.path === current.session.path) ?? current.session,
-          ...this.sessions.filter(item => item.path !== current.session.path)]
+        ? [
+            this.sessions.find((item) => item.path === current.session.path) ?? current.session,
+            ...this.sessions.filter((item) => item.path !== current.session.path),
+          ]
         : this.sessions;
-      const isEmpty = (item: SessionSummary) => item.messageCount === 0 && !item.running
-        && !this.marks.archivedSessions.includes(item.path)
-        && !Object.values(this.pendingPrompts).some(pending =>
-          pending.projectId === project && pending.sessionPath === item.path);
-      const canReuse = (snapshot: SessionSnapshot) => isEmpty(snapshot.session)
+      const isEmpty = (item: SessionSummary) =>
+        item.messageCount === 0 &&
+        !item.running &&
+        !this.marks.archivedSessions.includes(item.path) &&
+        !Object.values(this.pendingPrompts).some(
+          (pending) => pending.projectId === project && pending.sessionPath === item.path,
+        );
+      const canReuse = (snapshot: SessionSnapshot) =>
+        isEmpty(snapshot.session) &&
         // Main-line windows can be empty while branches exist or are still loading.
-        && !snapshot.projection.nodes.length && !snapshot.graph?.branchCount
-        && !snapshot.entries.some(entry => entry.type === "message")
-        && snapshot.runtime.available && !isSessionRunning(snapshot)
-        && !snapshot.graph?.storageError && !snapshot.graph?.recoveredInputs?.length;
+        !snapshot.projection.nodes.length &&
+        !snapshot.graph?.branchCount &&
+        !snapshot.entries.some((entry) => entry.type === "message") &&
+        snapshot.runtime.available &&
+        !isSessionRunning(snapshot) &&
+        !snapshot.graph?.storageError &&
+        !snapshot.graph?.recoveredInputs?.length;
       for (const candidate of candidates) {
         if (!isEmpty(candidate)) continue;
         if (candidate.path === this.current?.session.path && !this.loading) {
@@ -120,8 +140,11 @@ export const lifecycleActions = {
       undo: async () => {
         // pristineOnly makes the backend refuse when the file grew message
         // entries the journal never sealed behind a lock.
-        const result = await desktop.invoke(
-          "session.delete", { path: createdPath, confirmed: true, pristineOnly: true });
+        const result = await desktop.invoke("session.delete", {
+          path: createdPath,
+          confirmed: true,
+          pristineOnly: true,
+        });
         if (result.cancelled || result.skipped) return false;
         this.applyDeletion(createdPath, result.sessions);
         return true;
@@ -136,10 +159,7 @@ export const lifecycleActions = {
   async applyCreate(this: LifecycleView): Promise<SessionSnapshot | null> {
     if (this.creating) return null;
     if (!useWorkspaceStore().project) {
-      useNoticeStore().showNotice(
-        i18n.global.t("notice.openProjectFirst"),
-        "warning",
-      );
+      useNoticeStore().showNotice(i18n.global.t("notice.openProjectFirst"), "warning");
       return null;
     }
     const request = ++this.viewRequest;
@@ -196,10 +216,7 @@ export const lifecycleActions = {
     });
   },
   async applyRename(this: LifecycleView, path: string, name: string) {
-    const result = await desktop.invoke(
-      "session.rename",
-      { path, name },
-    );
+    const result = await desktop.invoke("session.rename", { path, name });
     this.sessions = result.sessions;
     if (result.current) this.applySnapshot(result.current);
     this.syncProject();

@@ -7,7 +7,14 @@ import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { fallback } from "../src/core/routes/session-routes.js";
 import { HostContext } from "../src/core/host-context.js";
-import { projectId, type DesktopEvent, type ExtensionDialog, type RawSessionEntry, type SessionSnapshot, type SettingsBundle } from "../src/shared/types.js";
+import {
+  projectId,
+  type DesktopEvent,
+  type ExtensionDialog,
+  type RawSessionEntry,
+  type SessionSnapshot,
+  type SettingsBundle,
+} from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
 import { headlessCanvasFor } from "../src/core/pixie/pixie-routes.js";
 import { GraphFiles, type BranchRecord } from "../src/core/graph/graph-files.js";
@@ -38,7 +45,9 @@ const platform: Platform = {
   async openExternal() {},
   async openPath() {},
   async openWith() {},
-  async openWithApps() { return []; },
+  async openWithApps() {
+    return [];
+  },
   async openWithApp() {},
   showItemInFolder() {},
   quit() {},
@@ -52,12 +61,20 @@ test("remote project hosts run project operations without local coordination", a
     assert.equal(controller.host.pixie, undefined);
     assert.throws(() => controller.pool, /local host/);
     assert.deepEqual(await controller.invoke("session.list"), []);
-    assert.deepEqual(await controller.invoke("session.stop", { path: join(project, "missing.jsonl") }), { stopped: false });
+    assert.deepEqual(await controller.invoke("session.stop", { path: join(project, "missing.jsonl") }), {
+      stopped: false,
+    });
     assert.deepEqual(await controller.invoke("ui.pending"), []);
     await assert.rejects(controller.invoke("pixie.ensure"), /local host/);
     await assert.rejects(controller.invoke("settings.reset"), /App settings are local-only/);
-    await assert.rejects(controller.invoke("settings.update", { scope: "unknown", patch: { theme: "light" } }), /App settings are local-only/);
-    const bundle = await controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "sessions" } }) as SettingsBundle;
+    await assert.rejects(
+      controller.invoke("settings.update", { scope: "unknown", patch: { theme: "light" } }),
+      /App settings are local-only/,
+    );
+    const bundle = (await controller.invoke("settings.update", {
+      scope: "project",
+      patch: { sessionDir: "sessions" },
+    })) as SettingsBundle;
     assert.equal(bundle.piProject.sessionDir, "sessions");
     assert.equal(controller.files.dir, join(project, "sessions"));
     await controller.invoke("settings.reset", { scope: "project" });
@@ -72,16 +89,24 @@ test("a remote project host pushes its extension dialogs to the desktop as event
   mkdirSync(project);
   const controller = new MainController(project, platform, "remote-project");
   const events: DesktopEvent[] = [];
-  controller.onEvent(event => { if (event.type !== "sessions") events.push(event); });
+  controller.onEvent((event) => {
+    if (event.type !== "sessions") events.push(event);
+  });
   try {
     // The desktop polls ui.pending only when a host connects; a dialog raised
     // during a run has to arrive on its own or the run waits unseen.
-    const answer = controller.dialogs.request({}, { title: "Allow access?", source: "fixture", kind: "confirm", options: ["Allow", "Deny"] });
-    const request = events.find(event => event.type === "ui.request");
+    const answer = controller.dialogs.request(
+      {},
+      { title: "Allow access?", source: "fixture", kind: "confirm", options: ["Allow", "Deny"] },
+    );
+    const request = events.find((event) => event.type === "ui.request");
     assert.ok(request, "the dialog reaches the desktop without a ui.pending poll");
     assert.equal(controller.dialogs.respond((request.payload as ExtensionDialog).id, "Allow"), true);
     assert.equal(await answer, "Allow");
-    assert.deepEqual(events.map(event => event.type), ["ui.request", "ui.dismiss"]);
+    assert.deepEqual(
+      events.map((event) => event.type),
+      ["ui.request", "ui.dismiss"],
+    );
   } finally {
     await controller.closeAll();
   }
@@ -94,47 +119,112 @@ test("a cold task status and result page use the project transcript without taki
   const session = join(controller.files.dir!, "task.jsonl");
   const graph = new GraphFiles(session);
   const header = { type: "session", version: 3, id: "task", cwd: project, timestamp: "2026-01-01T00:00:00Z" };
-  const message = (id: string, parentId: string | null, role: string, content: string): RawSessionEntry =>
-    ({ type: "message", id, parentId, timestamp: header.timestamp, message: { role, content } });
-  const baseline = [message("root", null, "user", "Parent"), message("root-result", "root", "assistant", "Parent result")];
-  const branch: BranchRecord = { id: "branch", parentId: "main", forkEntryId: "root-result", requestId: "task-id",
-    request: { text: "Delegation" }, inherited: { root: "root", "root-result": "root-result" }, baseline,
-    header: { ...header, id: "branch" }, status: "idle", runId: "run-id" };
+  const message = (id: string, parentId: string | null, role: string, content: string): RawSessionEntry => ({
+    type: "message",
+    id,
+    parentId,
+    timestamp: header.timestamp,
+    message: { role, content },
+  });
+  const baseline = [
+    message("root", null, "user", "Parent"),
+    message("root-result", "root", "assistant", "Parent result"),
+  ];
+  const branch: BranchRecord = {
+    id: "branch",
+    parentId: "main",
+    forkEntryId: "root-result",
+    requestId: "task-id",
+    request: { text: "Delegation" },
+    inherited: { root: "root", "root-result": "root-result" },
+    baseline,
+    header: { ...header, id: "branch" },
+    status: "idle",
+    runId: "run-id",
+  };
   try {
     writeFileSync(session, encodeSession({ header, entries: baseline }));
     graph.acquire();
-    graph.create(branch, { header: branch.header, entries: [...baseline, message("work", "root-result", "user", "Delegation"),
-      message("answer", "work", "assistant", "Saved task result")] });
-    graph.saveRequest({ requestId: "task-id", state: "settled", branchId: branch.id, runId: branch.runId,
-      result: { nodeId: "turn:branch:work", leafId: "branch:answer" } });
-    const ownerFile = join(graph.dir, "owner.json"), owner = readFileSync(ownerFile);
+    graph.create(branch, {
+      header: branch.header,
+      entries: [
+        ...baseline,
+        message("work", "root-result", "user", "Delegation"),
+        message("answer", "work", "assistant", "Saved task result"),
+      ],
+    });
+    graph.saveRequest({
+      requestId: "task-id",
+      state: "settled",
+      branchId: branch.id,
+      runId: branch.runId,
+      result: { nodeId: "turn:branch:work", leafId: "branch:answer" },
+    });
+    const ownerFile = join(graph.dir, "owner.json"),
+      owner = readFileSync(ownerFile);
 
-    const status = await controller.invoke("session.requestStatus", { session, requestId: "task-id" }) as GraphRequestStatus;
-    assert.deepEqual(status, { requestId: "task-id", status: "settled", branchId: "branch", runId: "run-id",
-      nodeId: "turn:branch:work", leafId: "branch:answer", resultKnown: true });
-    const page = await controller.invoke("session.branchWindow", { session, leafId: status.leafId, limit: 2, bytes: 4 << 20,
-      cold: true }) as { entries: RawSessionEntry[] };
-    assert.deepEqual(page.entries.map(entry => [entry.id, entry.parentId]), [
-      ["root", null], ["root-result", "root"], ["branch:work", "root-result"], ["branch:answer", "branch:work"],
-    ]);
+    const status = (await controller.invoke("session.requestStatus", {
+      session,
+      requestId: "task-id",
+    })) as GraphRequestStatus;
+    assert.deepEqual(status, {
+      requestId: "task-id",
+      status: "settled",
+      branchId: "branch",
+      runId: "run-id",
+      nodeId: "turn:branch:work",
+      leafId: "branch:answer",
+      resultKnown: true,
+    });
+    const page = (await controller.invoke("session.branchWindow", {
+      session,
+      leafId: status.leafId,
+      limit: 2,
+      bytes: 4 << 20,
+      cold: true,
+    })) as { entries: RawSessionEntry[] };
+    assert.deepEqual(
+      page.entries.map((entry) => [entry.id, entry.parentId]),
+      [
+        ["root", null],
+        ["root-result", "root"],
+        ["branch:work", "root-result"],
+        ["branch:answer", "branch:work"],
+      ],
+    );
     assert.equal(projectSession(page.entries, status.leafId!).messages.at(-1)?.text, "Saved task result");
     assert.deepEqual(readFileSync(ownerFile), owner);
     assert.equal(controller.current, undefined);
     assert.equal(controller.registry.liveEntries().length, 0);
 
     const foreign = join(controller.files.dir!, "another-project.jsonl");
-    writeFileSync(foreign, encodeSession({ header: { ...header, cwd: join(home, "another-project") }, entries: baseline }));
-    await assert.rejects(controller.invoke("session.requestStatus", { session: foreign, requestId: "task-id" }), /does not belong/);
-    await assert.rejects(controller.invoke("session.branchWindow", { session: foreign, leafId: "root", limit: 1, bytes: 4 << 20,
-      cold: true }), /does not belong/);
+    writeFileSync(
+      foreign,
+      encodeSession({ header: { ...header, cwd: join(home, "another-project") }, entries: baseline }),
+    );
+    await assert.rejects(
+      controller.invoke("session.requestStatus", { session: foreign, requestId: "task-id" }),
+      /does not belong/,
+    );
+    await assert.rejects(
+      controller.invoke("session.branchWindow", {
+        session: foreign,
+        leafId: "root",
+        limit: 1,
+        bytes: 4 << 20,
+        cold: true,
+      }),
+      /does not belong/,
+    );
   } finally {
     graph.release();
     await controller.closeAll();
   }
 });
 
-test("project settings reconfigure only their original project when the view switches", async t => {
-  const first = join(home, "settings-first"), second = join(home, "settings-second");
+test("project settings reconfigure only their original project when the view switches", async (t) => {
+  const first = join(home, "settings-first"),
+    second = join(home, "settings-second");
   mkdirSync(first);
   mkdirSync(second);
   const controller = new MainController(first, platform, new HostContext(platform));
@@ -144,12 +234,15 @@ test("project settings reconfigure only their original project when the view swi
     const save = controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "moved" } });
     controller.configure(second);
     const secondFiles = controller.files;
-    const viewed = await save as SettingsBundle;
+    const viewed = (await save) as SettingsBundle;
     assert.equal(viewed.paths.project, join(second, ".pi", "settings.json"));
     assert.equal(viewed.piProject.sessionDir, undefined);
     assert.equal(controller.settings.bundle(first).piProject.sessionDir, "moved");
     assert.equal(controller.files, secondFiles);
-    assert.deepEqual(disposed.mock.calls.map(call => call.arguments[0]), [firstId]);
+    assert.deepEqual(
+      disposed.mock.calls.map((call) => call.arguments[0]),
+      [firstId],
+    );
     assert.equal(controller.settings.bundle().piProject.sessionDir, undefined);
 
     controller.configure(first);
@@ -157,23 +250,30 @@ test("project settings reconfigure only their original project when the view swi
     const reset = controller.invoke("settings.reset", { scope: "project" });
     controller.configure(second);
     const filesAfterSwitch = controller.files;
-    assert.equal((await reset as SettingsBundle).paths.project, join(second, ".pi", "settings.json"));
+    assert.equal(((await reset) as SettingsBundle).paths.project, join(second, ".pi", "settings.json"));
     assert.equal(controller.settings.bundle(first).piProject.sessionDir, undefined);
     assert.equal(controller.files, filesAfterSwitch);
-    assert.deepEqual(disposed.mock.calls.map(call => call.arguments[0]), [firstId, firstId]);
+    assert.deepEqual(
+      disposed.mock.calls.map((call) => call.arguments[0]),
+      [firstId, firstId],
+    );
   } finally {
     await controller.closeAll();
   }
 });
 
 test("a remote view whose slot is gone rejects project settings writes locally", async () => {
-  const local = join(home, "local-settings"), remote = join(home, "remote-settings");
+  const local = join(home, "local-settings"),
+    remote = join(home, "remote-settings");
   mkdirSync(local);
   mkdirSync(remote);
   const controller = new MainController(local, platform, new HostContext(platform));
   try {
     controller.project = { name: "remote", path: remote, remote: { kind: "ssh", host: "example" } };
-    await assert.rejects(controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "wrong-target" } }), /Remote host is not connected/);
+    await assert.rejects(
+      controller.invoke("settings.update", { scope: "project", patch: { sessionDir: "wrong-target" } }),
+      /Remote host is not connected/,
+    );
     await assert.rejects(controller.invoke("settings.reset", { scope: "project" }), /Remote host is not connected/);
     assert.equal(controller.settings.bundle(local).piProject.sessionDir, undefined);
     assert.equal(controller.settings.bundle(remote).piProject.sessionDir, undefined);
@@ -182,7 +282,7 @@ test("a remote view whose slot is gone rejects project settings writes locally",
   }
 });
 
-test("all-project usage keeps projects whose session directories no longer exist", async t => {
+test("all-project usage keeps projects whose session directories no longer exist", async (t) => {
   const controller = new MainController(mkdtempSync(join(home, "usage-")), platform, new HostContext(platform));
   const project = { path: join(home, "deleted-sessions"), name: "Ledger only" };
   const original = controller.settings.projectHistory.bind(controller.settings);
@@ -194,7 +294,7 @@ test("all-project usage keeps projects whose session directories no longer exist
   });
   try {
     await controller.invoke("usage.overview", { scope: "all" });
-    assert.ok(scans.some(scan => scan.project?.path === project.path));
+    assert.ok(scans.some((scan) => scan.project?.path === project.path));
   } finally {
     controller.settings.projectHistory = original;
     await controller.closeAll();
@@ -205,20 +305,32 @@ test("summary settings persist and update every live runtime without agent contr
   const controller = new MainController(null, platform, new HostContext(platform));
   const updates: boolean[][] = [[], []];
   const liveEntries = controller.registry.liveEntries.bind(controller.registry);
-  controller.registry.liveEntries = () => updates.map(values => ({ runtime: {
-    setConversationArchiveEnabled: (enabled: boolean) => values.push(enabled),
-  } })) as any;
+  controller.registry.liveEntries = () =>
+    updates.map((values) => ({
+      runtime: {
+        setConversationArchiveEnabled: (enabled: boolean) => values.push(enabled),
+      },
+    })) as any;
   try {
-    const disabled = await controller.invoke("settings.update", { scope: "global", patch: { conversationArchive: { enabled: false } } }) as any;
+    const disabled = (await controller.invoke("settings.update", {
+      scope: "global",
+      patch: { conversationArchive: { enabled: false } },
+    })) as any;
     assert.equal(disabled.piGlobal.conversationArchive.enabled, false);
     assert.deepEqual(updates, [[false], [false]]);
     const future = controller.host.createSessionRuntime({ project: { path: home }, dir: null } as any);
     assert.equal(future.getConversationArchiveEnabled(), false, "new sessions inherit persisted choice");
     await controller.invoke("settings.update", { scope: "global", patch: { conversationArchive: { enabled: true } } });
-    assert.deepEqual(updates, [[false, true], [false, true]]);
+    assert.deepEqual(updates, [
+      [false, true],
+      [false, true],
+    ]);
     await controller.invoke("settings.update", { scope: "global", patch: { conversationArchive: { enabled: false } } });
     await controller.invoke("settings.reset", { scope: "global" });
-    assert.deepEqual(updates, [[false, true, false, true], [false, true, false, true]]);
+    assert.deepEqual(updates, [
+      [false, true, false, true],
+      [false, true, false, true],
+    ]);
     assert.equal(future.getConversationArchiveEnabled(), true);
     await future.close();
   } finally {
@@ -230,8 +342,20 @@ test("summary settings persist and update every live runtime without agent contr
 /** A runtime window or a certified full read-only history. */
 function viewOf(path: string, messagesHasEarlier: boolean): SessionSnapshot {
   const entries: RawSessionEntry[] = [
-    { type: "message", id: "u0", parentId: null, timestamp: "1", message: { role: "user", content: [{ type: "text", text: "needle 0" }] } },
-    { type: "message", id: "a0", parentId: "u0", timestamp: "1", message: { role: "assistant", content: [{ type: "text", text: "answer 0" }] } },
+    {
+      type: "message",
+      id: "u0",
+      parentId: null,
+      timestamp: "1",
+      message: { role: "user", content: [{ type: "text", text: "needle 0" }] },
+    },
+    {
+      type: "message",
+      id: "a0",
+      parentId: "u0",
+      timestamp: "1",
+      message: { role: "assistant", content: [{ type: "text", text: "answer 0" }] },
+    },
   ];
   return {
     session: { id: "s", path, created: "1", modified: "1", messageCount: 2, firstMessage: "" },
@@ -246,7 +370,10 @@ test("full-history reads refuse a windowed view whose runtime is gone instead of
   const controller = new MainController(null, platform, new HostContext(platform));
   const path = resolve(join(home, "sessions", "s.jsonl"));
   controller.current = viewOf(path, true);
-  await assert.rejects(controller.invoke("session.branchWindow", { session: path, limit: 40, bytes: 4194304 }), /Session is not open/);
+  await assert.rejects(
+    controller.invoke("session.branchWindow", { session: path, limit: 40, bytes: 4194304 }),
+    /Session is not open/,
+  );
   await assert.rejects(controller.invoke("session.search", { session: path, query: "needle" }), /Session is not open/);
   await assert.rejects(controller.invoke("session.prompts", { session: path }), /Session is not open/);
 });
@@ -255,11 +382,15 @@ test("a complete view still serves full-history reads without a runtime", async 
   const controller = new MainController(null, platform, new HostContext(platform));
   const path = resolve(join(home, "sessions", "s.jsonl"));
   controller.current = viewOf(path, false);
-  const window = await controller.invoke("session.branchWindow", { session: path, limit: 40, bytes: 4194304 }) as { entries: RawSessionEntry[] };
+  const window = (await controller.invoke("session.branchWindow", { session: path, limit: 40, bytes: 4194304 })) as {
+    entries: RawSessionEntry[];
+  };
   assert.equal(window.entries.length, 2, "the read-only view pages its whole history");
-  const search = await controller.invoke("session.search", { session: path, query: "needle" }) as { nodeIds: string[] };
+  const search = (await controller.invoke("session.search", { session: path, query: "needle" })) as {
+    nodeIds: string[];
+  };
   assert.ok(search.nodeIds.length === 1, "search covers the complete view");
-  const recall = await controller.invoke("session.prompts", { session: path }) as { prompts: string[] };
+  const recall = (await controller.invoke("session.prompts", { session: path })) as { prompts: string[] };
   assert.deepEqual(recall.prompts, ["needle 0"]);
 });
 
@@ -270,31 +401,65 @@ test("a read-only fallback retains branch history for paging, search and recall"
   const main = viewOf(path, false).entries;
   const branch: RawSessionEntry[] = [
     ...main,
-    { type: "message", id: "ub", parentId: "a0", timestamp: "2", message: { role: "user", content: "branch question" } },
-    { type: "message", id: "ab", parentId: "ub", timestamp: "2", message: { role: "assistant", content: "branch-only-needle" } },
+    {
+      type: "message",
+      id: "ub",
+      parentId: "a0",
+      timestamp: "2",
+      message: { role: "user", content: "branch question" },
+    },
+    {
+      type: "message",
+      id: "ab",
+      parentId: "ub",
+      timestamp: "2",
+      message: { role: "assistant", content: "branch-only-needle" },
+    },
   ];
   durableWrite(path, encodeSession({ header, entries: main }));
   const graph = new GraphFiles(path);
   graph.acquire();
   try {
-    graph.save({ id: "b", parentId: "main", forkEntryId: "a0", inherited: { u0: "u0", a0: "a0" },
-      baseline: main, header, request: { text: "branch question" }, requestId: "req", runId: "run", status: "idle" });
+    graph.save({
+      id: "b",
+      parentId: "main",
+      forkEntryId: "a0",
+      inherited: { u0: "u0", a0: "a0" },
+      baseline: main,
+      header,
+      request: { text: "branch question" },
+      requestId: "req",
+      runId: "run",
+      status: "idle",
+    });
     durableWrite(graph.path("b"), encodeSession({ header, entries: branch }));
     const controller = new MainController(null, platform, new HostContext(platform));
     const warnings: string[] = [];
-    controller.current = fallback(path, new SessionFiles(dir, dir), message => warnings.push(message));
+    controller.current = fallback(path, new SessionFiles(dir, dir), (message) => warnings.push(message));
     assert.deepEqual(warnings, []);
     assert.equal(controller.current.runtime.available, false);
-    assert.deepEqual(controller.current.entries.map(entry => entry.id), ["u0", "a0", "b:ub", "b:ab"]);
-    const node = controller.current.projection.nodes.find(node => node.branchId === "b")!;
-    const page = await controller.invoke("session.branchWindow", { session: path, leafId: node.leafEntryId,
-      limit: 40, bytes: 4 << 20 }) as { entries: RawSessionEntry[]; hasEarlier: boolean };
-    assert.deepEqual(page.entries.map(entry => entry.id), ["u0", "a0", "b:ub", "b:ab"]);
+    assert.deepEqual(
+      controller.current.entries.map((entry) => entry.id),
+      ["u0", "a0", "b:ub", "b:ab"],
+    );
+    const node = controller.current.projection.nodes.find((node) => node.branchId === "b")!;
+    const page = (await controller.invoke("session.branchWindow", {
+      session: path,
+      leafId: node.leafEntryId,
+      limit: 40,
+      bytes: 4 << 20,
+    })) as { entries: RawSessionEntry[]; hasEarlier: boolean };
+    assert.deepEqual(
+      page.entries.map((entry) => entry.id),
+      ["u0", "a0", "b:ub", "b:ab"],
+    );
     assert.equal(page.hasEarlier, false);
-    assert.deepEqual(await controller.invoke("session.search", { session: path, query: "branch-only-needle" }),
-      { nodeIds: [node.id] });
-    assert.deepEqual(await controller.invoke("session.prompts", { session: path }),
-      { prompts: ["branch question", "needle 0"] });
+    assert.deepEqual(await controller.invoke("session.search", { session: path, query: "branch-only-needle" }), {
+      nodeIds: [node.id],
+    });
+    assert.deepEqual(await controller.invoke("session.prompts", { session: path }), {
+      prompts: ["branch question", "needle 0"],
+    });
 
     // A short main line has no earlier messages, but its live wire snapshot
     // still omits the branch. Losing the runtime must not certify that window.
@@ -302,11 +467,18 @@ test("a read-only fallback retains branch history for paging, search and recall"
     assert.equal(entriesComplete, true);
     controller.current = { ...live, entries: main };
     assert.equal(controller.current.projection.messagesHasEarlier, undefined);
-    await assert.rejects(controller.invoke("session.branchWindow", { session: path, leafId: node.leafEntryId,
-      limit: 40, bytes: 4 << 20 }), /Session is not open/);
-    await assert.rejects(controller.invoke("session.search", { session: path, query: "branch-only-needle" }), /Session is not open/);
+    await assert.rejects(
+      controller.invoke("session.branchWindow", { session: path, leafId: node.leafEntryId, limit: 40, bytes: 4 << 20 }),
+      /Session is not open/,
+    );
+    await assert.rejects(
+      controller.invoke("session.search", { session: path, query: "branch-only-needle" }),
+      /Session is not open/,
+    );
     await assert.rejects(controller.invoke("session.prompts", { session: path }), /Session is not open/);
-  } finally { graph.release(); }
+  } finally {
+    graph.release();
+  }
 });
 
 test("an uncertified short window cannot serve full history even when all message ids fit", async () => {
@@ -315,12 +487,15 @@ test("an uncertified short window cannot serve full history even when all messag
   const { entriesComplete: _, ...window } = viewOf(path, false);
   // A wire copy can also omit tool details without losing any entry ids.
   controller.current = window;
-  await assert.rejects(controller.invoke("session.branchWindow", { session: path, limit: 40, bytes: 4 << 20 }), /Session is not open/);
+  await assert.rejects(
+    controller.invoke("session.branchWindow", { session: path, limit: 40, bytes: 4 << 20 }),
+    /Session is not open/,
+  );
   await assert.rejects(controller.invoke("session.search", { session: path, query: "needle" }), /Session is not open/);
   await assert.rejects(controller.invoke("session.prompts", { session: path }), /Session is not open/);
 });
 
-test("project memory supplies a bounded index body and its path for normal file reads", async t => {
+test("project memory supplies a bounded index body and its path for normal file reads", async (t) => {
   const project = realpathSync(mkdtempSync(join(home, "memory-")));
   const controller = new MainController(project, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
@@ -332,7 +507,9 @@ test("project memory supplies a bounded index body and its path for normal file 
   mkdirSync(normal, { recursive: true });
   const path = join(normal, "index.md");
   writeFileSync(path, "---\nsource_jsonl: []\n---\n# 项目\n- [会话](./a/index.md)\n");
-  assert.deepEqual(await indexes(), [{ path, text: `# 项目\n- 会话 — read(path=${JSON.stringify(join(normal, "a", "index.md"))})`, truncated: false }]);
+  assert.deepEqual(await indexes(), [
+    { path, text: `# 项目\n- 会话 — read(path=${JSON.stringify(join(normal, "a", "index.md"))})`, truncated: false },
+  ]);
   const alias = project + "-alias";
   symlinkSync(project, alias, process.platform === "win32" ? "junction" : "dir");
   const aliasController = new MainController(alias, platform, new HostContext(platform));
@@ -348,7 +525,7 @@ test("project memory supplies a bounded index body and its path for normal file 
   assert.equal(controller.current, undefined);
 });
 
-test("project-only opening and session preparation refuse a session of another project", async t => {
+test("project-only opening and session preparation refuse a session of another project", async (t) => {
   const project = realpathSync(mkdtempSync(join(home, "memory-scope-")));
   const controller = new MainController(project, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
@@ -358,12 +535,13 @@ test("project-only opening and session preparation refuse a session of another p
   await assert.rejects(controller.invoke("session.prepare", { path: other }), /selected project/);
 });
 
-test("headless Pixie keeps the chosen session across turns and resets it on a project switch", async t => {
+test("headless Pixie keeps the chosen session across turns and resets it on a project switch", async (t) => {
   const first = realpathSync(mkdtempSync(join(home, "headless-a-")));
   const second = realpathSync(mkdtempSync(join(home, "headless-b-")));
   const controller = new MainController(first, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
-  const recent = join(first, "recent.jsonl"), older = join(first, "older.jsonl");
+  const recent = join(first, "recent.jsonl"),
+    older = join(first, "older.jsonl");
   t.mock.method(controller, "invoke", async (...[route, input]: Parameters<typeof controller.invoke>) => {
     if (route === "session.list") {
       const path = controller.project?.path === first ? recent : join(second, "new.jsonl");
@@ -376,10 +554,15 @@ test("headless Pixie keeps the chosen session across turns and resets it on a pr
   });
   const chat = viewOf(join(first, "pixie.jsonl"), false);
   const firstTurn = headlessCanvasFor(chat, controller);
-  const initial = await firstTurn({ action: "inspect" }) as { context: string };
-  const selected = await firstTurn({ action: "openSession", sessionPath: older, context: initial.context }) as { context: string };
+  const initial = (await firstTurn({ action: "inspect" })) as { context: string };
+  const selected = (await firstTurn({ action: "openSession", sessionPath: older, context: initial.context })) as {
+    context: string;
+  };
   const inspect = async (host: MainController, conversation: SessionSnapshot) =>
-    headlessCanvasFor(conversation, host)({ action: "inspect" }) as Promise<{ context: string; session: { path: string } }>;
+    headlessCanvasFor(conversation, host)({ action: "inspect" }) as Promise<{
+      context: string;
+      session: { path: string };
+    }>;
   assert.equal((await inspect(controller, chat)).context, selected.context);
   const reconnect = new MainController(first, platform, controller.host);
   t.after(() => reconnect.detach());
@@ -393,7 +576,7 @@ test("headless Pixie keeps the chosen session across turns and resets it on a pr
   assert.notEqual(switched.context, selected.context);
 });
 
-test("remote session preparation uses the host even when the same absolute path exists locally", async t => {
+test("remote session preparation uses the host even when the same absolute path exists locally", async (t) => {
   const project = realpathSync(mkdtempSync(join(home, "memory-remote-")));
   const controller = new MainController(project, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
@@ -401,16 +584,19 @@ test("remote session preparation uses the host even when the same absolute path 
   writeFileSync(path, "local");
   controller["setViewedProject"]({ name: "work", path: project, remote: { kind: "ssh", host: "example" } });
   await assert.rejects(controller.invoke("session.prepare", { path }), /unavailable/);
-  t.mock.getter(controller, "remoteClient", () => ({} as NonNullable<typeof controller.remoteClient>));
+  t.mock.getter(controller, "remoteClient", () => ({}) as NonNullable<typeof controller.remoteClient>);
   // The pooled workspace in view, with a host that answers the forwarded route itself.
   const remote = {
-    project: controller.project!, settings: controller.settings.bundle(),
-    client: { request: async (route: string, input: unknown) => {
-      assert.equal(route, "session.prepare");
-      assert.ok(typeof input === "object" && input && "path" in input);
-      assert.equal((input as { path: string }).path, path);
-      return { path };
-    } },
+    project: controller.project!,
+    settings: controller.settings.bundle(),
+    client: {
+      request: async (route: string, input: unknown) => {
+        assert.equal(route, "session.prepare");
+        assert.ok(typeof input === "object" && input && "path" in input);
+        assert.equal((input as { path: string }).path, path);
+        return { path };
+      },
+    },
   };
   t.mock.method(controller.pool, "active", () => remote as never);
   t.mock.method(controller.pool, "slot", () => remote as never);

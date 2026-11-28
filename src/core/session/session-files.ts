@@ -9,23 +9,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import {
-  basename,
-  dirname,
-  extname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
-import type {
-  PiSettings,
-  ProjectInfo,
-  SessionSummary,
-  SettingsBundle,
-} from "../../shared/types.js";
+import type { PiSettings, ProjectInfo, SessionSummary, SettingsBundle } from "../../shared/types.js";
 import { parseSessionJsonl, summarizeSession } from "../../shared/session.js";
 import { debugLog } from "../debug-log.js";
 import { fileChangeDir } from "../agent/file-changes.js";
@@ -36,8 +22,7 @@ import { readJson } from "../json-file.js";
 
 /** Validates a session path against one project's session directory and returns its realpath. */
 export function managedSessionFile(dir: string | null, p: string) {
-  if (!dir)
-    throw new Error("Open a project first");
+  if (!dir) throw new Error("Open a project first");
   const root = realpathSync(dir);
   const target = realpathSync(resolve(p));
   const path = relative(root, target);
@@ -46,7 +31,8 @@ export function managedSessionFile(dir: string | null, p: string) {
     isAbsolute(path) ||
     path.startsWith(`..${sep}`) ||
     dirname(path) !== "." ||
-    extname(path) !== ".jsonl" || isPixieSessionFile(target)
+    extname(path) !== ".jsonl" ||
+    isPixieSessionFile(target)
   )
     throw new Error("Session path escapes the configured session directory");
   return target;
@@ -73,13 +59,16 @@ export class SessionFiles {
   }
   managed(p: string) {
     for (const dir of this.dirs) {
-      try { return managedSessionFile(dir, p); } catch { /* Try the next allowed directory. */ }
+      try {
+        return managedSessionFile(dir, p);
+      } catch {
+        /* Try the next allowed directory. */
+      }
     }
     throw new Error("Session path escapes the configured session directories");
   }
   list(): SessionSummary[] {
-    return this.dirs.flatMap(dir => this.listDirectory(dir))
-      .sort((a, b) => b.modified.localeCompare(a.modified));
+    return this.dirs.flatMap((dir) => this.listDirectory(dir)).sort((a, b) => b.modified.localeCompare(a.modified));
   }
   listDirectory(dir: string): SessionSummary[] {
     if (!existsSync(dir)) return [];
@@ -91,8 +80,12 @@ export class SessionFiles {
     const root = canonicalPath(dir);
     const inHistory = projectHistoryFilter(root);
     let names: string[];
-    try { names = readdirSync(root); }
-    catch (error) { debugLog("session-files: session directory scan", error); return []; }
+    try {
+      names = readdirSync(root);
+    } catch (error) {
+      debugLog("session-files: session directory scan", error);
+      return [];
+    }
     return names
       .filter((n) => n.endsWith(".jsonl"))
       .flatMap((n) => {
@@ -101,9 +94,7 @@ export class SessionFiles {
           const s = statSync(p),
             x = parseSessionJsonl(readFileSync(p, "utf8"));
           if (!matchesSessionCwd(this.cwd, x.header?.cwd) || !inHistory(p)) return [];
-          return [
-            summarizeSession(p, x.header, x.entries, sessionModifiedAt(p, s.mtime.toISOString())),
-          ];
+          return [summarizeSession(p, x.header, x.entries, sessionModifiedAt(p, s.mtime.toISOString()))];
         } catch {
           return [];
         }
@@ -119,12 +110,8 @@ export class SessionFiles {
     const raw = readFileSync(resolve(source), "utf8");
     const x = parseSessionJsonl(raw);
     if (x.header?.type !== "session") throw new Error("Not a Pi session");
-    let target = join(
-      dir,
-      basename(source).replace(/\(1\)(?=\.jsonl$)/, ""),
-    );
-    if (existsSync(target))
-      target = join(dir, `${Date.now()}-${basename(target)}`);
+    let target = join(dir, basename(source).replace(/\(1\)(?=\.jsonl$)/, ""));
+    if (existsSync(target)) target = join(dir, `${Date.now()}-${basename(target)}`);
     const lines = raw.split(/\r?\n/),
       i = lines.findIndex((l) => l.trim());
     const h = JSON.parse(lines[i]!);
@@ -166,7 +153,11 @@ export class SessionFiles {
     // best-effort: a locked snapshot must not report a finished deletion as a
     // failure after the session file itself is already unlinked.
     for (const dir of [fileChangeDir(p), graphDir(p)]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch (e) { debugLog("session-files: sidecar cleanup", e); }
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (e) {
+        debugLog("session-files: sidecar cleanup", e);
+      }
     }
   }
 }
@@ -174,13 +165,9 @@ export class SessionFiles {
 export function sessionReadDirs(project: string, writeDir: string): string[] {
   return [...new Set([writeDir, pixSessionDir(project), join(project, ".pi", "sessions")].map(canonicalPath))];
 }
-export function configuredSessionDir(
-  project: string,
-  settings: SettingsBundle,
-) {
+export function configuredSessionDir(project: string, settings: SettingsBundle) {
   const v = settings.effective.sessionDir;
-  if (typeof v === "string" && v.trim())
-    return isAbsolute(v) ? resolve(v) : resolve(project, v);
+  if (typeof v === "string" && v.trim()) return isAbsolute(v) ? resolve(v) : resolve(project, v);
   return pixSessionDir(project);
 }
 /**
@@ -190,8 +177,7 @@ export function configuredSessionDir(
  */
 export function historySessionDir(project: ProjectInfo, bundle: SettingsBundle) {
   const own = readJson<PiSettings>(join(project.path, ".pi", "settings.json")).sessionDir;
-  const effective =
-    typeof own === "string" && own.trim() ? own : bundle.piGlobal.sessionDir;
+  const effective = typeof own === "string" && own.trim() ? own : bundle.piGlobal.sessionDir;
   return configuredSessionDir(project.path, {
     ...bundle,
     effective: { ...bundle.effective, sessionDir: effective },

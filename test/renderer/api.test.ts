@@ -7,9 +7,7 @@ describe("renderer desktop API", () => {
     vi.resetModules();
 
     try {
-      await expect(import("../../src/renderer/api")).rejects.toThrow(
-        "PiX preload API is unavailable",
-      );
+      await expect(import("../../src/renderer/api")).rejects.toThrow("PiX preload API is unavailable");
     } finally {
       window.pix = pix;
     }

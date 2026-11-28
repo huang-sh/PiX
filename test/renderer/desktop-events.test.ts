@@ -13,11 +13,17 @@ import { useSessionStore } from "../../src/renderer/stores/session";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 const destination: DelegationDestination = {
-  taskId: "task-1", projectId: "project-1", sessionPath: "/repo/session.jsonl", purpose: "Review the login flow",
+  taskId: "task-1",
+  projectId: "project-1",
+  sessionPath: "/repo/session.jsonl",
+  purpose: "Review the login flow",
 };
 const delegation = (projectId = destination.projectId): DesktopEvent => ({
   type: "pixie",
-  payload: { type: "delegation", payload: { conversationId: "conversation-1", destination: { ...destination, projectId } } },
+  payload: {
+    type: "delegation",
+    payload: { conversationId: "conversation-1", destination: { ...destination, projectId } },
+  },
 });
 const conversation = (id: string) => ({ session: { id, path: "/repo/session.jsonl" } }) as never;
 
@@ -108,7 +114,9 @@ describe("desktop event routing", () => {
     const record = { id: destination.projectId, project: { path: "/repo" }, sessions: [], connected: true };
     session.projects = [record] as never;
     const open = vi.spyOn(session, "open").mockResolvedValue(undefined);
-    inProject.mockImplementation(async (_record, action) => { await action(); });
+    inProject.mockImplementation(async (_record, action) => {
+      await action();
+    });
     events.onEvent(delegation());
     await nextTick();
     // Canvas mode: nothing follows until the delegated conversation is visible.
@@ -213,7 +221,10 @@ describe("desktop event routing", () => {
   it("shows the update banner when the desktop announces a release", () => {
     expect(events.updateNotice.value).toBeNull();
 
-    events.onEvent({ type: "update.available", payload: { version: "1.2.0", url: "https://example.com/releases/1.2.0" } });
+    events.onEvent({
+      type: "update.available",
+      payload: { version: "1.2.0", url: "https://example.com/releases/1.2.0" },
+    });
 
     expect(events.updateNotice.value).toEqual({ version: "1.2.0", url: "https://example.com/releases/1.2.0" });
   });

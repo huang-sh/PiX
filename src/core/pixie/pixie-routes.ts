@@ -27,13 +27,18 @@ export function headlessCanvasFor(conversation: SessionSnapshot, view: Pick<Pixi
   } catch (error) {
     if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  return headlessCanvas({
-    project: () => view.project,
-    listSessions: () => view.project ? view.invoke("session.list") as Promise<SessionSummary[]> : Promise.resolve([]),
-    openSession: path => view.invoke("session.open", { path, projectOnly: true }) as Promise<SessionSnapshot>,
-    createSession: () => view.invoke("agent.control", { action: "newSession" }) as Promise<SessionSnapshot>,
-    control: (path, input) => view.invoke("agent.control", input, path) as Promise<SessionSnapshot>,
-  }, path, selected => durableWrite(stateFile, JSON.stringify({ project, path: selected })));
+  return headlessCanvas(
+    {
+      project: () => view.project,
+      listSessions: () =>
+        view.project ? (view.invoke("session.list") as Promise<SessionSummary[]>) : Promise.resolve([]),
+      openSession: (path) => view.invoke("session.open", { path, projectOnly: true }) as Promise<SessionSnapshot>,
+      createSession: () => view.invoke("agent.control", { action: "newSession" }) as Promise<SessionSnapshot>,
+      control: (path, input) => view.invoke("agent.control", input, path) as Promise<SessionSnapshot>,
+    },
+    path,
+    (selected) => durableWrite(stateFile, JSON.stringify({ project, path: selected })),
+  );
 }
 
 /**
@@ -42,12 +47,17 @@ export function headlessCanvasFor(conversation: SessionSnapshot, view: Pick<Pixi
  */
 export function registerRemotePixieTasks(view: PixieView & Pick<MainController, "pool">) {
   return view.pixie.registerTaskHost({
-    available: target => !!target.project.remote && Boolean(view.pool.slot(projectId(target.project))?.client.connected),
-    snapshot: target => view.pool.slot(projectId(target.project))!.client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session),
-    requestStatus: target => {
+    available: (target) =>
+      !!target.project.remote && Boolean(view.pool.slot(projectId(target.project))?.client.connected),
+    snapshot: (target) =>
+      view.pool
+        .slot(projectId(target.project))!
+        .client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session),
+    requestStatus: (target) => {
       const client = view.pool.slot(projectId(target.project))?.client;
       if (!client?.hello?.requestStatus) return;
-      return requestId => client.request<GraphRequestStatus | undefined>("session.requestStatus", { session: target.session, requestId });
+      return (requestId) =>
+        client.request<GraphRequestStatus | undefined>("session.requestStatus", { session: target.session, requestId });
     },
     control: async (target, input) => {
       const slot = view.pool.slot(projectId(target.project));
@@ -58,10 +68,18 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
     read: async (target, leafId, selection = 40) => {
       const client = view.pool.slot(projectId(target.project))?.client;
       if (!client?.connected) throw new Error("Remote task host is disconnected");
-      const page = await client.request<SessionHistoryWindow>("session.branchWindow", {
-        session: target.session, leafId, limit: typeof selection === "number" ? selection : 1, bytes: 4 << 20,
-        ...(client.hello?.requestStatus ? { cold: true } : {}),
-      }, undefined, target.session);
+      const page = await client.request<SessionHistoryWindow>(
+        "session.branchWindow",
+        {
+          session: target.session,
+          leafId,
+          limit: typeof selection === "number" ? selection : 1,
+          bytes: 4 << 20,
+          ...(client.hello?.requestStatus ? { cold: true } : {}),
+        },
+        undefined,
+        target.session,
+      );
       return taskOutput(target.session, leafId, selection, page);
     },
   });
@@ -69,7 +87,11 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
 
 /** Re-reads a model catalog change into Pixie's worker; a failed reload must not fail the settings reply. */
 export async function reloadPixie(host: HostContext) {
-  try { await host.pixie?.reload(); } catch (e) { debugLog("pixie: reload after a catalog change", e); }
+  try {
+    await host.pixie?.reload();
+  } catch (e) {
+    debugLog("pixie: reload after a catalog change", e);
+  }
 }
 
 /**
@@ -80,9 +102,9 @@ export async function reloadPixie(host: HostContext) {
 export function pixieUsageScans(host: HostContext): Array<{ dir: string }> {
   if (!host.pixie) return [];
   return pixieSessionDirs()
-    .map(dir => canonicalPath(dir))
-    .filter(dir => existsSync(dir))
-    .map(dir => ({ dir }));
+    .map((dir) => canonicalPath(dir))
+    .filter((dir) => existsSync(dir))
+    .map((dir) => ({ dir }));
 }
 
 /** Keeps Pixie's project context on the project the view shows; a host without Pixie ignores it. */
@@ -90,14 +112,17 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
   const project = view.project;
   view.host.pixie?.selectProject(project, {
     memory: async () => {
-      if (project && (!view.project || projectId(view.project) !== projectId(project))) throw new Error("Project changed");
-      const indexes = project ? await view.invoke("memory.indexes") as ProjectMemoryIndex[] : [];
+      if (project && (!view.project || projectId(view.project) !== projectId(project)))
+        throw new Error("Project changed");
+      const indexes = project ? ((await view.invoke("memory.indexes")) as ProjectMemoryIndex[]) : [];
       return pixieProjectMemory(indexes, Boolean(project?.remote));
     },
-    view, switched, viewChange,
-    prepareArchive: async path => {
+    view,
+    switched,
+    viewChange,
+    prepareArchive: async (path) => {
       if (!project || project !== view.project) throw new Error("Project changed");
-      const prepared = await view.invoke("session.prepare", { path }) as { path: string };
+      const prepared = (await view.invoke("session.prepare", { path })) as { path: string };
       if (project !== view.project) throw new Error("Project changed");
       return { project, session: prepared.path };
     },
@@ -115,10 +140,16 @@ export function createPixieRoutes(view: PixieView) {
       // Live turns drive the desktop's visible canvas; headless turns (the
       // terminal) address the host's session tree without one.
       const { canvas: mode, ...input } = v;
-      return view.pixie.send(input, mode === "headless" ? { forSession: snapshot => headlessCanvasFor(snapshot, view) } : command => {
-        if (!view.platform.canvas) throw new Error("This client has no canvas");
-        return view.platform.canvas(command);
-      }, selectProject);
+      return view.pixie.send(
+        input,
+        mode === "headless"
+          ? { forSession: (snapshot) => headlessCanvasFor(snapshot, view) }
+          : (command) => {
+              if (!view.platform.canvas) throw new Error("This client has no canvas");
+              return view.platform.canvas(command);
+            },
+        selectProject,
+      );
     },
     "pixie.stop": async () => {
       return view.pixie.stop();
@@ -130,7 +161,7 @@ export function createPixieRoutes(view: PixieView) {
       // Pins and archives are the library's, keyed by path like a canvas session's.
       const { pinned, archivedSessions } = view.library.marks();
       const tasks = view.pixie.tasks.counts();
-      const sessions = (await view.pixie.sessions()).map(row => ({
+      const sessions = (await view.pixie.sessions()).map((row) => ({
         ...row,
         tasks: tasks.get(row.id),
         pinned: pinned.includes(row.path) || undefined,
@@ -145,7 +176,8 @@ export function createPixieRoutes(view: PixieView) {
       return (await view.pixie.renameSession(v.path, v.name)) ?? null;
     },
     "pixie.delete": async (v) => {
-      if (!await confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed)) return { cancelled: true };
+      if (!(await confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed)))
+        return { cancelled: true };
       return { snapshot: await view.pixie.deleteSession(v.path) };
     },
     "pixie.tasks": async (v) => ({ tasks: view.pixie.tasks.rows(v.conversationId) }),
@@ -159,7 +191,10 @@ export function createPixieRoutes(view: PixieView) {
     "pixie.clearHistory": async () => {
       if (
         view.settings.bundle().app.confirmDestructiveActions &&
-        !(await view.platform.confirm("Delete every Pixie conversation and cancel its pending follow-ups?", pixieWorkspace()))
+        !(await view.platform.confirm(
+          "Delete every Pixie conversation and cancel its pending follow-ups?",
+          pixieWorkspace(),
+        ))
       )
         return { cancelled: true };
       return view.pixie.clearHistory(selectProject);

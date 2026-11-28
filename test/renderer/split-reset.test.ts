@@ -87,7 +87,8 @@ describe("Workbench canvas/chat splitter reset", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    useSettingsStore().applySettings(settings); layout.hydrate();
+    useSettingsStore().applySettings(settings);
+    layout.hydrate();
     // Boot restore never reopens chat; the tests expand it so the handle is live.
     layout.layout.collapsed.chat = false;
     layout.layout.widths.chat = chatWidth;

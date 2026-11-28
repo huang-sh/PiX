@@ -13,27 +13,46 @@ import type { SessionSnapshot } from "../../src/shared/types";
 import type { CanvasCommand } from "../../src/shared/pixie-tools";
 
 vi.mock("../../src/renderer/lib/frame", () => ({
-  nextFrame: async () => {}, whenVisible: async () => {}, whenTransitionsSettle: async () => {},
+  nextFrame: async () => {},
+  whenVisible: async () => {},
+  whenTransitionsSettle: async () => {},
 }));
 enableAutoUnmount(afterEach);
-beforeEach(() => { vi.mocked(window.pix!.invoke).mockReset().mockResolvedValue([]); });
+beforeEach(() => {
+  vi.mocked(window.pix!.invoke).mockReset().mockResolvedValue([]);
+});
 afterEach(() => vi.restoreAllMocks());
 
 async function setup() {
-  const pinia = createPinia(); setActivePinia(pinia);
-  const session = useSessionStore(), layout = useLayoutStore(), canvas = useCanvasStore();
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const session = useSessionStore(),
+    layout = useLayoutStore(),
+    canvas = useCanvasStore();
   useWorkspaceStore().project = { name: "project", path: "/project" };
-  const entries = [["root", null], ["child", "root"]].map(([id, parentId]) => ({
-    type: "message", id: id!, parentId, timestamp: "2026-01-01", message: { role: "user", content: id! },
+  const entries = [
+    ["root", null],
+    ["child", "root"],
+  ].map(([id, parentId]) => ({
+    type: "message",
+    id: id!,
+    parentId,
+    timestamp: "2026-01-01",
+    message: { role: "user", content: id! },
   }));
-  session.applySnapshot({ session: { id: "graph", path: "/project/graph.jsonl" }, entries,
-    projection: projectSession(entries, "child"), runtime: { available: true, model: null, thinkingLevel: "off" },
-    graph: { id: "graph", epoch: "epoch", revision: 1, runs: [] } } as unknown as SessionSnapshot);
+  session.applySnapshot({
+    session: { id: "graph", path: "/project/graph.jsonl" },
+    entries,
+    projection: projectSession(entries, "child"),
+    runtime: { available: true, model: null, thinkingLevel: "off" },
+    graph: { id: "graph", epoch: "epoch", revision: 1, runs: [] },
+  } as unknown as SessionSnapshot);
   const wrapper = mount(GraphPanel, { global: { plugins: [pinia, i18n], stubs: { VueFlow: true, MiniMap: true } } });
   await flushPromises();
   const inspect = () => canvas.execute({ action: "inspect", include: ["draft", "layout"] }) as Promise<any>;
   const initial = await inspect();
-  const execute = (command: Omit<CanvasCommand, "context">) => canvas.execute({ ...command, context: initial.context }) as Promise<any>;
+  const execute = (command: Omit<CanvasCommand, "context">) =>
+    canvas.execute({ ...command, context: initial.context }) as Promise<any>;
   return { session, layout, canvas, wrapper, inspect, execute, initial };
 }
 
@@ -59,20 +78,38 @@ it("submits new sibling branches through promptAt and returns their real node ID
     structuredClone(input);
     const id = `new${++sequence}`;
     const current = JSON.parse(JSON.stringify(session.current)) as SessionSnapshot;
-    current.entries.push({ type: "message", id, parentId: "root", timestamp: "2026-01-02", message: { role: "user", content: input.text } });
+    current.entries.push({
+      type: "message",
+      id,
+      parentId: "root",
+      timestamp: "2026-01-02",
+      message: { role: "user", content: input.text },
+    });
     current.projection = projectSession(current.entries, id);
     current.graph!.revision++;
-    current.graph!.runs.push({ branchId: id, runId: id, nodeId: `turn:${id}`, requestId: input.requestId, status: "running" });
+    current.graph!.runs.push({
+      branchId: id,
+      runId: id,
+      nodeId: `turn:${id}`,
+      requestId: input.requestId,
+      status: "running",
+    });
     return current;
   });
   await execute({ action: "compose", nodeId: "turn:root", direction: "up", text: "first branch" });
   const first = await execute({ action: "submit" });
   expect(first.result).toEqual({ submitted: true, nodeId: "turn:new1" });
-  const second = await execute({ action: "send", nodeId: "turn:root", text: "second branch",
-    images: [{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }] });
+  const second = await execute({
+    action: "send",
+    nodeId: "turn:root",
+    text: "second branch",
+    images: [{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }],
+  });
   expect(second.result).toEqual({ submitted: true, nodeId: "turn:new2" });
   expect((await inspect()).nodes.filter((node: any) => node.parentId === "turn:root")).toHaveLength(3);
-  const calls = vi.mocked(window.pix!.invoke).mock.calls.filter(([route, input]: any) => route === "agent.control" && input.action === "promptAt");
+  const calls = vi
+    .mocked(window.pix!.invoke)
+    .mock.calls.filter(([route, input]: any) => route === "agent.control" && input.action === "promptAt");
   expect(calls.map(([, input]: any) => input.nodeId)).toEqual(["turn:root", "turn:root"]);
   expect((calls[0]![1] as any).requestId).not.toBe((calls[1]![1] as any).requestId);
   expect((calls[1]![1] as any).images).toEqual([{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }]);
@@ -96,9 +133,19 @@ it("routes stop and queued edits to the requested run, not the currently selecte
   await execute({ action: "followUp", nodeId: "turn:root", text: "next task" });
   await execute({ action: "editQueued", nodeId: "turn:root", queueId: "queued-a", text: "revised" });
   await execute({ action: "stop", nodeId: "turn:root" });
-  expect(window.pix!.invoke).toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "followUp", branchId: "a", runId: "run-a", graphId: "graph" }));
-  expect(window.pix!.invoke).toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "updateQueuedMessage", id: "queued-a", operation: "edit", branchId: "a" }));
-  expect(window.pix!.invoke).toHaveBeenCalledWith("agent.control", { action: "branchAbort", branchId: "a", runId: "run-a" });
+  expect(window.pix!.invoke).toHaveBeenCalledWith(
+    "agent.control",
+    expect.objectContaining({ action: "followUp", branchId: "a", runId: "run-a", graphId: "graph" }),
+  );
+  expect(window.pix!.invoke).toHaveBeenCalledWith(
+    "agent.control",
+    expect.objectContaining({ action: "updateQueuedMessage", id: "queued-a", operation: "edit", branchId: "a" }),
+  );
+  expect(window.pix!.invoke).toHaveBeenCalledWith("agent.control", {
+    action: "branchAbort",
+    branchId: "a",
+    runId: "run-a",
+  });
 });
 
 it("keeps UI restrictions and reports failed mutations instead of claiming success", async () => {
@@ -107,13 +154,15 @@ it("keeps UI restrictions and reports failed mutations instead of claiming succe
   await expect(execute({ action: "compose", nodeId: "turn:root" })).rejects.toThrow("read-only");
   await expect(execute({ action: "label", nodeId: "turn:root", text: "label" })).rejects.toThrow("read-only");
   session.current!.runtime.available = true;
-  vi.mocked(window.pix!.invoke).mockImplementation(async route => {
+  vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
     if (route === "agent.control") throw new Error("disk unavailable");
     return [];
   });
   await expect(execute({ action: "delete", nodeId: "turn:root" })).rejects.toThrow("disk unavailable");
   expect((await inspect()).totalNodes).toBe(2);
-  await expect(execute({ action: "send", nodeId: "turn:root", text: "keep this draft" })).rejects.toThrow("disk unavailable");
+  await expect(execute({ action: "send", nodeId: "turn:root", text: "keep this draft" })).rejects.toThrow(
+    "disk unavailable",
+  );
   expect((await inspect()).draft).toMatchObject({ visible: true, text: "keep this draft", busy: false });
 });
 
@@ -145,26 +194,38 @@ it("controls selection, panels, search, filters and manual layout through the li
 it("rejects overlapping tool operations and unregisters a destroyed canvas", async () => {
   const { execute, canvas, wrapper } = await setup();
   let finish!: (value: any) => void;
-  vi.mocked(window.pix!.invoke).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(window.pix!.invoke).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
   const pending = execute({ action: "label", nodeId: "turn:root", text: "label" });
   await flushPromises();
   await expect(execute({ action: "delete", nodeId: "turn:root" })).rejects.toThrow("in progress");
-  finish({}); await pending;
+  finish({});
+  await pending;
   wrapper.unmount();
   await expect(canvas.execute({ action: "inspect" })).rejects.toThrow("not available");
 });
 
-
 it("keeps mutation receipts small and loads catalogs only on request", async () => {
   const { canvas, execute, session, layout } = await setup();
-  session.models = Array.from({ length: 54 }, (_, i) => ({ provider: "fixture", id: `model-${i}`, name: `Model ${i}` }));
+  session.models = Array.from({ length: 54 }, (_, i) => ({
+    provider: "fixture",
+    id: `model-${i}`,
+    name: `Model ${i}`,
+  }));
   useSettingsStore().settings = { app: { personas: [{ name: "review", text: "private persona text" }] } } as any;
-  const summary = await canvas.execute({ action: "inspect" }) as any;
+  const summary = (await canvas.execute({ action: "inspect" })) as any;
   expect(summary.models).toBeUndefined();
   expect(summary.draft).toBeUndefined();
   expect(summary.positions).toBeUndefined();
   expect(summary.nodes[0].rawEntryIds).toBeUndefined();
-  const details = await canvas.execute({ action: "inspect", include: ["models", "personas", "draft", "layout"] }) as any;
+  const details = (await canvas.execute({
+    action: "inspect",
+    include: ["models", "personas", "draft", "layout"],
+  })) as any;
   expect(details.models).toHaveLength(54);
   expect(details.personas).toEqual([{ name: "review" }]);
   expect(details.draft.visible).toBe(false);
@@ -192,18 +253,34 @@ it("allows the first root and sends the atomic empty-session guard to the host",
   vi.mocked(window.pix!.invoke).mockImplementation(async (route, input: any) => {
     if (route !== "agent.control" || input.action !== "promptAt") return [];
     const current = JSON.parse(JSON.stringify(session.current)) as SessionSnapshot;
-    current.entries.push({ type: "message", id: "first", parentId: null, timestamp: "2026-01-02",
-      message: { role: "user", content: input.text } });
+    current.entries.push({
+      type: "message",
+      id: "first",
+      parentId: null,
+      timestamp: "2026-01-02",
+      message: { role: "user", content: input.text },
+    });
     current.projection = projectSession(current.entries, "first");
     current.graph!.revision++;
-    current.graph!.runs.push({ branchId: "main", runId: "first", nodeId: "turn:first", requestId: input.requestId, status: "running" });
+    current.graph!.runs.push({
+      branchId: "main",
+      runId: "first",
+      nodeId: "turn:first",
+      requestId: input.requestId,
+      status: "running",
+    });
     return current;
   });
   const result = await execute({ action: "send", text: "first root" });
   expect(result.result).toEqual({ submitted: true, nodeId: "turn:first" });
-  expect(window.pix!.invoke).toHaveBeenCalledWith("agent.control", expect.objectContaining({
-    action: "promptAt", nodeId: null, requireEmptySession: true,
-  }));
+  expect(window.pix!.invoke).toHaveBeenCalledWith(
+    "agent.control",
+    expect.objectContaining({
+      action: "promptAt",
+      nodeId: null,
+      requireEmptySession: true,
+    }),
+  );
 });
 
 it("rejects a root draft when another root starts before submission", async () => {
@@ -221,9 +298,14 @@ it("opens a known session using the normal session flow", async () => {
   const { session, execute, inspect } = await setup();
   const path = "/project/older.jsonl";
   vi.mocked(window.pix!.invoke).mockImplementation(async (route, input: any) => {
-    if (route === "session.open" && input.path === "/outside" && input.projectOnly) throw new Error("Session does not belong to the selected project");
-    if (route === "session.open") return { ...session.current!, session: { ...session.current!.session, path: input.path },
-      graph: { ...session.current!.graph!, id: input.path, epoch: "older-epoch" } };
+    if (route === "session.open" && input.path === "/outside" && input.projectOnly)
+      throw new Error("Session does not belong to the selected project");
+    if (route === "session.open")
+      return {
+        ...session.current!,
+        session: { ...session.current!.session, path: input.path },
+        graph: { ...session.current!.graph!, id: input.path, epoch: "older-epoch" },
+      };
     return [];
   });
   await expect(execute({ action: "openSession", sessionPath: "/outside" })).rejects.toThrow("selected project");
@@ -238,6 +320,6 @@ it("opens a known session using the normal session flow", async () => {
 
 it("inspects without a prior context and rejects a stale optional context", async () => {
   const { canvas, initial } = await setup();
-  expect((await canvas.execute({ action: "inspect" }) as any).context).toBe(initial.context);
+  expect(((await canvas.execute({ action: "inspect" })) as any).context).toBe(initial.context);
   await expect(canvas.execute({ action: "inspect", context: "stale" })).rejects.toThrow("session changed");
 });

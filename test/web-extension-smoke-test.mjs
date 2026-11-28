@@ -17,14 +17,17 @@ mkdirSync(agentDir);
 process.env.PI_CODING_AGENT_DIR = agentDir;
 process.env.PI_OFFLINE = "1";
 // Loopback is allowed only in this isolated test configuration.
-writeFileSync(join(agentDir, "web-search.json"), JSON.stringify({
-  ssrf: { allowRanges: ["127.0.0.0/8"] },
-  fetchRouting: { providers: ["http"] },
-}));
+writeFileSync(
+  join(agentDir, "web-search.json"),
+  JSON.stringify({
+    ssrf: { allowRanges: ["127.0.0.0/8"] },
+    fetchRouting: { providers: ["http"] },
+  }),
+);
 
-const html = `<html><head><title>PiX web fixture</title></head><body><article><h1>PiX web fixture</h1>${
-  "<p>InstalledWebNeedle: this article checks readable HTML extraction through the user-installed extension and its runtime dependencies.</p>".repeat(12)
-}</article></body></html>`;
+const html = `<html><head><title>PiX web fixture</title></head><body><article><h1>PiX web fixture</h1>${"<p>InstalledWebNeedle: this article checks readable HTML extraction through the user-installed extension and its runtime dependencies.</p>".repeat(
+  12,
+)}</article></body></html>`;
 const server = createServer((_request, response) => {
   response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
   response.end(html);
@@ -38,7 +41,10 @@ try {
   await packageManager.installAndPersist("npm:pi-web-access");
   const services = await pi.createAgentSessionServices({ cwd: root, agentDir, settingsManager });
   assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
-  ({ session } = await pi.createAgentSessionFromServices({ services, sessionManager: pi.SessionManager.inMemory(root) }));
+  ({ session } = await pi.createAgentSessionFromServices({
+    services,
+    sessionManager: pi.SessionManager.inMemory(root),
+  }));
   await session.bindExtensions({});
   const extension = services.resourceLoader.getExtensions().extensions.find((entry) => entry.tools.has("web_search"));
   assert.ok(extension, "pi-web-access did not register web_search");
@@ -46,16 +52,30 @@ try {
   assert.equal(extension.sourceInfo.scope, "user");
   const tool = extension.tools.get("fetch_content");
   assert.ok(tool);
-  await new Promise((done, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", done); });
+  await new Promise((done, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", done);
+  });
   const url = `http://127.0.0.1:${server.address().port}/article`;
   for (const mode of ["raw", "readable"]) {
-    const result = await tool.definition.execute(mode, { url, mode }, undefined, undefined, session.extensionRunner.createContext());
-    const text = result.content.filter((item) => item.type === "text").map((item) => item.text).join("\n");
+    const result = await tool.definition.execute(
+      mode,
+      { url, mode },
+      undefined,
+      undefined,
+      session.extensionRunner.createContext(),
+    );
+    const text = result.content
+      .filter((item) => item.type === "text")
+      .map((item) => item.text)
+      .join("\n");
     assert.match(text, /InstalledWebNeedle/);
     if (mode === "readable") assert.doesNotMatch(text, /<article>|<p>/);
   }
   assert.deepEqual(settingsManager.getPackages(), ["npm:pi-web-access"]);
-  console.log(JSON.stringify({ agentDir, webSearchRegistered: true, rawFetch: true, readableFetch: true, passed: true }));
+  console.log(
+    JSON.stringify({ agentDir, webSearchRegistered: true, rawFetch: true, readableFetch: true, passed: true }),
+  );
 } finally {
   if (session) {
     await session.extensionRunner.emit({ type: "session_shutdown" });

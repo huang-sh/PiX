@@ -6,7 +6,21 @@ import { requireTerminalTrust, shellRefusal } from "../route-confirmation.js";
 import { GitService } from "../git-service.js";
 
 /** Workspace files, Git, shell commands and terminals of the project in view. */
-export function createWorkspaceRoutes(view: Pick<MainController, "activeEntry" | "configure" | "git" | "host" | "platform" | "project" | "registry" | "settings" | "shell" | "workspace">) {
+export function createWorkspaceRoutes(
+  view: Pick<
+    MainController,
+    | "activeEntry"
+    | "configure"
+    | "git"
+    | "host"
+    | "platform"
+    | "project"
+    | "registry"
+    | "settings"
+    | "shell"
+    | "workspace"
+  >,
+) {
   return {
     "workspace.tree": async (v) => {
       return view.workspace.tree(v.path);
@@ -41,7 +55,9 @@ export function createWorkspaceRoutes(view: Pick<MainController, "activeEntry" |
       view.host.gitSwitches.add(owner);
       try {
         return await new GitService(project.path).switchBranch(v.branch);
-      } finally { view.host.gitSwitches.delete(owner); }
+      } finally {
+        view.host.gitSwitches.delete(owner);
+      }
     },
     "git.diff": async (v) => {
       return view.git.diff(v.path, v.staged);

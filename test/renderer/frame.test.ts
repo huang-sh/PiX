@@ -22,10 +22,13 @@ describe("frame signals", () => {
   });
 
   it("falls back to the timeout when ResizeObserver never fires", async () => {
-    vi.stubGlobal("ResizeObserver", class {
-      observe() {}
-      disconnect() {}
-    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
     const element = document.createElement("div");
     document.body.append(element);
     try {
@@ -65,20 +68,34 @@ describe("frame signals", () => {
     vi.useFakeTimers();
     const originalAnimations = Object.getOwnPropertyDescriptor(document, "getAnimations");
     const element = document.createElement("div");
-    class Effect { target = element; }
+    class Effect {
+      target = element;
+    }
     let finish!: () => void;
-    const finished = new Promise<void>(resolve => { finish = resolve; });
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     let running = true;
     const controller = new AbortController();
     const removeListener = vi.spyOn(controller.signal, "removeEventListener");
     let pending = Promise.resolve();
-    Object.defineProperty(document, "getAnimations", { configurable: true,
-      value: () => running ? [{ effect: new Effect(), finished }] : [] });
+    Object.defineProperty(document, "getAnimations", {
+      configurable: true,
+      value: () => (running ? [{ effect: new Effect(), finished }] : []),
+    });
     vi.stubGlobal("KeyframeEffect", Effect);
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      setTimeout(() => callback(performance.now()), 0),
+    );
     try {
       let settled = false;
-      pending = whenTransitionsSettle(target => target === element, timeout, cancel ? controller.signal : undefined).then(() => { settled = true; });
+      pending = whenTransitionsSettle(
+        (target) => target === element,
+        timeout,
+        cancel ? controller.signal : undefined,
+      ).then(() => {
+        settled = true;
+      });
       await vi.advanceTimersByTimeAsync(2000);
       expect(settled).toBe(Number.isFinite(timeout));
       if (cancel) {
@@ -111,13 +128,17 @@ describe("frame signals", () => {
     try {
       await whenTransitionsSettle(() => true, Infinity, controller.signal);
       expect(frame).not.toHaveBeenCalled();
-    } finally { vi.unstubAllGlobals(); }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("ignores finished animations retained by fill mode instead of polling them forever", async () => {
     const originalAnimations = Object.getOwnPropertyDescriptor(document, "getAnimations");
     const element = document.createElement("div");
-    class Effect { target = element; }
+    class Effect {
+      target = element;
+    }
     const getAnimations = vi.fn(() => {
       if (getAnimations.mock.calls.length > 1) throw new Error("Finished animation was polled again");
       return [{ effect: new Effect(), playState: "finished", pending: false, finished: Promise.resolve() }];
@@ -125,7 +146,7 @@ describe("frame signals", () => {
     Object.defineProperty(document, "getAnimations", { configurable: true, value: getAnimations });
     vi.stubGlobal("KeyframeEffect", Effect);
     try {
-      await expect(whenTransitionsSettle(target => target === element, Infinity)).resolves.toBeUndefined();
+      await expect(whenTransitionsSettle((target) => target === element, Infinity)).resolves.toBeUndefined();
       expect(getAnimations).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();

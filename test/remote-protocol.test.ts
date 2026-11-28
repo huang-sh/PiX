@@ -14,18 +14,40 @@ test("desktop, remote host and package locks share the product version", () => {
 
 test("remote host exposes project operations and host lifecycle RPCs", () => {
   for (const route of [
-    "workspace.read", "workspace.directories", "workspace.open", "terminal.create", "terminal.write",
-    "agent.control", "session.prepare", "session.stop", "memory.indexes",
-    "ui.pending", "ui.respond", "settings.update", "host.activity", "host.shutdown",
-  ]) assert.equal(isProjectRoute(route), true, route);
+    "workspace.read",
+    "workspace.directories",
+    "workspace.open",
+    "terminal.create",
+    "terminal.write",
+    "agent.control",
+    "session.prepare",
+    "session.stop",
+    "memory.indexes",
+    "ui.pending",
+    "ui.respond",
+    "settings.update",
+    "host.activity",
+    "host.shutdown",
+  ])
+    assert.equal(isProjectRoute(route), true, route);
 });
 
 test("local host execution and remote exposure are independent", () => {
   assert.equal(runsOnHost(parseRoute("pixie.send", { text: "hello" })), true);
-  for (const route of Object.keys(desktopRoutes).filter(route => route.startsWith("pixie.")))
+  for (const route of Object.keys(desktopRoutes).filter((route) => route.startsWith("pixie.")))
     assert.equal(isProjectRoute(route), false, route);
   for (const route of [
-    "app.bootstrap", "app.quit", "layout.save", "session.import", "usage.balances",
-    "remote.openProject", "ssh.connect", "wsl.connect", "constructor", "__proto__", null,
-  ]) assert.equal(isProjectRoute(route), false, String(route));
+    "app.bootstrap",
+    "app.quit",
+    "layout.save",
+    "session.import",
+    "usage.balances",
+    "remote.openProject",
+    "ssh.connect",
+    "wsl.connect",
+    "constructor",
+    "__proto__",
+    null,
+  ])
+    assert.equal(isProjectRoute(route), false, String(route));
 });

@@ -6,16 +6,45 @@ import { desktop } from "../../src/renderer/api";
 import { usePixieStore } from "../../src/renderer/stores/pixie";
 
 const entries = (): RawSessionEntry[] => [
-  { type: "message", id: "u1", parentId: null, timestamp: "2026-09-18T10:00:00Z", message: { role: "user", content: "hello" } },
-  { type: "message", id: "a1", parentId: "u1", timestamp: "2026-09-18T10:00:01Z", message: { role: "assistant", content: "hi" } },
+  {
+    type: "message",
+    id: "u1",
+    parentId: null,
+    timestamp: "2026-09-18T10:00:00Z",
+    message: { role: "user", content: "hello" },
+  },
+  {
+    type: "message",
+    id: "a1",
+    parentId: "u1",
+    timestamp: "2026-09-18T10:00:01Z",
+    message: { role: "assistant", content: "hi" },
+  },
 ];
 
 // The settled reply carries the sent turn under its own new entry ids.
 function snapshot(leafId: string, streaming = false, withSentTurn = false): SessionSnapshot {
-  const list = [...entries(), ...(withSentTurn ? [
-    { type: "message", id: "u2", parentId: "a1", timestamp: "2026-09-18T10:01:00Z", message: { role: "user", content: "hello again" } },
-    { type: "message", id: "a2", parentId: "u2", timestamp: "2026-09-18T10:01:01Z", message: { role: "assistant", content: "answer" } },
-  ] as RawSessionEntry[] : [])];
+  const list = [
+    ...entries(),
+    ...(withSentTurn
+      ? ([
+          {
+            type: "message",
+            id: "u2",
+            parentId: "a1",
+            timestamp: "2026-09-18T10:01:00Z",
+            message: { role: "user", content: "hello again" },
+          },
+          {
+            type: "message",
+            id: "a2",
+            parentId: "u2",
+            timestamp: "2026-09-18T10:01:01Z",
+            message: { role: "assistant", content: "answer" },
+          },
+        ] as RawSessionEntry[])
+      : []),
+  ];
   return {
     session: {
       id: "pixie",
@@ -48,7 +77,9 @@ describe("pixie store", () => {
 
   it("routes an invalid snapshot event to the error strip instead of throwing out of the event pipeline", () => {
     const pixie = usePixieStore();
-    expect(() => pixie.onEvent({ type: "snapshot", payload: { nope: true } as unknown as SessionSnapshot })).not.toThrow();
+    expect(() =>
+      pixie.onEvent({ type: "snapshot", payload: { nope: true } as unknown as SessionSnapshot }),
+    ).not.toThrow();
     expect(pixie.error).toMatch(/invalid session snapshot/i);
   });
 
@@ -56,14 +87,24 @@ describe("pixie store", () => {
     const pixie = usePixieStore();
     const first = snapshot("a1");
     pixie.applySnapshot(first);
-    const row = { id: "task", purpose: "Run checks", state: "running", revision: 1,
-      createdAt: first.session.created, updatedAt: first.session.modified,
-      destination: { taskId: "task", projectId: "local:/work", sessionPath: "/work/task.jsonl", purpose: "Run checks" } } as const;
+    const row = {
+      id: "task",
+      purpose: "Run checks",
+      state: "running",
+      revision: 1,
+      createdAt: first.session.created,
+      updatedAt: first.session.modified,
+      destination: { taskId: "task", projectId: "local:/work", sessionPath: "/work/task.jsonl", purpose: "Run checks" },
+    } as const;
     let finishEarlier!: () => void;
-    const invoke = vi.spyOn(desktop, "invoke")
-      .mockImplementationOnce(() => new Promise(resolve => {
-        finishEarlier = () => resolve({ tasks: [{ ...row, id: "old-task" }] });
-      }))
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishEarlier = () => resolve({ tasks: [{ ...row, id: "old-task" }] });
+          }),
+      )
       .mockResolvedValueOnce({ tasks: [row, { ...row, id: "unscoped", destination: undefined }] });
     const earlier = pixie.loadTasks();
 
@@ -87,7 +128,7 @@ describe("pixie store", () => {
   it("initializes through pixie.ensure once and retries after a failure", async () => {
     const pixie = usePixieStore();
     let ensureCalls = 0;
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "pixie.ensure" && ++ensureCalls === 1) throw new Error("no pi today");
       return route === "agent.control" ? [model] : snapshot("a1");
     });
@@ -104,7 +145,7 @@ describe("pixie store", () => {
 
   it("initializes without the model catalog; a catalog failure never blocks input", async () => {
     const pixie = usePixieStore();
-    vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "agent.control") throw new Error("catalog down");
       return snapshot("a1");
     });
@@ -121,8 +162,16 @@ describe("pixie store", () => {
     vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
       if (route === "agent.control") return [model];
       if (route === "pixie.send") {
-        expect(input).toEqual({ text: "hello again", expectedSessionId: "pixie", provider: "test", modelId: "big", thinkingLevel: "high" });
-        return new Promise(resolve => { settleSend = resolve; });
+        expect(input).toEqual({
+          text: "hello again",
+          expectedSessionId: "pixie",
+          provider: "test",
+          modelId: "big",
+          thinkingLevel: "high",
+        });
+        return new Promise((resolve) => {
+          settleSend = resolve;
+        });
       }
       return snapshot("a1");
     });
@@ -139,8 +188,9 @@ describe("pixie store", () => {
 
   it("clears session overrides when another window starts a conversation", async () => {
     const pixie = usePixieStore();
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route =>
-      route === "agent.control" ? [model] : snapshot("a1"));
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementation(async (route) => (route === "agent.control" ? [model] : snapshot("a1")));
     await pixie.ensure();
     pixie.model = model;
     pixie.thinking = "high";
@@ -153,7 +203,7 @@ describe("pixie store", () => {
 
   it("keeps the draft verdict false and the pending turn gone when the send fails", async () => {
     const pixie = usePixieStore();
-    vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "agent.control") return [model];
       if (route === "pixie.send") throw new Error("401");
       return snapshot("a1");
@@ -169,7 +219,8 @@ describe("pixie store", () => {
     const pixie = usePixieStore();
     pixie.onEvent({ type: "agent", payload: { type: "agent_start" } });
     pixie.onEvent({
-      type: "agent", payload: {
+      type: "agent",
+      payload: {
         type: "message_update",
         message: { role: "assistant", content: [{ type: "text", text: "answer" }] },
       },
@@ -184,9 +235,12 @@ describe("pixie store", () => {
   it("refuses a second send while the first is still in flight", async () => {
     const pixie = usePixieStore();
     let settleSend!: (value: SessionSnapshot) => void;
-    vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "agent.control") return [model];
-      if (route === "pixie.send") return new Promise(resolve => { settleSend = resolve; });
+      if (route === "pixie.send")
+        return new Promise((resolve) => {
+          settleSend = resolve;
+        });
       return snapshot("a1");
     });
     await pixie.ensure();
@@ -201,8 +255,9 @@ describe("pixie store", () => {
 
   it("retires the working section whichever way the settle/reply race lands", async () => {
     const pixie = usePixieStore();
-    vi.spyOn(desktop, "invoke").mockImplementation(async route =>
-      route === "agent.control" ? [model] : snapshot("a1"));
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) =>
+      route === "agent.control" ? [model] : snapshot("a1"),
+    );
     await pixie.ensure();
     // A run in flight whose snapshot (from ensure) is not streaming.
     pixie.onEvent({ type: "agent", payload: { type: "agent_start" } });
@@ -238,7 +293,7 @@ describe("pixie store", () => {
 
   it("refuses a new conversation while a reply is still streaming", async () => {
     const pixie = usePixieStore();
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "agent.control") return [model];
       if (route === "pixie.newSession") return snapshot("a1", false);
       return snapshot("a1", true);
@@ -253,7 +308,7 @@ describe("pixie store", () => {
 
   it("reports a snapshot-less reply as an invalid snapshot, not a TypeError", async () => {
     const pixie = usePixieStore();
-    vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "agent.control") return [model];
       // A stale host or substrate mismatch can resolve without a payload.
       return undefined;
@@ -267,7 +322,7 @@ describe("pixie store", () => {
 
   it("keeps a listing failure inside the sidebar and clears it on the next load", async () => {
     const pixie = usePixieStore();
-    vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "pixie.sessions") throw new Error("listing down");
       return route === "agent.control" ? [model] : snapshot("a1");
     });
@@ -278,12 +333,13 @@ describe("pixie store", () => {
     expect(pixie.sessionsError).toBe("listing down");
     expect(pixie.error).toBe("");
 
-    vi.spyOn(desktop, "invoke").mockImplementation(async route =>
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) =>
       route === "agent.control"
         ? [model]
         : route === "pixie.sessions"
           ? { sessions: [{ ...snapshot("a1").session, active: true }] }
-          : snapshot("a1"));
+          : snapshot("a1"),
+    );
     await pixie.loadSessions();
 
     expect(pixie.sessionsError).toBe("");
@@ -296,9 +352,12 @@ describe("pixie store", () => {
     const row = { ...snapshot("a1").session, active: true };
     let finishEarlier!: () => void;
     vi.spyOn(desktop, "invoke")
-      .mockImplementationOnce(() => new Promise(resolve => {
-        finishEarlier = () => resolve({ sessions: [] });
-      }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishEarlier = () => resolve({ sessions: [] });
+          }),
+      )
       .mockResolvedValueOnce({ sessions: [row] });
 
     const earlier = pixie.loadSessions();
@@ -316,7 +375,7 @@ describe("pixie store", () => {
     const live = snapshot("a1");
     pixie.applySnapshot(live);
     const renamed = { ...live, session: { ...live.session, name: "Plans" } };
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "pixie.rename") return renamed;
       expect(route).toBe("pixie.sessions");
       return { sessions: [{ ...renamed.session, tasks: { total: 2, running: 0, attention: 1 } }] };
@@ -332,8 +391,9 @@ describe("pixie store", () => {
   it("renaming an idle conversation only refreshes the list, and a refusal reaches the caller", async () => {
     const pixie = usePixieStore();
     pixie.applySnapshot(snapshot("a1"));
-    vi.spyOn(desktop, "invoke").mockImplementation(async route =>
-      route === "pixie.rename" ? null : { sessions: [{ ...snapshot("a1").session, name: "Idle" }] });
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) =>
+      route === "pixie.rename" ? null : { sessions: [{ ...snapshot("a1").session, name: "Idle" }] },
+    );
 
     await pixie.renameSession("/idle.jsonl", "Idle");
 
@@ -349,8 +409,9 @@ describe("pixie store", () => {
     pixie.applySnapshot(snapshot("a1"));
     const fresh = snapshot("a1");
     fresh.session.id = "fresh-conversation";
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route =>
-      route === "pixie.delete" ? { snapshot: fresh } : { sessions: [] });
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementation(async (route) => (route === "pixie.delete" ? { snapshot: fresh } : { sessions: [] }));
 
     await pixie.deleteSession("pixie.jsonl");
 
@@ -368,7 +429,7 @@ describe("pixie store", () => {
     const pixie = usePixieStore();
     const row = snapshot("a1").session;
     const marks: { pinned?: boolean; archived?: boolean } = {};
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
       if (route === "library.pin") marks.pinned = true;
       if (route === "library.archiveSession") marks.archived = true;
       return { sessions: [{ ...row, ...marks }] };
@@ -382,7 +443,10 @@ describe("pixie store", () => {
     expect(pixie.sessions[0]).not.toHaveProperty("archived");
 
     await pixie.archiveSession("pixie.jsonl", true);
-    expect(invoke.mock.calls.slice(2)).toEqual([["library.archiveSession", { path: "pixie.jsonl", archived: true }], ["pixie.sessions"]]);
+    expect(invoke.mock.calls.slice(2)).toEqual([
+      ["library.archiveSession", { path: "pixie.jsonl", archived: true }],
+      ["pixie.sessions"],
+    ]);
     expect(pixie.sessions[0]).toMatchObject({ pinned: true, archived: true });
   });
 });

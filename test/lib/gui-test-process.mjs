@@ -13,15 +13,23 @@ export function spawnGuiTest(command, args, options, { timeoutMs = 180_000, grac
       spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true });
       return;
     }
-    try { process.kill(-child.pid, signal); }
-    catch (error) { if (error.code !== "ESRCH") throw error; }
+    try {
+      process.kill(-child.pid, signal);
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
   };
   const onExit = () => signalTree("SIGKILL");
-  const handlers = new Map([ ["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129] ].map(([signal, code]) =>
-    [signal, () => void stop().then(() => process.exit(code))]));
+  const handlers = new Map(
+    [
+      ["SIGINT", 130],
+      ["SIGTERM", 143],
+      ["SIGHUP", 129],
+    ].map(([signal, code]) => [signal, () => void stop().then(() => process.exit(code))]),
+  );
   let stopping;
   function stop() {
-    return stopping ??= (async () => {
+    return (stopping ??= (async () => {
       clearTimeout(watchdog);
       signalTree("SIGTERM");
       // The leader can exit before its helpers. Kill the remaining group too.
@@ -32,7 +40,7 @@ export function spawnGuiTest(command, args, options, { timeoutMs = 180_000, grac
       child.unref();
       process.off("exit", onExit);
       for (const [signal, handler] of handlers) process.off(signal, handler);
-    })();
+    })());
   }
   process.on("exit", onExit);
   for (const [signal, handler] of handlers) process.on(signal, handler);

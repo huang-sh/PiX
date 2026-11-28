@@ -16,7 +16,12 @@ const desktop = `
 
 for (const mode of ["success", "startup-failure", "SIGINT", "SIGTERM", "SIGHUP", "timeout", "exit"]) {
   test(`GUI process cleanup: ${mode}`, { skip: process.platform === "win32", timeout: 10_000 }, async () => {
-    const runner = spawn(process.execPath, ["--input-type=module", "-e", `
+    const runner = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
       import { spawnGuiTest } from ${JSON.stringify(helper)};
       import { once } from 'node:events';
       const app = spawnGuiTest(process.execPath, ['-e', ${JSON.stringify(desktop)}], {}, { graceMs: 50, timeoutMs: ${mode === "timeout" ? 1000 : 5000} });
@@ -29,24 +34,43 @@ for (const mode of ["success", "startup-failure", "SIGINT", "SIGTERM", "SIGHUP",
         } catch { process.exitCode = 1; }
         finally { await app.stop(); await app.stop(); }
       }
-    `], { stdio: ["ignore", "pipe", "pipe"] });
+    `,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
     const exited = once(runner, "exit");
     let pids;
     try {
       let output = "";
       for await (const chunk of runner.stdout) {
         output += chunk;
-        if (output.includes("\n")) { pids = JSON.parse(output.trim()); break; }
+        if (output.includes("\n")) {
+          pids = JSON.parse(output.trim());
+          break;
+        }
       }
       assert.ok(pids, "fixture must launch both processes");
       if (mode.startsWith("SIG")) runner.kill(mode);
       const [code] = await exited;
-      const expected = { success: 0, "startup-failure": 1, SIGINT: 130, SIGTERM: 143, SIGHUP: 129, timeout: 1, exit: 7 };
+      const expected = {
+        success: 0,
+        "startup-failure": 1,
+        SIGINT: 130,
+        SIGTERM: 143,
+        SIGHUP: 129,
+        timeout: 1,
+        exit: 7,
+      };
       assert.equal(code, expected[mode]);
       for (const pid of Object.values(pids)) {
         const deadline = Date.now() + 3000;
         while (Date.now() < deadline) {
-          try { process.kill(pid, 0); } catch (error) { if (error.code === "ESRCH") break; throw error; }
+          try {
+            process.kill(pid, 0);
+          } catch (error) {
+            if (error.code === "ESRCH") break;
+            throw error;
+          }
           await delay(25);
         }
         assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
@@ -54,7 +78,11 @@ for (const mode of ["success", "startup-failure", "SIGINT", "SIGTERM", "SIGHUP",
     } finally {
       runner.kill("SIGKILL");
       for (const pid of Object.values(pids ?? {})) {
-        try { process.kill(pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
       }
     }
   });
@@ -64,7 +92,10 @@ test("GUI process cleanup after spawn failure", async () => {
   const { spawnGuiTest } = await import("./lib/gui-test-process.mjs");
   const before = process.listenerCount("SIGTERM");
   const app = spawnGuiTest("/nonexistent/pix-test-electron", [], {});
-  try { await assert.rejects(once(app.child, "spawn"), { code: "ENOENT" }); }
-  finally { await app.stop(); }
+  try {
+    await assert.rejects(once(app.child, "spawn"), { code: "ENOENT" });
+  } finally {
+    await app.stop();
+  }
   assert.equal(process.listenerCount("SIGTERM"), before);
 });

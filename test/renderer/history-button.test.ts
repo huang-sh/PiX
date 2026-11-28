@@ -8,7 +8,9 @@ import HistoryButton from "../../src/renderer/experimental/history/HistoryButton
 describe("HistoryButton", () => {
   let wrapper: ReturnType<typeof mount<typeof HistoryButton>>;
 
-  beforeEach(() => { vi.useFakeTimers(); });
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
   afterEach(() => {
     wrapper?.unmount();
     document.body.innerHTML = "";

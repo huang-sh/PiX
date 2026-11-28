@@ -54,7 +54,8 @@ describe.each([
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    useSettingsStore().applySettings(settings); layout.hydrate();
+    useSettingsStore().applySettings(settings);
+    layout.hydrate();
     // Boot restore never reopens chat; the tests expand both pixel panels so a
     // collapse can land.
     layout.layout.collapsed.chat = false;
@@ -94,7 +95,8 @@ describe.each([
     await mountWorkbench();
     vi.useFakeTimers();
     // Simulate an active handle drag, like reka marks it while the pointer is down.
-    document.querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
+    document
+      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
       .setAttribute("data-resize-handle-active", "true");
     const layout = useLayoutStore();
 
@@ -124,7 +126,8 @@ describe.each([
   it("a reverse drag landing in the arm window disarms the glide immediately", async () => {
     await mountWorkbench();
     vi.useFakeTimers();
-    document.querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
+    document
+      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
       .setAttribute("data-resize-handle-active", "true");
     const layout = useLayoutStore();
 
@@ -141,7 +144,8 @@ describe.each([
   it("re-arming on repeated crossings reschedules instead of stacking timers", async () => {
     await mountWorkbench();
     vi.useFakeTimers();
-    document.querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
+    document
+      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
       .setAttribute("data-resize-handle-active", "true");
     const layout = useLayoutStore();
 
@@ -168,7 +172,14 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
     vi.spyOn(desktop, "invoke").mockResolvedValue({} as never);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1600);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      x: 0, y: 0, top: 0, left: 0, bottom: 800, right: 1600, width: 1600, height: 800,
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      bottom: 800,
+      right: 1600,
+      width: 1600,
+      height: 800,
       toJSON() {},
     });
   });
@@ -183,44 +194,58 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    useSettingsStore().applySettings(settings); layout.hydrate();
+    useSettingsStore().applySettings(settings);
+    layout.hydrate();
     layout.layout.collapsed.chat = false;
     layout.layout.collapsed.content = false;
-    wrapper = mount({
-      components: { Workbench },
-      props: ["show"],
-      template: '<KeepAlive><Workbench v-if="show" /></KeepAlive>',
-    }, {
-      props: { show: true },
-      attachTo: document.body,
-      global: {
-        plugins: [pinia, i18n],
-        stubs: { GraphPanel: true, ToolPanel: true, BranchContextPanel: true, SessionNavigator: true, PixieSessionPanel: true },
+    wrapper = mount(
+      {
+        components: { Workbench },
+        props: ["show"],
+        template: '<KeepAlive><Workbench v-if="show" /></KeepAlive>',
       },
-    });
+      {
+        props: { show: true },
+        attachTo: document.body,
+        global: {
+          plugins: [pinia, i18n],
+          stubs: {
+            GraphPanel: true,
+            ToolPanel: true,
+            BranchContextPanel: true,
+            SessionNavigator: true,
+            PixieSessionPanel: true,
+          },
+        },
+      },
+    );
     await flushPromises();
     return layout;
   }
 
-  it.each(["chat", "content"] as const)("saves %s arrow-key resizes without an active-handle attribute", async panel => {
-    const layout = await mountRealSplitters();
-    const group = panel === "chat" ? "pix-primary" : "pix-workbench";
-    const handle = wrapper!.get(`[data-resize-handle][data-panel-group-id="${group}"]`);
-    (handle.element as HTMLElement).focus();
-    await nextTick();
-    expect(handle.attributes("data-resize-handle-active")).toBeUndefined();
-    const before = layout.layout.widths[panel];
-    vi.useFakeTimers();
-    await handle.trigger("keydown", { key: "ArrowLeft" });
-    await nextTick();
+  it.each(["chat", "content"] as const)(
+    "saves %s arrow-key resizes without an active-handle attribute",
+    async (panel) => {
+      const layout = await mountRealSplitters();
+      const group = panel === "chat" ? "pix-primary" : "pix-workbench";
+      const handle = wrapper!.get(`[data-resize-handle][data-panel-group-id="${group}"]`);
+      (handle.element as HTMLElement).focus();
+      await nextTick();
+      expect(handle.attributes("data-resize-handle-active")).toBeUndefined();
+      const before = layout.layout.widths[panel];
+      vi.useFakeTimers();
+      await handle.trigger("keydown", { key: "ArrowLeft" });
+      await nextTick();
 
-    expect(layout.layout.widths[panel]).toBeGreaterThan(before);
-    expect((wrapper!.get(`#${panel}-panel`).element as HTMLElement).style.flexBasis)
-      .toBe(`${layout.layout.widths[panel]}px`);
-    await vi.advanceTimersByTimeAsync(250);
-    const saves = vi.mocked(desktop.invoke).mock.calls.filter(([route]) => route === "layout.save");
-    expect(saves.at(-1)?.[1]).toMatchObject({ layout: { widths: { [panel]: layout.layout.widths[panel] } } });
-  });
+      expect(layout.layout.widths[panel]).toBeGreaterThan(before);
+      expect((wrapper!.get(`#${panel}-panel`).element as HTMLElement).style.flexBasis).toBe(
+        `${layout.layout.widths[panel]}px`,
+      );
+      await vi.advanceTimersByTimeAsync(250);
+      const saves = vi.mocked(desktop.invoke).mock.calls.filter(([route]) => route === "layout.save");
+      expect(saves.at(-1)?.[1]).toMatchObject({ layout: { widths: { [panel]: layout.layout.widths[panel] } } });
+    },
+  );
 
   it("preserves the preferred tools width on automatic or focus-only resizes in Pixie", async () => {
     const layout = await mountRealSplitters();
@@ -237,7 +262,9 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
   it("keeps preferred sizes through restore animations while accepting deliberate keyboard resizes", async () => {
     const layout = await mountRealSplitters();
     let finish!: () => void;
-    const transition = new Promise<void>(resolve => { finish = resolve; });
+    const transition = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const settling = vi.spyOn(frame, "whenTransitionsSettle").mockReturnValue(transition);
     try {
       await wrapper!.setProps({ show: false });

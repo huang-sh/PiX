@@ -14,14 +14,25 @@ const retryCell = new Int32Array(new SharedArrayBuffer(4));
 export function durableWrite(file: string, text: string) {
   const temp = `${file}.${randomUUID()}.tmp`;
   const fd = openSync(temp, "wx");
-  try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+  try {
+    writeFileSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   for (let attempt = 0; ; attempt++) {
-    try { renameSync(temp, file); return; }
-    catch (error) {
+    try {
+      renameSync(temp, file);
+      return;
+    } catch (error) {
       const locked = ["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "");
       if (!locked || attempt === renameRetryDelays.length) {
         // A temp nobody renames is litter; the caller's original error wins.
-        try { rmSync(temp, { force: true }); } catch { /* report the rename failure */ }
+        try {
+          rmSync(temp, { force: true });
+        } catch {
+          /* report the rename failure */
+        }
         throw error;
       }
       Atomics.wait(retryCell, 0, 0, renameRetryDelays[attempt]!);

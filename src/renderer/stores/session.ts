@@ -31,10 +31,14 @@ function focusId(session: { focusedNode: string | null; current?: SessionSnapsho
   return session.focusedNode ?? session.current?.projection.activeNodeId ?? null;
 }
 function runForId(current: SessionSnapshot | undefined, id: string | null) {
-  return current?.graph?.runs.find(run => run.nodeId === id || `pending:${run.runId}` === id);
+  return current?.graph?.runs.find((run) => run.nodeId === id || `pending:${run.runId}` === id);
 }
 function activityForId(
-  session: { current?: SessionSnapshot; activity?: AgentActivity; branchActivities: Record<string, { runId: string; activity?: AgentActivity }> },
+  session: {
+    current?: SessionSnapshot;
+    activity?: AgentActivity;
+    branchActivities: Record<string, { runId: string; activity?: AgentActivity }>;
+  },
   id: string | null,
 ): AgentActivity | undefined {
   if (!session.current?.graph) return session.activity;
@@ -43,13 +47,14 @@ function activityForId(
   return value && value.runId === run?.runId && run.status === "running" ? value.activity : undefined;
 }
 function nodeForId(current: SessionSnapshot | undefined, id: string | null) {
-  return current?.projection.nodes.find(node => node.id === id);
+  return current?.projection.nodes.find((node) => node.id === id);
 }
 
 export const useSessionStore = defineStore("session", {
   state: () => ({
     loading: true,
-    creation: undefined as { request: number; status: "pending" | "ready" | "failed"; path?: string; error?: string } | undefined,
+    creation: undefined as
+      { request: number; status: "pending" | "ready" | "failed"; path?: string; error?: string } | undefined,
     viewRequest: 0,
     promptPreviewRevision: 0,
     sessions: [] as SessionSummary[],
@@ -98,21 +103,28 @@ export const useSessionStore = defineStore("session", {
   }),
   getters: {
     currentPendingPrompts(state): PendingPrompt[] {
-      return Object.values(state.pendingPrompts).filter(pending =>
-        pending.projectId === state.activeProjectId && pending.sessionPath === state.current?.session.path);
+      return Object.values(state.pendingPrompts).filter(
+        (pending) => pending.projectId === state.activeProjectId && pending.sessionPath === state.current?.session.path,
+      );
     },
     // Navigation defaults follow the latest send; cards and messages use the full collection.
     pendingPrompt(): PendingPrompt | undefined {
       return this.currentPendingPrompts.at(-1);
     },
-    creating: state => state.creation?.status === "pending",
+    creating: (state) => state.creation?.status === "pending",
     deleteBlockedReason(state): string | undefined {
       const current = state.current;
       if (!current?.graph || !current.runtime.available) return "graph.blockedReadonly";
       if (state.deletingNode) return "graph.deletingNode";
-      if (this.currentPendingPrompts.length || current.graph.runs.some(run => run.status === "running")
-        || current.runtime.isStreaming || current.runtime.isCompacting || current.runtime.isRetrying
-        || current.runtime.pendingMessageCount) return "graph.deleteBlockedRunning";
+      if (
+        this.currentPendingPrompts.length ||
+        current.graph.runs.some((run) => run.status === "running") ||
+        current.runtime.isStreaming ||
+        current.runtime.isCompacting ||
+        current.runtime.isRetrying ||
+        current.runtime.pendingMessageCount
+      )
+        return "graph.deleteBlockedRunning";
       return undefined;
     },
     selectedRun(state) {
@@ -150,8 +162,10 @@ export const useSessionStore = defineStore("session", {
     ) {
       request ??= ++this.viewRequest;
       if (request !== this.viewRequest) return;
-      const creation = project && this.activeProjectId === projectId(project)
-        && (this.creating || this.creation?.status === "failed") ? this.creation : undefined;
+      const creation =
+        project && this.activeProjectId === projectId(project) && (this.creating || this.creation?.status === "failed")
+          ? this.creation
+          : undefined;
       this.adoptMarks(projects);
       this.projects = projects;
       this.activeProjectId = project ? projectId(project) : "";
@@ -178,21 +192,32 @@ export const useSessionStore = defineStore("session", {
       const record = this.projects.find((item) => item.id === id);
       if (record) {
         record.connected = false;
-        record.sessions = record.sessions.map(row => ({ ...row, running: undefined }));
+        record.sessions = record.sessions.map((row) => ({ ...row, running: undefined }));
       }
       if (this.activeProjectId !== id) return;
       if (record) this.sessions = record.sessions;
       this.activity = undefined;
       this.branchActivities = {};
-      if (this.current) this.current.runtime = {
-        ...this.current.runtime, available: false, isStreaming: false,
-        isCompacting: false, isRetrying: false,
-      };
+      if (this.current)
+        this.current.runtime = {
+          ...this.current.runtime,
+          available: false,
+          isStreaming: false,
+          isCompacting: false,
+          isRetrying: false,
+        };
     },
     applySnapshot(snapshot: SessionSnapshot) {
       const previousProjection = this.current?.projection;
       const previousGraph = this.current?.graph;
-      if (previousGraph && snapshot.graph && previousGraph.id === snapshot.graph.id && previousGraph.epoch === snapshot.graph.epoch && previousGraph.revision > snapshot.graph.revision) return;
+      if (
+        previousGraph &&
+        snapshot.graph &&
+        previousGraph.id === snapshot.graph.id &&
+        previousGraph.epoch === snapshot.graph.epoch &&
+        previousGraph.revision > snapshot.graph.revision
+      )
+        return;
       // The decoder owns the received snapshot as its next patch baseline.
       // Keep pooled history and projection reuse private to the view.
       snapshot = { ...snapshot, projection: { ...snapshot.projection } };
@@ -201,16 +226,23 @@ export const useSessionStore = defineStore("session", {
       // while viewing its live node; selecting history must keep its position.
       if (!graphChanged && previousGraph?.epoch === snapshot.graph?.epoch) {
         for (const before of previousGraph?.runs ?? []) {
-          const after = snapshot.graph?.runs.find(run => run.branchId === before.branchId && run.runId === before.runId);
-          if (before.status !== "running" || !before.nodeId || !after?.nodeId || before.nodeId === after.nodeId) continue;
+          const after = snapshot.graph?.runs.find(
+            (run) => run.branchId === before.branchId && run.runId === before.runId,
+          );
+          if (before.status !== "running" || !before.nodeId || !after?.nodeId || before.nodeId === after.nodeId)
+            continue;
           if (this.focusedNode === before.nodeId) this.focusedNode = after.nodeId;
           useLayoutStore().advanceChatColumn(before.nodeId, after.nodeId);
         }
       }
-      if (!graphChanged && this.focusedNode && previousProjection?.nodes.some(node => node.id === this.focusedNode)
-        && !snapshot.projection.nodes.some(node => node.id === this.focusedNode)) {
-        const previous = new Map(previousProjection.nodes.map(node => [node.id, node]));
-        const retained = new Set(snapshot.projection.nodes.map(node => node.id));
+      if (
+        !graphChanged &&
+        this.focusedNode &&
+        previousProjection?.nodes.some((node) => node.id === this.focusedNode) &&
+        !snapshot.projection.nodes.some((node) => node.id === this.focusedNode)
+      ) {
+        const previous = new Map(previousProjection.nodes.map((node) => [node.id, node]));
+        const retained = new Set(snapshot.projection.nodes.map((node) => node.id));
         let next: string | null = this.focusedNode;
         while (next && !retained.has(next)) next = previous.get(next)?.parentId ?? null;
         this.focusedNode = next ?? snapshot.projection.nodes[0]?.id ?? null;
@@ -252,66 +284,91 @@ export const useSessionStore = defineStore("session", {
         ];
       this.syncProject();
       for (const pending of this.currentPendingPrompts) {
-        const acceptedRun = pending.requestId && snapshot.graph?.runs.find(run => run.requestId === pending.requestId);
+        const acceptedRun =
+          pending.requestId && snapshot.graph?.runs.find((run) => run.requestId === pending.requestId);
         if (acceptedRun && acceptedRun.nodeId) pending.resolvedNodeId = acceptedRun.nodeId;
         if (acceptedRun && this.focusedNode === pending.message.entryId)
-          this.focusedNode = acceptedRun.nodeId ?? (acceptedRun.status === "running" ? `pending:${acceptedRun.runId}` : pending.targetNodeId);
+          this.focusedNode =
+            acceptedRun.nodeId ??
+            (acceptedRun.status === "running" ? `pending:${acceptedRun.runId}` : pending.targetNodeId);
         // A pending run changes the column's content, not its identity. Keep
         // the parent pinned until admission succeeds or a real turn exists.
         if (acceptedRun && acceptedRun.nodeId && pending.columnId) {
           const next = acceptedRun.nodeId;
           const layout = useLayoutStore();
-          if (layout.chatColumns.includes(pending.columnId)
-            && layout.chatColumnComposers[pending.columnId]?.draft === pending.columnDraft) {
+          if (
+            layout.chatColumns.includes(pending.columnId) &&
+            layout.chatColumnComposers[pending.columnId]?.draft === pending.columnDraft
+          ) {
             layout.advanceChatColumn(pending.columnId, next);
             pending.columnId = next;
           }
         }
-        if (pending.requestId ? Boolean(acceptedRun && acceptedRun.nodeId) : deliversPendingTurn(snapshot.projection.messages, pending.message.text, pending.knownEntryIds)) delete this.pendingPrompts[pending.message.entryId];
+        if (
+          pending.requestId
+            ? Boolean(acceptedRun && acceptedRun.nodeId)
+            : deliversPendingTurn(snapshot.projection.messages, pending.message.text, pending.knownEntryIds)
+        )
+          delete this.pendingPrompts[pending.message.entryId];
       }
       // A column follows its pending run to the node the run creates. That
       // node's entries are outside the snapshot window once it forks away from
       // the active branch, so the column keeps the submitted turn on screen
       // until its own history is fetched.
       for (const run of snapshot.graph?.runs ?? []) {
-        if (!run.nodeId || !snapshot.projection.nodes.some(node => node.id === run.nodeId)) continue;
-        const before = previousGraph?.runs.find(item => item.runId === run.runId);
+        if (!run.nodeId || !snapshot.projection.nodes.some((node) => node.id === run.nodeId)) continue;
+        const before = previousGraph?.runs.find((item) => item.runId === run.runId);
         if (before?.nodeId) continue;
-        const submitted = Object.values(this.pendingPrompts).find(pending => pending.requestId === run.requestId);
-        const turn: BranchMessage | undefined = submitted?.message ?? (before?.pending ? {
-          entryId: `pending:${run.runId}`, turnId: `pending:${run.runId}`, role: "user", timestamp: "",
-          text: before.pending.text, images: before.pending.images,
-        } : undefined);
+        const submitted = Object.values(this.pendingPrompts).find((pending) => pending.requestId === run.requestId);
+        const turn: BranchMessage | undefined =
+          submitted?.message ??
+          (before?.pending
+            ? {
+                entryId: `pending:${run.runId}`,
+                turnId: `pending:${run.runId}`,
+                role: "user",
+                timestamp: "",
+                text: before.pending.text,
+                images: before.pending.images,
+              }
+            : undefined);
         if (turn && !this.shownWindows.has(run.nodeId))
-          this.shownWindows.set(run.nodeId, { messages: [turn], hasEarlier: false, complete: false, missingParentId: null });
+          this.shownWindows.set(run.nodeId, {
+            messages: [turn],
+            hasEarlier: false,
+            complete: false,
+            missingParentId: null,
+          });
       }
       if (snapshot.graph) {
-        const run = snapshot.graph.runs.find(r => this.focusedNode === `pending:${r.runId}`);
+        const run = snapshot.graph.runs.find((r) => this.focusedNode === `pending:${r.runId}`);
         if (run?.nodeId) this.focusedNode = run.nodeId;
         else if (run && run.status !== "running")
-          this.focusedNode = previousGraph?.runs.find(r => r.runId === run.runId)?.pending?.parentNodeId
-            ?? snapshot.projection.activeNodeId;
+          this.focusedNode =
+            previousGraph?.runs.find((r) => r.runId === run.runId)?.pending?.parentNodeId ??
+            snapshot.projection.activeNodeId;
       } else if (this.activity) this.focusedNode = snapshot.projection.activeNodeId;
-      if (!snapshot.runtime.isStreaming && this.activity && !this.activity.active)
-        this.activity = undefined;
+      if (!snapshot.runtime.isStreaming && this.activity && !this.activity.active) this.activity = undefined;
     },
     onAgentEvent(event: unknown) {
       const scoped = event as { graphId?: string; branchId?: string; runId?: string };
       if (scoped.graphId && scoped.branchId && scoped.runId) {
         if (scoped.graphId !== this.current?.graph?.id) return;
-        const known = this.current.graph.runs.find(r => r.branchId === scoped.branchId);
+        const known = this.current.graph.runs.find((r) => r.branchId === scoped.branchId);
         if (known && known.runId !== scoped.runId) return;
         const old = this.branchActivities[scoped.branchId];
-        this.branchActivities[scoped.branchId] = { runId: scoped.runId,
-          activity: reduceAgentActivity(old?.runId === scoped.runId ? old.activity : undefined, event) };
+        this.branchActivities[scoped.branchId] = {
+          runId: scoped.runId,
+          activity: reduceAgentActivity(old?.runId === scoped.runId ? old.activity : undefined, event),
+        };
         return;
       }
       this.activity = reduceAgentActivity(this.activity, event);
-      if ((event as { type?: unknown } | null)?.type === "agent_start")
-        this.focusedNode = null;
+      if ((event as { type?: unknown } | null)?.type === "agent_start") this.focusedNode = null;
     },
     async refresh() {
-      const project = this.activeProjectId, request = this.viewRequest;
+      const project = this.activeProjectId,
+        request = this.viewRequest;
       const sessions = await desktop.invoke("session.list");
       if (project !== this.activeProjectId || request !== this.viewRequest) return;
       this.sessions = sessions;
@@ -322,13 +379,12 @@ export const useSessionStore = defineStore("session", {
     applyProjects(projects: ProjectGroup[]) {
       this.adoptMarks(projects);
       this.projects = projects;
-      this.sessions = projects.find(record => record.id === this.activeProjectId)?.sessions ?? this.sessions;
+      this.sessions = projects.find((record) => record.id === this.activeProjectId)?.sessions ?? this.sessions;
     },
     promptOverrideAt(nodeId: string | null): NodePromptOverride | null {
       const projection = this.current?.projection;
-      if (!nodeId || nodeId === projection?.activeNodeId)
-        return projection?.activePromptOverride ?? null;
-      return projection?.nodes.find(node => node.id === nodeId)?.promptOverride ?? null;
+      if (!nodeId || nodeId === projection?.activeNodeId) return projection?.activePromptOverride ?? null;
+      return projection?.nodes.find((node) => node.id === nodeId)?.promptOverride ?? null;
     },
     fetchSnapshot() {
       return desktop.invoke("session.snapshot");
@@ -343,7 +399,7 @@ export const useSessionStore = defineStore("session", {
         if (request !== this.viewRequest) return;
         this.applySnapshot(snapshot);
         this.focusedNode = snapshot.projection.activeNodeId;
-        if (snapshot.runtime.isStreaming || snapshot.graph?.runs.some(run => run.status === "running")) {
+        if (snapshot.runtime.isStreaming || snapshot.graph?.runs.some((run) => run.status === "running")) {
           // Switching back mid-run: the snapshot resync replays the session's
           // live progress so partial text shows before the next token.
           void this.fetchSnapshot().catch(() => {});
@@ -355,7 +411,9 @@ export const useSessionStore = defineStore("session", {
         ]);
       } catch (error) {
         if (request === this.viewRequest) throw error;
-      } finally { if (request === this.viewRequest) this.loading = false; }
+      } finally {
+        if (request === this.viewRequest) this.loading = false;
+      }
     },
     messageWindow(limit: number) {
       return this.messageWindowFor(focusId(this), limit);

@@ -7,8 +7,7 @@ import { spawn } from "node:child_process";
 // which inherits process.env — see those binaries.
 export function mergePath(current: string, login: string) {
   const merged: string[] = [];
-  for (const entry of `${login}:${current}`.split(":"))
-    if (entry && !merged.includes(entry)) merged.push(entry);
+  for (const entry of `${login}:${current}`.split(":")) if (entry && !merged.includes(entry)) merged.push(entry);
   return merged.join(":");
 }
 
@@ -50,9 +49,7 @@ function probeLoginPath(shell: string, timeoutMs: number): Promise<string> {
 
 export async function enrichLoginPath(timeoutMs = 3_000) {
   if (process.platform === "win32") return;
-  const shells = [
-    ...new Set([process.env.SHELL || "/bin/bash", "/bin/bash"]),
-  ];
+  const shells = [...new Set([process.env.SHELL || "/bin/bash", "/bin/bash"])];
   for (const shell of shells) {
     const loginPath = parseLoginPath(await probeLoginPath(shell, timeoutMs));
     if (!loginPath) continue;

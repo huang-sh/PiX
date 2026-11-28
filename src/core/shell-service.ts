@@ -17,28 +17,42 @@ export class ShellService {
   /** Like a terminal close warning, this checks child processes, not shell input. */
   async terminalWork() {
     const revision = this.terminalRevision;
-    const pids = [...this.terminals.values()].map(terminal => terminal.pid);
-    const valid = pids.filter(pid => Number.isSafeInteger(pid) && pid > 0);
+    const pids = [...this.terminals.values()].map((terminal) => terminal.pid);
+    const valid = pids.filter((pid) => Number.isSafeInteger(pid) && pid > 0);
     const unknown = pids.length - valid.length;
     if (!valid.length) return { commands: 0, unknown };
     const win = process.platform === "win32";
     const args = win
-      ? ["-NoProfile", "-NonInteractive", "-Command",
-        "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter '" +
-        valid.map(pid => `ParentProcessId=${pid}`).join(" OR ") +
-        "' | Where-Object { $_.Name -notin @('conhost.exe', 'OpenConsole.exe') } | Select-Object -ExpandProperty ParentProcessId"]
+      ? [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter '" +
+            valid.map((pid) => `ParentProcessId=${pid}`).join(" OR ") +
+            "' | Where-Object { $_.Name -notin @('conhost.exe', 'OpenConsole.exe') } | Select-Object -ExpandProperty ParentProcessId",
+        ]
       : ["-A", "-o", "ppid=", "-o", "stat="];
     try {
-      const { stdout } = await promisify(execFile)(win ? "powershell.exe" : "ps", args,
-        { encoding: "utf8", windowsHide: true, timeout: 1500 });
+      const { stdout } = await promisify(execFile)(win ? "powershell.exe" : "ps", args, {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 1500,
+      });
       if (revision !== this.terminalRevision) return { commands: 0, unknown: this.terminals.size };
-      const parents = new Set(stdout.trim().split(/\r?\n/).flatMap(line => {
-        const [parent, state] = line.trim().split(/\s+/);
-        // Exited background jobs can remain as zombies until the next shell prompt.
-        return state?.startsWith("Z") ? [] : [Number(parent)];
-      }));
-      return { commands: valid.filter(pid => parents.has(pid)).length, unknown };
-    } catch { return { commands: 0, unknown: this.terminals.size }; }
+      const parents = new Set(
+        stdout
+          .trim()
+          .split(/\r?\n/)
+          .flatMap((line) => {
+            const [parent, state] = line.trim().split(/\s+/);
+            // Exited background jobs can remain as zombies until the next shell prompt.
+            return state?.startsWith("Z") ? [] : [Number(parent)];
+          }),
+      );
+      return { commands: valid.filter((pid) => parents.has(pid)).length, unknown };
+    } catch {
+      return { commands: 0, unknown: this.terminals.size };
+    }
   }
   emit: (e: DesktopEvent) => void;
   constructor(p: string | null, emit: (e: DesktopEvent) => void) {
@@ -67,9 +81,7 @@ export class ShellService {
     });
     this.terminals.set(id, terminal);
     this.terminalRevision++;
-    terminal.onData((data) =>
-      this.emit({ type: "terminal", payload: { id, data } }),
-    );
+    terminal.onData((data) => this.emit({ type: "terminal", payload: { id, data } }));
     terminal.onExit(({ exitCode }) => {
       this.terminals.delete(id);
       this.terminalRevision++;
@@ -100,7 +112,9 @@ export class ShellService {
     // A closed terminal takes its shell with it. Windows kills the shell
     // outright, and node-pty takes no signal there.
     if (process.platform !== "win32")
-      setTimeout(() => { if (!this.exitedTerminals.has(terminal)) terminal.kill("SIGKILL"); }, HANGUP_GRACE_MS).unref();
+      setTimeout(() => {
+        if (!this.exitedTerminals.has(terminal)) terminal.kill("SIGKILL");
+      }, HANGUP_GRACE_MS).unref();
     return true;
   }
   closeTerminals() {
@@ -110,9 +124,7 @@ export class ShellService {
     const id = randomUUID(),
       win = process.platform === "win32",
       bin = win ? "powershell.exe" : process.env.SHELL || "/bin/bash",
-      args = win
-        ? ["-NoLogo", "-NoProfile", "-Command", command]
-        : ["-lc", command];
+      args = win ? ["-NoLogo", "-NoProfile", "-Command", command] : ["-lc", command];
     return new Promise((ok, fail) => {
       const child = spawn(bin, args, {
         cwd: this.root ?? undefined,
@@ -121,18 +133,26 @@ export class ShellService {
         detached: !win,
       });
       let cancelled = false;
-      this.running.set(id, { kill() {
-        cancelled = true;
-        if (!child.pid) return;
-        if (win) {
-          const result = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"],
-            { windowsHide: true, stdio: "ignore", timeout: 5000 });
-          if (result.status !== 0) child.kill();
-        } else {
-          try { process.kill(-child.pid, "SIGTERM"); }
-          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
-        }
-      } });
+      this.running.set(id, {
+        kill() {
+          cancelled = true;
+          if (!child.pid) return;
+          if (win) {
+            const result = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+              windowsHide: true,
+              stdio: "ignore",
+              timeout: 5000,
+            });
+            if (result.status !== 0) child.kill();
+          } else {
+            try {
+              process.kill(-child.pid, "SIGTERM");
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+            }
+          }
+        },
+      });
       let output = "",
         truncated = false;
       const add = (c: unknown) => {

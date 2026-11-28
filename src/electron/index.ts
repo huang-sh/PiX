@@ -60,10 +60,7 @@ let prewarmTimer: ReturnType<typeof setTimeout> | undefined;
 let currentTheme: ThemePreference = "light";
 const zhUi = () => {
   const lang = readAppSettings().language;
-  return (
-    lang === "zh-CN" ||
-    (lang === "system" && app.getLocale().startsWith("zh"))
-  );
+  return lang === "zh-CN" || (lang === "system" && app.getLocale().startsWith("zh"));
 };
 /**
  * A failure that leaves the app without a usable window: record the cause for
@@ -77,10 +74,19 @@ function reportFailure(kind: "startup" | "window", context: string, error: unkno
   // A startup failure can predate the settings service, so the wording must not
   // depend on reading it; the OS locale answers instead.
   let zh: boolean;
-  try { zh = zhUi(); } catch { zh = app.getLocale().startsWith("zh"); }
-  const head = kind === "startup"
-    ? (zh ? "PiX 启动失败" : "PiX failed to start")
-    : (zh ? "PiX 无法打开窗口" : "PiX could not open its window");
+  try {
+    zh = zhUi();
+  } catch {
+    zh = app.getLocale().startsWith("zh");
+  }
+  const head =
+    kind === "startup"
+      ? zh
+        ? "PiX 启动失败"
+        : "PiX failed to start"
+      : zh
+        ? "PiX 无法打开窗口"
+        : "PiX could not open its window";
   const detail = error instanceof Error ? error.message : String(error);
   dialog.showErrorBox("PiX", `${head}: ${detail}\n\n${zh ? "日志" : "Log"}: ${logFile()}`);
 }
@@ -98,8 +104,11 @@ function ensureTray() {
   const restore = () => {
     // macOS keeps the app alive after its last window closes, so the tray has
     // to bring a window back rather than re-show one that no longer exists.
-    if (!win) void create().catch(e => reportFailure("window", "index: create from tray", e));
-    else { win.show(); win.focus(); }
+    if (!win) void create().catch((e) => reportFailure("window", "index: create from tray", e));
+    else {
+      win.show();
+      win.focus();
+    }
   };
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -112,9 +121,7 @@ function ensureTray() {
   if (process.platform === "win32")
     tray.displayBalloon({
       title: "PiX",
-      content: zh
-        ? "PiX 已最小化到系统托盘，仍在后台运行。"
-        : "PiX keeps running in the system tray.",
+      content: zh ? "PiX 已最小化到系统托盘，仍在后台运行。" : "PiX keeps running in the system tray.",
     });
 }
 async function openExternal(url: string) {
@@ -138,10 +145,11 @@ function syncWindowTheme(themeOverride?: ThemePreference) {
   // Flip the overlay first: it is the slowest layer to settle against the
   // page's own theme paint. Restyling an unchanged window background
   // recomposites the window and can flash; only pay that on a real change.
-  if (process.platform !== "darwin")
-    win.setTitleBarOverlay({ color: colors.background, symbolColor: colors.text });
-  if (typeof win.getBackgroundColor() !== "string" ||
-    win.getBackgroundColor().toLowerCase() !== colors.surface.toLowerCase())
+  if (process.platform !== "darwin") win.setTitleBarOverlay({ color: colors.background, symbolColor: colors.text });
+  if (
+    typeof win.getBackgroundColor() !== "string" ||
+    win.getBackgroundColor().toLowerCase() !== colors.surface.toLowerCase()
+  )
     win.setBackgroundColor(colors.surface);
 }
 async function create() {
@@ -206,7 +214,7 @@ async function create() {
   created.once("ready-to-show", showOnce);
   created.webContents.once("did-finish-load", () => setTimeout(showOnce, 200));
   created.webContents.setWindowOpenHandler(({ url }: { url: string }) => {
-      void openExternal(url).catch(() => {});
+    void openExternal(url).catch(() => {});
     return { action: "deny" };
   });
   // Belt-and-braces alongside the window-open denial: no link, drop, or
@@ -223,217 +231,243 @@ async function create() {
     void openExternal(url).catch(() => {});
   });
   created.webContents.on("render-process-gone", (_event, details) => {
-    debugLog(`renderer: process gone (reason=${details.reason}, exitCode=${details.exitCode})`, new Error(details.reason));
+    debugLog(
+      `renderer: process gone (reason=${details.reason}, exitCode=${details.exitCode})`,
+      new Error(details.reason),
+    );
   });
-  created.webContents.on(
-    "will-attach-webview",
-    (_e, p) => {
-      delete p.preload;
-      p.nodeIntegration = false;
-      p.contextIsolation = true;
-      p.sandbox = true;
-    },
-  );
+  created.webContents.on("will-attach-webview", (_e, p) => {
+    delete p.preload;
+    p.nodeIntegration = false;
+    p.contextIsolation = true;
+    p.sandbox = true;
+  });
   // Windows/Linux close either hides to tray or enters the full Quit flow.
   // Preserve the window if task confirmation is cancelled. macOS keeps its
   // native close-window behavior until the user explicitly quits the app.
   created.on("close", (e: { preventDefault(): void }) => {
     handleDesktopClose(e, {
-      platform: process.platform, quitting: isQuitting,
+      platform: process.platform,
+      quitting: isQuitting,
       installing: localHostInstallInProgress(),
       closeToTray: readAppSettings().closeToTray !== false,
-      hide() { created.hide(); ensureTray(); }, quit() { app.quit(); },
+      hide() {
+        created.hide();
+        ensureTray();
+      },
+      quit() {
+        app.quit();
+      },
     });
   });
   // Release the reference the moment the window is destroyed: every later
   // broadcast and theme sync then no-ops instead of throwing into the agent
   // event stream (macOS keeps the app alive after its last window closes).
-  created.on("closed", () => { if (win === created) win = undefined; });
-  if (process.env.ELECTRON_RENDERER_URL)
-    await created.loadURL(process.env.ELECTRON_RENDERER_URL);
+  created.on("closed", () => {
+    if (win === created) win = undefined;
+  });
+  if (process.env.ELECTRON_RENDERER_URL) await created.loadURL(process.env.ELECTRON_RENDERER_URL);
   else await created.loadFile(join(dir, "../renderer/index.html"));
 }
-app.whenReady().then(async () => {
-  // Electron turns SIGTERM into a Quit request that can wait on the host's
-  // confirmation, and installs its handler after the main script has run. Take
-  // the signal over here so it ends only this desktop and spares the host;
-  // registered any earlier, this listener would be overridden.
-  if (process.platform !== "win32") process.on("SIGTERM", () => {
-    if (localHostInstallInProgress()) app.quit();
-    else { terminating = true; app.exit(143); }
-  });
-  if (isMacInstallSource(process.platform, app.isPackaged, app.getPath("exe"))) {
-    const language = readAppSettings().language;
-    await offerMacInstall({
-      zh: language === "zh-CN" || (language === "system" && app.getLocale().startsWith("zh")),
-      show: options => dialog.showMessageBox(options),
-      // A running destination must never focus the old version and quit this installer.
-      move: () => app.moveToApplicationsFolder({ conflictHandler: conflict => conflict === "exists" }),
-    });
-    app.quit(); return;
-  }
-  if (app.isPackaged) {
-    try { registerDesktopCommand(join(process.resourcesPath, "cli", process.platform === "win32" ? "pix.cmd" : "pix")); }
-    catch (error) { debugLog("index: terminal command registration", error); }
-  }
-  // No implicit project: without an explicit PIX_PROJECT override the app
-  // starts project-less and the welcome screen asks for one.
-  const initial = process.env.PIX_PROJECT
-    ? resolve(process.env.PIX_PROJECT)
-    : null;
-  const clientId = desktopClientId(app.getPath("userData"), app.getAppPath(), app.isPackaged);
-  const legacyClientId = app.isPackaged ? undefined : desktopClientId(app.getPath("userData"), app.getAppPath(), true);
-  controller = DesktopHostController.create(initial, {
-    async pickProject() {
-      const r = await dialog.showOpenDialog(win, {
-        properties: ["openDirectory"],
+app
+  .whenReady()
+  .then(async () => {
+    // Electron turns SIGTERM into a Quit request that can wait on the host's
+    // confirmation, and installs its handler after the main script has run. Take
+    // the signal over here so it ends only this desktop and spares the host;
+    // registered any earlier, this listener would be overridden.
+    if (process.platform !== "win32")
+      process.on("SIGTERM", () => {
+        if (localHostInstallInProgress()) app.quit();
+        else {
+          terminating = true;
+          app.exit(143);
+        }
       });
-      return r.canceled ? undefined : r.filePaths[0];
-    },
-    async pickSession() {
-      const r = await dialog.showOpenDialog(win, {
-        properties: ["openFile"],
-        filters: [{ name: "Pi session", extensions: ["jsonl"] }],
+    if (isMacInstallSource(process.platform, app.isPackaged, app.getPath("exe"))) {
+      const language = readAppSettings().language;
+      await offerMacInstall({
+        zh: language === "zh-CN" || (language === "system" && app.getLocale().startsWith("zh")),
+        show: (options) => dialog.showMessageBox(options),
+        // A running destination must never focus the old version and quit this installer.
+        move: () => app.moveToApplicationsFolder({ conflictHandler: (conflict) => conflict === "exists" }),
       });
-      return r.canceled ? undefined : r.filePaths[0];
-    },
-    async confirm(message, detail) {
-      const result = await dialog.showMessageBox(win, {
-        type: "warning",
-        message,
-        detail,
-        buttons: ["Cancel", "Continue"],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      return result.response === 1;
-    },
-    async resolveProxy(url) {
-      return session.defaultSession.resolveProxy(url);
-    },
-    setKeepAwake,
-    async openExternal(url) {
-      await openExternal(url);
-    },
-    async openPath(path) {
-      if (!existsSync(path)) throw new Error(`Path was not found or is inaccessible: ${path}`);
-      // openPath resolves to the OS handler for the file type — associated
-      // app for files, Explorer/Finder for folders — and reports failures as
-      // a string rather than rejecting.
-      const failure = await shell.openPath(path);
-      if (failure) throw new Error(failure);
-    },
-    async openWith(path) {
-      if (!existsSync(path)) throw new Error("Path was not found or is inaccessible");
-      if (process.platform === "win32") {
-        // OpenAs_RunDLL opens the system "Open with" dialog, which lists every
-        // application registered for this file type, offers browsing for one
-        // and can reset the default handler. Detached: the dialog outlives any
-        // single window and never blocks the app.
-        const rundll32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "rundll32.exe");
-        const child = spawn(rundll32, ["shell32.dll,OpenAs_RunDLL", path], { detached: true, stdio: "ignore" });
-        child.unref();
-        await new Promise<void>((done, fail) => {
-          child.once("error", fail);
-          child.once("spawn", () => done());
-        });
+      app.quit();
+      return;
+    }
+    if (app.isPackaged) {
+      try {
+        registerDesktopCommand(join(process.resourcesPath, "cli", process.platform === "win32" ? "pix.cmd" : "pix"));
+      } catch (error) {
+        debugLog("index: terminal command registration", error);
+      }
+    }
+    // No implicit project: without an explicit PIX_PROJECT override the app
+    // starts project-less and the welcome screen asks for one.
+    const initial = process.env.PIX_PROJECT ? resolve(process.env.PIX_PROJECT) : null;
+    const clientId = desktopClientId(app.getPath("userData"), app.getAppPath(), app.isPackaged);
+    const legacyClientId = app.isPackaged
+      ? undefined
+      : desktopClientId(app.getPath("userData"), app.getAppPath(), true);
+    controller = DesktopHostController.create(
+      initial,
+      {
+        async pickProject() {
+          const r = await dialog.showOpenDialog(win, {
+            properties: ["openDirectory"],
+          });
+          return r.canceled ? undefined : r.filePaths[0];
+        },
+        async pickSession() {
+          const r = await dialog.showOpenDialog(win, {
+            properties: ["openFile"],
+            filters: [{ name: "Pi session", extensions: ["jsonl"] }],
+          });
+          return r.canceled ? undefined : r.filePaths[0];
+        },
+        async confirm(message, detail) {
+          const result = await dialog.showMessageBox(win, {
+            type: "warning",
+            message,
+            detail,
+            buttons: ["Cancel", "Continue"],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          return result.response === 1;
+        },
+        async resolveProxy(url) {
+          return session.defaultSession.resolveProxy(url);
+        },
+        setKeepAwake,
+        async openExternal(url) {
+          await openExternal(url);
+        },
+        async openPath(path) {
+          if (!existsSync(path)) throw new Error(`Path was not found or is inaccessible: ${path}`);
+          // openPath resolves to the OS handler for the file type — associated
+          // app for files, Explorer/Finder for folders — and reports failures as
+          // a string rather than rejecting.
+          const failure = await shell.openPath(path);
+          if (failure) throw new Error(failure);
+        },
+        async openWith(path) {
+          if (!existsSync(path)) throw new Error("Path was not found or is inaccessible");
+          if (process.platform === "win32") {
+            // OpenAs_RunDLL opens the system "Open with" dialog, which lists every
+            // application registered for this file type, offers browsing for one
+            // and can reset the default handler. Detached: the dialog outlives any
+            // single window and never blocks the app.
+            const rundll32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "rundll32.exe");
+            const child = spawn(rundll32, ["shell32.dll,OpenAs_RunDLL", path], { detached: true, stdio: "ignore" });
+            child.unref();
+            await new Promise<void>((done, fail) => {
+              child.once("error", fail);
+              child.once("spawn", () => done());
+            });
+            return;
+          }
+          if (process.platform !== "darwin")
+            throw new Error("The open-with chooser is only available on Windows and macOS");
+          // "choose application" opens the native, searchable application list;
+          // cancelling the dialog is a user no-op, not a failure.
+          const script = 'set picked to choose application with prompt "Open With" as alias\nPOSIX path of picked';
+          await new Promise<void>((done, fail) => {
+            execFile("osascript", ["-e", script], (error, stdout) => {
+              if (!error) {
+                const appPath = String(stdout).trim();
+                if (appPath) spawn("open", ["-a", appPath, path], { detached: true, stdio: "ignore" }).unref();
+                done();
+              } else if (/User canceled/i.test(error.message)) done();
+              else fail(error);
+            });
+          });
+        },
+        async openWithApps(path) {
+          if (process.platform !== "linux") return [];
+          const mime = await new Promise<string | undefined>((done) => {
+            execFile("file", ["--brief", "--mime-type", path], (error, stdout) =>
+              done(error || !stdout ? undefined : stdout.trim()),
+            );
+          });
+          if (!mime) return [];
+          const apps = new Map<string, { id: string; name: string }>();
+          // User applications take precedence over system ones with the same id.
+          for (const dir of [join(homedir(), ".local/share/applications"), "/usr/share/applications"]) {
+            let names: string[];
+            try {
+              names = readdirSync(dir);
+            } catch {
+              continue;
+            }
+            for (const name of names) {
+              if (!name.endsWith(".desktop")) continue;
+              const id = name.slice(0, -".desktop".length);
+              if (apps.has(id)) continue;
+              let entry: string;
+              try {
+                entry = readFileSync(join(dir, name), "utf8");
+              } catch {
+                continue;
+              }
+              // Only keys of the [Desktop Entry] group count; later groups use
+              // their own headers.
+              const section = entry.slice(0, entry.indexOf("\n[", entry.indexOf("[") + 1) + 1 || undefined);
+              if (!/^Name\s*=.*$/m.test(section) || /^(NoDisplay|Hidden)\s*=\s*true\b/m.test(section)) continue;
+              const mimes = section.match(/^MimeType\s*=\s*(.+)$/m)?.[1]?.split(";") ?? [];
+              if (!mimes.includes(mime)) continue;
+              apps.set(id, { id, name: section.match(/^Name\s*=\s*(.+)$/m)![1]!.trim() });
+            }
+          }
+          return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name));
+        },
+        async openWithApp(path, appId) {
+          if (process.platform !== "linux") throw new Error("Choosing an application applies to Linux desktop entries");
+          if (!/^[\w.-]+$/.test(appId)) throw new Error("Invalid application id");
+          const child = spawn("gtk-launch", [appId, path], { detached: true, stdio: "ignore" });
+          child.unref();
+          await new Promise<void>((done, fail) => {
+            child.once("error", fail);
+            child.once("spawn", () => done());
+          });
+        },
+        showItemInFolder(path) {
+          if (!existsSync(path)) throw new Error("Path was not found or is inaccessible");
+          shell.showItemInFolder(path);
+        },
+        quit() {
+          app.quit();
+        },
+      },
+      clientId,
+      legacyClientId,
+    );
+    controller.onEvent((e) => {
+      if (e.type === "host.shutdown") {
+        quitPromptAbort?.abort();
         return;
       }
-      if (process.platform !== "darwin")
-        throw new Error("The open-with chooser is only available on Windows and macOS");
-      // "choose application" opens the native, searchable application list;
-      // cancelling the dialog is a user no-op, not a failure.
-      const script = "set picked to choose application with prompt \"Open With\" as alias\nPOSIX path of picked";
-      await new Promise<void>((done, fail) => {
-        execFile("osascript", ["-e", script], (error, stdout) => {
-          if (!error) {
-            const appPath = String(stdout).trim();
-            if (appPath) spawn("open", ["-a", appPath, path], { detached: true, stdio: "ignore" }).unref();
-            done();
-          } else if (/User canceled/i.test(error.message)) done();
-          else fail(error);
-        });
-      });
-    },
-    async openWithApps(path) {
-      if (process.platform !== "linux") return [];
-      const mime = await new Promise<string | undefined>((done) => {
-        execFile("file", ["--brief", "--mime-type", path], (error, stdout) =>
-          done(error || !stdout ? undefined : stdout.trim()));
-      });
-      if (!mime) return [];
-      const apps = new Map<string, { id: string; name: string }>();
-      // User applications take precedence over system ones with the same id.
-      for (const dir of [join(homedir(), ".local/share/applications"), "/usr/share/applications"]) {
-        let names: string[];
-        try {
-          names = readdirSync(dir);
-        } catch {
-          continue;
-        }
-        for (const name of names) {
-          if (!name.endsWith(".desktop")) continue;
-          const id = name.slice(0, -".desktop".length);
-          if (apps.has(id)) continue;
-          let entry: string;
-          try {
-            entry = readFileSync(join(dir, name), "utf8");
-          } catch {
-            continue;
-          }
-          // Only keys of the [Desktop Entry] group count; later groups use
-          // their own headers.
-          const section = entry.slice(0, entry.indexOf("\n[", entry.indexOf("[") + 1) + 1 || undefined);
-          if (!/^Name\s*=.*$/m.test(section) || /^(NoDisplay|Hidden)\s*=\s*true\b/m.test(section)) continue;
-          const mimes = section.match(/^MimeType\s*=\s*(.+)$/m)?.[1]?.split(";") ?? [];
-          if (!mimes.includes(mime)) continue;
-          apps.set(id, { id, name: section.match(/^Name\s*=\s*(.+)$/m)![1]!.trim() });
-        }
-      }
-      return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name));
-    },
-    async openWithApp(path, appId) {
-      if (process.platform !== "linux")
-        throw new Error("Choosing an application applies to Linux desktop entries");
-      if (!/^[\w.-]+$/.test(appId)) throw new Error("Invalid application id");
-      const child = spawn("gtk-launch", [appId, path], { detached: true, stdio: "ignore" });
-      child.unref();
-      await new Promise<void>((done, fail) => {
-        child.once("error", fail);
-        child.once("spawn", () => done());
-      });
-    },
-    showItemInFolder(path) {
-      if (!existsSync(path)) throw new Error("Path was not found or is inaccessible");
-      shell.showItemInFolder(path);
-    },
-    quit() {
-      app.quit();
-    },
-  }, clientId, legacyClientId);
-  controller.onEvent((e) => {
-    if (e.type === "host.shutdown") { quitPromptAbort?.abort(); return; }
-    // The host's deltas cross IPC untouched; the renderer applies them.
-    win?.webContents.send("pix:event", e);
-  });
-  closeHttpProxy = installHttpProxy(
-    () => readPiGlobalSettings().httpProxy,
-    (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
-  );
-  // Release awareness runs only in the desktop main process — a remote host
-  // serves sessions but must not announce desktop updates itself.
-  new UpdateChecker({
-    version: () => app.getVersion(),
-    skipped: () => readAppSettings().updateSkippedVersion,
-    emit: (event) => controller.emit(event),
-  }).start();
-  nativeTheme.on("updated", syncWindowTheme);
-  // Preload needs the current preference before the first paint, including on reload.
-  // This one synchronous handshake reads memory only; all persistence stays async over IPC.
-  ipcMain.on("pix:initial-theme", (event) => { event.returnValue = currentTheme; });
-  ipcMain.handle(
-    "pix:invoke",
-    async (_e: unknown, route: DesktopRoute, input: unknown) => {
+      // The host's deltas cross IPC untouched; the renderer applies them.
+      win?.webContents.send("pix:event", e);
+    });
+    closeHttpProxy = installHttpProxy(
+      () => readPiGlobalSettings().httpProxy,
+      (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
+    );
+    // Release awareness runs only in the desktop main process — a remote host
+    // serves sessions but must not announce desktop updates itself.
+    new UpdateChecker({
+      version: () => app.getVersion(),
+      skipped: () => readAppSettings().updateSkippedVersion,
+      emit: (event) => controller.emit(event),
+    }).start();
+    nativeTheme.on("updated", syncWindowTheme);
+    // Preload needs the current preference before the first paint, including on reload.
+    // This one synchronous handshake reads memory only; all persistence stays async over IPC.
+    ipcMain.on("pix:initial-theme", (event) => {
+      event.returnValue = currentTheme;
+    });
+    ipcMain.handle("pix:invoke", async (_e: unknown, route: DesktopRoute, input: unknown) => {
       let result: unknown;
       try {
         if (route === "theme.syncOverlay") {
@@ -459,24 +493,25 @@ app.whenReady().then(async () => {
       // Theme sync is renderer-driven through theme.syncOverlay: flipping the
       // overlay on settings writes raced the page's own theme paint.
       return { ok: true as const, result };
-    },
-  );
-  ipcMain.handle("pix:copy", (_e: unknown, text: string) =>
-    clipboard.writeText(text),
-  );
-  await create();
-  started = true;
-  // Pixie's cold start (SDK import, subprocess spawn, session restore) runs
-  // here, off the first-paint path, so the user's first message never pays
-  // for it.
-  prewarmTimer = setTimeout(() => controller.prewarmPixie(), 3_000);
-}).catch(e => {
-  // A half-built window would leave the user staring at a blank page, so a
-  // startup that never completed exits once the error box is dismissed. The
-  // finally keeps that promise even when the box itself cannot be shown.
-  try { reportFailure("startup", "index: startup", e); }
-  finally { if (!started) app.quit(); }
-});
+    });
+    ipcMain.handle("pix:copy", (_e: unknown, text: string) => clipboard.writeText(text));
+    await create();
+    started = true;
+    // Pixie's cold start (SDK import, subprocess spawn, session restore) runs
+    // here, off the first-paint path, so the user's first message never pays
+    // for it.
+    prewarmTimer = setTimeout(() => controller.prewarmPixie(), 3_000);
+  })
+  .catch((e) => {
+    // A half-built window would leave the user staring at a blank page, so a
+    // startup that never completed exits once the error box is dismissed. The
+    // finally keeps that promise even when the box itself cannot be shown.
+    try {
+      reportFailure("startup", "index: startup", e);
+    } finally {
+      if (!started) app.quit();
+    }
+  });
 let clientDetached = false;
 let detachingClient = false;
 app.on("before-quit", (event) => {
@@ -493,20 +528,34 @@ app.on("before-quit", (event) => {
           const accepted = await quitWithHost({
             zh: zhUi(),
             status: () => controller.invoke("app.hostStatus") as Promise<HostConnectionState>,
-            disconnect: async () => { isQuitting = true; await controller.disconnectForQuit(); },
-            resume: async () => { isQuitting = false; await controller.resumeAfterCancelledQuit(); },
-            show: options => dialog.showMessageBox({ ...options, signal: quitPromptAbort?.signal }),
+            disconnect: async () => {
+              isQuitting = true;
+              await controller.disconnectForQuit();
+            },
+            resume: async () => {
+              isQuitting = false;
+              await controller.resumeAfterCancelledQuit();
+            },
+            show: (options) => dialog.showMessageBox({ ...options, signal: quitPromptAbort?.signal }),
             alreadyStopping: () => controller.hostShutdownRequested,
           });
           quitPromptAbort = undefined;
-          if (!accepted && !controller.hostShutdownRequested) { isQuitting = false; detachingClient = false; return; }
+          if (!accepted && !controller.hostShutdownRequested) {
+            isQuitting = false;
+            detachingClient = false;
+            return;
+          }
         }
         isQuitting = true;
-        await controller.detach().catch(error => debugLog("index: detach on quit", error));
-        try { await closeHttpProxy?.(); } catch (error) { debugLog("index: close proxy on quit", error); }
+        await controller.detach().catch((error) => debugLog("index: detach on quit", error));
+        try {
+          await closeHttpProxy?.();
+        } catch (error) {
+          debugLog("index: close proxy on quit", error);
+        }
         clientDetached = true;
         app.quit();
-      })().catch(error => {
+      })().catch((error) => {
         isQuitting = false;
         detachingClient = false;
         debugLog("index: quit", error);
@@ -528,5 +577,6 @@ app.on("activate", () => {
   // dock-click activate racing it would run before the controller exists. A
   // failed startup quits the app, so there is nothing else to wait for.
   if (!started) return;
-  if (BrowserWindow.getAllWindows().length === 0) void create().catch(e => reportFailure("window", "index: create from activate", e));
+  if (BrowserWindow.getAllWindows().length === 0)
+    void create().catch((e) => reportFailure("window", "index: create from activate", e));
 });

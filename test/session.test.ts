@@ -6,19 +6,22 @@ const messages = (rows: Array<[string, string, string]>) =>
   rows.map(([entryId, role, text]) => ({ entryId, role, text }));
 
 test("delivers a pending turn only through an entry the send never saw", () => {
-  const history = messages([["u1", "user", "hi"], ["a1", "assistant", "hello"]]);
+  const history = messages([
+    ["u1", "user", "hi"],
+    ["a1", "assistant", "hello"],
+  ]);
   const known = ["u1", "a1"];
 
   assert.equal(deliversPendingTurn(history, "hi", known), false);
   assert.equal(deliversPendingTurn(history, "hello", known), false);
-  assert.equal(
-    deliversPendingTurn([...history, { entryId: "u2", role: "user", text: "hi" }], "hi", known),
-    true,
-  );
+  assert.equal(deliversPendingTurn([...history, { entryId: "u2", role: "user", text: "hi" }], "hi", known), true);
 });
 
 test("never matches assistant entries carrying the sent text", () => {
-  const history = messages([["u1", "user", "echo"], ["a1", "assistant", "echo"]]);
+  const history = messages([
+    ["u1", "user", "echo"],
+    ["a1", "assistant", "echo"],
+  ]);
   assert.equal(deliversPendingTurn(history, "echo", ["u1"]), false);
 });
 

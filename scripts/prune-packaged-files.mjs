@@ -32,7 +32,13 @@ export function pruneDevArtifacts(dir) {
 
 export default async function afterPack(context) {
   const resources = context.packager.getResourcesDir(context.appOutDir);
-  writePackagedCli(resources, context.electronPlatformName, context.electronPlatformName === "linux" ? context.packager.executableName : context.packager.appInfo.productFilename);
+  writePackagedCli(
+    resources,
+    context.electronPlatformName,
+    context.electronPlatformName === "linux"
+      ? context.packager.executableName
+      : context.packager.appInfo.productFilename,
+  );
   const pruned = pruneDevArtifacts(join(resources, "pi-builtin"));
   console.log(`  • pruned ${pruned} dev artifacts (declarations, maps, docs) from pi-builtin`);
   checkPackagedFiles(join(resources, "app.asar"), context.packager.info.appDir);

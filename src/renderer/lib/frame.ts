@@ -75,12 +75,12 @@ export interface PanelSettleTarget {
 // timeout only covers layouts where constraints clamp the target away.
 export function whenPanelsSettle(targets: PanelSettleTarget[], timeoutMs = 1500): Promise<void> {
   return new Promise((resolve) => {
-    const reached = () => targets.every((target) => {
-      const rect = target.element.getBoundingClientRect();
-      if (target.collapsed)
-        return target.element.getAttribute("data-state") === "collapsed" && rect.width < 2;
-      return target.element.getAttribute("data-state") !== "collapsed" && Math.abs(rect.width - target.width) <= 2;
-    });
+    const reached = () =>
+      targets.every((target) => {
+        const rect = target.element.getBoundingClientRect();
+        if (target.collapsed) return target.element.getAttribute("data-state") === "collapsed" && rect.width < 2;
+        return target.element.getAttribute("data-state") !== "collapsed" && Math.abs(rect.width - target.width) <= 2;
+      });
     if (reached()) return resolve();
     if (typeof ResizeObserver !== "function") return resolve();
     let settled = false;
@@ -113,26 +113,32 @@ export function whenTransitionsSettle(
     if (signal?.aborted) return;
     let onAbort: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const cancelled = signal ? new Promise<void>(resolve => {
-      onAbort = resolve;
-      signal.addEventListener("abort", onAbort, { once: true });
-    }) : undefined;
+    const cancelled = signal
+      ? new Promise<void>((resolve) => {
+          onAbort = resolve;
+          signal.addEventListener("abort", onAbort, { once: true });
+        })
+      : undefined;
     try {
       await (cancelled ? Promise.race([nextFrame(), cancelled]) : nextFrame());
       if (typeof document.getAnimations !== "function") return;
       for (;;) {
         if (signal?.aborted) return;
         const running = document.getAnimations().filter((animation) => {
-          if (!animation.pending && (animation.playState === "finished" || animation.playState === "idle")) return false;
+          if (!animation.pending && (animation.playState === "finished" || animation.playState === "idle"))
+            return false;
           const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
           return target instanceof Element && matches(target);
         });
         if (!running.length || Date.now() >= deadline) return;
-        const waiting: Promise<unknown>[] = [Promise.allSettled(running.map(animation => animation.finished))];
+        const waiting: Promise<unknown>[] = [Promise.allSettled(running.map((animation) => animation.finished))];
         if (cancelled) waiting.push(cancelled);
-        if (Number.isFinite(deadline)) waiting.push(new Promise(resolve => {
-          timer = setTimeout(resolve, deadline - Date.now());
-        }));
+        if (Number.isFinite(deadline))
+          waiting.push(
+            new Promise((resolve) => {
+              timer = setTimeout(resolve, deadline - Date.now());
+            }),
+          );
         await Promise.race(waiting);
         clearTimeout(timer);
         timer = undefined;

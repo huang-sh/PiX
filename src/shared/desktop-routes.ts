@@ -1,10 +1,16 @@
 import type {
-  LayoutState, SettingsBundle, ProjectInfo, ProjectGroup, DesktopRoute, AgentControl,
-  SessionSnapshot, SessionSummary,
+  LayoutState,
+  SettingsBundle,
+  ProjectInfo,
+  ProjectGroup,
+  DesktopRoute,
+  AgentControl,
+  SessionSnapshot,
+  SessionSummary,
 } from "./types.js";
 
 export type DesktopRouteMap = {
-  [R in DesktopRoute]: import("./contracts.js").WireContract<R>
+  [R in DesktopRoute]: import("./contracts.js").WireContract<R>;
 };
 
 // Keep the route and payload correlated even when a caller holds a union of routes.

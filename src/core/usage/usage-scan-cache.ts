@@ -64,8 +64,7 @@ export class UsageScanCache {
   get(path: string, stat: Stats, project?: UsageProjectRef): UsageSessionInput | undefined {
     this.load();
     const entry = this.entries.get(path);
-    if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size)
-      return undefined;
+    if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) return undefined;
     return { ...cloneRecords(entry.session), ...(project ? { project } : {}) };
   }
 

@@ -22,10 +22,18 @@ export const readJson = <T extends Record<string, unknown>>(p: string): T => {
   try {
     const { ino, mtimeMs, size } = statSync(p);
     identity = { ino, mtimeMs, size };
-  } catch { parsedJson.delete(p); return {} as T; }
+  } catch {
+    parsedJson.delete(p);
+    return {} as T;
+  }
   const cached = parsedJson.get(p);
-  if (cached && cached.ino === identity.ino && cached.mtimeMs === identity.mtimeMs && cached.size === identity.size
-    && Date.now() - identity.mtimeMs > SETTLED_MS) {
+  if (
+    cached &&
+    cached.ino === identity.ino &&
+    cached.mtimeMs === identity.mtimeMs &&
+    cached.size === identity.size &&
+    Date.now() - identity.mtimeMs > SETTLED_MS
+  ) {
     // Most recently used last: a scan over many other files cannot evict one read on every event.
     parsedJson.delete(p);
     parsedJson.set(p, cached);

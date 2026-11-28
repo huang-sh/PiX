@@ -30,7 +30,8 @@ export class RemoteReconnect {
   schedule(id: string) {
     if (this.inFlight.has(id)) return;
     this.inFlight.add(id);
-    void this.loop(id).catch(e => debugLog("remote-reconnect: loop", e))
+    void this.loop(id)
+      .catch((e) => debugLog("remote-reconnect: loop", e))
       .finally(() => this.inFlight.delete(id));
   }
   /** Automatic reconnect backoff: 1s doubling, capped by PIX_REMOTE_RECONNECT_MAX_MS. */
@@ -67,7 +68,10 @@ export class RemoteReconnect {
         return;
       } catch (error) {
         if (error instanceof RemoteHostIncompatible && this.port.slot(id) === slot && this.port.viewedId() === id) {
-          this.port.emit({ type: "remote.connection", payload: { projectId: id, connected: false, message: error.message } });
+          this.port.emit({
+            type: "remote.connection",
+            payload: { projectId: id, connected: false, message: error.message },
+          });
           return;
         }
         debugLog(`remote-reconnect: attempt ${step}`, error);

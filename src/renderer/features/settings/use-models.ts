@@ -24,10 +24,13 @@ export function useModels(
   // Settings includes image/classifier models; the shared prompt catalog stays chat-only.
   const models = ref<RuntimeModel[]>([]);
   const modelTypes = ["chat", "image", "classifier"] as const;
-  const modelType = ref<"all" | typeof modelTypes[number]>("all");
+  const modelType = ref<"all" | (typeof modelTypes)[number]>("all");
   const modelTypeFilters = computed(() => [
     { id: "all" as const, count: models.value.length },
-    ...modelTypes.map(type => ({ id: type, count: models.value.filter(model => (model.type ?? "chat") === type).length })),
+    ...modelTypes.map((type) => ({
+      id: type,
+      count: models.value.filter((model) => (model.type ?? "chat") === type).length,
+    })),
   ]);
   const runtimeProviders = ref<RuntimeProvider[]>([]);
   const modelQuery = ref("");
@@ -44,53 +47,75 @@ export function useModels(
   const selectedModel = ref("");
   const expandedProvider = ref("");
   const editingProvider = ref("");
-  const selectedProvider = computed(() => providers.value.find((provider) => provider.id === (editingProvider.value || expandedProvider.value)));
+  const selectedProvider = computed(() =>
+    providers.value.find((provider) => provider.id === (editingProvider.value || expandedProvider.value)),
+  );
   const keyDrafts = reactive<Record<string, string>>({});
   const runtimeBusy = ref(false);
   const providerBusy = ref("");
   const runtimeError = ref("");
 
-  const providersOfType = computed(() => providers.value.filter(provider =>
-    modelType.value === "all" || provider.modelTypes?.includes(modelType.value) ||
-    models.value.some(model => model.provider === provider.id && (model.type ?? "chat") === modelType.value),
-  ));
-  const providerFilters = computed(() => [
-    { id: "all", count: providersOfType.value.length },
-    { id: "configured", count: providersOfType.value.filter((provider) => provider.status).length },
-    { id: "other", count: providersOfType.value.filter((provider) => !provider.status).length },
-  ] as const);
+  const providersOfType = computed(() =>
+    providers.value.filter(
+      (provider) =>
+        modelType.value === "all" ||
+        provider.modelTypes?.includes(modelType.value) ||
+        models.value.some((model) => model.provider === provider.id && (model.type ?? "chat") === modelType.value),
+    ),
+  );
+  const providerFilters = computed(
+    () =>
+      [
+        { id: "all", count: providersOfType.value.length },
+        { id: "configured", count: providersOfType.value.filter((provider) => provider.status).length },
+        { id: "other", count: providersOfType.value.filter((provider) => !provider.status).length },
+      ] as const,
+  );
   const filteredProviders = computed(() => {
     const query = modelQuery.value.trim().toLowerCase();
-    return providersOfType.value.filter((provider) => providerFilter.value === "all" || (providerFilter.value === "configured" ? !!provider.status : !provider.status))
-      .filter((provider) =>
-      !query ||
-      `${provider.name} ${provider.id}`.toLowerCase().includes(query) ||
-      providerModels(provider).length > 0 ||
-      ((modelType.value === "all" || modelType.value === "chat") && customModels.value.some((model) =>
-        model.provider === provider.id && `${model.modelId} ${model.name ?? ""}`.toLowerCase().includes(query)))
-    );
+    return providersOfType.value
+      .filter(
+        (provider) =>
+          providerFilter.value === "all" ||
+          (providerFilter.value === "configured" ? !!provider.status : !provider.status),
+      )
+      .filter(
+        (provider) =>
+          !query ||
+          `${provider.name} ${provider.id}`.toLowerCase().includes(query) ||
+          providerModels(provider).length > 0 ||
+          ((modelType.value === "all" || modelType.value === "chat") &&
+            customModels.value.some(
+              (model) =>
+                model.provider === provider.id && `${model.modelId} ${model.name ?? ""}`.toLowerCase().includes(query),
+            )),
+      );
   });
-  const providerSections = computed(() => [
-    {
-      id: "configured",
-      label: t("settings.configuredProviders"),
-      providers: filteredProviders.value.filter((provider) => provider.status),
-    },
-    {
-      id: "other",
-      label: t("settings.otherProviders"),
-      providers: filteredProviders.value.filter((provider) => !provider.status),
-    },
-  ].filter((section) => section.providers.length));
-  const defaultModel = computed(() => draft.value?.effective.defaultProvider && draft.value.effective.defaultModel
-    ? `${draft.value.effective.defaultProvider}\0${draft.value.effective.defaultModel}`
-    : "");
-  const currentModel = computed(() => session.current?.runtime.model
-    ? `${session.current.runtime.model.provider}\0${session.current.runtime.model.id}`
-    : "");
-  const selectedRuntimeModel = computed(() =>
-    models.value.find((model) => modelKey(model) === selectedModel.value),
+  const providerSections = computed(() =>
+    [
+      {
+        id: "configured",
+        label: t("settings.configuredProviders"),
+        providers: filteredProviders.value.filter((provider) => provider.status),
+      },
+      {
+        id: "other",
+        label: t("settings.otherProviders"),
+        providers: filteredProviders.value.filter((provider) => !provider.status),
+      },
+    ].filter((section) => section.providers.length),
   );
+  const defaultModel = computed(() =>
+    draft.value?.effective.defaultProvider && draft.value.effective.defaultModel
+      ? `${draft.value.effective.defaultProvider}\0${draft.value.effective.defaultModel}`
+      : "",
+  );
+  const currentModel = computed(() =>
+    session.current?.runtime.model
+      ? `${session.current.runtime.model.provider}\0${session.current.runtime.model.id}`
+      : "",
+  );
+  const selectedRuntimeModel = computed(() => models.value.find((model) => modelKey(model) === selectedModel.value));
   const selectedThinkingLevels = computed(() =>
     selectedRuntimeModel.value?.reasoning === false
       ? ["off"]
@@ -113,24 +138,29 @@ export function useModels(
 
   function providerModelGroups(provider: RuntimeProvider) {
     const available = providerModels(provider);
-    return modelTypes.map(type => ({
-      type, models: available.filter(model => (model.type ?? "chat") === type),
-    })).filter(group => group.models.length);
+    return modelTypes
+      .map((type) => ({
+        type,
+        models: available.filter((model) => (model.type ?? "chat") === type),
+      }))
+      .filter((group) => group.models.length);
   }
 
   function providerModels(provider: RuntimeProvider) {
     const query = modelQuery.value.trim().toLowerCase();
     const providerMatches = `${provider.name} ${provider.id}`.toLowerCase().includes(query);
     return models.value
-      .filter((model) =>
-        model.provider === provider.id &&
-        (modelType.value === "all" || (model.type ?? "chat") === modelType.value) &&
-        (!query || providerMatches || `${model.id} ${model.name ?? ""}`.toLowerCase().includes(query)),
+      .filter(
+        (model) =>
+          model.provider === provider.id &&
+          (modelType.value === "all" || (model.type ?? "chat") === modelType.value) &&
+          (!query || providerMatches || `${model.id} ${model.name ?? ""}`.toLowerCase().includes(query)),
       )
-      .sort((a, b) =>
-        Number(modelKey(b) === defaultModel.value) - Number(modelKey(a) === defaultModel.value) ||
-        Number(modelKey(b) === currentModel.value) - Number(modelKey(a) === currentModel.value) ||
-        a.id.localeCompare(b.id),
+      .sort(
+        (a, b) =>
+          Number(modelKey(b) === defaultModel.value) - Number(modelKey(a) === defaultModel.value) ||
+          Number(modelKey(b) === currentModel.value) - Number(modelKey(a) === currentModel.value) ||
+          a.id.localeCompare(b.id),
       );
   }
 
@@ -175,11 +205,14 @@ export function useModels(
       session.control<RuntimeProvider[]>({ action: "getProviders" }),
     ]);
     if (modelResult.status === "fulfilled") models.value = modelResult.value;
-    if (customResult.status === "fulfilled") customModels.value = Array.isArray(customResult.value) ? customResult.value : [];
-    if (providerResult.status === "fulfilled") runtimeProviders.value = Array.isArray(providerResult.value) ? providerResult.value : [];
+    if (customResult.status === "fulfilled")
+      customModels.value = Array.isArray(customResult.value) ? customResult.value : [];
+    if (providerResult.status === "fulfilled")
+      runtimeProviders.value = Array.isArray(providerResult.value) ? providerResult.value : [];
     normalizeSelectedModel();
     const errors = [customResult, modelResult, providerResult].filter((result) => result.status === "rejected");
-    if (errors.length) throw new Error(errors.map((result) => String(result.reason?.message ?? result.reason)).join("\n"));
+    if (errors.length)
+      throw new Error(errors.map((result) => String(result.reason?.message ?? result.reason)).join("\n"));
   }
 
   async function loadRuntime(refresh = false) {
@@ -207,7 +240,9 @@ export function useModels(
         filterModelType("chat");
         providerFilter.value = "all";
         modelQuery.value = "";
-        const model = models.value.find((model) => isChatModel(model) && model.provider === provider && model.id === modelId);
+        const model = models.value.find(
+          (model) => isChatModel(model) && model.provider === provider && model.id === modelId,
+        );
         selectedModel.value = model ? modelKey(model) : "";
         editingProvider.value = model ? "" : provider;
         expandedProvider.value = model ? provider : "";
@@ -222,7 +257,9 @@ export function useModels(
     return `${model.provider}/${model.id}`;
   }
 
-  const cyclingSuggestions = computed(() => [...new Set(models.value.filter(isChatModel).map(modelSettingsKey))].sort());
+  const cyclingSuggestions = computed(() =>
+    [...new Set(models.value.filter(isChatModel).map(modelSettingsKey))].sort(),
+  );
 
   function setAllCycling(enabled: boolean) {
     if (!draft.value) return;
@@ -240,7 +277,7 @@ export function useModels(
     if (!draft.value || !selectedRuntimeModel.value || !isChatModel(selectedRuntimeModel.value)) return;
     const key = modelSettingsKey(selectedRuntimeModel.value);
     const level = (event.target as HTMLSelectElement).value;
-    const overrides = draft.value.piGlobal.modelThinkingLevels ??= {};
+    const overrides = (draft.value.piGlobal.modelThinkingLevels ??= {});
     if (level) overrides[key] = level;
     else delete overrides[key];
     save("global");
@@ -264,13 +301,20 @@ export function useModels(
     if (!apiKey) return;
     providerBusy.value = provider.id;
     try {
-      const result = await session.control<{ catalogError?: string }>({ action: "loginApiKey", provider: provider.id, apiKey });
+      const result = await session.control<{ catalogError?: string }>({
+        action: "loginApiKey",
+        provider: provider.id,
+        apiKey,
+      });
       keyDrafts[provider.id] = "";
       editingProvider.value = "";
       await loadRuntimeCatalog();
-      notice.showNotice(result.catalogError
-        ? t("settings.credentialsSavedCatalogFailed", { error: result.catalogError })
-        : t("settings.apiKeySaved", { name: provider.name }), result.catalogError ? "warning" : "info");
+      notice.showNotice(
+        result.catalogError
+          ? t("settings.credentialsSavedCatalogFailed", { error: result.catalogError })
+          : t("settings.apiKeySaved", { name: provider.name }),
+        result.catalogError ? "warning" : "info",
+      );
     } catch (error) {
       notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -281,14 +325,21 @@ export function useModels(
   async function loginOAuth(provider: RuntimeProvider, method: "browser" | "device-code") {
     providerBusy.value = provider.id;
     try {
-      const result = await session.control<{ catalogError?: string }>({ action: "loginOAuth", provider: provider.id, method });
+      const result = await session.control<{ catalogError?: string }>({
+        action: "loginOAuth",
+        provider: provider.id,
+        method,
+      });
       await loadRuntimeCatalog();
       if (!providers.value.find((item) => item.id === provider.id)?.status)
         throw new Error(`${provider.name} login did not produce a usable credential.`);
       editingProvider.value = "";
-      notice.showNotice(result.catalogError
-        ? t("settings.credentialsSavedCatalogFailed", { error: result.catalogError })
-        : t("settings.signedIn", { name: provider.name }), result.catalogError ? "warning" : "info");
+      notice.showNotice(
+        result.catalogError
+          ? t("settings.credentialsSavedCatalogFailed", { error: result.catalogError })
+          : t("settings.signedIn", { name: provider.name }),
+        result.catalogError ? "warning" : "info",
+      );
     } catch (error) {
       notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     } finally {

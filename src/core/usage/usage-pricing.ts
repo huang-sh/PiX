@@ -9,8 +9,7 @@ import type { ModelPricing } from "../../shared/usage.js";
  * canonical public model-price table (the same source pi-cost uses), cached on
  * disk so the usage panel works offline and does not refetch on every open.
  */
-const PRICING_URL =
-  "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
+const PRICING_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
 const PRICING_CACHE_PATH = join(pixHome(), ".pix", "usage-pricing.json");
 const PRICING_TTL_MS = 24 * 60 * 60 * 1000;
 const PRICING_FETCH_TIMEOUT_MS = 8000;
@@ -53,10 +52,7 @@ export function parsePricingTable(json: unknown): PricingTable {
  * vendor, so matching walks exact pair → bare id → shortest key ending in the
  * bare id.
  */
-export function resolvePricing(
-  table: PricingTable,
-  model: string,
-): ModelPricing | undefined {
+export function resolvePricing(table: PricingTable, model: string): ModelPricing | undefined {
   const slash = model.indexOf("/");
   const provider = slash >= 0 ? model.slice(0, slash) : "";
   const modelId = slash >= 0 ? model.slice(slash + 1) : model;
@@ -73,8 +69,7 @@ export function resolvePricing(
     const suffix = `/${candidate}`;
     let best: string | undefined;
     for (const key of table.keys()) {
-      if (key.endsWith(suffix) && (best === undefined || key.length < best.length))
-        best = key;
+      if (key.endsWith(suffix) && (best === undefined || key.length < best.length)) best = key;
     }
     if (best !== undefined) return table.get(best);
   }
@@ -141,12 +136,11 @@ export async function loadPricingTable(): Promise<PricingTable> {
       try {
         mkdirSync(dirname(PRICING_CACHE_PATH), { recursive: true });
         const tmp = `${PRICING_CACHE_PATH}.tmp`;
-        writeFileSync(
-          tmp,
-          JSON.stringify({ fetchedAt: Date.now(), models } satisfies PricingCache),
-        );
+        writeFileSync(tmp, JSON.stringify({ fetchedAt: Date.now(), models } satisfies PricingCache));
         renameSync(tmp, PRICING_CACHE_PATH);
-      } catch (e) { debugLog("usage pricing: cache write", e); }
+      } catch (e) {
+        debugLog("usage pricing: cache write", e);
+      }
     } catch (e) {
       debugLog("usage pricing: fetch", e);
     }

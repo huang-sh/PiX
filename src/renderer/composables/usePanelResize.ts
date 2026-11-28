@@ -22,13 +22,18 @@ export function usePanelResize(
   const maxWidth = computed(() => Math.max(minWidth.value, limits().maxWidth));
   const clamp = (width: number) => Math.round(Math.min(maxWidth.value, Math.max(minWidth.value, width)));
   const width = computed(() => clamp(layout.layout.widths[panel] ?? limits().defaultWidth));
-  const set = (value: number) => { layout.layout.widths[panel] = clamp(value); };
+  const set = (value: number) => {
+    layout.layout.widths[panel] = clamp(value);
+  };
   let drag: { id: number; x: number; width: number } | undefined;
   // The OS folds two quick releases into a double click, so each press keeps
   // its own travel: a drag release must never pass for a reset gesture.
-  let travel = 0, previousTravel = 0;
+  let travel = 0,
+    previousTravel = 0;
   return {
-    width, minWidth, maxWidth,
+    width,
+    minWidth,
+    maxWidth,
     start(event) {
       if (event.button !== 0) return;
       previousTravel = travel;
@@ -49,8 +54,13 @@ export function usePanelResize(
     keyboard(event) {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      set(event.key === "Home" ? minWidth.value : event.key === "End" ? maxWidth.value
-        : width.value + (event.key === "ArrowLeft" ? -10 : 10));
+      set(
+        event.key === "Home"
+          ? minWidth.value
+          : event.key === "End"
+            ? maxWidth.value
+            : width.value + (event.key === "ArrowLeft" ? -10 : 10),
+      );
       void layout.save();
     },
     reset() {

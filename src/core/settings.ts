@@ -2,7 +2,15 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import type { AppSettings, LayoutState, PiSettings, ProjectHistory, ProjectInfo, SessionSummary, SettingsBundle } from "../shared/types.js";
+import type {
+  AppSettings,
+  LayoutState,
+  PiSettings,
+  ProjectHistory,
+  ProjectInfo,
+  SessionSummary,
+  SettingsBundle,
+} from "../shared/types.js";
 import { projectId } from "../shared/types.js";
 import { migrateShortcutOverrides, validateShortcutOverrides } from "../shared/shortcuts.js";
 import { normalizeTheme } from "../shared/theme.js";
@@ -16,10 +24,7 @@ import { piSettingsSdk } from "./agent/sdk-internals.js";
 const appSettingsPath = (home = pixHome()) => join(home, ".pix", "gui.settings.json");
 const globalSettingsPath = () => join(pixAgentDir(), "settings.json");
 
-const merge = (
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-): Record<string, unknown> => {
+const merge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> => {
   const out = { ...a };
   for (const [k, v] of Object.entries(b)) {
     // null is the patch language's "remove this key": settings diffs must
@@ -29,12 +34,7 @@ const merge = (
       continue;
     }
     out[k] =
-      v &&
-      typeof v === "object" &&
-      !Array.isArray(v) &&
-      out[k] &&
-      typeof out[k] === "object" &&
-      !Array.isArray(out[k])
+      v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" && !Array.isArray(out[k])
         ? merge(out[k] as Record<string, unknown>, v as Record<string, unknown>)
         : v;
   }
@@ -72,11 +72,10 @@ function readableSettings(path: string): boolean {
 function quarantineCorruptSettings(path: string) {
   if (!existsSync(path) || readableSettings(path)) return;
   try {
-    renameSync(
-      path,
-      `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, "")}`,
-    );
-  } catch (e) { debugLog("settings: quarantine corrupt settings", e); }
+    renameSync(path, `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, "")}`);
+  } catch (e) {
+    debugLog("settings: quarantine corrupt settings", e);
+  }
 }
 /**
  * One-time bootstrap of a profile: park a corrupt GUI settings file, and on
@@ -112,29 +111,40 @@ function migrateAzureProvider(agentDir: string) {
       if (!data || typeof data !== "object" || Array.isArray(data) || !update(data)) return;
       temp = `${path}.${randomUUID()}.tmp`;
       writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", {
-        flag: "wx", mode: name === "auth.json" ? 0o600 : statSync(path).mode & 0o777,
+        flag: "wx",
+        mode: name === "auth.json" ? 0o600 : statSync(path).mode & 0o777,
       });
       renameSync(temp, path);
-    } catch (error) { debugLog(`settings: migrate ${name} Azure provider`, error); }
-    finally {
-      if (temp) try { rmSync(temp, { force: true }); }
-      catch (error) { debugLog(`settings: remove ${name} migration temp file`, error); }
+    } catch (error) {
+      debugLog(`settings: migrate ${name} Azure provider`, error);
+    } finally {
+      if (temp)
+        try {
+          rmSync(temp, { force: true });
+        } catch (error) {
+          debugLog(`settings: remove ${name} migration temp file`, error);
+        }
     }
   };
-  migrate("auth.json", data => {
+  migrate("auth.json", (data) => {
     if (!Object.hasOwn(data, oldId)) return false;
     if (!Object.hasOwn(data, newId)) data[newId] = data[oldId];
     delete data[oldId];
     return true;
   });
-  migrate("settings.json", data => {
+  migrate("settings.json", (data) => {
     let changed = false;
-    if (data.defaultProvider === oldId) { data.defaultProvider = newId; changed = true; }
+    if (data.defaultProvider === oldId) {
+      data.defaultProvider = newId;
+      changed = true;
+    }
     const patterns = data.enabledModels;
     if (Array.isArray(patterns)) {
       const updated = patterns.map((pattern: unknown) =>
         typeof pattern === "string" && pattern.startsWith(`${oldId}/`)
-          ? `${newId}/${pattern.slice(oldId.length + 1)}` : pattern);
+          ? `${newId}/${pattern.slice(oldId.length + 1)}`
+          : pattern,
+      );
       if (updated.some((pattern, index) => pattern !== patterns[index])) {
         data.enabledModels = updated;
         changed = true;
@@ -142,10 +152,16 @@ function migrateAzureProvider(agentDir: string) {
     }
     return changed;
   });
-  migrate("models.json", data => {
+  migrate("models.json", (data) => {
     const providers = data.providers;
-    if (!providers || typeof providers !== "object" || Array.isArray(providers)
-      || !Object.hasOwn(providers, oldId) || Object.hasOwn(providers, newId)) return false;
+    if (
+      !providers ||
+      typeof providers !== "object" ||
+      Array.isArray(providers) ||
+      !Object.hasOwn(providers, oldId) ||
+      Object.hasOwn(providers, newId)
+    )
+      return false;
     const catalog = providers as Record<string, unknown>;
     catalog[newId] = catalog[oldId];
     delete catalog[oldId];
@@ -167,11 +183,9 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
   };
   const expectNumber = (key: string, min: number, max: number) => {
     const value = out[key];
-    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
-      drop(key);
+    if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) drop(key);
   };
-  if (out.language !== "system" && out.language !== "zh-CN" && out.language !== "en")
-    drop("language");
+  if (out.language !== "system" && out.language !== "zh-CN" && out.language !== "en") drop("language");
   if (out.density !== "comfortable" && out.density !== "compact") drop("density");
   out.theme = normalizeTheme(out.theme);
   if (typeof out.browserHome !== "string" || !out.browserHome) drop("browserHome");
@@ -191,7 +205,7 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
     "deployModelCredentialsToRemote",
     "experimentalHistory",
   ])
-  expectBoolean(key);
+    expectBoolean(key);
   expectNumber("canvasDotGridSpacing", 8, 96);
   expectNumber("canvasDotGridDotSize", 1, 6);
   // The Pixie shortcut id was "assistant" before the rename; carry a saved
@@ -207,7 +221,8 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
   if (out.pixie !== null && typeof out.pixie === "object" && !Array.isArray(out.pixie)) {
     const asRecord = (value: unknown): Record<string, unknown> | undefined =>
       value !== null && typeof value === "object" && !Array.isArray(value)
-        ? value as Record<string, unknown> : undefined;
+        ? (value as Record<string, unknown>)
+        : undefined;
     const pixie = { ...(out.pixie as Record<string, unknown>) };
     if (typeof pixie.systemPrompt === "string") {
       const prompt: Record<string, unknown> = { ...asRecord(pixie.prompt) };
@@ -232,7 +247,7 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
     drop("keyboardShortcuts");
   }
   if (out.usage !== undefined) {
-    const usage = out.usage && typeof out.usage === "object" ? out.usage as Record<string, unknown> : {};
+    const usage = out.usage && typeof out.usage === "object" ? (out.usage as Record<string, unknown>) : {};
     const providers = usage.unbilledProviders;
     const unbilled = [
       ...new Set(
@@ -243,20 +258,28 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
     ];
     const queries = usage.balanceQueries;
     const balanceQueries = Object.fromEntries(
-      (queries && typeof queries === "object" && !Array.isArray(queries) ? Object.entries(queries) : []).flatMap(([id, value]) => {
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id) || ["__proto__", "prototype", "constructor"].includes(id)) return [];
-        try { return [[id, balanceQuery(value)]]; } catch { return []; }
-      }),
+      (queries && typeof queries === "object" && !Array.isArray(queries) ? Object.entries(queries) : []).flatMap(
+        ([id, value]) => {
+          if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id) || ["__proto__", "prototype", "constructor"].includes(id))
+            return [];
+          try {
+            return [[id, balanceQuery(value)]];
+          } catch {
+            return [];
+          }
+        },
+      ),
     );
-    if (unbilled.length || Object.keys(balanceQueries).length) out.usage = {
-      ...(unbilled.length ? { unbilledProviders: unbilled } : {}),
-      ...(Object.keys(balanceQueries).length ? { balanceQueries } : {}),
-    };
+    if (unbilled.length || Object.keys(balanceQueries).length)
+      out.usage = {
+        ...(unbilled.length ? { unbilledProviders: unbilled } : {}),
+        ...(Object.keys(balanceQueries).length ? { balanceQueries } : {}),
+      };
     else drop("usage");
   }
   if (out.personas !== undefined) {
     const seen = new Set<string>();
-    const personas = (Array.isArray(out.personas) ? out.personas : []).flatMap(item => {
+    const personas = (Array.isArray(out.personas) ? out.personas : []).flatMap((item) => {
       const persona = item as { name?: unknown; text?: unknown };
       if (typeof persona?.name !== "string" || typeof persona?.text !== "string") return [];
       const name = persona.name.trim().slice(0, 60);
@@ -273,8 +296,12 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
     const section = (value: unknown): string | undefined =>
       typeof value === "string" && value.trim() ? value.slice(0, 100_000) : undefined;
     const preamble = section(raw?.preamble);
-    const preamblePersona = raw?.preamblePersona === null ? null
-      : typeof raw?.preamblePersona === "string" ? raw.preamblePersona.trim().slice(0, 60) || undefined : undefined;
+    const preamblePersona =
+      raw?.preamblePersona === null
+        ? null
+        : typeof raw?.preamblePersona === "string"
+          ? raw.preamblePersona.trim().slice(0, 60) || undefined
+          : undefined;
     const customization = {
       ...(preamble !== undefined ? { preamble } : {}),
       ...(preamble !== undefined && preamblePersona !== undefined ? { preamblePersona } : {}),
@@ -333,20 +360,15 @@ export class SettingsService {
   // consumed here so later changes in Settings are never overridden.
   applyInstallerLanguage() {
     if (process.platform !== "win32") return;
-    const query = spawnSync(
-      "reg",
-      ["query", "HKCU\\Software\\PiX", "/v", "installerLanguage"],
-      { encoding: "utf8", windowsHide: true },
-    );
+    const query = spawnSync("reg", ["query", "HKCU\\Software\\PiX", "/v", "installerLanguage"], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
     if (query.status !== 0) return;
     const lcid = /REG_SZ\s+(\d+)/.exec(query.stdout)?.[1];
     const language = lcid === "2052" ? "zh-CN" : lcid === "1033" ? "en" : null;
     if (!language) return;
-    spawnSync(
-      "reg",
-      ["delete", "HKCU\\Software\\PiX", "/v", "installerLanguage", "/f"],
-      { windowsHide: true },
-    );
+    spawnSync("reg", ["delete", "HKCU\\Software\\PiX", "/v", "installerLanguage", "/f"], { windowsHide: true });
     this.update({ language });
   }
   bundle(project = this.project): SettingsBundle {
@@ -389,13 +411,8 @@ export class SettingsService {
    * same file lock the CLI uses, a corrupt file freezes saves instead of
    * being overwritten, and loaded values keep the SDK's format migrations.
    */
-  async updatePi(
-    scope: "global" | "project",
-    patch: Record<string, unknown>,
-    project = this.project,
-  ) {
-    if (scope === "project" && !project)
-      throw new Error("Open a project first");
+  async updatePi(scope: "global" | "project", patch: Record<string, unknown>, project = this.project) {
+    if (scope === "project" && !project) throw new Error("Open a project first");
     const target = project ? resolve(project) : null;
     const cwd = target ?? join(pixHome(), ".pix");
     const agentDir = pixAgentDir();
@@ -413,14 +430,11 @@ export class SettingsService {
       if (current !== undefined) {
         try {
           const parsed = JSON.parse(current.replace(/^\uFEFF/, ""));
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-            base = parsed as Record<string, unknown>;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) base = parsed as Record<string, unknown>;
         } catch {
           // The probe above already rejects a corrupt file; this guards the
           // tiny window where the file changed between probe and lock.
-          throw new Error(
-            `The ${scope} settings file changed and is unreadable; retry after fixing it`,
-          );
+          throw new Error(`The ${scope} settings file changed and is unreadable; retry after fixing it`);
         }
       }
       return JSON.stringify(merge(base, patch), null, 2);
@@ -429,8 +443,7 @@ export class SettingsService {
   }
   /** Reset is the remedy a frozen (corrupt) file needs, so it bypasses the save freeze. */
   async resetPi(scope: "global" | "project", project = this.project) {
-    if (scope === "project" && !project)
-      throw new Error("Open a project first");
+    if (scope === "project" && !project) throw new Error("Open a project first");
     const target = project ? resolve(project) : null;
     const cwd = target ?? join(pixHome(), ".pix");
     const agentDir = pixAgentDir();
@@ -472,10 +485,7 @@ export class SettingsService {
       sessions,
       lastOpened: new Date().toISOString(),
     };
-    const recentProjects = [
-      record,
-      ...this.projectHistory().filter((item) => item.id !== id),
-    ];
+    const recentProjects = [record, ...this.projectHistory().filter((item) => item.id !== id)];
     this.update({ recentProjects });
     return recentProjects;
   }

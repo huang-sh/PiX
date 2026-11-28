@@ -1,6 +1,14 @@
 import { refreshesSessionSnapshot } from "./session/agent-event-forwarder.js";
 import { join } from "node:path";
-import { projectId, type DesktopEvent, type ProjectInfo, type PromptCustomization, type SessionHistoryWindow, type SessionSnapshot, type SessionSummary } from "../shared/types.js";
+import {
+  projectId,
+  type DesktopEvent,
+  type ProjectInfo,
+  type PromptCustomization,
+  type SessionHistoryWindow,
+  type SessionSnapshot,
+  type SessionSummary,
+} from "../shared/types.js";
 import { isSessionRunning } from "../shared/session.js";
 import type { Platform } from "./platform.js";
 import { ExtensionDialogs } from "./agent/extension-dialogs.js";
@@ -21,7 +29,7 @@ import { debugLog } from "./debug-log.js";
 /** Process-lifetime state shared by every view, including periods with no clients. */
 export class HostContext {
   readonly settings: SettingsService;
-  readonly dialogs = new ExtensionDialogs(event => this.emit(event));
+  readonly dialogs = new ExtensionDialogs((event) => this.emit(event));
   readonly gitSwitches = new Set<string>();
   readonly pendingAgentControls = new Map<string, number>();
   readonly pendingShellRuns = new Set<symbol>();
@@ -29,7 +37,10 @@ export class HostContext {
   promptCustomization?: PromptCustomization;
   readonly pixie?: PixieRuntime;
   readonly registry: SessionRegistry;
-  readonly progress = new ProgressLedger({ isLiveSession: id => !!this.registry.entry(id), viewedGraphId: () => undefined });
+  readonly progress = new ProgressLedger({
+    isLiveSession: (id) => !!this.registry.entry(id),
+    viewedGraphId: () => undefined,
+  });
   private listeners = new Set<(event: DesktopEvent) => void>();
   private snapshots = new Set<(project: ProjectInfo, snapshot: SessionSnapshot) => void>();
   /** Each open session's summary as the host last confirmed it, for as long as its entry lives. */
@@ -37,49 +48,76 @@ export class HostContext {
   private historyRefresh = new Map<SessionEntry, NodeJS.Timeout>();
   private historyRefreshed = new Set<(entry: SessionEntry) => void>();
 
-  constructor(readonly platform: Platform, settings = new SettingsService(null), factory?: (entry: SessionEntry) => GraphRuntime,
-    role: "local" | "remote-project" = "local") {
+  constructor(
+    readonly platform: Platform,
+    settings = new SettingsService(null),
+    factory?: (entry: SessionEntry) => GraphRuntime,
+    role: "local" | "remote-project" = "local",
+  ) {
     this.settings = settings;
-    const store = new SessionStore(factory ?? (entry => this.createSessionRuntime(entry)));
+    const store = new SessionStore(factory ?? ((entry) => this.createSessionRuntime(entry)));
     this.registry = new SessionRegistry(store, (entry, event) => this.sessionEvent(entry, event));
     if (role === "remote-project") return;
 
     settings.applyInstallerLanguage();
-    const pixie = this.pixie = new PixieRuntime(e => this.emit(e), () => settings.bundle().app.pixie ?? {}, {
-      readProxy: () => settings.bundle().piGlobal.httpProxy,
-      resolveProxy: url => platform.resolveProxy?.(url) ?? Promise.resolve("DIRECT"),
-      openExternal: url => platform.openExternal(url),
-    });
+    const pixie = (this.pixie = new PixieRuntime(
+      (e) => this.emit(e),
+      () => settings.bundle().app.pixie ?? {},
+      {
+        readProxy: () => settings.bundle().piGlobal.httpProxy,
+        resolveProxy: (url) => platform.resolveProxy?.(url) ?? Promise.resolve("DIRECT"),
+        openExternal: (url) => platform.openExternal(url),
+      },
+    ));
     // Pixie follows its delegated runs through the snapshots this host confirms.
     this.onSnapshot((project, snapshot) => pixie.tasks.observe(project, snapshot));
     pixie.registerTaskHost({
-      available: target => !target.project.remote,
-      snapshot: async target => this.taskRuntime(target.project, target.session)?.snapshot(),
-      requestStatus: target => requestId => this.taskRequestStatus(target.project, target.session, requestId),
+      available: (target) => !target.project.remote,
+      snapshot: async (target) => this.taskRuntime(target.project, target.session)?.snapshot(),
+      requestStatus: (target) => (requestId) => this.taskRequestStatus(target.project, target.session, requestId),
       control: async (target, input) => {
         const entry = this.registry.entry(target.session);
         const AdmissionError = input.action === "promptAt" ? PromptAdmissionRejected : Error;
-        if (!entry?.runtime || projectId(entry.project) !== projectId(target.project)) throw new AdmissionError("The task session is not open");
+        if (!entry?.runtime || projectId(entry.project) !== projectId(target.project))
+          throw new AdmissionError("The task session is not open");
         const key = projectId(entry.project);
         if (this.gitSwitches.has(key)) throw new AdmissionError("Wait for the Git branch switch to finish");
         this.pendingAgentControls.set(key, (this.pendingAgentControls.get(key) ?? 0) + 1);
         try {
-          return await entry.runtime.control(input) as SessionSnapshot;
+          return (await entry.runtime.control(input)) as SessionSnapshot;
         } finally {
           const remaining = this.pendingAgentControls.get(key)! - 1;
           if (remaining) this.pendingAgentControls.set(key, remaining);
           else this.pendingAgentControls.delete(key);
         }
       },
-      read: async (target, leafId, selection = 40) => taskOutput(target.session, leafId, selection,
-        await this.taskHistoryPage(target.project, target.session, leafId, typeof selection === "number" ? selection : 1)),
+      read: async (target, leafId, selection = 40) =>
+        taskOutput(
+          target.session,
+          leafId,
+          selection,
+          await this.taskHistoryPage(
+            target.project,
+            target.session,
+            leafId,
+            typeof selection === "number" ? selection : 1,
+          ),
+        ),
     });
   }
 
   createSessionRuntime(entry: SessionEntry) {
-    const runtime = new GraphRuntime(entry.project.path, entry.dir, () => {}, url => this.platform.openExternal(url), this.dialogs);
-    runtime.main.getPromptCustomization = () => this.promptCustomization ?? this.settings.bundle().app.promptCustomization;
-    runtime.getConversationArchiveEnabled = () => this.settings.bundle().piGlobal.conversationArchive?.enabled !== false;
+    const runtime = new GraphRuntime(
+      entry.project.path,
+      entry.dir,
+      () => {},
+      (url) => this.platform.openExternal(url),
+      this.dialogs,
+    );
+    runtime.main.getPromptCustomization = () =>
+      this.promptCustomization ?? this.settings.bundle().app.promptCustomization;
+    runtime.getConversationArchiveEnabled = () =>
+      this.settings.bundle().piGlobal.conversationArchive?.enabled !== false;
     return runtime;
   }
 
@@ -132,18 +170,31 @@ export class HostContext {
   rememberSnapshot(project: ProjectInfo | null, snapshot: SessionSnapshot) {
     if (!project) return;
     this.publishSnapshot(project, snapshot);
-    const sessions = this.settings.projectHistory().find(record => record.id === projectId(project))?.sessions ?? [];
-    this.settings.rememberProject(project, [{ ...snapshot.session, running: isSessionRunning(snapshot) || undefined },
-      ...sessions.filter(session => session.path !== snapshot.session.path)]);
+    const sessions = this.settings.projectHistory().find((record) => record.id === projectId(project))?.sessions ?? [];
+    this.settings.rememberProject(project, [
+      { ...snapshot.session, running: isSessionRunning(snapshot) || undefined },
+      ...sessions.filter((session) => session.path !== snapshot.session.path),
+    ]);
   }
-  get hasPendingWork() { return !!(this.pixie?.hasPendingWork || this.pendingAgentControls.size || this.pendingShellRuns.size || this.gitSwitches.size); }
+  get hasPendingWork() {
+    return !!(
+      this.pixie?.hasPendingWork ||
+      this.pendingAgentControls.size ||
+      this.pendingShellRuns.size ||
+      this.gitSwitches.size
+    );
+  }
   onEvent(listener: (event: DesktopEvent) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  emit(event: DesktopEvent) { for (const listener of this.listeners) listener(event); }
+  emit(event: DesktopEvent) {
+    for (const listener of this.listeners) listener(event);
+  }
   /** Session snapshots as the host confirms them: runtime updates, history refreshes and remote replies. */
-  onSnapshot(listener: (project: ProjectInfo, snapshot: SessionSnapshot) => void) { this.snapshots.add(listener); }
+  onSnapshot(listener: (project: ProjectInfo, snapshot: SessionSnapshot) => void) {
+    this.snapshots.add(listener);
+  }
   publishSnapshot(project: ProjectInfo, snapshot: SessionSnapshot) {
     const entry = this.registry.entry(snapshot.session.path);
     if (entry) this.confirmed.set(entry, snapshot.session);
@@ -163,7 +214,9 @@ export class HostContext {
   /** A scheduled history write landed for a session. */
   onHistoryRefreshed(listener: (entry: SessionEntry) => void) {
     this.historyRefreshed.add(listener);
-    return () => { this.historyRefreshed.delete(listener); };
+    return () => {
+      this.historyRefreshed.delete(listener);
+    };
   }
   async closeAll() {
     this.dialogs.cancel();
@@ -190,11 +243,15 @@ export class HostContext {
     return opened ? opened.requestStatus(requestId) : new GraphFiles(path).requestStatus(requestId);
   }
 
-  async taskHistoryPage(project: ProjectInfo, session: string, leafId: string, limit: number): Promise<SessionHistoryWindow> {
+  async taskHistoryPage(
+    project: ProjectInfo,
+    session: string,
+    leafId: string,
+    limit: number,
+  ): Promise<SessionHistoryWindow> {
     const runtime = this.taskRuntime(project, session);
     if (runtime?.entryById(leafId)) return runtime.branchWindow(leafId, limit, 64 * 1024);
     const path = await this.taskSessionPath(project, session);
     return { ...new GraphFiles(path).readRequestWindow(leafId, limit, 64 * 1024), session: path };
   }
-
 }

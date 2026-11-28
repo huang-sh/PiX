@@ -44,7 +44,9 @@ const enabled = computed(() => layout.hydrated && settings.settings?.app.pixie?.
 // Relative on purpose: the built page loads over file://, where an absolute
 // /pixie/… would resolve to the drive root instead of the renderer directory
 // (same reason WelcomeScreen binds "icon.png" at runtime).
-const image = computed(() => `pixie/${sleeping.value && mood.value === "idle" ? "sleep" : mood.value}.${reduced.value ? "png" : "webp"}`);
+const image = computed(
+  () => `pixie/${sleeping.value && mood.value === "idle" ? "sleep" : mood.value}.${reduced.value ? "png" : "webp"}`,
+);
 
 function playOnce(next: "wave" | "happy", loops: number) {
   mood.value = next;
@@ -65,7 +67,8 @@ function noteActivity() {
 // positions alike are kept clear of it. The measured icon row is 88px wide at
 // right 8 and 28px tall at bottom 33. The search box extends further left but
 // is transient; only the icons are protected.
-const CONTROLS_ZONE_RIGHT = 100, CONTROLS_ZONE_BOTTOM = 64;
+const CONTROLS_ZONE_RIGHT = 100,
+  CONTROLS_ZONE_BOTTOM = 64;
 const graphRect = shallowRef<DOMRect>();
 let graphObserver: ResizeObserver | undefined;
 function trackGraph() {
@@ -89,9 +92,12 @@ function clamp(left: number, top: number) {
   // Lift only on a real overlap with the controls box — a sprite parked on a
   // panel to the right of the graph must not be dragged up for nothing.
   const r = graphRect.value;
-  if (r && next.left < r.right &&
-      next.left + SIZE > r.right - CONTROLS_ZONE_RIGHT &&
-      next.top + SIZE > r.bottom - CONTROLS_ZONE_BOTTOM)
+  if (
+    r &&
+    next.left < r.right &&
+    next.left + SIZE > r.right - CONTROLS_ZONE_RIGHT &&
+    next.top + SIZE > r.bottom - CONTROLS_ZONE_BOTTOM
+  )
     next.top = r.bottom - CONTROLS_ZONE_BOTTOM - SIZE;
   return next;
 }
@@ -144,8 +150,9 @@ function openPixieSettings() {
   layout.screen = "settings";
 }
 function hideSprite() {
-  settings.update("app", { pixie: { sprite: false } }).catch(error =>
-    notice.showNotice(error instanceof Error ? error.message : String(error), "error"));
+  settings
+    .update("app", { pixie: { sprite: false } })
+    .catch((error) => notice.showNotice(error instanceof Error ? error.message : String(error), "error"));
 }
 // Panels can move the controls box under a pinned sprite; it must lift clear.
 function reClamp() {
@@ -155,17 +162,28 @@ watch(graphRect, reClamp);
 // Re-enabling the sprite happens on the settings screen, where the workbench
 // (and #graph-panel) is detached — re-attempt once it returns. Attached
 // observers survive detach, so later calls are no-ops.
-watch([enabled, () => layout.screen], ([on]) => { if (on) trackGraph(); }, { immediate: true, flush: "post" });
+watch(
+  [enabled, () => layout.screen],
+  ([on]) => {
+    if (on) trackGraph();
+  },
+  { immediate: true, flush: "post" },
+);
 // The saved position arrives when bootstrapping hydrates the layout state
 // (setup runs earlier); it clamps into the current window in case it shrank,
 // and loses to any position pinned locally since.
-watch(() => layout.layout.pixieSprite, saved => {
-  if (!position.value && saved) position.value = clamp(saved.left, saved.top);
-}, { immediate: true });
+watch(
+  () => layout.layout.pixieSprite,
+  (saved) => {
+    if (!position.value && saved) position.value = clamp(saved.left, saved.top);
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   // Warm the decoder so mood switches never show a blank frame.
-  for (const name of ["idle", "wave", "think", "happy", "sleep"]) new Image().src = `pixie/${name}.${reduced.value ? "png" : "webp"}`;
+  for (const name of ["idle", "wave", "think", "happy", "sleep"])
+    new Image().src = `pixie/${name}.${reduced.value ? "png" : "webp"}`;
   noteActivity();
   // pointerdown too: a click without any move must wake a sleeping sprite.
   window.addEventListener("pointerdown", noteActivity, { passive: true });
@@ -199,15 +217,21 @@ onBeforeUnmount(() => {
 
 // A finished run celebrates unless it failed. Entering Pixie mode greets,
 // a new or ongoing run always thinks.
-watch(() => pixie.running, (running, wasRunning) => {
-  if (running) {
-    clearTimeout(moodTimer);
-    mood.value = "think";
-  } else if (wasRunning && !pixie.error) playOnce("happy", 2);
-});
-watch(() => pixie.visible, visible => {
-  if (visible) playOnce("wave", 2);
-});
+watch(
+  () => pixie.running,
+  (running, wasRunning) => {
+    if (running) {
+      clearTimeout(moodTimer);
+      mood.value = "think";
+    } else if (wasRunning && !pixie.error) playOnce("happy", 2);
+  },
+);
+watch(
+  () => pixie.visible,
+  (visible) => {
+    if (visible) playOnce("wave", 2);
+  },
+);
 </script>
 
 <template>
@@ -272,7 +296,17 @@ watch(() => pixie.visible, visible => {
 }
 /* A pinned top with the parked-corner bottom still set would stretch the
    fixed box between the two (height: auto) instead of sizing to the sprite. */
-.pixie-sprite[style*="left:"] { right: auto; bottom: auto; }
-.pixie-sprite:active { cursor: grabbing; }
-.pixie-sprite img { display: block; width: 96px; height: 96px; pointer-events: none; }
+.pixie-sprite[style*="left:"] {
+  right: auto;
+  bottom: auto;
+}
+.pixie-sprite:active {
+  cursor: grabbing;
+}
+.pixie-sprite img {
+  display: block;
+  width: 96px;
+  height: 96px;
+  pointer-events: none;
+}
 </style>

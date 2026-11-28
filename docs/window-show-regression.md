@@ -14,11 +14,11 @@ electron 44.4.0 起的 Windows 回归：**`show: false` 且带 `titleBarOverlay`
 
 版本二分（同代码同构建，仅换 electron）——引入点为 **44.4.0**，且 44.3.0 与 44.4.0 用同一 Chromium 却行为相反，说明回归在 Electron 自身补丁而非 Chromium；44.4.0 中把 WCO 几何改动 [#53639](https://github.com/electron/electron/pull/53639) 回移的 [#53812](https://github.com/electron/electron/pull/53812) 即触发点。
 
-| electron | Chromium | ready-to-show |
-|---|---|---|
-| 44.1.1 / 44.2.0 / 44.3.0 | .65 / .76 / .78 | ✅ 触发 |
+| electron                          | Chromium                | ready-to-show                              |
+| --------------------------------- | ----------------------- | ------------------------------------------ |
+| 44.1.1 / 44.2.0 / 44.3.0          | .65 / .76 / .78         | ✅ 触发                                    |
 | 44.4.0 / 44.4.1 / 44.4.2 / 44.4.3 | .78 / .78 / .130 / .130 | ❌ 不触发（去掉 `titleBarOverlay` 即恢复） |
-| 44.4.4 | .130 | ✅ 触发（上游修复） |
+| 44.4.4                            | .130                    | ✅ 触发（上游修复）                        |
 
 最小复现与上游跟踪：[electron/electron#54025](https://github.com/electron/electron/issues/54025)。
 

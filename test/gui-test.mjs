@@ -16,23 +16,27 @@ const verifyWsl = process.argv.includes("--wsl");
 const verifySsh = process.argv.includes("--ssh");
 const sshTestArgs = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "stempdac.hpc4ai.unito.it"];
 const sshWorkspace = verifySsh
-  ? String(spawnSync("ssh", [...sshTestArgs, "mktemp -d /tmp/pix-ssh-gui-XXXXXX"], { encoding: "utf8", windowsHide: true }).stdout).trim()
+  ? String(
+      spawnSync("ssh", [...sshTestArgs, "mktemp -d /tmp/pix-ssh-gui-XXXXXX"], { encoding: "utf8", windowsHide: true })
+        .stdout,
+    ).trim()
   : "";
 if (verifySsh && !/^\/tmp\/pix-ssh-gui-[A-Za-z0-9]+$/.test(sshWorkspace))
   throw new Error("Could not create the isolated SSH GUI test workspace");
-if (sshWorkspace && spawnSync("ssh", [...sshTestArgs, `mkdir -p '${sshWorkspace}/sample'`], { windowsHide: true }).status !== 0)
+if (
+  sshWorkspace &&
+  spawnSync("ssh", [...sshTestArgs, `mkdir -p '${sshWorkspace}/sample'`], { windowsHide: true }).status !== 0
+)
   throw new Error("Could not prepare the SSH GUI test directory");
 const wslWorkspace = verifyWsl
   ? String(
-      spawnSync(
-        "wsl.exe",
-        ["--exec", "mktemp", "-d", "/tmp/pix-wsl-gui-XXXXXX"],
-        { encoding: "utf8", windowsHide: true },
-      ).stdout,
+      spawnSync("wsl.exe", ["--exec", "mktemp", "-d", "/tmp/pix-wsl-gui-XXXXXX"], {
+        encoding: "utf8",
+        windowsHide: true,
+      }).stdout,
     ).trim()
   : "";
-if (verifyWsl && !wslWorkspace)
-  throw new Error("Could not create the WSL GUI test workspace");
+if (verifyWsl && !wslWorkspace) throw new Error("Could not create the WSL GUI test workspace");
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 mkdirSync(artifacts, { recursive: true });
@@ -48,18 +52,18 @@ if (verifyHmr) {
   writeFileSync(localeFile, localeSource.replace(/^\s+(copyPath|copySessionId|revealSession):.*\r?\n/gm, ""));
   const { createServer } = await import("vite");
   const { default: vue } = await import("@vitejs/plugin-vue");
-  devServer = await createServer({ configFile: false, root: join(testHome, "src/renderer"), publicDir: join(root, "resources"),
-    plugins: [vue({ template: { compilerOptions: { isCustomElement: tag => tag === "webview" } } })],
+  devServer = await createServer({
+    configFile: false,
+    root: join(testHome, "src/renderer"),
+    publicDir: join(root, "resources"),
+    plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === "webview" } } })],
     server: { host: "127.0.0.1", port: 0 },
   });
   await devServer.listen();
 }
 mkdirSync(join(testHome, ".pix", "agent"), { recursive: true });
 mkdirSync(join(testHome, ".pix"), { recursive: true });
-writeFileSync(
-  join(testHome, ".pix", "agent", "settings.json"),
-  JSON.stringify({ defaultProjectTrust: "always" }),
-);
+writeFileSync(join(testHome, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 writeFileSync(
   join(testHome, ".pix", "gui.settings.json"),
   JSON.stringify({
@@ -77,7 +81,13 @@ writeFileSync(
 );
 
 const port = 9700 + Math.floor(Math.random() * 200);
-const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port, env: testEnv(), xvfb: true });
+const { child, stop } = launchElectron(root, {
+  binary: electron,
+  userDataDir: join(testHome, "electron"),
+  port,
+  env: testEnv(),
+  xvfb: true,
+});
 
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
@@ -98,8 +108,7 @@ async function retry(fn, timeout = 20_000) {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
-    if (child.exitCode !== null)
-      throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
+    if (child.exitCode !== null) throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
     try {
       return await fn();
     } catch (cause) {
@@ -119,17 +128,30 @@ let wslLaunchDirectory = "";
 function signalWslTestHost(pid, signal) {
   if (!Number.isInteger(pid) || pid < 1 || !/^\/tmp\/pix-wsl-gui-[A-Za-z0-9]+$/.test(wslWorkspace))
     throw new Error("Invalid WSL fault-injection target");
-  const result = spawnSync("wsl.exe", ["--exec", "sh", "-lc",
-    String.raw`if test -r "/proc/$1/cmdline"; then args=$(tr '\000' ' ' < "/proc/$1/cmdline"); case "$args" in *"--cwd $2 "*) kill "-$3" "$1" ;; *) exit 2 ;; esac; fi`,
-    "sh", String(pid), wslLaunchDirectory, signal], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+  const result = spawnSync(
+    "wsl.exe",
+    [
+      "--exec",
+      "sh",
+      "-lc",
+      String.raw`if test -r "/proc/$1/cmdline"; then args=$(tr '\000' ' ' < "/proc/$1/cmdline"); case "$args" in *"--cwd $2 "*) kill "-$3" "$1" ;; *) exit 2 ;; esac; fi`,
+      "sh",
+      String(pid),
+      wslLaunchDirectory,
+      signal,
+    ],
+    { encoding: "utf8", windowsHide: true, timeout: 15_000 },
+  );
   if (result.status !== 0) throw new Error(`WSL test signal failed (${result.status}): ${result.stderr}`);
 }
 async function verifyPromptFeedback(cdp) {
   const result = {};
-  await cdp.evaluate("window.pix.invoke('agent.control', { action: 'setModel', provider: 'pix-gui-smoke', modelId: 'live' })");
+  await cdp.evaluate(
+    "window.pix.invoke('agent.control', { action: 'setModel', provider: 'pix-gui-smoke', modelId: 'live' })",
+  );
   await retry(async () => {
     if (!(await cdp.evaluate("window.__pixTest.state().current?.runtime.model?.provider === 'pix-gui-smoke'")))
-      throw new Error('Isolated GUI model was not selected');
+      throw new Error("Isolated GUI model was not selected");
   });
   const sendStarted = Date.now();
   await cdp.evaluate(`(() => {
@@ -156,26 +178,30 @@ async function verifyPromptFeedback(cdp) {
     const visible = await cdp.evaluate(`Boolean(
       [...document.querySelectorAll('.prompt-node strong')].some(node => node.textContent.includes('Remote immediate feedback check'))
       && document.querySelector('.branch-panel')?.textContent.includes('Remote immediate feedback check'))`);
-    if (!visible) throw new Error('Submitted prompt is missing from the node or chat');
+    if (!visible) throw new Error("Submitted prompt is missing from the node or chat");
   });
   result.sentPromptVisibleMs = Date.now() - sendStarted;
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean([...document.querySelectorAll('.prompt-node p')]
-      .some(node => node.textContent.includes('REMOTE_LIVE_FIRST') && !node.textContent.includes('REMOTE_LIVE_DONE')))`)))
-      throw new Error('Node did not display partial streamed output');
+    if (
+      !(await cdp.evaluate(`Boolean([...document.querySelectorAll('.prompt-node p')]
+      .some(node => node.textContent.includes('REMOTE_LIVE_FIRST') && !node.textContent.includes('REMOTE_LIVE_DONE')))`))
+    )
+      throw new Error("Node did not display partial streamed output");
   });
   result.nodeStreamed = true;
   await retry(async () => {
-    const settled = await cdp.evaluate(`window.__pixTest.state().current?.graph?.runs.every(run => run.status !== 'running')
+    const settled =
+      await cdp.evaluate(`window.__pixTest.state().current?.graph?.runs.every(run => run.status !== 'running')
       && [...document.querySelectorAll('.prompt-node p')].some(node => node.textContent.includes('REMOTE_LIVE_DONE'))`);
-    if (!settled) throw new Error('Remote GUI fixture did not finish');
+    if (!settled) throw new Error("Remote GUI fixture did not finish");
   });
-  result.handoffFrames = await cdp.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+  result.handoffFrames =
+    await cdp.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
     window.__pixDraftHandoff.active = false;
     resolve(window.__pixDraftHandoff);
   })))`);
   if (result.handoffFrames.overlap || !result.handoffFrames.samples)
-    throw new Error('Draft and submitted node overlapped: ' + JSON.stringify(result.handoffFrames));
+    throw new Error("Draft and submitted node overlapped: " + JSON.stringify(result.handoffFrames));
   const parentId = await cdp.evaluate("window.__pixTest.state().current.projection.activeNodeId");
   await cdp.evaluate(`window.__pixTest.openChatColumn(${JSON.stringify(parentId)})`);
   await cdp.evaluate(`(() => {
@@ -184,9 +210,11 @@ async function verifyPromptFeedback(cdp) {
     document.querySelector('[data-id="' + ${JSON.stringify(parentId)} + '"] .node-add').click();
   })()`);
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector('.draft-node textarea')
-      && document.querySelector('[data-action="chat-column-close"]')?.closest('.branch-panel').querySelector('textarea'))`)))
-      throw new Error('Parallel-send editors did not open');
+    if (
+      !(await cdp.evaluate(`Boolean(document.querySelector('.draft-node textarea')
+      && document.querySelector('[data-action="chat-column-close"]')?.closest('.branch-panel').querySelector('textarea'))`))
+    )
+      throw new Error("Parallel-send editors did not open");
   });
   // Both UI submissions happen before IPC replies can run. Their optimistic
   // cards and pinned chat contents must coexist through that admission gap.
@@ -218,9 +246,9 @@ async function verifyPromptFeedback(cdp) {
       });
     }));
   })()`);
-  for (const text of ['Parallel graph question', 'Parallel pinned question']) {
+  for (const text of ["Parallel graph question", "Parallel pinned question"]) {
     if (!result.parallelPending.titles.includes(text) || !result.parallelPending.chat.includes(text))
-      throw new Error('Parallel submission disappeared before admission: ' + JSON.stringify(result.parallelPending));
+      throw new Error("Parallel submission disappeared before admission: " + JSON.stringify(result.parallelPending));
   }
   await retry(async () => {
     const settled = await cdp.evaluate(`(() => {
@@ -229,14 +257,15 @@ async function verifyPromptFeedback(cdp) {
         && ['Parallel graph question', 'Parallel pinned question'].every(text =>
           current.projection.nodes.filter(node => node.title === text).length === 1);
     })()`);
-    if (!settled) throw new Error('Parallel GUI sends did not settle into one node each');
+    if (!settled) throw new Error("Parallel GUI sends did not settle into one node each");
   }, 60_000);
-  result.pinnedHandoff = await cdp.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+  result.pinnedHandoff =
+    await cdp.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
     window.__pixPinnedHandoff.active = false;
     resolve(window.__pixPinnedHandoff);
   })))`);
   if (!result.pinnedHandoff.samples || result.pinnedHandoff.missing)
-    throw new Error('Pinned question disappeared during node handoff: ' + JSON.stringify(result.pinnedHandoff));
+    throw new Error("Pinned question disappeared during node handoff: " + JSON.stringify(result.pinnedHandoff));
   await cdp.evaluate(`document.querySelector('[data-action="chat-column-close"]')?.click()`);
   return result;
 }
@@ -246,9 +275,7 @@ try {
   const target = await retry(async () => {
     const response = await fetch(`http://127.0.0.1:${port}/json/list`);
     const targets = await response.json();
-    const page = targets.find(
-      (item) => item.type === "page" && item.webSocketDebuggerUrl,
-    );
+    const page = targets.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
     if (!page) throw new Error("Electron page target missing");
     return page;
   }, 90_000);
@@ -259,15 +286,25 @@ try {
   if (verifySsh) {
     // Only an isolated local fixture serves this model. No real provider is called.
     smokeModelServer = createServer(async (request, response) => {
-      for await (const _chunk of request) { /* consume the model request */ }
+      for await (const _chunk of request) {
+        /* consume the model request */
+      }
       response.writeHead(200, { "Content-Type": "text/event-stream" });
-      const chunk = (text, finish = null) => `data: ${JSON.stringify({ id: "pix-gui", choices: [{
-        index: 0, delta: { role: "assistant", content: text }, finish_reason: finish,
-      }] })}\n\n`;
+      const chunk = (text, finish = null) =>
+        `data: ${JSON.stringify({
+          id: "pix-gui",
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", content: text },
+              finish_reason: finish,
+            },
+          ],
+        })}\n\n`;
       response.write(chunk("REMOTE_LIVE_FIRST"));
       setTimeout(() => response.end(chunk(" REMOTE_LIVE_DONE") + chunk("", "stop") + "data: [DONE]\n\n"), 1800);
     });
-    await new Promise(resolve => smokeModelServer.listen(0, "127.0.0.1", resolve));
+    await new Promise((resolve) => smokeModelServer.listen(0, "127.0.0.1", resolve));
   }
   await retry(async () => {
     const ready = await cdp.evaluate(
@@ -299,8 +336,9 @@ try {
     if (!value.collapsed.chat || (value.chatWidth ?? 0) >= 30 || value.sessionListsOpen)
       throw new Error(`Boot layout must start with chat and session lists collapsed: ${JSON.stringify(value)}`);
   });
-  if (!allowEmpty) await retry(async () => {
-    const value = await cdp.evaluate(`(() => {
+  if (!allowEmpty)
+    await retry(async () => {
+      const value = await cdp.evaluate(`(() => {
       const flow = document.querySelector('.session-flow')?.getBoundingClientRect();
       const node = document.querySelector('.prompt-node.selected')?.getBoundingClientRect();
       return flow && node ? {
@@ -308,9 +346,9 @@ try {
         y: Math.round((node.top + node.height / 2) - (flow.top + flow.height / 2))
       } : null;
     })()`);
-    if (!value || Math.abs(value.x) > 12 || Math.abs(value.y) > 12)
-      throw new Error(`Initial graph node ignored restored panels: ${JSON.stringify(value)}`);
-  });
+      if (!value || Math.abs(value.x) > 12 || Math.abs(value.y) > 12)
+        throw new Error(`Initial graph node ignored restored panels: ${JSON.stringify(value)}`);
+    });
   const chrome = await cdp.evaluate(`(() => {
     const titlebar = document.querySelector('.app-titlebar')?.getBoundingClientRect();
     const content = document.querySelector('.app-content')?.getBoundingClientRect();
@@ -354,7 +392,9 @@ try {
   if (remoteWizard.width < 800 || remoteWizard.height < 500 || remoteWizard.steps !== 4 || remoteWizard.methods !== 2)
     throw new Error(`Remote wizard layout is incomplete: ${JSON.stringify(remoteWizard)}`);
   if (verifyWsl) {
-    await cdp.evaluate("document.querySelector('[data-action=remote-method-wsl]').click(); document.querySelector('[data-action=remote-next]').click()");
+    await cdp.evaluate(
+      "document.querySelector('[data-action=remote-method-wsl]').click(); document.querySelector('[data-action=remote-next]').click()",
+    );
     await retry(async () => {
       if (!(await cdp.evaluate("document.querySelectorAll('[data-wsl-distro] option').length > 0")))
         throw new Error("No WSL distribution appeared in the connection dialog");
@@ -374,10 +414,16 @@ try {
       document.querySelector('[data-action=remote-open-folder]').click();
     })()`);
     await retry(async () => {
-      if (!(await cdp.evaluate("window.__pixTest.state().project?.remote?.kind === 'wsl' && Boolean(document.querySelector('.project-row.active .project-connection.connected'))")))
+      if (
+        !(await cdp.evaluate(
+          "window.__pixTest.state().project?.remote?.kind === 'wsl' && Boolean(document.querySelector('.project-row.active .project-connection.connected'))",
+        ))
+      )
         throw new Error("PiX did not switch to the WSL project");
     }, 45_000);
-    await cdp.evaluate("window.pix.invoke('settings.update', { scope: 'project', patch: { defaultProjectTrust: 'always' } })");
+    await cdp.evaluate(
+      "window.pix.invoke('settings.update', { scope: 'project', patch: { defaultProjectTrust: 'always' } })",
+    );
     const pidResult = await cdp.evaluate("window.pix.invoke('shell.run', { command: 'printf %s \"$PPID\"' })");
     wslStoppedPid = Number(pidResult.output.trim());
     signalWslTestHost(wslStoppedPid, "STOP");
@@ -401,11 +447,23 @@ try {
         connected: Boolean(document.querySelector('.project-row.active .project-connection.connected')),
         loading: window.__pixTest.state().loading
       })`);
-      if (value.banner || !value.connected || value.loading) throw new Error(`WSL GUI reconnect failed: ${JSON.stringify(value)}`);
+      if (value.banner || !value.connected || value.loading)
+        throw new Error(`WSL GUI reconnect failed: ${JSON.stringify(value)}`);
     }, 45_000);
     const connectedShot = await cdp.send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(artifacts, "remote-wsl-reconnected.png"), Buffer.from(connectedShot.data, "base64"));
-    writeFileSync(join(artifacts, "gui-wsl-remote.json"), JSON.stringify({ passed: true, faultMs, checks: ["wizard", "workspace", "disconnect-banner", "offline-indicator", "reconnect-button"] }, null, 2));
+    writeFileSync(
+      join(artifacts, "gui-wsl-remote.json"),
+      JSON.stringify(
+        {
+          passed: true,
+          faultMs,
+          checks: ["wizard", "workspace", "disconnect-banner", "offline-indicator", "reconnect-button"],
+        },
+        null,
+        2,
+      ),
+    );
     console.log(JSON.stringify({ wslGuiReconnect: true, faultMs }));
     await cdp.evaluate("document.querySelector('[data-action=workspace-picker]').click()");
     await retry(async () => {
@@ -414,7 +472,11 @@ try {
     });
     await cdp.evaluate("document.querySelector('[data-action=disconnect-wsl]').click()");
     await retry(async () => {
-      if (!(await cdp.evaluate("!window.__pixTest.state().project?.remote && Boolean(document.querySelector('[data-action=workspace-picker]')) && Boolean(document.querySelector('.project-connection:not(.connected)'))")))
+      if (
+        !(await cdp.evaluate(
+          "!window.__pixTest.state().project?.remote && Boolean(document.querySelector('[data-action=workspace-picker]')) && Boolean(document.querySelector('.project-connection:not(.connected)'))",
+        ))
+      )
         throw new Error("PiX did not return to the local project");
     });
     // Switching workspaces intentionally does not auto-open a session. Select
@@ -423,10 +485,14 @@ try {
   } else if (verifySsh) {
     await cdp.evaluate("document.querySelector('[data-action=remote-next]').click()");
     await retry(async () => {
-      const found = await cdp.evaluate(`Boolean([...document.querySelectorAll('.remote-host-list button')].find(button => button.textContent.includes('stempdac.hpc4ai.unito.it')))`);
+      const found = await cdp.evaluate(
+        `Boolean([...document.querySelectorAll('.remote-host-list button')].find(button => button.textContent.includes('stempdac.hpc4ai.unito.it')))`,
+      );
       if (!found) throw new Error("stempdac was not detected from SSH config");
     });
-    await cdp.evaluate(`[...document.querySelectorAll('.remote-host-list button')].find(button => button.textContent.includes('stempdac.hpc4ai.unito.it')).click()`);
+    await cdp.evaluate(
+      `[...document.querySelectorAll('.remote-host-list button')].find(button => button.textContent.includes('stempdac.hpc4ai.unito.it')).click()`,
+    );
     const connectStarted = Date.now();
     await cdp.evaluate("document.querySelector('[data-action=wsl-submit]').click()");
     await retry(async () => {
@@ -463,11 +529,14 @@ try {
         throw new Error(`SSH could not browse the test workspace: ${JSON.stringify(value)}`);
     });
     remoteSshResult.browseMs = Date.now() - browseStarted;
-    Object.assign(remoteSshResult, await cdp.evaluate(`({
+    Object.assign(
+      remoteSshResult,
+      await cdp.evaluate(`({
       path: document.querySelector('[data-wsl-path]')?.value,
       folders: document.querySelectorAll('.remote-folder-list button').length,
       pageText: document.querySelector('.remote-dialog-page')?.textContent.trim().slice(0, 300)
-    })`));
+    })`),
+    );
     const remoteShot = await cdp.send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(artifacts, "remote-ssh-directory.png"), Buffer.from(remoteShot.data, "base64"));
     const openStarted = Date.now();
@@ -507,7 +576,7 @@ try {
     await retry(async () => {
       const visible = await cdp.evaluate(`Boolean(document.querySelector('.session-flow')
         && document.querySelector('.draft-node'))`);
-      if (!visible) throw new Error('Remote Start has not shown the new session yet');
+      if (!visible) throw new Error("Remote Start has not shown the new session yet");
     });
     remoteSshResult.sessionVisibleMs = Date.now() - createStarted;
     await cdp.evaluate(`(() => {
@@ -526,11 +595,11 @@ try {
           error: window.__pixStartError };
       })()`);
       if (!state.path || !state.flow || !state.draft || state.loading || state.error)
-        throw new Error('Remote Start did not select the new session: ' + JSON.stringify(state));
+        throw new Error("Remote Start did not select the new session: " + JSON.stringify(state));
       remoteSshResult.newSession = state;
     }, 60_000);
-    if (remoteSshResult.newSession.draftText !== 'Draft typed during remote initialization')
-      throw new Error('Remote initialization discarded the draft');
+    if (remoteSshResult.newSession.draftText !== "Draft typed during remote initialization")
+      throw new Error("Remote initialization discarded the draft");
     Object.assign(remoteSshResult, await verifyPromptFeedback(cdp));
     await cdp.evaluate("document.querySelector('[data-action=workspace-picker]').click()");
     await retry(async () => {
@@ -544,7 +613,9 @@ try {
     });
     const local = await cdp.evaluate("window.pix.invoke('agent.control', { action: 'newSession' })");
     remoteSshResult.localFeedback = await verifyPromptFeedback(cdp);
-    await cdp.evaluate(`window.pix.invoke('session.delete', { path: ${JSON.stringify(local.session.path)}, confirmed: true })`);
+    await cdp.evaluate(
+      `window.pix.invoke('session.delete', { path: ${JSON.stringify(local.session.path)}, confirmed: true })`,
+    );
   } else {
     await cdp.evaluate("document.querySelector('[data-action=remote-next]').click()");
     await retry(async () => {
@@ -567,28 +638,28 @@ try {
     );
     console.log(JSON.stringify(remoteSshResult, null, 2));
   } else {
-  // A packaged Windows release once shipped a window that never showed: every
-  // boot assertion still passed because the renderer was alive. A hidden
-  // BrowserWindow reports document.visibilityState "hidden", so require the
-  // page to become visible — the renderer-observable form of "window shown".
-  await retry(async () => {
-    if ((await cdp.evaluate("document.visibilityState")) !== "visible")
-      throw new Error("Window did not become visible after boot");
-  });
-  await cdp.evaluate(
-    "Promise.all(['navigator','chat'].filter(panel => window.__pixTest.state().layout.collapsed[panel]).map(panel => window.__pixTest.toggle(panel))).then(() => window.__pixTest.state().layout.collapsed.content ? undefined : window.__pixTest.toggle('content'))",
-  );
-  await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 300))");
-  const sessionState = await cdp.evaluate(
-    "({ project: window.__pixTest.state().project, sessions: window.__pixTest.state().sessions.length, current: Boolean(window.__pixTest.state().current), activeNode: window.__pixTest.state().current?.projection.activeNodeId })",
-  );
-  if (!sessionState.current && !allowEmpty)
-    throw new Error(`Fixture session did not open: ${JSON.stringify(sessionState)}`);
-  if (sessionState.current) {
-    // The node footer must render the persisted context usage (the fixture
-    // carries pix.node-footer entries), never the "—" placeholder.
+    // A packaged Windows release once shipped a window that never showed: every
+    // boot assertion still passed because the renderer was alive. A hidden
+    // BrowserWindow reports document.visibilityState "hidden", so require the
+    // page to become visible — the renderer-observable form of "window shown".
     await retry(async () => {
-      const usage = await cdp.evaluate(`(() => {
+      if ((await cdp.evaluate("document.visibilityState")) !== "visible")
+        throw new Error("Window did not become visible after boot");
+    });
+    await cdp.evaluate(
+      "Promise.all(['navigator','chat'].filter(panel => window.__pixTest.state().layout.collapsed[panel]).map(panel => window.__pixTest.toggle(panel))).then(() => window.__pixTest.state().layout.collapsed.content ? undefined : window.__pixTest.toggle('content'))",
+    );
+    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 300))");
+    const sessionState = await cdp.evaluate(
+      "({ project: window.__pixTest.state().project, sessions: window.__pixTest.state().sessions.length, current: Boolean(window.__pixTest.state().current), activeNode: window.__pixTest.state().current?.projection.activeNodeId })",
+    );
+    if (!sessionState.current && !allowEmpty)
+      throw new Error(`Fixture session did not open: ${JSON.stringify(sessionState)}`);
+    if (sessionState.current) {
+      // The node footer must render the persisted context usage (the fixture
+      // carries pix.node-footer entries), never the "—" placeholder.
+      await retry(async () => {
+        const usage = await cdp.evaluate(`(() => {
         const current = [...document.querySelectorAll('.prompt-node')].find((node) => node.classList.contains('current'));
         if (!current) return null;
         return {
@@ -596,25 +667,29 @@ try {
           window: current.querySelector('.node-context-usage em')?.textContent.trim(),
         };
       })()`);
-      if (!usage || !/^\d+%$/.test(usage.percent) || usage.window === "—")
-        throw new Error(`Current node context usage not rendered: ${JSON.stringify(usage)}`);
-    });
-  }
-  const projectNavigator = await cdp.evaluate(`({
+        if (!usage || !/^\d+%$/.test(usage.percent) || usage.window === "—")
+          throw new Error(`Current node context usage not rendered: ${JSON.stringify(usage)}`);
+      });
+    }
+    const projectNavigator = await cdp.evaluate(`({
     projects: document.querySelectorAll('.project-group').length,
     active: document.querySelectorAll('.project-row.active').length,
     creates: document.querySelectorAll('[data-action=create-project-session]').length
   })`);
-  if (!projectNavigator.projects || projectNavigator.active !== 1 || projectNavigator.creates !== projectNavigator.projects)
-    throw new Error(`Project session navigator is incomplete: ${JSON.stringify(projectNavigator)}`);
-  if (sessionState.current) {
-    // Session lists boot collapsed; expand the active project for the menu steps.
-    await cdp.evaluate("document.querySelector('.project-row.active .project-main').click()");
-    await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('.session-item.active'))")))
-        throw new Error("Active project session list did not expand");
-    });
-    const sessionLayout = await cdp.evaluate(`(() => {
+    if (
+      !projectNavigator.projects ||
+      projectNavigator.active !== 1 ||
+      projectNavigator.creates !== projectNavigator.projects
+    )
+      throw new Error(`Project session navigator is incomplete: ${JSON.stringify(projectNavigator)}`);
+    if (sessionState.current) {
+      // Session lists boot collapsed; expand the active project for the menu steps.
+      await cdp.evaluate("document.querySelector('.project-row.active .project-main').click()");
+      await retry(async () => {
+        if (!(await cdp.evaluate("Boolean(document.querySelector('.session-item.active'))")))
+          throw new Error("Active project session list did not expand");
+      });
+      const sessionLayout = await cdp.evaluate(`(() => {
       const row = document.querySelector('.session-item.active');
       const title = row.querySelector('strong'), time = row.querySelector('small');
       const originalTitle = title.textContent, originalWidth = row.style.width;
@@ -641,202 +716,258 @@ try {
         row.style.width = originalWidth;
       }
     })()`);
-    if (sessionLayout.some(check => !check.singleLine || !check.rightAligned || !check.noOverlap || !check.timeVisible || !check.ellipsis))
-      throw new Error(`Session row layout regression: ${JSON.stringify(sessionLayout)}`);
-    await cdp.evaluate("document.querySelector('.session-item.active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 250 }))");
-    await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-action=session-rename]'))")))
-        throw new Error("Session menu did not open");
-    });
-    if (verifyHmr) writeFileSync(localeFile, localeSource);
-    for (const [locale, expected] of [
-      ["en", ["Copy path", "Copy session ID", "Show in file manager"]],
-      ["zh-CN", ["复制路径", "复制会话 ID", "在资源管理器中显示"]],
-    ]) {
-      await cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$i18n.locale = ${JSON.stringify(locale)}`);
+      if (
+        sessionLayout.some(
+          (check) =>
+            !check.singleLine || !check.rightAligned || !check.noOverlap || !check.timeVisible || !check.ellipsis,
+        )
+      )
+        throw new Error(`Session row layout regression: ${JSON.stringify(sessionLayout)}`);
+      await cdp.evaluate(
+        "document.querySelector('.session-item.active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 250 }))",
+      );
       await retry(async () => {
-        const labels = await cdp.evaluate(`['session-copy-path','session-copy-id','session-reveal'].map(action => document.querySelector('[data-action="'+action+'"]')?.textContent.trim())`);
-        if (JSON.stringify(labels) !== JSON.stringify(expected)) throw new Error(`Untranslated session menu: ${JSON.stringify(labels)}`);
+        if (!(await cdp.evaluate("Boolean(document.querySelector('[data-action=session-rename]'))")))
+          throw new Error("Session menu did not open");
       });
-      const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
-      writeFileSync(join(artifacts, `session-menu-${locale}.png`), Buffer.from(shot.data, "base64"));
-    }
-    await cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$i18n.locale = 'en'`);
-    if (verifyHmr) {
-      writeFileSync(localeFile, localeSource.replace('copyPath: "Copy path"', 'copyPath: "Copy full path"'));
-      await retry(async () => {
-        if (await cdp.evaluate(`document.querySelector('[data-action="session-copy-path"]')?.textContent.trim()`) !== "Copy full path")
-          throw new Error("A second locale hot update did not reach the mounted menu");
-      });
-      // Every domain file must reach the live dictionary through its own
-      // self-accept, so probe each one with a sentinel value.
-      for (const domain of ["app", "graph", "remote", "settings", "workbench", "history"]) {
-        const file = join(testHome, "src/renderer/i18n", `${domain}.ts`);
-        const source = readFileSync(file, "utf8");
-        const probe = source.match(/\r?\n  (\w+): \{\r?\n    (\w+): "(?:[^"\\]|\\.)*",/);
-        if (!probe) throw new Error(`No probe message found in ${domain}.ts`);
-        const [, group, key] = probe;
-        const sentinel = `hmr-probe-${domain}`;
-        writeFileSync(file, source.replace(probe[0], () => probe[0].replace(/"[^"]*",$/, `"${sentinel}",`)));
-        const path = [group, key].map((part) => `[${JSON.stringify(part)}]`).join("");
+      if (verifyHmr) writeFileSync(localeFile, localeSource);
+      for (const [locale, expected] of [
+        ["en", ["Copy path", "Copy session ID", "Show in file manager"]],
+        ["zh-CN", ["复制路径", "复制会话 ID", "在资源管理器中显示"]],
+      ]) {
+        await cdp.evaluate(
+          `document.querySelector('#app').__vue_app__.config.globalProperties.$i18n.locale = ${JSON.stringify(locale)}`,
+        );
         await retry(async () => {
-          const value = await cdp.evaluate(`window.__pixTest.messages('en')${path}`);
-          if (value !== sentinel) throw new Error(`${domain}.ts hot update did not reach en.${group}.${key} (got ${JSON.stringify(value)})`);
+          const labels = await cdp.evaluate(
+            `['session-copy-path','session-copy-id','session-reveal'].map(action => document.querySelector('[data-action="'+action+'"]')?.textContent.trim())`,
+          );
+          if (JSON.stringify(labels) !== JSON.stringify(expected))
+            throw new Error(`Untranslated session menu: ${JSON.stringify(labels)}`);
         });
-        // Re-executing the index re-seeds the registry: the domain that was just
-        // hot updated has to survive and the app has to keep rendering from the
-        // same plugin instance.
-        if (domain === "settings") {
-          const indexPath = join(testHome, "src/renderer/i18n/index.ts");
-          const indexSource = readFileSync(indexPath, "utf8");
-          writeFileSync(indexPath, `${indexSource}// hmr probe\n`);
+        const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
+        writeFileSync(join(artifacts, `session-menu-${locale}.png`), Buffer.from(shot.data, "base64"));
+      }
+      await cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$i18n.locale = 'en'`);
+      if (verifyHmr) {
+        writeFileSync(localeFile, localeSource.replace('copyPath: "Copy path"', 'copyPath: "Copy full path"'));
+        await retry(async () => {
+          if (
+            (await cdp.evaluate(`document.querySelector('[data-action="session-copy-path"]')?.textContent.trim()`)) !==
+            "Copy full path"
+          )
+            throw new Error("A second locale hot update did not reach the mounted menu");
+        });
+        // Every domain file must reach the live dictionary through its own
+        // self-accept, so probe each one with a sentinel value.
+        for (const domain of ["app", "graph", "remote", "settings", "workbench", "history"]) {
+          const file = join(testHome, "src/renderer/i18n", `${domain}.ts`);
+          const source = readFileSync(file, "utf8");
+          const probe = source.match(/\r?\n  (\w+): \{\r?\n    (\w+): "(?:[^"\\]|\\.)*",/);
+          if (!probe) throw new Error(`No probe message found in ${domain}.ts`);
+          const [, group, key] = probe;
+          const sentinel = `hmr-probe-${domain}`;
+          writeFileSync(
+            file,
+            source.replace(probe[0], () => probe[0].replace(/"[^"]*",$/, `"${sentinel}",`)),
+          );
+          const path = [group, key].map((part) => `[${JSON.stringify(part)}]`).join("");
           await retry(async () => {
             const value = await cdp.evaluate(`window.__pixTest.messages('en')${path}`);
-            if (value !== sentinel) throw new Error("Re-executing the i18n index dropped a hot updated domain");
+            if (value !== sentinel)
+              throw new Error(
+                `${domain}.ts hot update did not reach en.${group}.${key} (got ${JSON.stringify(value)})`,
+              );
           });
-          writeFileSync(indexPath, indexSource);
-          const appFile = join(testHome, "src/renderer/i18n/app.ts");
-          const appSource = readFileSync(appFile, "utf8");
-          writeFileSync(appFile, appSource.replace('copyPath: "Copy full path"', 'copyPath: "Copy path after index"'));
-          await retry(async () => {
-            if (await cdp.evaluate(`document.querySelector('[data-action="session-copy-path"]')?.textContent.trim()`) !== "Copy path after index")
-              throw new Error("A hot update after re-executing the i18n index did not reach the rendered menu");
-          });
-          writeFileSync(appFile, appSource);
+          // Re-executing the index re-seeds the registry: the domain that was just
+          // hot updated has to survive and the app has to keep rendering from the
+          // same plugin instance.
+          if (domain === "settings") {
+            const indexPath = join(testHome, "src/renderer/i18n/index.ts");
+            const indexSource = readFileSync(indexPath, "utf8");
+            writeFileSync(indexPath, `${indexSource}// hmr probe\n`);
+            await retry(async () => {
+              const value = await cdp.evaluate(`window.__pixTest.messages('en')${path}`);
+              if (value !== sentinel) throw new Error("Re-executing the i18n index dropped a hot updated domain");
+            });
+            writeFileSync(indexPath, indexSource);
+            const appFile = join(testHome, "src/renderer/i18n/app.ts");
+            const appSource = readFileSync(appFile, "utf8");
+            writeFileSync(
+              appFile,
+              appSource.replace('copyPath: "Copy full path"', 'copyPath: "Copy path after index"'),
+            );
+            await retry(async () => {
+              if (
+                (await cdp.evaluate(
+                  `document.querySelector('[data-action="session-copy-path"]')?.textContent.trim()`,
+                )) !== "Copy path after index"
+              )
+                throw new Error("A hot update after re-executing the i18n index did not reach the rendered menu");
+            });
+            writeFileSync(appFile, appSource);
+          }
+          writeFileSync(file, source);
         }
-        writeFileSync(file, source);
       }
-    }
-    await cdp.evaluate("document.querySelector('[data-action=session-rename]').click()");
-    await retry(async () => {
-      const value = await cdp.evaluate(`({
+      await cdp.evaluate("document.querySelector('[data-action=session-rename]').click()");
+      await retry(async () => {
+        const value = await cdp.evaluate(`({
         dialog: Boolean(document.querySelector('[data-rename-dialog]')),
         focused: document.activeElement === document.querySelector('[data-session-name]')
       })`);
-      if (!value.dialog || !value.focused)
-        throw new Error(`Session rename dialog is not usable: ${JSON.stringify(value)}`);
-    });
-    await cdp.evaluate("document.querySelector('[data-action=rename-cancel]').click()");
-    await retry(async () => {
-      if (await cdp.evaluate("Boolean(document.querySelector('[data-rename-dialog]'))"))
-        throw new Error("Session rename dialog did not close");
-    });
-    // Deleting must confirm through the in-app dialog, never the native OS prompt.
-    await cdp.evaluate("document.querySelector('.session-item.active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 250 }))");
-    await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-action=session-delete]'))")))
-        throw new Error("Session menu did not reopen for deletion");
-    });
-    await cdp.evaluate("document.querySelector('[data-action=session-delete]').click()");
-    await retry(async () => {
-      const value = await cdp.evaluate(`({
+        if (!value.dialog || !value.focused)
+          throw new Error(`Session rename dialog is not usable: ${JSON.stringify(value)}`);
+      });
+      await cdp.evaluate("document.querySelector('[data-action=rename-cancel]').click()");
+      await retry(async () => {
+        if (await cdp.evaluate("Boolean(document.querySelector('[data-rename-dialog]'))"))
+          throw new Error("Session rename dialog did not close");
+      });
+      // Deleting must confirm through the in-app dialog, never the native OS prompt.
+      await cdp.evaluate(
+        "document.querySelector('.session-item.active').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 100, clientY: 250 }))",
+      );
+      await retry(async () => {
+        if (!(await cdp.evaluate("Boolean(document.querySelector('[data-action=session-delete]'))")))
+          throw new Error("Session menu did not reopen for deletion");
+      });
+      await cdp.evaluate("document.querySelector('[data-action=session-delete]').click()");
+      await retry(async () => {
+        const value = await cdp.evaluate(`({
         dialog: Boolean(document.querySelector('[data-delete-dialog]')),
         danger: Boolean(document.querySelector('[data-delete-dialog] [data-action=delete-confirm]')),
         body: document.querySelector('[data-delete-dialog] .confirm-body')?.textContent ?? ''
       })`);
-      if (!value.dialog || !value.danger || !value.body.trim())
-        throw new Error(`Session delete confirmation is not the in-app dialog: ${JSON.stringify(value)}`);
-      return value;
-    });
-    const deleteShot = await cdp.send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(artifacts, "gui-delete-dialog.png"), Buffer.from(deleteShot.data, "base64"));
-    await cdp.evaluate("document.querySelector('[data-action=delete-cancel]').click()");
-    await retry(async () => {
-      if (await cdp.evaluate("Boolean(document.querySelector('[data-delete-dialog]'))"))
-        throw new Error("Session delete dialog did not close");
-    });
-  }
-  if ((await cdp.evaluate("document.querySelectorAll('[data-action=chat-panel]').length")) !== 1)
-    throw new Error("Chat panel must have exactly one toggle");
-  await cdp.evaluate("document.querySelector('[data-action=chat-panel]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.chat && window.__pixTest.state().layout.collapsed.content")))
-      throw new Error("Chat panel did not collapse");
-  });
-  const selectedTitle = sessionState.current
-    ? await cdp.evaluate("document.querySelector('.prompt-node .turn-copy strong').textContent.trim()")
-    : "";
-  if (sessionState.current) {
-    await cdp.evaluate("document.querySelector('.prompt-node').click()");
-    if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.chat")))
-      throw new Error("Single-clicking a graph node unexpectedly opened chat");
-    // A plain double-click reveals the node in the primary chat panel.
-    await cdp.evaluate("document.querySelector('.prompt-node').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
-  } else
+        if (!value.dialog || !value.danger || !value.body.trim())
+          throw new Error(`Session delete confirmation is not the in-app dialog: ${JSON.stringify(value)}`);
+        return value;
+      });
+      const deleteShot = await cdp.send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(artifacts, "gui-delete-dialog.png"), Buffer.from(deleteShot.data, "base64"));
+      await cdp.evaluate("document.querySelector('[data-action=delete-cancel]').click()");
+      await retry(async () => {
+        if (await cdp.evaluate("Boolean(document.querySelector('[data-delete-dialog]'))"))
+          throw new Error("Session delete dialog did not close");
+      });
+    }
+    if ((await cdp.evaluate("document.querySelectorAll('[data-action=chat-panel]').length")) !== 1)
+      throw new Error("Chat panel must have exactly one toggle");
     await cdp.evaluate("document.querySelector('[data-action=chat-panel]').click()");
-  await retry(async () => {
-    const value = await cdp.evaluate(`({
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "window.__pixTest.state().layout.collapsed.chat && window.__pixTest.state().layout.collapsed.content",
+        ))
+      )
+        throw new Error("Chat panel did not collapse");
+    });
+    const selectedTitle = sessionState.current
+      ? await cdp.evaluate("document.querySelector('.prompt-node .turn-copy strong').textContent.trim()")
+      : "";
+    if (sessionState.current) {
+      await cdp.evaluate("document.querySelector('.prompt-node').click()");
+      if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.chat")))
+        throw new Error("Single-clicking a graph node unexpectedly opened chat");
+      // A plain double-click reveals the node in the primary chat panel.
+      await cdp.evaluate(
+        "document.querySelector('.prompt-node').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))",
+      );
+    } else await cdp.evaluate("document.querySelector('[data-action=chat-panel]').click()");
+    await retry(async () => {
+      const value = await cdp.evaluate(`({
       expanded: !window.__pixTest.state().layout.collapsed.chat && document.querySelector('.chat').getBoundingClientRect().width >= 300,
       linkedContext: !window.__pixTest.state().current || document.querySelector('.branch-title small').textContent.trim() === ${JSON.stringify(selectedTitle)}
     })`);
-    if (!value.expanded || !value.linkedContext)
-      throw new Error(`Graph selection did not reveal matching chat context: ${JSON.stringify(value)}`);
-  });
-  // Pinned chat columns: Ctrl+click pins a node beside the primary column, a
-  // node on an already-pinned branch retargets that column, and closing the
-  // last pin restores the layout.
-  if (sessionState.current) {
-    const nodeIds = await cdp.evaluate("window.__pixTest.state().current.projection.nodes.map(node => node.id)");
-    const domNodes = await cdp.evaluate("document.querySelectorAll('.prompt-node').length");
-    if (nodeIds.length >= 3 && domNodes >= 2) {
-      const focusBefore = await cdp.evaluate("window.__pixTest.state().focusedNode");
-      const firstTitle = await cdp.evaluate("document.querySelector('.prompt-node .turn-copy strong').textContent.trim()");
-      await cdp.evaluate("document.querySelector('.prompt-node').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, ctrlKey: true }))");
-      await retry(async () => {
-        if ((await cdp.evaluate("document.querySelectorAll('.chat-columns .chat').length")) !== 2)
-          throw new Error("Ctrl+click did not pin a chat column beside the primary");
-      });
-      if ((await cdp.evaluate("window.__pixTest.state().focusedNode")) !== focusBefore)
-        throw new Error("Pinning a chat column moved the graph selection");
-      const pinnedHeader = await cdp.evaluate(
-        "document.querySelector('.chat-columns .chat:nth-child(2) .branch-title small').textContent.trim()",
-      );
-      if (pinnedHeader !== firstTitle)
-        throw new Error(`Pinned column shows the wrong node: ${pinnedHeader} !== ${firstTitle}`);
-      // The widened slot must drag smoothly: the splitter's own layout has to
-      // follow the store-driven width, or the first drag jumps back.
-      {
-        const storeWidth = await cdp.evaluate("__pixTest.state().layout.widths.chat");
+      if (!value.expanded || !value.linkedContext)
+        throw new Error(`Graph selection did not reveal matching chat context: ${JSON.stringify(value)}`);
+    });
+    // Pinned chat columns: Ctrl+click pins a node beside the primary column, a
+    // node on an already-pinned branch retargets that column, and closing the
+    // last pin restores the layout.
+    if (sessionState.current) {
+      const nodeIds = await cdp.evaluate("window.__pixTest.state().current.projection.nodes.map(node => node.id)");
+      const domNodes = await cdp.evaluate("document.querySelectorAll('.prompt-node').length");
+      if (nodeIds.length >= 3 && domNodes >= 2) {
+        const focusBefore = await cdp.evaluate("window.__pixTest.state().focusedNode");
+        const firstTitle = await cdp.evaluate(
+          "document.querySelector('.prompt-node .turn-copy strong').textContent.trim()",
+        );
+        await cdp.evaluate(
+          "document.querySelector('.prompt-node').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, ctrlKey: true }))",
+        );
         await retry(async () => {
-          const width = await cdp.evaluate("Math.round(document.querySelector('#chat-panel').getBoundingClientRect().width)");
-          if (Math.abs(width - storeWidth) > 5)
-            throw new Error(`Pin width transition not settled: ${width} !== ${storeWidth}`);
+          if ((await cdp.evaluate("document.querySelectorAll('.chat-columns .chat').length")) !== 2)
+            throw new Error("Ctrl+click did not pin a chat column beside the primary");
         });
-        const handlePoint = () => cdp.evaluate(`(() => {
+        if ((await cdp.evaluate("window.__pixTest.state().focusedNode")) !== focusBefore)
+          throw new Error("Pinning a chat column moved the graph selection");
+        const pinnedHeader = await cdp.evaluate(
+          "document.querySelector('.chat-columns .chat:nth-child(2) .branch-title small').textContent.trim()",
+        );
+        if (pinnedHeader !== firstTitle)
+          throw new Error(`Pinned column shows the wrong node: ${pinnedHeader} !== ${firstTitle}`);
+        // The widened slot must drag smoothly: the splitter's own layout has to
+        // follow the store-driven width, or the first drag jumps back.
+        {
+          const storeWidth = await cdp.evaluate("__pixTest.state().layout.widths.chat");
+          await retry(async () => {
+            const width = await cdp.evaluate(
+              "Math.round(document.querySelector('#chat-panel').getBoundingClientRect().width)",
+            );
+            if (Math.abs(width - storeWidth) > 5)
+              throw new Error(`Pin width transition not settled: ${width} !== ${storeWidth}`);
+          });
+          const handlePoint = () =>
+            cdp.evaluate(`(() => {
           const handle = [...document.querySelectorAll('.resize-handle')].find(h =>
             !h.classList.contains('navigator-resize') && !h.classList.contains('hidden')
             && h.nextElementSibling?.id === 'chat-panel');
           const r = handle.getBoundingClientRect();
           return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
         })()`);
-        const dragBy = async (dx) => {
-          const handle = await handlePoint(); // the handle itself moves with each drag
-          await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...handle });
-          await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", ...handle });
-          await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", x: handle.x + dx, y: handle.y });
-          await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", x: handle.x + dx, y: handle.y });
-        };
-        await dragBy(-40);
-        await retry(async () => {
-          const width = await cdp.evaluate("Math.round(document.querySelector('#chat-panel').getBoundingClientRect().width)");
-          // The handle sits on the chat panel's left edge: dragging left widens it.
-          if (Math.abs(width - (storeWidth + 40)) > 30)
-            throw new Error(`Splitter jumped on the first drag after pinning: ${storeWidth} -> ${width}`);
-        });
-        await dragBy(40);
-        await retry(async () => {
-          const width = await cdp.evaluate("Math.round(document.querySelector('#chat-panel').getBoundingClientRect().width)");
-          if (Math.abs(width - storeWidth) > 30)
-            throw new Error(`Splitter did not drag back: ${width} !== ${storeWidth}`);
-        });
-      }
-      // Ctrl+clicking a node on the pinned column's branch retargets that
-      // column — one panel per branch. The fixture session is a tree, not a
-      // linear branch, so pick the pinned node's closest same-path rendered
-      // node with the same walk the workbench uses instead of trusting DOM
-      // order, where another branch's node may come last.
-      const pinnedId = await cdp.evaluate("window.__pixTest.state().chatColumns[0]");
-      const otherId = await cdp.evaluate(`(() => {
+          const dragBy = async (dx) => {
+            const handle = await handlePoint(); // the handle itself moves with each drag
+            await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...handle });
+            await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", ...handle });
+            await cdp.send("Input.dispatchMouseEvent", {
+              type: "mouseMoved",
+              button: "left",
+              x: handle.x + dx,
+              y: handle.y,
+            });
+            await cdp.send("Input.dispatchMouseEvent", {
+              type: "mouseReleased",
+              button: "left",
+              x: handle.x + dx,
+              y: handle.y,
+            });
+          };
+          await dragBy(-40);
+          await retry(async () => {
+            const width = await cdp.evaluate(
+              "Math.round(document.querySelector('#chat-panel').getBoundingClientRect().width)",
+            );
+            // The handle sits on the chat panel's left edge: dragging left widens it.
+            if (Math.abs(width - (storeWidth + 40)) > 30)
+              throw new Error(`Splitter jumped on the first drag after pinning: ${storeWidth} -> ${width}`);
+          });
+          await dragBy(40);
+          await retry(async () => {
+            const width = await cdp.evaluate(
+              "Math.round(document.querySelector('#chat-panel').getBoundingClientRect().width)",
+            );
+            if (Math.abs(width - storeWidth) > 30)
+              throw new Error(`Splitter did not drag back: ${width} !== ${storeWidth}`);
+          });
+        }
+        // Ctrl+clicking a node on the pinned column's branch retargets that
+        // column — one panel per branch. The fixture session is a tree, not a
+        // linear branch, so pick the pinned node's closest same-path rendered
+        // node with the same walk the workbench uses instead of trusting DOM
+        // order, where another branch's node may come last.
+        const pinnedId = await cdp.evaluate("window.__pixTest.state().chatColumns[0]");
+        const otherId = await cdp.evaluate(`(() => {
         const nodes = window.__pixTest.state().current.projection.nodes;
         const parents = new Map(nodes.map(node => [node.id, node.parentId]));
         const onPath = (from, onto) => { for (let cur = from; cur; cur = parents.get(cur) ?? null) if (cur === onto) return true; return false; };
@@ -844,41 +975,46 @@ try {
         return rendered.find(id => id && id !== ${JSON.stringify(pinnedId)}
           && (onPath(id, ${JSON.stringify(pinnedId)}) || onPath(${JSON.stringify(pinnedId)}, id))) ?? null;
       })()`);
-      if (!otherId) throw new Error("Fixture has no same-branch prompt node to retarget the pinned column with");
-      const otherTitle = await cdp.evaluate(`document.querySelector('[data-id="${otherId}"] .prompt-node .turn-copy strong').textContent.trim()`);
-      await cdp.evaluate(`document.querySelector('[data-id="${otherId}"] .prompt-node').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, ctrlKey: true }))`);
-      await retry(async () => {
-        const value = await cdp.evaluate(`({
+        if (!otherId) throw new Error("Fixture has no same-branch prompt node to retarget the pinned column with");
+        const otherTitle = await cdp.evaluate(
+          `document.querySelector('[data-id="${otherId}"] .prompt-node .turn-copy strong').textContent.trim()`,
+        );
+        await cdp.evaluate(
+          `document.querySelector('[data-id="${otherId}"] .prompt-node').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, ctrlKey: true }))`,
+        );
+        await retry(async () => {
+          const value = await cdp.evaluate(`({
           columns: window.__pixTest.state().chatColumns,
           domColumns: document.querySelectorAll('.chat-columns .chat').length,
           header: document.querySelector('.chat-columns .chat:nth-child(2) .branch-title small').textContent.trim(),
         })`);
-        if (value.columns.length !== 1 || value.domColumns !== 2 || value.header !== otherTitle)
-          throw new Error(`Pinning a same-branch node did not retarget the column: ${JSON.stringify(value)}`);
-      });
-      await cdp.evaluate("[...document.querySelectorAll('[data-action=chat-column-close]')].forEach(button => button.click())");
-      await retry(async () => {
-        const value = await cdp.evaluate(`({
+          if (value.columns.length !== 1 || value.domColumns !== 2 || value.header !== otherTitle)
+            throw new Error(`Pinning a same-branch node did not retarget the column: ${JSON.stringify(value)}`);
+        });
+        await cdp.evaluate(
+          "[...document.querySelectorAll('[data-action=chat-column-close]')].forEach(button => button.click())",
+        );
+        await retry(async () => {
+          const value = await cdp.evaluate(`({
           columns: window.__pixTest.state().chatColumns.length,
           width: window.__pixTest.state().layout.widths.chat,
           pin: window.__pixTest.state().layout.chatPinWidth ?? null,
         })`);
-        // Closing the last pin restores the startup width (356 in the fixture)
-        // and forgets the memo, so a later boot cannot restore it again. The
-        // drags above may leave a pixel of rounding slack.
-        if (value.columns !== 0 || Math.abs(value.width - 356) > 2 || value.pin !== null)
-          throw new Error(`Pinned columns did not close and restore the chat width: ${JSON.stringify(value)}`);
-      });
+          // Closing the last pin restores the startup width (356 in the fixture)
+          // and forgets the memo, so a later boot cannot restore it again. The
+          // drags above may leave a pixel of rounding slack.
+          if (value.columns !== 0 || Math.abs(value.width - 356) > 2 || value.pin !== null)
+            throw new Error(`Pinned columns did not close and restore the chat width: ${JSON.stringify(value)}`);
+        });
+      }
     }
-  }
-  // Selection keeps the viewport still when the node is already visible. Center
-  // explicitly before checking geometry; readable typography changes card height.
-  if (sessionState.current)
-    await cdp.evaluate("document.querySelector('.graph-controls button:last-child').click()");
-  await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
-  const graphNode = sessionState.current
-    ? await retry(async () => {
-        const value = await cdp.evaluate(`(() => {
+    // Selection keeps the viewport still when the node is already visible. Center
+    // explicitly before checking geometry; readable typography changes card height.
+    if (sessionState.current) await cdp.evaluate("document.querySelector('.graph-controls button:last-child').click()");
+    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
+    const graphNode = sessionState.current
+      ? await retry(async () => {
+          const value = await cdp.evaluate(`(() => {
           const flow = document.querySelector('.session-flow').getBoundingClientRect();
           const selected = document.querySelector('.prompt-node.selected');
           const node = selected?.getBoundingClientRect();
@@ -906,18 +1042,28 @@ try {
             })
           } : null;
         })()`);
-        if (!value?.selected || value.embeddedComposer || !value.addAction || !value.centered || !value.noOverlap || value.footer.height < 29 || value.footer.height > 33 || !value.footer.context || value.footer.controls !== 0)
-          throw new Error(`Selected graph node is not stable and centered: ${JSON.stringify(value)}`);
-        return value;
-      })
-    : { selected: true, embeddedComposer: false, addAction: true, centered: true, noOverlap: true };
-  if (sessionState.current) {
-    // Keep the real pointer off the graph while dispatching synthetic hover
-    // events; the preceding resize can leave it over a node or its preview.
-    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
-    await cdp.evaluate("document.querySelector('.prompt-node.selected').dispatchEvent(new MouseEvent('mouseenter'))");
-    graphNode.hoverMarkdown = await retry(async () => {
-      const value = await cdp.evaluate(`(() => {
+          if (
+            !value?.selected ||
+            value.embeddedComposer ||
+            !value.addAction ||
+            !value.centered ||
+            !value.noOverlap ||
+            value.footer.height < 29 ||
+            value.footer.height > 33 ||
+            !value.footer.context ||
+            value.footer.controls !== 0
+          )
+            throw new Error(`Selected graph node is not stable and centered: ${JSON.stringify(value)}`);
+          return value;
+        })
+      : { selected: true, embeddedComposer: false, addAction: true, centered: true, noOverlap: true };
+    if (sessionState.current) {
+      // Keep the real pointer off the graph while dispatching synthetic hover
+      // events; the preceding resize can leave it over a node or its preview.
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+      await cdp.evaluate("document.querySelector('.prompt-node.selected').dispatchEvent(new MouseEvent('mouseenter'))");
+      graphNode.hoverMarkdown = await retry(async () => {
+        const value = await cdp.evaluate(`(() => {
         const card = document.querySelector('.node-hover-card');
         const rect = card?.getBoundingClientRect();
         const node = document.querySelector('.prompt-node.selected')?.getBoundingClientRect();
@@ -933,54 +1079,62 @@ try {
           nearNode: (gapX <= 16 && overlapsY) || (gapY <= 16 && overlapsX)
         };
       })()`);
-      if (!value.card || value.markdownSections !== 2 || !value.renderedText || !value.withinViewport || !value.nearNode)
-        throw new Error(`Graph hover preview did not render Markdown: ${JSON.stringify(value)}`);
-      return value;
-    });
-    const hoverShot = await cdp.send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(artifacts, "gui-node-hover.png"), Buffer.from(hoverShot.data, "base64"));
-    await cdp.evaluate("document.querySelector('.prompt-node.selected')?.dispatchEvent(new MouseEvent('mouseleave')); document.querySelector('.node-hover-card')?.dispatchEvent(new MouseEvent('mouseenter'))");
-    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 160))");
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))")))
-      throw new Error("Graph hover preview closed while the pointer moved into it");
-    await cdp.evaluate("document.querySelector('.node-hover-card').dispatchEvent(new MouseEvent('mouseleave'))");
-    await retry(async () => {
-      if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
-        throw new Error("Graph hover preview did not close");
-    });
-    await cdp.evaluate(`(() => {
+        if (
+          !value.card ||
+          value.markdownSections !== 2 ||
+          !value.renderedText ||
+          !value.withinViewport ||
+          !value.nearNode
+        )
+          throw new Error(`Graph hover preview did not render Markdown: ${JSON.stringify(value)}`);
+        return value;
+      });
+      const hoverShot = await cdp.send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(artifacts, "gui-node-hover.png"), Buffer.from(hoverShot.data, "base64"));
+      await cdp.evaluate(
+        "document.querySelector('.prompt-node.selected')?.dispatchEvent(new MouseEvent('mouseleave')); document.querySelector('.node-hover-card')?.dispatchEvent(new MouseEvent('mouseenter'))",
+      );
+      await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 160))");
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))")))
+        throw new Error("Graph hover preview closed while the pointer moved into it");
+      await cdp.evaluate("document.querySelector('.node-hover-card').dispatchEvent(new MouseEvent('mouseleave'))");
+      await retry(async () => {
+        if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
+          throw new Error("Graph hover preview did not close");
+      });
+      await cdp.evaluate(`(() => {
       const node = document.querySelector('.prompt-node.selected');
       node.dispatchEvent(new MouseEvent('mouseenter'));
       node.querySelector('.node-branch-controls').dispatchEvent(new MouseEvent('mouseenter'));
     })()`);
-    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
-    if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
-      throw new Error("Graph node preview must not open when the pointer lands on the branch pill");
-    await cdp.evaluate("document.querySelector('.prompt-node.selected').dispatchEvent(new MouseEvent('mouseenter'))");
-    await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))")))
-        throw new Error("Graph node preview did not open on node hover");
-    });
-    await cdp.evaluate(`(() => {
+      await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
+      if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
+        throw new Error("Graph node preview must not open when the pointer lands on the branch pill");
+      await cdp.evaluate("document.querySelector('.prompt-node.selected').dispatchEvent(new MouseEvent('mouseenter'))");
+      await retry(async () => {
+        if (!(await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))")))
+          throw new Error("Graph node preview did not open on node hover");
+      });
+      await cdp.evaluate(`(() => {
       const node = document.querySelector('.prompt-node.selected');
       node.querySelector('.node-branch-controls').dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: node }));
     })()`);
-    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 600))");
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))")))
-      throw new Error("Graph node preview must stay open when the pointer moves from the node onto the branch pill");
-    await cdp.evaluate(`(() => {
+      await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 600))");
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))")))
+        throw new Error("Graph node preview must stay open when the pointer moves from the node onto the branch pill");
+      await cdp.evaluate(`(() => {
       const node = document.querySelector('.prompt-node.selected');
       const card = document.querySelector('.node-hover-card');
       card.dispatchEvent(new MouseEvent('mouseleave'));
       node.dispatchEvent(new MouseEvent('mouseenter'));
       node.querySelector('.node-branch-controls').dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: card }));
     })()`);
-    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 600))");
-    if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
-      throw new Error("Graph node preview must close after the pointer moves from the card onto the branch pill");
-    await cdp.evaluate("document.querySelector('.prompt-node.selected .node-add').click()");
-    await retry(async () => {
-      const value = await cdp.evaluate(`({
+      await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 600))");
+      if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
+        throw new Error("Graph node preview must close after the pointer moves from the card onto the branch pill");
+      await cdp.evaluate("document.querySelector('.prompt-node.selected .node-add').click()");
+      await retry(async () => {
+        const value = await cdp.evaluate(`({
         draft: Boolean(document.querySelector('.draft-node textarea')),
         settings: Boolean(document.querySelector('button[aria-label="Draft model"]') && document.querySelector('button[aria-label="Draft thinking level"]')),
         connected: Boolean(document.querySelector('.vue-flow__edge.draft-edge')),
@@ -1000,12 +1154,20 @@ try {
           return draft.width >= 250 && draft.height <= 320 && Math.abs((draft.left + draft.width / 2) - (flow.left + flow.width / 2)) < 50;
         })()
       })`);
-      if (!value.draft || !value.settings || !value.connected || !value.parentStable || !value.focused || !value.fullyVisible || !value.readableAndCentered)
-        throw new Error(`Graph draft node is not connected: ${JSON.stringify(value)}`);
-      return value;
-    });
-    await retry(async () => {
-      const value = await cdp.evaluate(`(() => {
+        if (
+          !value.draft ||
+          !value.settings ||
+          !value.connected ||
+          !value.parentStable ||
+          !value.focused ||
+          !value.fullyVisible ||
+          !value.readableAndCentered
+        )
+          throw new Error(`Graph draft node is not connected: ${JSON.stringify(value)}`);
+        return value;
+      });
+      await retry(async () => {
+        const value = await cdp.evaluate(`(() => {
         const current = window.__pixTest.state().current;
         const expected = new Map(current.projection.nodes.map((node) => [node.id, node.footer?.thinkingLevel ?? "off"]));
         // Vue Flow only mounts visible nodes; larger readable cards need not all
@@ -1022,67 +1184,83 @@ try {
           draftInherits: !selected || draft.includes(selected.footer?.thinkingLevel ?? "off"),
         };
       })()`);
-      if (!value.count || !value.mirrorsProjection || !value.draftInherits)
-        throw new Error(`Graph thinking-level display does not follow the projection: ${JSON.stringify(value)}`);
-      return value;
-    });
-    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
-    await cdp.evaluate(`(() => {
+        if (!value.count || !value.mirrorsProjection || !value.draftInherits)
+          throw new Error(`Graph thinking-level display does not follow the projection: ${JSON.stringify(value)}`);
+        return value;
+      });
+      await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
+      await cdp.evaluate(`(() => {
       const editor = document.querySelector('.draft-node textarea');
       editor.value = 'Keep this draft while moving it';
       editor.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    const draftTransform = () => cdp.evaluate("document.querySelector('.vue-flow__node-draft').style.transform");
-    const dragDraftFrom = async selector => {
-      const point = await cdp.evaluate(`(() => {
+      const draftTransform = () => cdp.evaluate("document.querySelector('.vue-flow__node-draft').style.transform");
+      const dragDraftFrom = async (selector) => {
+        const point = await cdp.evaluate(`(() => {
         const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
         return { x: rect.x + rect.width / 3, y: rect.y + (${JSON.stringify(selector)}.endsWith('textarea') ? 24 : rect.height / 2) };
       })()`);
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...point });
-      for (const delta of [4, 12, 24])
-        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', buttons: 1, x: point.x + delta, y: point.y + delta });
-      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, x: point.x + 24, y: point.y + 24 });
-    };
-    const beforeDrag = await draftTransform();
-    await dragDraftFrom('.draft-drag-handle');
-    await retry(async () => {
-      if (await draftTransform() === beforeDrag) throw new Error('Dragging the draft header did not move the card');
-    });
-    const afterDrag = await draftTransform();
-    await dragDraftFrom('.draft-node textarea');
-    if (await draftTransform() !== afterDrag) throw new Error('Selecting draft text moved the card');
-    const draftText = await cdp.evaluate("document.querySelector('.draft-node textarea').value");
-    if (draftText !== 'Keep this draft while moving it') throw new Error('Dragging discarded the draft text');
-    const graphShot = await cdp.send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(artifacts, "gui-graph-draft.png"), Buffer.from(graphShot.data, "base64"));
-    await cdp.evaluate(`(() => {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+          ...point,
+        });
+        for (const delta of [4, 12, 24])
+          await cdp.send("Input.dispatchMouseEvent", {
+            type: "mouseMoved",
+            buttons: 1,
+            x: point.x + delta,
+            y: point.y + delta,
+          });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+          x: point.x + 24,
+          y: point.y + 24,
+        });
+      };
+      const beforeDrag = await draftTransform();
+      await dragDraftFrom(".draft-drag-handle");
+      await retry(async () => {
+        if ((await draftTransform()) === beforeDrag) throw new Error("Dragging the draft header did not move the card");
+      });
+      const afterDrag = await draftTransform();
+      await dragDraftFrom(".draft-node textarea");
+      if ((await draftTransform()) !== afterDrag) throw new Error("Selecting draft text moved the card");
+      const draftText = await cdp.evaluate("document.querySelector('.draft-node textarea').value");
+      if (draftText !== "Keep this draft while moving it") throw new Error("Dragging discarded the draft text");
+      const graphShot = await cdp.send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(artifacts, "gui-graph-draft.png"), Buffer.from(graphShot.data, "base64"));
+      await cdp.evaluate(`(() => {
       const editor = document.querySelector('.draft-node textarea');
       editor.value = '';
       editor.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-  }
-  const closedGraphWidth = await cdp.evaluate(
-    "document.querySelector('.graph').getBoundingClientRect().width",
-  );
-  const closedNavigatorWidth = await cdp.evaluate(
-    "document.querySelector('.navigator').getBoundingClientRect().width",
-  );
-  const closedChatWidth = await cdp.evaluate(
-    "document.querySelector('.chat').getBoundingClientRect().width",
-  );
-  if (closedNavigatorWidth > 260 || closedChatWidth > 370)
-    throw new Error(`Side panels expanded past their startup widths: ${JSON.stringify({ closedNavigatorWidth, closedChatWidth })}`);
-  const initialToolPanel = await cdp.evaluate(`({
+    }
+    const closedGraphWidth = await cdp.evaluate("document.querySelector('.graph').getBoundingClientRect().width");
+    const closedNavigatorWidth = await cdp.evaluate(
+      "document.querySelector('.navigator').getBoundingClientRect().width",
+    );
+    const closedChatWidth = await cdp.evaluate("document.querySelector('.chat').getBoundingClientRect().width");
+    if (closedNavigatorWidth > 260 || closedChatWidth > 370)
+      throw new Error(
+        `Side panels expanded past their startup widths: ${JSON.stringify({ closedNavigatorWidth, closedChatWidth })}`,
+      );
+    const initialToolPanel = await cdp.evaluate(`({
     closed: window.__pixTest.state().layout.collapsed.content,
     tabs: window.__pixTest.state().contentTabs.length,
     addHidden: !document.querySelector('[data-action=add-tool-tab]')
   })`);
-  if (!initialToolPanel.closed || initialToolPanel.tabs || !initialToolPanel.addHidden)
-    throw new Error(`Empty tool panel was visible at startup: ${JSON.stringify(initialToolPanel)}`);
-  await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
-  const panelReady = await retry(async () => {
-    const value = await cdp.evaluate(`({
+    if (!initialToolPanel.closed || initialToolPanel.tabs || !initialToolPanel.addHidden)
+      throw new Error(`Empty tool panel was visible at startup: ${JSON.stringify(initialToolPanel)}`);
+    await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
+    const panelReady = await retry(async () => {
+      const value = await cdp.evaluate(`({
       title: document.title,
       sessions: window.__pixTest.state().sessions.length,
       toolHome: Boolean(document.querySelector('.tool-home')),
@@ -1094,192 +1272,276 @@ try {
       slideMotion: getComputedStyle(document.querySelector('.tool-panel')).transitionProperty.includes('transform'),
       selectionDoesNotCheckout: !window.__pixTest.state().current || window.__pixTest.state().current.projection.activeNodeId === ${JSON.stringify(sessionState.activeNode)}
     })`);
-    if (!value.toolHome || !value.toolIntroRemoved || !value.toolHeaderRemoved || !value.contentOpen || !value.smooth || !value.slideMotion || (!allowEmpty && !value.sessions) || !value.selectionDoesNotCheckout)
-      throw new Error("Tool panel home is not ready");
-    return value;
-  });
-  await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
-  let screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, "gui-tool-home.png"),
-    Buffer.from(screenshot.data, "base64"),
-  );
-  await cdp.evaluate(
-    "document.querySelector('[data-tool-section=files]').click()",
-  );
-  await retry(async () => {
-    if (!(await cdp.evaluate("window.__pixTest.state().contentSection === 'files' && !window.__pixTest.state().layout.collapsed.content && Boolean(document.querySelector('.file-workspace .file-empty')) && Boolean(document.querySelector('.file-explorer')) && !document.querySelector('.workspace-tabs') && !document.querySelector('.tool-home')")))
-      throw new Error("Tool selection did not open Files");
-  });
-  await cdp.evaluate("document.querySelector('[data-file-path=\"README.md\"]')?.click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('[data-markdown-preview]')) && Boolean(document.querySelector('[data-file-tab=\"README.md\"]')) && document.querySelector('[data-file-path=\"README.md\"]')?.classList.contains('active')")))
-      throw new Error("File did not open in the workspace");
-  });
-  const fileMainWidth = await cdp.evaluate("document.querySelector('.file-main').getBoundingClientRect().width");
-  await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]').click()");
-  await retry(async () => {
-    const value = await cdp.evaluate("({ hidden: !document.querySelector('.file-explorer'), width: document.querySelector('.file-main').getBoundingClientRect().width })");
-    if (!value.hidden || value.width <= fileMainWidth + 100)
-      throw new Error(`File tree did not collapse: ${JSON.stringify(value)}`);
-  });
-  await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.file-explorer'))")))
-      throw new Error("File tree did not reopen");
-  });
-  // Right-clicking a tree row offers copy-path; the copy lands with a toast.
-  {
-    const row = await cdp.evaluate(`(() => {
+      if (
+        !value.toolHome ||
+        !value.toolIntroRemoved ||
+        !value.toolHeaderRemoved ||
+        !value.contentOpen ||
+        !value.smooth ||
+        !value.slideMotion ||
+        (!allowEmpty && !value.sessions) ||
+        !value.selectionDoesNotCheckout
+      )
+        throw new Error("Tool panel home is not ready");
+      return value;
+    });
+    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
+    let screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(artifacts, "gui-tool-home.png"), Buffer.from(screenshot.data, "base64"));
+    await cdp.evaluate("document.querySelector('[data-tool-section=files]').click()");
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "window.__pixTest.state().contentSection === 'files' && !window.__pixTest.state().layout.collapsed.content && Boolean(document.querySelector('.file-workspace .file-empty')) && Boolean(document.querySelector('.file-explorer')) && !document.querySelector('.workspace-tabs') && !document.querySelector('.tool-home')",
+        ))
+      )
+        throw new Error("Tool selection did not open Files");
+    });
+    await cdp.evaluate("document.querySelector('[data-file-path=\"README.md\"]')?.click()");
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "Boolean(document.querySelector('[data-markdown-preview]')) && Boolean(document.querySelector('[data-file-tab=\"README.md\"]')) && document.querySelector('[data-file-path=\"README.md\"]')?.classList.contains('active')",
+        ))
+      )
+        throw new Error("File did not open in the workspace");
+    });
+    const fileMainWidth = await cdp.evaluate("document.querySelector('.file-main').getBoundingClientRect().width");
+    await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]').click()");
+    await retry(async () => {
+      const value = await cdp.evaluate(
+        "({ hidden: !document.querySelector('.file-explorer'), width: document.querySelector('.file-main').getBoundingClientRect().width })",
+      );
+      if (!value.hidden || value.width <= fileMainWidth + 100)
+        throw new Error(`File tree did not collapse: ${JSON.stringify(value)}`);
+    });
+    await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.file-explorer'))")))
+        throw new Error("File tree did not reopen");
+    });
+    // Right-clicking a tree row offers copy-path; the copy lands with a toast.
+    {
+      const row = await cdp.evaluate(`(() => {
       const r = document.querySelector('[data-file-path="README.md"]').getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     })()`);
-    await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: row.x, y: row.y, button: "right", clickCount: 1 });
-    await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: row.x, y: row.y, button: "right", clickCount: 1 });
-    await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-action=tree-copy-path]')) && Boolean(document.querySelector('[data-action=tree-open-with]'))")))
-        throw new Error("Tree context menu did not open");
-    });
-    await cdp.evaluate("document.querySelector('[data-action=tree-copy-path]').click()");
-    await retry(async () => {
-      if (!(await cdp.evaluate("document.querySelector('.toast')?.textContent?.includes('Copied')")))
-        throw new Error("Copy path did not confirm with a toast");
-    });
-  }
-  if (allowEmpty) {
-    await cdp.evaluate("document.querySelector('[data-directory-path=\"resources\"] > summary')?.click()");
-    await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-file-path=\"resources/icon.png\"]'))")))
-        throw new Error("Workspace directory did not load its contents");
-    });
-  }
-  const previewPath = allowEmpty ? "resources/icon.png" : "image-preview.svg";
-  await cdp.evaluate(`document.querySelector('[data-file-path=${JSON.stringify(previewPath)}]')?.click()`);
-  await retry(async () => {
-    if (!(await cdp.evaluate("document.querySelector('.image-preview img')?.naturalWidth > 0")))
-      throw new Error("Image preview did not render");
-  });
-  const hasPdfStep = await cdp.evaluate("Boolean(document.querySelector('[data-file-path=\"sample.pdf\"]'))");
-  if (hasPdfStep) {
-    await cdp.evaluate("document.querySelector('[data-file-path=\"sample.pdf\"]')?.click()");
-    try {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: row.x,
+        y: row.y,
+        button: "right",
+        clickCount: 1,
+      });
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: row.x,
+        y: row.y,
+        button: "right",
+        clickCount: 1,
+      });
       await retry(async () => {
-        if (!(await cdp.evaluate(
-          "Boolean(document.querySelector('[data-pdf-view]')) && document.querySelectorAll('.pdf-pages canvas').length >= 1 && document.querySelector('.pdf-canvas-stack canvas')?.width > 0",
-        )))
-          throw new Error("PDF preview did not render");
-      }, 3000);
-    } catch {
-      // Builds without PDF support fall through; the drag probes still run.
+        if (
+          !(await cdp.evaluate(
+            "Boolean(document.querySelector('[data-action=tree-copy-path]')) && Boolean(document.querySelector('[data-action=tree-open-with]'))",
+          ))
+        )
+          throw new Error("Tree context menu did not open");
+      });
+      await cdp.evaluate("document.querySelector('[data-action=tree-copy-path]').click()");
+      await retry(async () => {
+        if (!(await cdp.evaluate("document.querySelector('.toast')?.textContent?.includes('Copied')")))
+          throw new Error("Copy path did not confirm with a toast");
+      });
     }
-  }
-  // The tree handle collapses the tree when dragged past its minimum and can
-  // drag it back out — the panel stays mounted while collapsed (the historic
-  // bug hid the handle, stranding the tree at 0 with no way back).
-  {
-    const treeWidth = () => cdp.evaluate("(() => { const el = document.querySelector('.file-explorer'); return el ? Math.round(el.getBoundingClientRect().width) : -1; })()");
-    const dragBy = async (dx) => {
-      const handle = await cdp.evaluate(`(() => {
+    if (allowEmpty) {
+      await cdp.evaluate("document.querySelector('[data-directory-path=\"resources\"] > summary')?.click()");
+      await retry(async () => {
+        if (!(await cdp.evaluate("Boolean(document.querySelector('[data-file-path=\"resources/icon.png\"]'))")))
+          throw new Error("Workspace directory did not load its contents");
+      });
+    }
+    const previewPath = allowEmpty ? "resources/icon.png" : "image-preview.svg";
+    await cdp.evaluate(`document.querySelector('[data-file-path=${JSON.stringify(previewPath)}]')?.click()`);
+    await retry(async () => {
+      if (!(await cdp.evaluate("document.querySelector('.image-preview img')?.naturalWidth > 0")))
+        throw new Error("Image preview did not render");
+    });
+    const hasPdfStep = await cdp.evaluate("Boolean(document.querySelector('[data-file-path=\"sample.pdf\"]'))");
+    if (hasPdfStep) {
+      await cdp.evaluate("document.querySelector('[data-file-path=\"sample.pdf\"]')?.click()");
+      try {
+        await retry(async () => {
+          if (
+            !(await cdp.evaluate(
+              "Boolean(document.querySelector('[data-pdf-view]')) && document.querySelectorAll('.pdf-pages canvas').length >= 1 && document.querySelector('.pdf-canvas-stack canvas')?.width > 0",
+            ))
+          )
+            throw new Error("PDF preview did not render");
+        }, 3000);
+      } catch {
+        // Builds without PDF support fall through; the drag probes still run.
+      }
+    }
+    // The tree handle collapses the tree when dragged past its minimum and can
+    // drag it back out — the panel stays mounted while collapsed (the historic
+    // bug hid the handle, stranding the tree at 0 with no way back).
+    {
+      const treeWidth = () =>
+        cdp.evaluate(
+          "(() => { const el = document.querySelector('.file-explorer'); return el ? Math.round(el.getBoundingClientRect().width) : -1; })()",
+        );
+      const dragBy = async (dx) => {
+        const handle = await cdp.evaluate(`(() => {
         const r = document.querySelector('.file-resize-handle').getBoundingClientRect();
         return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
       })()`);
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: handle.x, y: handle.y, button: "left", buttons: 0 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: handle.x, y: handle.y, button: "left", buttons: 1, clickCount: 1 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: handle.x + dx, y: handle.y, buttons: 1 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: handle.x + dx, y: handle.y, button: "left", buttons: 0, clickCount: 1 });
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      return treeWidth();
-    };
-    const start = await treeWidth();
-    // Dragging past min-size snaps the collapsible tree shut; dragging back
-    // out reopens it at its floor, and the handle never disappears.
-    const collapsed = await dragBy(220);
-    if (collapsed > 0)
-      throw new Error(`Dragging the tree past its minimum did not collapse it: ${start} → ${collapsed}`);
-    // A collapsed tree only reopens once the drag reaches its min-size (reka
-    // rejects the layout otherwise), so pull past that distance.
-    const reopenedByDrag = await dragBy(-240);
-    if (reopenedByDrag < 180)
-      throw new Error(`Dragging a collapsed tree back out did not reopen it: ${reopenedByDrag}`);
-    const grown = await dragBy(-120);
-    if (grown <= reopenedByDrag)
-      throw new Error(`Dragging the tree wider did not grow it: ${reopenedByDrag} → ${grown}`);
-    // Resizing the chat/tool boundary must not reset a dragged tree width to
-    // its default: tree bounds derived from the live group width changed the
-    // panel constraints on every workbench drag, re-initializing the layout.
-    // The tree keeps its share of the panel and shrinks or grows with it.
-    const dragBoundaryBy = async (dx) => {
-      const handle = await cdp.evaluate(`(() => {
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: handle.x,
+          y: handle.y,
+          button: "left",
+          buttons: 0,
+        });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x: handle.x,
+          y: handle.y,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        });
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: handle.x + dx, y: handle.y, buttons: 1 });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: handle.x + dx,
+          y: handle.y,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return treeWidth();
+      };
+      const start = await treeWidth();
+      // Dragging past min-size snaps the collapsible tree shut; dragging back
+      // out reopens it at its floor, and the handle never disappears.
+      const collapsed = await dragBy(220);
+      if (collapsed > 0)
+        throw new Error(`Dragging the tree past its minimum did not collapse it: ${start} → ${collapsed}`);
+      // A collapsed tree only reopens once the drag reaches its min-size (reka
+      // rejects the layout otherwise), so pull past that distance.
+      const reopenedByDrag = await dragBy(-240);
+      if (reopenedByDrag < 180)
+        throw new Error(`Dragging a collapsed tree back out did not reopen it: ${reopenedByDrag}`);
+      const grown = await dragBy(-120);
+      if (grown <= reopenedByDrag)
+        throw new Error(`Dragging the tree wider did not grow it: ${reopenedByDrag} → ${grown}`);
+      // Resizing the chat/tool boundary must not reset a dragged tree width to
+      // its default: tree bounds derived from the live group width changed the
+      // panel constraints on every workbench drag, re-initializing the layout.
+      // The tree keeps its share of the panel and shrinks or grows with it.
+      const dragBoundaryBy = async (dx) => {
+        const handle = await cdp.evaluate(`(() => {
         const r = document.querySelector('.resize-handle:has(+ #content-panel)').getBoundingClientRect();
         return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
       })()`);
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: handle.x, y: handle.y, button: "left", buttons: 0 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: handle.x, y: handle.y, button: "left", buttons: 1, clickCount: 1 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: handle.x + dx, y: handle.y, buttons: 1 });
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: handle.x + dx, y: handle.y, button: "left", buttons: 0, clickCount: 1 });
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    };
-    const treeShare = () => cdp.evaluate("(() => { const tree = document.querySelector('.file-explorer'); const group = document.querySelector('.file-workspace'); return tree && group ? tree.getBoundingClientRect().width / group.getBoundingClientRect().width : 0; })()");
-    const draggedShare = await treeShare();
-    await dragBoundaryBy(120);
-    let widened = await treeShare();
-    if (Math.abs(widened - draggedShare) > 0.005)
-      throw new Error(`Workbench drag reset the tree's share: ${(draggedShare * 100).toFixed(1)}% → ${(widened * 100).toFixed(1)}%`);
-    await dragBoundaryBy(-120);
-    const restored = await treeWidth();
-    if (Math.abs(restored - grown) > 4)
-      throw new Error(`Restoring the workbench width moved the tree: ${grown} → ${restored}`);
-    // The toolbar button hides the tree and restores the pre-collapse width
-    // (the historic bug: the button and the drag collapsed state desynced).
-    const beforeHide = await treeWidth();
-    await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]')?.click()");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    if ((await treeWidth()) !== -1)
-      throw new Error("Tree toggle did not hide the explorer");
-    await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]')?.click()");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const reopened = await treeWidth();
-    if (Math.abs(reopened - beforeHide) > 4)
-      throw new Error(`Tree toggle did not restore the pre-collapse width: ${beforeHide} → ${reopened}`);
-  }
-  const pdfShot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, "gui-pdf-preview.png"),
-    Buffer.from(pdfShot.data, "base64"),
-  );
-  await cdp.evaluate("document.querySelector('[data-file-tab=\"sample.pdf\"] .tool-tab-close')?.click()");
-  await cdp.evaluate("document.querySelector('[data-file-tab=\"README.md\"] .tool-tab-close')?.click()");
-  // Reopen both during collapse and after it finishes. A positive intermediate
-  // width must not become the new group's permanent percentage baseline.
-  const fileTreeReopenWidths = [];
-  for (const delay of [0, 60, 320, 0, 60, 320]) {
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: handle.x,
+          y: handle.y,
+          button: "left",
+          buttons: 0,
+        });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x: handle.x,
+          y: handle.y,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        });
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: handle.x + dx, y: handle.y, buttons: 1 });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: handle.x + dx,
+          y: handle.y,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      };
+      const treeShare = () =>
+        cdp.evaluate(
+          "(() => { const tree = document.querySelector('.file-explorer'); const group = document.querySelector('.file-workspace'); return tree && group ? tree.getBoundingClientRect().width / group.getBoundingClientRect().width : 0; })()",
+        );
+      const draggedShare = await treeShare();
+      await dragBoundaryBy(120);
+      let widened = await treeShare();
+      if (Math.abs(widened - draggedShare) > 0.005)
+        throw new Error(
+          `Workbench drag reset the tree's share: ${(draggedShare * 100).toFixed(1)}% → ${(widened * 100).toFixed(1)}%`,
+        );
+      await dragBoundaryBy(-120);
+      const restored = await treeWidth();
+      if (Math.abs(restored - grown) > 4)
+        throw new Error(`Restoring the workbench width moved the tree: ${grown} → ${restored}`);
+      // The toolbar button hides the tree and restores the pre-collapse width
+      // (the historic bug: the button and the drag collapsed state desynced).
+      const beforeHide = await treeWidth();
+      await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]')?.click()");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      if ((await treeWidth()) !== -1) throw new Error("Tree toggle did not hide the explorer");
+      await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]')?.click()");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const reopened = await treeWidth();
+      if (Math.abs(reopened - beforeHide) > 4)
+        throw new Error(`Tree toggle did not restore the pre-collapse width: ${beforeHide} → ${reopened}`);
+    }
+    const pdfShot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(artifacts, "gui-pdf-preview.png"), Buffer.from(pdfShot.data, "base64"));
+    await cdp.evaluate("document.querySelector('[data-file-tab=\"sample.pdf\"] .tool-tab-close')?.click()");
+    await cdp.evaluate("document.querySelector('[data-file-tab=\"README.md\"] .tool-tab-close')?.click()");
+    // Reopen both during collapse and after it finishes. A positive intermediate
+    // width must not become the new group's permanent percentage baseline.
+    const fileTreeReopenWidths = [];
+    for (const delay of [0, 60, 320, 0, 60, 320]) {
+      await cdp.evaluate(
+        "document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').closeTool('files')",
+      );
+      await retry(async () => {
+        if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.content")))
+          throw new Error("Closing the files tab did not collapse the panel");
+      });
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      await cdp.evaluate(
+        "document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').openTool('files')",
+      );
+      fileTreeReopenWidths.push(
+        await retry(async () => {
+          const width = await cdp.evaluate(
+            "(() => { const el = document.querySelector('.file-explorer'); return el ? Math.round(el.getBoundingClientRect().width) : -1; })()",
+          );
+          if (Math.abs(width - 200) > 4)
+            throw new Error(`Files reopened after ${delay}ms with the tree at ${width}px, expected 200px`);
+          return width;
+        }),
+      );
+    }
+    // A paused opening must not hit a timeout and freeze its intermediate size.
     await cdp.evaluate(
       "document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').closeTool('files')",
     );
     await retry(async () => {
-      if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.content")))
-        throw new Error("Closing the files tab did not collapse the panel");
+      if ((await cdp.evaluate("document.querySelector('#content-panel').getBoundingClientRect().width")) > 1)
+        throw new Error("Content panel is still collapsing before the paused-opening probe");
     });
-    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
     await cdp.evaluate(
       "document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').openTool('files')",
     );
-    fileTreeReopenWidths.push(await retry(async () => {
-      const width = await cdp.evaluate("(() => { const el = document.querySelector('.file-explorer'); return el ? Math.round(el.getBoundingClientRect().width) : -1; })()");
-      if (Math.abs(width - 200) > 4)
-        throw new Error(`Files reopened after ${delay}ms with the tree at ${width}px, expected 200px`);
-      return width;
-    }));
-  }
-  // A paused opening must not hit a timeout and freeze its intermediate size.
-  await cdp.evaluate("document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').closeTool('files')");
-  await retry(async () => {
-    if ((await cdp.evaluate("document.querySelector('#content-panel').getBoundingClientRect().width")) > 1)
-      throw new Error("Content panel is still collapsing before the paused-opening probe");
-  });
-  await cdp.evaluate("document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').openTool('files')");
-  await retry(async () => {
-    const paused = await cdp.evaluate(`(() => {
+    await retry(async () => {
+      const paused = await cdp.evaluate(`(() => {
       const panel = document.querySelector('#content-panel');
       const animation = panel.getAnimations().find(item => item.transitionProperty === 'flex-basis' && item.playState === 'running');
       const width = panel.getBoundingClientRect().width;
@@ -1288,26 +1550,31 @@ try {
       animation.pause(); window.__pixPausedFileOpening = animation;
       return true;
     })()`);
-    if (!paused) throw new Error("Files opening transition has not reached an intermediate width");
-  });
-  await new Promise(resolve => setTimeout(resolve, 1700));
-  if (await cdp.evaluate("Boolean(document.querySelector('.file-explorer'))"))
-    throw new Error("Paused Files opening froze its intermediate width after the transition timeout");
-  await cdp.evaluate("window.__pixPausedFileOpening.play(); delete window.__pixPausedFileOpening");
-  fileTreeReopenWidths.push(await retry(async () => {
-    const width = await cdp.evaluate("Math.round(document.querySelector('.file-explorer')?.getBoundingClientRect().width ?? -1)");
-    if (Math.abs(width - 200) > 4) throw new Error(`Resumed Files opening has tree width ${width}px`);
-    return width;
-  }));
-  imagePreview = true;
-  await cdp.evaluate("document.querySelector('[data-action=add-tool-tab]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('[data-tool-menu=terminal]'))")))
-      throw new Error("New tool tab menu did not open");
-  });
-  await cdp.evaluate("document.querySelector('[data-tool-menu=terminal]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate(`(() => {
+      if (!paused) throw new Error("Files opening transition has not reached an intermediate width");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1700));
+    if (await cdp.evaluate("Boolean(document.querySelector('.file-explorer'))"))
+      throw new Error("Paused Files opening froze its intermediate width after the transition timeout");
+    await cdp.evaluate("window.__pixPausedFileOpening.play(); delete window.__pixPausedFileOpening");
+    fileTreeReopenWidths.push(
+      await retry(async () => {
+        const width = await cdp.evaluate(
+          "Math.round(document.querySelector('.file-explorer')?.getBoundingClientRect().width ?? -1)",
+        );
+        if (Math.abs(width - 200) > 4) throw new Error(`Resumed Files opening has tree width ${width}px`);
+        return width;
+      }),
+    );
+    imagePreview = true;
+    await cdp.evaluate("document.querySelector('[data-action=add-tool-tab]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-tool-menu=terminal]'))")))
+        throw new Error("New tool tab menu did not open");
+    });
+    await cdp.evaluate("document.querySelector('[data-tool-menu=terminal]').click()");
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(`(() => {
       const add = document.querySelector('[data-action=add-tool-tab]').getBoundingClientRect();
       const toggle = document.querySelector('[data-action=tool-panel]').getBoundingClientRect();
       return window.__pixTest.state().contentSection === 'terminal'
@@ -1315,154 +1582,185 @@ try {
         && document.querySelectorAll('.tool-tab').length === 2
         && add.width > 0
         && (add.bottom <= toggle.top || add.top >= toggle.bottom || add.right <= toggle.left || add.left >= toggle.right);
-    })()`)))
-      throw new Error("Function panel did not keep multiple tabs");
-  });
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.terminal-host .xterm-helper-textarea'))")))
-      throw new Error("Interactive terminal did not mount");
-  });
-  await cdp.evaluate("document.querySelector('.terminal-host .xterm-helper-textarea').focus()");
-  await cdp.send("Input.insertText", {
-    text: process.platform === "win32"
-      ? "Write-Output pix-terminal-gui"
-      : "printf 'pix-terminal-gui\\n'",
-  });
-  await cdp.send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    key: "Enter",
-    code: "Enter",
-    windowsVirtualKeyCode: 13,
-    nativeVirtualKeyCode: 13,
-  });
-  await cdp.send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    key: "Enter",
-    code: "Enter",
-    windowsVirtualKeyCode: 13,
-    nativeVirtualKeyCode: 13,
-  });
-  await retry(async () => {
-    if (!(await cdp.evaluate("document.querySelector('.terminal-host .xterm-rows')?.textContent.includes('pix-terminal-gui')")))
-      throw new Error("Interactive terminal did not execute typed input");
-  });
-  await cdp.evaluate("document.querySelector('[data-tool-tab=files] .tool-tab-main').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("window.__pixTest.state().contentSection === 'files' && document.querySelector('[data-tool-tab=files]').classList.contains('active')")))
-      throw new Error("Function panel tab did not switch back to Files");
-  });
-  await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
-  panelReady.graphWidth = await cdp.evaluate("document.querySelector('.graph').getBoundingClientRect().width");
-  panelReady.chatWidth = await cdp.evaluate("document.querySelector('.chat').getBoundingClientRect().width");
-  if (panelReady.graphWidth + panelReady.chatWidth >= closedGraphWidth + closedChatWidth - 20)
-    throw new Error(`Graph/chat did not shrink when tool panel opened: graph ${closedGraphWidth} -> ${panelReady.graphWidth}; chat ${closedChatWidth} -> ${panelReady.chatWidth}`);
-  const result = await cdp.evaluate(`({
+    })()`))
+      )
+        throw new Error("Function panel did not keep multiple tabs");
+    });
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.terminal-host .xterm-helper-textarea'))")))
+        throw new Error("Interactive terminal did not mount");
+    });
+    await cdp.evaluate("document.querySelector('.terminal-host .xterm-helper-textarea').focus()");
+    await cdp.send("Input.insertText", {
+      text: process.platform === "win32" ? "Write-Output pix-terminal-gui" : "printf 'pix-terminal-gui\\n'",
+    });
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "document.querySelector('.terminal-host .xterm-rows')?.textContent.includes('pix-terminal-gui')",
+        ))
+      )
+        throw new Error("Interactive terminal did not execute typed input");
+    });
+    await cdp.evaluate("document.querySelector('[data-tool-tab=files] .tool-tab-main').click()");
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "window.__pixTest.state().contentSection === 'files' && document.querySelector('[data-tool-tab=files]').classList.contains('active')",
+        ))
+      )
+        throw new Error("Function panel tab did not switch back to Files");
+    });
+    await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 350))");
+    panelReady.graphWidth = await cdp.evaluate("document.querySelector('.graph').getBoundingClientRect().width");
+    panelReady.chatWidth = await cdp.evaluate("document.querySelector('.chat').getBoundingClientRect().width");
+    if (panelReady.graphWidth + panelReady.chatWidth >= closedGraphWidth + closedChatWidth - 20)
+      throw new Error(
+        `Graph/chat did not shrink when tool panel opened: graph ${closedGraphWidth} -> ${panelReady.graphWidth}; chat ${closedChatWidth} -> ${panelReady.chatWidth}`,
+      );
+    const result = await cdp.evaluate(`({
     ...${JSON.stringify(panelReady)},
     panels: ['navigator','graph','chat','content'].every(name => document.querySelector('.' + name))
   })`);
-  result.graphNode = graphNode;
-  result.chatToggle = true;
-  result.initialChatExpanded = true;
-  result.startupPanelWidths = { navigator: closedNavigatorWidth, chat: closedChatWidth };
-  result.toolTabs = true;
-  result.fileWorkspace = true;
-  result.imagePreview = imagePreview;
-  result.fileTreeReopenWidths = fileTreeReopenWidths;
-  screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, allowEmpty ? "gui-empty.png" : "gui-smoke.png"),
-    Buffer.from(screenshot.data, "base64"),
-  );
-  await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
-  await retry(async () => {
-    const value = await cdp.evaluate("({ closed: window.__pixTest.state().layout.collapsed.content, graphWidth: document.querySelector('.graph').getBoundingClientRect().width })");
-    if (!value.closed || value.graphWidth <= panelReady.graphWidth + 20)
-      throw new Error("Tool panel did not slide out");
-  });
-  await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("window.__pixTest.state().contentSection === 'files' && !window.__pixTest.state().layout.collapsed.content && Boolean(document.querySelector('.file-workspace'))")))
-      throw new Error("Tool panel did not reopen its last tool");
-  });
-  result.reopenLastTool = true;
-  await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.content")))
-      throw new Error("Tool panel did not close before navigation");
-  });
-  const workbenchBeforeSettings = await cdp.evaluate(`({
+    result.graphNode = graphNode;
+    result.chatToggle = true;
+    result.initialChatExpanded = true;
+    result.startupPanelWidths = { navigator: closedNavigatorWidth, chat: closedChatWidth };
+    result.toolTabs = true;
+    result.fileWorkspace = true;
+    result.imagePreview = imagePreview;
+    result.fileTreeReopenWidths = fileTreeReopenWidths;
+    screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(
+      join(artifacts, allowEmpty ? "gui-empty.png" : "gui-smoke.png"),
+      Buffer.from(screenshot.data, "base64"),
+    );
+    await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
+    await retry(async () => {
+      const value = await cdp.evaluate(
+        "({ closed: window.__pixTest.state().layout.collapsed.content, graphWidth: document.querySelector('.graph').getBoundingClientRect().width })",
+      );
+      if (!value.closed || value.graphWidth <= panelReady.graphWidth + 20)
+        throw new Error("Tool panel did not slide out");
+    });
+    await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "window.__pixTest.state().contentSection === 'files' && !window.__pixTest.state().layout.collapsed.content && Boolean(document.querySelector('.file-workspace'))",
+        ))
+      )
+        throw new Error("Tool panel did not reopen its last tool");
+    });
+    result.reopenLastTool = true;
+    await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.content")))
+        throw new Error("Tool panel did not close before navigation");
+    });
+    const workbenchBeforeSettings = await cdp.evaluate(`({
     graphTransform: document.querySelector('.vue-flow__transformationpane')?.style.transform,
     contentClosed: window.__pixTest.state().layout.collapsed.content
   })`);
-  await cdp.evaluate("window.__pixTest.settings()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page .settings-card'))")))
-      throw new Error("Settings page is blank");
-  });
-  await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
-  await retry(async () => {
-    const value = await cdp.evaluate(`({
+    await cdp.evaluate("window.__pixTest.settings()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page .settings-card'))")))
+        throw new Error("Settings page is blank");
+    });
+    await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
+    await retry(async () => {
+      const value = await cdp.evaluate(`({
       title: document.querySelector('.settings-page h1')?.textContent,
       search: Boolean(document.querySelector('[data-model-search]')),
       providers: document.querySelectorAll('[data-provider]').length,
       providerSetups: document.querySelectorAll('[data-provider-setup]').length
     })`);
-    if (value.title !== 'Model' || !value.search || !value.providers || value.providerSetups)
-      throw new Error(`Combined model settings are not usable: ${JSON.stringify(value)}`);
-  });
-  if (await cdp.evaluate("Boolean(document.querySelector('[data-provider-models], [data-provider-setup]'))"))
-    throw new Error("A provider was expanded by default");
-  await cdp.evaluate("document.querySelector('[data-provider-configure=openai-codex]').click()");
-  const oauthMethods = await cdp.evaluate("[...document.querySelectorAll('[data-provider-oauth=openai-codex]')].map((element) => element.dataset.oauthMethod).sort().join(',')");
-  if (oauthMethods !== "browser,device-code")
-    throw new Error(`OpenAI Codex OAuth methods are missing: ${oauthMethods}`);
-  await cdp.evaluate("document.querySelector('[data-provider-configure=openai-codex]').click()");
-  await cdp.evaluate(`(() => {
+      if (value.title !== "Model" || !value.search || !value.providers || value.providerSetups)
+        throw new Error(`Combined model settings are not usable: ${JSON.stringify(value)}`);
+    });
+    if (await cdp.evaluate("Boolean(document.querySelector('[data-provider-models], [data-provider-setup]'))"))
+      throw new Error("A provider was expanded by default");
+    await cdp.evaluate("document.querySelector('[data-provider-configure=openai-codex]').click()");
+    const oauthMethods = await cdp.evaluate(
+      "[...document.querySelectorAll('[data-provider-oauth=openai-codex]')].map((element) => element.dataset.oauthMethod).sort().join(',')",
+    );
+    if (oauthMethods !== "browser,device-code")
+      throw new Error(`OpenAI Codex OAuth methods are missing: ${oauthMethods}`);
+    await cdp.evaluate("document.querySelector('[data-provider-configure=openai-codex]').click()");
+    await cdp.evaluate(`(() => {
     const search = document.querySelector('[data-model-search]');
     search.value = 'openai';
     search.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('[data-provider=openai]'))")))
-      throw new Error("OpenAI provider was not searchable");
-  });
-  const alreadyConfigured = await cdp.evaluate("Boolean(document.querySelector('[data-provider=openai] .provider-status.configured'))");
-  if (!alreadyConfigured) {
-    await cdp.evaluate("document.querySelector('[data-provider-configure=openai]').click()");
-    await cdp.evaluate(`(() => {
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-provider=openai]'))")))
+        throw new Error("OpenAI provider was not searchable");
+    });
+    const alreadyConfigured = await cdp.evaluate(
+      "Boolean(document.querySelector('[data-provider=openai] .provider-status.configured'))",
+    );
+    if (!alreadyConfigured) {
+      await cdp.evaluate("document.querySelector('[data-provider-configure=openai]').click()");
+      await cdp.evaluate(`(() => {
       const input = document.querySelector('[data-provider-api-key=openai]');
       input.value = 'pix-gui-test-key';
       input.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
+      await retry(async () => {
+        if (
+          !(await cdp.evaluate(
+            "!document.querySelector('[data-provider-api-key=openai]').closest('form').querySelector('button').disabled",
+          ))
+        )
+          throw new Error("API key save action did not enable");
+      });
+      await cdp.evaluate(
+        "document.querySelector('[data-provider-api-key=openai]').closest('form').querySelector('button').click()",
+      );
+      await retry(async () => {
+        if (
+          !(await cdp.evaluate(
+            "document.querySelector('[data-provider=openai] .provider-status').classList.contains('configured')",
+          ))
+        )
+          throw new Error("API key was not persisted through Pi ModelRuntime");
+      });
+    }
     await retry(async () => {
-      if (!(await cdp.evaluate("!document.querySelector('[data-provider-api-key=openai]').closest('form').querySelector('button').disabled")))
-        throw new Error("API key save action did not enable");
-    });
-    await cdp.evaluate("document.querySelector('[data-provider-api-key=openai]').closest('form').querySelector('button').click()");
-    await retry(async () => {
-      if (!(await cdp.evaluate("document.querySelector('[data-provider=openai] .provider-status').classList.contains('configured')")))
-        throw new Error("API key was not persisted through Pi ModelRuntime");
-    });
-  }
-  await retry(async () => {
-    if (!(await cdp.evaluate(`(() => {
+      if (
+        !(await cdp.evaluate(`(() => {
       const configured = document.querySelector('[data-provider-section=configured]');
       const other = document.querySelector('[data-provider-section=other]');
       const openai = document.querySelector('[data-provider=openai]');
       return Boolean(configured && other && openai && (configured.compareDocumentPosition(openai) & Node.DOCUMENT_POSITION_FOLLOWING));
-    })()`)))
-      throw new Error("Configured providers are not grouped above other providers");
-  });
-  await cdp.evaluate(`(() => {
+    })()`))
+      )
+        throw new Error("Configured providers are not grouped above other providers");
+    });
+    await cdp.evaluate(`(() => {
     if (!document.querySelector('[data-provider-models=openai]'))
       document.querySelector('[data-provider=openai] .provider-model-toggle').click();
   })()`);
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('[data-provider-models=openai] [data-model]'))")))
-      throw new Error("OpenAI provider did not expand its model list");
-  });
-  await retry(async () => {
-    const value = await cdp.evaluate(`({
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-provider-models=openai] [data-model]'))")))
+        throw new Error("OpenAI provider did not expand its model list");
+    });
+    await retry(async () => {
+      const value = await cdp.evaluate(`({
       search: Boolean(document.querySelector('[data-model-search]')),
       models: document.querySelectorAll('[data-model]').length,
       actions: document.querySelectorAll('[data-model-action]').length,
@@ -1470,80 +1768,116 @@ try {
       thinking: Boolean(document.querySelector('[data-setting-path=modelThinkingLevels]')),
       cycling: Boolean(document.querySelector('[data-setting-path=enabledModels] input'))
     })`);
-    if (!value.search || !value.models || value.actions !== 1 || !value.defaultOnly || !value.thinking || !value.cycling)
-      throw new Error(`Model settings are not usable: ${JSON.stringify(value)}`);
-  });
-  screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(join(artifacts, "gui-settings.png"), Buffer.from(screenshot.data, "base64"));
-  // Offline catalog browsing only: these dummy keys stay in the isolated test home.
-  for (const provider of ["openrouter", "typesafe"])
-    await cdp.evaluate(`window.pix.invoke('agent.control', { action: 'loginApiKey', provider: '${provider}', apiKey: 'pix-gui-test-key' })`);
-  await cdp.evaluate("document.querySelector('[data-settings-category=general]').click()");
-  await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("['image', 'classifier'].every(type => Number(document.querySelector('[data-model-type-filter=' + type + '] span')?.textContent) > 0)")))
-      throw new Error("Image and classifier catalogs did not reach settings");
-  });
-  for (const type of ["image", "classifier"]) {
-    await cdp.evaluate(`(() => {
+      if (
+        !value.search ||
+        !value.models ||
+        value.actions !== 1 ||
+        !value.defaultOnly ||
+        !value.thinking ||
+        !value.cycling
+      )
+        throw new Error(`Model settings are not usable: ${JSON.stringify(value)}`);
+    });
+    screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(artifacts, "gui-settings.png"), Buffer.from(screenshot.data, "base64"));
+    // Offline catalog browsing only: these dummy keys stay in the isolated test home.
+    for (const provider of ["openrouter", "typesafe"])
+      await cdp.evaluate(
+        `window.pix.invoke('agent.control', { action: 'loginApiKey', provider: '${provider}', apiKey: 'pix-gui-test-key' })`,
+      );
+    await cdp.evaluate("document.querySelector('[data-settings-category=general]').click()");
+    await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "['image', 'classifier'].every(type => Number(document.querySelector('[data-model-type-filter=' + type + '] span')?.textContent) > 0)",
+        ))
+      )
+        throw new Error("Image and classifier catalogs did not reach settings");
+    });
+    for (const type of ["image", "classifier"]) {
+      await cdp.evaluate(`(() => {
       const search = document.querySelector('[data-model-search]');
       search.value = '';
       search.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('[data-model-type-filter=${type}]').click();
     })()`);
-    await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('.provider-model-toggle'))")))
-        throw new Error(`No providers for ${type} models`);
-    });
-    await cdp.evaluate("document.querySelector('.provider-model-toggle').click()");
-    await retry(async () => {
-      const value = await cdp.evaluate(`({
+      await retry(async () => {
+        if (!(await cdp.evaluate("Boolean(document.querySelector('.provider-model-toggle'))")))
+          throw new Error(`No providers for ${type} models`);
+      });
+      await cdp.evaluate("document.querySelector('.provider-model-toggle').click()");
+      await retry(async () => {
+        const value = await cdp.evaluate(`({
         groups: [...document.querySelectorAll('[data-model-group]')].map(el => el.dataset.modelGroup),
         chatControls: Boolean(document.querySelector('[data-model-action=default], [data-setting-path=modelThinkingLevels]')),
         hint: document.querySelector('.model-actions')?.textContent,
         hintWraps: getComputedStyle(document.querySelector('.model-actions > small')).whiteSpace !== 'nowrap',
       })`);
-      if (value.groups.join() !== type || value.chatControls || !value.hint?.includes("+codemode") || !value.hintWraps)
-        throw new Error(`Invalid ${type} model controls: ${JSON.stringify(value)}`);
-    });
-    screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(artifacts, `gui-settings-${type}.png`), Buffer.from(screenshot.data, "base64"));
-  }
-  await cdp.evaluate(`(() => {
+        if (
+          value.groups.join() !== type ||
+          value.chatControls ||
+          !value.hint?.includes("+codemode") ||
+          !value.hintWraps
+        )
+          throw new Error(`Invalid ${type} model controls: ${JSON.stringify(value)}`);
+      });
+      screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(artifacts, `gui-settings-${type}.png`), Buffer.from(screenshot.data, "base64"));
+    }
+    await cdp.evaluate(`(() => {
     document.querySelector('[data-model-type-filter=all]').click();
     document.querySelector('.settings-page > main').scrollTop = 0;
   })()`);
-  await retry(async () => {
-    const value = await cdp.evaluate(`({
+    await retry(async () => {
+      const value = await cdp.evaluate(`({
       overviewHeight: document.querySelector('.model-overview').getBoundingClientRect().height,
       firstProviderBottom: document.querySelector('[data-provider]').getBoundingClientRect().bottom,
       viewportHeight: innerHeight,
       currentSessionPanel: Boolean(document.querySelector('.model-session-summary')),
     })`);
-    if (value.overviewHeight > 130 || value.firstProviderBottom > value.viewportHeight || value.currentSessionPanel)
-      throw new Error(`Model settings overview is too tall: ${JSON.stringify(value)}`);
-  });
-  screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(join(artifacts, "gui-settings-overview.png"), Buffer.from(screenshot.data, "base64"));
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 860, height: 820, deviceScaleFactor: 1, mobile: false });
-  try {
-    await retry(async () => {
-      const fits = await cdp.evaluate(`[...document.querySelectorAll('.model-workspace, .model-toolbar, .provider-group')].every(el => el.scrollWidth <= el.clientWidth + 1)`);
-      if (!fits) throw new Error("Model settings overflow in a narrow window");
+      if (value.overviewHeight > 130 || value.firstProviderBottom > value.viewportHeight || value.currentSessionPanel)
+        throw new Error(`Model settings overview is too tall: ${JSON.stringify(value)}`);
     });
     screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(artifacts, "gui-settings-narrow.png"), Buffer.from(screenshot.data, "base64"));
+    writeFileSync(join(artifacts, "gui-settings-overview.png"), Buffer.from(screenshot.data, "base64"));
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 860,
+      height: 820,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    try {
+      await retry(async () => {
+        const fits = await cdp.evaluate(
+          `[...document.querySelectorAll('.model-workspace, .model-toolbar, .provider-group')].every(el => el.scrollWidth <= el.clientWidth + 1)`,
+        );
+        if (!fits) throw new Error("Model settings overflow in a narrow window");
+      });
+      screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(artifacts, "gui-settings-narrow.png"), Buffer.from(screenshot.data, "base64"));
 
-    // The effective viewport of a 1080px window at 150% and 200% zoom.
-    for (const width of [720, 540]) {
-      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 520, deviceScaleFactor: 1, mobile: false });
-      for (const [category, selectors] of [
-        ["general", ['[data-setting-path="language"] select', '[data-setting-path="enterToSend"] input']],
-        ["appearance", ['[data-setting-path="density"] [role="radio"]', '[data-setting-path="canvasDotGridSpacing"] input[type="range"]']],
-      ]) {
-        await cdp.evaluate(`document.querySelector('[data-settings-category=${category}]').click()`);
-        await retry(async () => {
-          const reachable = await cdp.evaluate(`${JSON.stringify(selectors)}.every(selector => {
+      // The effective viewport of a 1080px window at 150% and 200% zoom.
+      for (const width of [720, 540]) {
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: 520,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+        for (const [category, selectors] of [
+          ["general", ['[data-setting-path="language"] select', '[data-setting-path="enterToSend"] input']],
+          [
+            "appearance",
+            [
+              '[data-setting-path="density"] [role="radio"]',
+              '[data-setting-path="canvasDotGridSpacing"] input[type="range"]',
+            ],
+          ],
+        ]) {
+          await cdp.evaluate(`document.querySelector('[data-settings-category=${category}]').click()`);
+          await retry(async () => {
+            const reachable = await cdp.evaluate(`${JSON.stringify(selectors)}.every(selector => {
             const control = document.querySelector(selector);
             if (!control) return false;
             control.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -1552,15 +1886,15 @@ try {
             return left >= card.left && right <= card.right
               && control.contains(document.elementFromPoint(left + width / 2, top + height / 2));
           })`);
-          if (!reachable) throw new Error(`Settings controls clipped in ${category} at a ${width}px viewport`);
-        });
+            if (!reachable) throw new Error(`Settings controls clipped in ${category} at a ${width}px viewport`);
+          });
+        }
       }
+      await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
+    } finally {
+      await cdp.send("Emulation.clearDeviceMetricsOverride");
     }
-    await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
-  } finally {
-    await cdp.send("Emulation.clearDeviceMetricsOverride");
-  }
-  const compactSettingHeight = await cdp.evaluate(`(() => {
+    const compactSettingHeight = await cdp.evaluate(`(() => {
     const root = document.documentElement;
     const original = root.dataset.density;
     try {
@@ -1571,76 +1905,82 @@ try {
       else root.dataset.density = original;
     }
   })()`);
-  if (Math.abs(compactSettingHeight - 64) > 1)
-    throw new Error(`Compact settings row should be 64px, got ${compactSettingHeight}px`);
-  await cdp.evaluate("document.querySelector('[data-settings-category=appearance]').click()");
-  const themePreview = await cdp.evaluate(`(() => {
+    if (Math.abs(compactSettingHeight - 64) > 1)
+      throw new Error(`Compact settings row should be 64px, got ${compactSettingHeight}px`);
+    await cdp.evaluate("document.querySelector('[data-settings-category=appearance]').click()");
+    const themePreview = await cdp.evaluate(`(() => {
     const original = document.documentElement.dataset.theme;
     const preview = original === 'dark' ? 'light' : 'dark';
     document.querySelector('[data-theme-option=' + preview + ']').click();
     return { original, preview };
   })()`);
-  await retry(async () => {
-    const value = await cdp.evaluate(`({
+    await retry(async () => {
+      const value = await cdp.evaluate(`({
       theme: document.documentElement.dataset.theme,
       savingTheme: document.querySelector('[data-theme-option]')?.disabled,
       tuiTheme: Boolean(document.querySelector('[data-setting-path=tuiMode], [data-setting-path="terminal.showTerminalProgress"]')),
       advanced: Boolean(document.querySelector('[data-settings-category=advanced]'))
     })`);
-    const saved = JSON.parse(readFileSync(join(testHome, ".pix", "gui.settings.json"), "utf8"));
-    if (value.theme !== themePreview.preview || value.savingTheme || saved.theme !== themePreview.preview || value.tuiTheme || value.advanced)
-      throw new Error(`GUI appearance settings are not effective: ${JSON.stringify(value)}`);
-  });
-  await cdp.evaluate(`(() => {
+      const saved = JSON.parse(readFileSync(join(testHome, ".pix", "gui.settings.json"), "utf8"));
+      if (
+        value.theme !== themePreview.preview ||
+        value.savingTheme ||
+        saved.theme !== themePreview.preview ||
+        value.tuiTheme ||
+        value.advanced
+      )
+        throw new Error(`GUI appearance settings are not effective: ${JSON.stringify(value)}`);
+    });
+    await cdp.evaluate(`(() => {
     document.querySelector('[data-theme-option=' + ${JSON.stringify(themePreview.original)} + ']').click();
   })()`);
-  await retry(async () => {
-    if (await cdp.evaluate("document.querySelector('[data-theme-option]').disabled"))
-      throw new Error("Theme restore is still saving");
-    const saved = JSON.parse(readFileSync(join(testHome, ".pix", "gui.settings.json"), "utf8"));
-    if (saved.theme !== themePreview.original) throw new Error("Theme restore was not persisted");
-  });
-  for (const [category, setting] of [
-    ['general', 'defaultProjectTrust'],
-    ['appearance', 'theme'],
-    ['sessions', 'compaction.enabled'],
-    ['agent', 'transport'],
-    ['tools', 'images.autoResize'],
-    ['shell', 'websocketConnectTimeoutMs']
-  ]) {
-    await cdp.evaluate(`document.querySelector('[data-settings-category="${category}"]').click()`);
     await retry(async () => {
-      if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-setting-path="${setting}"]'))`)))
-        throw new Error(`Missing ${category} setting: ${setting}`);
+      if (await cdp.evaluate("document.querySelector('[data-theme-option]').disabled"))
+        throw new Error("Theme restore is still saving");
+      const saved = JSON.parse(readFileSync(join(testHome, ".pix", "gui.settings.json"), "utf8"));
+      if (saved.theme !== themePreview.original) throw new Error("Theme restore was not persisted");
     });
-  }
-  // The log folder action is asserted, never clicked: it would open the
-  // machine's file manager during the test run.
-  await cdp.evaluate("document.querySelector('[data-settings-category=about]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('[data-about-logs]'))")))
-      throw new Error("Missing the About page log folder action");
-  });
-  await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
-  screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(join(artifacts, "gui-settings-models.png"), Buffer.from(screenshot.data, "base64"));
+    for (const [category, setting] of [
+      ["general", "defaultProjectTrust"],
+      ["appearance", "theme"],
+      ["sessions", "compaction.enabled"],
+      ["agent", "transport"],
+      ["tools", "images.autoResize"],
+      ["shell", "websocketConnectTimeoutMs"],
+    ]) {
+      await cdp.evaluate(`document.querySelector('[data-settings-category="${category}"]').click()`);
+      await retry(async () => {
+        if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-setting-path="${setting}"]'))`)))
+          throw new Error(`Missing ${category} setting: ${setting}`);
+      });
+    }
+    // The log folder action is asserted, never clicked: it would open the
+    // machine's file manager during the test run.
+    await cdp.evaluate("document.querySelector('[data-settings-category=about]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-about-logs]'))")))
+        throw new Error("Missing the About page log folder action");
+    });
+    await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
+    screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(artifacts, "gui-settings-models.png"), Buffer.from(screenshot.data, "base64"));
 
-  // Skills are real SKILL.md files under the Pi agent dir; the settings page
-  // creates, toggles, and deletes them through the host, so assert the disk.
-  const guiSkillDir = join(testHome, ".pix", "agent", "skills", "pix-gui-skill");
-  const guiSkillFile = join(guiSkillDir, "SKILL.md");
-  rmSync(guiSkillDir, { recursive: true, force: true });
-  await cdp.evaluate("document.querySelector('[data-settings-category=skills]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.skill-card [data-skill-search]'))")))
-      throw new Error("Skills settings did not render");
-  });
-  await cdp.evaluate("document.querySelector('[data-skill-new]').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('form[data-skill-form]'))")))
-      throw new Error("Skill editor did not open");
-  });
-  await cdp.evaluate(`(() => {
+    // Skills are real SKILL.md files under the Pi agent dir; the settings page
+    // creates, toggles, and deletes them through the host, so assert the disk.
+    const guiSkillDir = join(testHome, ".pix", "agent", "skills", "pix-gui-skill");
+    const guiSkillFile = join(guiSkillDir, "SKILL.md");
+    rmSync(guiSkillDir, { recursive: true, force: true });
+    await cdp.evaluate("document.querySelector('[data-settings-category=skills]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.skill-card [data-skill-search]'))")))
+        throw new Error("Skills settings did not render");
+    });
+    await cdp.evaluate("document.querySelector('[data-skill-new]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('form[data-skill-form]'))")))
+        throw new Error("Skill editor did not open");
+    });
+    await cdp.evaluate(`(() => {
     const name = document.querySelector('[data-skill-name]');
     name.value = 'pix-gui-skill';
     name.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1648,114 +1988,123 @@ try {
     description.value = 'Created by the PiX GUI test.';
     description.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  await retry(async () => {
-    if (await cdp.evaluate("document.querySelector('[data-skill-save]').disabled"))
-      throw new Error("Skill save did not enable");
-  });
-  await cdp.evaluate("document.querySelector('form[data-skill-form]').requestSubmit()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('[data-skill=\"pix-gui-skill\"]'))")))
-      throw new Error("Created skill did not appear in the list");
-  });
-  if (!readFileSync(guiSkillFile, "utf8").includes("Created by the PiX GUI test."))
-    throw new Error("Skill file did not keep its description");
-  // Saving leaves the row busy until loadSkills() settles; the switch is
-  // :disabled meanwhile, so a click would be silently dropped.
-  await retry(async () => {
-    if (await cdp.evaluate("document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]')?.disabled"))
-      throw new Error("Skill row still busy after save");
-  });
-  await cdp.evaluate("document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]').click()");
-  await retry(async () => {
-    if (!readFileSync(guiSkillFile, "utf8").includes("disable-model-invocation"))
-      throw new Error("Manual-only toggle was not written to the skill file");
-  });
-  const guiSkillRemove = "document.querySelector('[data-skill=\"pix-gui-skill\"] .ui-row-actions button:last-child')";
-  // The manual toggle clears its busy state only after loadSkills() returns,
-  // which trails the disk write the previous step polled. Wait for the button
-  // to leave :disabled before pressing, or the click arms nothing.
-  await retry(async () => {
-    if (await cdp.evaluate(`${guiSkillRemove}?.disabled`))
-      throw new Error("Skill delete button still busy after the manual toggle");
-  });
-  await cdp.evaluate(`${guiSkillRemove}.click()`);
-  await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(${guiSkillRemove}?.classList.contains('is-arming'))`)))
-      throw new Error("Skill delete did not arm on the first press");
-  });
-  await cdp.evaluate(`${guiSkillRemove}.click()`);
-  await retry(async () => {
-    if (await cdp.evaluate("Boolean(document.querySelector('[data-skill=\"pix-gui-skill\"]'))"))
-      throw new Error("Deleted skill is still listed");
-  });
-  if (existsSync(guiSkillDir)) throw new Error("Deleted skill directory is still on disk");
+    await retry(async () => {
+      if (await cdp.evaluate("document.querySelector('[data-skill-save]').disabled"))
+        throw new Error("Skill save did not enable");
+    });
+    await cdp.evaluate("document.querySelector('form[data-skill-form]').requestSubmit()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-skill=\"pix-gui-skill\"]'))")))
+        throw new Error("Created skill did not appear in the list");
+    });
+    if (!readFileSync(guiSkillFile, "utf8").includes("Created by the PiX GUI test."))
+      throw new Error("Skill file did not keep its description");
+    // Saving leaves the row busy until loadSkills() settles; the switch is
+    // :disabled meanwhile, so a click would be silently dropped.
+    await retry(async () => {
+      if (await cdp.evaluate("document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]')?.disabled"))
+        throw new Error("Skill row still busy after save");
+    });
+    await cdp.evaluate("document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]').click()");
+    await retry(async () => {
+      if (!readFileSync(guiSkillFile, "utf8").includes("disable-model-invocation"))
+        throw new Error("Manual-only toggle was not written to the skill file");
+    });
+    const guiSkillRemove = "document.querySelector('[data-skill=\"pix-gui-skill\"] .ui-row-actions button:last-child')";
+    // The manual toggle clears its busy state only after loadSkills() returns,
+    // which trails the disk write the previous step polled. Wait for the button
+    // to leave :disabled before pressing, or the click arms nothing.
+    await retry(async () => {
+      if (await cdp.evaluate(`${guiSkillRemove}?.disabled`))
+        throw new Error("Skill delete button still busy after the manual toggle");
+    });
+    await cdp.evaluate(`${guiSkillRemove}.click()`);
+    await retry(async () => {
+      if (!(await cdp.evaluate(`Boolean(${guiSkillRemove}?.classList.contains('is-arming'))`)))
+        throw new Error("Skill delete did not arm on the first press");
+    });
+    await cdp.evaluate(`${guiSkillRemove}.click()`);
+    await retry(async () => {
+      if (await cdp.evaluate("Boolean(document.querySelector('[data-skill=\"pix-gui-skill\"]'))"))
+        throw new Error("Deleted skill is still listed");
+    });
+    if (existsSync(guiSkillDir)) throw new Error("Deleted skill directory is still on disk");
 
-  await cdp.evaluate("document.querySelector('.settings-page > aside > button').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.shell'))")))
-      throw new Error("Settings page did not return to the workbench");
-  });
-  const workbenchAfterSettings = await cdp.evaluate(`({
+    await cdp.evaluate("document.querySelector('.settings-page > aside > button').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.shell'))")))
+        throw new Error("Settings page did not return to the workbench");
+    });
+    const workbenchAfterSettings = await cdp.evaluate(`({
     graphTransform: document.querySelector('.vue-flow__transformationpane')?.style.transform,
     contentClosed: window.__pixTest.state().layout.collapsed.content
   })`);
-  if (!workbenchAfterSettings.contentClosed || workbenchAfterSettings.graphTransform !== workbenchBeforeSettings.graphTransform)
-    throw new Error(`Workbench layout changed after navigation: ${JSON.stringify({ workbenchBeforeSettings, workbenchAfterSettings })}`);
-  result.workbenchPreserved = true;
-  // The catalog the settings page just reloaded (the API key login above) must
-  // reach the graph draft's model picker without a restart or session reopen.
-  if (await cdp.evaluate("Boolean(window.__pixTest.state().current)")) {
-    await cdp.evaluate(`(() => {
+    if (
+      !workbenchAfterSettings.contentClosed ||
+      workbenchAfterSettings.graphTransform !== workbenchBeforeSettings.graphTransform
+    )
+      throw new Error(
+        `Workbench layout changed after navigation: ${JSON.stringify({ workbenchBeforeSettings, workbenchAfterSettings })}`,
+      );
+    result.workbenchPreserved = true;
+    // The catalog the settings page just reloaded (the API key login above) must
+    // reach the graph draft's model picker without a restart or session reopen.
+    if (await cdp.evaluate("Boolean(window.__pixTest.state().current)")) {
+      await cdp.evaluate(`(() => {
       if (!document.querySelector('.draft-node')) {
         const node = document.querySelector('.prompt-node.selected') ?? document.querySelector('.prompt-node');
         node.querySelector('.node-add').click();
       }
     })()`);
-    await retry(async () => {
-      if (!(await cdp.evaluate(`Boolean(document.querySelector('.draft-node button[aria-label="Draft model"]'))`)))
-        throw new Error("Graph draft did not open after returning from settings");
-    });
-    await cdp.evaluate(`document.querySelector('.draft-node button[aria-label="Draft model"]').click()`);
-    await retry(async () => {
-      if (!(await cdp.evaluate(`Boolean(document.querySelector('.node-model-menu [data-model-provider=openai]'))`)))
-        throw new Error("Graph draft model picker did not include the provider configured in settings");
-    });
-    await cdp.evaluate(`(() => {
+      await retry(async () => {
+        if (!(await cdp.evaluate(`Boolean(document.querySelector('.draft-node button[aria-label="Draft model"]'))`)))
+          throw new Error("Graph draft did not open after returning from settings");
+      });
+      await cdp.evaluate(`document.querySelector('.draft-node button[aria-label="Draft model"]').click()`);
+      await retry(async () => {
+        if (!(await cdp.evaluate(`Boolean(document.querySelector('.node-model-menu [data-model-provider=openai]'))`)))
+          throw new Error("Graph draft model picker did not include the provider configured in settings");
+      });
+      await cdp.evaluate(`(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
       document.querySelector('.vue-flow__pane')?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     })()`);
+      await retry(async () => {
+        if (await cdp.evaluate("Boolean(document.querySelector('.node-model-menu'))"))
+          throw new Error("Draft model menu did not close");
+      });
+      result.graphPickerSynced = true;
+    }
+    await cdp.evaluate("document.querySelector('[data-tool-tab=terminal] .tool-tab-close').click()");
     await retry(async () => {
-      if (await cdp.evaluate("Boolean(document.querySelector('.node-model-menu'))"))
-        throw new Error("Draft model menu did not close");
+      if ((await cdp.evaluate("window.__pixTest.state().contentTabs.length")) !== 1)
+        throw new Error("Tool tab did not close");
     });
-    result.graphPickerSynced = true;
-  }
-  await cdp.evaluate("document.querySelector('[data-tool-tab=terminal] .tool-tab-close').click()");
-  await retry(async () => {
-    if ((await cdp.evaluate("window.__pixTest.state().contentTabs.length")) !== 1)
-      throw new Error("Tool tab did not close");
-  });
-  await cdp.evaluate("document.querySelector('[data-tool-tab=files] .tool-tab-close').click()");
-  await retry(async () => {
-    if (!(await cdp.evaluate("document.querySelector('[data-tool-tab=files] .tool-tab-main')?.textContent.includes('Open file')")))
-      throw new Error("Closing the last file did not restore Open file");
-  });
-  await cdp.evaluate("document.querySelector('[data-tool-tab=files] .tool-tab-close').click()");
-  await retry(async () => {
-    const value = await cdp.evaluate(`({
+    await cdp.evaluate("document.querySelector('[data-tool-tab=files] .tool-tab-close').click()");
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate(
+          "document.querySelector('[data-tool-tab=files] .tool-tab-main')?.textContent.includes('Open file')",
+        ))
+      )
+        throw new Error("Closing the last file did not restore Open file");
+    });
+    await cdp.evaluate("document.querySelector('[data-tool-tab=files] .tool-tab-close').click()");
+    await retry(async () => {
+      const value = await cdp.evaluate(`({
       closed: window.__pixTest.state().layout.collapsed.content,
       tabs: window.__pixTest.state().contentTabs.length,
       addHidden: !document.querySelector('[data-action=add-tool-tab]')
     })`);
-    if (!value.closed || value.tabs || !value.addHidden)
-      throw new Error(`Empty tool panel did not close: ${JSON.stringify(value)}`);
-  });
-  result.emptyToolPanelClosed = true;
-  // The sprite selects Pixie mode as its session prepares. Cmd/Ctrl+E and
-  // Escape switch back to the Canvas mode.
-  await cdp.evaluate("document.querySelector('[data-pixie-sprite]').click()");
-  await retry(async () => {
-    const value = await cdp.evaluate(`(() => {
+      if (!value.closed || value.tabs || !value.addHidden)
+        throw new Error(`Empty tool panel did not close: ${JSON.stringify(value)}`);
+    });
+    result.emptyToolPanelClosed = true;
+    // The sprite selects Pixie mode as its session prepares. Cmd/Ctrl+E and
+    // Escape switch back to the Canvas mode.
+    await cdp.evaluate("document.querySelector('[data-pixie-sprite]').click()");
+    await retry(async () => {
+      const value = await cdp.evaluate(`(() => {
       const card = document.querySelector('[data-pixie-card]');
       return {
         visible: card?.checkVisibility() === true,
@@ -1763,32 +2112,42 @@ try {
         compact: Boolean(card) && !card.querySelector('.pixie-messages'),
       };
     })()`);
-    if (!value.visible || !value.composer || !value.compact)
-      throw new Error(`Pixie chat did not open: ${JSON.stringify(value)}`);
-  });
-  await retry(async () => {
-    if (await cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea')?.disabled)`))
-      throw new Error("Assistant composer stayed disabled while the session prepared");
-  });
-  await cdp.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', metaKey: /Mac/i.test(navigator.platform), ctrlKey: !/Mac/i.test(navigator.platform) }))");
-  await retry(async () => {
-    if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== false`))
-      throw new Error("Cmd/Ctrl+E did not return the focused Pixie chat to Canvas");
-  });
-  await cdp.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', metaKey: /Mac/i.test(navigator.platform), ctrlKey: !/Mac/i.test(navigator.platform) }))");
-  await retry(async () => {
-    if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== true`))
-      throw new Error("Cmd/Ctrl+E did not return to Pixie");
-  });
-  await cdp.evaluate(`document.querySelector('[data-pixie-card] textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`);
-  await retry(async () => {
-    if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== false`))
-      throw new Error("Escape did not switch from Pixie chat to Canvas");
-  });
-  result.pixie = true;
-  // A synthetic stream in the isolated GUI profile exercises the timer's layout.
-  if (await cdp.evaluate("Boolean(window.__pixTest.state().current?.graph && window.__pixTest.state().current?.projection.activeNodeId)")) {
-    await cdp.evaluate(`(() => {
+      if (!value.visible || !value.composer || !value.compact)
+        throw new Error(`Pixie chat did not open: ${JSON.stringify(value)}`);
+    });
+    await retry(async () => {
+      if (await cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea')?.disabled)`))
+        throw new Error("Assistant composer stayed disabled while the session prepared");
+    });
+    await cdp.evaluate(
+      "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', metaKey: /Mac/i.test(navigator.platform), ctrlKey: !/Mac/i.test(navigator.platform) }))",
+    );
+    await retry(async () => {
+      if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== false`))
+        throw new Error("Cmd/Ctrl+E did not return the focused Pixie chat to Canvas");
+    });
+    await cdp.evaluate(
+      "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', metaKey: /Mac/i.test(navigator.platform), ctrlKey: !/Mac/i.test(navigator.platform) }))",
+    );
+    await retry(async () => {
+      if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== true`))
+        throw new Error("Cmd/Ctrl+E did not return to Pixie");
+    });
+    await cdp.evaluate(
+      `document.querySelector('[data-pixie-card] textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`,
+    );
+    await retry(async () => {
+      if (await cdp.evaluate(`document.querySelector('[data-pixie-card]')?.checkVisibility() !== false`))
+        throw new Error("Escape did not switch from Pixie chat to Canvas");
+    });
+    result.pixie = true;
+    // A synthetic stream in the isolated GUI profile exercises the timer's layout.
+    if (
+      await cdp.evaluate(
+        "Boolean(window.__pixTest.state().current?.graph && window.__pixTest.state().current?.projection.activeNodeId)",
+      )
+    ) {
+      await cdp.evaluate(`(() => {
       const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
       const session = pinia._s.get('session'), layout = pinia._s.get('layout');
       const nodeId = session.current.projection.activeNodeId;
@@ -1801,39 +2160,43 @@ try {
       session.onAgentEvent({ ...window.__toolTimingScope, type: 'tool_execution_start', toolCallId: 'timed-tool', toolName: 'codemode',
         args: { code: 'text(await tools.read({ path: "a-long-path-that-must-ellipsize-in-the-chat-column" }));' } });
     })()`);
-    await retry(async () => {
-      const timing = await cdp.evaluate(`(() => {
+      await retry(async () => {
+        const timing = await cdp.evaluate(`(() => {
         const timer = document.querySelector('.agent-process.live .process-tool .tool-duration');
         if (!timer) return null;
         const row = timer.closest('summary'), input = row.querySelector('code');
         return { text: timer.textContent, title: timer.title, fits: timer.getBoundingClientRect().right <= row.getBoundingClientRect().right,
           noOverlap: input.getBoundingClientRect().right <= timer.getBoundingClientRect().left, clipped: input.scrollWidth > input.clientWidth };
       })()`);
-      if (!timing || timing.text.endsWith('ms') || !timing.title.startsWith('Elapsed') || !timing.fits || !timing.noOverlap || !timing.clipped)
-        throw new Error('Tool timer did not advance or fit beside long arguments: ' + JSON.stringify(timing));
-    });
-    screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
-    writeFileSync(join(artifacts, "gui-tool-timing.png"), Buffer.from(screenshot.data, "base64"));
-    await cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('session').onAgentEvent({
+        if (
+          !timing ||
+          timing.text.endsWith("ms") ||
+          !timing.title.startsWith("Elapsed") ||
+          !timing.fits ||
+          !timing.noOverlap ||
+          !timing.clipped
+        )
+          throw new Error("Tool timer did not advance or fit beside long arguments: " + JSON.stringify(timing));
+      });
+      screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(artifacts, "gui-tool-timing.png"), Buffer.from(screenshot.data, "base64"));
+      await cdp.evaluate(`document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('session').onAgentEvent({
       ...window.__toolTimingScope, type: 'tool_execution_end', toolCallId: 'timed-tool', durationMs: 1337, result: { content: [{ type: 'text', text: 'done' }] }
     })`);
-    await retry(async () => {
-      const timing = await cdp.evaluate(`(() => {
+      await retry(async () => {
+        const timing = await cdp.evaluate(`(() => {
         const timer = document.querySelector('.agent-process.live .process-tool .tool-duration');
         return timer && { text: timer.textContent, title: timer.title };
       })()`);
-      if (timing?.text !== '1.3s' || timing.title !== 'Took 1.3s')
-        throw new Error('Tool timer did not adopt its saved SDK duration: ' + JSON.stringify(timing));
-    });
-    result.toolTiming = true;
-  }
-  result.settings = true;
-  result.exitSmooth = true;
-  writeFileSync(
-    join(artifacts, "gui-smoke.json"),
-    JSON.stringify({ ...result, passed: true }, null, 2) + "\n",
-  );
-  console.log(JSON.stringify(result, null, 2));
+        if (timing?.text !== "1.3s" || timing.title !== "Took 1.3s")
+          throw new Error("Tool timer did not adopt its saved SDK duration: " + JSON.stringify(timing));
+      });
+      result.toolTiming = true;
+    }
+    result.settings = true;
+    result.exitSmooth = true;
+    writeFileSync(join(artifacts, "gui-smoke.json"), JSON.stringify({ ...result, passed: true }, null, 2) + "\n");
+    console.log(JSON.stringify(result, null, 2));
   }
 } finally {
   smokeModelServer?.closeAllConnections();
@@ -1845,12 +2208,20 @@ try {
     Promise.race([promise ?? Promise.resolve(), new Promise((resolve) => setTimeout(resolve, ms))]);
   await bounded(devServer?.close(), 2_000);
   if (wslStoppedPid) {
-    try { signalWslTestHost(wslStoppedPid, "CONT"); } catch (error) { console.error(error); }
+    try {
+      signalWslTestHost(wslStoppedPid, "CONT");
+    } catch (error) {
+      console.error(error);
+    }
   }
   await bounded(cdp?.close(), 2_000);
   await stop();
   if (sshWorkspace)
-    spawnSync("ssh", [...sshTestArgs, `test "$(readlink -f '${sshWorkspace}')" = '${sshWorkspace}' && rm -rf -- '${sshWorkspace}'`], { stdio: "ignore", windowsHide: true });
+    spawnSync(
+      "ssh",
+      [...sshTestArgs, `test "$(readlink -f '${sshWorkspace}')" = '${sshWorkspace}' && rm -rf -- '${sshWorkspace}'`],
+      { stdio: "ignore", windowsHide: true },
+    );
   if (wslWorkspace)
     spawnSync(
       "wsl.exe",

@@ -18,13 +18,18 @@ export interface ImageReference {
 }
 export type SessionImage = PromptImage | { type: "image"; mimeType: string; reference: ImageReference };
 
-export const CUSTOM_MODEL_APIS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] as const;
+export const CUSTOM_MODEL_APIS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
 export interface CustomModelInput {
   provider: string;
   modelId: string;
   name?: string;
   baseUrl: string;
-  api: typeof CUSTOM_MODEL_APIS[number];
+  api: (typeof CUSTOM_MODEL_APIS)[number];
   apiKey?: string;
   contextWindow: number;
   maxTokens: number;
@@ -42,7 +47,9 @@ export interface DiscoveredModel {
 }
 type BrokerFields = "provider" | "id" | "name" | "api" | "input" | "cost";
 export type BrokerModel =
-  | (Pick<Model<Api>, BrokerFields | "reasoning" | "thinkingLevelMap" | "contextWindow" | "maxTokens"> & { type?: "chat" })
+  | (Pick<Model<Api>, BrokerFields | "reasoning" | "thinkingLevelMap" | "contextWindow" | "maxTokens"> & {
+      type?: "chat";
+    })
   | Pick<Extract<AnyModel, { type: "image" }>, BrokerFields | "type" | "output">
   | Pick<Extract<AnyModel, { type: "classifier" }>, BrokerFields | "type" | "contextWindow">;
 
@@ -58,9 +65,7 @@ export interface ProjectInfo {
   name: string;
   path: string;
   sessionDir?: string;
-  remote?:
-    | { kind: "wsl"; distro: string }
-    | { kind: "ssh"; host: string };
+  remote?: { kind: "wsl"; distro: string } | { kind: "ssh"; host: string };
 }
 export interface ProjectHistory {
   id: string;
@@ -374,8 +379,12 @@ export interface SessionSnapshot {
       requestNodeId?: string | null;
       requestLeafId?: string;
       pending?: {
-        text: string; parentNodeId: string | null; images?: PromptImage[];
-        timestamp?: string; model?: RuntimeModel | null; thinkingLevel?: string;
+        text: string;
+        parentNodeId: string | null;
+        images?: PromptImage[];
+        timestamp?: string;
+        model?: RuntimeModel | null;
+        thinkingLevel?: string;
       };
       status: "running" | "idle" | "interrupted";
       error?: string;
@@ -446,12 +455,7 @@ export interface PiSettings {
   modelThinkingLevels?: Record<string, string>;
   theme?: string;
   defaultProjectTrust?: "ask" | "always" | "never";
-  treeFilterMode?:
-    | "default"
-    | "no-tools"
-    | "user-only"
-    | "labeled-only"
-    | "all";
+  treeFilterMode?: "default" | "no-tools" | "user-only" | "labeled-only" | "all";
   doubleEscapeAction?: "tree" | "fork" | "none";
   steeringMode?: "all" | "one-at-a-time";
   followUpMode?: "all" | "one-at-a-time";
@@ -658,7 +662,11 @@ interface DesktopEventPayloads {
   "canvas.request": { id: string; command: import("./pixie-tools.js").CanvasCommand };
   shell: { id: string; chunk: string };
   terminal: TerminalEvent;
-  sessions: import("./session-updates.js").SessionUpdate & { sessions?: SessionSummary[]; projects?: ProjectGroup[]; deletedPath?: string };
+  sessions: import("./session-updates.js").SessionUpdate & {
+    sessions?: SessionSummary[];
+    projects?: ProjectGroup[];
+    deletedPath?: string;
+  };
   notice: { level?: string; message: string; source?: string };
   "host.connection": { connected: boolean; reconnecting?: boolean };
   "host.shutdown": Record<string, never>;
@@ -669,7 +677,7 @@ interface DesktopEventPayloads {
   "ui.dismiss": { id: string; projectId?: string };
 }
 export type DesktopEvent = {
-  [K in keyof DesktopEventPayloads]: { type: K; payload: DesktopEventPayloads[K] }
+  [K in keyof DesktopEventPayloads]: { type: K; payload: DesktopEventPayloads[K] };
 }[keyof DesktopEventPayloads];
 export interface ExtensionDialog {
   /** Execution file, used to route terminal input to the correct run. */

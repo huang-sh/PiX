@@ -1,7 +1,13 @@
 import { acceptDomainUpdate } from "./registry";
 
 export const en = {
-  activity: { label: "Main navigation", pixie: "Pixie", canvas: "Canvas", pin: "Pin activity bar", autoHide: "Auto-hide activity bar" },
+  activity: {
+    label: "Main navigation",
+    pixie: "Pixie",
+    canvas: "Canvas",
+    pin: "Pin activity bar",
+    autoHide: "Auto-hide activity bar",
+  },
   tools: {
     files: "Files",
     changes: "Changes",

@@ -38,9 +38,7 @@ export interface LatestRelease {
 }
 
 /** Best-effort latest release fetch; every failure path returns null. */
-export async function fetchLatestRelease(
-  fetchImpl: typeof fetch = fetch,
-): Promise<LatestRelease | null> {
+export async function fetchLatestRelease(fetchImpl: typeof fetch = fetch): Promise<LatestRelease | null> {
   let response: Response;
   try {
     response = await fetchImpl(RELEASES_API_URL, {
@@ -53,13 +51,12 @@ export async function fetchLatestRelease(
   if (!response.ok) return null;
   try {
     const release = (await response.json()) as { tag_name?: unknown; html_url?: unknown };
-    const version = normalizeVersion(
-      typeof release.tag_name === "string" ? release.tag_name : null,
-    );
+    const version = normalizeVersion(typeof release.tag_name === "string" ? release.tag_name : null);
     if (!version) return null;
-    const url = typeof release.html_url === "string" && release.html_url.startsWith("https://")
-      ? release.html_url
-      : "https://github.com/huang-sh/PiX/releases";
+    const url =
+      typeof release.html_url === "string" && release.html_url.startsWith("https://")
+        ? release.html_url
+        : "https://github.com/huang-sh/PiX/releases";
     return { version, url };
   } catch {
     return null;
@@ -78,13 +75,14 @@ export interface UpdateCheckerDeps {
 export class UpdateChecker {
   constructor(private readonly deps: UpdateCheckerDeps) {}
   start() {
-    setTimeout(() => { void this.check(); }, this.deps.delayMs ?? 3000).unref?.();
+    setTimeout(() => {
+      void this.check();
+    }, this.deps.delayMs ?? 3000).unref?.();
   }
   /** True when a newer release was announced to the renderer. */
   async check(): Promise<boolean> {
     const release = await fetchLatestRelease(this.deps.fetchImpl);
-    if (!release || !shouldNotify(release.version, this.deps.version(), this.deps.skipped()))
-      return false;
+    if (!release || !shouldNotify(release.version, this.deps.version(), this.deps.skipped())) return false;
     this.deps.emit({
       type: "update.available",
       payload: { version: release.version, url: release.url },

@@ -5,7 +5,5 @@
     "outDir": "out-test",
     "sourceMap": true
   },
-  "include": [
-    "test/*.ts"
-  ]
+  "include": ["test/*.ts"]
 }

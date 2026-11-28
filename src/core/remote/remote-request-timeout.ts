@@ -3,7 +3,18 @@ import type { ProjectRoute } from "../../shared/remote-protocol.js";
 // Work and its cancellation are monitored by the transport heartbeat; timing
 // them out would leave an ambiguous operation running on the host.
 const UNBOUNDED_ROUTES: ReadonlySet<string> = new Set(["shell.run", "session.stop"]);
-const UNBOUNDED_ACTIONS = new Set(["prompt", "promptAt", "abort", "branchAbort", "compact", "archiveConversation", "bash", "navigateTree", "reload", "newSession"]);
+const UNBOUNDED_ACTIONS = new Set([
+  "prompt",
+  "promptAt",
+  "abort",
+  "branchAbort",
+  "compact",
+  "archiveConversation",
+  "bash",
+  "navigateTree",
+  "reload",
+  "newSession",
+]);
 
 /**
  * The default deadline of a forwarded request in milliseconds; 0 leaves the

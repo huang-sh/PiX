@@ -14,33 +14,56 @@ interface LibraryView {
   applyLibrary(result: { sessions?: SessionSummary[]; projects: ProjectGroup[] }): void;
 }
 
-async function changeMark(value: boolean, kind: Parameters<typeof track>[0]["kind"], label: string, apply: (enabled: boolean) => Promise<void>) {
+async function changeMark(
+  value: boolean,
+  kind: Parameters<typeof track>[0]["kind"],
+  label: string,
+  apply: (enabled: boolean) => Promise<void>,
+) {
   await apply(value);
-  track({ kind, label, undo: async () => { await apply(!value); return true; },
-    redo: async () => { await apply(value); return true; } });
+  track({
+    kind,
+    label,
+    undo: async () => {
+      await apply(!value);
+      return true;
+    },
+    redo: async () => {
+      await apply(value);
+      return true;
+    },
+  });
 }
 
 export const libraryActions = {
   async forgetProject(this: LibraryView, id: string) {
-    const name = this.projects.find(record => record.id === id)?.project.name ?? id;
+    const name = this.projects.find((record) => record.id === id)?.project.name ?? id;
     this.projects = await desktop.invoke("app.forgetProject", { id });
     trackEvent({ kind: "removeDirectory", label: i18n.global.t("history.removeDirectory", { name }) });
   },
   pin(this: LibraryView, path: string, pinned: boolean) {
-    const target = this.sessions.find(session => session.path === path);
-    const label = i18n.global.t(pinned ? "history.pin" : "history.unpin", { name: target ? displayName(target) : path });
-    return changeMark(pinned, "pin", label, async pinned => this.applyLibrary(await desktop.invoke("library.pin", { path, pinned })));
+    const target = this.sessions.find((session) => session.path === path);
+    const label = i18n.global.t(pinned ? "history.pin" : "history.unpin", {
+      name: target ? displayName(target) : path,
+    });
+    return changeMark(pinned, "pin", label, async (pinned) =>
+      this.applyLibrary(await desktop.invoke("library.pin", { path, pinned })),
+    );
   },
   archiveSession(this: LibraryView, path: string, archived: boolean) {
-    const target = this.sessions.find(session => session.path === path);
-    const label = i18n.global.t(archived ? "history.archiveSession" : "history.restoreSession", { name: target ? displayName(target) : path });
-    return changeMark(archived, archived ? "archiveSession" : "restoreSession", label,
-      async archived => this.applyLibrary(await desktop.invoke("library.archiveSession", { path, archived })));
+    const target = this.sessions.find((session) => session.path === path);
+    const label = i18n.global.t(archived ? "history.archiveSession" : "history.restoreSession", {
+      name: target ? displayName(target) : path,
+    });
+    return changeMark(archived, archived ? "archiveSession" : "restoreSession", label, async (archived) =>
+      this.applyLibrary(await desktop.invoke("library.archiveSession", { path, archived })),
+    );
   },
   archiveProject(this: LibraryView, id: string, archived: boolean) {
-    const name = this.projects.find(record => record.id === id)?.project.name ?? id;
+    const name = this.projects.find((record) => record.id === id)?.project.name ?? id;
     const label = i18n.global.t(archived ? "history.archiveDirectory" : "history.restoreDirectory", { name });
-    return changeMark(archived, archived ? "archiveDirectory" : "restoreDirectory", label,
-      async archived => this.applyLibrary(await desktop.invoke("library.archiveProject", { id, archived })));
+    return changeMark(archived, archived ? "archiveDirectory" : "restoreDirectory", label, async (archived) =>
+      this.applyLibrary(await desktop.invoke("library.archiveProject", { id, archived })),
+    );
   },
 };

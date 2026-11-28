@@ -57,15 +57,14 @@ test("fetchLatestRelease reads tag and release URL", async () => {
 });
 
 test("fetchLatestRelease fails soft", async () => {
-  assert.equal(await fetchLatestRelease((async () => { throw new Error("offline"); }) as unknown as typeof fetch), null);
   assert.equal(
-    await fetchLatestRelease((async () => ({ ok: false })) as unknown as typeof fetch),
+    await fetchLatestRelease((async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch),
     null,
   );
-  assert.equal(
-    await fetchLatestRelease((async () => releaseResponse("v0.0.15-rc1")) as unknown as typeof fetch),
-    null,
-  );
+  assert.equal(await fetchLatestRelease((async () => ({ ok: false })) as unknown as typeof fetch), null);
+  assert.equal(await fetchLatestRelease((async () => releaseResponse("v0.0.15-rc1")) as unknown as typeof fetch), null);
 });
 
 test("UpdateChecker announces a newer release and honors the skip", async () => {
@@ -77,10 +76,12 @@ test("UpdateChecker announces a newer release and honors the skip", async () => 
     fetchImpl: (async () => releaseResponse("v0.0.14")) as unknown as typeof fetch,
   });
   assert.equal(await checker.check(), true);
-  assert.deepEqual(events, [{
-    type: "update.available",
-    payload: { version: "0.0.14", url: "https://github.com/huang-sh/PiX/releases/tag/v0.0.15" },
-  }]);
+  assert.deepEqual(events, [
+    {
+      type: "update.available",
+      payload: { version: "0.0.14", url: "https://github.com/huang-sh/PiX/releases/tag/v0.0.15" },
+    },
+  ]);
 
   const skipping = new UpdateChecker({
     version: () => "0.0.13",
@@ -98,7 +99,9 @@ test("UpdateChecker stays silent when the check fails", async () => {
     version: () => "0.0.13",
     skipped: () => undefined,
     emit: (event) => events.push(event),
-    fetchImpl: (async () => { throw new Error("offline"); }) as unknown as typeof fetch,
+    fetchImpl: (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch,
   });
   assert.equal(await checker.check(), false);
   assert.deepEqual(events, []);

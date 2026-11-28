@@ -1,11 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, connect as netConnect } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  PIX_REMOTE_PROTOCOL,
-  type HostHandle,
-  type HostMessage,
-} from "../../shared/remote-protocol.js";
+import { PIX_REMOTE_PROTOCOL, type HostHandle, type HostMessage } from "../../shared/remote-protocol.js";
 import { WebSocketPeer } from "../websocket-peer.js";
 
 interface HostReady {
@@ -22,7 +18,9 @@ export class RemoteHostUnreachable extends Error {}
 
 export class RemoteHostIncompatible extends Error {
   constructor(readonly protocol: number) {
-    super(`Remote host protocol ${protocol} is incompatible with this PiX client (protocol ${PIX_REMOTE_PROTOCOL}). Use a matching PiX version to reconnect. After its tasks finish, quit the old remote host and try again.`);
+    super(
+      `Remote host protocol ${protocol} is incompatible with this PiX client (protocol ${PIX_REMOTE_PROTOCOL}). Use a matching PiX version to reconnect. After its tasks finish, quit the old remote host and try again.`,
+    );
   }
 }
 
@@ -55,20 +53,20 @@ export function launcherScript(v: {
   /** Keeps the SSH session carrying the local forward alive until stdin closes. */
   keepAlive?: boolean;
 }) {
-  const flags = `--cwd ${v.cwd} --port ${v.port} --ready-file "$F"` +
-    (v.deployCredentials ? " --allow-credential-deploy" : "");
+  const flags =
+    `--cwd ${v.cwd} --port ${v.port} --ready-file "$F"` + (v.deployCredentials ? " --allow-credential-deploy" : "");
   return [
     `B=${v.base}; F=$B/host-${v.port}.ready; L=$B/host-${v.port}.log`,
     `C="${v.exe} serve ${flags}"`,
     // Newlines, not semicolons: a ";" right after the backgrounding "&" is a
     // POSIX shell syntax error, and dash enforces it.
     "(command -v setsid >/dev/null 2>&1 && setsid $C || nohup $C) </dev/null >>$L 2>&1 &",
-    "i=0; while [ ! -s \"$F\" ] && [ \"$i\" -lt 140 ]; do sleep 0.2; i=$((i+1)); done",
-    "if [ ! -s \"$F\" ]; then echo pix-agent-host failed to start; tail -n 5 \"$L\" 2>/dev/null; fi",
+    'i=0; while [ ! -s "$F" ] && [ "$i" -lt 140 ]; do sleep 0.2; i=$((i+1)); done',
+    'if [ ! -s "$F" ]; then echo pix-agent-host failed to start; tail -n 5 "$L" 2>/dev/null; fi',
     // The host removes its own ready file shortly after; the wrapper must
     // not (a blocking rm on a network filesystem pins this shell, and a
     // backgrounded one dies with the session that spawned it).
-    "cat \"$F\" 2>/dev/null || exit 1",
+    'cat "$F" 2>/dev/null || exit 1',
     ...(v.keepAlive ? ["exec cat >/dev/null"] : []),
   ].join("\n");
 }
@@ -88,9 +86,12 @@ export function availableLocalPort() {
 
 /** True once something accepts connections on the port, as an ssh forward does once it has authenticated. */
 export function acceptsConnections(port: number) {
-  return new Promise<boolean>(accept => {
+  return new Promise<boolean>((accept) => {
     const probe = netConnect({ port, host: "127.0.0.1" });
-    probe.once("connect", () => { probe.destroy(); accept(true); });
+    probe.once("connect", () => {
+      probe.destroy();
+      accept(true);
+    });
     probe.once("error", () => accept(false));
   });
 }
@@ -105,7 +106,9 @@ export function waitForReady(
   return new Promise((accept, reject) => {
     let stdout = "";
     let stderr = "";
-    const onStderr = (chunk: string) => { stderr = (stderr + chunk).slice(-16_384); };
+    const onStderr = (chunk: string) => {
+      stderr = (stderr + chunk).slice(-16_384);
+    };
     const cleanup = () => {
       clearTimeout(timer);
       child.stdout.off("data", onData);
@@ -114,11 +117,13 @@ export function waitForReady(
       child.off("exit", onExit);
       signal?.removeEventListener("abort", onAbort);
     };
-    const fail = (error: Error) => { cleanup(); reject(error); };
+    const fail = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
     const onAbort = () => fail(new Error("Remote connection cancelled"));
-    const onExit = (code: number | null) => fail(new Error(
-      `Remote host exited before startup (${code ?? "unknown"}): ${stderr.trim()}`,
-    ));
+    const onExit = (code: number | null) =>
+      fail(new Error(`Remote host exited before startup (${code ?? "unknown"}): ${stderr.trim()}`));
     const timer = setTimeout(() => fail(new Error(`Timed out starting remote host: ${stderr.trim()}`)), timeoutMs);
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", onStderr);
@@ -132,8 +137,15 @@ export function waitForReady(
         if (!line.startsWith(READY_MARKER)) continue;
         try {
           const ready = JSON.parse(line.slice(READY_MARKER.length)) as HostReady;
-          if (!Number.isSafeInteger(ready.protocol) || ready.protocol <= 0 || !Number.isInteger(ready.port)
-            || ready.port < 1 || ready.port > 65_535 || typeof ready.token !== "string" || !ready.token)
+          if (
+            !Number.isSafeInteger(ready.protocol) ||
+            ready.protocol <= 0 ||
+            !Number.isInteger(ready.port) ||
+            ready.port < 1 ||
+            ready.port > 65_535 ||
+            typeof ready.token !== "string" ||
+            !ready.token
+          )
             throw new Error("Invalid remote host startup response");
           cleanup();
           accept(ready);
@@ -159,7 +171,9 @@ export async function openSocket(ready: Pick<HostReady, "port" | "token">, timeo
   while (Date.now() < deadline) {
     try {
       return await WebSocketPeer.open(ready.port, ready.token, {
-        timeoutMs: Math.min(2_000, timeoutMs), timedOut: "Timed out waiting for remote host handshake", signal,
+        timeoutMs: Math.min(2_000, timeoutMs),
+        timedOut: "Timed out waiting for remote host handshake",
+        signal,
         greeting: (message: HostMessage) => {
           if (message?.type !== "hello" || !Number.isSafeInteger(message.protocol) || message.protocol <= 0)
             throw new Error("Invalid remote host handshake");
@@ -183,7 +197,5 @@ export async function openSocket(ready: Pick<HostReady, "port" | "token">, timeo
       await delay(200, undefined, { signal });
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Unable to connect to remote host WebSocket");
+  throw lastError instanceof Error ? lastError : new Error("Unable to connect to remote host WebSocket");
 }

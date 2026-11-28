@@ -7,7 +7,13 @@ export function imageThumbnail(image: PromptImage): PromptImage {
   if (original.isEmpty()) return image;
   const { width, height } = original.getSize();
   const scale = Math.min(1, 192 / width, 152 / height);
-  const thumbnail = scale < 1 ? original.resize({ width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale)), quality: "good" }) : original;
+  const thumbnail =
+    scale < 1
+      ? original.resize({
+          width: Math.max(1, Math.round(width * scale)),
+          height: Math.max(1, Math.round(height * scale)),
+          quality: "good",
+        })
+      : original;
   return { type: "image", mimeType: "image/png", data: thumbnail.toPNG().toString("base64") };
 }

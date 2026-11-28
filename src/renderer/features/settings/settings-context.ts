@@ -17,7 +17,8 @@ export interface SettingsInspectorContext {
 export const settingsDraftKey: InjectionKey<ReturnType<typeof useSettingsDraft>> = Symbol.for("pix.settings.draft");
 export const settingsModelsKey: InjectionKey<ReturnType<typeof useModels>> = Symbol.for("pix.settings.models");
 export const settingsSkillsKey: InjectionKey<ReturnType<typeof useSkills>> = Symbol.for("pix.settings.skills");
-export const settingsExtensionsKey: InjectionKey<ReturnType<typeof useExtensions>> = Symbol.for("pix.settings.extensions");
+export const settingsExtensionsKey: InjectionKey<ReturnType<typeof useExtensions>> =
+  Symbol.for("pix.settings.extensions");
 export const settingsInspectorKey: InjectionKey<SettingsInspectorContext> = Symbol.for("pix.settings.inspector");
 
 // Panels only ever render inside SettingsPage, so a missing provider is a

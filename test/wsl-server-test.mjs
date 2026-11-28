@@ -18,11 +18,7 @@ const distro = process.env.PIX_WSL_DISTRO || distributions[0]?.name;
 if (!distro) throw new Error("No WSL distribution is installed");
 const runWsl = (...args) =>
   new Promise((accept, reject) => {
-    const child = spawn(
-      "wsl.exe",
-      ["-d", distro, "--exec", ...args],
-      { windowsHide: true },
-    );
+    const child = spawn("wsl.exe", ["-d", distro, "--exec", ...args], { windowsHide: true });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");
@@ -31,9 +27,7 @@ const runWsl = (...args) =>
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.once("error", reject);
     child.once("exit", (code) =>
-      code === 0
-        ? accept(stdout.trim())
-        : reject(new Error(`WSL command failed: ${stderr.trim()}`)),
+      code === 0 ? accept(stdout.trim()) : reject(new Error(`WSL command failed: ${stderr.trim()}`)),
     );
   });
 
@@ -44,7 +38,9 @@ const localProject = fileURLToPath(new URL("../test/workspace", import.meta.url)
 const platform = {
   async pickProject() {},
   async pickSession() {},
-  async confirm() { return true; },
+  async confirm() {
+    return true;
+  },
   async openExternal() {},
   quit() {},
 };
@@ -108,17 +104,22 @@ try {
       distro,
       host: hello,
       workspace: cwd,
-      checks: ["controller", "websocket", "workspace", "shell", "pi-session", "session-rename", "project-session-create", "bundled-skills", "connection-state", "disconnect"],
+      checks: [
+        "controller",
+        "websocket",
+        "workspace",
+        "shell",
+        "pi-session",
+        "session-rename",
+        "project-session-create",
+        "bundled-skills",
+        "connection-state",
+        "disconnect",
+      ],
     })}\n`,
   );
 } finally {
   controller.dispose();
-  await runWsl(
-    "sh",
-    "-lc",
-    'case "$1" in /tmp/pix-wsl-test-*) rm -rf -- "$1" ;; *) exit 2 ;; esac',
-    "sh",
-    cwd,
-  );
+  await runWsl("sh", "-lc", 'case "$1" in /tmp/pix-wsl-test-*) rm -rf -- "$1" ;; *) exit 2 ;; esac', "sh", cwd);
   rmSync(localHome, { recursive: true, force: true });
 }

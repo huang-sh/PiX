@@ -16,22 +16,59 @@ enableAutoUnmount(afterEach);
 beforeEach(() => {
   setActivePinia(createPinia());
   i18n.global.locale.value = "en";
-  vi.mocked(desktop.invoke).mockReset().mockImplementation(async (route, input) => {
-    if (route === "workspace.read") return { path: (input as { path: string }).path,
-      name: "README.md", content: "# Readme", language: "markdown", readonly: false, truncated: false } as never;
-    return {} as never;
-  });
+  vi.mocked(desktop.invoke)
+    .mockReset()
+    .mockImplementation(async (route, input) => {
+      if (route === "workspace.read")
+        return {
+          path: (input as { path: string }).path,
+          name: "README.md",
+          content: "# Readme",
+          language: "markdown",
+          readonly: false,
+          truncated: false,
+        } as never;
+      return {} as never;
+    });
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function snapshot(text = "[Readme](README.md)", streaming = false): SessionSnapshot {
-  const entries: RawSessionEntry[] = text ? [
-    { type: "message", id: "u1", parentId: null, timestamp: "2026-11-12T10:00:00Z", message: { role: "user", content: "Explain the project" } },
-    { type: "message", id: "a1", parentId: "u1", timestamp: "2026-11-12T10:00:01Z", message: { role: "assistant", content: text } },
-  ] : [];
-  return { session: { id: "pixie", path: "pixie.jsonl", cwd: ".", created: "", modified: "", messageCount: entries.length, firstMessage: "" },
-    entries, projection: projectSession(entries, entries.at(-1)?.id ?? null),
-    runtime: { isStreaming: streaming } as SessionSnapshot["runtime"] };
+  const entries: RawSessionEntry[] = text
+    ? [
+        {
+          type: "message",
+          id: "u1",
+          parentId: null,
+          timestamp: "2026-11-12T10:00:00Z",
+          message: { role: "user", content: "Explain the project" },
+        },
+        {
+          type: "message",
+          id: "a1",
+          parentId: "u1",
+          timestamp: "2026-11-12T10:00:01Z",
+          message: { role: "assistant", content: text },
+        },
+      ]
+    : [];
+  return {
+    session: {
+      id: "pixie",
+      path: "pixie.jsonl",
+      cwd: ".",
+      created: "",
+      modified: "",
+      messageCount: entries.length,
+      firstMessage: "",
+    },
+    entries,
+    projection: projectSession(entries, entries.at(-1)?.id ?? null),
+    runtime: { isStreaming: streaming } as SessionSnapshot["runtime"],
+  };
 }
 
 async function panel(text?: string, realComposer = false) {
@@ -40,9 +77,13 @@ async function panel(text?: string, realComposer = false) {
   useWorkspaceStore().project = { name: "demo", path: "/demo" };
   usePixieStore().snapshot = snapshot(text);
   layout.mode = "pixie";
-  const wrapper = mount(PixieChatPanel, { attachTo: document.body, global: {
-    plugins: [i18n], stubs: { PromptComposer: !realComposer },
-  } });
+  const wrapper = mount(PixieChatPanel, {
+    attachTo: document.body,
+    global: {
+      plugins: [i18n],
+      stubs: { PromptComposer: !realComposer },
+    },
+  });
   await flushPromises();
   return { wrapper, layout };
 }
@@ -51,7 +92,8 @@ function touchEvent(type: "touchstart" | "touchmove", clientY: number) {
   const event = new Event(type, { bubbles: true });
   const touches = [{ clientY }];
   Object.defineProperties(event, {
-    touches: { value: touches }, changedTouches: { value: touches },
+    touches: { value: touches },
+    changedTouches: { value: touches },
   });
   return event;
 }
@@ -59,26 +101,52 @@ function touchEvent(type: "touchstart" | "touchmove", clientY: number) {
 async function scrollingHarness() {
   let resized = () => {};
   let frame: FrameRequestCallback | undefined;
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) { resized = callback; }
-    observe() {}
-    disconnect() {}
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frame = callback;
+    return 1;
   });
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frame = callback; return 1; });
-  vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+  vi.stubGlobal("cancelAnimationFrame", () => {
+    frame = undefined;
+  });
   const { wrapper } = await panel();
   const root = wrapper.get(".pixie-messages").element as HTMLElement;
-  let height = 500, top = 0;
+  let height = 500,
+    top = 0;
   Object.defineProperties(root, {
-    scrollHeight: { get: () => height }, clientHeight: { get: () => 100 },
-    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(height - 100, value)); } },
+    scrollHeight: { get: () => height },
+    clientHeight: { get: () => 100 },
+    scrollTop: {
+      get: () => top,
+      set: (value) => {
+        top = Math.max(0, Math.min(height - 100, value));
+      },
+    },
   });
   return {
     root,
     top: () => top,
-    setTop: (value: number) => { root.scrollTop = value; },
-    grow: (value: number) => { height = value; resized(); },
-    render: () => { const callback = frame; frame = undefined; callback?.(0); },
+    setTop: (value: number) => {
+      root.scrollTop = value;
+    },
+    grow: (value: number) => {
+      height = value;
+      resized();
+    },
+    render: () => {
+      const callback = frame;
+      frame = undefined;
+      callback?.(0);
+    },
   };
 }
 
@@ -97,14 +165,21 @@ it("resizes with pointer and keyboard, clamps the preference, and resets to the 
   const { wrapper, layout } = await panel();
   const handle = wrapper.get("[data-pixie-resize]");
   (handle.element as HTMLElement).setPointerCapture = vi.fn();
-  for (const [type, clientX] of [["pointerdown", 380], ["pointermove", 500], ["pointerup", 500]] as const) {
+  for (const [type, clientX] of [
+    ["pointerdown", 380],
+    ["pointermove", 500],
+    ["pointerup", 500],
+  ] as const) {
     const event = new MouseEvent(type, { button: 0, clientX, bubbles: true });
     Object.defineProperty(event, "pointerId", { value: 1 });
     handle.element.dispatchEvent(event);
   }
   await flushPromises();
   expect(layout.layout.widths.pixie).toBe(500);
-  expect(desktop.invoke).toHaveBeenCalledWith("layout.save", expect.objectContaining({ layout: expect.objectContaining({ widths: expect.objectContaining({ pixie: 500 }) }) }));
+  expect(desktop.invoke).toHaveBeenCalledWith(
+    "layout.save",
+    expect.objectContaining({ layout: expect.objectContaining({ widths: expect.objectContaining({ pixie: 500 }) }) }),
+  );
   await handle.trigger("keydown", { key: "ArrowRight" });
   expect(layout.layout.widths.pixie).toBe(510);
   await wrapper.setProps({ maxWidth: 372 });
@@ -134,9 +209,13 @@ it("keeps one manually anchored scroll root throughout an empty streaming activi
   const pixie = usePixieStore();
   pixie.snapshot = snapshot("", true);
   useLayoutStore().mode = "pixie";
-  const wrapper = mount(PixieChatPanel, { attachTo: document.body, global: {
-    plugins: [i18n], stubs: { PromptComposer: true },
-  } });
+  const wrapper = mount(PixieChatPanel, {
+    attachTo: document.body,
+    global: {
+      plugins: [i18n],
+      stubs: { PromptComposer: true },
+    },
+  });
   await flushPromises();
 
   const root = wrapper.get(".pixie-messages").element;
@@ -156,21 +235,42 @@ it("keeps one manually anchored scroll root throughout an empty streaming activi
 it("follows delayed growth, preserves older output, and ignores its own scroll events", async () => {
   let resized = () => {};
   let frame: FrameRequestCallback | undefined;
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) { resized = callback; }
-    observe() {}
-    disconnect() {}
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frame = callback;
+    return 1;
   });
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frame = callback; return 1; });
-  vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+  vi.stubGlobal("cancelAnimationFrame", () => {
+    frame = undefined;
+  });
   const { wrapper } = await panel();
   const root = wrapper.get(".pixie-messages").element;
-  let height = 320, top = 0;
+  let height = 320,
+    top = 0;
   Object.defineProperties(root, {
-    scrollHeight: { get: () => height }, clientHeight: { get: () => 100 },
-    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(height - 100, value)); } },
+    scrollHeight: { get: () => height },
+    clientHeight: { get: () => 100 },
+    scrollTop: {
+      get: () => top,
+      set: (value) => {
+        top = Math.max(0, Math.min(height - 100, value));
+      },
+    },
   });
-  const render = () => { const callback = frame; frame = undefined; callback?.(0); };
+  const render = () => {
+    const callback = frame;
+    frame = undefined;
+    callback?.(0);
+  };
   render();
   expect(top).toBe(220);
   root.scrollTop = 50;
@@ -215,21 +315,42 @@ it.each([
 ] as const)("lets %s input cancel a queued follow before scrolling up", async (_name, input) => {
   let resized = () => {};
   let frame: FrameRequestCallback | undefined;
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) { resized = callback; }
-    observe() {}
-    disconnect() {}
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frame = callback;
+    return 1;
   });
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frame = callback; return 1; });
-  vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+  vi.stubGlobal("cancelAnimationFrame", () => {
+    frame = undefined;
+  });
   const { wrapper } = await panel();
   const root = wrapper.get(".pixie-messages").element;
-  let height = 500, top = 0;
+  let height = 500,
+    top = 0;
   Object.defineProperties(root, {
-    scrollHeight: { get: () => height }, clientHeight: { get: () => 100 },
-    scrollTop: { get: () => top, set: value => { top = Math.max(0, Math.min(height - 100, value)); } },
+    scrollHeight: { get: () => height },
+    clientHeight: { get: () => 100 },
+    scrollTop: {
+      get: () => top,
+      set: (value) => {
+        top = Math.max(0, Math.min(height - 100, value));
+      },
+    },
   });
-  const render = () => { const callback = frame; frame = undefined; callback?.(0); };
+  const render = () => {
+    const callback = frame;
+    frame = undefined;
+    callback?.(0);
+  };
   render();
   expect(top).toBe(400);
 
@@ -247,7 +368,7 @@ it.each([
   expect(top).toBe(250);
 });
 
-it.each([399.5, 410])("keeps following when layout moves the scroll top to %s during growth", async position => {
+it.each([399.5, 410])("keeps following when layout moves the scroll top to %s during growth", async (position) => {
   const { root, top, setTop, grow, render } = await scrollingHarness();
   render();
   expect(top()).toBe(400);
@@ -307,7 +428,9 @@ it("keeps outer following when a scrollable descendant consumes the touch", asyn
   const child = document.createElement("div");
   child.style.overflowY = "auto";
   Object.defineProperties(child, {
-    scrollHeight: { value: 300 }, clientHeight: { value: 100 }, scrollTop: { value: 80, writable: true },
+    scrollHeight: { value: 300 },
+    clientHeight: { value: 100 },
+    scrollTop: { value: 80, writable: true },
   });
   root.append(child);
 
@@ -355,41 +478,60 @@ it("preserves Pixie mode, chat width and draft while visiting Settings", async (
   expect(wrapper.get("[data-pixie-card]").isVisible()).toBe(false);
 });
 
-it.each([false, true])("returns focus to the prior control when switching to Canvas, respecting newer focus (%s)", async redirect => {
-  const { wrapper } = await panel(undefined, true);
-  const pixie = usePixieStore();
-  vi.spyOn(pixie, "ensure").mockResolvedValue(undefined);
-  const previousPanel = document.createElement("section");
-  const previous = document.createElement("input");
-  const other = document.createElement("button");
-  previousPanel.append(previous);
-  document.body.append(previousPanel, other);
-  try {
-    pixie.hide();
-    await flushPromises();
-    previous.focus();
-    pixie.show();
-    await flushPromises();
-    expect(document.activeElement).toBe(wrapper.get("textarea").element);
-    pixie.hide();
-    if (redirect) other.focus();
-    await flushPromises();
-    expect(document.activeElement).toBe(redirect ? other : previous);
-  } finally { previousPanel.remove(); other.remove(); }
-});
+it.each([false, true])(
+  "returns focus to the prior control when switching to Canvas, respecting newer focus (%s)",
+  async (redirect) => {
+    const { wrapper } = await panel(undefined, true);
+    const pixie = usePixieStore();
+    vi.spyOn(pixie, "ensure").mockResolvedValue(undefined);
+    const previousPanel = document.createElement("section");
+    const previous = document.createElement("input");
+    const other = document.createElement("button");
+    previousPanel.append(previous);
+    document.body.append(previousPanel, other);
+    try {
+      pixie.hide();
+      await flushPromises();
+      previous.focus();
+      pixie.show();
+      await flushPromises();
+      expect(document.activeElement).toBe(wrapper.get("textarea").element);
+      pixie.hide();
+      if (redirect) other.focus();
+      await flushPromises();
+      expect(document.activeElement).toBe(redirect ? other : previous);
+    } finally {
+      previousPanel.remove();
+      other.remove();
+    }
+  },
+);
 
 it("shares streaming links, expandable long output, tool duration and image preview with Chat", async () => {
   const { wrapper, layout } = await panel();
-  usePixieStore().activity = { startedAt: "2026-11-12T10:00:00Z", active: true, pass: 1, items: [
-    { id: "assistant", kind: "assistant", status: "running", pass: 1, text: "[Website](https://example.com)" },
-    { id: "tool", kind: "tool", status: "running", pass: 1, title: "read", text: "HEAD" + "x".repeat(33000),
-      durationMs: 1200, images: [{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }] },
-  ] };
+  usePixieStore().activity = {
+    startedAt: "2026-11-12T10:00:00Z",
+    active: true,
+    pass: 1,
+    items: [
+      { id: "assistant", kind: "assistant", status: "running", pass: 1, text: "[Website](https://example.com)" },
+      {
+        id: "tool",
+        kind: "tool",
+        status: "running",
+        pass: 1,
+        title: "read",
+        text: "HEAD" + "x".repeat(33000),
+        durationMs: 1200,
+        images: [{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }],
+      },
+    ],
+  };
   await flushPromises();
   await wrapper.get(".live a").trigger("click");
   await flushPromises();
   expect(layout.contentSection).toBe("browser");
-  expect(useWorkspaceStore().tabs.some(tab => tab.kind === "browser")).toBe(true);
+  expect(useWorkspaceStore().tabs.some((tab) => tab.kind === "browser")).toBe(true);
   expect(wrapper.get(".live .tool-duration").text()).toContain("1.2");
   expect(wrapper.get(".live pre").text()).not.toContain("HEAD");
   await wrapper.get(".live .load-earlier-turns").trigger("click");

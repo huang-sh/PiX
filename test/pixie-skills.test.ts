@@ -14,7 +14,7 @@ import { skillBodyError, skillDescriptionError, skillNameError } from "../src/sh
 const moduleDir = coreDir();
 
 test("Pixie skills are valid, cover each auxiliary tool once and only read bundled instructions", async () => {
-  const names = CANVAS_CORE_TOOLS.map(tool => tool.name);
+  const names = CANVAS_CORE_TOOLS.map((tool) => tool.name);
   for (const skill of CANVAS_SKILLS) {
     const loaded = await readPixieSkill(skill.name, moduleDir);
     const document = parseSkillDocument(loaded.content);
@@ -26,11 +26,11 @@ test("Pixie skills are valid, cover each auxiliary tool once and only read bundl
     names.push(...loaded.tools);
   }
   assert.equal(new Set(names).size, names.length);
-  assert.deepEqual(names.sort(), CANVAS_TOOLS.map(tool => tool.name).sort());
+  assert.deepEqual(names.sort(), CANVAS_TOOLS.map((tool) => tool.name).sort());
   await assert.rejects(readPixieSkill("../../auth.json", moduleDir), /Unknown Pixie skill/);
 });
 
-test("Pixie skills load from packaged Electron and server layouts", async t => {
+test("Pixie skills load from packaged Electron and server layouts", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "pixie-skills-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = fileURLToPath(new URL("../../pixie-skills", import.meta.url));

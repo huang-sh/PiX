@@ -17,21 +17,43 @@ import type { SessionSnapshot } from "../../src/shared/types";
 // frame resolves, exactly like the app's ResizeObserver deliveries.
 const { gates } = vi.hoisted(() => ({ gates: [] as Array<() => void> }));
 vi.mock("../../src/renderer/lib/frame", () => ({
-  nextFrame: () => new Promise<void>(resolve => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  }),
-  whenVisible: () => new Promise<void>(resolve => { gates.push(resolve); }),
+  nextFrame: () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }),
+  whenVisible: () =>
+    new Promise<void>((resolve) => {
+      gates.push(resolve);
+    }),
   whenTransitionsSettle: async () => {},
 }));
-const releaseGates = () => { for (const release of gates.splice(0)) release(); };
+const releaseGates = () => {
+  for (const release of gates.splice(0)) release();
+};
 
 function snapshot(name: string, spec?: Array<[string, string | null]>, leaf?: string): SessionSnapshot {
-  const entries = (spec ?? [["root", null], ["leaf", "root"]]).map(([id, parentId], i) => ({
-    type: "message", id: `${name}-${id}`, parentId: parentId === null ? null : `${name}-${parentId}`,
-    timestamp: String(i).padStart(2, "0"), message: { role: "user", content: `${name} ${id}` },
+  const entries = (
+    spec ?? [
+      ["root", null],
+      ["leaf", "root"],
+    ]
+  ).map(([id, parentId], i) => ({
+    type: "message",
+    id: `${name}-${id}`,
+    parentId: parentId === null ? null : `${name}-${parentId}`,
+    timestamp: String(i).padStart(2, "0"),
+    message: { role: "user", content: `${name} ${id}` },
   }));
   return {
-    session: { id: name, path: `${name}.jsonl`, cwd: ".", created: "", modified: "", messageCount: entries.length, firstMessage: `${name} root` },
+    session: {
+      id: name,
+      path: `${name}.jsonl`,
+      cwd: ".",
+      created: "",
+      modified: "",
+      messageCount: entries.length,
+      firstMessage: `${name} root`,
+    },
     entries,
     projection: projectSession(entries, `${name}-${leaf ?? "leaf"}`),
     runtime: { available: true, isStreaming: false },
@@ -44,9 +66,16 @@ function mountPanel() {
   setActivePinia(pinia);
   const session = useSessionStore();
   useLayoutStore().panelsSettled = true;
-  const wrapper = mount(GraphPanel, { global: { plugins: [pinia, i18n], config: {
-    warnHandler(message) { if (!message.startsWith("Extraneous non-")) console.warn(message); },
-  } } });
+  const wrapper = mount(GraphPanel, {
+    global: {
+      plugins: [pinia, i18n],
+      config: {
+        warnHandler(message) {
+          if (!message.startsWith("Extraneous non-")) console.warn(message);
+        },
+      },
+    },
+  });
   return { session, wrapper };
 }
 
@@ -55,7 +84,14 @@ function exposedFlow(wrapper: ReturnType<typeof mountPanel>["wrapper"]) {
 }
 
 it("resumes the remembered viewport and manual card positions when a session is reopened", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const { session, wrapper } = mountPanel();
   try {
     session.applySnapshot(snapshot("alpha"));
@@ -95,7 +131,14 @@ it("resumes the remembered viewport and manual card positions when a session is 
 });
 
 it("keeps the Pixie preview closed during inspection and restores each visible viewport", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const { session, wrapper } = mountPanel();
   const layout = useLayoutStore();
   const canvas = useCanvasStore();
@@ -106,7 +149,7 @@ it("keeps the Pixie preview closed during inspection and restores each visible v
     const canvasViewport = { x: -2300, y: -1700, zoom: 1.1 };
     flow.dimensions.value = { width: 1100, height: 600 };
     const setCenter = vi.spyOn(flow, "setCenter").mockResolvedValue(true);
-    const setViewport = vi.spyOn(flow, "setViewport").mockImplementation(async viewport => {
+    const setViewport = vi.spyOn(flow, "setViewport").mockImplementation(async (viewport) => {
       flow.viewport.value = viewport;
       return true;
     });
@@ -120,7 +163,7 @@ it("keeps the Pixie preview closed during inspection and restores each visible v
     await flushPromises();
     expect(layout.pixiePreviewOpen).toBe(false);
     expect(setCenter).not.toHaveBeenCalled();
-    const { context } = await canvas.execute({ action: "inspect" }) as { context: string };
+    const { context } = (await canvas.execute({ action: "inspect" })) as { context: string };
     expect(layout.pixiePreviewOpen).toBe(false);
     await expect(canvas.execute({ action: "center", context: "outdated" })).rejects.toThrow("canvas session changed");
     expect(layout.pixiePreviewOpen).toBe(false);
@@ -152,25 +195,48 @@ it("keeps the Pixie preview closed during inspection and restores each visible v
 });
 
 it("resumes the measured card arrangement when a session is reopened", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const { session, wrapper } = mountPanel();
   try {
     const spec: Array<[string, string | null]> = [
-      ["root", null], ["a", "root"], ["a1", "a"], ["a2", "a1"], ["b", "root"], ["b1", "b"],
+      ["root", null],
+      ["a", "root"],
+      ["a1", "a"],
+      ["a2", "a1"],
+      ["b", "root"],
+      ["b1", "b"],
     ];
     const heights: Record<string, number> = {
-      root: 176, a: 238, a1: 204, a2: 222, b: 190, b1: 246,
+      root: 176,
+      a: 238,
+      a1: 204,
+      a2: 222,
+      b: 190,
+      b1: 246,
     };
     const graph = (wrapper.vm as unknown as { $: { setupState: Record<string, any> } }).$.setupState;
-    const positions = () => Object.fromEntries(graph.nodes
-      .filter((node: any) => node.type === "prompt")
-      .map((node: any) => [node.id, { ...node.position }]));
+    const positions = () =>
+      Object.fromEntries(
+        graph.nodes.filter((node: any) => node.type === "prompt").map((node: any) => [node.id, { ...node.position }]),
+      );
     session.applySnapshot(snapshot("alpha", spec, "a2"));
     await flushPromises();
     // Real cards measure taller than the 146 estimate; the lanes settle on
     // the measured pitch, not the estimate pitch.
-    graph.syncNodeDimensions(Object.entries(heights).map(([id, height]) =>
-      ({ type: "dimensions", id: `turn:alpha-${id}`, dimensions: { width: 320, height } })));
+    graph.syncNodeDimensions(
+      Object.entries(heights).map(([id, height]) => ({
+        type: "dimensions",
+        id: `turn:alpha-${id}`,
+        dimensions: { width: 320, height },
+      })),
+    );
     await flushPromises();
     const before = positions();
     expect(Object.keys(before)).toHaveLength(6);
@@ -193,21 +259,37 @@ it("resumes the measured card arrangement when a session is reopened", async () 
 });
 
 it("keeps the measured arrangement when a switch passes through an empty workspace", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const { session, wrapper } = mountPanel();
   try {
     const spec: Array<[string, string | null]> = [
-      ["root", null], ["a", "root"], ["a1", "a"], ["b", "root"],
+      ["root", null],
+      ["a", "root"],
+      ["a1", "a"],
+      ["b", "root"],
     ];
     const heights: Record<string, number> = { root: 176, a: 238, a1: 204, b: 190 };
     const graph = (wrapper.vm as unknown as { $: { setupState: Record<string, any> } }).$.setupState;
-    const positions = () => Object.fromEntries(graph.nodes
-      .filter((node: any) => node.type === "prompt")
-      .map((node: any) => [node.id, { ...node.position }]));
+    const positions = () =>
+      Object.fromEntries(
+        graph.nodes.filter((node: any) => node.type === "prompt").map((node: any) => [node.id, { ...node.position }]),
+      );
     session.applySnapshot(snapshot("alpha", spec, "a1"));
     await flushPromises();
-    graph.syncNodeDimensions(Object.entries(heights).map(([id, height]) =>
-      ({ type: "dimensions", id: `turn:alpha-${id}`, dimensions: { width: 320, height } })));
+    graph.syncNodeDimensions(
+      Object.entries(heights).map(([id, height]) => ({
+        type: "dimensions",
+        id: `turn:alpha-${id}`,
+        dimensions: { width: 320, height },
+      })),
+    );
     await flushPromises();
     const before = positions();
 
@@ -232,7 +314,14 @@ it("keeps the measured arrangement when a switch passes through an empty workspa
 });
 
 it("re-enters the remembered viewport after the pane remounts for a session", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const { session, wrapper } = mountPanel();
   try {
     session.applySnapshot(snapshot("alpha"));

@@ -3,7 +3,8 @@ import { acceptDomainUpdate } from "./registry";
 export const en = {
   settings: {
     preferences: "Preferences",
-    mcpHint: "MCP: edit ~/.pix/agent/mcp.json or the trusted project's .pi/mcp.json on the session host. Use /reload, then /mcp to check status, sign in or reconnect.",
+    mcpHint:
+      "MCP: edit ~/.pix/agent/mcp.json or the trusted project's .pi/mcp.json on the session host. Use /reload, then /mcp to check status, sign in or reconnect.",
     back: "Back to workbench",
     resizeNav: "Resize settings sidebar",
     saving: "Saving…",
@@ -44,7 +45,8 @@ export const en = {
     pixiePromptFullMode: "Replace the entire prompt",
     pixiePromptFull: "Entire prompt",
     pixiePromptFullPlaceholder: "Used verbatim as the whole system prompt when non-empty",
-    pixiePromptFullWarning: "Your text is used verbatim — the built-in canvas guidance is not added, so Pixie cannot operate the canvas unless you include it yourself.",
+    pixiePromptFullWarning:
+      "Your text is used verbatim — the built-in canvas guidance is not added, so Pixie cannot operate the canvas unless you include it yourself.",
     pixiePromptIdentity: "Identity & role",
     pixiePromptSeedPersona: "Fill the identity from a persona…",
     pixiePromptRules: "Rules",
@@ -64,7 +66,11 @@ export const en = {
     defaultModelHint: "Used when you start a new session.",
     modelTypeFilterLabel: "Filter available models by type",
     modelTypes: { all: "All models", chat: "Chat", image: "Image generation", classifier: "Classifiers" },
-    modelTypeHints: { chat: "For conversations and tools.", image: "Generate or edit images through Codemode.", classifier: "Answer structured questions through Codemode." },
+    modelTypeHints: {
+      chat: "For conversations and tools.",
+      image: "Generate or edit images through Codemode.",
+      classifier: "Answer structured questions through Codemode.",
+    },
     nonChatModelHint: "Enable +codemode in Default tools, then ask the agent to use this model.",
     refreshModels: "Refresh models",
     refreshingModels: "Refreshing…",
@@ -95,7 +101,12 @@ export const en = {
     unavailableOption: "{name} (unavailable)",
     noMatchingSkills: "No matching skills.",
     manualSkill: "manual only",
-    skillScopes: { project: "Project skills", user: "User skills", builtin: "Built-in skills", temporary: "Additional paths" },
+    skillScopes: {
+      project: "Project skills",
+      user: "User skills",
+      builtin: "Built-in skills",
+      temporary: "Additional paths",
+    },
     skillFilterLabel: "Filter skills by folder",
     skillFilters: { all: "All", user: "User", project: "Project", builtin: "Built-in", temporary: "Other" },
     skillNoMatchHint: "Try another name, folder, or search term.",
@@ -126,7 +137,8 @@ export const en = {
       retry: "Control retry attempts and delays when a request fails.",
     },
     personasTitle: "Agent prompts",
-    personasHint: "Named prompts for the default preamble and the composer's persona picker. Applying one to a branch snapshots its text into the session, so turns keep the prompt they ran with even after edits here.",
+    personasHint:
+      "Named prompts for the default preamble and the composer's persona picker. Applying one to a branch snapshots its text into the session, so turns keep the prompt they ran with even after edits here.",
     personaNew: "New prompt",
     personaEdit: "Edit prompt",
     personaName: "Name",
@@ -140,7 +152,8 @@ export const en = {
     personaEmpty: "No agent prompts yet",
     personaEmptyHint: "Create one to use as the default preamble or switch a branch's system prompt from the composer.",
     promptTitle: "System prompt",
-    promptHint: "What pi sends before your message, section by section. Preamble, rules, and docs can be customized — everything else follows the session's tools and project files.",
+    promptHint:
+      "What pi sends before your message, section by section. Preamble, rules, and docs can be customized — everything else follows the session's tools and project files.",
     promptRefresh: "Refresh preview",
     promptCustomized: "Customized",
     promptDynamic: "Dynamic",
@@ -148,11 +161,13 @@ export const en = {
     promptReset: "Restore dynamic content",
     promptEditing: "Editing: {section}",
     promptPreviewFresh: "No session open: this is what a new session in this project would send.",
-    promptPreviewWaiting: "A running session keeps its current prompt. Saved content-style changes reload and refresh here when the session is idle.",
+    promptPreviewWaiting:
+      "A running session keeps its current prompt. Saved content-style changes reload and refresh here when the session is idle.",
     promptChoosePersona: "Use an Agent prompt",
     promptDefaultPersona: "Default preamble",
     promptCustomPersona: "Custom preamble",
-    promptChoosePersonaHint: "Select a prompt to edit and save as the default preamble. Selecting Default preamble restores it immediately. Existing branch personas keep their precedence.",
+    promptChoosePersonaHint:
+      "Select a prompt to edit and save as the default preamble. Selecting Default preamble restores it immediately. Existing branch personas keep their precedence.",
     promptLoading: "Rendering the system prompt…",
     promptEmpty: "The runtime returned an empty prompt. Open a session to inspect its live prompt.",
     promptLoadFailed: "Could not read the system prompt: {message}",
@@ -176,7 +191,8 @@ export const en = {
     skillDescription: "Description",
     skillDescriptionPlaceholder: "Skill description / when to use it",
     skillBody: "Instructions",
-    skillTemplate: "# {name}\n\n## When to use this\nDescribe the situation that should make the model reach for this skill.\n\n## Steps\n1. ...\n2. ...\n\n## Notes\nAnything the model would otherwise guess wrong.\n",
+    skillTemplate:
+      "# {name}\n\n## When to use this\nDescribe the situation that should make the model reach for this skill.\n\n## Steps\n1. ...\n2. ...\n\n## Notes\nAnything the model would otherwise guess wrong.\n",
     skillBytes: "{used} / {max} KB",
     skillManualOnly: "Manual only",
     skillManualOnlyHint: "Keep it out of the model prompt; /skill:name still works.",
@@ -224,7 +240,7 @@ export const en = {
     extensionNoCapabilities: "This extension does not expose tools or slash commands.",
     extensionDiscoveryNote: "Extensions are discovered from your project, user configuration and additional paths.",
     recommendedTitle: "Recommended extensions",
-    recommendedHint: "One-click install into your user configuration; keep them current with \"pi update\".",
+    recommendedHint: 'One-click install into your user configuration; keep them current with "pi update".',
     recommendedInstall: "Install",
     recommendedInstalling: "Installing…",
     recommendedRemove: "Remove",
@@ -232,7 +248,8 @@ export const en = {
     recommendedRemoving: "Removing…",
     recommended: {
       webAccess: {
-        description: "Web search, URL fetching, PDF extraction and GitHub research for your agent. Search requires your own provider credentials.",
+        description:
+          "Web search, URL fetching, PDF extraction and GitHub research for your agent. Search requires your own provider credentials.",
       },
     },
     internalExtensions: {
@@ -245,17 +262,21 @@ export const en = {
     customModels: "Custom models",
     editCustomModel: "Edit model",
     customModelUpdated: "Custom model settings saved.",
-    customIdentityHint: "Provider and model IDs identify this model and cannot be changed here. Add a new model to use a different ID.",
+    customIdentityHint:
+      "Provider and model IDs identify this model and cannot be changed here. Add a new model to use a different ID.",
     customProviderId: "Provider ID",
-    customProviderHint: "Use a unique ID for a proxy or separate credentials. Models with the same provider ID share credentials.",
+    customProviderHint:
+      "Use a unique ID for a proxy or separate credentials. Models with the same provider ID share credentials.",
     customApi: "API protocol",
     customBaseUrl: "API base URL",
     customModelId: "Model ID",
     customModelIds: "Model IDs (optional when selecting below)",
-    customModelIdsHint: "Enter one ID per line or separate IDs with commas. You can also fetch and select models below.",
+    customModelIdsHint:
+      "Enter one ID per line or separate IDs with commas. You can also fetch and select models below.",
     customFetchModels: "Fetch model list",
     customFetchingModels: "Fetching models…",
-    customDiscoveryHint: "Fetch models using the base URL, API protocol and credentials above. If the endpoint does not support listing models, enter IDs manually.",
+    customDiscoveryHint:
+      "Fetch models using the base URL, API protocol and credentials above. If the endpoint does not support listing models, enter IDs manually.",
     customSearchModels: "Search fetched models",
     customSelectAll: "Select all results",
     customClearSelection: "Clear selection",
@@ -265,16 +286,19 @@ export const en = {
     customChooseModels: "Select a model or enter at least one model ID.",
     customModelsSelected: "{n} models selected",
     customAddModels: "Add {n} models",
-    customSharedOptionsHint: "The options below apply to every model added in this batch. You can edit each model afterward.",
+    customSharedOptionsHint:
+      "The options below apply to every model added in this batch. You can edit each model afterward.",
     customModelName: "Display name (optional)",
     customKeyless: "This endpoint does not require an API key",
     customKeylessHint: "For local servers such as Ollama. Pi will use a placeholder credential.",
-    customApiKeyHint: "Leave blank to keep this provider's existing credentials. A new key applies to all models under this provider.",
+    customApiKeyHint:
+      "Leave blank to keep this provider's existing credentials. A new key applies to all models under this provider.",
     customContextWindow: "Context window (tokens)",
     customMaxTokens: "Maximum output tokens",
     customReasoning: "Supports reasoning",
     customImageInput: "Supports image input",
-    customStorageHint: "Models are saved in ~/.pix/agent/models.json; API keys are saved in auth.json on this computer. Advanced compatibility options can be configured in models.json.",
+    customStorageHint:
+      "Models are saved in ~/.pix/agent/models.json; API keys are saved in auth.json on this computer. Advanced compatibility options can be configured in models.json.",
     customCancel: "Cancel",
     customModelSaved: "Custom models added. Configure credentials if they are not available yet.",
     credentialStorage: "Credentials stay on this computer",
@@ -312,7 +336,8 @@ export const en = {
     appearanceGroups: { interface: "Interface", canvas: "Canvas", nodeCard: "Node cards" },
     nodeCard: {
       showCommit: "Show Git commit in node footers",
-      description: "Model and thinking level always stay visible. Choose additional information and arrange its priority. Earlier items stay visible when space is limited. Hover over the card footer to see all details.",
+      description:
+        "Model and thinking level always stay visible. Choose additional information and arrange its priority. Earlier items stay visible when space is limited. Hover over the card footer to see all details.",
       fields: "Additional information in priority order",
       reset: "Reset",
       moveUp: "Move {field} up",
@@ -339,13 +364,15 @@ export const en = {
       tabsLabel: "Usage settings",
       tabs: { statistics: "Usage & cost", balances: "Provider balances" },
       balancesTitle: "Provider balances",
-      balancesHint: "Uses this computer's provider logins. Checks for updates every minute while this tab is visible, independently of session statistics.",
+      balancesHint:
+        "Uses this computer's provider logins. Checks for updates every minute while this tab is visible, independently of session statistics.",
       balancesEmpty: "Sign in to a provider in Models to see its balance here.",
       balancesLoadError: "Could not load provider balances. Try refreshing.",
       balanceConfigure: "Configure balance query",
       balanceStale: "Showing the last successful reading",
       balanceUpdated: "Read at {time}",
-      balanceQueryHint: "Reuse this provider's login. The query URL must have the same origin as its model endpoint. Use dot-separated fields (for example data.balance or balance_infos.0.total_balance).",
+      balanceQueryHint:
+        "Reuse this provider's login. The query URL must have the same origin as its model endpoint. Use dot-separated fields (for example data.balance or balance_infos.0.total_balance).",
       balanceUrl: "Balance URL",
       balancePath: "Balance field",
       balanceCurrency: "Currency (USD, CNY…)",
@@ -354,7 +381,8 @@ export const en = {
       balanceQueryInvalid: "Check the HTTP(S) URL, field path, three-letter currency and positive multiplier.",
       balanceQuerySaveError: "Could not save the balance query. Try again.",
       balanceErrors: {
-        unsupported: "Automatic balance queries are unavailable for this provider. You can configure a query if it offers one.",
+        unsupported:
+          "Automatic balance queries are unavailable for this provider. You can configure a query if it offers one.",
         credentials: "No usable balance-query credentials. Check this provider's login in Models.",
         authorization: "Balance access denied. Check the API key and its billing permissions.",
         rateLimited: "The provider is rate limiting balance queries. Try again later.",
@@ -434,16 +462,21 @@ export const en = {
       includesEstimated: "includes {v} estimated",
       estimatedTip: "Includes {v} estimated from public model prices; the provider reports no cost for these replies.",
       subMark: "Subscription",
-      subMarkTitle: "Mark this provider as subscription-billed (e.g. a coding plan): its costs stop counting toward every total and are never estimated; tokens still count.",
-      costSourceNote: "Costs are what your providers report per reply. When a provider reports none, PiX estimates from public model prices (LiteLLM); models without price data count tokens only. Subscription-billed providers can be marked in the model table to exclude their costs.",
+      subMarkTitle:
+        "Mark this provider as subscription-billed (e.g. a coding plan): its costs stop counting toward every total and are never estimated; tokens still count.",
+      costSourceNote:
+        "Costs are what your providers report per reply. When a provider reports none, PiX estimates from public model prices (LiteLLM); models without price data count tokens only. Subscription-billed providers can be marked in the model table to exclude their costs.",
     },
     remote: {
       deploy: "Deploy model credentials to remote hosts",
-      deployDesc: "Push this computer's model API keys and custom models to a remote host when it connects, so remote work keeps running without PiX open.",
-      deployHint: "API keys only — OAuth logins stay on this computer. Keys land in ~/.pix/agent/auth.json on the host. Logins the server already had are never removed, and a host only accepts this when PiX started it with the authorization.",
+      deployDesc:
+        "Push this computer's model API keys and custom models to a remote host when it connects, so remote work keeps running without PiX open.",
+      deployHint:
+        "API keys only — OAuth logins stay on this computer. Keys land in ~/.pix/agent/auth.json on the host. Logins the server already had are never removed, and a host only accepts this when PiX started it with the authorization.",
       deployedTitle: "Deployed credentials",
       deployedEmpty: "No remote hosts are remembered yet. Connect to one to see it here.",
-      deployedHint: "Revoking removes only the credentials PiX deployed, and needs the workspace connected. Disabling the toggle stops future deployment but leaves already-deployed keys until you revoke them.",
+      deployedHint:
+        "Revoking removes only the credentials PiX deployed, and needs the workspace connected. Disabling the toggle stops future deployment but leaves already-deployed keys until you revoke them.",
       hostConnected: "Connected",
       hostOffline: "Not connected",
       pushedCount: "{n} providers deployed",
@@ -469,22 +502,27 @@ export const en = {
     },
     rows: {
       pixieSprite: "Floating companion",
-      pixieSpriteDesc: "Keep the animated Pixie floating on the window; click it to open the conversation, drag to move.",
+      pixieSpriteDesc:
+        "Keep the animated Pixie floating on the window; click it to open the conversation, drag to move.",
       pixieRestore: "Restore last conversation",
-      pixieRestoreDesc: "Off starts every launch from a fresh conversation. Past conversations stay on disk until cleared.",
+      pixieRestoreDesc:
+        "Off starts every launch from a fresh conversation. Past conversations stay on disk until cleared.",
       pixieDefaultModel: "Default model for new conversations",
       pixieDefaultModelDesc: "Applies to new Pixie conversations only; Pi's profile default stays untouched.",
       pixieSystemPrompt: "System prompt",
-      pixieSystemPromptDesc: "Customize the identity, rules and documentation guidance for new Pixie chats, or supply your own base prompt.",
+      pixieSystemPromptDesc:
+        "Customize the identity, rules and documentation guidance for new Pixie chats, or supply your own base prompt.",
       pixieWorkspace: "Workspace",
       pixieWorkspaceDesc: "Pixie conversations live in their own local directory.",
       pixieClear: "Clear conversations",
       pixieClearDesc: "Deletes every Pixie conversation on disk and starts fresh.",
       language: "Interface language",
       enterToSend: "Enter sends message",
-      enterToSendDesc: "On: Enter sends, Shift+Enter inserts a newline. Off: Enter inserts a newline, Ctrl/Cmd+Enter sends.",
+      enterToSendDesc:
+        "On: Enter sends, Shift+Enter inserts a newline. Off: Enter inserts a newline, Ctrl/Cmd+Enter sends.",
       openLinksInApp: "Open chat links inside PiX",
-      openLinksInAppDesc: "Web links open in the built-in Browser and local-file links open in Files; Ctrl/Cmd/middle-click on web links still opens the system browser.",
+      openLinksInAppDesc:
+        "Web links open in the built-in Browser and local-file links open in Files; Ctrl/Cmd/middle-click on web links still opens the system browser.",
       defaultProjectTrust: "Default project trust",
       defaultProjectTrustDesc: "Whether Pi asks before running commands in a new project.",
       installTelemetry: "Install telemetry",
@@ -495,14 +533,19 @@ export const en = {
       openLastSession: "Reopen last session on startup",
       openLastSessionDesc: "Automatically open the most recent session when PiX starts.",
       closeToTray: "Close to system tray",
-      closeToTrayDesc: "On (Windows/Linux): closing the window keeps PiX running in the system tray; restore or quit from the tray icon. Off: closing the window quits PiX.",
+      closeToTrayDesc:
+        "On (Windows/Linux): closing the window keeps PiX running in the system tray; restore or quit from the tray icon. Off: closing the window quits PiX.",
       preventSleepDuringTasks: "Prevent sleep while tasks are running",
       keepScreenOnDuringTasks: "Keep the screen on while tasks are running",
-      keepScreenOnDuringTasksDesc: "Keep the screen on and prevent automatic sleep while any task is running. Normal power settings resume when all tasks finish.",
-      preventSleepDuringTasksDesc: "Keep this computer awake while any task is running, allowing the screen to turn off. Normal sleep resumes when all tasks finish.",
-      preventSleepDuringTasksWindowsLimit: "Windows limitation: On laptops with Modern Standby running on battery (unplugged), Windows ends the wake request 5 minutes after the system sleep timeout expires, so tasks may pause. Connect to power for long tasks.",
+      keepScreenOnDuringTasksDesc:
+        "Keep the screen on and prevent automatic sleep while any task is running. Normal power settings resume when all tasks finish.",
+      preventSleepDuringTasksDesc:
+        "Keep this computer awake while any task is running, allowing the screen to turn off. Normal sleep resumes when all tasks finish.",
+      preventSleepDuringTasksWindowsLimit:
+        "Windows limitation: On laptops with Modern Standby running on battery (unplugged), Windows ends the wake request 5 minutes after the system sleep timeout expires, so tasks may pause. Connect to power for long tasks.",
       experimentalHistory: "Operation history (undo/redo)",
-      experimentalHistoryDesc: "Undo and redo management operations (pin, archive, rename, create) from a history panel. Experimental: behavior may change or be removed.",
+      experimentalHistoryDesc:
+        "Undo and redo management operations (pin, archive, rename, create) from a history panel. Experimental: behavior may change or be removed.",
       theme: "PiX theme",
       density: "PiX density",
       canvasDotGrid: "Canvas dot grid",
@@ -516,12 +559,15 @@ export const en = {
       enabledModels: "Model cycling patterns",
       enabledModelsDesc: "Add a provider/model ID or wildcard pattern. Press Enter to add it to model cycling.",
       sessionDir: "Session directory",
-      sessionDirDesc: "New sessions use ~/.pix/agent/sessions, grouped by project, when empty. Existing project .pi/sessions remain visible. Relative paths resolve from the project directory.",
+      sessionDirDesc:
+        "New sessions use ~/.pix/agent/sessions, grouped by project, when empty. Existing project .pi/sessions remain visible. Relative paths resolve from the project directory.",
       autoCompaction: "Automatic compaction",
       conversationArchiveModel: "Summary model",
-      conversationArchiveModelDesc: "Choose a separate model for session summaries, or follow the session model. Applies to new or changed content on this host; existing summaries are preserved.",
+      conversationArchiveModelDesc:
+        "Choose a separate model for session summaries, or follow the session model. Applies to new or changed content on this host; existing summaries are preserved.",
       conversationArchive: "Conversation tree summaries",
-      conversationArchiveDesc: "Summarize key branches automatically in the background. Applies immediately to open sessions on this host; turning it off cancels summaries without stopping agents or deleting existing files.",
+      conversationArchiveDesc:
+        "Summarize key branches automatically in the background. Applies immediately to open sessions on this host; turning it off cancels summaries without stopping agents or deleting existing files.",
       reserveTokens: "Reserve tokens",
       keepRecentTokens: "Keep recent tokens",
       branchSummaryReserve: "Branch summary reserve",
@@ -529,9 +575,11 @@ export const en = {
       outputStyle: "Content style",
       outputStyleProjectScope: "Using this project's override. Changes affect this project.",
       outputStyleGlobalScope: "Using global settings. Changes apply to projects without an override.",
-      outputStyleDesc: "Uses the selected skill for tone and presentation. Model default uses the model's own content style. PiX's file-link formatting rules always apply. Changes apply to new sessions or after the current session reloads.",
+      outputStyleDesc:
+        "Uses the selected skill for tone and presentation. Model default uses the model's own content style. PiX's file-link formatting rules always apply. Changes apply to new sessions or after the current session reloads.",
       steeringDelivery: "Steering delivery",
-      steeringDeliveryDesc: "Deliver running-task adjustments one at a time or all together before the next model response.",
+      steeringDeliveryDesc:
+        "Deliver running-task adjustments one at a time or all together before the next model response.",
       followUpDelivery: "Follow-up delivery",
       followUpDeliveryDesc: "Deliver queued messages one at a time or all together after the current task finishes.",
       transport: "Transport",
@@ -561,7 +609,8 @@ export const en = {
     saved: "Settings saved",
     defaultModelSet: "Default model: {model}",
     apiKeySaved: "API key saved for {name}",
-    credentialsSavedCatalogFailed: "Credentials saved, but models could not be refreshed. Click Refresh models to retry. {error}",
+    credentialsSavedCatalogFailed:
+      "Credentials saved, but models could not be refreshed. Click Refresh models to retry. {error}",
     signedIn: "{name} signed in",
     credentialsRemoved: "Stored credentials removed for {name}",
   },
@@ -569,7 +618,7 @@ export const en = {
     system: "System",
     session: "Follow session model",
     modelDefault: "Model default",
-    "eli5": "5-year-old boy",
+    eli5: "5-year-old boy",
     "i-have-adhd": "ADHD patient",
     light: "Light",
     dark: "Dark",
@@ -609,7 +658,8 @@ export const en = {
 
 export const zhCN: typeof en = {
   settings: {
-    mcpHint: "MCP：在会话所在主机编辑 ~/.pix/agent/mcp.json 或已信任项目的 .pi/mcp.json。运行 /reload 后，用 /mcp 查看状态、登录或重连。",
+    mcpHint:
+      "MCP：在会话所在主机编辑 ~/.pix/agent/mcp.json 或已信任项目的 .pi/mcp.json。运行 /reload 后，用 /mcp 查看状态、登录或重连。",
     preferences: "偏好设置",
     back: "返回工作台",
     resizeNav: "调整设置侧栏宽度",
@@ -671,7 +721,11 @@ export const zhCN: typeof en = {
     defaultModelHint: "新建会话时使用此模型。",
     modelTypeFilterLabel: "按类别筛选可用模型",
     modelTypes: { all: "全部模型", chat: "对话", image: "图像生成", classifier: "分类器" },
-    modelTypeHints: { chat: "用于对话与工具调用。", image: "通过 Codemode 生成或编辑图片。", classifier: "通过 Codemode 回答结构化判断问题。" },
+    modelTypeHints: {
+      chat: "用于对话与工具调用。",
+      image: "通过 Codemode 生成或编辑图片。",
+      classifier: "通过 Codemode 回答结构化判断问题。",
+    },
     nonChatModelHint: "在「默认工具」中加入 +codemode，再让助手使用此模型。",
     refreshModels: "刷新模型",
     refreshingModels: "正在刷新…",
@@ -733,7 +787,8 @@ export const zhCN: typeof en = {
       retry: "设置请求失败后的重试次数与等待时间。",
     },
     personasTitle: "Agent 提示词",
-    personasHint: "命名系统提示词，供默认人设段和输入框的人设选择器使用。应用到分支时会把全文快照进会话，之后在这里修改也不影响已跑过的轮次。",
+    personasHint:
+      "命名系统提示词，供默认人设段和输入框的人设选择器使用。应用到分支时会把全文快照进会话，之后在这里修改也不影响已跑过的轮次。",
     personaNew: "新建提示词",
     personaEdit: "编辑提示词",
     personaName: "名称",
@@ -747,7 +802,8 @@ export const zhCN: typeof en = {
     personaEmpty: "还没有 Agent 提示词",
     personaEmptyHint: "创建一个，即可用作默认人设段，或在输入框切换分支的系统提示词。",
     promptTitle: "系统提示词",
-    promptHint: "Pi 在你的消息前发送的完整内容，按段展示。人设、规则、文档可自定义——其余段落随会话的工具和项目文件动态生成。",
+    promptHint:
+      "Pi 在你的消息前发送的完整内容，按段展示。人设、规则、文档可自定义——其余段落随会话的工具和项目文件动态生成。",
     promptRefresh: "刷新预览",
     promptCustomized: "已自定义",
     promptDynamic: "动态",
@@ -759,7 +815,8 @@ export const zhCN: typeof en = {
     promptChoosePersona: "从 Agent 提示词选择",
     promptDefaultPersona: "默认人设",
     promptCustomPersona: "自定义人设",
-    promptChoosePersonaHint: "选择提示词后可编辑并保存为默认人设段；选择「默认人设」立即恢复。已有的分支人设仍优先生效。",
+    promptChoosePersonaHint:
+      "选择提示词后可编辑并保存为默认人设段；选择「默认人设」立即恢复。已有的分支人设仍优先生效。",
     promptLoading: "正在渲染系统提示词…",
     promptEmpty: "运行时返回了空的提示词。打开一个会话查看其实际提示词。",
     promptLoadFailed: "读取系统提示词失败：{message}",
@@ -783,7 +840,8 @@ export const zhCN: typeof en = {
     skillDescription: "描述",
     skillDescriptionPlaceholder: "技能描述/使用场景",
     skillBody: "指令",
-    skillTemplate: "# {name}\n\n## 什么时候用\n描述一下什么情况下应该让模型来用这个技能。\n\n## 步骤\n1. ...\n2. ...\n\n## 注意\n模型本来会猜错的地方。\n",
+    skillTemplate:
+      "# {name}\n\n## 什么时候用\n描述一下什么情况下应该让模型来用这个技能。\n\n## 步骤\n1. ...\n2. ...\n\n## 注意\n模型本来会猜错的地方。\n",
     skillBytes: "{used} / {max} KB",
     skillManualOnly: "仅手动调用",
     skillManualOnlyHint: "不进入模型提示词，仅可用 /skill:name 手动调用。",
@@ -881,7 +939,8 @@ export const zhCN: typeof en = {
     customMaxTokens: "最大输出 token 数",
     customReasoning: "支持推理",
     customImageInput: "支持图片输入",
-    customStorageHint: "模型保存在本机 ~/.pix/agent/models.json，API 密钥保存在 auth.json。高级兼容选项可在 models.json 中配置。",
+    customStorageHint:
+      "模型保存在本机 ~/.pix/agent/models.json，API 密钥保存在 auth.json。高级兼容选项可在 models.json 中配置。",
     customCancel: "取消",
     customModelSaved: "已添加自定义模型。如尚不可用，请配置服务商凭据。",
     credentialStorage: "凭据仅保存在本机",
@@ -919,7 +978,8 @@ export const zhCN: typeof en = {
     appearanceGroups: { interface: "界面", canvas: "画布", nodeCard: "节点卡片" },
     nodeCard: {
       showCommit: "在节点底部显示 Git commit",
-      description: "模型和思考等级固定显示。可选择其他常显信息并调整优先顺序，空间不足时优先展示靠前的项。悬浮卡片底部可查看完整明细。",
+      description:
+        "模型和思考等级固定显示。可选择其他常显信息并调整优先顺序，空间不足时优先展示靠前的项。悬浮卡片底部可查看完整明细。",
       fields: "按优先顺序排列的附加信息",
       reset: "恢复默认",
       moveUp: "上移{field}",
@@ -952,7 +1012,8 @@ export const zhCN: typeof en = {
       balanceConfigure: "配置余额查询",
       balanceStale: "当前显示上次成功查询的结果",
       balanceUpdated: "查询时间：{time}",
-      balanceQueryHint: "复用此供应商的登录信息。查询地址须与模型接口同源。字段用点分隔，例如 data.balance 或 balance_infos.0.total_balance。",
+      balanceQueryHint:
+        "复用此供应商的登录信息。查询地址须与模型接口同源。字段用点分隔，例如 data.balance 或 balance_infos.0.total_balance。",
       balanceUrl: "余额查询地址",
       balancePath: "余额字段",
       balanceCurrency: "币种（USD、CNY 等）",
@@ -1041,16 +1102,20 @@ export const zhCN: typeof en = {
       includesEstimated: "含估算 {v}",
       estimatedTip: "其中 {v} 按公开模型价格估算——这些回复服务方未上报费用。",
       subMark: "订阅",
-      subMarkTitle: "将该提供商标记为订阅/套餐计费（如 Coding Plan）：其费用不再计入任何汇总、也不会估算，token 仍正常统计。",
-      costSourceNote: "费用优先取服务方逐次回复上报的数值；未上报时按公开模型价格（LiteLLM）估算；无价格数据的模型仅统计 token。订阅/套餐计费的提供商可在模型表中标记，标记后费用不计入统计。",
+      subMarkTitle:
+        "将该提供商标记为订阅/套餐计费（如 Coding Plan）：其费用不再计入任何汇总、也不会估算，token 仍正常统计。",
+      costSourceNote:
+        "费用优先取服务方逐次回复上报的数值；未上报时按公开模型价格（LiteLLM）估算；无价格数据的模型仅统计 token。订阅/套餐计费的提供商可在模型表中标记，标记后费用不计入统计。",
     },
     remote: {
       deploy: "将模型凭据部署到远程主机",
       deployDesc: "连接远程主机时，把本机的模型 API key 与自定义模型推送过去，远程任务即可在 PiX 关闭后继续运行。",
-      deployHint: "仅同步 API key——OAuth 登录始终保留在本机。Key 会写入主机的 ~/.pix/agent/auth.json。服务器上已有的登录绝不会被删除，且只有经 PiX 授权启动的主机才会接受部署。",
+      deployHint:
+        "仅同步 API key——OAuth 登录始终保留在本机。Key 会写入主机的 ~/.pix/agent/auth.json。服务器上已有的登录绝不会被删除，且只有经 PiX 授权启动的主机才会接受部署。",
       deployedTitle: "已部署的凭据",
       deployedEmpty: "还没有记住的远程主机。连接一个之后会显示在这里。",
-      deployedHint: "撤回只移除 PiX 部署的凭据，且需要该工作区处于连接状态。关闭开关只停止后续部署，已部署的 key 需要撤回才会移除。",
+      deployedHint:
+        "撤回只移除 PiX 部署的凭据，且需要该工作区处于连接状态。关闭开关只停止后续部署，已部署的 key 需要撤回才会移除。",
       hostConnected: "已连接",
       hostOffline: "未连接",
       pushedCount: "已部署 {n} 个服务提供商",
@@ -1091,7 +1156,8 @@ export const zhCN: typeof en = {
       enterToSend: "Enter 发送消息",
       enterToSendDesc: "开启时 Enter 发送、Shift+Enter 换行；关闭时 Enter 换行、Ctrl/Cmd+Enter 发送。",
       openLinksInApp: "在 PiX 内打开聊天链接",
-      openLinksInAppDesc: "网页链接在内置浏览器打开、本地文件链接在文件面板打开；网页链接 Ctrl/Cmd 单击或中键仍用系统浏览器打开。",
+      openLinksInAppDesc:
+        "网页链接在内置浏览器打开、本地文件链接在文件面板打开；网页链接 Ctrl/Cmd 单击或中键仍用系统浏览器打开。",
       defaultProjectTrust: "默认项目信任",
       defaultProjectTrustDesc: "Pi 在新项目中运行命令前是否先询问。",
       installTelemetry: "安装遥测",
@@ -1102,14 +1168,17 @@ export const zhCN: typeof en = {
       openLastSession: "启动时重新打开上次会话",
       openLastSessionDesc: "PiX 启动时自动打开最近的会话。",
       closeToTray: "关闭时最小化到系统托盘",
-      closeToTrayDesc: "开启后（仅 Windows/Linux）：点击关闭按钮会将 PiX 隐藏到系统托盘继续运行，从托盘图标可恢复窗口或退出；关闭后点击关闭按钮直接退出 PiX。",
+      closeToTrayDesc:
+        "开启后（仅 Windows/Linux）：点击关闭按钮会将 PiX 隐藏到系统托盘继续运行，从托盘图标可恢复窗口或退出；关闭后点击关闭按钮直接退出 PiX。",
       preventSleepDuringTasks: "任务运行时防止电脑休眠",
       keepScreenOnDuringTasks: "任务运行时保持屏幕常亮",
       keepScreenOnDuringTasksDesc: "有任务运行时保持屏幕常亮并阻止电脑自动休眠；所有任务结束后恢复正常电源策略。",
       preventSleepDuringTasksDesc: "有任务运行时保持本机唤醒，允许屏幕熄灭；所有任务结束后恢复正常休眠。",
-      preventSleepDuringTasksWindowsLimit: "Windows 限制：支持现代待机（Modern Standby）的笔记本在未接电源、使用电池时，Windows 会在系统睡眠超时后 5 分钟终止防休眠请求，任务可能暂停。长任务建议连接电源。",
+      preventSleepDuringTasksWindowsLimit:
+        "Windows 限制：支持现代待机（Modern Standby）的笔记本在未接电源、使用电池时，Windows 会在系统睡眠超时后 5 分钟终止防休眠请求，任务可能暂停。长任务建议连接电源。",
       experimentalHistory: "操作历史（撤销/重做）",
-      experimentalHistoryDesc: "在历史面板中撤销/重做管理操作（置顶、归档、重命名、新建）。实验功能：行为可能变更或移除。",
+      experimentalHistoryDesc:
+        "在历史面板中撤销/重做管理操作（置顶、归档、重命名、新建）。实验功能：行为可能变更或移除。",
       theme: "PiX 主题",
       density: "PiX 界面密度",
       canvasDotGrid: "画布点阵背景",
@@ -1123,12 +1192,15 @@ export const zhCN: typeof en = {
       enabledModels: "模型轮换匹配模式",
       enabledModelsDesc: "输入提供商/模型 ID 或通配规则，按回车加入轮换。",
       sessionDir: "会话目录",
-      sessionDirDesc: "留空时新会话保存在 ~/.pix/agent/sessions 下，按项目分目录。项目中原有的 .pi/sessions 会话仍会显示。相对路径以项目目录为基准。",
+      sessionDirDesc:
+        "留空时新会话保存在 ~/.pix/agent/sessions 下，按项目分目录。项目中原有的 .pi/sessions 会话仍会显示。相对路径以项目目录为基准。",
       autoCompaction: "自动压缩",
       conversationArchiveModel: "摘要模型",
-      conversationArchiveModelDesc: "为会话摘要选择独立模型，或跟随会话模型。仅用于当前主机新增或内容变化的摘要，已有摘要保持不变。",
+      conversationArchiveModelDesc:
+        "为会话摘要选择独立模型，或跟随会话模型。仅用于当前主机新增或内容变化的摘要，已有摘要保持不变。",
       conversationArchive: "会话树摘要",
-      conversationArchiveDesc: "在后台自动总结关键分支。立即应用于当前主机已打开的会话；关闭会取消摘要任务，不停止 agent，也不删除已有摘要文件。",
+      conversationArchiveDesc:
+        "在后台自动总结关键分支。立即应用于当前主机已打开的会话；关闭会取消摘要任务，不停止 agent，也不删除已有摘要文件。",
       reserveTokens: "预留 token 数",
       keepRecentTokens: "保留最近 token 数",
       branchSummaryReserve: "分支摘要预留",
@@ -1136,7 +1208,8 @@ export const zhCN: typeof en = {
       outputStyle: "内容风格",
       outputStyleProjectScope: "当前使用此项目的覆盖设置；修改仅影响此项目。",
       outputStyleGlobalScope: "当前使用全局设置；修改影响未设置项目覆盖的项目。",
-      outputStyleDesc: "使用所选技能决定语气和表达方式；“模型默认”使用模型自带的内容风格。PiX 的文件链接格式规范始终保留。修改后在新会话或当前会话重载后生效。",
+      outputStyleDesc:
+        "使用所选技能决定语气和表达方式；“模型默认”使用模型自带的内容风格。PiX 的文件链接格式规范始终保留。修改后在新会话或当前会话重载后生效。",
       steeringDelivery: "Steering 消息投递",
       steeringDeliveryDesc: "在下一次模型回复前，逐条或一次投递全部调整当前任务的消息。",
       followUpDelivery: "Follow-up 消息投递",
@@ -1176,7 +1249,7 @@ export const zhCN: typeof en = {
     system: "跟随系统",
     session: "跟随会话模型",
     modelDefault: "模型默认",
-    "eli5": "5岁男孩",
+    eli5: "5岁男孩",
     "i-have-adhd": "ADHD患者",
     light: "浅色",
     dark: "深色",

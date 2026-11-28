@@ -2,7 +2,14 @@
 import { Pencil, Plus, RotateCcw, Save, Search, Trash2 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { SHORTCUTS, formatShortcut, shortcutBindings, shortcutConflict, type ShortcutId, type ShortcutOverrides } from "../../../shared/shortcuts";
+import {
+  SHORTCUTS,
+  formatShortcut,
+  shortcutBindings,
+  shortcutConflict,
+  type ShortcutId,
+  type ShortcutOverrides,
+} from "../../../shared/shortcuts";
 import Button from "../../components/ui/Button.vue";
 import Dialog from "../../components/ui/Dialog.vue";
 import EmptyState from "../../components/ui/EmptyState.vue";
@@ -22,9 +29,12 @@ const clone = (value: ShortcutOverrides = {}) => structuredClone(toRaw(value));
 const saved = ref(clone(settings.settings?.app.keyboardShortcuts));
 const draft = ref(clone(saved.value));
 const query = ref("");
-watch(() => props.highlightedPath, path => {
-  if (path?.startsWith("keyboardShortcuts.")) query.value = "";
-});
+watch(
+  () => props.highlightedPath,
+  (path) => {
+    if (path?.startsWith("keyboardShortcuts.")) query.value = "";
+  },
+);
 const busy = ref(false);
 const error = ref("");
 const leaveOpen = ref(false);
@@ -37,21 +47,41 @@ const fingerprint = (value: ShortcutOverrides) => JSON.stringify(SHORTCUTS.map((
 const dirty = computed(() => fingerprint(draft.value) !== fingerprint(saved.value));
 const filtered = computed(() => {
   const text = query.value.trim().toLowerCase();
-  return SHORTCUTS
-    // The shortcut id stays registered (persisted overrides reference ids),
-    // but a disabled experimental module advertises nothing.
-    .filter(({ id }) => id !== "history" || historyEnabled.value)
-    .filter(({ id }) => [t(`shortcuts.actions.${id}`), t(`shortcuts.descriptions.${id}`), ...shortcutBindings(id, draft.value).map(display)].join(" ").toLowerCase().includes(text));
+  return (
+    SHORTCUTS
+      // The shortcut id stays registered (persisted overrides reference ids),
+      // but a disabled experimental module advertises nothing.
+      .filter(({ id }) => id !== "history" || historyEnabled.value)
+      .filter(({ id }) =>
+        [
+          t(`shortcuts.actions.${id}`),
+          t(`shortcuts.descriptions.${id}`),
+          ...shortcutBindings(id, draft.value).map(display),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(text),
+      )
+  );
 });
 
-watch(() => settings.settings?.app.keyboardShortcuts, (value) => {
-  if (!dirty.value) draft.value = clone(value);
-  saved.value = clone(value);
-});
+watch(
+  () => settings.settings?.app.keyboardShortcuts,
+  (value) => {
+    if (!dirty.value) draft.value = clone(value);
+    saved.value = clone(value);
+  },
+);
 
 function conflictMessage(value: ShortcutOverrides) {
   const conflict = shortcutConflict(value);
-  return conflict ? t("shortcuts.conflict", { key: display(conflict.binding), first: t(`shortcuts.actions.${conflict.first}`), second: t(`shortcuts.actions.${conflict.second}`) }) : "";
+  return conflict
+    ? t("shortcuts.conflict", {
+        key: display(conflict.binding),
+        first: t(`shortcuts.actions.${conflict.first}`),
+        second: t(`shortcuts.actions.${conflict.second}`),
+      })
+    : "";
 }
 
 function proposedBinding() {
@@ -65,7 +95,9 @@ function proposedBinding() {
   return next;
 }
 
-const recordingError = computed(() => captureError.value || (candidate.value ? conflictMessage(proposedBinding()) : ""));
+const recordingError = computed(
+  () => captureError.value || (candidate.value ? conflictMessage(proposedBinding()) : ""),
+);
 
 function edit(id: ShortcutId, index = -1) {
   candidate.value = "";
@@ -77,7 +109,13 @@ function record(event: KeyboardEvent) {
   if (event.key === "Tab" || event.key === "Escape") return;
   event.preventDefault();
   event.stopPropagation();
-  if (event.repeat || event.isComposing || event.keyCode === 229 || ["Control", "Meta", "Alt", "Shift"].includes(event.key)) return;
+  if (
+    event.repeat ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    ["Control", "Meta", "Alt", "Shift"].includes(event.key)
+  )
+    return;
   candidate.value = captureShortcut(event) ?? "";
   captureError.value = candidate.value ? "" : t("shortcuts.invalid");
 }
@@ -145,7 +183,9 @@ function requestClose(): Promise<boolean> {
     return Promise.resolve(true);
   }
   leaveOpen.value = true;
-  closeRequest = new Promise(resolve => { resolveClose = resolve; });
+  closeRequest = new Promise((resolve) => {
+    resolveClose = resolve;
+  });
   return closeRequest;
 }
 
@@ -153,7 +193,9 @@ async function saveAndLeave() {
   if (await save()) finishClose(true);
 }
 
-function discardAndLeave() { finishClose(true); }
+function discardAndLeave() {
+  finishClose(true);
+}
 onBeforeUnmount(() => finishClose(false));
 
 defineExpose({ requestClose });
@@ -163,63 +205,200 @@ defineExpose({ requestClose });
   <section class="shortcut-settings" data-keyboard-shortcuts>
     <div class="settings-toolbar">
       <SearchField v-model="query" :placeholder="t('shortcuts.search')" :aria-label="t('shortcuts.search')" />
-      <Button variant="outline" :disabled="busy || !Object.keys(draft).length" data-shortcut-reset-all @click="reset()"><RotateCcw :size="15" />{{ t('shortcuts.resetAll') }}</Button>
-      <Button :disabled="busy || !dirty" data-shortcut-save @click="save"><Save :size="15" />{{ t(busy ? 'settings.saving' : 'common.save') }}</Button>
+      <Button variant="outline" :disabled="busy || !Object.keys(draft).length" data-shortcut-reset-all @click="reset()"
+        ><RotateCcw :size="15" />{{ t("shortcuts.resetAll") }}</Button
+      >
+      <Button :disabled="busy || !dirty" data-shortcut-save @click="save"
+        ><Save :size="15" />{{ t(busy ? "settings.saving" : "common.save") }}</Button
+      >
     </div>
-    <p class="shortcut-scope">{{ t('shortcuts.scope') }}</p>
+    <p class="shortcut-scope">{{ t("shortcuts.scope") }}</p>
     <div v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</div>
     <div class="settings-card shortcut-list" :aria-busy="busy">
-      <article v-for="{ id } in filtered" :key="id" class="setting-row shortcut-row" :class="{ 'is-highlighted': highlightedPath === `keyboardShortcuts.${id}` }" :data-setting-path="`keyboardShortcuts.${id}`" :data-shortcut="id">
-        <div class="shortcut-description"><strong>{{ t(`shortcuts.actions.${id}`) }}</strong><small>{{ t(`shortcuts.descriptions.${id}`) }}</small><span v-if="Object.hasOwn(draft, id)" class="shortcut-custom">{{ t('shortcuts.customized') }}</span></div>
+      <article
+        v-for="{ id } in filtered"
+        :key="id"
+        class="setting-row shortcut-row"
+        :class="{ 'is-highlighted': highlightedPath === `keyboardShortcuts.${id}` }"
+        :data-setting-path="`keyboardShortcuts.${id}`"
+        :data-shortcut="id"
+      >
+        <div class="shortcut-description">
+          <strong>{{ t(`shortcuts.actions.${id}`) }}</strong><small>{{ t(`shortcuts.descriptions.${id}`) }}</small
+          ><span v-if="Object.hasOwn(draft, id)" class="shortcut-custom">{{ t("shortcuts.customized") }}</span>
+        </div>
         <div class="shortcut-bindings">
           <div v-for="(binding, index) in shortcutBindings(id, draft)" :key="binding" class="shortcut-binding">
             <kbd>{{ display(binding) }}</kbd>
-            <Button variant="ghost" size="icon" :disabled="busy" data-shortcut-edit :aria-label="t('shortcuts.editBinding', { key: display(binding), action: t(`shortcuts.actions.${id}`) })" :title="t('shortcuts.edit')" @click="edit(id, index)"><Pencil :size="15" /></Button>
-            <Button variant="ghost" size="icon" :disabled="busy" data-shortcut-remove :aria-label="t('shortcuts.removeBinding', { key: display(binding), action: t(`shortcuts.actions.${id}`) })" :title="t('common.remove')" @click="remove(id, index)"><Trash2 :size="15" /></Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              :disabled="busy"
+              data-shortcut-edit
+              :aria-label="t('shortcuts.editBinding', { key: display(binding), action: t(`shortcuts.actions.${id}`) })"
+              :title="t('shortcuts.edit')"
+              @click="edit(id, index)"
+              ><Pencil :size="15"
+            /></Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              :disabled="busy"
+              data-shortcut-remove
+              :aria-label="
+                t('shortcuts.removeBinding', { key: display(binding), action: t(`shortcuts.actions.${id}`) })
+              "
+              :title="t('common.remove')"
+              @click="remove(id, index)"
+              ><Trash2 :size="15"
+            /></Button>
           </div>
-          <span v-if="!shortcutBindings(id, draft).length" class="shortcut-unassigned">{{ t('shortcuts.unassigned') }}</span>
+          <span v-if="!shortcutBindings(id, draft).length" class="shortcut-unassigned">{{
+            t("shortcuts.unassigned")
+          }}</span>
           <div class="shortcut-row-actions">
-            <Button variant="ghost" size="sm" :disabled="busy" data-shortcut-add :aria-label="t('shortcuts.addFor', { action: t(`shortcuts.actions.${id}`) })" @click="edit(id)"><Plus :size="14" />{{ t('shortcuts.add') }}</Button>
-            <Button v-if="Object.hasOwn(draft, id)" variant="ghost" size="sm" :disabled="busy" data-shortcut-reset @click="reset(id)"><RotateCcw :size="14" />{{ t('shortcuts.reset') }}</Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="busy"
+              data-shortcut-add
+              :aria-label="t('shortcuts.addFor', { action: t(`shortcuts.actions.${id}`) })"
+              @click="edit(id)"
+              ><Plus :size="14" />{{ t("shortcuts.add") }}</Button
+            >
+            <Button
+              v-if="Object.hasOwn(draft, id)"
+              variant="ghost"
+              size="sm"
+              :disabled="busy"
+              data-shortcut-reset
+              @click="reset(id)"
+              ><RotateCcw :size="14" />{{ t("shortcuts.reset") }}</Button
+            >
           </div>
         </div>
       </article>
       <EmptyState v-if="!filtered.length" :icon="Search" :title="t('shortcuts.noResults')" />
     </div>
-    <p class="shortcut-footnote" role="status">{{ t(dirty ? 'shortcuts.unsaved' : 'shortcuts.savedHint') }}</p>
+    <p class="shortcut-footnote" role="status">{{ t(dirty ? "shortcuts.unsaved" : "shortcuts.savedHint") }}</p>
 
-    <Dialog v-if="editing" size="sm" class="shortcut-dialog" data-shortcut-recording :title="t('shortcuts.recordTitle')"
-      :description="`${t(`shortcuts.actions.${editing.id}`)} · ${t('shortcuts.recordHint')}`" close-on-outside
-      @open-auto-focus.prevent="nextTick(() => recorder?.focus())" @cancel="editing = undefined">
-      <div ref="recorder" tabindex="0" class="shortcut-recorder" :aria-label="t('shortcuts.recordHint')" @keydown="record"><kbd v-if="candidate">{{ display(candidate) }}</kbd><span v-else>{{ t('shortcuts.pressKeys') }}</span></div>
+    <Dialog
+      v-if="editing"
+      size="sm"
+      class="shortcut-dialog"
+      data-shortcut-recording
+      :title="t('shortcuts.recordTitle')"
+      :description="`${t(`shortcuts.actions.${editing.id}`)} · ${t('shortcuts.recordHint')}`"
+      close-on-outside
+      @open-auto-focus.prevent="nextTick(() => recorder?.focus())"
+      @cancel="editing = undefined"
+    >
+      <div
+        ref="recorder"
+        tabindex="0"
+        class="shortcut-recorder"
+        :aria-label="t('shortcuts.recordHint')"
+        @keydown="record"
+      >
+        <kbd v-if="candidate">{{ display(candidate) }}</kbd><span v-else>{{ t("shortcuts.pressKeys") }}</span>
+      </div>
       <div v-if="recordingError" class="ui-callout is-danger" role="alert">{{ recordingError }}</div>
       <template #footer>
-        <Button variant="outline" @click="editing = undefined">{{ t('common.cancel') }}</Button>
-        <Button :disabled="!candidate || !!recordingError" data-shortcut-confirm @click="confirmBinding">{{ t('shortcuts.confirm') }}</Button>
+        <Button variant="outline" @click="editing = undefined">{{ t("common.cancel") }}</Button>
+        <Button :disabled="!candidate || !!recordingError" data-shortcut-confirm @click="confirmBinding">{{
+          t("shortcuts.confirm")
+        }}</Button>
       </template>
     </Dialog>
-    <Dialog v-if="leaveOpen" size="sm" class="shortcut-dialog" :title="t('shortcuts.leaveTitle')" :description="t('shortcuts.leaveHint')"
-      :aria-busy="busy" :busy="busy" close-on-outside @cancel="finishClose(false)">
+    <Dialog
+      v-if="leaveOpen"
+      size="sm"
+      class="shortcut-dialog"
+      :title="t('shortcuts.leaveTitle')"
+      :description="t('shortcuts.leaveHint')"
+      :aria-busy="busy"
+      :busy="busy"
+      close-on-outside
+      @cancel="finishClose(false)"
+    >
       <div v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</div>
       <template #footer>
-        <Button variant="outline" :disabled="busy" @click="finishClose(false)">{{ t('common.cancel') }}</Button>
-        <Button variant="ghost" :disabled="busy" data-shortcut-discard @click="discardAndLeave">{{ t('shortcuts.discard') }}</Button>
-        <Button :disabled="busy" data-shortcut-save-leave @click="saveAndLeave">{{ t(busy ? 'settings.saving' : 'shortcuts.saveLeave') }}</Button>
+        <Button variant="outline" :disabled="busy" @click="finishClose(false)">{{ t("common.cancel") }}</Button>
+        <Button variant="ghost" :disabled="busy" data-shortcut-discard @click="discardAndLeave">{{
+          t("shortcuts.discard")
+        }}</Button>
+        <Button :disabled="busy" data-shortcut-save-leave @click="saveAndLeave">{{
+          t(busy ? "settings.saving" : "shortcuts.saveLeave")
+        }}</Button>
       </template>
     </Dialog>
   </section>
 </template>
 
 <style scoped>
-.shortcut-scope, .shortcut-footnote { margin: 14px 0 20px; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.7; }
-.shortcut-row { --setting-control-max-width: 320px; }
-.shortcut-row:last-child { border-bottom: 0; }
-.shortcut-description { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
-.shortcut-description strong { font-size: var(--font-size-ui); font-weight: 600; }
-.shortcut-description small, .shortcut-unassigned { color: var(--muted); font-size: var(--font-size-ui); line-height: 1.6; }
-.shortcut-custom { color: var(--accent-strong); font-size: var(--font-size-caption); }
-.shortcut-bindings { display: grid; gap: 4px; justify-items: start; }
-.shortcut-binding, .shortcut-row-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-kbd { padding: 4px 11px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface-subtle); color: var(--text); font: 12px/1.5 var(--font-mono, monospace); overflow-wrap: anywhere; }
-.shortcut-recorder { display: flex; align-items: center; justify-content: center; min-height: 95px; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--muted); font-size: var(--font-size-ui); }
+.shortcut-scope,
+.shortcut-footnote {
+  margin: 14px 0 20px;
+  color: var(--muted);
+  font-size: var(--font-size-ui);
+  line-height: 1.7;
+}
+.shortcut-row {
+  --setting-control-max-width: 320px;
+}
+.shortcut-row:last-child {
+  border-bottom: 0;
+}
+.shortcut-description {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+.shortcut-description strong {
+  font-size: var(--font-size-ui);
+  font-weight: 600;
+}
+.shortcut-description small,
+.shortcut-unassigned {
+  color: var(--muted);
+  font-size: var(--font-size-ui);
+  line-height: 1.6;
+}
+.shortcut-custom {
+  color: var(--accent-strong);
+  font-size: var(--font-size-caption);
+}
+.shortcut-bindings {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.shortcut-binding,
+.shortcut-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+kbd {
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono, monospace);
+  overflow-wrap: anywhere;
+}
+.shortcut-recorder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 95px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: var(--font-size-ui);
+}
 </style>

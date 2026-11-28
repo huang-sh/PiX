@@ -42,7 +42,9 @@ describe("HistoryPanel", () => {
   let wrapper: ReturnType<typeof mount<HistoryPanel>>;
   let h: HistoryMod;
 
-  beforeEach(() => { vi.useFakeTimers(); });
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
 
   afterEach(async () => {
     wrapper?.unmount();
@@ -108,9 +110,7 @@ describe("HistoryPanel", () => {
     await h.undoSteps(1);
     // cursor=1: B undone, A applied → one "Current position" separator
     expect(wrapper.findAll(".history-separator")).toHaveLength(1);
-    expect(wrapper.get(".history-separator-text").text()).toBe(
-      i18n.global.t("history.panel.currentPosition"),
-    );
+    expect(wrapper.get(".history-separator-text").text()).toBe(i18n.global.t("history.panel.currentPosition"));
   });
 
   it("clicking an applied undoable row calls undo and moves the cursor", async () => {
@@ -166,8 +166,13 @@ describe("HistoryPanel", () => {
     vi.useFakeTimers();
     h = await boot();
     let release!: () => void;
-    const gateP = new Promise<void>((resolve) => { release = resolve; });
-    trackEntry(h, "pin", "A", true, async () => { await gateP; return true; });
+    const gateP = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    trackEntry(h, "pin", "A", true, async () => {
+      await gateP;
+      return true;
+    });
     expect(h.history.cursor).toBe(1);
 
     // Start the undo walk; entry.undo suspends at gateP, leaving busy=true.
@@ -255,8 +260,6 @@ describe("HistoryPanel", () => {
     mountPanel();
 
     const meta = wrapper.get(".history-panel-meta").text();
-    expect(meta).toBe(
-      i18n.global.t("history.panel.meta", { n: 3, depth: 3 }),
-    );
+    expect(meta).toBe(i18n.global.t("history.panel.meta", { n: 3, depth: 3 }));
   });
 });

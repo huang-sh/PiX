@@ -72,7 +72,9 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   const draft = ref<SettingsBundle>();
   const saveStatus = ref<"idle" | "saving" | "saved">("idle");
   const highlightedSetting = ref<{ category: string; path: string }>();
-  const highlightedPath = computed(() => highlightedSetting.value?.category === layout.settingsCategory ? highlightedSetting.value?.path : undefined);
+  const highlightedPath = computed(() =>
+    highlightedSetting.value?.category === layout.settingsCategory ? highlightedSetting.value?.path : undefined,
+  );
   const pendingEdits = shallowReactive(new Map<string, () => void>());
 
   function flushPendingEdits() {
@@ -150,78 +152,436 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
     switch (category) {
       case "general":
         return [
-          { path: "language", label: "settings.rows.language", scope: "app", type: "select", options: ["system", "zh-CN", "en"] },
-          { path: "enterToSend", label: "settings.rows.enterToSend", scope: "app", type: "check", fallback: true, description: "settings.rows.enterToSendDesc" },
-          { path: "openLinksInApp", label: "settings.rows.openLinksInApp", scope: "app", type: "check", fallback: true, description: "settings.rows.openLinksInAppDesc" },
-          { path: "defaultProjectTrust", label: "settings.rows.defaultProjectTrust", scope: "global", type: "select", control: "segmented", options: ["ask", "always", "never"], fallback: "ask", description: "settings.rows.defaultProjectTrustDesc" },
-          { path: "enableInstallTelemetry", label: "settings.rows.installTelemetry", scope: "global", type: "check", fallback: true, description: "settings.rows.installTelemetryDesc" },
-          { path: "warnings.anthropicExtraUsage", label: "settings.rows.anthropicWarnings", scope: "global", type: "check", fallback: true },
-          { path: "confirmDestructiveActions", label: "settings.rows.confirmDestructive", scope: "app", type: "check", description: "settings.rows.confirmDestructiveDesc" },
-          { path: "openLastSessionOnStartup", label: "settings.rows.openLastSession", scope: "app", type: "check", fallback: false, description: "settings.rows.openLastSessionDesc" },
-          { path: "closeToTray", label: "settings.rows.closeToTray", scope: "app", type: "check", fallback: true, description: "settings.rows.closeToTrayDesc" },
-          { path: "preventSleepDuringTasks", label: "settings.rows.preventSleepDuringTasks", scope: "app", type: "check", fallback: true, description: "settings.rows.preventSleepDuringTasksDesc" },
-          { path: "keepScreenOnDuringTasks", label: "settings.rows.keepScreenOnDuringTasks", scope: "app", type: "check", fallback: false, description: "settings.rows.keepScreenOnDuringTasksDesc" },
+          {
+            path: "language",
+            label: "settings.rows.language",
+            scope: "app",
+            type: "select",
+            options: ["system", "zh-CN", "en"],
+          },
+          {
+            path: "enterToSend",
+            label: "settings.rows.enterToSend",
+            scope: "app",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.enterToSendDesc",
+          },
+          {
+            path: "openLinksInApp",
+            label: "settings.rows.openLinksInApp",
+            scope: "app",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.openLinksInAppDesc",
+          },
+          {
+            path: "defaultProjectTrust",
+            label: "settings.rows.defaultProjectTrust",
+            scope: "global",
+            type: "select",
+            control: "segmented",
+            options: ["ask", "always", "never"],
+            fallback: "ask",
+            description: "settings.rows.defaultProjectTrustDesc",
+          },
+          {
+            path: "enableInstallTelemetry",
+            label: "settings.rows.installTelemetry",
+            scope: "global",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.installTelemetryDesc",
+          },
+          {
+            path: "warnings.anthropicExtraUsage",
+            label: "settings.rows.anthropicWarnings",
+            scope: "global",
+            type: "check",
+            fallback: true,
+          },
+          {
+            path: "confirmDestructiveActions",
+            label: "settings.rows.confirmDestructive",
+            scope: "app",
+            type: "check",
+            description: "settings.rows.confirmDestructiveDesc",
+          },
+          {
+            path: "openLastSessionOnStartup",
+            label: "settings.rows.openLastSession",
+            scope: "app",
+            type: "check",
+            fallback: false,
+            description: "settings.rows.openLastSessionDesc",
+          },
+          {
+            path: "closeToTray",
+            label: "settings.rows.closeToTray",
+            scope: "app",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.closeToTrayDesc",
+          },
+          {
+            path: "preventSleepDuringTasks",
+            label: "settings.rows.preventSleepDuringTasks",
+            scope: "app",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.preventSleepDuringTasksDesc",
+          },
+          {
+            path: "keepScreenOnDuringTasks",
+            label: "settings.rows.keepScreenOnDuringTasks",
+            scope: "app",
+            type: "check",
+            fallback: false,
+            description: "settings.rows.keepScreenOnDuringTasksDesc",
+          },
         ];
       case "appearance":
         return [
-          { path: "theme", label: "settings.rows.theme", scope: "app", group: "interface", type: "select", control: "theme", options: ["system", ...THEME_IDS] },
-          { path: "density", label: "settings.rows.density", scope: "app", group: "interface", type: "select", control: "segmented", options: ["comfortable", "compact"] },
-          { path: "canvasDotGrid", label: "settings.rows.canvasDotGrid", scope: "app", group: "canvas", type: "check", fallback: true, description: "settings.rows.canvasDotGridDesc" },
-          { path: "canvasDotGridSpacing", label: "settings.rows.canvasDotGridSpacing", scope: "app", group: "canvas", type: "number", control: "slider", fallback: 24, min: 8, max: 96, unit: "px", description: "settings.rows.canvasDotGridSpacingDesc" },
-          { path: "canvasDotGridDotSize", label: "settings.rows.canvasDotGridDotSize", scope: "app", group: "canvas", type: "number", control: "slider", fallback: 4, min: 1, max: 6, unit: "px", description: "settings.rows.canvasDotGridDotSizeDesc" },
+          {
+            path: "theme",
+            label: "settings.rows.theme",
+            scope: "app",
+            group: "interface",
+            type: "select",
+            control: "theme",
+            options: ["system", ...THEME_IDS],
+          },
+          {
+            path: "density",
+            label: "settings.rows.density",
+            scope: "app",
+            group: "interface",
+            type: "select",
+            control: "segmented",
+            options: ["comfortable", "compact"],
+          },
+          {
+            path: "canvasDotGrid",
+            label: "settings.rows.canvasDotGrid",
+            scope: "app",
+            group: "canvas",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.canvasDotGridDesc",
+          },
+          {
+            path: "canvasDotGridSpacing",
+            label: "settings.rows.canvasDotGridSpacing",
+            scope: "app",
+            group: "canvas",
+            type: "number",
+            control: "slider",
+            fallback: 24,
+            min: 8,
+            max: 96,
+            unit: "px",
+            description: "settings.rows.canvasDotGridSpacingDesc",
+          },
+          {
+            path: "canvasDotGridDotSize",
+            label: "settings.rows.canvasDotGridDotSize",
+            scope: "app",
+            group: "canvas",
+            type: "number",
+            control: "slider",
+            fallback: 4,
+            min: 1,
+            max: 6,
+            unit: "px",
+            description: "settings.rows.canvasDotGridDotSizeDesc",
+          },
         ];
       case "models":
         return [
-          { path: "defaultThinkingLevel", label: "settings.rows.defaultThinkingLevel", scope: "global", type: "select", options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], fallback: "medium", description: "settings.rows.defaultThinkingLevelDesc" },
-          { path: "enabledModels", label: "settings.rows.enabledModels", scope: "global", type: "tags", fallback: [], placeholder: "openai/*", description: "settings.rows.enabledModelsDesc" },
+          {
+            path: "defaultThinkingLevel",
+            label: "settings.rows.defaultThinkingLevel",
+            scope: "global",
+            type: "select",
+            options: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+            fallback: "medium",
+            description: "settings.rows.defaultThinkingLevelDesc",
+          },
+          {
+            path: "enabledModels",
+            label: "settings.rows.enabledModels",
+            scope: "global",
+            type: "tags",
+            fallback: [],
+            placeholder: "openai/*",
+            description: "settings.rows.enabledModelsDesc",
+          },
         ];
       case "sessions":
         return [
-          { path: "conversationArchive.enabled", label: "settings.rows.conversationArchive", scope: "global", type: "check", fallback: true, description: "settings.rows.conversationArchiveDesc" },
-          { path: "conversationArchive.model", label: "settings.rows.conversationArchiveModel", scope: "global", type: "select", options: ["session", ...session.models.filter(model => !model.type || model.type === "chat").map(model => `${model.provider}/${model.id}`)], fallback: "session", description: "settings.rows.conversationArchiveModelDesc" },
-          { path: "sessionDir", label: "settings.rows.sessionDir", scope: "project", placeholder: "~/.pix/agent/sessions/…", description: "settings.rows.sessionDirDesc" },
-          { path: "compaction.enabled", label: "settings.rows.autoCompaction", scope: "global", type: "check", fallback: true },
-          { path: "compaction.reserveTokens", label: "settings.rows.reserveTokens", scope: "global", type: "number", fallback: 16384, unit: "tokens", step: 1024 },
-          { path: "compaction.keepRecentTokens", label: "settings.rows.keepRecentTokens", scope: "global", type: "number", fallback: 20000, unit: "tokens", step: 1024 },
-          { path: "branchSummary.reserveTokens", label: "settings.rows.branchSummaryReserve", scope: "global", type: "number", fallback: 16384, unit: "tokens", step: 1024 },
-          { path: "branchSummary.skipPrompt", label: "settings.rows.skipBranchSummary", scope: "global", type: "check", fallback: false },
+          {
+            path: "conversationArchive.enabled",
+            label: "settings.rows.conversationArchive",
+            scope: "global",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.conversationArchiveDesc",
+          },
+          {
+            path: "conversationArchive.model",
+            label: "settings.rows.conversationArchiveModel",
+            scope: "global",
+            type: "select",
+            options: [
+              "session",
+              ...session.models
+                .filter((model) => !model.type || model.type === "chat")
+                .map((model) => `${model.provider}/${model.id}`),
+            ],
+            fallback: "session",
+            description: "settings.rows.conversationArchiveModelDesc",
+          },
+          {
+            path: "sessionDir",
+            label: "settings.rows.sessionDir",
+            scope: "project",
+            placeholder: "~/.pix/agent/sessions/…",
+            description: "settings.rows.sessionDirDesc",
+          },
+          {
+            path: "compaction.enabled",
+            label: "settings.rows.autoCompaction",
+            scope: "global",
+            type: "check",
+            fallback: true,
+          },
+          {
+            path: "compaction.reserveTokens",
+            label: "settings.rows.reserveTokens",
+            scope: "global",
+            type: "number",
+            fallback: 16384,
+            unit: "tokens",
+            step: 1024,
+          },
+          {
+            path: "compaction.keepRecentTokens",
+            label: "settings.rows.keepRecentTokens",
+            scope: "global",
+            type: "number",
+            fallback: 20000,
+            unit: "tokens",
+            step: 1024,
+          },
+          {
+            path: "branchSummary.reserveTokens",
+            label: "settings.rows.branchSummaryReserve",
+            scope: "global",
+            type: "number",
+            fallback: 16384,
+            unit: "tokens",
+            step: 1024,
+          },
+          {
+            path: "branchSummary.skipPrompt",
+            label: "settings.rows.skipBranchSummary",
+            scope: "global",
+            type: "check",
+            fallback: false,
+          },
         ];
       case "experimental":
         return [
-          { path: "experimentalHistory", label: "settings.rows.experimentalHistory", scope: "app", type: "check", fallback: false, description: "settings.rows.experimentalHistoryDesc" },
+          {
+            path: "experimentalHistory",
+            label: "settings.rows.experimentalHistory",
+            scope: "app",
+            type: "check",
+            fallback: false,
+            description: "settings.rows.experimentalHistoryDesc",
+          },
         ];
       case "agent":
         return [
           // Match the runtime's project-over-global resolution, including a
           // blank project value that explicitly selects the model's own style.
-          { path: "outputStyle", label: "settings.rows.outputStyle", scope: draft.value?.piProject.outputStyle != null ? "project" : "global", group: "prompts", type: "select", options: ["", ...(outputStyleSkills?.value ?? [])], fallback: "", description: "settings.rows.outputStyleDesc" },
-          { path: "steeringMode", label: "settings.rows.steeringDelivery", scope: "global", group: "queue", type: "select", control: "segmented", options: ["one-at-a-time", "all"], fallback: "one-at-a-time", description: "settings.rows.steeringDeliveryDesc" },
-          { path: "followUpMode", label: "settings.rows.followUpDelivery", scope: "global", group: "queue", type: "select", control: "segmented", options: ["one-at-a-time", "all"], fallback: "one-at-a-time", description: "settings.rows.followUpDeliveryDesc" },
-          { path: "transport", label: "settings.rows.transport", scope: "global", group: "connection", type: "select", options: ["auto", "sse", "websocket", "websocket-cached"], fallback: "auto" },
-          { path: "httpIdleTimeoutMs", label: "settings.rows.httpIdleTimeout", scope: "global", group: "connection", type: "select", options: ["30000", "60000", "120000", "300000", "0"], fallback: 300000 },
-          { path: "retry.enabled", label: "settings.rows.autoRetry", scope: "global", group: "retry", type: "check", fallback: true },
-          { path: "retry.maxRetries", label: "settings.rows.maxRetries", scope: "global", group: "retry", type: "number", fallback: 3 },
-          { path: "retry.baseDelayMs", label: "settings.rows.retryBaseDelay", scope: "global", group: "retry", type: "number", fallback: 1000, unit: "ms", step: 100 },
-          { path: "retry.maxDelayMs", label: "settings.rows.retryMaxDelay", scope: "global", group: "retry", type: "number", fallback: 60000, unit: "ms", step: 1000 },
-          { path: "retry.providerRetryTimeoutMs", label: "settings.rows.providerRetryTimeout", scope: "global", group: "retry", type: "number", fallback: 120000, unit: "ms", step: 1000 },
-          { path: "retry.providerMaxRetries", label: "settings.rows.providerMaxRetries", scope: "global", group: "retry", type: "number", fallback: 5 },
+          {
+            path: "outputStyle",
+            label: "settings.rows.outputStyle",
+            scope: draft.value?.piProject.outputStyle != null ? "project" : "global",
+            group: "prompts",
+            type: "select",
+            options: ["", ...(outputStyleSkills?.value ?? [])],
+            fallback: "",
+            description: "settings.rows.outputStyleDesc",
+          },
+          {
+            path: "steeringMode",
+            label: "settings.rows.steeringDelivery",
+            scope: "global",
+            group: "queue",
+            type: "select",
+            control: "segmented",
+            options: ["one-at-a-time", "all"],
+            fallback: "one-at-a-time",
+            description: "settings.rows.steeringDeliveryDesc",
+          },
+          {
+            path: "followUpMode",
+            label: "settings.rows.followUpDelivery",
+            scope: "global",
+            group: "queue",
+            type: "select",
+            control: "segmented",
+            options: ["one-at-a-time", "all"],
+            fallback: "one-at-a-time",
+            description: "settings.rows.followUpDeliveryDesc",
+          },
+          {
+            path: "transport",
+            label: "settings.rows.transport",
+            scope: "global",
+            group: "connection",
+            type: "select",
+            options: ["auto", "sse", "websocket", "websocket-cached"],
+            fallback: "auto",
+          },
+          {
+            path: "httpIdleTimeoutMs",
+            label: "settings.rows.httpIdleTimeout",
+            scope: "global",
+            group: "connection",
+            type: "select",
+            options: ["30000", "60000", "120000", "300000", "0"],
+            fallback: 300000,
+          },
+          {
+            path: "retry.enabled",
+            label: "settings.rows.autoRetry",
+            scope: "global",
+            group: "retry",
+            type: "check",
+            fallback: true,
+          },
+          {
+            path: "retry.maxRetries",
+            label: "settings.rows.maxRetries",
+            scope: "global",
+            group: "retry",
+            type: "number",
+            fallback: 3,
+          },
+          {
+            path: "retry.baseDelayMs",
+            label: "settings.rows.retryBaseDelay",
+            scope: "global",
+            group: "retry",
+            type: "number",
+            fallback: 1000,
+            unit: "ms",
+            step: 100,
+          },
+          {
+            path: "retry.maxDelayMs",
+            label: "settings.rows.retryMaxDelay",
+            scope: "global",
+            group: "retry",
+            type: "number",
+            fallback: 60000,
+            unit: "ms",
+            step: 1000,
+          },
+          {
+            path: "retry.providerRetryTimeoutMs",
+            label: "settings.rows.providerRetryTimeout",
+            scope: "global",
+            group: "retry",
+            type: "number",
+            fallback: 120000,
+            unit: "ms",
+            step: 1000,
+          },
+          {
+            path: "retry.providerMaxRetries",
+            label: "settings.rows.providerMaxRetries",
+            scope: "global",
+            group: "retry",
+            type: "number",
+            fallback: 5,
+          },
         ];
       case "tools":
         return [
-          { path: "defaultTools", label: "settings.rows.defaultTools", scope: "project", type: "tools", fallback: defaultToolsFallback, description: "settings.rows.defaultToolsDesc" },
-          { path: "codemode.mode", label: "settings.rows.codemodeMode", scope: "project", type: "select", control: "segmented", options: ["on", "only"], fallback: "on", description: "settings.rows.codemodeModeDesc" },
-          { path: "images.autoResize", label: "settings.rows.resizeImages", scope: "global", type: "check", fallback: true },
-          { path: "images.blockImages", label: "settings.rows.blockImages", scope: "global", type: "check", fallback: false },
-          { path: "enableSkillCommands", label: "settings.rows.skillCommands", scope: "global", type: "check", fallback: true, description: "settings.rows.skillCommandsDesc" },
+          {
+            path: "defaultTools",
+            label: "settings.rows.defaultTools",
+            scope: "project",
+            type: "tools",
+            fallback: defaultToolsFallback,
+            description: "settings.rows.defaultToolsDesc",
+          },
+          {
+            path: "codemode.mode",
+            label: "settings.rows.codemodeMode",
+            scope: "project",
+            type: "select",
+            control: "segmented",
+            options: ["on", "only"],
+            fallback: "on",
+            description: "settings.rows.codemodeModeDesc",
+          },
+          {
+            path: "images.autoResize",
+            label: "settings.rows.resizeImages",
+            scope: "global",
+            type: "check",
+            fallback: true,
+          },
+          {
+            path: "images.blockImages",
+            label: "settings.rows.blockImages",
+            scope: "global",
+            type: "check",
+            fallback: false,
+          },
+          {
+            path: "enableSkillCommands",
+            label: "settings.rows.skillCommands",
+            scope: "global",
+            type: "check",
+            fallback: true,
+            description: "settings.rows.skillCommandsDesc",
+          },
         ];
       case "shell":
         return [
           { path: "shellPath", label: "settings.rows.shellPath", scope: "global" },
           { path: "shellCommandPrefix", label: "settings.rows.commandPrefix", scope: "global" },
-          { path: "externalEditor", label: "settings.rows.externalEditor", scope: "global", placeholder: "code --wait" },
-          { path: "npmCommand", label: "settings.rows.packageCommand", scope: "global", type: "tags", fallback: [], placeholder: "pnpm", description: "settings.rows.packageCommandDesc" },
+          {
+            path: "externalEditor",
+            label: "settings.rows.externalEditor",
+            scope: "global",
+            placeholder: "code --wait",
+          },
+          {
+            path: "npmCommand",
+            label: "settings.rows.packageCommand",
+            scope: "global",
+            type: "tags",
+            fallback: [],
+            placeholder: "pnpm",
+            description: "settings.rows.packageCommandDesc",
+          },
           { path: "httpProxy", label: "settings.rows.httpProxy", scope: "global" },
-          { path: "websocketConnectTimeoutMs", label: "settings.rows.websocketTimeout", scope: "global", type: "number", fallback: 10000, unit: "ms", step: 1000 },
+          {
+            path: "websocketConnectTimeoutMs",
+            label: "settings.rows.websocketTimeout",
+            scope: "global",
+            type: "number",
+            fallback: 10000,
+            unit: "ms",
+            step: 1000,
+          },
         ];
       default:
         return [];
@@ -231,8 +591,8 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   const rows = computed<Row[]>(() => rowsForCategory(layout.settingsCategory));
 
   const searchableRows = computed<SearchableSetting[]>(() => [
-    ...SEARCHABLE_CATEGORIES.flatMap(category =>
-      rowsForCategory(category).map(row => ({
+    ...SEARCHABLE_CATEGORIES.flatMap((category) =>
+      rowsForCategory(category).map((row) => ({
         category,
         path: row.path,
         label: row.label,
@@ -240,19 +600,61 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
       })),
     ),
     ...SHORTCUTS.filter(({ id }) => id !== "history" || historyEnabled.value).map(({ id }) => ({
-      category: "shortcuts", path: `keyboardShortcuts.${id}`, label: `shortcuts.actions.${id}`, description: `shortcuts.descriptions.${id}`,
+      category: "shortcuts",
+      path: `keyboardShortcuts.${id}`,
+      label: `shortcuts.actions.${id}`,
+      description: `shortcuts.descriptions.${id}`,
     })),
     { category: "usage", path: "usage.balanceQueries", label: "settings.usage.tabs.balances" },
-    { category: "appearance", path: "nodeCardFields", label: "settings.appearanceGroups.nodeCard", description: "settings.nodeCard.description" },
-    ...OPTIONAL_NODE_CARD_FIELDS.map(field => ({ category: "appearance", path: `nodeCardFields.${field}`, label: `graph.nodeInfo.${field}` })),
+    {
+      category: "appearance",
+      path: "nodeCardFields",
+      label: "settings.appearanceGroups.nodeCard",
+      description: "settings.nodeCard.description",
+    },
+    ...OPTIONAL_NODE_CARD_FIELDS.map((field) => ({
+      category: "appearance",
+      path: `nodeCardFields.${field}`,
+      label: `graph.nodeInfo.${field}`,
+    })),
     { category: "appearance", path: "nodeCardShowCommit", label: "settings.nodeCard.showCommit" },
     { category: "agent", path: "personas", label: "settings.personasTitle", description: "settings.personasHint" },
-    { category: "agent", path: "systemPromptCustomization", label: "settings.promptTitle", description: "settings.promptHint" },
-    { category: "pixie", path: "pixie.sprite", label: "settings.rows.pixieSprite", description: "settings.rows.pixieSpriteDesc" },
-    { category: "pixie", path: "pixie.restoreLastConversation", label: "settings.rows.pixieRestore", description: "settings.rows.pixieRestoreDesc" },
-    { category: "pixie", path: "pixie.defaultModel", label: "settings.rows.pixieDefaultModel", description: "settings.rows.pixieDefaultModelDesc" },
-    { category: "pixie", path: "pixie.prompt", label: "settings.rows.pixieSystemPrompt", description: "settings.rows.pixieSystemPromptDesc" },
-    { category: "remote", path: "deployModelCredentialsToRemote", label: "settings.remote.deploy", description: "settings.remote.deployDesc" },
+    {
+      category: "agent",
+      path: "systemPromptCustomization",
+      label: "settings.promptTitle",
+      description: "settings.promptHint",
+    },
+    {
+      category: "pixie",
+      path: "pixie.sprite",
+      label: "settings.rows.pixieSprite",
+      description: "settings.rows.pixieSpriteDesc",
+    },
+    {
+      category: "pixie",
+      path: "pixie.restoreLastConversation",
+      label: "settings.rows.pixieRestore",
+      description: "settings.rows.pixieRestoreDesc",
+    },
+    {
+      category: "pixie",
+      path: "pixie.defaultModel",
+      label: "settings.rows.pixieDefaultModel",
+      description: "settings.rows.pixieDefaultModelDesc",
+    },
+    {
+      category: "pixie",
+      path: "pixie.prompt",
+      label: "settings.rows.pixieSystemPrompt",
+      description: "settings.rows.pixieSystemPromptDesc",
+    },
+    {
+      category: "remote",
+      path: "deployModelCredentialsToRemote",
+      label: "settings.remote.deploy",
+      description: "settings.remote.deployDesc",
+    },
   ]);
 
   function optionLabel(option: string) {
@@ -265,7 +667,11 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
   // not something a person needs in order to set it.
   function rowHint(row: Row) {
     const hint = row.description ? t(row.description) : "";
-    if (row.path === "preventSleepDuringTasks" && /^Win/i.test(navigator.platform) && !draft.value?.app.keepScreenOnDuringTasks)
+    if (
+      row.path === "preventSleepDuringTasks" &&
+      /^Win/i.test(navigator.platform) &&
+      !draft.value?.app.keepScreenOnDuringTasks
+    )
       return `${hint} ${t("settings.rows.preventSleepDuringTasksWindowsLimit")}`.trim();
     return row.path === "outputStyle"
       ? `${t(`settings.rows.outputStyle${row.scope === "project" ? "Project" : "Global"}Scope`)} ${hint}`.trim()
@@ -316,7 +722,11 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
         current = current![key] as Record<string, unknown>;
       }
     });
-    if (row.scope === "app" && ["density", "canvasDotGrid", "canvasDotGridSpacing", "canvasDotGridDotSize"].includes(row.path) && draft.value)
+    if (
+      row.scope === "app" &&
+      ["density", "canvasDotGrid", "canvasDotGridSpacing", "canvasDotGridDotSize"].includes(row.path) &&
+      draft.value
+    )
       applyAppearance(draft.value.app);
     save(row.scope);
   }
@@ -348,10 +758,9 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
             const saved = await settings.update(scope, patch);
             // The update mirrors the merged bundle app-wide; the watcher
             // above folds it into draft and base, keeping queued edits alive.
-            locale.value = saved.app.language === "system"
-              ? navigator.language === "zh-CN" ? "zh-CN" : "en"
-              : saved.app.language;
-            reload ||= scope !== "app" && Object.keys(patch).some(key => key !== "conversationArchive");
+            locale.value =
+              saved.app.language === "system" ? (navigator.language === "zh-CN" ? "zh-CN" : "en") : saved.app.language;
+            reload ||= scope !== "app" && Object.keys(patch).some((key) => key !== "conversationArchive");
           } catch (error) {
             anyError = true;
             // The write failed: restore the scope to what is on disk, then

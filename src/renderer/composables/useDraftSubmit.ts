@@ -22,13 +22,21 @@ export function useDraftSubmit() {
     model?: RuntimeModel | null,
     thinkingLevel?: string,
     images?: PromptImage[],
-    options?: { forceFork?: boolean; follow?: boolean; columnId?: string; requestId?: string; promptOverride?: NodePromptOverride | null },
+    options?: {
+      forceFork?: boolean;
+      follow?: boolean;
+      columnId?: string;
+      requestId?: string;
+      promptOverride?: NodePromptOverride | null;
+    },
   ): Promise<{ nodeId?: string } | false> {
     submitError.value = "";
-    submitted.value = session.current?.graph ? undefined : {
-      parentId,
-      knownNodeIds: new Set(session.current?.projection.nodes.map((node) => node.id)),
-    };
+    submitted.value = session.current?.graph
+      ? undefined
+      : {
+          parentId,
+          knownNodeIds: new Set(session.current?.projection.nodes.map((node) => node.id)),
+        };
     if (layout.chatCollapsed) void layout.setCollapsed("chat", false);
     try {
       const nodeId = await session.promptAt(parentId, text, model, thinkingLevel, images, options);
@@ -37,12 +45,7 @@ export function useDraftSubmit() {
       submitted.value = undefined;
       const message = error instanceof Error ? error.message : String(error);
       submitError.value = message;
-      notice.showNotice(
-        message.includes("No API key found")
-          ? t("graph.noApiKeyNotice")
-          : message,
-        "error",
-      );
+      notice.showNotice(message.includes("No API key found") ? t("graph.noApiKeyNotice") : message, "error");
       return false;
     }
   }

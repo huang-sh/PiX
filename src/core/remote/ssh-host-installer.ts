@@ -7,10 +7,7 @@ import { coreDir } from "../paths.js";
 import type { RemoteConnectStage } from "../../shared/types.js";
 import { debugLog } from "../debug-log.js";
 import { piSdkVersion } from "../agent/pi-sdk.js";
-import {
-  PIX_HOST_VERSION,
-  PIX_REMOTE_PROTOCOL,
-} from "../../shared/remote-protocol.js";
+import { PIX_HOST_VERSION, PIX_REMOTE_PROTOCOL } from "../../shared/remote-protocol.js";
 
 export interface RemoteConnectOptions {
   signal?: AbortSignal;
@@ -37,10 +34,7 @@ const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 const HOST_BUNDLE_ENTRIES = ["dist", "bin", "package.json", "package-lock.json", "../skills"];
 
 export function sshProjectPath(cwd: string) {
-  if (
-    /[\r\n]/u.test(cwd) ||
-    (cwd !== "~" && !cwd.startsWith("~/") && !cwd.startsWith("/"))
-  )
+  if (/[\r\n]/u.test(cwd) || (cwd !== "~" && !cwd.startsWith("~/") && !cwd.startsWith("/")))
     throw new Error("SSH project path must be ~, ~/path, or an absolute Linux path");
   if (cwd === "~") return '"$HOME"';
   if (cwd.startsWith("~/")) return `"$HOME"/${quote(cwd.slice(2))}`;
@@ -56,7 +50,9 @@ export function parseSshHosts(config: string) {
       if (!host || /[*!?]/u.test(host)) continue;
       try {
         hosts.add(validateSshHost(host));
-      } catch (e) { debugLog(`ssh-host-installer: skipped invalid host ${host}`, e); }
+      } catch (e) {
+        debugLog(`ssh-host-installer: skipped invalid host ${host}`, e);
+      }
     }
   }
   return [...hosts].sort((a, b) => a.localeCompare(b));
@@ -64,9 +60,7 @@ export function parseSshHosts(config: string) {
 
 export function listSshHosts() {
   try {
-    return parseSshHosts(
-      readFileSync(resolve(homedir(), ".ssh", "config"), "utf8"),
-    );
+    return parseSshHosts(readFileSync(resolve(homedir(), ".ssh", "config"), "utf8"));
   } catch {
     return [];
   }
@@ -77,7 +71,14 @@ export function listSshHosts() {
  * belongs to the remote command. LogLevel=ERROR keeps the client's own
  * notices, such as a weak key exchange, out of the errors PiX reports.
  */
-export const SSH_UNATTENDED_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "LogLevel=ERROR"] as const;
+export const SSH_UNATTENDED_OPTIONS = [
+  "-o",
+  "BatchMode=yes",
+  "-o",
+  "ConnectTimeout=15",
+  "-o",
+  "LogLevel=ERROR",
+] as const;
 
 function run(
   command: string,
@@ -98,11 +99,7 @@ function run(
     let stderr = "";
     const timer = setTimeout(() => {
       child.kill();
-      reject(
-        new Error(
-          `${command} timed out while running ${String(args.at(-1)).slice(0, 100)}`,
-        ),
-      );
+      reject(new Error(`${command} timed out while running ${String(args.at(-1)).slice(0, 100)}`));
     }, timeoutMs);
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
@@ -132,10 +129,14 @@ export function runSshCommand(host: string, command: string, timeoutMs?: number,
 
 export async function ensureSshHostInstalled(hostInput: string, force = false, options: RemoteConnectOptions = {}) {
   const host = validateSshHost(hostInput);
-  return ensureHostInstalled({
-    exec: (command, timeoutMs) => runSshCommand(host, command, timeoutMs, options.signal),
-    upload: (source, stage) => uploadSshHostBundle(host, source, stage, options.signal),
-  }, force, options);
+  return ensureHostInstalled(
+    {
+      exec: (command, timeoutMs) => runSshCommand(host, command, timeoutMs, options.signal),
+      upload: (source, stage) => uploadSshHostBundle(host, source, stage, options.signal),
+    },
+    force,
+    options,
+  );
 }
 
 /** One archive avoids an SFTP round trip for every file on high-latency links. */
@@ -145,16 +146,35 @@ export async function uploadSshHostBundle(host: string, source: string, stage: s
   const name = "host-bundle.tar.gz";
   const archive = join(temp, name);
   try {
-    await run("tar", ["--no-xattrs", "-czf", archive, ...HOST_BUNDLE_ENTRIES.flatMap(entry => {
-      const path = resolve(source, entry);
-      return ["-C", dirname(path), basename(path)];
-    })], 120_000, signal, { ...process.env, COPYFILE_DISABLE: "1" });
+    await run(
+      "tar",
+      [
+        "--no-xattrs",
+        "-czf",
+        archive,
+        ...HOST_BUNDLE_ENTRIES.flatMap((entry) => {
+          const path = resolve(source, entry);
+          return ["-C", dirname(path), basename(path)];
+        }),
+      ],
+      120_000,
+      signal,
+      { ...process.env, COPYFILE_DISABLE: "1" },
+    );
     await run("scp", [...SSH_UNATTENDED_OPTIONS, archive, `${host}:${stage}/${name}`], 120_000, signal);
-    await run("ssh", sshArgs(host,
-      `tar -xzf ${quote(`${stage}/${name}`)} -C ${quote(stage)} && rm -f -- ${quote(`${stage}/${name}`)}`,
-    ), 120_000, signal);
+    await run(
+      "ssh",
+      sshArgs(
+        host,
+        `tar -xzf ${quote(`${stage}/${name}`)} -C ${quote(stage)} && rm -f -- ${quote(`${stage}/${name}`)}`,
+      ),
+      120_000,
+      signal,
+    );
   } finally {
-    await rm(temp, { recursive: true, force: true }).catch(error => debugLog("ssh-host-installer: clean upload archive", error));
+    await rm(temp, { recursive: true, force: true }).catch((error) =>
+      debugLog("ssh-host-installer: clean upload archive", error),
+    );
   }
 }
 
@@ -162,42 +182,55 @@ export async function ensureWslHostInstalled(distro: string, force = false, opti
   if (!distro || distro.startsWith("-") || /[\r\n\0]/u.test(distro)) throw new Error("Select a WSL distribution");
   const wsl = (args: string[], timeoutMs?: number) =>
     run("wsl.exe", ["-d", distro, "--exec", ...args], timeoutMs, options.signal);
-  return ensureHostInstalled({
-    exec: (command, timeoutMs) => wsl(["sh", "-lc", command], timeoutMs),
-    upload: async (source, stage) => {
-      const linuxSource = await wsl(["wslpath", "-a", "-u", source]);
-      await wsl(["cp", "-R", ...HOST_BUNDLE_ENTRIES.map((path) => `${linuxSource}/${path}`), `${stage}/`]);
+  return ensureHostInstalled(
+    {
+      exec: (command, timeoutMs) => wsl(["sh", "-lc", command], timeoutMs),
+      upload: async (source, stage) => {
+        const linuxSource = await wsl(["wslpath", "-a", "-u", source]);
+        await wsl(["cp", "-R", ...HOST_BUNDLE_ENTRIES.map((path) => `${linuxSource}/${path}`), `${stage}/`]);
+      },
     },
-  }, force, options);
+    force,
+    options,
+  );
 }
 
 export function hostIsCurrent(version: { version?: string; protocol?: number; piVersion?: string }, piVersion: string) {
-  return version.version === PIX_HOST_VERSION
-    && version.protocol === PIX_REMOTE_PROTOCOL
-    && version.piVersion === piVersion;
+  return (
+    version.version === PIX_HOST_VERSION && version.protocol === PIX_REMOTE_PROTOCOL && version.piVersion === piVersion
+  );
 }
 
-export async function ensureHostInstalled(transport: {
-  exec(command: string, timeoutMs?: number): Promise<string>;
-  upload(source: string, stage: string): Promise<void>;
-}, force: boolean, options: RemoteConnectOptions) {
+export async function ensureHostInstalled(
+  transport: {
+    exec(command: string, timeoutMs?: number): Promise<string>;
+    upload(source: string, stage: string): Promise<void>;
+  },
+  force: boolean,
+  options: RemoteConnectOptions,
+) {
   const { signal, onProgress } = options;
   const { exec } = transport;
   signal?.throwIfAborted();
   onProgress?.("checking");
-  if (!force) try {
-    const output = await exec(
-      'test -x "$HOME/.pix/server/current/bin/pix-agent-host" && "$HOME/.pix/server/current/bin/pix-agent-host" version',
-      30_000,
-    );
-    const version = JSON.parse(output) as { version?: string; protocol?: number };
-    if (hostIsCurrent(version, await piSdkVersion())) return;
-  } catch (error) {
-    signal?.throwIfAborted();
-    // Authentication and network failures will not be fixed by installing a host.
-    if (/permission denied(?: \([^\r\n)]+\)|, please try again)|host key verification|could not resolve|connection (?:refused|timed out)|no route to host/iu.test(String(error)))
-      throw error;
-  }
+  if (!force)
+    try {
+      const output = await exec(
+        'test -x "$HOME/.pix/server/current/bin/pix-agent-host" && "$HOME/.pix/server/current/bin/pix-agent-host" version',
+        30_000,
+      );
+      const version = JSON.parse(output) as { version?: string; protocol?: number };
+      if (hostIsCurrent(version, await piSdkVersion())) return;
+    } catch (error) {
+      signal?.throwIfAborted();
+      // Authentication and network failures will not be fixed by installing a host.
+      if (
+        /permission denied(?: \([^\r\n)]+\)|, please try again)|host key verification|could not resolve|connection (?:refused|timed out)|no route to host/iu.test(
+          String(error),
+        )
+      )
+        throw error;
+    }
 
   const moduleDir = coreDir();
   const source = [
@@ -215,8 +248,7 @@ export async function ensureHostInstalled(transport: {
     resolve(source, "package-lock.json"),
     resolve(source, "..", "skills"),
   ]) {
-    if (!existsSync(path))
-      throw new Error(`PiX server bundle is missing: ${path}`);
+    if (!existsSync(path)) throw new Error(`PiX server bundle is missing: ${path}`);
   }
 
   const home = await exec('printf %s "$HOME"', 30_000);
@@ -233,10 +265,7 @@ export async function ensureHostInstalled(transport: {
     onProgress?.("upload");
     await transport.upload(source, stage);
     onProgress?.("install");
-    await exec(
-      `sh ${quote(`${stage}/bin/install-host`)} ${quote(root)} ${quote(stage)} ${quote(target)}`,
-      300_000,
-    );
+    await exec(`sh ${quote(`${stage}/bin/install-host`)} ${quote(root)} ${quote(stage)} ${quote(target)}`, 300_000);
   } catch (error) {
     // A cancelled SSH command may still be winding down remotely. Leave its
     // unique staging directory alone rather than racing it with a deletion.

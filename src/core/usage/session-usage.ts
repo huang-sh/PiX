@@ -30,12 +30,7 @@ const usageMessageText = (message: any): string => {
 };
 
 /** Reduces one open session manager to the identity + billed events aggregateUsage takes. */
-function sessionUsage(
-  manager: any,
-  path: string,
-  modified: string,
-  project?: UsageProjectRef,
-): UsageSessionInput {
+function sessionUsage(manager: any, path: string, modified: string, project?: UsageProjectRef): UsageSessionInput {
   const header = manager.getHeader(),
     entries = manager.getEntries();
   const firstUser = usageMessageText(
@@ -77,7 +72,9 @@ function sessionFilesUnder(root: string): string[] {
       try {
         if (statSync(path).isDirectory()) queue.push(path);
         else if (name.endsWith(".jsonl")) files.push(path);
-      } catch { /* vanished between listing and stat */ }
+      } catch {
+        /* vanished between listing and stat */
+      }
     }
   }
   return files;
@@ -108,9 +105,15 @@ function cachedSessionUsage(
   return withAgent(usageScanCache.get(path, stat, project)!);
 }
 
-export async function scanSessionUsage(pi: any, cwd: string, dir: string, range: UsageRange,
-  unbilledProviders: readonly string[], scans: Array<{ project?: UsageProjectRef; dir: string }> | undefined,
-  filters: UsageFilters): Promise<UsageOverview> {
+export async function scanSessionUsage(
+  pi: any,
+  cwd: string,
+  dir: string,
+  range: UsageRange,
+  unbilledProviders: readonly string[],
+  scans: Array<{ project?: UsageProjectRef; dir: string }> | undefined,
+  filters: UsageFilters,
+): Promise<UsageOverview> {
   const pricing = loadPricingTable();
   const targets = scans?.length ? scans : [{ dir }];
   const sessions: UsageSessionInput[] = [];
@@ -127,7 +130,9 @@ export async function scanSessionUsage(pi: any, cwd: string, dir: string, range:
     for (const path of sessionFilesUnder(root)) {
       try {
         sessions.push(cachedSessionUsage(pi, path, target.dir, cwd, target.project));
-      } catch (e) { debugLog("pi-runtime: usage scan", e); }
+      } catch (e) {
+        debugLog("pi-runtime: usage scan", e);
+      }
     }
   }
   const usageProjects = new Map<string, UsageProjectRef | undefined>();

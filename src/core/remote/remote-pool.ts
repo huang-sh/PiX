@@ -96,36 +96,46 @@ export function mergedRemoteSettings(remote: SettingsBundle, local: SettingsBund
 export class RemoteWorkspacePool {
   private readonly remotePool = new Map<string, RemoteSlot>();
   activityRevision = 0;
-  get hasConnections() { return this.remotePool.size > 0; }
+  get hasConnections() {
+    return this.remotePool.size > 0;
+  }
   get hasConnectedClients() {
-    return [...this.remotePool.values()].some(slot => slot.client.connected) || Boolean(this.pendingRemote?.client.connected);
+    return (
+      [...this.remotePool.values()].some((slot) => slot.client.connected) ||
+      Boolean(this.pendingRemote?.client.connected)
+    );
   }
   private remoteAttempt?: AbortController;
   private pendingRemote?: PendingRemote;
   private readonly recycle = new RemoteRecycler({
     slots: () => [...this.remotePool.values()],
     activeId: () => this.viewedId,
-    busy: slot => this.slotBusy(slot),
-    dropIdle: slot => this.dropIdleSlot(slot),
-    holds: slot => this.remotePool.get(projectId(slot.project)) === slot,
+    busy: (slot) => this.slotBusy(slot),
+    dropIdle: (slot) => this.dropIdleSlot(slot),
+    holds: (slot) => this.remotePool.get(projectId(slot.project)) === slot,
   });
   private readonly reconnect = new RemoteReconnect({
-    slot: id => this.remotePool.get(id),
+    slot: (id) => this.remotePool.get(id),
     viewedId: () => this.viewedId,
     connecting: () => Boolean(this.remoteAttempt),
-    connect: slot => {
+    connect: (slot) => {
       const remote = slot.project.remote!;
-      return remote.kind === "ssh" ? this.connectSsh(remote.host, slot.project.path) : this.connectWsl(remote.distro, slot.project.path);
+      return remote.kind === "ssh"
+        ? this.connectSsh(remote.host, slot.project.path)
+        : this.connectWsl(remote.distro, slot.project.path);
     },
-    emit: event => this.host.emit(event),
+    emit: (event) => this.host.emit(event),
   });
   /** The desktop's models as remote hosts use them: broker, catalog and deployed credentials. */
   readonly models: RemoteModelAccess;
   /** Lingering hosts of earlier desktop sessions, persisted for reattachment. */
   private readonly handles = new RemoteHostHandles();
   constructor(private readonly host: RemotePoolHost) {
-    this.models = new RemoteModelAccess(host.projectRuntime, this.handles,
-      () => this.host.settings.bundle().app.deployModelCredentialsToRemote);
+    this.models = new RemoteModelAccess(
+      host.projectRuntime,
+      this.handles,
+      () => this.host.settings.bundle().app.deployModelCredentialsToRemote,
+    );
   }
   /** The pool key of the workspace in view; empty when none is. */
   private get viewedId(): string {
@@ -147,37 +157,62 @@ export class RemoteWorkspacePool {
     this.activityRevision++;
   }
   async activity() {
-    const connections = () => new Map([...this.remotePool.values(), ...(this.pendingRemote ? [this.pendingRemote] : [])]
-      .filter(connection => connection.client.connected).map(connection => [connection.client, connection] as const));
-    const inspected = new Map(await Promise.all([...connections()].map(async ([client, connection]) => {
-      const revision = "activityRevision" in connection ? connection.activityRevision : 0;
-      const activity = await client.activity().catch(() => undefined);
-      return [client, { connection, revision, activity }] as const;
-    })));
-    return [...connections()].reduce((counts, [client, connection]) => {
-      const sample = inspected.get(client);
-      const revision = "activityRevision" in connection ? connection.activityRevision : 0;
-      const activity = sample?.connection === connection ? sample.activity : undefined;
-      return { running: counts.running + (activity ? activity.running + Number(activity.pending) : 0),
-        commands: counts.commands + (activity?.commands ?? 0),
-        unknown: counts.unknown + (activity ? Math.max(activity.terminalUnknown, Number(sample?.revision !== revision)) : 1) };
-    }, { running: 0, commands: 0, unknown: 0 });
+    const connections = () =>
+      new Map(
+        [...this.remotePool.values(), ...(this.pendingRemote ? [this.pendingRemote] : [])]
+          .filter((connection) => connection.client.connected)
+          .map((connection) => [connection.client, connection] as const),
+      );
+    const inspected = new Map(
+      await Promise.all(
+        [...connections()].map(async ([client, connection]) => {
+          const revision = "activityRevision" in connection ? connection.activityRevision : 0;
+          const activity = await client.activity().catch(() => undefined);
+          return [client, { connection, revision, activity }] as const;
+        }),
+      ),
+    );
+    return [...connections()].reduce(
+      (counts, [client, connection]) => {
+        const sample = inspected.get(client);
+        const revision = "activityRevision" in connection ? connection.activityRevision : 0;
+        const activity = sample?.connection === connection ? sample.activity : undefined;
+        return {
+          running: counts.running + (activity ? activity.running + Number(activity.pending) : 0),
+          commands: counts.commands + (activity?.commands ?? 0),
+          unknown:
+            counts.unknown + (activity ? Math.max(activity.terminalUnknown, Number(sample?.revision !== revision)) : 1),
+        };
+      },
+      { running: 0, commands: 0, unknown: 0 },
+    );
   }
 
   async syncPromptCustomization(client?: RemoteHostClient) {
-    const clients = client ? [client] : [...this.remotePool.values()].filter(slot => slot.client.connected).map(slot => slot.client);
+    const clients = client
+      ? [client]
+      : [...this.remotePool.values()].filter((slot) => slot.client.connected).map((slot) => slot.client);
     const customization = this.host.settings.bundle().app.promptCustomization ?? {};
-    const results = await Promise.allSettled(clients.map(client => client.request("agent.control", {
-      action: "setPromptCustomization", customization,
-    })));
-    const failed = results.find(result => result.status === "rejected");
+    const results = await Promise.allSettled(
+      clients.map((client) =>
+        client.request("agent.control", {
+          action: "setPromptCustomization",
+          customization,
+        }),
+      ),
+    );
+    const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
   }
   async pendingDialogs(): Promise<ExtensionDialog[]> {
-    const results = await Promise.allSettled([...this.remotePool.entries()].filter(([, slot]) => slot.client.connected)
-      .map(async ([id, slot]) => (await slot.client.request<ExtensionDialog[]>("ui.pending"))
-        .map(dialog => ({ ...dialog, projectId: id }))));
-    return results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    const results = await Promise.allSettled(
+      [...this.remotePool.entries()]
+        .filter(([, slot]) => slot.client.connected)
+        .map(async ([id, slot]) =>
+          (await slot.client.request<ExtensionDialog[]>("ui.pending")).map((dialog) => ({ ...dialog, projectId: id })),
+        ),
+    );
+    return results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
   }
 
   remoteEvent(event: DesktopEvent, project: ProjectInfo | null = this.host.view.project()) {
@@ -240,12 +275,18 @@ export class RemoteWorkspacePool {
   /** Removes the credentials this desktop deployed to a connected host. */
   async revokeDeployedCredentials(id: string): Promise<{ revoked: string[] }> {
     const client = this.slot(id)?.client;
-    if (!client?.connected)
-      throw new Error("Connect that workspace before revoking its deployed credentials");
+    if (!client?.connected) throw new Error("Connect that workspace before revoking its deployed credentials");
     return this.models.revoke(client, id);
   }
   /** Deployment state for the remote settings page, one row per remembered host. */
-  deployedWorkspaces(): { id: string; kind: "ssh" | "wsl"; target: string; path: string; connected: boolean; pushedProviders: string[] }[] {
+  deployedWorkspaces(): {
+    id: string;
+    kind: "ssh" | "wsl";
+    target: string;
+    path: string;
+    connected: boolean;
+    pushedProviders: string[];
+  }[] {
     return this.handles.entries().map(([id, handle]) => ({
       id,
       kind: handle.kind,
@@ -267,12 +308,21 @@ export class RemoteWorkspacePool {
     // The replacement keeps the previous slot's handle entry (its deployed
     // credentials ride along) and its last viewed session.
     if (previous) void this.dropSlot(previous, previous.client !== client, true);
-    const slot: RemoteSlot = { client, project, settings, activePath: previous?.activePath ?? "", lastActivity: Date.now(), activityRevision: 0, stopEvents: () => {}, stopDisconnect: () => {} };
-    slot.stopEvents = client.onEvent(event => {
+    const slot: RemoteSlot = {
+      client,
+      project,
+      settings,
+      activePath: previous?.activePath ?? "",
+      lastActivity: Date.now(),
+      activityRevision: 0,
+      stopEvents: () => {},
+      stopDisconnect: () => {},
+    };
+    slot.stopEvents = client.onEvent((event) => {
       this.touch(slot);
       if (this.remotePool.get(id) === slot) this.remoteEvent(event, slot.project);
     });
-    slot.stopDisconnect = client.onDisconnect(error => {
+    slot.stopDisconnect = client.onDisconnect((error) => {
       if (this.remotePool.get(id) !== slot) return;
       this.touch(slot);
       // The slot stays until replaced or recycled so a degraded bootstrap can
@@ -280,11 +330,16 @@ export class RemoteWorkspacePool {
       const project = this.host.view.project();
       const current = this.host.view.current();
       const viewed = project != null && projectId(project) === id;
-      if (viewed && current)
-        this.host.view.setCurrent({ ...current, runtime: unavailableRuntime() });
-      this.host.emit({ type: "remote.connection", payload: {
-        projectId: id, connected: false, reconnecting: viewed, message: error.message,
-      } });
+      if (viewed && current) this.host.view.setCurrent({ ...current, runtime: unavailableRuntime() });
+      this.host.emit({
+        type: "remote.connection",
+        payload: {
+          projectId: id,
+          connected: false,
+          reconnecting: viewed,
+          message: error.message,
+        },
+      });
       if (viewed) this.reconnect.schedule(id);
     });
     this.remotePool.set(id, slot);
@@ -295,9 +350,7 @@ export class RemoteWorkspacePool {
   async dropSlot(slot: RemoteSlot, dispose: boolean, keepHandle = false) {
     slot.stopEvents();
     slot.stopDisconnect();
-    const ids = [...this.remotePool]
-      .filter(([, pooled]) => pooled === slot)
-      .map(([id]) => id);
+    const ids = [...this.remotePool].filter(([, pooled]) => pooled === slot).map(([id]) => id);
     for (const id of ids) this.remotePool.delete(id);
     if (ids.length) this.activityRevision++;
     if (dispose) {
@@ -328,7 +381,7 @@ export class RemoteWorkspacePool {
         try {
           // Work can start after the idle sample. Keep its broker connected
           // unless the remote host atomically confirms it has stopped.
-          if (!await slot.client.shutdownIfIdle()) return false;
+          if (!(await slot.client.shutdownIfIdle())) return false;
         } catch (error) {
           debugLog("remote-pool: idle shutdown not confirmed", error);
           return false;
@@ -337,8 +390,11 @@ export class RemoteWorkspacePool {
       return this.dropSlot(slot, true);
     })();
     slot.closing = closing;
-    try { return await closing; }
-    finally { if (slot.closing === closing) delete slot.closing; }
+    try {
+      return await closing;
+    } finally {
+      if (slot.closing === closing) delete slot.closing;
+    }
   }
 
   /** Release finished remote work while a desktop is absent, preserving its live model broker. */
@@ -353,7 +409,7 @@ export class RemoteWorkspacePool {
     for (const slot of [...this.remotePool.values()]) {
       // Abandoning a host with live or unverified work lets the work finish
       // and the next session reattach, without sending a shutdown order.
-      if (slot.client.connected && await this.slotBusy(slot)) await this.parkSlot(slot);
+      if (slot.client.connected && (await this.slotBusy(slot))) await this.parkSlot(slot);
       else await this.dropSlot(slot, true);
     }
   }
@@ -361,10 +417,11 @@ export class RemoteWorkspacePool {
   private async parkSlot(slot: RemoteSlot) {
     slot.stopEvents();
     slot.stopDisconnect();
-    for (const [id, pooled] of this.remotePool) if (pooled === slot) {
-      this.remotePool.delete(id);
-      this.activityRevision++;
-    }
+    for (const [id, pooled] of this.remotePool)
+      if (pooled === slot) {
+        this.remotePool.delete(id);
+        this.activityRevision++;
+      }
     await slot.client.abandon().catch(() => {});
   }
 
@@ -374,7 +431,7 @@ export class RemoteWorkspacePool {
       const activity = await slot.client.activity();
       return !activity || hasHostWork(activity);
     } catch {
-      return true;   // cannot prove the host is idle
+      return true; // cannot prove the host is idle
     }
   }
   connectWsl(distro: string, cwd: string, browse?: false): Promise<RemoteBootstrap>;
@@ -406,9 +463,21 @@ export class RemoteWorkspacePool {
     return { cancelled: true };
   }
 
-  private connectRemote(remote: NonNullable<ProjectInfo["remote"]>, cwd: string, browse: false): Promise<RemoteBootstrap>;
-  private connectRemote(remote: NonNullable<ProjectInfo["remote"]>, cwd: string, browse: boolean): Promise<RemoteConnection>;
-  private async connectRemote(remote: NonNullable<ProjectInfo["remote"]>, cwd: string, browse: boolean): Promise<RemoteConnection> {
+  private connectRemote(
+    remote: NonNullable<ProjectInfo["remote"]>,
+    cwd: string,
+    browse: false,
+  ): Promise<RemoteBootstrap>;
+  private connectRemote(
+    remote: NonNullable<ProjectInfo["remote"]>,
+    cwd: string,
+    browse: boolean,
+  ): Promise<RemoteConnection>;
+  private async connectRemote(
+    remote: NonNullable<ProjectInfo["remote"]>,
+    cwd: string,
+    browse: boolean,
+  ): Promise<RemoteConnection> {
     const request = browse ? undefined : this.host.view.nextRequest();
     // Install the new attempt synchronously, so overlapping requests cannot
     // finish out of order and replace a newer connection.
@@ -423,8 +492,11 @@ export class RemoteWorkspacePool {
       // Browsing still connects separately so the user can choose another folder.
       const pooled = this.remotePool.get(projectId({ name: "", path: cwd, remote }));
       if (!browse && pooled?.client.connected) {
-        try { return await this.activatePooled(pooled, request!, abort); }
-        finally { if (this.remoteAttempt === abort) this.remoteAttempt = undefined; }
+        try {
+          return await this.activatePooled(pooled, request!, abort);
+        } finally {
+          if (this.remoteAttempt === abort) this.remoteAttempt = undefined;
+        }
       }
       const options = {
         signal: abort.signal,
@@ -450,7 +522,8 @@ export class RemoteWorkspacePool {
           if (error instanceof RemoteHostIncompatible || error instanceof RemoteHostUnreachable) throw error;
           const exited = await RemoteHostClient.hostExited(remembered.handle, abort.signal);
           abort.signal.throwIfAborted();
-          if (!exited) throw new Error(`Could not confirm the previous remote host exited: ${String(error)}`, { cause: error });
+          if (!exited)
+            throw new Error(`Could not confirm the previous remote host exited: ${String(error)}`, { cause: error });
           this.handles.forget(remembered.key, remembered.handle);
         }
       }
@@ -461,23 +534,30 @@ export class RemoteWorkspacePool {
         let stopped = false;
         try {
           stopped = await client.shutdownIfIdle();
-        } catch (error) { debugLog("remote-pool: check host before upgrade", error); }
+        } catch (error) {
+          debugLog("remote-pool: check host before upgrade", error);
+        }
         abort.signal.throwIfAborted();
         if (stopped) {
           await client.dispose();
           client = undefined;
           this.handles.forget(remembered.key, remembered.handle);
         } else {
-          this.host.emit({ type: "notice", payload: { level: "warning",
-            message: `The remote host is still running Pi ${client.hello.piVersion ?? "unknown"}. After its tasks finish, close and reopen the remote workspace to upgrade it to Pi ${piVersion}. If it cannot confirm a safe shutdown, quit the older remote host first.`,
-          } });
+          this.host.emit({
+            type: "notice",
+            payload: {
+              level: "warning",
+              message: `The remote host is still running Pi ${client.hello.piVersion ?? "unknown"}. After its tasks finish, close and reopen the remote workspace to upgrade it to Pi ${piVersion}. If it cannot confirm a safe shutdown, quit the older remote host first.`,
+            },
+          });
         }
       }
       if (!client) {
         try {
-          client = remote.kind === "ssh"
-            ? await RemoteHostClient.connectSsh(remote.host, cwd, options)
-            : await RemoteHostClient.installed({ distro: remote.distro, cwd, ...options });
+          client =
+            remote.kind === "ssh"
+              ? await RemoteHostClient.connectSsh(remote.host, cwd, options)
+              : await RemoteHostClient.installed({ distro: remote.distro, cwd, ...options });
         } catch (error) {
           if (!(error instanceof HostStarted)) throw error;
           abort.signal.throwIfAborted();
@@ -491,15 +571,23 @@ export class RemoteWorkspacePool {
       const connectedClient = client;
       // Aborting mid-attempt must not shut down a lingering host the
       // candidate reattached to; its work predates this attempt.
-      abort.signal.addEventListener("abort", () => {
-        void (connectedClient.reattached ? connectedClient.abandon() : connectedClient.dispose());
-      }, { once: true });
+      abort.signal.addEventListener(
+        "abort",
+        () => {
+          void (connectedClient.reattached ? connectedClient.abandon() : connectedClient.dispose());
+        },
+        { once: true },
+      );
       const path = client.hello.cwd;
-      const candidate: PendingRemote = { client, abort, project: {
-        name: posix.basename(path.replace(/\/+$/u, "")) || path,
-        path,
-        remote,
-      } };
+      const candidate: PendingRemote = {
+        client,
+        abort,
+        project: {
+          name: posix.basename(path.replace(/\/+$/u, "")) || path,
+          path,
+          remote,
+        },
+      };
       this.pendingRemote = candidate;
       this.activityRevision++;
       if (browse) return { project: candidate.project };
@@ -516,10 +604,14 @@ export class RemoteWorkspacePool {
   }
 
   /** Reopens the session this workspace last showed; empty when it is gone. */
-  private async restoreSlotSession(slot: RemoteSlot, request: number, signal?: AbortSignal): Promise<SessionSnapshot | undefined> {
+  private async restoreSlotSession(
+    slot: RemoteSlot,
+    request: number,
+    signal?: AbortSignal,
+  ): Promise<SessionSnapshot | undefined> {
     if (!slot.activePath) return undefined;
     try {
-      const current = await slot.client.request("session.open", { path: slot.activePath }) as SessionSnapshot;
+      const current = (await slot.client.request("session.open", { path: slot.activePath })) as SessionSnapshot;
       signal?.throwIfAborted();
       if (this.host.view.isCurrent(request)) this.host.view.setCurrent(current);
       return current;
@@ -562,9 +654,12 @@ export class RemoteWorkspacePool {
       abort.signal.throwIfAborted();
       if (!this.host.view.isCurrent(request)) throw new Error("Project selection changed");
       return {
-        project: slot.project, sessions, projects: this.host.projectGroups(),
+        project: slot.project,
+        sessions,
+        projects: this.host.projectGroups(),
         settings: mergedRemoteSettings(slot.settings, this.host.settings.bundle()),
-        layout: this.host.settings.layout(), current,
+        layout: this.host.settings.layout(),
+        current,
       };
     } finally {
       if (slot.activationRequest === request) delete slot.activationRequest;
@@ -588,8 +683,11 @@ export class RemoteWorkspacePool {
       if (!this.host.view.isCurrent(request)) throw new Error("Project selection changed");
       this.pendingRemote = undefined;
       this.activityRevision++;
-      try { return await this.activatePooled(pooled, request, abort); }
-      finally { if (this.remoteAttempt === abort) this.remoteAttempt = undefined; }
+      try {
+        return await this.activatePooled(pooled, request, abort);
+      } finally {
+        if (this.remoteAttempt === abort) this.remoteAttempt = undefined;
+      }
     }
     // A symlink or a browse result can reveal a remembered workspace only
     // after the host resolves its path. Apply the same replacement rules.
@@ -617,13 +715,17 @@ export class RemoteWorkspacePool {
     this.handles.remember(projectId(project), client.handle, project.path);
     // Credential deployment follows the commit: a failed push must never
     // fail the connection itself.
-    void this.models.deploy(client, projectId(project))
-      .catch(error => debugLog("remote-pool: deploy credentials", error));
+    void this.models
+      .deploy(client, projectId(project))
+      .catch((error) => debugLog("remote-pool: deploy credentials", error));
     this.host.view.enter(project);
     return {
-      project, sessions, projects: this.host.projectGroups(),
+      project,
+      sessions,
+      projects: this.host.projectGroups(),
       settings: mergedRemoteSettings(settings, this.host.settings.bundle()),
-      layout: this.host.settings.layout(), current: undefined,
+      layout: this.host.settings.layout(),
+      current: undefined,
     };
   }
 
@@ -639,8 +741,7 @@ export class RemoteWorkspacePool {
     if (!this.host.view.isCurrent(request)) throw new Error("Project selection changed");
     // A host's hello always reports its startup directory. Start or reattach
     // in the selected directory so later reconnects identify the same project.
-    if (!sameHostPath(selected.path, candidate.project.path))
-      return this.connectRemote(remote, selected.path, false);
+    if (!sameHostPath(selected.path, candidate.project.path)) return this.connectRemote(remote, selected.path, false);
     return this.commitRemote(candidate, request);
   }
 }

@@ -32,8 +32,15 @@ function snapshot(session: SessionSummary): SessionSnapshot {
   return {
     session,
     entries: [],
-    projection: { nodes: [], edges: [], messages: [], activeNodeId: null, leafId: null,
-      activeBranchNodeIds: [], activeBranchEntryIds: [] },
+    projection: {
+      nodes: [],
+      edges: [],
+      messages: [],
+      activeNodeId: null,
+      leafId: null,
+      activeBranchNodeIds: [],
+      activeBranchEntryIds: [],
+    },
     runtime: { available: true, isStreaming: false, isCompacting: false, isRetrying: false },
   } as unknown as SessionSnapshot;
 }
@@ -55,14 +62,19 @@ describe("session list ordering", () => {
     const session = useSessionStore();
     // SDK and remote hosts hand sessions over in creation order; the panel
     // ranks them by recency, with pinned sessions still on top.
-    session.hydrate(null, [], [group([
-      sessionA("older", { modified: "2026-09-01T00:00:00Z" }),
-      sessionA("pinned", { modified: "2026-09-02T00:00:00Z", pinned: true }),
-      sessionA("freshest", { modified: "2026-09-05T00:00:00Z" }),
-    ])]);
+    session.hydrate(
+      null,
+      [],
+      [
+        group([
+          sessionA("older", { modified: "2026-09-01T00:00:00Z" }),
+          sessionA("pinned", { modified: "2026-09-02T00:00:00Z", pinned: true }),
+          sessionA("freshest", { modified: "2026-09-05T00:00:00Z" }),
+        ]),
+      ],
+    );
 
-    expect(session.filteredProjects[0]!.sessions.map((item) => item.id))
-      .toEqual(["pinned", "freshest", "older"]);
+    expect(session.filteredProjects[0]!.sessions.map((item) => item.id)).toEqual(["pinned", "freshest", "older"]);
   });
 });
 
@@ -102,7 +114,10 @@ describe("session library marks", () => {
 
   it("hides archived projects until showArchived turns on", () => {
     const session = useSessionStore();
-    session.projects = [group([], { id: "local:/a", project: { name: "a", path: "/a" } }), group([], { id: "local:/b", project: { name: "b", path: "/b" }, archived: true })];
+    session.projects = [
+      group([], { id: "local:/a", project: { name: "a", path: "/a" } }),
+      group([], { id: "local:/b", project: { name: "b", path: "/b" }, archived: true }),
+    ];
 
     expect(session.filteredProjects.map((record) => record.id)).toEqual(["local:/a"]);
     session.showArchived = true;

@@ -13,8 +13,15 @@ import { pixAgentDir } from "../paths.js";
 
 async function run() {
   const { main, data, branches, leafId, outputPath, html, rootEntryId, targetLeafId, exportTitle } = workerData as {
-    main: string; data: SessionData; branches: Array<{ record: BranchRecord; data: SessionData }>;
-    leafId: string | null; outputPath: string; html: boolean; rootEntryId?: string; targetLeafId?: string; exportTitle?: string;
+    main: string;
+    data: SessionData;
+    branches: Array<{ record: BranchRecord; data: SessionData }>;
+    leafId: string | null;
+    outputPath: string;
+    html: boolean;
+    rootEntryId?: string;
+    targetLeafId?: string;
+    exportTitle?: string;
   };
   // All inputs are cloned by worker_threads at dispatch. Never read a changing
   // live source or mutate the graph's files, locks, cursors, or runtime.
@@ -35,29 +42,51 @@ async function run() {
     outputLeaf = exported.entries.at(-1)?.id ?? null;
   } else if (targetLeafId != null) {
     // The SDK also carries bookmarks edited from other tips of the graph.
-    const manager = pi.SessionManager.inMemory(String(result.header.cwd), undefined, [result.header, ...result.entries]);
+    const manager = pi.SessionManager.inMemory(String(result.header.cwd), undefined, [
+      result.header,
+      ...result.entries,
+    ]);
     manager.createBranchedSession(targetLeafId);
     exported = { header: manager.getHeader(), entries: manager.getEntries() };
     outputLeaf = manager.getLeafId();
     parseStrict(encodeSession(exported));
-    if (!samePersistedValue(pi.buildSessionContext(result.entries, targetLeafId),
-      pi.buildSessionContext(exported.entries, outputLeaf)))
+    if (
+      !samePersistedValue(
+        pi.buildSessionContext(result.entries, targetLeafId),
+        pi.buildSessionContext(exported.entries, outputLeaf),
+      )
+    )
       throw new Error("Export changed the branch context");
   } else {
     for (const { record, data: source } of branches) {
       const sourceLeaf = source.entries.at(-1)?.id;
-      if (sourceLeaf && !samePersistedValue(pi.buildSessionContext(source.entries, sourceLeaf),
-        pi.buildSessionContext(result.entries, graph.canonical(record, sourceLeaf))))
+      if (
+        sourceLeaf &&
+        !samePersistedValue(
+          pi.buildSessionContext(source.entries, sourceLeaf),
+          pi.buildSessionContext(result.entries, graph.canonical(record, sourceLeaf)),
+        )
+      )
         throw new Error(`Export changed branch context: ${record.id}`);
     }
-    if (!samePersistedValue(pi.buildSessionContext(data.entries, leafId), pi.buildSessionContext(result.entries, leafId)))
+    if (
+      !samePersistedValue(pi.buildSessionContext(data.entries, leafId), pi.buildSessionContext(result.entries, leafId))
+    )
       throw new Error("Export changed main context");
   }
   const output: SessionData = { ...exported, header: { ...exported.header, id: randomUUID(), parentSession: main } };
   if (exportTitle) {
     const id = randomUUID();
-    output.entries = [...output.entries, { type: "session_info", id, parentId: outputLeaf,
-      timestamp: new Date().toISOString(), name: `${rootEntryId != null ? "↓" : "↑"} ${String(output.header.id).slice(0, 6)} · ${exportTitle}` }];
+    output.entries = [
+      ...output.entries,
+      {
+        type: "session_info",
+        id,
+        parentId: outputLeaf,
+        timestamp: new Date().toISOString(),
+        name: `${rootEntryId != null ? "↓" : "↑"} ${String(output.header.id).slice(0, 6)} · ${exportTitle}`,
+      },
+    ];
     outputLeaf = id;
   }
   const temp = mkdtempSync(join(dirname(outputPath), ".pix-export-"));
@@ -67,17 +96,26 @@ async function run() {
     const manager = pi.SessionManager.open(jsonl);
     manager.getTree();
     const activeLeaf = outputLeaf;
-    if (activeLeaf) manager.branch(activeLeaf); else manager.resetLeaf();
+    if (activeLeaf) manager.branch(activeLeaf);
+    else manager.resetLeaf();
     const source = html ? await exportSessionHtml(manager, join(temp, "tree.html")) : jsonl;
     // Exclusive installation also protects a destination created after dispatch.
     linkSync(source, outputPath);
     if (!html) {
       // Stored diffs are history enrichment for the installed copy: a failed
       // copy costs "diff unavailable", never the already-installed export.
-      try { await copyFileChangeSnapshots(main, outputPath, output.entries); }
-      catch (error) { debugLog(`graph-export: file-change snapshots not copied to ${outputPath}`, error); }
+      try {
+        await copyFileChangeSnapshots(main, outputPath, output.entries);
+      } catch (error) {
+        debugLog(`graph-export: file-change snapshots not copied to ${outputPath}`, error);
+      }
     }
     return { path: outputPath };
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }
-void run().then(result => parentPort!.postMessage({ result }), error => parentPort!.postMessage({ error: String(error) }));
+void run().then(
+  (result) => parentPort!.postMessage({ result }),
+  (error) => parentPort!.postMessage({ error: String(error) }),
+);

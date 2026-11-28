@@ -11,7 +11,9 @@ import { projectSession } from "../../src/shared/session";
 import type { SessionSnapshot, SessionSummary } from "../../src/shared/types";
 
 vi.mock("../../src/renderer/lib/frame", () => ({
-  nextFrame: async () => {}, whenVisible: async () => {}, whenTransitionsSettle: async () => {},
+  nextFrame: async () => {},
+  whenVisible: async () => {},
+  whenTransitionsSettle: async () => {},
 }));
 beforeEach(() => {
   vi.clearAllMocks();
@@ -19,9 +21,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 function snapshot(path: string): SessionSnapshot {
-  return { session: { id: path, path, cwd: "/review", created: "", modified: "", messageCount: 0, firstMessage: "" },
-    entries: [], projection: projectSession([], null),
-    runtime: { available: true } } as SessionSnapshot;
+  return {
+    session: { id: path, path, cwd: "/review", created: "", modified: "", messageCount: 0, firstMessage: "" },
+    entries: [],
+    projection: projectSession([], null),
+    runtime: { available: true },
+  } as SessionSnapshot;
 }
 function setup() {
   const session = useSessionStore();
@@ -32,7 +37,10 @@ function setup() {
 }
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: Error) => void;
-  const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail; });
+  const promise = new Promise<T>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
   return { promise, resolve, reject };
 }
 
@@ -54,7 +62,7 @@ it("creates a fresh session for Pixie while another empty session is visible", a
   const session = setup();
   session.applySnapshot(snapshot("empty.jsonl"));
   const created = snapshot("new.jsonl");
-  const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+  const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
     if (route === "agent.control") return created;
     if (route === "session.list") return [snapshot("empty.jsonl").session, created.session];
     return [];
@@ -73,7 +81,7 @@ it("opens an existing empty session in the active project even when search hides
   session.current!.session.messageCount = 2;
   session.sessions = [session.current!.session, empty.session];
   session.query = "used";
-  const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route => {
+  const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
     if (route === "session.open") return empty;
     if (route === "session.list") return session.sessions;
     return [];
@@ -87,7 +95,8 @@ it("opens an existing empty session in the active project even when search hides
 });
 
 it.each(["used", "readonly", "running", "recovery", "branch messages", "windowed branches", "unloaded branches"])(
-  "checks the opened snapshot before reusing a cached empty session that is now %s", async kind => {
+  "checks the opened snapshot before reusing a cached empty session that is now %s",
+  async (kind) => {
     const session = setup();
     const cached = snapshot("cached.jsonl");
     session.sessions = [cached.session];
@@ -96,18 +105,32 @@ it.each(["used", "readonly", "running", "recovery", "branch messages", "windowed
     if (kind === "readonly") opened.runtime.available = false;
     if (kind === "running") opened.runtime.isStreaming = true;
     if (kind === "branch messages" || kind === "windowed branches") {
-      opened.entries = [{ type: "message", id: "branch-user", parentId: null, timestamp: "",
-        message: { role: "user", content: "branch prompt" } }];
+      opened.entries = [
+        {
+          type: "message",
+          id: "branch-user",
+          parentId: null,
+          timestamp: "",
+          message: { role: "user", content: "branch prompt" },
+        },
+      ];
       opened.projection = projectSession(opened.entries, "branch-user");
       if (kind === "windowed branches") opened.entries = [];
     }
-    if (kind === "unloaded branches") opened.graph = {
-      id: opened.session.path, revision: 1, runs: [], branchCount: 1,
-    } as NonNullable<SessionSnapshot["graph"]>;
-    if (kind === "recovery") opened.graph = {
-      id: opened.session.path, revision: 1, runs: [],
-      recoveredInputs: [{ requestId: "input", text: "recover this prompt" }],
-    };
+    if (kind === "unloaded branches")
+      opened.graph = {
+        id: opened.session.path,
+        revision: 1,
+        runs: [],
+        branchCount: 1,
+      } as NonNullable<SessionSnapshot["graph"]>;
+    if (kind === "recovery")
+      opened.graph = {
+        id: opened.session.path,
+        revision: 1,
+        runs: [],
+        recoveredInputs: [{ requestId: "input", text: "recover this prompt" }],
+      };
     const created = snapshot("new.jsonl");
     const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
       if (route === "session.open") return opened;
@@ -129,7 +152,8 @@ it("keeps the empty session selected when create supersedes an unfinished naviga
   session.applySnapshot(empty);
   const pending = deferred<SessionSnapshot>();
   vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
-    if (route === "session.open") return (input as { path: string }).path === empty.session.path ? empty : pending.promise;
+    if (route === "session.open")
+      return (input as { path: string }).path === empty.session.path ? empty : pending.promise;
     if (route === "session.list") return session.sessions;
     return [];
   });
@@ -146,7 +170,8 @@ it("keeps the empty session selected when create supersedes an unfinished naviga
 
 it("tries the next empty candidate when the first one opens read-only", async () => {
   const session = setup();
-  const readonly = snapshot("readonly.jsonl"), empty = snapshot("empty.jsonl");
+  const readonly = snapshot("readonly.jsonl"),
+    empty = snapshot("empty.jsonl");
   readonly.runtime.available = false;
   session.sessions = [readonly.session, empty.session];
   const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
@@ -161,7 +186,7 @@ it("tries the next empty candidate when the first one opens read-only", async ()
   expect(invoke).not.toHaveBeenCalledWith("agent.control", { action: "newSession" });
 });
 
-it.each(["project", "session"])("does not create after reuse is superseded by a %s switch", async kind => {
+it.each(["project", "session"])("does not create after reuse is superseded by a %s switch", async (kind) => {
   const session = setup();
   const cached = snapshot("cached.jsonl");
   session.sessions = [cached.session];
@@ -169,7 +194,8 @@ it.each(["project", "session"])("does not create after reuse is superseded by a 
   const selected = snapshot("selected.jsonl");
   selected.session.messageCount = 1;
   const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
-    if (route === "session.open") return (input as { path: string }).path === cached.session.path ? pending.promise : selected;
+    if (route === "session.open")
+      return (input as { path: string }).path === cached.session.path ? pending.promise : selected;
     if (route === "session.list") return session.sessions;
     return [];
   });
@@ -198,25 +224,40 @@ it("preserves the composer draft when reusing the current empty session", async 
     await nextTick();
     expect(draft()).toBe(original);
     expect(draft().text).toBe("unsent prompt");
-  } finally { wrapper.unmount(); }
+  } finally {
+    wrapper.unmount();
+  }
 });
 
 it.each(["used", "archived", "running", "pending", "other project"])(
-  "creates a session when the only candidate is %s", async kind => {
+  "creates a session when the only candidate is %s",
+  async (kind) => {
     const session = setup();
-    const candidate: SessionSummary = { ...snapshot("candidate.jsonl").session,
-      messageCount: kind === "used" ? 2 : 0, running: kind === "running" };
+    const candidate: SessionSummary = {
+      ...snapshot("candidate.jsonl").session,
+      messageCount: kind === "used" ? 2 : 0,
+      running: kind === "running",
+    };
     session.sessions = kind === "other project" ? [] : [candidate];
     if (kind === "archived") session.marks.archivedSessions = [candidate.path];
-    if (kind === "pending") session.pendingPrompts.pending = {
-      projectId: session.activeProjectId, sessionPath: candidate.path,
-      message: { entryId: "pending", turnId: "pending", role: "user", text: "hello", timestamp: "" },
-      knownEntryIds: [], targetNodeId: null,
-    };
-    if (kind === "other project") session.projects = [{
-      id: "local:/other", project: { name: "other", path: "/other" },
-      sessions: [candidate], lastOpened: "", connected: true,
-    }];
+    if (kind === "pending")
+      session.pendingPrompts.pending = {
+        projectId: session.activeProjectId,
+        sessionPath: candidate.path,
+        message: { entryId: "pending", turnId: "pending", role: "user", text: "hello", timestamp: "" },
+        knownEntryIds: [],
+        targetNodeId: null,
+      };
+    if (kind === "other project")
+      session.projects = [
+        {
+          id: "local:/other",
+          project: { name: "other", path: "/other" },
+          sessions: [candidate],
+          lastOpened: "",
+          connected: true,
+        },
+      ];
     const created = snapshot("new.jsonl");
     const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
       if (route === "agent.control" && (input as { action: string }).action === "newSession") return created;
@@ -249,7 +290,8 @@ it("keeps a completed creation after a superseding project switch fails without 
 
 it("does not clear a newer creation when an older reply arrives", async () => {
   const session = setup();
-  const first = deferred<SessionSnapshot>(), second = deferred<SessionSnapshot>();
+  const first = deferred<SessionSnapshot>(),
+    second = deferred<SessionSnapshot>();
   let requests = 0;
   vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
     if (route === "agent.control" && (input as { action: string }).action === "newSession")
@@ -273,13 +315,14 @@ it("does not clear a newer creation when an older reply arrives", async () => {
   expect(session.creating).toBe(false);
 });
 
-it.each([false, true])("retains a failed creation's draft through retry (existing session: %s)", async existing => {
+it.each([false, true])("retains a failed creation's draft through retry (existing session: %s)", async (existing) => {
   const session = setup();
   if (existing) {
     session.current = snapshot("old.jsonl");
     session.current.session.messageCount = 1;
   }
-  const first = deferred<SessionSnapshot>(), second = deferred<SessionSnapshot>();
+  const first = deferred<SessionSnapshot>(),
+    second = deferred<SessionSnapshot>();
   let requests = 0;
   vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
     if (route === "agent.control" && (input as { action: string }).action === "newSession")
@@ -321,5 +364,7 @@ it.each([false, true])("retains a failed creation's draft through retry (existin
     await session.open("other.jsonl");
     await nextTick();
     expect(draft().draftState.text).toBe("");
-  } finally { wrapper.unmount(); }
+  } finally {
+    wrapper.unmount();
+  }
 });

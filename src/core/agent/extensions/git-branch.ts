@@ -13,7 +13,10 @@ export async function readGitHead(cwd: string): Promise<{ branch: string; commit
   try {
     let dir = resolve(cwd);
     for (;;) {
-      try { statSync(join(dir, ".git")); break; } catch {
+      try {
+        statSync(join(dir, ".git"));
+        break;
+      } catch {
         if (dirname(dir) === dir) return null;
         dir = dirname(dir);
       }
@@ -23,7 +26,11 @@ export async function readGitHead(cwd: string): Promise<{ branch: string; commit
     const args = ["--git-dir", join(dir, ".git")];
     // Resolve the commit first, then request the full ref name in the same process.
     // --revs-only gives empty output for an unborn branch instead of a fatal error.
-    const { stdout } = await exec("git", [...args, "rev-parse", "--revs-only", "HEAD", "--symbolic-full-name", "HEAD"], options);
+    const { stdout } = await exec(
+      "git",
+      [...args, "rev-parse", "--revs-only", "HEAD", "--symbolic-full-name", "HEAD"],
+      options,
+    );
     const [commit, ref] = stdout.trim().split(/\r?\n/);
     if (commit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(commit)) {
       if (ref?.startsWith("refs/heads/")) return { branch: ref.slice(11), commit };
@@ -39,7 +46,7 @@ export async function readGitHead(cwd: string): Promise<{ branch: string; commit
 
 export const pixGitBranchExtension = {
   name: "git-branch",
-  factory: pi => {
+  factory: (pi) => {
     pi.on("message_end", async (event, ctx) => {
       if (event.message.role !== "user") return;
       // Handlers run before the SDK persists the message, so the Git entry

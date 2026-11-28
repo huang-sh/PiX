@@ -14,19 +14,14 @@ function existingFile(path: string): string | undefined {
  * `where <name>` without spawning a process so it also works in packaged
  * Electron environments with a minimal PATH.
  */
-export function findExecutableOnPath(
-  name: string,
-  env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
+export function findExecutableOnPath(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const pathValue = env.PATH ?? env.Path;
   if (!pathValue) return undefined;
   const extensions = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
     .split(";")
     .map((ext) => ext.trim())
     .filter(Boolean);
-  const names = name.includes(".")
-    ? [name]
-    : [name, ...extensions.map((ext) => name + ext.toLowerCase())];
+  const names = name.includes(".") ? [name] : [name, ...extensions.map((ext) => name + ext.toLowerCase())];
   for (const entry of pathValue.split(delimiter)) {
     const dir = entry.replace(/^"+|"+$/g, "");
     if (!dir) continue;
@@ -45,10 +40,7 @@ export function findExecutableOnPath(
  */
 export function deriveBashPathsFromGit(gitExecutable: string): string[] {
   const dir = dirname(gitExecutable);
-  return [
-    normalize(join(dir, "..", "bin", "bash.exe")),
-    normalize(join(dir, "..", "..", "bin", "bash.exe")),
-  ];
+  return [normalize(join(dir, "..", "bin", "bash.exe")), normalize(join(dir, "..", "..", "bin", "bash.exe"))];
 }
 
 export interface BashDetectionOptions {
@@ -65,9 +57,7 @@ export interface BashDetectionOptions {
  * 3. a bash.exe placed directly on PATH (Cygwin, MSYS2, WSL).
  * Returns undefined when nothing matched so Pi keeps its own diagnostics.
  */
-export function detectWindowsBash(
-  options: BashDetectionOptions = {},
-): string | undefined {
+export function detectWindowsBash(options: BashDetectionOptions = {}): string | undefined {
   if ((options.platform ?? process.platform) !== "win32") return undefined;
   const env = options.env ?? process.env;
   const candidates: string[] = [];
@@ -111,9 +101,10 @@ const DEFAULT_TOOLS = ["read", "bash", "edit", "write"];
  * other SettingsManager behavior (reads and saves) on the real manager,
  * and the configured list stays untouched on disk.
  */
-export function withDefaultPowershellTool<
-  T extends { getDefaultTools(): string[] | undefined },
->(settingsManager: T, platform: NodeJS.Platform = process.platform): T {
+export function withDefaultPowershellTool<T extends { getDefaultTools(): string[] | undefined }>(
+  settingsManager: T,
+  platform: NodeJS.Platform = process.platform,
+): T {
   if (platform !== "win32") return settingsManager;
   const base = settingsManager.getDefaultTools;
   const fallback: T = Object.create(settingsManager);
@@ -123,9 +114,7 @@ export function withDefaultPowershellTool<
   fallback.getDefaultTools = function (this: T) {
     const configured = base.call(this) ?? DEFAULT_TOOLS;
     if (configured.length === 0) return configured;
-    return configured.includes("powershell")
-      ? configured
-      : [...configured, "powershell"];
+    return configured.includes("powershell") ? configured : [...configured, "powershell"];
   };
   return fallback;
 }
@@ -135,9 +124,10 @@ export function withDefaultPowershellTool<
  * configured; an explicit user setting always wins. The prototype chain keeps
  * every other SettingsManager behavior (reads and saves) on the real manager.
  */
-export function withDetectedBashShell<
-  T extends { getShellPath(): string | undefined },
->(settingsManager: T, detected: string | undefined): T {
+export function withDetectedBashShell<T extends { getShellPath(): string | undefined }>(
+  settingsManager: T,
+  detected: string | undefined,
+): T {
   if (!detected) return settingsManager;
   const base = settingsManager.getShellPath;
   const fallback: T = Object.create(settingsManager);

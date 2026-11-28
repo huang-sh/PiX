@@ -38,26 +38,32 @@ const logoSrc = "icon.png";
   justify-content: center;
   gap: 44px;
 }
-.welcome-hero { display: flex; flex-direction: column; align-items: center; }
+.welcome-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
 .welcome-logo-wrap {
   position: relative;
   display: grid;
   place-items: center;
-  animation: welcome-pop .65s cubic-bezier(.2, 1.4, .4, 1) both;
+  animation: welcome-pop 0.65s cubic-bezier(0.2, 1.4, 0.4, 1) both;
 }
 .welcome-logo {
   width: 118px;
   height: 118px;
   border-radius: 27px;
-  box-shadow: 0 8px 24px rgba(28, 36, 48, .12), 0 0 0 1px rgba(28, 36, 48, .04);
-  animation: welcome-float 3.6s ease-in-out .65s infinite alternate;
+  box-shadow:
+    0 8px 24px rgba(28, 36, 48, 0.12),
+    0 0 0 1px rgba(28, 36, 48, 0.04);
+  animation: welcome-float 3.6s ease-in-out 0.65s infinite alternate;
 }
 .welcome-wordmark {
   margin: 26px 0 0;
   font-size: 42px;
   font-weight: 750;
-  letter-spacing: .02em;
-  animation: welcome-tracking .8s cubic-bezier(.2, .8, .2, 1) .15s both;
+  letter-spacing: 0.02em;
+  animation: welcome-tracking 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) 0.15s both;
 }
 .welcome-tagline {
   margin: 10px 0 0;
@@ -66,11 +72,38 @@ const logoSrc = "icon.png";
   font-size: var(--font-size-ui);
   line-height: 1.7;
   text-align: center;
-  animation: welcome-rise .6s ease .4s both;
+  animation: welcome-rise 0.6s ease 0.4s both;
 }
-.welcome-actions { display: flex; align-items: center; gap: 10px; animation: welcome-rise .6s ease .6s both; }
-@keyframes welcome-pop { from { transform: scale(.55); opacity: 0; } }
-@keyframes welcome-float { from { transform: translateY(-1px); } to { transform: translateY(-7px); } }
-@keyframes welcome-rise { from { transform: translateY(10px); opacity: 0; } }
-@keyframes welcome-tracking { from { letter-spacing: .3em; opacity: 0; } }
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  animation: welcome-rise 0.6s ease 0.6s both;
+}
+@keyframes welcome-pop {
+  from {
+    transform: scale(0.55);
+    opacity: 0;
+  }
+}
+@keyframes welcome-float {
+  from {
+    transform: translateY(-1px);
+  }
+  to {
+    transform: translateY(-7px);
+  }
+}
+@keyframes welcome-rise {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+@keyframes welcome-tracking {
+  from {
+    letter-spacing: 0.3em;
+    opacity: 0;
+  }
+}
 </style>

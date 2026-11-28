@@ -1,7 +1,14 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { dirname, join } from "node:path";
-import { canonicalPath, legacyPixieWorkspace, matchesSessionCwd, pixieReviewWorkspace, pixieSessionDirs, pixieWorkspace } from "../paths.js";
+import {
+  canonicalPath,
+  legacyPixieWorkspace,
+  matchesSessionCwd,
+  pixieReviewWorkspace,
+  pixieSessionDirs,
+  pixieWorkspace,
+} from "../paths.js";
 
 function* records(fd: number) {
   const buffer = Buffer.allocUnsafe(8192);
@@ -27,30 +34,42 @@ export function isOwnedPixieTranscript(path: string, workspace: string, sessionI
     if (!original.isFile()) return false;
     const entries = records(fd);
     const header = entries.next().value;
-    if (header?.type !== "session" || !header.id || typeof header.id !== "string" || header.pixOwner === "canvas") return false;
+    if (header?.type !== "session" || !header.id || typeof header.id !== "string" || header.pixOwner === "canvas")
+      return false;
     if (sessionId !== undefined && header.id !== sessionId) return false;
-    if (!matchesSessionCwd(workspace, header.cwd) &&
-        !(workspace === pixieWorkspace() && matchesSessionCwd(legacyPixieWorkspace(), header.cwd))) return false;
+    if (
+      !matchesSessionCwd(workspace, header.cwd) &&
+      !(workspace === pixieWorkspace() && matchesSessionCwd(legacyPixieWorkspace(), header.cwd))
+    )
+      return false;
     for (const entry of entries) {
       const tools = entry?.type === "message" && entry.message?.role === "system" && entry.message.toolsAdded;
-      if ((entry?.type === "custom" && entry.customType === "pixie.owner") ||
-          (entry?.type === "custom_message" && ["pixie.task-event", "pixie.task-review", "pixie.task-quarantine"].includes(entry.customType)) ||
-          (Array.isArray(tools) && tools.some(tool => tool?.name === "canvas_inspect") && tools.some(tool => tool?.name === "canvas_delegate"))) {
+      if (
+        (entry?.type === "custom" && entry.customType === "pixie.owner") ||
+        (entry?.type === "custom_message" &&
+          ["pixie.task-event", "pixie.task-review", "pixie.task-quarantine"].includes(entry.customType)) ||
+        (Array.isArray(tools) &&
+          tools.some((tool) => tool?.name === "canvas_inspect") &&
+          tools.some((tool) => tool?.name === "canvas_delegate"))
+      ) {
         const current = lstatSync(path, { throwIfNoEntry: false });
         return current?.dev === original.dev && current.ino === original.ino;
       }
     }
     return false;
   } catch (error) {
-    if (error instanceof SyntaxError || ["ENOENT", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+    if (error instanceof SyntaxError || ["ENOENT", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      return false;
     throw error;
-  } finally { if (fd !== undefined) closeSync(fd); }
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 export function pixieHistoryWorkspace(directory: string, workspace?: string): string | undefined {
   const parent = canonicalPath(directory);
   const candidates = workspace ? [workspace] : [pixieWorkspace(), pixieReviewWorkspace()];
-  return candidates.find(owner => pixieSessionDirs(owner).some(dir => canonicalPath(dir) === parent));
+  return candidates.find((owner) => pixieSessionDirs(owner).some((dir) => canonicalPath(dir) === parent));
 }
 
 export function isPixieSessionFile(path: string, workspace?: string, sessionId?: string): boolean {

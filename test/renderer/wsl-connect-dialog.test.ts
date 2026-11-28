@@ -43,14 +43,10 @@ describe("remote connect wizard", () => {
     const wrapper = mountDialog({ sshHosts: [], sshLoading: true });
     await wrapper.find('[data-action="remote-next"]').trigger("click");
 
-    expect(wrapper.find(".remote-config small").text()).toBe(
-      i18n.global.t("remote.sshChecking"),
-    );
+    expect(wrapper.find(".remote-config small").text()).toBe(i18n.global.t("remote.sshChecking"));
 
     await wrapper.setProps({ sshHosts: ["alpha"], sshLoading: false });
-    expect(wrapper.find(".remote-config small").text()).toBe(
-      i18n.global.t("remote.sshHostsDetected"),
-    );
+    expect(wrapper.find(".remote-config small").text()).toBe(i18n.global.t("remote.sshHostsDetected"));
   });
 
   it("emits probeWsl only when the WSL branch is chosen", async () => {
@@ -69,9 +65,7 @@ describe("remote connect wizard", () => {
     await wrapper.find('[data-action="remote-next"]').trigger("click");
 
     expect(wrapper.find("[data-wsl-distro]").exists()).toBe(true);
-    expect(wrapper.find(".remote-config small").text()).toBe(
-      i18n.global.t("remote.detectingHome"),
-    );
+    expect(wrapper.find(".remote-config small").text()).toBe(i18n.global.t("remote.detectingHome"));
 
     await wrapper.setProps({ distributions: [{ name: "Ubuntu", home: "/home/dev" }] });
     expect(wrapper.find(".remote-config small").text()).toBe(

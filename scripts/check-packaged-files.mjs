@@ -13,8 +13,11 @@ export function checkPackagedFff(resources, platform, arch) {
   const modules = join(resources, "pi-builtin", "node_modules");
   const { fffBin, ffi } = nativeFffNames(platform, arch);
   for (const name of [
-    "@ff-labs/pi-fff", "@ff-labs/fff-node", "ffi-rs",
-    `@ff-labs/fff-bin-${fffBin}`, `@yuuang/ffi-rs-${ffi}`,
+    "@ff-labs/pi-fff",
+    "@ff-labs/fff-node",
+    "ffi-rs",
+    `@ff-labs/fff-bin-${fffBin}`,
+    `@yuuang/ffi-rs-${ffi}`,
   ]) {
     try {
       const dir = join(modules, name);
@@ -33,8 +36,9 @@ export function checkPackagedFff(resources, platform, arch) {
 export function checkPackagedSkills(resources) {
   const skills = join(resources, "skills");
   const bundled = existsSync(skills)
-    ? readdirSync(skills, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && existsSync(join(skills, entry.name, "SKILL.md")))
+    ? readdirSync(skills, { withFileTypes: true }).filter(
+        (entry) => entry.isDirectory() && existsSync(join(skills, entry.name, "SKILL.md")),
+      )
     : [];
   if (!bundled.length)
     throw new Error(
@@ -52,8 +56,7 @@ export function checkPackagedFiles(archive, appDir) {
     join("out", "renderer", "index.html"),
   ]);
   for (const entry of readdirSync(renderer, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile())
-      required.add(relative(appDir, join(entry.parentPath, entry.name)));
+    if (entry.isFile()) required.add(relative(appDir, join(entry.parentPath, entry.name)));
   }
   for (const file of required) {
     try {
@@ -67,15 +70,18 @@ export function checkPackagedFiles(archive, appDir) {
   // Both distributions must contain the exact runtime emitted by tsc.
   const dist = join(appDir, "server", "dist");
   const { files } = JSON.parse(readFileSync(join(appDir, "tsconfig.server.json"), "utf8"));
-  const runtimeFiles = new Set(files.map(file => relative("src", file).replace(/\.ts$/, ".js")));
+  const runtimeFiles = new Set(files.map((file) => relative("src", file).replace(/\.ts$/, ".js")));
   for (const entry of readdirSync(dist, { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) runtimeFiles.add(relative(dist, join(entry.parentPath, entry.name)));
   }
   for (const name of runtimeFiles) {
     const file = join("dist", name);
     const built = readFileSync(join(dist, name));
-    if (!built.length || !extractFile(archive, file).equals(built) ||
-        !readFileSync(join(dirname(archive), "server", file)).equals(built))
+    if (
+      !built.length ||
+      !extractFile(archive, file).equals(built) ||
+      !readFileSync(join(dirname(archive), "server", file)).equals(built)
+    )
       throw new Error(`Packaged host runtime differs from the build: ${file}`);
   }
 }

@@ -9,21 +9,30 @@ import { SettingsService } from "../src/core/settings.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { PixiePromptCustomization } from "../src/shared/types.js";
 
-const countOccurrences = (text: string, needle: string) =>
-  text.split(needle).length - 1;
+const countOccurrences = (text: string, needle: string) => text.split(needle).length - 1;
 
-test("a prompt reload requested during a turn is applied once the turn finishes", async t => {
-  const home = mkdtempSync(join(tmpdir(), "pixie-pending-reload-")), previous = process.env.PIX_HOME;
+test("a prompt reload requested during a turn is applied once the turn finishes", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "pixie-pending-reload-")),
+    previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
   t.after(() => {
-    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
     rmSync(home, { recursive: true, force: true });
   });
-  const runtime = new PixieRuntime(() => {}, () => ({}));
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
   t.mock.getter(runtime["rpc"], "running", () => true);
   let finish!: () => void;
-  const gate = new Promise<void>(resolve => { finish = resolve; });
-  t.mock.method(runtime as any, "sendTurn", async () => { await gate; return {}; });
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  t.mock.method(runtime as any, "sendTurn", async () => {
+    await gate;
+    return {};
+  });
   const stop = t.mock.method(runtime["rpc"], "stop", async () => {});
   const start = t.mock.method(runtime as any, "startAgent", async () => {});
   const saved = join(home, "saved.jsonl");
@@ -38,7 +47,9 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
   assert.equal(start.mock.callCount(), 1, "coalesce saved changes and reload after the turn");
   assert.deepEqual(start.mock.calls[0]?.arguments, [saved]);
   assert.equal(runtime.busy, false);
-  request.mock.mockImplementation(async () => { throw new Error("state unavailable"); });
+  request.mock.mockImplementation(async () => {
+    throw new Error("state unavailable");
+  });
   await assert.rejects(runtime.reload(), /state unavailable/);
   assert.equal(stop.mock.callCount(), 1, "never discard a conversation whose resume path could not be read");
 });
@@ -103,7 +114,10 @@ test("promptPreview prefers the caller's draft and falls back to saved settings"
   process.env.PIX_HOME = home;
   try {
     const saved: PixiePromptCustomization = { identity: "Saved identity." };
-    const pixie = new PixieRuntime(() => {}, () => ({ prompt: saved }));
+    const pixie = new PixieRuntime(
+      () => {},
+      () => ({ prompt: saved }),
+    );
     assert.ok(pixie.promptPreview().includes("Saved identity."));
     assert.equal(pixie.promptPreview({ full: "Draft full text." }), "Draft full text.");
   } finally {
@@ -150,9 +164,11 @@ test("pixie.previewPrompt accepts optional sections and rejects wrong types", ()
     docs: undefined,
     full: undefined,
   });
-  assert.deepEqual(
-    validateRouteInput("pixie.previewPrompt", { identity: "Me.", rules: "R", docs: "D", full: "F" }),
-    { identity: "Me.", rules: "R", docs: "D", full: "F" },
-  );
+  assert.deepEqual(validateRouteInput("pixie.previewPrompt", { identity: "Me.", rules: "R", docs: "D", full: "F" }), {
+    identity: "Me.",
+    rules: "R",
+    docs: "D",
+    full: "F",
+  });
   assert.throws(() => validateRouteInput("pixie.previewPrompt", { rules: 7 }), /rules/);
 });

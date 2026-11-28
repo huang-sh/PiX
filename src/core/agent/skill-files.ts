@@ -23,7 +23,10 @@ export interface SkillDocument {
  * Windows editors write: Pi strips it before looking for `---`.
  */
 function splitFrontmatter(content: string): { yaml: string | null; body: string } {
-  const normalized = content.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const normalized = content
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
   if (!normalized.startsWith("---")) return { yaml: null, body: normalized.trim() };
   const end = normalized.indexOf("\n---", 3);
   if (end === -1) return { yaml: null, body: normalized.trim() };
@@ -79,25 +82,13 @@ export interface SkillRoots {
  * directories, so both are editable while only the Pi-native ones are targets
  * for new skills.
  */
-export function skillRoots(
-  agentDir: string,
-  cwd: string,
-  configDirName: string,
-  home: string,
-): SkillRoots {
+export function skillRoots(agentDir: string, cwd: string, configDirName: string, home: string): SkillRoots {
   const user = join(agentDir, "skills");
   const project = join(cwd, configDirName, "skills");
   return {
     user,
     project,
-    editable: [
-      ...new Set([
-        user,
-        project,
-        join(home, ".agents", "skills"),
-        join(cwd, ".agents", "skills"),
-      ]),
-    ],
+    editable: [...new Set([user, project, join(home, ".agents", "skills"), join(cwd, ".agents", "skills")])],
   };
 }
 
@@ -120,10 +111,8 @@ export function isEditableSkillPath(path: string, roots: string[]): boolean {
 /** Same check, for the host entry points that must fail closed. */
 export function assertEditableSkillPath(path: string, roots: string[]): string {
   const target = resolve(path);
-  if (!target.toLowerCase().endsWith(".md"))
-    throw new Error("Only Markdown skill files can be edited");
-  if (target.split(sep).includes("node_modules"))
-    throw new Error("Skills installed from a package are read-only");
+  if (!target.toLowerCase().endsWith(".md")) throw new Error("Only Markdown skill files can be edited");
+  if (target.split(sep).includes("node_modules")) throw new Error("Skills installed from a package are read-only");
   if (!roots.some((root) => isPathInside(root, target)))
     throw new Error("This skill lives outside the user and project skill folders");
   return target;

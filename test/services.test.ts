@@ -27,7 +27,10 @@ const root = resolve(process.cwd(), "test", "workspace");
 test("workspace reads real files and blocks traversal", () => {
   const w = new WorkspaceService(root);
   const tree = w.tree();
-  assert.deepEqual(tree.map((entry) => entry.name), readdirSync(root).sort());
+  assert.deepEqual(
+    tree.map((entry) => entry.name),
+    readdirSync(root).sort(),
+  );
   assert.equal(tree.find((entry) => entry.name === "src")?.children, undefined);
   assert.ok(w.tree("src").some((entry) => entry.name === "example.ts"));
   assert.ok(w.directories(root).entries.some((entry) => entry.name === "src"));
@@ -53,7 +56,10 @@ test("workspace returns browser-safe image previews", () => {
   try {
     writeFileSync(
       join(temp, "pixel.png"),
-      Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
     );
     const image = new WorkspaceService(temp).read("pixel.png");
     assert.equal(image.language, "image");
@@ -110,10 +116,7 @@ test("git service reports real fixture changes", async () => {
   assert.ok(s.changes.some((x) => x.path === "src/new-file.ts"));
 });
 test("session file service lists both sessions", () =>
-  assert.equal(
-    new SessionFiles(root, resolve(root, ".pi", "sessions")).list().length,
-    2,
-  ));
+  assert.equal(new SessionFiles(root, resolve(root, ".pi", "sessions")).list().length, 2));
 test("session file service rejects paths outside its directory", () => {
   const sessions = new SessionFiles(root, resolve(root, ".pi", "sessions"));
   assert.throws(() => sessions.managed(resolve(root, "README.md")));
@@ -122,13 +125,16 @@ test("session file service persists renamed sessions", () => {
   const temp = mkdtempSync(join(tmpdir(), "pix-session-"));
   try {
     const path = join(temp, "session.jsonl");
-    writeFileSync(path, `${JSON.stringify({
-      type: "session",
-      version: 3,
-      id: "session",
-      timestamp: "2026-09-03T00:00:00.000Z",
-      cwd: temp,
-    })}\n`);
+    writeFileSync(
+      path,
+      `${JSON.stringify({
+        type: "session",
+        version: 3,
+        id: "session",
+        timestamp: "2026-09-03T00:00:00.000Z",
+        cwd: temp,
+      })}\n`,
+    );
     const sessions = new SessionFiles(temp, temp);
 
     sessions.rename(path, "Renamed");
@@ -142,13 +148,16 @@ test("session file service removes content sidecars with the session", () => {
   const temp = mkdtempSync(join(tmpdir(), "pix-session-"));
   try {
     const path = join(temp, "session.jsonl");
-    writeFileSync(path, `${JSON.stringify({
-      type: "session",
-      version: 3,
-      id: "session",
-      timestamp: "2026-09-03T00:00:00.000Z",
-      cwd: temp,
-    })}\n`);
+    writeFileSync(
+      path,
+      `${JSON.stringify({
+        type: "session",
+        version: 3,
+        id: "session",
+        timestamp: "2026-09-03T00:00:00.000Z",
+        cwd: temp,
+      })}\n`,
+    );
     // Saved diffs and branch records keep file contents that nothing can reach
     // once the session file itself is unlinked.
     const snapshots = `${path}.file-changes`;
@@ -242,22 +251,41 @@ test("bootstrap migrates legacy Azure auth and model preferences without re-crea
     const modelsPath = join(agent, "models.json");
     const key = { type: "api_key", key: "fixture-secret" };
     writeFileSync(authPath, JSON.stringify({ "azure-openai-responses": key, other: { type: "api_key", key: "keep" } }));
-    writeFileSync(settingsPath, JSON.stringify({ defaultProvider: "azure-openai-responses", defaultModel: "gpt-4o",
-      enabledModels: ["azure-openai-responses/gpt-4o", "other/*"] }));
-    writeFileSync(modelsPath, JSON.stringify({ providers: { "azure-openai-responses": { baseUrl: "https://example.invalid" } } }));
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        defaultProvider: "azure-openai-responses",
+        defaultModel: "gpt-4o",
+        enabledModels: ["azure-openai-responses/gpt-4o", "other/*"],
+      }),
+    );
+    writeFileSync(
+      modelsPath,
+      JSON.stringify({ providers: { "azure-openai-responses": { baseUrl: "https://example.invalid" } } }),
+    );
 
     bootstrapPixProfile(temp);
-    assert.deepEqual(JSON.parse(readFileSync(authPath, "utf8")), { azure: key, other: { type: "api_key", key: "keep" } });
-    assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")), { defaultProvider: "azure", defaultModel: "gpt-4o",
-      enabledModels: ["azure/gpt-4o", "other/*"] });
-    assert.deepEqual(JSON.parse(readFileSync(modelsPath, "utf8")), { providers: { azure: { baseUrl: "https://example.invalid" } } });
+    assert.deepEqual(JSON.parse(readFileSync(authPath, "utf8")), {
+      azure: key,
+      other: { type: "api_key", key: "keep" },
+    });
+    assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")), {
+      defaultProvider: "azure",
+      defaultModel: "gpt-4o",
+      enabledModels: ["azure/gpt-4o", "other/*"],
+    });
+    assert.deepEqual(JSON.parse(readFileSync(modelsPath, "utf8")), {
+      providers: { azure: { baseUrl: "https://example.invalid" } },
+    });
     writeFileSync(authPath, JSON.stringify({ other: { type: "api_key", key: "keep" } }));
     const cli = join(temp, ".pi", "agent");
     mkdirSync(cli, { recursive: true });
     writeFileSync(join(cli, "auth.json"), JSON.stringify({ "azure-openai-responses": key }));
     bootstrapPixProfile(temp);
     assert.ok(!Object.hasOwn(JSON.parse(readFileSync(authPath, "utf8")), "azure"), "logout stays logged out");
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test("migrated Azure credentials expose models through the Pi runtime", async () => {
@@ -267,14 +295,25 @@ test("migrated Azure credentials expose models through the Pi runtime", async ()
   process.env.PIX_HOME = temp;
   const agent = join(temp, ".pix", "agent");
   mkdirSync(agent, { recursive: true });
-  writeFileSync(join(agent, "auth.json"), JSON.stringify({ "azure-openai-responses": {
-    type: "api_key", key: "fixture-only",
-  } }));
-  const runtime = new PiRuntime(null, null, () => {}, async () => {});
+  writeFileSync(
+    join(agent, "auth.json"),
+    JSON.stringify({
+      "azure-openai-responses": {
+        type: "api_key",
+        key: "fixture-only",
+      },
+    }),
+  );
+  const runtime = new PiRuntime(
+    null,
+    null,
+    () => {},
+    async () => {},
+  );
   try {
     bootstrapPixProfile(temp);
     const models = await runtime.control({ action: "getModels" });
-    assert.ok(Array.isArray(models) && models.some(model => model.provider === "azure"));
+    assert.ok(Array.isArray(models) && models.some((model) => model.provider === "azure"));
   } finally {
     await runtime.close();
     if (previousHome === undefined) delete process.env.PIX_HOME;
@@ -291,14 +330,21 @@ test("Azure migration preserves existing new credentials and malformed files", (
     const agent = join(temp, ".pix", "agent");
     mkdirSync(agent, { recursive: true });
     const authPath = join(agent, "auth.json");
-    writeFileSync(authPath, JSON.stringify({ azure: { type: "api_key", key: "new" },
-      "azure-openai-responses": { type: "api_key", key: "old" } }));
+    writeFileSync(
+      authPath,
+      JSON.stringify({
+        azure: { type: "api_key", key: "new" },
+        "azure-openai-responses": { type: "api_key", key: "old" },
+      }),
+    );
     const settingsPath = join(agent, "settings.json");
     writeFileSync(settingsPath, "{malformed");
     bootstrapPixProfile(temp);
     assert.deepEqual(JSON.parse(readFileSync(authPath, "utf8")), { azure: { type: "api_key", key: "new" } });
     assert.equal(readFileSync(settingsPath, "utf8"), "{malformed");
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test("bootstrap parks a corrupt gui settings file instead of losing it", () => {
@@ -325,21 +371,24 @@ test("settings tolerate wrong-typed values by falling back per key", () => {
   try {
     mkdirSync(join(temp, ".pix"), { recursive: true });
     const appPath = join(temp, ".pix", "gui.settings.json");
-    writeFileSync(appPath, JSON.stringify({
-      language: "klingon",
-      density: 3,
-      theme: "purple",
-      closeToTray: "false",
-      preventSleepDuringTasks: "false",
-      keepScreenOnDuringTasks: "true",
-      enterToSend: "yes",
-      canvasDotGridSpacing: "24",
-      canvasDotGridDotSize: 99,
-      nodeCardFields: ["cost", "unknown", "model", "tokens", "thinking", "cost", 42],
-      nodeCardShowCommit: "false",
-      browserHome: 42,
-      futureKey: { keep: true },
-    }));
+    writeFileSync(
+      appPath,
+      JSON.stringify({
+        language: "klingon",
+        density: 3,
+        theme: "purple",
+        closeToTray: "false",
+        preventSleepDuringTasks: "false",
+        keepScreenOnDuringTasks: "true",
+        enterToSend: "yes",
+        canvasDotGridSpacing: "24",
+        canvasDotGridDotSize: 99,
+        nodeCardFields: ["cost", "unknown", "model", "tokens", "thinking", "cost", 42],
+        nodeCardShowCommit: "false",
+        browserHome: 42,
+        futureKey: { keep: true },
+      }),
+    );
 
     const app = new SettingsService(temp).bundle().app;
     assert.equal(app.language, "system");
@@ -397,14 +446,22 @@ test("prompt settings retain picker provenance across reads and drop it when the
   process.env.PIX_HOME = temp;
   try {
     const settings = new SettingsService(temp);
-    settings.update({ promptCustomization: { preamble: "Same body", preamblePersona: " second ", rules: "Keep rules" } });
-    assert.deepEqual(new SettingsService(temp).bundle().app.promptCustomization,
-      { preamble: "Same body", preamblePersona: "second", rules: "Keep rules" });
+    settings.update({
+      promptCustomization: { preamble: "Same body", preamblePersona: " second ", rules: "Keep rules" },
+    });
+    assert.deepEqual(new SettingsService(temp).bundle().app.promptCustomization, {
+      preamble: "Same body",
+      preamblePersona: "second",
+      rules: "Keep rules",
+    });
     settings.update({ promptCustomization: { preamble: "Same body", preamblePersona: null, rules: "Keep rules" } });
     settings.update({ theme: "dark" });
     settings.update({ personas: [{ name: "other", text: "Same body" }] });
-    assert.deepEqual(new SettingsService(temp).bundle().app.promptCustomization,
-      { preamble: "Same body", preamblePersona: null, rules: "Keep rules" });
+    assert.deepEqual(new SettingsService(temp).bundle().app.promptCustomization, {
+      preamble: "Same body",
+      preamblePersona: null,
+      rules: "Keep rules",
+    });
     settings.update({ promptCustomization: { preamblePersona: null, rules: "Keep rules" } });
     assert.deepEqual(new SettingsService(temp).bundle().app.promptCustomization, { rules: "Keep rules" });
     settings.update({ promptCustomization: { preamblePersona: "second", rules: "Keep rules" } });
@@ -414,7 +471,8 @@ test("prompt settings retain picker provenance across reads and drop it when the
     settings.update({ promptCustomization: { preamble: "Text", preamblePersona: { invalid: true } } });
     assert.deepEqual(new SettingsService(temp).bundle().app.promptCustomization, { preamble: "Text" });
   } finally {
-    if (previous === undefined) delete process.env.PIX_HOME; else process.env.PIX_HOME = previous;
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
     rmSync(temp, { recursive: true, force: true });
   }
 });
@@ -462,7 +520,10 @@ test("project settings update and reset stay with the project selected at invoca
   try {
     const first = join(temp, "first");
     const second = join(temp, "second");
-    for (const [project, provider] of [[first, "old"], [second, "other"]] as const) {
+    for (const [project, provider] of [
+      [first, "old"],
+      [second, "other"],
+    ] as const) {
       mkdirSync(join(project, ".pi"), { recursive: true });
       writeFileSync(join(project, ".pi", "settings.json"), JSON.stringify({ defaultProvider: provider }));
     }
@@ -493,7 +554,7 @@ test("settings reads follow the file: same-length edits in place, replacement, r
   const temp = mkdtempSync(join(tmpdir(), "pix-read-json-"));
   try {
     const file = join(temp, "settings.json");
-    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const write = (value: unknown) => writeFileSync(file, JSON.stringify(value));
     assert.deepEqual(readJson(file), {}, "a missing file reads as empty");
     write({ theme: "dark" });
@@ -501,7 +562,7 @@ test("settings reads follow the file: same-length edits in place, replacement, r
     // The same length, rewritten at once: only the file's time tells the two apart.
     write({ theme: "pale" });
     assert.deepEqual(readJson(file), { theme: "pale" });
-    await sleep(60);   // past the settle window, the value is served from the cache
+    await sleep(60); // past the settle window, the value is served from the cache
     write({ theme: "dark" });
     assert.deepEqual(readJson(file), { theme: "dark" });
     const replacement = `${file}.new`;
@@ -514,7 +575,9 @@ test("settings reads follow the file: same-length edits in place, replacement, r
     assert.deepEqual(readJson(file), { theme: "dim" }, "a repaired file is seen at once");
     rmSync(file);
     assert.deepEqual(readJson(file), {}, "a removed file reads as empty again");
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test("an unchanged settings file is parsed once and then served from the cache", async () => {
@@ -542,9 +605,15 @@ test("an unchanged settings file is parsed once and then served from the cache",
       fs.writeFileSync(file, JSON.stringify({ theme: "pale" }));
       const edited = readJson(file).theme;
       console.log(JSON.stringify({ unchanged, edited }));`;
-    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, module, file], { timeout: 10_000 });
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--input-type=module", "-e", script, module, file],
+      { timeout: 10_000 },
+    );
     assert.deepEqual(JSON.parse(stdout), { unchanged: { parsed: 1, reads: 1 }, edited: "pale" });
-  } finally { rmSync(temp, { recursive: true, force: true }); }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 test("bootstrap without a pi profile creates nothing", () => {
   const temp = mkdtempSync(join(tmpdir(), "pix-bootstrap-empty-"));
@@ -557,36 +626,36 @@ test("bootstrap without a pi profile creates nothing", () => {
 });
 test("shell service executes in active project", async () => {
   const shell = new ShellService(root, () => {}),
-    r = await shell.run(
-      process.platform === "win32"
-        ? "Write-Output pix-shell"
-        : "printf pix-shell",
-    );
+    r = await shell.run(process.platform === "win32" ? "Write-Output pix-shell" : "printf pix-shell");
   assert.equal(r.exitCode, 0);
   assert.match(r.output, /pix-shell/);
 });
 for (const action of ["abort", "dispose"] as const)
-test(`shell ${action} stops child commands and closes their output pipes`, { timeout: 15000 }, async t => {
-  let started!: () => void;
-  const ready = new Promise<void>(resolve => { started = resolve; });
-  let id = "";
-  const shell = new ShellService(root, event => {
-    const payload = (event as { payload: { id: string; chunk: string } }).payload;
-    id = payload.id;
-    if (payload.chunk) started();
+  test(`shell ${action} stops child commands and closes their output pipes`, { timeout: 15000 }, async (t) => {
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let id = "";
+    const shell = new ShellService(root, (event) => {
+      const payload = (event as { payload: { id: string; chunk: string } }).payload;
+      id = payload.id;
+      if (payload.chunk) started();
+    });
+    t.after(() => shell.dispose());
+    // Keep the shell alive after its child so shells cannot optimize it into exec.
+    const running = shell.run(
+      process.platform === "win32"
+        ? "ping.exe -n 60 127.0.0.1; Write-Output finished"
+        : "sleep 60 & printf started; wait; printf finished",
+    );
+    await ready;
+    if (action === "abort") assert.equal(shell.abort(id), true);
+    else shell.dispose();
+    const result = await running;
+    assert.equal(result.cancelled, true);
+    assert.equal(shell.running.size, 0);
   });
-  t.after(() => shell.dispose());
-  // Keep the shell alive after its child so shells cannot optimize it into exec.
-  const running = shell.run(process.platform === "win32"
-    ? "ping.exe -n 60 127.0.0.1; Write-Output finished"
-    : "sleep 60 & printf started; wait; printf finished");
-  await ready;
-  if (action === "abort") assert.equal(shell.abort(id), true);
-  else shell.dispose();
-  const result = await running;
-  assert.equal(result.cancelled, true);
-  assert.equal(shell.running.size, 0);
-});
 test("terminal service runs an interactive PTY", async () => {
   let output = "";
   let resolveOutput: (() => void) | undefined;
@@ -601,15 +670,11 @@ test("terminal service runs an interactive PTY", async () => {
     shell.resizeTerminal(terminal.id, 100, 30);
     shell.writeTerminal(
       terminal.id,
-      process.platform === "win32"
-        ? "Write-Output pix-terminal\r"
-        : "printf 'pix-terminal\\n'\r",
+      process.platform === "win32" ? "Write-Output pix-terminal\r" : "printf 'pix-terminal\\n'\r",
     );
     await Promise.race([
       complete,
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Terminal output timed out")), 5_000),
-      ),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Terminal output timed out")), 5_000)),
     ]);
     assert.match(output, /pix-terminal/);
   } finally {

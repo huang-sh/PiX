@@ -22,10 +22,15 @@ const workspace = join(testHome, "workspace");
 mkdirSync(workspace, { recursive: true });
 writeFileSync(join(workspace, "README.md"), "# Cascade check\n");
 mkdirSync(join(agentDir, "extensions"), { recursive: true });
-writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "canvas-test" }));
+writeFileSync(
+  join(agentDir, "settings.json"),
+  JSON.stringify({ defaultProvider: "faux", defaultModel: "canvas-test" }),
+);
 // Ultra-short turns: the 40-turn window renders shorter than the tall panel,
 // so pageIfUnfilled wants to fill the view while a run streams tools.
-writeFileSync(join(agentDir, "extensions", "canvas-test.js"), `
+writeFileSync(
+  join(agentDir, "extensions", "canvas-test.js"),
+  `
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
 export default pi => {
   const faux = fauxProvider({ models: [{ id: "canvas-test", contextWindow: 128000 }] });
@@ -52,7 +57,8 @@ export default pi => {
   };
   faux.setResponses([respond]);
 }
-`);
+`,
+);
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 
@@ -61,7 +67,12 @@ const retry = async (fn, timeout = 15_000) => {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
-    try { return await fn(); } catch (cause) { error = cause; await new Promise(r => setTimeout(r, 150)); }
+    try {
+      return await fn();
+    } catch (cause) {
+      error = cause;
+      await new Promise((r) => setTimeout(r, 150));
+    }
   }
   throw error;
 };
@@ -71,7 +82,10 @@ let app;
 let desktop;
 async function launch() {
   const port = 9900 + Math.floor(Math.random() * 90);
-  desktop = launchElectron(root, { userDataDir: join(testHome, "electron"), port, binary: electron,
+  desktop = launchElectron(root, {
+    userDataDir: join(testHome, "electron"),
+    port,
+    binary: electron,
     cwd: root,
     env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: workspace, PI_OFFLINE: "1" },
     windowsHide: true,
@@ -95,8 +109,13 @@ async function launch() {
   });
   // A tall panel makes the short 40-turn window fit inside the view, the
   // exact regime pageIfUnfilled exists for.
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 2600, deviceScaleFactor: 1, mobile: false });
-  await new Promise(r => setTimeout(r, 300));
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1100,
+    height: 2600,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await new Promise((r) => setTimeout(r, 300));
   return { cdp };
 }
 
@@ -105,7 +124,8 @@ const session = (expression) => `(() => {
   const session = p._s.get("session");
   ${expression}
 })()`;
-const readScroll = (cdp) => cdp.evaluate(`(() => new Promise(resolve => {
+const readScroll = (cdp) =>
+  cdp.evaluate(`(() => new Promise(resolve => {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const root = document.querySelector(".branch-messages");
     if (!root) return resolve(null);
@@ -126,7 +146,9 @@ try {
   // so a 40-turn window must auto-fill. The first prompt retries past the
   // boot race where the faux model config has not landed yet.
   await retry(async () => {
-    const ok = await cdp.evaluate(session(`return session.control({ action: "prompt", text: "tiny seed 1" }).catch(() => false)`));
+    const ok = await cdp.evaluate(
+      session(`return session.control({ action: "prompt", text: "tiny seed 1" }).catch(() => false)`),
+    );
     if (ok === false) throw new Error("model config not ready yet");
   }, 30_000);
   for (let seed = 2; seed <= 45; seed++)
@@ -139,14 +161,19 @@ try {
   if (seeded.turns !== 40) throw new Error(`fixture must start with 40 turns, got ${seeded.turns}`);
   const viewport = await cdp.evaluate(`window.innerHeight`);
   await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1100, height: Math.ceil(viewport - seeded.client + seeded.height + 80), deviceScaleFactor: 1, mobile: false,
+    width: 1100,
+    height: Math.ceil(viewport - seeded.client + seeded.height + 80),
+    deviceScaleFactor: 1,
+    mobile: false,
   });
   // Re-select the tip to restore its 40-turn window and exercise the fill
   // path with real layout, rather than assuming a fixed viewport is tall enough.
-  const selection = await cdp.evaluate(session(`return {
+  const selection = await cdp.evaluate(
+    session(`return {
     first: session.current.projection.nodes[0].id,
     tip: session.current.projection.activeNodeId,
-  }`));
+  }`),
+  );
   await cdp.evaluate(session(`return session.selectNode(${JSON.stringify(selection.first)})`));
   await cdp.evaluate(session(`return session.selectNode(${JSON.stringify(selection.tip)})`));
   const before = await retry(async () => {
@@ -160,13 +187,14 @@ try {
   const samples = [];
   const deadline = Date.now() + 40_000;
   while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 120));
     const state = await readScroll(cdp);
     if (state) samples.push(state);
     if (!(await cdp.evaluate(session(`return session.current?.runtime.isStreaming`)))) break;
   }
   const settled = await retry(async () => {
-    if (await cdp.evaluate(session(`return session.current?.runtime.isStreaming`))) throw new Error("storm still streaming");
+    if (await cdp.evaluate(session(`return session.current?.runtime.isStreaming`)))
+      throw new Error("storm still streaming");
     const state = await readScroll(cdp);
     if (state.gap >= 48) throw new Error("settling: follow has not re-pinned yet");
     return state;
@@ -174,11 +202,16 @@ try {
   if (samples.length < 10) throw new Error(`too few samples: ${samples.length}`);
   // The reader started pinned at the (only) bottom. Auto-filling earlier
   // turns is fine; unpinning following while live output streams is the bug.
-  const stranded = samples.filter(s => s.gap >= 200 && s.top < s.height * 0.3);
+  const stranded = samples.filter((s) => s.gap >= 200 && s.top < s.height * 0.3);
   if (stranded.length) {
     const worst = stranded.reduce((a, b) => (b.top / b.height < a.top / a.height ? b : a));
-    console.error("samples:", JSON.stringify(samples.filter((s, i) => i % 3 === 0 || s.top < s.height * 0.3).slice(0, 30)));
-    throw new Error(`auto fill unpinned the reader onto the earliest turns: ${stranded.length}/${samples.length} samples near the top (top ${Math.round(worst.top)} of ${Math.round(worst.height)})`);
+    console.error(
+      "samples:",
+      JSON.stringify(samples.filter((s, i) => i % 3 === 0 || s.top < s.height * 0.3).slice(0, 30)),
+    );
+    throw new Error(
+      `auto fill unpinned the reader onto the earliest turns: ${stranded.length}/${samples.length} samples near the top (top ${Math.round(worst.top)} of ${Math.round(worst.height)})`,
+    );
   }
   results.cascadeKeepsReaderPinned = {
     samples: samples.length,
@@ -193,8 +226,11 @@ try {
   process.exitCode = 1;
 } finally {
   // Stop the desktop even if launch or the debugger connection failed.
-  try { await desktop?.stop(); }
-  finally { await app?.cdp.close(); }
+  try {
+    await desktop?.stop();
+  } finally {
+    await app?.cdp.close();
+  }
 }
 if (process.exitCode) {
   console.error(`cascade check failed${stderr ? `\nstderr tail:\n${stderr.slice(-2000)}` : ""}`);

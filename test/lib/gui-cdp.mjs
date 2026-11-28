@@ -64,9 +64,7 @@ export class Cdp extends EventEmitter {
       ...options,
     });
     if (result.exceptionDetails) {
-      throw new Error(
-        result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
-      );
+      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     }
     return result.result?.value;
   }

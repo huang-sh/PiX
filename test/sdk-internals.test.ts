@@ -16,9 +16,13 @@ test("every SDK module behind the package entry still exports what PiX loads fro
     toolPathUtils: ["resolveToCwd"],
     systemPromptBuilder: ["buildSystemPromptSections", "buildSystemPromptState", "buildSystemPrompt"],
   } as const;
-  assert.deepEqual(Object.keys(sdk).sort(), Object.keys(loaders).sort(), "every SDK-internal loader belongs in this checklist");
+  assert.deepEqual(
+    Object.keys(sdk).sort(),
+    Object.keys(loaders).sort(),
+    "every SDK-internal loader belongs in this checklist",
+  );
   for (const loader of Object.keys(loaders) as (keyof typeof loaders)[]) {
-    const module = await sdk[loader]() as Record<string, unknown>;
+    const module = (await sdk[loader]()) as Record<string, unknown>;
     for (const member of loaders[loader])
       assert.equal(typeof module[member], "function", `${loader}: the SDK module no longer exports ${member}`);
   }

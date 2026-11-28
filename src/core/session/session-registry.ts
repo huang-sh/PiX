@@ -50,7 +50,10 @@ export class SessionRegistry {
   private activePath = "";
   private selection = 0;
   private readonly activeByProject = new Map<string, string>();
-  constructor(readonly store: SessionStore, private readonly onEvent: (entry: SessionEntry, event: DesktopEvent) => void) {
+  constructor(
+    readonly store: SessionStore,
+    private readonly onEvent: (entry: SessionEntry, event: DesktopEvent) => void,
+  ) {
     store.views.add(this);
   }
 
@@ -79,7 +82,9 @@ export class SessionRegistry {
       try {
         const path = managedSessionFile(entry.dir, raw);
         if (path === entry.path) return { entry, path };
-      } catch { /* belongs to another project's directory */ }
+      } catch {
+        /* belongs to another project's directory */
+      }
     }
     return undefined;
   }
@@ -102,13 +107,17 @@ export class SessionRegistry {
     const path = this.activeByProject.get(project);
     const entry = path ? this.store.settled.get(path) : undefined;
     this.activePath = entry?.path ?? "";
-    void this.evict().catch(e => debugLog("session-registry: evict on restore", e));
+    void this.evict().catch((e) => debugLog("session-registry: evict on restore", e));
     return entry;
   }
 
   snapshotOf(entry: SessionEntry): SessionSnapshot | undefined {
     if (entry.runtime) {
-      try { return entry.runtime.snapshot(); } catch { /* closed underneath us */ }
+      try {
+        return entry.runtime.snapshot();
+      } catch {
+        /* closed underneath us */
+      }
     }
     return entry.fallback;
   }
@@ -126,8 +135,13 @@ export class SessionRegistry {
     return this.load(project, dir, path, undefined);
   }
 
-  private async load(project: ProjectInfo, dir: string | null, path: string, selection: number | undefined,
-    fallback?: (error: unknown) => SessionSnapshot): Promise<SessionSnapshot> {
+  private async load(
+    project: ProjectInfo,
+    dir: string | null,
+    path: string,
+    selection: number | undefined,
+    fallback?: (error: unknown) => SessionSnapshot,
+  ): Promise<SessionSnapshot> {
     const owner = projectId(project);
     if (this.store.blockedPaths.has(path) || this.store.blockedProjects.has(owner))
       throw new Error("Session was closed while opening");
@@ -159,9 +173,11 @@ export class SessionRegistry {
       const created: PendingOpen = { project: projectId(project), promise: this.launch(project, dir, path, dead) };
       opening = created;
       this.store.pending.set(path, created);
-      void created.promise.catch(() => {}).finally(() => {
-        if (this.store.pending.get(path) === created) this.store.pending.delete(path);
-      });
+      void created.promise
+        .catch(() => {})
+        .finally(() => {
+          if (this.store.pending.get(path) === created) this.store.pending.delete(path);
+        });
     }
     let entry: SessionEntry;
     try {
@@ -193,12 +209,15 @@ export class SessionRegistry {
     // check catches the one still draining this open — a disposer holds its
     // block until its destructive step is done, and a snapshot served inside
     // that window would reach the view before the disposer's own cleanup.
-    if (this.store.settled.get(path) !== entry
-      || this.store.blockedPaths.has(path) || this.store.blockedProjects.has(projectId(entry.project)))
+    if (
+      this.store.settled.get(path) !== entry ||
+      this.store.blockedPaths.has(path) ||
+      this.store.blockedProjects.has(projectId(entry.project))
+    )
       throw new Error("Session was closed while opening");
     if (selection === this.selection) this.setActive(entry);
     const snapshot = entry.runtime!.snapshot();
-    void this.evict().catch(e => debugLog("session-registry: evict on open", e));
+    void this.evict().catch((e) => debugLog("session-registry: evict on open", e));
     return snapshot;
   }
 
@@ -213,8 +232,7 @@ export class SessionRegistry {
     this.store.pendingCreates.add(pending);
     pending.promise = (async () => {
       const path = await createFile();
-      if (pending.cancelled || this.store.blockedProjects.has(owner))
-        throw new Error("Session creation was cancelled");
+      if (pending.cancelled || this.store.blockedProjects.has(owner)) throw new Error("Session creation was cancelled");
       const snapshot = await this.load(project, dir, path, selection);
       if (!pending.cancelled) return snapshot;
       const entry = this.store.settled.get(path);
@@ -243,8 +261,7 @@ export class SessionRegistry {
   /** Canonical session paths that currently have work in flight. */
   runningPaths(): Set<string> {
     const paths = new Set<string>();
-    for (const entry of this.store.settled.values())
-      if (entry.runtime?.busy) paths.add(entry.path);
+    for (const entry of this.store.settled.values()) if (entry.runtime?.busy) paths.add(entry.path);
     return paths;
   }
 
@@ -278,7 +295,7 @@ export class SessionRegistry {
     // Otherwise a second open could create a runtime between close and unlink.
     this.store.blockedPaths.add(path);
     try {
-      await this.drainPending(pendingPath => pendingPath === path);
+      await this.drainPending((pendingPath) => pendingPath === path);
       const entry = this.store.settled.get(path);
       if (entry) await this.disposeEntry(entry);
       await after?.();
@@ -289,8 +306,7 @@ export class SessionRegistry {
 
   async disposeProject(project: string): Promise<void> {
     this.store.blockedProjects.add(project);
-    for (const pending of this.store.pendingCreates)
-      if (pending.project === project) pending.cancelled = true;
+    for (const pending of this.store.pendingCreates) if (pending.project === project) pending.cancelled = true;
     try {
       await this.drainPending((_path, pendingProject) => pendingProject === project);
       for (const entry of [...this.store.settled.values()])
@@ -318,21 +334,27 @@ export class SessionRegistry {
       .filter(([path, opening]) => match(path, opening.project))
       .map(([, opening]) => opening.promise);
     const creates = [...this.store.pendingCreates]
-      .filter(pending => match("", pending.project))
-      .map(pending => pending.promise);
-    if (opens.length || creates.length)
-      await Promise.allSettled([...opens, ...creates]);
+      .filter((pending) => match("", pending.project))
+      .map((pending) => pending.promise);
+    if (opens.length || creates.length) await Promise.allSettled([...opens, ...creates]);
   }
 
-  private async launch(project: ProjectInfo, dir: string | null, path: string,
-    dead?: SessionEntry): Promise<SessionEntry> {
+  private async launch(
+    project: ProjectInfo,
+    dir: string | null,
+    path: string,
+    dead?: SessionEntry,
+  ): Promise<SessionEntry> {
     if (dead) await this.disposeEntry(dead);
     const entry: SessionEntry = { path, project, dir, lastUsed: Date.now() };
     const runtime = this.store.createRuntime(entry);
-    runtime.emit = event => {
+    runtime.emit = (event) => {
       for (const view of this.store.views) {
-        try { view.onEvent(entry, event); }
-        catch (error) { debugLog("session-registry: client event", error); }
+        try {
+          view.onEvent(entry, event);
+        } catch (error) {
+          debugLog("session-registry: client event", error);
+        }
       }
     };
     entry.runtime = runtime;
@@ -341,7 +363,7 @@ export class SessionRegistry {
         this.store.settled.set(path, entry);
         return entry;
       },
-      error => {
+      (error) => {
         entry.runtime = undefined;
         // A half-opened runtime may still hold workers or the graph ownership
         // file; close it best-effort so the failed open cannot leak them.
@@ -363,12 +385,12 @@ export class SessionRegistry {
   /** Idle-only LRU: running, in-flight, and the active entry are never evicted. */
   private async evict(): Promise<void> {
     const idle = [...this.store.settled.values()]
-      .filter(entry => ![...this.store.views].some(view => view.isActive(entry)) && !this.busy(entry))
+      .filter((entry) => ![...this.store.views].some((view) => view.isActive(entry)) && !this.busy(entry))
       .sort((a, b) => a.lastUsed - b.lastUsed);
     for (const entry of idle.slice(0, Math.max(0, idle.length - this.maxIdle))) {
       // Closing an earlier victim takes time, and a project switch during that
       // window restores one of the entries still queued here.
-      if ([...this.store.views].some(view => view.isActive(entry)) || this.busy(entry)) continue;
+      if ([...this.store.views].some((view) => view.isActive(entry)) || this.busy(entry)) continue;
       await this.disposeEntry(entry);
     }
   }

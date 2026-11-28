@@ -80,7 +80,7 @@ export class RemoteHostClient {
   ) {
     this.peer = new WebSocketPeer(socket, {
       closed: () => new Error("Remote host disconnected"),
-      event: event => this.decodeSessionEvent(event),
+      event: (event) => this.decodeSessionEvent(event),
       receive: (frame, peer) => this.receive(frame, peer),
     });
     this.models = new HostModelRelay(socket, this.peer);
@@ -101,9 +101,11 @@ export class RemoteHostClient {
         // death says nothing about the host. The socket and heartbeat own
         // liveness from here on.
         child.once("close", (code, signal) => {
-          debugLog("remote-host-client: launcher closed", `requested=${this.intentionalDisconnect} code=${code ?? "none"} signal=${signal ?? "none"}`);
-          if (this.stderrTail.trim())
-            debugLog("remote-host-client: stderr tail", this.stderrTail.trim().slice(-1_024));
+          debugLog(
+            "remote-host-client: launcher closed",
+            `requested=${this.intentionalDisconnect} code=${code ?? "none"} signal=${signal ?? "none"}`,
+          );
+          if (this.stderrTail.trim()) debugLog("remote-host-client: stderr tail", this.stderrTail.trim().slice(-1_024));
         });
       }
       child.on("error", (error) => this.peer.disconnect(error));
@@ -112,7 +114,9 @@ export class RemoteHostClient {
     // the host legitimately blocks its event loop on synchronous session
     // creation (fsync), which is not a dead transport.
     let missedPongs = 0;
-    socket.on("pong", () => { missedPongs = 0; });
+    socket.on("pong", () => {
+      missedPongs = 0;
+    });
     this.heartbeat = setInterval(() => {
       if (missedPongs >= 2 || socket.readyState !== WebSocket.OPEN) {
         this.peer.disconnect(new Error("Remote host heartbeat timed out"));
@@ -157,28 +161,25 @@ export class RemoteHostClient {
   }
 
   private static text(buffer: Buffer) {
-    return buffer.includes(0)
-      ? buffer.toString("utf16le").replaceAll("\0", "").trim()
-      : buffer.toString("utf8").trim();
+    return buffer.includes(0) ? buffer.toString("utf16le").replaceAll("\0", "").trim() : buffer.toString("utf8").trim();
   }
 
   static async names(): Promise<string[]> {
     if (process.platform !== "win32") return [];
     const output = this.text(await this.runWsl(["--list", "--quiet"]));
-    return output.split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+    return output
+      .split(/\r?\n/)
+      .map((name) => name.trim())
+      .filter(Boolean);
   }
 
   static async home(name: string, signal?: AbortSignal): Promise<string> {
-    return this.text(
-      await this.runWsl(["-d", name, "--exec", "sh", "-lc", 'printf %s "$HOME"'], 15_000, signal),
-    );
+    return this.text(await this.runWsl(["-d", name, "--exec", "sh", "-lc", 'printf %s "$HOME"'], 15_000, signal));
   }
 
   static async distributions(): Promise<WslDistribution[]> {
     const names = await this.names();
-    return Promise.all(
-      names.map(async (name) => ({ name, home: await this.home(name) })),
-    );
+    return Promise.all(names.map(async (name) => ({ name, home: await this.home(name) })));
   }
 
   static async installed(options: Omit<WslHostOptions, "executable">) {
@@ -208,16 +209,14 @@ export class RemoteHostClient {
       base,
       deployCredentials: options.deployCredentials,
     });
-    const child = spawn("wsl.exe",
-      [...(options.distro ? ["-d", options.distro] : []), "--exec", "sh", "-c", script],
-      { windowsHide: true },
-    );
+    const child = spawn("wsl.exe", [...(options.distro ? ["-d", options.distro] : []), "--exec", "sh", "-c", script], {
+      windowsHide: true,
+    });
     const timeout = options.connectTimeoutMs ?? 30_000;
     let handle: HostHandle | undefined;
     try {
       const ready = await waitForReady(child, timeout, options.signal);
-      if (ready.port !== port)
-        throw new Error("WSL host listened on an unexpected port");
+      if (ready.port !== port) throw new Error("WSL host listened on an unexpected port");
       handle = { kind: "wsl", target: distro, port: ready.port, token: ready.token, pid: ready.pid };
       if (ready.protocol !== PIX_REMOTE_PROTOCOL)
         throw new HostStarted(new RemoteHostIncompatible(ready.protocol).message, handle);
@@ -283,7 +282,11 @@ export class RemoteHostClient {
     } catch (error) {
       options.signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : String(error);
-      if (!/(?:pix-agent-host[^\r\n]*(?:not found|no such file)|(?:not found|no such file)[^\r\n]*pix-agent-host|cannot find module)/iu.test(message))
+      if (
+        !/(?:pix-agent-host[^\r\n]*(?:not found|no such file)|(?:not found|no such file)[^\r\n]*pix-agent-host|cannot find module)/iu.test(
+          message,
+        )
+      )
         throw error;
       await ensureSshHostInstalled(host, true, options);
       started = await start();
@@ -291,17 +294,12 @@ export class RemoteHostClient {
     const { child, ready } = started;
     const handle: HostHandle = { kind: "ssh", target: host, port: ready.port, token: ready.token, pid: ready.pid };
     try {
-      if (ready.port !== started.remotePort)
-        throw new Error("SSH host listened on an unexpected port");
+      if (ready.port !== started.remotePort) throw new Error("SSH host listened on an unexpected port");
       if (ready.protocol !== PIX_REMOTE_PROTOCOL)
         throw new HostStarted(new RemoteHostIncompatible(ready.protocol).message, handle);
       options.onProgress?.("handshake");
       try {
-        const { socket, hello } = await openSocket(
-          { ...ready, port: localPort },
-          timeout,
-          options.signal,
-        );
+        const { socket, hello } = await openSocket({ ...ready, port: localPort }, timeout, options.signal);
         return new RemoteHostClient(child, socket, hello, handle, true);
       } catch (error) {
         // The host is up and listening; only the tunnel to it died.
@@ -328,7 +326,9 @@ export class RemoteHostClient {
       { windowsHide: true },
     );
     let transportError: Error | undefined;
-    const onError = (error: Error) => { transportError = error; };
+    const onError = (error: Error) => {
+      transportError = error;
+    };
     child.on("error", onError);
     const gone = () => Boolean(transportError) || child.exitCode != null || child.signalCode != null;
     try {
@@ -384,9 +384,10 @@ export class RemoteHostClient {
       `exec "$runtime" -e 'try { process.kill(${pid}, 0); } catch (error) { if (error.code !== "ESRCH") throw error; console.log("${marker}"); }'`,
     ].join("\n");
     try {
-      const output = kind === "wsl"
-        ? this.text(await this.runWsl(["-d", target, "--exec", "sh", "-c", script], 15_000, signal))
-        : await runSshCommand(target, script, 20_000, signal);
+      const output =
+        kind === "wsl"
+          ? this.text(await this.runWsl(["-d", target, "--exec", "sh", "-c", script], 15_000, signal))
+          : await runSshCommand(target, script, 20_000, signal);
       signal?.throwIfAborted();
       return output.split(/\r?\n/u).at(-1) === marker;
     } catch {
@@ -400,17 +401,28 @@ export class RemoteHostClient {
     else if (frame.type === "model.cancel") this.models.cancel(frame.id);
     else if (frame.type === "response") {
       if (frame.ok) peer.resolve(frame.id, frame.result);
-      else peer.reject(frame.id, frame.error.code === PromptAdmissionRejected.code
-        ? new PromptAdmissionRejected(frame.error.message) : new Error(frame.error.message));
+      else
+        peer.reject(
+          frame.id,
+          frame.error.code === PromptAdmissionRejected.code
+            ? new PromptAdmissionRejected(frame.error.message)
+            : new Error(frame.error.message),
+        );
     }
   }
 
   request<T = unknown>(route: ProjectRoute, input?: unknown, timeoutMs?: number, sessionPath?: string): Promise<T> {
-    if (!this.connected)
-      return Promise.reject(new Error("Remote host is not connected"));
+    if (!this.connected) return Promise.reject(new Error("Remote host is not connected"));
     timeoutMs ??= remoteRequestTimeout(route, input);
-    return this.peer.request<T>(id => ({ type: "request", id, route, input, ...(sessionPath ? { sessionPath } : {}) }),
-      timeoutMs ? { ms: timeoutMs, message: `Remote request timed out (${route}). The operation may still be running; check its state before retrying.` } : undefined);
+    return this.peer.request<T>(
+      (id) => ({ type: "request", id, route, input, ...(sessionPath ? { sessionPath } : {}) }),
+      timeoutMs
+        ? {
+            ms: timeoutMs,
+            message: `Remote request timed out (${route}). The operation may still be running; check its state before retrying.`,
+          }
+        : undefined,
+    );
   }
 
   get connected() {
@@ -420,9 +432,13 @@ export class RemoteHostClient {
   async activity(): Promise<HostActivity | undefined> {
     if (!this.hello.workActivity) return;
     const activity = await this.request<HostActivity>("host.activity", undefined, 2000);
-    if (!activity || typeof activity.pending !== "boolean"
-      || ![activity.running, activity.commands, activity.terminals, activity.terminalUnknown]
-        .every(value => Number.isSafeInteger(value) && value >= 0))
+    if (
+      !activity ||
+      typeof activity.pending !== "boolean" ||
+      ![activity.running, activity.commands, activity.terminals, activity.terminalUnknown].every(
+        (value) => Number.isSafeInteger(value) && value >= 0,
+      )
+    )
       throw new Error("Remote host returned invalid work activity");
     return activity;
   }
@@ -434,13 +450,17 @@ export class RemoteHostClient {
     if (!this.hello.shutdownAck || !this.connected) return false;
     // Cancellation and pool cleanup can overlap. Keep the link alive until
     // their shared shutdown decision has been acknowledged.
-    this.shutdownPending = this.request<{ stopped: boolean }>("host.shutdown", undefined, 10_000).then(result => {
-      if (typeof result?.stopped !== "boolean") throw new Error("Remote host returned an invalid shutdown confirmation");
+    this.shutdownPending = this.request<{ stopped: boolean }>("host.shutdown", undefined, 10_000).then((result) => {
+      if (typeof result?.stopped !== "boolean")
+        throw new Error("Remote host returned an invalid shutdown confirmation");
       this.shutdownConfirmed = result.stopped;
       return this.shutdownConfirmed;
     });
-    try { return await this.shutdownPending; }
-    finally { this.shutdownPending = undefined; }
+    try {
+      return await this.shutdownPending;
+    } finally {
+      this.shutdownPending = undefined;
+    }
   }
 
   onDisconnect(listener: (error: Error) => void) {
@@ -453,15 +473,16 @@ export class RemoteHostClient {
     this.models.release();
     // An intentional close lets a queued shutdown message flush before the
     // close frame; anything else tears the transport down right away.
-    if (this.intentionalDisconnect && this.socket.readyState === WebSocket.OPEN)
-      this.socket.close();
-    else
-      this.socket.terminate();
+    if (this.intentionalDisconnect && this.socket.readyState === WebSocket.OPEN) this.socket.close();
+    else this.socket.terminate();
     // The host runs detached from its launcher; only a transport child (a
     // reattach tunnel) still needs teardown here.
     const child = this.child;
     this.stopping = new Promise<void>((accept) => {
-      if (!child || child.exitCode != null || child.signalCode != null) { accept(); return; }
+      if (!child || child.exitCode != null || child.signalCode != null) {
+        accept();
+        return;
+      }
       // Intentional teardown drops the local child at once: the host is
       // detached, and an ssh -N tunnel would never exit on its own.
       if (this.intentionalDisconnect) {
@@ -469,7 +490,11 @@ export class RemoteHostClient {
         accept();
         return;
       }
-      const finish = () => { clearTimeout(timer); child.off("exit", finish); accept(); };
+      const finish = () => {
+        clearTimeout(timer);
+        child.off("exit", finish);
+        accept();
+      };
       const timer = setTimeout(() => {
         if (!child.killed) child.kill();
         finish();
@@ -497,13 +522,18 @@ export class RemoteHostClient {
         else {
           // Legacy shutdown has no acknowledgement. Its handle must survive
           // even when the frame was sent successfully.
-          await new Promise<void>(resolve => {
-            try { this.socket.send(JSON.stringify({ type: "shutdown" }), () => resolve()); }
-            catch { resolve(); }
+          await new Promise<void>((resolve) => {
+            try {
+              this.socket.send(JSON.stringify({ type: "shutdown" }), () => resolve());
+            } catch {
+              resolve();
+            }
           });
         }
       }
-    } catch (error) { debugLog("remote client: shutdown not confirmed", error); }
+    } catch (error) {
+      debugLog("remote client: shutdown not confirmed", error);
+    }
     this.peer.disconnect(new Error("Remote host client disposed"));
     await this.stopping;
     return this.shutdownConfirmed;

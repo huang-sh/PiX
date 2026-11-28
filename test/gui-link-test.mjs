@@ -32,7 +32,10 @@ mkdirSync(join(testHome, ".pix"), { recursive: true });
 mkdirSync(join(project, ".pi", "sessions"), { recursive: true });
 writeFileSync(join(project, "README.md"), "# gui-link-project\n\nFixture project for the chat-link GUI test.\n");
 const missingAbsolute = join(parse(project).root, `pix-missing-link-${process.pid}.txt`);
-writeFileSync(join(project, `pix-missing-link-${process.pid}.txt`), "This must not replace the missing absolute target.");
+writeFileSync(
+  join(project, `pix-missing-link-${process.pid}.txt`),
+  "This must not replace the missing absolute target.",
+);
 writeFileSync(
   join(project, "My Notes.md"),
   Array.from({ length: 100 }, (_, index) => `Notes line ${index + 1}`).join("\n"),
@@ -40,10 +43,7 @@ writeFileSync(
 // Forward slashes on purpose: chat models emit absolute paths this way, and
 // the drive-letter form must survive into the rendered href untouched.
 const notesHref = `${join(project, "My Notes.md").replaceAll("\\", "/")}:60`;
-writeFileSync(
-  join(testHome, ".pix", "agent", "settings.json"),
-  JSON.stringify({ defaultProjectTrust: "always" }),
-);
+writeFileSync(join(testHome, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 writeFileSync(join(testHome, ".pix", "gui.settings.json"), JSON.stringify({ language: "en" }));
 
 const epoch = Date.parse("2026-08-30T10:00:00.000Z");
@@ -185,7 +185,10 @@ writeFileSync(
 );
 
 const port = 9900 + Math.floor(Math.random() * 100);
-const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port,
+const { child, stop } = launchElectron(root, {
+  binary: electron,
+  userDataDir: join(testHome, "electron"),
+  port,
   cwd: root,
   env: {
     ...process.env,
@@ -204,8 +207,7 @@ async function retry(fn, timeout = 20_000) {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
-    if (child.exitCode !== null)
-      throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
+    if (child.exitCode !== null) throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
     try {
       return await fn();
     } catch (cause) {
@@ -232,7 +234,12 @@ async function checkDefaultAppMenu(point) {
     if (menu.text !== "Open with default app" || menu.disabled || !menu.visible)
       throw new Error(`Default app menu is unavailable: ${JSON.stringify(menu)}`);
   });
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+  });
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await retry(async () => {
     if (await cdp.evaluate("Boolean(document.querySelector('[data-action=\"markdown-open-external\"]'))"))
@@ -243,9 +250,7 @@ try {
   const target = await retry(async () => {
     const response = await fetch(`http://127.0.0.1:${port}/json/list`);
     const targets = await response.json();
-    const page = targets.find(
-      (item) => item.type === "page" && item.webSocketDebuggerUrl,
-    );
+    const page = targets.find((item) => item.type === "page" && item.webSocketDebuggerUrl);
     if (!page) throw new Error("Electron page target missing");
     return page;
   });
@@ -260,9 +265,7 @@ try {
     if (!ready) throw new Error(`PiX renderer is not ready\n${stderr}`);
   });
 
-  await cdp.evaluate(
-    `window.__pixTest.openSession(${JSON.stringify(sessionFile)})`,
-  );
+  await cdp.evaluate(`window.__pixTest.openSession(${JSON.stringify(sessionFile)})`);
   await retry(async () => {
     if (!(await cdp.evaluate("Boolean(document.querySelector('.prompt-node'))")))
       throw new Error("Fixture session graph did not render");
@@ -273,8 +276,7 @@ try {
     "document.querySelector('.prompt-node').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))",
   );
   await retry(async () => {
-    if (!(await cdp.evaluate("!window.__pixTest.state().layout.collapsed.chat")))
-      throw new Error("Chat did not open");
+    if (!(await cdp.evaluate("!window.__pixTest.state().layout.collapsed.chat"))) throw new Error("Chat did not open");
   });
   // Panel transitions keep moving the link for a few hundred ms after the
   // state flips; let the layout settle before hit-testing coordinates.
@@ -310,12 +312,9 @@ try {
         hitClass: String(hit?.className ?? "").slice(0, 80),
       };
     })()`);
-    if (value.missing)
-      throw new Error("Chat link did not render");
+    if (value.missing) throw new Error("Chat link did not render");
     if (!value.hitLink)
-      throw new Error(
-        `Click coordinates miss the link (covered by <${value.hitTag} class="${value.hitClass}">)`,
-      );
+      throw new Error(`Click coordinates miss the link (covered by <${value.hitTag} class="${value.hitClass}">)`);
     return value;
   });
   result.chatLinkRendered = link.text;
@@ -355,9 +354,7 @@ try {
       value.webviewSrc !== linkUrl ||
       !value.browserTabActive
     )
-      throw new Error(
-        `Chat link did not open in the built-in browser: ${JSON.stringify(value)}`,
-      );
+      throw new Error(`Chat link did not open in the built-in browser: ${JSON.stringify(value)}`);
     return value;
   });
   result.linkOpenedInApp = true;
@@ -368,9 +365,7 @@ try {
     "document.querySelectorAll('.prompt-node')[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))",
   );
   await retry(async () => {
-    if (!(await cdp.evaluate(
-      `Boolean(document.querySelector('.chat .agent-markdown a[href="README.md"]'))`,
-    )))
+    if (!(await cdp.evaluate(`Boolean(document.querySelector('.chat .agent-markdown a[href="README.md"]'))`)))
       throw new Error("Second turn did not expose the relative file link");
   });
   await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 500))");
@@ -385,8 +380,7 @@ try {
       return { x, y, hitLink: Boolean(hit && (hit === a || a.contains(hit))), hitTag: hit?.tagName };
     })()`);
     if (value.missing) throw new Error("File link vanished from the chat");
-    if (!value.hitLink)
-      throw new Error(`Click coordinates miss the file link (covered by <${value.hitTag}>)`);
+    if (!value.hitLink) throw new Error(`Click coordinates miss the file link (covered by <${value.hitTag}>)`);
     return value;
   });
   await cdp.send("Input.dispatchMouseEvent", {
@@ -412,9 +406,7 @@ try {
       previewText: document.querySelector('[data-markdown-preview]')?.textContent?.slice(0, 60)
     })`);
     if (value.section !== "files" || !value.fileTab || !value.fileTabActive || !value.preview)
-      throw new Error(
-        `Relative link did not open the file in the Files tool: ${JSON.stringify(value)}`,
-      );
+      throw new Error(`Relative link did not open the file in the Files tool: ${JSON.stringify(value)}`);
     return value;
   });
   result.fileOpenedInTool = true;
@@ -432,9 +424,7 @@ try {
   const notesLinkExpression = `[...document.querySelectorAll('.chat .agent-markdown a[href]')]
     .find(a => decodeURIComponent(a.getAttribute('href')) === ${JSON.stringify(notesHref)})`;
   await retry(async () => {
-    if (!(await cdp.evaluate(
-      `Boolean(${notesLinkExpression})`,
-    )))
+    if (!(await cdp.evaluate(`Boolean(${notesLinkExpression})`)))
       throw new Error("Third turn did not expose the absolute-path file link");
   });
   await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 500))");
@@ -449,8 +439,7 @@ try {
       return { x, y, hitLink: Boolean(hit && (hit === a || a.contains(hit))), hitTag: hit?.tagName };
     })()`);
     if (value.missing) throw new Error("Absolute-path link vanished from the chat");
-    if (!value.hitLink)
-      throw new Error(`Click coordinates miss the absolute-path link (covered by <${value.hitTag}>)`);
+    if (!value.hitLink) throw new Error(`Click coordinates miss the absolute-path link (covered by <${value.hitTag}>)`);
     return value;
   });
   await checkDefaultAppMenu({ x: absoluteLink.x, y: absoluteLink.y });
@@ -487,11 +476,14 @@ try {
         return y >= 0 && y + parseFloat(style.lineHeight) <= editor.clientHeight;
       })()
     })`);
-    if (value.section !== "files" || !value.fileTab || !value.fileTabActive
-      || value.selected !== "Notes line 60" || !value.targetVisible)
-      throw new Error(
-        `Absolute-path link did not open the file in the Files tool: ${JSON.stringify(value)}`,
-      );
+    if (
+      value.section !== "files" ||
+      !value.fileTab ||
+      !value.fileTabActive ||
+      value.selected !== "Notes line 60" ||
+      !value.targetVisible
+    )
+      throw new Error(`Absolute-path link did not open the file in the Files tool: ${JSON.stringify(value)}`);
     return value;
   });
   result.absolutePathOpenedInTool = true;
@@ -504,23 +496,14 @@ try {
     throw new Error(`Missing file URL did not report its actual absolute target: ${missingError}`);
   result.missingFileUrlPreserved = true;
   const absoluteShot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, "gui-link-absolute-path.png"),
-    Buffer.from(absoluteShot.data, "base64"),
-  );
+  writeFileSync(join(artifacts, "gui-link-absolute-path.png"), Buffer.from(absoluteShot.data, "base64"));
   await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 300))");
   const filesShot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, "gui-link-files.png"),
-    Buffer.from(filesShot.data, "base64"),
-  );
+  writeFileSync(join(artifacts, "gui-link-files.png"), Buffer.from(filesShot.data, "base64"));
 
   await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 400))");
   const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
-  writeFileSync(
-    join(artifacts, "gui-link-browser.png"),
-    Buffer.from(shot.data, "base64"),
-  );
+  writeFileSync(join(artifacts, "gui-link-browser.png"), Buffer.from(shot.data, "base64"));
 
   // The settings toggle must exist, be reachable, and default to on.
   await cdp.evaluate("window.__pixTest.settings()");
@@ -542,10 +525,7 @@ try {
   result.settingsToggle = true;
 
   result.passed = true;
-  writeFileSync(
-    join(artifacts, "gui-link.json"),
-    JSON.stringify(result, null, 2) + "\n",
-  );
+  writeFileSync(join(artifacts, "gui-link.json"), JSON.stringify(result, null, 2) + "\n");
   console.log(JSON.stringify(result, null, 2));
 } finally {
   await cdp?.close();

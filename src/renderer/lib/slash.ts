@@ -25,7 +25,7 @@ export function describeCommand(
   te: (key: string) => boolean,
 ): string {
   const key = `command.${command.name}`;
-  return te(key) ? t(key) : command.description ?? "";
+  return te(key) ? t(key) : (command.description ?? "");
 }
 
 // Triple IME guard: isComposing, keyCode 229, plus a short window after

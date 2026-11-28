@@ -23,5 +23,7 @@ onBeforeUnmount(() => changed(false));
 </script>
 
 <template>
-  <component :is="context ? ContextMenuRoot : DropdownMenuRoot" :key="menuKey" :open="open" @update:open="changed"><slot /></component>
+  <component :is="context ? ContextMenuRoot : DropdownMenuRoot" :key="menuKey" :open="open" @update:open="changed"
+    ><slot
+  /></component>
 </template>

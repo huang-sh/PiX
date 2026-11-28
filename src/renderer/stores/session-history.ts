@@ -16,10 +16,18 @@ interface HistoryState {
 }
 
 type BranchHistory = ReturnType<ReturnType<typeof createBranchMessageCache>>;
-interface WindowRequest { limit: number; bytes: number }
+interface WindowRequest {
+  limit: number;
+  bytes: number;
+}
 
 /** The history a chat column last showed for a node, with its paging flags. */
-export type ShownWindow = { messages: BranchMessage[]; hasEarlier: boolean; complete: boolean; missingParentId: string | null };
+export type ShownWindow = {
+  messages: BranchMessage[];
+  hasEarlier: boolean;
+  complete: boolean;
+  missingParentId: string | null;
+};
 
 /** The store as its paging, search and recall actions read it. */
 export interface HistoryView extends HistoryState {
@@ -33,16 +41,25 @@ export interface HistoryView extends HistoryState {
   currentPendingPrompts: PendingPrompt[];
   windowLeafFor(id: string | null): string | null;
   windowRequestFor(leaf: string | null, turns: number, complete: boolean, automatic?: boolean): WindowRequest | null;
-  windowPlanFor(id: string | null, turns: number, automatic?: boolean): { leaf: string | null; history: BranchHistory; request: WindowRequest | null } | null;
+  windowPlanFor(
+    id: string | null,
+    turns: number,
+    automatic?: boolean,
+  ): { leaf: string | null; history: BranchHistory; request: WindowRequest | null } | null;
   fetchWindow(leafId: string | null, limit: number, byteLimit?: number, singlePage?: boolean): Promise<void>;
 }
 
 const messageCaches = new WeakMap<object, ReturnType<typeof createBranchMessageCache>>();
-export function clearBranchCache(store: object) { messageCaches.delete(store); }
+export function clearBranchCache(store: object) {
+  messageCaches.delete(store);
+}
 
 export function branchCache(store: object) {
   let cached = messageCaches.get(store);
-  if (!cached) { cached = createBranchMessageCache(); messageCaches.set(store, cached); }
+  if (!cached) {
+    cached = createBranchMessageCache();
+    messageCaches.set(store, cached);
+  }
   return cached;
 }
 
@@ -53,7 +70,13 @@ export function poolEntries(pool: Map<string, RawSessionEntry>) {
   return [...pool.values()].sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
 }
 
-export function fetchWindow(store: HistoryState, leafId: string | null, limit: number, byteLimit = SNAPSHOT_WINDOW_BYTES, singlePage = false) {
+export function fetchWindow(
+  store: HistoryState,
+  leafId: string | null,
+  limit: number,
+  byteLimit = SNAPSHOT_WINDOW_BYTES,
+  singlePage = false,
+) {
   const current = store.current;
   if (!current) return Promise.resolve();
   const generation = store.poolGeneration;
@@ -73,12 +96,21 @@ export function fetchWindow(store: HistoryState, leafId: string | null, limit: n
       let history = initial;
       while (history.missingParentId) {
         const cursor = history.missingParentId;
-        const turns = history.messages.filter(message => message.role === "user").length;
-        const result = await desktop.invoke("session.branchWindow",
-          { session: current.session.path, leafId: cursor,
-            limit: Math.min(500, Math.max(1, limit - turns)), bytes: byteLimit });
+        const turns = history.messages.filter((message) => message.role === "user").length;
+        const result = await desktop.invoke("session.branchWindow", {
+          session: current.session.path,
+          leafId: cursor,
+          limit: Math.min(500, Math.max(1, limit - turns)),
+          bytes: byteLimit,
+        });
         const now = store.current;
-        if (!now || generation !== store.poolGeneration || now.session.path !== current.session.path || now.graph?.epoch !== current.graph?.epoch) return;
+        if (
+          !now ||
+          generation !== store.poolGeneration ||
+          now.session.path !== current.session.path ||
+          now.graph?.epoch !== current.graph?.epoch
+        )
+          return;
         validateHistoryWindow(result, current.session.path, current.graph?.epoch);
         for (const entry of result.entries) store.entryPool.set(entry.id, entry);
         now.entries = markRaw(poolEntries(store.entryPool));
@@ -86,8 +118,12 @@ export function fetchWindow(store: HistoryState, leafId: string | null, limit: n
         history = branchCache(store)(now.entries, leafId, limit);
         // A failed/stale read must not fabricate a root or spin. Keep the
         // missing ancestor retryable even if the server reports no more.
-        if (singlePage || history.missingParentId === cursor
-          || history.messages.filter(message => message.role === "user").length >= limit) break;
+        if (
+          singlePage ||
+          history.missingParentId === cursor ||
+          history.messages.filter((message) => message.role === "user").length >= limit
+        )
+          break;
       }
     } catch {
       // Leave the ancestry incomplete so an explicit request can retry.
@@ -105,20 +141,39 @@ export const historyActions = {
     void this.poolRevision; // re-run when window fetches grow the entry pool
     const current = this.current;
     if (!current) return { messages: [] as BranchMessage[], hasEarlier: false };
-    const run = current.graph?.runs.find(run => `pending:${run.runId}` === id && run.pending);
+    const run = current.graph?.runs.find((run) => `pending:${run.runId}` === id && run.pending);
     const pending = run?.pending;
-    const optimistic = this.currentPendingPrompts.filter(pending => pending.targetNodeId === id || pending.message.entryId === id);
+    const optimistic = this.currentPendingPrompts.filter(
+      (pending) => pending.targetNodeId === id || pending.message.entryId === id,
+    );
     const adjusted = Math.max(0, limit - (pending ? 1 : optimistic.length));
     const plan = this.windowPlanFor(id, adjusted, true);
     if (!plan) return { messages: [] as BranchMessage[], hasEarlier: false };
     const { leaf, history, request } = plan;
     if (request) void this.fetchWindow(leaf, request.limit, request.bytes, true);
     const hasEarlier = history.hasEarlier || !history.complete;
-    if (pending) return { ...history, hasEarlier, messages: [...history.messages, {
-      entryId: `pending:${run!.runId}`, turnId: `pending:${run!.runId}`, role: "user" as const,
-      text: pending.text, images: pending.images, timestamp: "",
-    }] };
-    if (optimistic.length) return { ...history, hasEarlier, messages: [...history.messages, ...optimistic.map(pending => pending.message)] };
+    if (pending)
+      return {
+        ...history,
+        hasEarlier,
+        messages: [
+          ...history.messages,
+          {
+            entryId: `pending:${run!.runId}`,
+            turnId: `pending:${run!.runId}`,
+            role: "user" as const,
+            text: pending.text,
+            images: pending.images,
+            timestamp: "",
+          },
+        ],
+      };
+    if (optimistic.length)
+      return {
+        ...history,
+        hasEarlier,
+        messages: [...history.messages, ...optimistic.map((pending) => pending.message)],
+      };
     // The node's newest entry is still being fetched: a column keeps what it
     // showed rather than blanking until the read returns.
     const shown = history.missingParentId === leaf && leaf !== null ? this.shownWindows.get(id ?? "") : undefined;
@@ -132,13 +187,18 @@ export const historyActions = {
   windowLeafFor(this: HistoryView, id: string | null) {
     const current = this.current;
     if (!current) return null;
-    const node = current.projection.nodes.find(item => item.id === id);
-    const run = current.graph?.runs.find(run => `pending:${run.runId}` === id && run.pending);
+    const node = current.projection.nodes.find((item) => item.id === id);
+    const run = current.graph?.runs.find((run) => `pending:${run.runId}` === id && run.pending);
     const pending = run?.pending;
-    const optimistic = this.currentPendingPrompts.filter(pending => pending.targetNodeId === id || pending.message.entryId === id);
-    const optimisticGraph = optimistic.find(pending => pending.requestId);
-    const parent = pending ? current.projection.nodes.find(item => item.id === pending.parentNodeId)
-      : optimisticGraph ? current.projection.nodes.find(item => item.id === optimisticGraph.targetNodeId) : node;
+    const optimistic = this.currentPendingPrompts.filter(
+      (pending) => pending.targetNodeId === id || pending.message.entryId === id,
+    );
+    const optimisticGraph = optimistic.find((pending) => pending.requestId);
+    const parent = pending
+      ? current.projection.nodes.find((item) => item.id === pending.parentNodeId)
+      : optimisticGraph
+        ? current.projection.nodes.find((item) => item.id === optimisticGraph.targetNodeId)
+        : node;
     return parent?.leafEntryId ?? (pending || optimisticGraph ? null : current.projection.leafId);
   },
   /** Only a missing ancestor needs IPC; locally buffered turns can always
@@ -154,25 +214,32 @@ export const historyActions = {
     if (!current) return null;
     const leaf = this.windowLeafFor(id);
     const history = branchCache(this)(current.entries, leaf, turns);
-    const covered = history.complete || history.messages.filter(message => message.role === "user").length >= turns;
+    const covered = history.complete || history.messages.filter((message) => message.role === "user").length >= turns;
     return { leaf, history, request: this.windowRequestFor(leaf, turns, covered, automatic) };
   },
   /** Fills a branch window by paging backward from its first missing ancestor.
    * Automatic loads take one page, then let the panel measure whether it needs
    * more. Explicit loads can cross the per-request turn and byte ceilings. */
-  fetchWindow(this: HistoryView, leafId: string | null, limit: number, byteLimit = SNAPSHOT_WINDOW_BYTES, singlePage = false) {
+  fetchWindow(
+    this: HistoryView,
+    leafId: string | null,
+    limit: number,
+    byteLimit = SNAPSHOT_WINDOW_BYTES,
+    singlePage = false,
+  ) {
     return fetchWindow(this, leafId, limit, byteLimit, singlePage);
   },
   /** Find the main line's last reply even when an unanswered prompt fills the wire window. */
   async lastAssistantText(this: HistoryView): Promise<string | undefined> {
-    const current = this.current, generation = this.poolGeneration;
+    const current = this.current,
+      generation = this.poolGeneration;
     if (!current) return undefined;
-    const visible = [...current.projection.messages].reverse().find(message => message.role === "assistant");
+    const visible = [...current.projection.messages].reverse().find((message) => message.role === "assistant");
     if (visible) return visible.text;
     const leaf = current.projection.leafId;
     let history = branchCache(this)(current.entries, leaf, Infinity);
     for (;;) {
-      const answer = [...history.messages].reverse().find(message => message.role === "assistant");
+      const answer = [...history.messages].reverse().find((message) => message.role === "assistant");
       if (answer) return answer.text;
       if (!history.missingParentId) return undefined;
       const cursor = history.missingParentId;
@@ -186,7 +253,10 @@ export const historyActions = {
   async runGraphSearch(this: HistoryView, query: string) {
     const token = ++this.searchToken;
     const current = this.current;
-    if (!current || !query.trim()) { this.searchResults = []; return; }
+    if (!current || !query.trim()) {
+      this.searchResults = [];
+      return;
+    }
     try {
       const result = await desktop.invoke("session.search", { session: current.session.path, query });
       if (token === this.searchToken) this.searchResults = Array.isArray(result?.nodeIds) ? result.nodeIds : [];
@@ -196,9 +266,14 @@ export const historyActions = {
   },
   /** Composer recall over every branch, refreshed as prompts arrive or history is rebuilt. */
   async loadPromptRecall(this: HistoryView) {
-    const request = ++this.promptRecallRequest, generation = this.poolGeneration;
+    const request = ++this.promptRecallRequest,
+      generation = this.poolGeneration;
     const current = this.current;
-    if (!current) { this.promptRecall = []; this.promptRecallKey = ""; return; }
+    if (!current) {
+      this.promptRecall = [];
+      this.promptRecallKey = "";
+      return;
+    }
     const key = `${this.poolKey}\0${current.projection.nodes.length}`;
     // Switching or rebuilding history must not serve the previous list
     // while its replacement is in flight.
@@ -208,9 +283,13 @@ export const historyActions = {
     }
     try {
       const result = await desktop.invoke("session.prompts", { session: current.session.path });
-      if (request === this.promptRecallRequest && generation === this.poolGeneration
-        && this.current?.session.path === current.session.path && this.current?.graph?.epoch === current.graph?.epoch
-        && this.promptRecallKey === key)
+      if (
+        request === this.promptRecallRequest &&
+        generation === this.poolGeneration &&
+        this.current?.session.path === current.session.path &&
+        this.current?.graph?.epoch === current.graph?.epoch &&
+        this.promptRecallKey === key
+      )
         this.promptRecall = Array.isArray(result?.prompts) ? result.prompts : [];
     } catch {
       // Recall is a convenience: a failed lookup keeps the local pool's list.

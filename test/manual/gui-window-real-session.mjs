@@ -11,8 +11,9 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const artifacts = join(root, "artifacts");
 const testHome = join(artifacts, "gui-window-home");
 const workspace = join(artifacts, "gui-window-workspace");
-const source = process.env.PIX_GUI_SESSION
-  ?? "/Users/pch/Projects/PiX/.pi/sessions/2026-10-28T04-15-57-958Z_01a180b8-cff6-75af-bb2a-89be846a9d88.jsonl";
+const source =
+  process.env.PIX_GUI_SESSION ??
+  "/Users/pch/Projects/PiX/.pi/sessions/2026-10-28T04-15-57-958Z_01a180b8-cff6-75af-bb2a-89be846a9d88.jsonl";
 if (!existsSync(source)) throw new Error("source session not found");
 rmSync(testHome, { recursive: true, force: true });
 rmSync(workspace, { recursive: true, force: true });
@@ -23,25 +24,42 @@ cpSync(source, join(workspace, ".pi", "sessions", "big.jsonl"));
 
 const electron = electronBinary(root);
 const port = 9791;
-const child = spawnElectron(root, { userDataDir: join(testHome, "electron"), port, entry: join(root, "out", "main", "index.js"), binary: electron,
+const child = spawnElectron(root, {
+  userDataDir: join(testHome, "electron"),
+  port,
+  entry: join(root, "out", "main", "index.js"),
+  binary: electron,
   cwd: root,
   env: {
-    ...process.env, ELECTRON_RUN_AS_NODE: "", ELECTRON_RENDERER_URL: "",
-    PIX_HOME: testHome, PIX_PROJECT: workspace, PI_OFFLINE: "1",
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: "",
+    ELECTRON_RENDERER_URL: "",
+    PIX_HOME: testHome,
+    PIX_PROJECT: workspace,
+    PI_OFFLINE: "1",
     ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let stderr = "";
-child.stderr.on("data", chunk => { stderr += chunk; });
-const exitEarly = () => { throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`); };
+child.stderr.on("data", (chunk) => {
+  stderr += chunk;
+});
+const exitEarly = () => {
+  throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
+};
 
 async function retry(fn, timeout = 30_000) {
   const start = Date.now();
   let error;
   while (Date.now() - start < timeout) {
     if (child.exitCode !== null) exitEarly();
-    try { return await fn(); } catch (cause) { error = cause; await new Promise(resolve => setTimeout(resolve, 120)); }
+    try {
+      return await fn();
+    } catch (cause) {
+      error = cause;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
   }
   throw error;
 }
@@ -51,13 +69,18 @@ let cdp;
 try {
   await retry(async () => {
     const response = await fetch(`http://127.0.0.1:${port}/json`);
-    const pages = (await response.json()).filter(item => item.type === "page" && item.webSocketDebuggerUrl);
+    const pages = (await response.json()).filter((item) => item.type === "page" && item.webSocketDebuggerUrl);
     if (!pages.length) throw new Error("no pages yet");
     for (const page of pages) {
       const probe = new Cdp(page.webSocketDebuggerUrl);
       await probe.open().catch(() => {});
-      const ready = await probe.evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))").catch(() => false);
-      if (ready) { cdp = probe; return; }
+      const ready = await probe
+        .evaluate("window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))")
+        .catch(() => false);
+      if (ready) {
+        cdp = probe;
+        return;
+      }
       await probe.close().catch(() => {});
     }
     throw new Error(`app still booting (${pages.length} pages)`);
@@ -66,7 +89,8 @@ try {
   await cdp.send("Page.enable").catch(() => {});
   let consoleErrors = 0;
   cdp.on("notification", (message) => {
-    if (message.method === "Runtime.consoleAPICalled" && ["error", "assert"].includes(message.params.type)) consoleErrors++;
+    if (message.method === "Runtime.consoleAPICalled" && ["error", "assert"].includes(message.params.type))
+      consoleErrors++;
     if (message.method === "Runtime.exceptionThrown") consoleErrors++;
   });
 
@@ -76,17 +100,21 @@ try {
   if (!sessions) throw new Error("sessions list is empty");
 
   const openStart = Date.now();
-  await cdp.evaluate(`window.__pixTest.openSession(${JSON.stringify(join(workspace, ".pi", "sessions", "big.jsonl"))})`);
+  await cdp.evaluate(
+    `window.__pixTest.openSession(${JSON.stringify(join(workspace, ".pi", "sessions", "big.jsonl"))})`,
+  );
   await retry(() => cdp.evaluate(`Boolean(window.__pixTest.state().current?.projection.nodes.length)`));
   const openMs = Date.now() - openStart;
 
   // Wire window bounded + graph complete.
-  const snap = await retry(() => cdp.evaluate(`(() => {
+  const snap = await retry(() =>
+    cdp.evaluate(`(() => {
     const current = window.__pixTest.state().current;
     return { entries: current.entries.length, messages: current.projection.messages.length,
       hasEarlier: current.projection.messagesHasEarlier === true, nodes: current.projection.nodes.length,
       messageCount: current.session.messageCount };
-  })()`));
+  })()`),
+  );
   report.openMs = openMs;
   report.snapshot = snap;
   if (snap.hasEarlier !== true) throw new Error(`expected messagesHasEarlier=true, got ${JSON.stringify(snap)}`);
@@ -136,19 +164,22 @@ try {
   // and clicking it must strictly grow the visible history.
   if (before.load) {
     await cdp.evaluate("document.querySelector('.load-earlier-turns').click()");
-    await retry(() => cdp.evaluate(`document.querySelectorAll('.chat-turn').length > ${before.turns}`), 30_000)
-      .catch(async () => {
+    await retry(() => cdp.evaluate(`document.querySelectorAll('.chat-turn').length > ${before.turns}`), 30_000).catch(
+      async () => {
         const state = await cdp.evaluate("window.__pixTest.state()");
         // Accept the other outcome only if the pool truly holds everything:
         // the local walk reached the root, so nothing earlier exists to load.
         const complete = state.current.entries.length >= state.current.session.messageCount;
         if (!complete) throw new Error("clicking load-earlier did not grow history");
         report.pagedToRootWithoutClick = true;
-      });
+      },
+    );
   } else {
     const state = await cdp.evaluate("window.__pixTest.state()");
     if (state.current.entries.length < state.current.session.messageCount)
-      throw new Error(`button hidden but history incomplete: ${state.current.entries.length}/${state.current.session.messageCount}`);
+      throw new Error(
+        `button hidden but history incomplete: ${state.current.entries.length}/${state.current.session.messageCount}`,
+      );
     report.autoLoadedEverything = true;
   }
   report.chatAfter = {
@@ -160,13 +191,22 @@ try {
   await cdp.screenshot(join(artifacts, "gui-window-paged.png"));
 
   // Graph search must run main-side over the full history and hit nodes.
-  await cdp.evaluate("window.pix.invoke('session.search', { session: window.__pixTest.state().current.session.path, query: 'computer-use' })")
-    .then(result => { report.search = result; })
-    .catch(error => { throw new Error(`session.search failed: ${error.message}`); });
+  await cdp
+    .evaluate(
+      "window.pix.invoke('session.search', { session: window.__pixTest.state().current.session.path, query: 'computer-use' })",
+    )
+    .then((result) => {
+      report.search = result;
+    })
+    .catch((error) => {
+      throw new Error(`session.search failed: ${error.message}`);
+    });
   if (!report.search?.nodeIds?.length) throw new Error(`search found nothing: ${JSON.stringify(report.search)}`);
 
   // Prompt recall reaches beyond the window (main process full history).
-  report.prompts = await cdp.evaluate("window.pix.invoke('session.prompts', { session: window.__pixTest.state().current.session.path })");
+  report.prompts = await cdp.evaluate(
+    "window.pix.invoke('session.prompts', { session: window.__pixTest.state().current.session.path })",
+  );
   if (!Array.isArray(report.prompts?.prompts) || !report.prompts.prompts.length)
     throw new Error(`prompt recall empty: ${JSON.stringify(report.prompts)}`);
 
@@ -176,9 +216,16 @@ try {
   console.log(JSON.stringify(report, null, 2));
   if (report.consoleErrors) throw new Error(`${report.consoleErrors} renderer console errors`);
 } finally {
-  try { await cdp?.close(); } catch { /* the socket may already be gone */ }
+  try {
+    await cdp?.close();
+  } catch {
+    /* the socket may already be gone */
+  }
   child.kill("SIGKILL");
   spawn("pkill", ["-9", "-f", testHome]);
-  await new Promise(resolve => { child.once("exit", resolve); setTimeout(resolve, 1500); });
+  await new Promise((resolve) => {
+    child.once("exit", resolve);
+    setTimeout(resolve, 1500);
+  });
 }
 process.exit(0);

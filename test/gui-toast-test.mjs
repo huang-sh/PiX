@@ -16,7 +16,9 @@ const testHome = join(artifacts, "gui-home-toast");
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 mkdirSync(join(testHome, ".pix", "agent", "extensions"), { recursive: true });
-writeFileSync(join(testHome, ".pix", "agent", "extensions", "toast-check.ts"), `
+writeFileSync(
+  join(testHome, ".pix", "agent", "extensions", "toast-check.ts"),
+  `
 export default function(pi) {
   pi.registerCommand("toast-info", { description: "Info toast",
     handler: (_args, ctx) => ctx.ui.notify("Toast info line", "info") });
@@ -32,7 +34,8 @@ export default function(pi) {
       ctx.ui.notify(JSON.stringify({ choice, code, confirmed }), "info");
     } });
 }
-`);
+`,
+);
 mkdirSync(join(testHome, ".pix"), { recursive: true });
 writeFileSync(
   join(testHome, ".pix", "agent", "settings.json"),
@@ -41,13 +44,13 @@ writeFileSync(
   // Toasts are what this test measures, so it keeps the summary out of the corner.
   JSON.stringify({ defaultProjectTrust: "always", conversationArchive: { enabled: false } }),
 );
-writeFileSync(
-  join(testHome, ".pix", "gui.settings.json"),
-  JSON.stringify({ openLastSessionOnStartup: true }),
-);
+writeFileSync(join(testHome, ".pix", "gui.settings.json"), JSON.stringify({ openLastSessionOnStartup: true }));
 
 const port = 9900 + Math.floor(Math.random() * 90);
-const { child, stop } = launchElectron(root, { binary: electron, userDataDir: join(testHome, "electron"), port,
+const { child, stop } = launchElectron(root, {
+  binary: electron,
+  userDataDir: join(testHome, "electron"),
+  port,
   cwd: root,
   env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: join(root, "test", "workspace") },
   windowsHide: true,
@@ -112,12 +115,14 @@ try {
     if (!(await cdp.evaluate("Boolean(document.querySelector('.branch-panel textarea'))")))
       throw new Error("Chat composer did not open");
   });
-  const chatType = (text) => cdp.evaluate(`(() => {
+  const chatType = (text) =>
+    cdp.evaluate(`(() => {
     const editor = document.querySelector('.branch-panel textarea');
     editor.value = ${JSON.stringify(text)};
     editor.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  const chatEnter = () => cdp.evaluate(`document.querySelector('.branch-panel textarea')
+  const chatEnter = () =>
+    cdp.evaluate(`document.querySelector('.branch-panel textarea')
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
   const dismissToast = () => cdp.evaluate(`document.querySelector('.toast')?.click()`);
   const dispatch = async (name) => {
@@ -131,17 +136,22 @@ try {
     await dismissToast();
     await chatEnter();
   };
-  const waitForToast = (fragment) => retry(async () => {
-    const toast = await cdp.evaluate(toastProbe);
-    if (!toast || !toast.text.includes(fragment)) throw new Error(`toast missing "${fragment}": ${JSON.stringify(toast)}`);
-    return toast;
-  });
-  const waitForToastGone = () => retry(async () => {
-    if (await cdp.evaluate("Boolean(document.querySelector('.toast'))")) throw new Error("toast still visible");
-    return true;
-  }, 80);
-  const shot = (name) => cdp.send("Page.captureScreenshot", { format: "png" })
-    .then((frame) => writeFileSync(join(artifacts, name), Buffer.from(frame.data, "base64")));
+  const waitForToast = (fragment) =>
+    retry(async () => {
+      const toast = await cdp.evaluate(toastProbe);
+      if (!toast || !toast.text.includes(fragment))
+        throw new Error(`toast missing "${fragment}": ${JSON.stringify(toast)}`);
+      return toast;
+    });
+  const waitForToastGone = () =>
+    retry(async () => {
+      if (await cdp.evaluate("Boolean(document.querySelector('.toast'))")) throw new Error("toast still visible");
+      return true;
+    }, 80);
+  const shot = (name) =>
+    cdp
+      .send("Page.captureScreenshot", { format: "png" })
+      .then((frame) => writeFileSync(join(artifacts, name), Buffer.from(frame.data, "base64")));
 
   // Create and activate the output tab: its content must come from the
   // workspace event log, never from the transient notice state.
@@ -183,7 +193,8 @@ try {
   await dispatch("toast-fail");
   const error = await retry(async () => {
     const toast = await cdp.evaluate(toastProbe);
-    if (!toast || !toast.text.includes("Toast failure line")) throw new Error(`toast missing failure: ${JSON.stringify(toast)}`);
+    if (!toast || !toast.text.includes("Toast failure line"))
+      throw new Error(`toast missing failure: ${JSON.stringify(toast)}`);
     return toast;
   });
   const danger = await cdp.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--danger').trim()");
@@ -199,10 +210,11 @@ try {
   results.errorClickDismisses = true;
 
   await dispatch("dialog-check");
-  const waitForDialog = (selector) => retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-extension-dialog] ${selector}'))`)))
-      throw new Error(`dialog missing ${selector}`);
-  });
+  const waitForDialog = (selector) =>
+    retry(async () => {
+      if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-extension-dialog] ${selector}'))`)))
+        throw new Error(`dialog missing ${selector}`);
+    });
   await waitForDialog("select");
   await shot("gui-extension-select.png");
   await cdp.evaluate(`(() => {
@@ -218,7 +230,11 @@ try {
   await shot("gui-extension-input.png");
   await cdp.evaluate(`document.querySelector('[data-extension-dialog] button[type="submit"]').click()`);
   await retry(async () => {
-    if (!(await cdp.evaluate(`document.querySelector('[data-extension-dialog]')?.textContent.includes('Connect server?')`)))
+    if (
+      !(await cdp.evaluate(
+        `document.querySelector('[data-extension-dialog]')?.textContent.includes('Connect server?')`,
+      ))
+    )
       throw new Error("confirmation missing");
   });
   await shot("gui-extension-confirm.png");
