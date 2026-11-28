@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { AgentSessionRuntimeDiagnostic, CreateAgentSessionRuntimeFactory, ProjectTrustContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { PIXIE_IDENTITY, pixieProjectMemory } from "../../shared/pixie-prompt.js";
+import { PIXIE_READ_TOOL } from "../../shared/pixie-tools.js";
 import { canonicalPath, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "../paths.js";
 import { projectTrustPolicy, settingsDiagnostics } from "../agent/sdk-internals.js";
 import type { PixieProjectContext, PixieWorkerOptions } from "./pixie-rpc.js";
@@ -89,15 +90,16 @@ export async function runPixieSdk(options: PixieWorkerOptions, openExternal: (ur
     const host = saved?.project_host?.slice("<project_host>\n".length, -"\n</project_host>".length) ?? project?.host;
     resources.extensionFactories!.push({ name: "pixie", factory: api => {
       pixieExtension(api);
-      // The SDK's read, plus one reminder: a main transcript cannot recheck the physical branches
-      // this conversation already read as evidence, and an earlier reply may no longer hold.
+      // Keep SDK file handling while describing when the coordinator should read or delegate.
       const reader = pi.createReadToolDefinition(cwd);
-      api.registerTool({ ...reader, async execute(...args: Parameters<typeof reader.execute>) {
+      api.registerTool({ ...reader, description: PIXIE_READ_TOOL.description,
+        promptSnippet: PIXIE_READ_TOOL.description, async execute(...args: Parameters<typeof reader.execute>) {
         const result = await reader.execute(...args);
         const path = args[1].path;
+        // Rechecking main alone can miss the physical branches that supplied prior evidence.
         const prior = path.endsWith(".jsonl") && !/\.jsonl\.pix-tree[\\/]/.test(path) ? priorBranchReads(sessionManager, path) : [];
         return prior.length ? { ...result, content: [...result.content, { type: "text" as const, text:
-          "This read verified main only. These physical branches supplied earlier evidence for this conversation. If rechecking an earlier branch result, it is still unverified: reread its source now. Values in previous replies can be stale even when entry IDs match.\n"
+          "For earlier branch findings, reread the original source:\n"
           + prior.map(source => `read(path=${JSON.stringify(source)})`).join("\n") }] } : result;
       } });
       api.on("before_agent_start", event => {

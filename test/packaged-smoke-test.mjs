@@ -240,7 +240,7 @@ try {
 } finally {
   await cdp?.close();
   // Shut down only this test profile, including its GUI-created terminal.
-  // SIGTERM alone would leave the desktop waiting on its quit confirmation.
+  // SIGTERM alone ends the desktop and leaves that host running.
   const addressFile = join(testHome, ".pix", "run", "host.json");
   let cleanupError;
   try { if (existsSync(addressFile)) {

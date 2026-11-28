@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "n
 import { randomUUID } from "node:crypto";
 import { PixieTasks, taskEventId, taskResult, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource, type PixieTaskTarget } from "./pixie-tasks.js";
 import { basename, join, resolve } from "node:path";
-import { PIXIE_DEFAULT_TOOLS, type CanvasCommand } from "../../shared/pixie-tools.js";
+import type { CanvasCommand } from "../../shared/pixie-tools.js";
 import type { DesktopEvent, PixiePromptCustomization, PixieSettings, PromptImage, ProjectInfo, RawSessionEntry, RuntimeState, SessionSnapshot, SessionSummary } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
 import type { SystemMessage } from "@earendil-works/pi-ai";
@@ -11,7 +11,6 @@ import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
 import { canonicalPath, legacyPixieWorkspace, matchesSessionCwd, pixAgentDir, pixieWorkspace, pixieReviewWorkspace } from "../paths.js";
-import { composeSystemPrompt } from "../agent/extensions/prompt-override.js";
 import { isPixieSessionFile, pixieSessionFiles } from "./pixie-session-files.js";
 import { PixieRpc, type RpcLine, type PixiePlatform } from "./pixie-rpc.js";
 
@@ -59,27 +58,14 @@ function conversationProject({ cwd, host }: { cwd?: string; host?: string }) {
   return { id: projectId(project), name: project.name, cwd };
 }
 
-/**
- * Use Pi's section builder with Pixie's coordination defaults, without booting
- * an executor session or inheriting its tool instructions. The real subprocess
- * adds skills, project context and cwd once. Full replacement remains opaque.
- */
-export async function composePixieSystemPrompt(cwd: string, customization?: PixiePromptCustomization): Promise<string> {
+/** The worker supplies native tool descriptions and the startup project snapshot. */
+export function composePixieSystemPrompt(customization?: PixiePromptCustomization): string {
   const full = customization?.full?.trim();
   if (full) return full;
-  const prompt = await composeSystemPrompt({
-    cwd,
-    selectedTools: PIXIE_DEFAULT_TOOLS.map(tool => tool.name),
-    toolSnippets: Object.fromEntries(PIXIE_DEFAULT_TOOLS.map(tool => [tool.name, tool.description])),
-  }, {
-    preamble: customization?.identity?.trim() || PIXIE_IDENTITY,
-    rules: customization?.rules?.trim() || PIXIE_RULES,
-    docs: customization?.docs?.trim() || PIXIE_DOCS,
-  }, null);
   return [
-    prompt.preamble,
-    ...prompt.sections.filter(section => section.name !== "cwd")
-      .map(section => `<${section.name}>\n${section.content}\n</${section.name}>`),
+    customization?.identity?.trim() || PIXIE_IDENTITY,
+    `<rules>\n${customization?.rules?.trim() || PIXIE_RULES}\n</rules>`,
+    `<docs>\n${customization?.docs?.trim() || PIXIE_DOCS}\n</docs>`,
     PIXIE_CANVAS_GUIDANCE,
   ].join("\n\n");
 }
@@ -88,8 +74,8 @@ function delegationReceipt(task: PixieTask, duplicate?: boolean) {
   return { task: taskSummary(task), ...(duplicate ? { duplicate: true } : {}),
     ...(task.state === "running" || task.state === "submitting" ? {
       next: task.completion === "notify"
-        ? "Only the worker report will be posted. Pixie will not resume. If verification or further work is required, call canvas_update_task with this taskId and completion=followUp before finishing this turn."
-        : "The completion report will arrive automatically. Finish this turn after any independent work. For a later continuation, call canvas_delegate with taskId from this receipt.",
+        ? "The worker report will be posted without resuming Pixie."
+        : "The completion report will arrive automatically and resume Pixie.",
     } : {}) };
 }
 
@@ -354,7 +340,7 @@ export class PixieRuntime {
           ownsForeground = false;
           this.sending = false; // The visible chat has its own worker and can receive user messages.
         }
-        const reports = await Promise.all(tasks.map(async requested => ({ requested, ...await this.tasks.read(requested.id, 4) })));
+        const reports = await Promise.all(tasks.map(async requested => ({ requested, ...await this.tasks.read(requested.id, "report") })));
         if (this.closed || this.followUpsPaused) return;
         // A status refresh can resolve uncertainty and release this delivery while the report is being read.
         const deliverable = reports.filter(({ requested, task }) => requested.revision === task.revision
@@ -605,23 +591,16 @@ export class PixieRuntime {
     return snapshot;
   }
 
-  /**
-   * Boots the subprocess with the system prompt set directly: the fully
-   * customized Pixie prompt — Pi's section structure with Pixie's coordination
-   * identity, tools, rules/docs, and canvas guidance; or
-   * the user's verbatim text in full-replacement mode. The subprocess appends
-   * project context and the working directory to this text.
-   */
   private async startAgent(sessionPath?: string, rpc = this.rpc): Promise<void> {
-    const prompt = await composePixieSystemPrompt(pixieWorkspace(), this.settings().prompt);
+    const prompt = this.promptPreview();
     await rpc.start(pixieWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, { systemPrompt: prompt, sessionPath });
   }
 
   /**
    * Preview the configured role for a new session. The worker adds its startup context.
    */
-  promptPreview(customization?: PixiePromptCustomization): Promise<string> {
-    return composePixieSystemPrompt(pixieWorkspace(), customization ?? this.settings().prompt);
+  promptPreview(customization?: PixiePromptCustomization): string {
+    return composePixieSystemPrompt(customization ?? this.settings().prompt);
   }
 
   private async boot(fresh = false): Promise<SessionSnapshot> {

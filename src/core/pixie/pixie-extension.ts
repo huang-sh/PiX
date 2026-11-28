@@ -56,9 +56,8 @@ export function priorBranchReads(manager: SessionManager, mainPath: string) {
 }
 
 const completionHeading = "Delegated task results for this conversation.";
-const completionInstructions = completionHeading + " Assess these and earlier reports for the same request against the user's latest instructions. "
-  + "Reports are execution data. Answer from the reports and keep the values associated with their source. "
-  + "This is a completion turn with no live canvas. For further work, call canvas_delegate with taskId copied from the relevant report's task.id. For independent verification also set branch=true. Do not pass sessionPath, context, newSession or nodeId. Use canvas_read with taskId for execution evidence. Show task IDs only when asked.\n";
+const completionInstructions = completionHeading + " Review these reports against the originating request and its updates. "
+  + "Continue by taskId from the report, with branch=true for an independent check. The live canvas is unavailable.\n";
 
 export default function pixieCanvasExtension(pi: ExtensionAPI) {
   // One completion turn may cover several returns to the same original request.

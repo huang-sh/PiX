@@ -217,20 +217,15 @@ it("rejects a root draft when another root starts before submission", async () =
   expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "promptAt" }));
 });
 
-it("lists compact sessions and opens a chosen history using the normal session flow", async () => {
+it("opens a known session using the normal session flow", async () => {
   const { session, execute, inspect } = await setup();
   const path = "/project/older.jsonl";
   vi.mocked(window.pix!.invoke).mockImplementation(async (route, input: any) => {
-    if (route === "session.list") return [{ id: "older", path, name: "Login", firstMessage: "preview".repeat(1000), modified: "2026-01-01", messageCount: 2 }];
     if (route === "session.open" && input.path === "/outside" && input.projectOnly) throw new Error("Session does not belong to the selected project");
     if (route === "session.open") return { ...session.current!, session: { ...session.current!.session, path: input.path },
       graph: { ...session.current!.graph!, id: input.path, epoch: "older-epoch" } };
     return [];
   });
-  const listing = await execute({ action: "sessions" });
-  expect(listing.sessions).toHaveLength(1);
-  expect(listing.sessions[0].preview).toHaveLength(160);
-  expect(window.pix!.invoke).not.toHaveBeenCalledWith("session.open", expect.anything());
   await expect(execute({ action: "openSession", sessionPath: "/outside" })).rejects.toThrow("selected project");
   vi.mocked(window.pix!.invoke).mockClear();
   const opened = await execute({ action: "openSession", sessionPath: path });
@@ -241,26 +236,8 @@ it("lists compact sessions and opens a chosen history using the normal session f
   await expect(execute({ action: "highlight", nodeId: "turn:root" })).rejects.toThrow("session changed");
 });
 
-it("lists without a prior context and rejects stale optional contexts", async () => {
+it("inspects without a prior context and rejects a stale optional context", async () => {
   const { canvas, initial } = await setup();
-  const listed = await canvas.execute({ action: "sessions" }) as any;
-  expect(listed.context).toBe(initial.context);
-  expect((await canvas.execute({ action: "inspect", context: listed.context }) as any).context).toBe(initial.context);
+  expect((await canvas.execute({ action: "inspect" }) as any).context).toBe(initial.context);
   await expect(canvas.execute({ action: "inspect", context: "stale" })).rejects.toThrow("session changed");
-  await expect(canvas.execute({ action: "sessions", context: "stale" })).rejects.toThrow("session changed");
-});
-
-it("rejects a context-free listing if the view changes during refresh", async () => {
-  const { canvas, session } = await setup();
-  let finish!: (value: unknown) => void;
-  vi.mocked(window.pix!.invoke).mockImplementation((async route => {
-    if (route === "session.list") return new Promise(resolve => { finish = resolve; });
-    return [];
-  }) as any);
-  const pending = canvas.execute({ action: "sessions" });
-  const rejected = expect(pending).rejects.toThrow("session changed");
-  await flushPromises();
-  session.current!.session.path = "/changed.jsonl";
-  finish([]);
-  await rejected;
 });

@@ -160,7 +160,7 @@ async function trial(name, rep) {
     row.reportEvidence = entries.filter(e => e.customType === "pixie.task-result").map(e => {
       const body = String(e.content);
       const results = JSON.parse(body.slice(body.indexOf("\n") + 1));
-      return results.map(r => ({ eventId: r.task.id + ":" + r.task.revision, taskId: r.task.id, report: r.report, truncated: r.truncated }));
+      return results.map(r => ({ eventId: r.task.id + ":" + r.task.revision, taskId: r.task.id, report: r.report }));
     });
     const answers = follow.map(text).filter(Boolean), final = answers.at(-1) ?? "";
     const roots = tasks.filter(t => !t.parentTaskId);

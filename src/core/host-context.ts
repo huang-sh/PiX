@@ -4,7 +4,7 @@ import { projectId, type DesktopEvent, type ProjectInfo, type PromptCustomizatio
 import { isSessionRunning } from "../shared/session.js";
 import type { Platform } from "./platform.js";
 import { ExtensionDialogs } from "./agent/extension-dialogs.js";
-import { taskHistoryWindow } from "./pixie/pixie-tasks.js";
+import { taskOutput } from "./pixie/pixie-tasks.js";
 import { PixieRuntime } from "./pixie/pixie-runtime.js";
 import { GraphRuntime } from "./graph/graph-runtime.js";
 import { GraphFiles } from "./graph/graph-files.js";
@@ -71,8 +71,8 @@ export class HostContext {
           else this.pendingAgentControls.delete(key);
         }
       },
-      read: async (target, leafId, limit = 40) => taskHistoryWindow(target.session, leafId, limit,
-        await this.taskHistoryPage(target.project, target.session, leafId, limit)),
+      read: async (target, leafId, selection = 40) => taskOutput(target.session, leafId, selection,
+        await this.taskHistoryPage(target.project, target.session, leafId, typeof selection === "number" ? selection : 1)),
     });
   }
 

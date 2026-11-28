@@ -122,4 +122,10 @@ test("a connected remote project serves delegation, control and reads over the p
     { route: "session.requestStatus", input: { session: target.session, requestId: task.requestId }, session: undefined },
     { route: "session.branchWindow", input: { session: target.session, leafId: "a", limit: 5, bytes: 4 << 20, cold: true }, session: target.session },
   ]);
+  const fullReply = "Opening\n" + "Remote reply. ".repeat(3_000) + "\nClosing\n";
+  current.entries[1]!.message = { role: "assistant", content: fullReply };
+  assert.deepEqual((await journal.read(task.id, "report")).output, { text: fullReply });
+  assert.deepEqual(requests.at(-1), {
+    route: "session.branchWindow", input: { session: target.session, leafId: "a", limit: 1, bytes: 4 << 20, cold: true }, session: target.session,
+  });
 });

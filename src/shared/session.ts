@@ -72,7 +72,7 @@ const rec = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : null;
-function contentText(v: unknown): string {
+export function contentText(v: unknown): string {
   if (typeof v === "string") return v;
   if (!Array.isArray(v)) return "";
   return v

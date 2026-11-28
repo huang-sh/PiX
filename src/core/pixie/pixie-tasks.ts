@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import type { AgentControl, DelegationDestination, PixieTaskCounts, PixieTaskRow, ProjectInfo, SessionHistoryWindow, SessionSnapshot } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
 import type { CanvasCommand } from "../../shared/pixie-tools.js";
-import { projectSession } from "../../shared/session.js";
+import { contentText, projectSession, sessionEntryIndex, turnNodeId } from "../../shared/session.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
@@ -12,29 +12,53 @@ import { debugLog } from "../debug-log.js";
 export interface PixieTaskTarget { project: ProjectInfo; session: string }
 export interface PixieTaskSource { id: string; text: string; sessionId: string; sessionFile?: string }
 type CanvasIdentity = Pick<DelegationDestination, "projectId" | "sessionPath">;
+type TaskRead = number | { replyFor: PixieTask["nodeId"] };
 export interface PixieTaskHost {
   available(target: PixieTaskTarget): boolean;
   snapshot(target: PixieTaskTarget): Promise<SessionSnapshot | undefined>;
   /** Legacy targets have no status reader; a reader can find no receipt. */
   requestStatus?(target: PixieTaskTarget): ((requestId: string) => Promise<GraphRequestStatus | undefined>) | undefined;
   control(target: PixieTaskTarget, input: AgentControl): Promise<SessionSnapshot>;
-  read(target: PixieTaskTarget, leafId: string, limit?: number): Promise<unknown>;
+  read(target: PixieTaskTarget, leafId: string, selection?: TaskRead): Promise<unknown>;
 }
-/**
- * What a task's follow-up may read of its target session: the last `limit`
- * messages up to `leafId`, oldest first, within one character budget.
- */
-export function taskHistoryWindow(session: string, leafId: string, limit: number, page: Pick<SessionHistoryWindow, "entries" | "hasEarlier">) {
+/** Keep full replies for delivery and a bounded exchange history for canvas_read. */
+export function taskOutput(session: string, leafId: string, selection: TaskRead, page: Pick<SessionHistoryWindow, "entries" | "hasEarlier">) {
+  if (typeof selection !== "number") {
+    let text: string | undefined;
+    for (let i = page.entries.length - 1; i >= 0; i--) {
+      const entry = page.entries[i]!;
+      if (entry.type !== "message") continue;
+      const message = entry.message as { role?: string; content?: unknown } | undefined;
+      if (message?.role === "user")
+        return { text: !selection.replyFor || turnNodeId(entry.id) === selection.replyFor ? text ?? "" : "" };
+      if (message?.role === "assistant" && text === undefined) text = contentText(message.content);
+    }
+    return { text: selection.replyFor ? "" : text ?? "" };
+  }
+  const entries = sessionEntryIndex(page.entries);
+  const seenReplies = new Set<string>();
+  const messages = [];
   let remaining = 24_000;
-  const history = projectSession(page.entries, leafId).messages;
-  const messages = history.slice(-limit).reverse().map(message => {
-    const text = message.text.slice(-Math.max(0, remaining));
-    const bounded = remaining > 0 ? text : "";
-    remaining -= bounded.length;
-    return { entryId: message.entryId, turnId: message.turnId, role: message.role, text: bounded, toolName: message.toolName,
-      isError: message.isError, truncated: bounded.length !== message.text.length };
-  });
-  return { session, leafId, messages: messages.reverse(), hasEarlier: page.hasEarlier || history.length > limit };
+  let hasEarlier = page.hasEarlier;
+  for (const message of projectSession(page.entries, leafId).messages.reverse()) {
+    if (message.role === "assistant") {
+      if (seenReplies.has(message.turnId)) continue;
+      seenReplies.add(message.turnId);
+      const reply = entries.get(message.entryId)?.message as { stopReason?: string; content?: unknown } | undefined;
+      const stop = reply?.stopReason;
+      const calledTool = Array.isArray(reply?.content) && reply.content.some(part => part?.type === "toolCall");
+      if (!message.text || calledTool || (stop && stop !== "stop" && stop !== "length")) continue;
+    } else if (message.role !== "user") continue;
+    if (messages.length === selection) {
+      hasEarlier = true;
+      break;
+    }
+    const text = remaining > 0 ? message.text.slice(-remaining) : "";
+    remaining -= text.length;
+    messages.push({ entryId: message.entryId, turnId: message.turnId, role: message.role, text,
+      isError: message.isError, truncated: text.length !== message.text.length });
+  }
+  return { session, leafId, messages: messages.reverse(), hasEarlier };
 }
 export interface PixieTask extends Omit<PixieTaskRow, "destination"> {
   key: string;
@@ -517,7 +541,7 @@ export class PixieTasks {
       if (task.blockedReason && (task.blockedProvider === undefined || task.blockedProvider === provider))
         this.patch(task.id, { blockedReason: undefined, blockedProvider: undefined, retryAt: Date.now() });
   }
-  async read(id: string, limit?: number) {
+  async read(id: string, selection?: number | "report") {
     let task = this.get(id);
     let output: unknown = null;
     try {
@@ -546,7 +570,7 @@ export class PixieTasks {
           }
         }
         const leafId = runningLeaf ?? (!readStatus || !tracksExecution(task) ? task.leafId : undefined);
-        if (leafId) output = await host.read(task.target, leafId, limit);
+        if (leafId) output = await host.read(task.target, leafId, selection === "report" ? { replyFor: task.nodeId } : selection);
       }
     } catch (error) {
       // Requirements remain readable even when the execution host is disconnected.
@@ -611,14 +635,10 @@ export function taskDetails(task: PixieTask) {
   return { ...taskSummary(task), target: task.target, purpose: task.purpose,
     acceptance: task.acceptance, instruction: task.instruction, source: { text: task.source.text } };
 }
-/** Compact, attributable execution evidence. Keep the full report on the task host. */
+/** Attributable execution evidence for automatic delivery. */
 export function taskResult(task: PixieTask, output: unknown) {
-  const page = output as { messages?: { role?: string; text?: string; turnId?: string; truncated?: boolean }[]; text?: string; unavailable?: string } | null;
-  const last = page?.messages?.slice().reverse().find(message => message.role === "assistant" && message.text
-    && (message.turnId === undefined || message.turnId === task.nodeId));
-  const text = last?.text ?? page?.text ?? "";
-  return { purpose: task.purpose, acceptance: task.acceptance, report: text.slice(-2000),
-    truncated: Boolean(last?.truncated || text.length > 2000), unavailable: page?.unavailable,
+  const reply = output as { text?: string; unavailable?: string } | null;
+  return { purpose: task.purpose, acceptance: task.acceptance, report: reply?.text ?? "", unavailable: reply?.unavailable,
     task: { id: task.id, state: task.state, revision: task.revision, error: task.error } };
 }
 export function taskEventId(task: PixieTask) {

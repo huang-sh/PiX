@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieTasks, taskResult, type PixieTaskHost } from "../src/core/pixie/pixie-tasks.js";
+import { PixieTasks, taskOutput, taskResult, type PixieTaskHost } from "../src/core/pixie/pixie-tasks.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../src/shared/request-status.js";
 import { projectSession } from "../src/shared/session.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
@@ -268,9 +268,11 @@ test("an interrupted task report excludes answers from earlier turns", async t =
   const { task } = await journal.delegate(command, source, f.target);
   f.status = { requestId: task.requestId, status: "interrupted", nodeId: "turn:delegated", leafId: "delegated" };
   await journal.reconcile();
-  const report = taskResult(journal.get(task.id), { messages: [
-    { role: "assistant", turnId: "turn:previous", text: "Previous answer" },
-    { role: "user", turnId: "turn:delegated", text: "Interrupted request" },
-  ] });
+  const settled = journal.get(task.id);
+  const report = taskResult(settled, taskOutput(f.target.session, "delegated", { replyFor: settled.nodeId }, { hasEarlier: false, entries: [
+    { type: "message", id: "previous", parentId: null, timestamp: "", message: { role: "user", content: "Previous request" } },
+    { type: "message", id: "reply", parentId: "previous", timestamp: "", message: { role: "assistant", content: "Previous answer" } },
+    { type: "message", id: "delegated", parentId: "reply", timestamp: "", message: { role: "user", content: "Interrupted request" } },
+  ] }));
   assert.equal(report.report, "");
 });

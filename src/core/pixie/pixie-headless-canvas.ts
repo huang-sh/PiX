@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canvasSessionPage, type CanvasCommand } from "../../shared/pixie-tools.js";
+import type { CanvasCommand } from "../../shared/pixie-tools.js";
 import { projectId } from "../../shared/types.js";
 import type { AgentControl, ProjectInfo, SessionSnapshot, SessionSummary } from "../../shared/types.js";
 
@@ -80,15 +80,8 @@ export function headlessCanvas(deps: HeadlessCanvasDeps, currentPath?: string, r
         runs: snapshot.graph?.runs.filter(run => run.nodeId || run.runId || run.error || run.status !== "idle")
           .map(run => ({ nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null), status: run.status, error: run.error })) ?? [] };
     }
-    if (command.action === "sessions" || command.action === "openSession") {
-      if (command.action === "openSession" || command.context) checkContext(command);
-      const expected = { ...command, context: context() };
-      if (command.action === "sessions") {
-        const sessions = await deps.listSessions();
-        checkContext(expected);
-        checkProject();
-        return { context: context(), ...canvasSessionPage(sessions, command) };
-      }
+    if (command.action === "openSession") {
+      checkContext(command);
       const snapshot = await deps.openSession(command.sessionPath!);
       checkContext(command);
       checkProject();

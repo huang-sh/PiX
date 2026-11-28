@@ -60,11 +60,11 @@ describe("desktop event routing", () => {
     const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue(undefined as never);
     layout.screen = "settings";
 
-    events.onEvent({ type: "canvas.request", payload: { id: "request-1", command: { action: "sessions" } } });
+    events.onEvent({ type: "canvas.request", payload: { id: "request-1", command: { action: "inspect" } } });
     await flushPromises();
 
     expect(layout.screen).toBe("workbench");
-    expect(handler).toHaveBeenCalledWith({ action: "sessions" });
+    expect(handler).toHaveBeenCalledWith({ action: "inspect" });
     expect(invoke).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledWith("canvas.respond", { id: "request-1", result: { nodeId: "node-1" } });
   });

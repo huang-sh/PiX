@@ -376,7 +376,7 @@ test("headless Pixie keeps the chosen session across turns and resets it on a pr
   });
   const chat = viewOf(join(first, "pixie.jsonl"), false);
   const firstTurn = headlessCanvasFor(chat, controller);
-  const initial = await firstTurn({ action: "sessions" }) as { context: string };
+  const initial = await firstTurn({ action: "inspect" }) as { context: string };
   const selected = await firstTurn({ action: "openSession", sessionPath: older, context: initial.context }) as { context: string };
   const inspect = async (host: MainController, conversation: SessionSnapshot) =>
     headlessCanvasFor(conversation, host)({ action: "inspect" }) as Promise<{ context: string; session: { path: string } }>;

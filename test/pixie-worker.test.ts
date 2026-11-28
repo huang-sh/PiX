@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { getCurrentSystemPrompt, type Message } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools, type Message } from "@earendil-works/pi-ai";
 import { PixieRpc, type PixiePlatform } from "../src/core/pixie/pixie-rpc.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
@@ -13,6 +13,7 @@ import { archiveProjectDirectory } from "../src/core/archive/conversation-archiv
 import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import { CANVAS_ACTIONS, PIXIE_READ_TOOL } from "../src/shared/pixie-tools.js";
 
 // Real subprocess/SDK coverage: all providers, credentials, settings and project
 // resources are temporary. No prompt or request reaches an external provider.
@@ -88,7 +89,12 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     await f.rpc.request({ type: "prompt", message: "Hello" });
     await settled;
     const { entries } = await f.rpc.request({ type: "get_entries" }) as { entries: { type: string; message?: Message }[] };
-    return getCurrentSystemPrompt(entries.flatMap(entry => entry.message?.role === "system" ? [entry.message] : []));
+    const system = entries.flatMap(entry => entry.message?.role === "system" ? [entry.message] : []);
+    const tools = getCurrentTools(system);
+    assert.ok(!tools.some(tool => tool.name === "canvas_sessions"));
+    assert.ok(tools.find(tool => tool.name === "read")?.description.startsWith(PIXIE_READ_TOOL.description));
+    assert.equal(tools.find(tool => tool.name === "canvas_delegate")?.description, CANVAS_ACTIONS.delegate);
+    return getCurrentSystemPrompt(system);
   }
   await f.start();
   const first = await turn();
@@ -117,9 +123,13 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
   const legacy = join(oldDir, "saved.jsonl");
   const transcript = readFileSync(sessionFile, "utf8");
   assert.match(transcript, /"customType":"pixie\.owner"/);
-  writeFileSync(legacy, transcript.replace('"customType":"pixie.owner"', '"customType":"fixture"'));
+  writeFileSync(legacy, transcript.replace('"customType":"pixie.owner"', '"customType":"fixture"')
+    .replace('"toolsAdded":[', '"toolsAdded":[{"name":"canvas_sessions","description":"List sessions","parameters":{"type":"object"}},')
+    .replaceAll(PIXIE_READ_TOOL.description, "Read file contents.")
+    .replaceAll(CANVAS_ACTIONS.delegate, "Delegate text with acceptance checks."));
   assert.ok(isOwnedPixieTranscript(legacy, f.cwd), "old SDK transcripts can be identified from their recorded Pixie tools");
   await f.rpc.request({ type: "switch_session", sessionPath: legacy });
+  assert.equal(await turn(), first, "legacy restore refreshes tool guidance while keeping the startup prompt");
   await f.rpc.request({ type: "new_session" });
   const next = await f.rpc.request({ type: "get_state" }) as { sessionFile: string };
   assert.equal(dirname(next.sessionFile), join(f.cwd, "sessions"), "new chats after a legacy restore also use dedicated storage");
@@ -163,8 +173,9 @@ test("project switches start an isolated Pixie conversation with the SDK cwd and
     else process.env.PIX_HOME = previous;
   });
   const send = () => controller.invoke("pixie.send", { text: "Hello", canvas: "headless" }) as Promise<SessionSnapshot>;
-  const prompt = (snapshot: SessionSnapshot) => getCurrentSystemPrompt(snapshot.entries.flatMap(e =>
-    e.type === "message" && (e.message as Message)?.role === "system" ? [e.message as Message] : []));
+  const systemMessages = (snapshot: SessionSnapshot) => snapshot.entries.flatMap(e =>
+    e.type === "message" && (e.message as Message)?.role === "system" ? [e.message as Message] : []);
+  const prompt = (snapshot: SessionSnapshot) => getCurrentSystemPrompt(systemMessages(snapshot));
   const receipt = async (project: string) => {
     const path = join(pixSessionDir(project), "handover.jsonl.pix-tree", "verification.jsonl");
     const result = await controller.pixie.send({ text: "Read receipt " + path });
@@ -177,7 +188,7 @@ test("project switches start an isolated Pixie conversation with the SDK cwd and
   };
   const a = await send();
   assert.doesNotMatch(prompt(a), /fixture-unreadable/);
-  assert.match(prompt(a), /canvas_skill/);
+  assert.ok(getCurrentTools(systemMessages(a)).some(tool => tool.name === "canvas_skill"));
   const otherWindow = new MainController(beta, headlessPlatform, controller.host);
   const sameProject = new MainController(alpha, headlessPlatform, controller.host);
   const rpc = controller.pixie["rpc"];

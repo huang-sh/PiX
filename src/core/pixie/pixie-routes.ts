@@ -10,7 +10,7 @@ import { durableWrite } from "../durable-write.js";
 import type { HostContext } from "../host-context.js";
 import { canonicalPath, pixieSessionDirs, pixieWorkspace } from "../paths.js";
 import { confirmDeletion } from "../route-confirmation.js";
-import { taskHistoryWindow } from "./pixie-tasks.js";
+import { taskOutput } from "./pixie-tasks.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
 
 /** The controller surface Pixie's routes act on. */
@@ -55,14 +55,14 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
       slot.lastActivity = Date.now();
       return slot.client.request<SessionSnapshot>("agent.control", input, undefined, target.session);
     },
-    read: async (target, leafId, limit = 40) => {
+    read: async (target, leafId, selection = 40) => {
       const client = view.pool.slot(projectId(target.project))?.client;
       if (!client?.connected) throw new Error("Remote task host is disconnected");
       const page = await client.request<SessionHistoryWindow>("session.branchWindow", {
-        session: target.session, leafId, limit, bytes: 4 << 20,
+        session: target.session, leafId, limit: typeof selection === "number" ? selection : 1, bytes: 4 << 20,
         ...(client.hello?.requestStatus ? { cold: true } : {}),
       }, undefined, target.session);
-      return taskHistoryWindow(target.session, leafId, limit, page);
+      return taskOutput(target.session, leafId, selection, page);
     },
   });
 }

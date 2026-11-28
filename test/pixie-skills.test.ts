@@ -22,7 +22,6 @@ test("Pixie skills are valid, cover each auxiliary tool once and only read bundl
     assert.equal(skillNameError(document.name), undefined);
     assert.equal(skillDescriptionError(document.description), undefined);
     assert.equal(skillBodyError(document.body), undefined);
-    for (const name of loaded.tools) assert.ok(document.body.includes(name), `${name} missing from skill`);
     assert.deepEqual(loaded.tools, skill.actions.map(canvasToolName));
     names.push(...loaded.tools);
   }

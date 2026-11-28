@@ -15,6 +15,8 @@ import WebSocket from 'ws';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const peerQuitRounds = Number(process.env.PIX_QUIT_TEST_ROUNDS ?? 1);
 assert.ok(Number.isInteger(peerQuitRounds) && peerQuitRounds >= 1 && peerQuitRounds <= 20);
+// Windows cannot deliver a termination signal to a process.
+const terminationSignal = process.platform !== 'win32';
 const home = mkdtempSync(join(tmpdir(), 'pix-full-quit-e2e-'));
 const addressFile = join(home, '.pix/run/host.json');
 const processes = [], connections = [];
@@ -76,6 +78,8 @@ dialog.showMessageBox = async options => {
   }
   return { response: Number(fs.readFileSync(prefix + '.answer', 'utf8')), checkboxChecked: false };
 };
+dialog.showErrorBox = (title, content) =>
+  fs.writeFileSync(path.join(process.env.PIX_QUIT_TEST_DIR, 'error-box.json'), JSON.stringify({ title, content }));
 import(${JSON.stringify(new URL('../out/main/index.js', import.meta.url).href)});
 `);
 async function launch(name, hostEntry = '', recovery = false, ready = true) {
@@ -166,6 +170,50 @@ try {
     await until(() => !existsSync(addressFile) && !alive(hostPid));
     await delay(500);
     assert.equal(existsSync(addressFile), false, 'peer windows must not respawn the background host');
+  }
+
+  // A termination signal is not Quit. With work running it ends only the
+  // signalled desktop, without a confirmation, and a replacement attaches to
+  // the same host.
+  if (terminationSignal) {
+    const signalled = await launch('signalled');
+    hostPid = address().pid;
+    await signalled.rpc.evaluate("void window.pix.invoke('shell.run', {command:'sleep 60'}).catch(() => {}); true");
+    await until(async () => (await status()).commands === 1);
+    signalled.child.kill('SIGTERM');
+    await until(() => existsSync(join(signalled.dir, '1.prompt.json')) || signalled.child.exitCode !== null, 5000);
+    assert.equal(existsSync(join(signalled.dir, '1.prompt.json')), false, 'a termination signal must not wait for confirmation');
+    assert.equal(signalled.child.exitCode, 143);
+    assert.equal(alive(hostPid), true, 'a termination signal must leave the host running');
+    const replacement = await launch('replacement');
+    assert.equal(address().pid, hostPid);
+    await replacement.rpc.evaluate("void window.pix.invoke('app.quit'); true").catch(() => {});
+    await until(() => replacement.child.exitCode !== null && !alive(hostPid) && !existsSync(addressFile));
+  }
+
+  // Signalled before its page loaded, the desktop is torn down mid-start. That
+  // is not a startup failure: no error box may hold the exit open.
+  if (terminationSignal) {
+    // A renderer address that accepts connections but never answers keeps the
+    // first page loading for as long as this server stays open.
+    const sockets = new Set();
+    const stalled = createServer(socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => {}); });
+    stalled.listen(0, '127.0.0.1'); await once(stalled, 'listening');
+    const loading = once(stalled, 'connection');
+    const dir = join(home, 'signalled-during-startup'); mkdirSync(dir);
+    const child = spawnElectron(root, { entry: wrapper, userDataDir: dir,
+      env: { ...process.env, PIX_HOME: home, PIX_PROJECT: root, PI_CODING_AGENT_DIR: join(home, '.pix/agent'), PI_OFFLINE: '1', PIX_QUIT_TEST_DIR: dir,
+        ELECTRON_RENDERER_URL: `http://127.0.0.1:${stalled.address().port}/`, PIX_HOST_ENTRY: '' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    processes.push(child);
+    try {
+      await loading;
+      child.kill('SIGTERM');
+      await until(() => child.exitCode !== null, 5000);
+      assert.equal(child.exitCode, 143);
+      assert.equal(existsSync(join(dir, 'error-box.json')), false, 'a desktop signalled during startup must not report a failure');
+    } finally { for (const socket of sockets) socket.destroy(); await new Promise(resolve => stalled.close(resolve)); }
   }
 
   // Starting a window during normal idle cleanup must continue automatically.
@@ -317,14 +365,14 @@ try {
   await manager.send('shutdown', {}); manager.close();
   await until(() => !existsSync(addressFile) && !alive(hostPid));
   writeFileSync(join(installing, 'installer'), '00000000-0000-4000-8000-000000000001');
-  if (process.platform === 'linux') fourth.child.kill('SIGTERM');
+  if (terminationSignal) fourth.child.kill('SIGTERM');
   else await fourth.rpc.evaluate("void window.pix.invoke('app.quit'); true").catch(() => {});
   await until(() => fourth.child.exitCode !== null, 5000);
   assert.equal(existsSync(join(fourth.dir, '1.prompt.json')), false, 'an idle installer quit must show no additional UI');
   assert.equal(existsSync(installing), true, 'the GUI must not release the native installer reservation');
   rmSync(installing, { recursive: true });
   assert.equal(existsSync(addressFile), false);
-  console.log(JSON.stringify({ passed: true, peerQuitRounds, cancelPreservesWindowAndCommand: true, fullQuitClosesBothWindows: true, peerQuitPromptDismissed: true, hostProcessExited: true, noHostRespawn: true, idleCleanupContinuesAutomatically: true, idleQuitDuringCleanup: true, failedQuitRetryWithoutRespawn: true, slowShutdownRemainsRecoverable: true, forcedRecoveryFromStuckCleanup: true, idleRecoveryQuitDuringInstall: true }));
+  console.log(JSON.stringify({ passed: true, peerQuitRounds, cancelPreservesWindowAndCommand: true, fullQuitClosesBothWindows: true, peerQuitPromptDismissed: true, hostProcessExited: true, noHostRespawn: true, idleCleanupContinuesAutomatically: true, idleQuitDuringCleanup: true, failedQuitRetryWithoutRespawn: true, slowShutdownRemainsRecoverable: true, forcedRecoveryFromStuckCleanup: true, idleRecoveryQuitDuringInstall: true, terminationSignalKeepsHost: terminationSignal, terminationDuringStartup: terminationSignal }));
 } finally {
   for (const rpc of connections) rpc.close();
   for (const child of processes) if (child.exitCode === null) child.kill('SIGKILL');

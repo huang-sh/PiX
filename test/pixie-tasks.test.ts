@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renam
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { PixieTasks, taskResult, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/core/pixie/pixie-tasks.js";
+import { PixieTasks, taskOutput, taskResult, taskSummary, taskDetails, type PixieTask, type PixieTaskHost, type PixieTaskSource } from "../src/core/pixie/pixie-tasks.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieWorkspace } from "../src/core/paths.js";
 import { canvasCommand } from "../src/shared/pixie-tools.js";
@@ -1039,6 +1039,7 @@ test("origin chat consumes batched reports after switching projects; notify and 
   t.mock.method(runtime as any, "startMonitoring", () => {});
   const calls = join(dir, "requests");
   const extension = join(dir, "provider.mjs");
+  const reportText = "  simulated execution report: opening evidence\nTool: example\n" + "0123456789".repeat(3_000) + "\n\n";
   writeFileSync(extension, `
     import { fauxProvider, fauxAssistantMessage } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
     import { appendFileSync, existsSync } from "node:fs";
@@ -1057,6 +1058,11 @@ test("origin chat consumes batched reports after switching projects; notify and 
           appendFileSync(${JSON.stringify(calls)}, "followup\\n");
           if (!transcript.includes("origin-only goal") || transcript.includes("B-only secret") ||
               !last.includes("simulated execution report")) throw new Error("Missing source context or report");
+          const content = ctx.messages.at(-1).content;
+          const body = typeof content === "string" ? content : content.map(part => part.text ?? "").join("");
+          const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
+          if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
+            throw new Error("Final reply changed during delivery");
           if (last.includes("later sibling") && !ctx.messages.slice(0, -1).some(m =>
               JSON.stringify(m).includes("Previously received canvas reports") && JSON.stringify(m).includes("early evidence")))
             throw new Error("The first report was lost before its sibling arrived");
@@ -1074,7 +1080,11 @@ test("origin chat consumes batched reports after switching projects; notify and 
   let evidence = "early evidence";
   runtime.registerTaskHost({ available: () => true, snapshot: async () => current,
     control: async (_target, input) => current = snapshot((input as { requestId: string }).requestId),
-    read: async () => ({ messages: [{role: "assistant", text: "simulated execution report: " + evidence}] }) });
+    read: async (_target, leafId, selection = 40) => taskOutput(target.session, leafId, selection, {
+      hasEarlier: false,
+      entries: current.entries.map(entry => entry.id === "answer"
+        ? { ...entry, message: { role: "assistant", content: [{ type: "text", text: reportText + evidence }] } } : entry),
+    }) });
   runtime.selectProject(project, { memory: async () => "A index" });
   const origin = await runtime.send({ text: "origin-only goal" });
   const request = { ...source, sessionId: origin.session.id, sessionFile: origin.session.path };
@@ -1116,7 +1126,8 @@ test("origin chat consumes batched reports after switching projects; notify and 
   assert.equal(start.mock.callCount(), before);
   const reopened = await runtime.switchSession(renamed);
   assert.ok(reopened.projection.messages.some(m => m.text.includes("checked both reports")));
-  assert.ok(reopened.projection.messages.some(m => m.text.includes("simulated execution report")));
+  assert.equal(reopened.projection.messages.find(m => m.text.includes("simulated execution report"))?.text,
+    `${command.purpose} [settled]\n${reportText}early evidence`);
   const receipts = reopened.entries.filter(e => e.customType === "pixie.task-delivered");
   assert.equal(receipts.length, 1);
   assert.equal((receipts[0]!.data as { calls: number }).calls, 1);
@@ -1390,6 +1401,30 @@ test("a failed review never leaks into the chat and a hello stays a hello", { ti
 });
 
 
+test("canvas_read counts user prompts and final replies across nodes", () => {
+  const entry = (id: string, parentId: string | null, role: string, content: string, stopReason?: string) =>
+    ({ type: "message", id, parentId, timestamp: "", message: { role, content, stopReason } });
+  const entries = [
+    entry("u1", null, "user", "First request"),
+    entry("tool-call-1", "u1", "assistant", "Checking first…", "toolUse"),
+    entry("tool-result-1", "tool-call-1", "toolResult", "First tool log"),
+    entry("a1", "tool-result-1", "assistant", "First final reply", "stop"),
+    entry("u2", "a1", "user", "Second request"),
+    entry("tool-call-2", "u2", "assistant", "Checking second…", "toolUse"),
+    entry("tool-result-2", "tool-call-2", "toolResult", "Second tool log"),
+    entry("a2", "tool-result-2", "assistant", "Second final reply", "stop"),
+  ];
+  const page = { entries, hasEarlier: false };
+  const read = (leafId: string, limit: number) => {
+    const output = taskOutput(target.session, leafId, limit, page);
+    assert.ok("messages" in output && output.messages);
+    return { ids: output.messages.map(message => message.entryId), hasEarlier: output.hasEarlier };
+  };
+  assert.deepEqual(read("a2", 4), { ids: ["u1", "a1", "u2", "a2"], hasEarlier: false });
+  assert.deepEqual(read("a2", 3), { ids: ["a1", "u2", "a2"], hasEarlier: true });
+  assert.deepEqual(read("tool-result-2", 4), { ids: ["u1", "a1", "u2"], hasEarlier: false });
+});
+
 test("public task results hide journal bookkeeping and reads honor a message limit", async t => {
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
@@ -1402,7 +1437,7 @@ test("public task results hide journal bookkeeping and reads honor a message lim
   assert.equal(details.source.text, source.text);
   assert.ok(!("sessionFile" in details.source));
   assert.ok(!("requestId" in details));
-  let readLimit: number | undefined;
+  let readLimit: Parameters<PixieTaskHost["read"]>[2];
   f.host.read = async (_target, _leaf, limit) => { readLimit = limit; return { messages: [] }; };
   await f.journal.read(task.id, 7);
   assert.equal(readLimit, 7);

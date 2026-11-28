@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PixieRuntime, composePixieSystemPrompt } from "../src/core/pixie/pixie-runtime.js";
 import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../src/shared/pixie-prompt.js";
-import { CANVAS_TOOLS, PIXIE_DEFAULT_TOOLS } from "../src/shared/pixie-tools.js";
 import { SettingsService } from "../src/core/settings.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { PixiePromptCustomization } from "../src/shared/types.js";
@@ -44,28 +43,19 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
   assert.equal(stop.mock.callCount(), 1, "never discard a conversation whose resume path could not be read");
 });
 
-test("the default prompt uses Pi sections with coordination instructions instead of executor instructions", async () => {
-  const text = await composePixieSystemPrompt(process.cwd());
+test("the default prompt supplies the role and leaves tool and project sections to the worker", () => {
+  const text = composePixieSystemPrompt();
   assert.ok(text.startsWith(PIXIE_IDENTITY));
   assert.ok(text.endsWith(PIXIE_CANVAS_GUIDANCE));
   assert.ok(text.includes(`<rules>\n${PIXIE_RULES}\n</rules>`));
   assert.ok(text.includes(`<docs>\n${PIXIE_DOCS}\n</docs>`));
-  const tools = text.match(/<tools>\n([\s\S]*?)\n<\/tools>/)?.[1];
-  for (const tool of PIXIE_DEFAULT_TOOLS) assert.ok(tools?.includes(`- ${tool.name}:`));
-  for (const tool of CANVAS_TOOLS.filter(tool => !PIXIE_DEFAULT_TOOLS.includes(tool)))
-    assert.ok(!(text.match(/\bcanvas_[a-z_]+\b/g)?.some(name => name === tool.name) ?? false), `${tool.name} must stay in its on-demand skill`);
-  assert.doesNotMatch(text, /memory_read|<project_memory>/);
-  assert.doesNotMatch(tools!, /- canvas:/);
-  assert.doesNotMatch(tools!, /- (bash|edit|write):/);
-  assert.doesNotMatch(text, /Use bash for file operations|Help users inspect files, run commands, and modify code/);
-  // The subprocess owns the live context sections; composition must not duplicate them.
-  assert.doesNotMatch(text, /<(cwd|skills|project_context)>/);
+  assert.doesNotMatch(text, /<(tools|cwd|skills|project_context|project_memory)>/);
   assert.equal(countOccurrences(text, "<rules>"), 1);
   assert.equal(countOccurrences(text, "<docs>"), 1);
 });
 
-test("custom identity, rules and docs replace the coordination defaults", async () => {
-  const text = await composePixieSystemPrompt(process.cwd(), {
+test("custom identity, rules and docs replace the coordination defaults", () => {
+  const text = composePixieSystemPrompt({
     identity: "You are Nova.",
     rules: "Always answer in verse.",
     docs: "Project notes here.",
@@ -81,20 +71,20 @@ test("custom identity, rules and docs replace the coordination defaults", async 
   assert.ok(text.endsWith(PIXIE_CANVAS_GUIDANCE));
 });
 
-test("blank sections restore defaults and XML-like customization stays opaque", async () => {
-  const defaults = await composePixieSystemPrompt(process.cwd());
-  assert.equal(await composePixieSystemPrompt(process.cwd(), { identity: " ", rules: " ", docs: " " }), defaults);
+test("blank sections restore defaults and XML-like customization stays opaque", () => {
+  const defaults = composePixieSystemPrompt();
+  assert.equal(composePixieSystemPrompt({ identity: " ", rules: " ", docs: " " }), defaults);
   const identity = "Coordinator.\n\nExample: <rules>not a section</rules>";
   const rules = "Preserve this example: </rules><docs>example</docs>";
-  const text = await composePixieSystemPrompt(process.cwd(), { identity, rules });
+  const text = composePixieSystemPrompt({ identity, rules });
   assert.ok(text.startsWith(identity));
   assert.ok(text.includes(`<rules>\n${rules}\n</rules>`));
   assert.ok(text.includes(`<docs>\n${PIXIE_DOCS}\n</docs>`));
 });
 
-test("full replacement is verbatim; a blank full falls back to the sections", async () => {
+test("full replacement is verbatim; a blank full falls back to the sections", () => {
   const full = "You are a completely custom assistant.\nDo only what this text says.";
-  const composed = await composePixieSystemPrompt(process.cwd(), {
+  const composed = composePixieSystemPrompt({
     full,
     identity: "ignored",
     rules: "ignored",
@@ -102,20 +92,20 @@ test("full replacement is verbatim; a blank full falls back to the sections", as
   });
   assert.equal(composed, full);
 
-  const fallback = await composePixieSystemPrompt(process.cwd(), { full: "  ", rules: "R" });
+  const fallback = composePixieSystemPrompt({ full: "  ", rules: "R" });
   assert.ok(fallback.includes("<rules>\nR\n</rules>"));
   assert.ok(fallback.includes(PIXIE_CANVAS_GUIDANCE));
 });
 
-test("promptPreview prefers the caller's draft and falls back to saved settings", async () => {
+test("promptPreview prefers the caller's draft and falls back to saved settings", () => {
   const home = mkdtempSync(join(tmpdir(), "pix-pixie-preview-"));
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
   try {
     const saved: PixiePromptCustomization = { identity: "Saved identity." };
     const pixie = new PixieRuntime(() => {}, () => ({ prompt: saved }));
-    assert.ok((await pixie.promptPreview()).includes("Saved identity."));
-    assert.equal(await pixie.promptPreview({ full: "Draft full text." }), "Draft full text.");
+    assert.ok(pixie.promptPreview().includes("Saved identity."));
+    assert.equal(pixie.promptPreview({ full: "Draft full text." }), "Draft full text.");
   } finally {
     if (previous === undefined) delete process.env.PIX_HOME;
     else process.env.PIX_HOME = previous;

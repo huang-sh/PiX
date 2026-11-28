@@ -207,13 +207,11 @@ test("canvas schema exposes opt-in details and rejects ignored address combinati
   assert.equal(canvasCommand({ action: "delegate", taskId: "t", nodeId: "n" }).nodeId, "n");
 });
 
-test("session discovery needs no context while opening requires an explicit target", () => {
-  assert.equal(canvasToolCommand("sessions", { context: "c", offset: 20, limit: 10 }).action, "sessions");
+test("opening a known session requires its path and canvas context", () => {
   assert.equal(canvasToolCommand("openSession", { context: "c", sessionPath: "/project/session.jsonl" }).sessionPath, "/project/session.jsonl");
-  assert.equal(canvasToolCommand("sessions", {}).action, "sessions");
-  assert.throws(() => canvasToolCommand("sessions", { text: "login" }), /Unexpected argument/);
-  assert.throws(() => canvasCommand({ action: "searchSessions", text: "needle" }), /Unknown canvas action/);
+  assert.throws(() => canvasCommand({ action: "sessions" }), /Unknown canvas action/);
   assert.equal(canvasToolCommand("inspect", { context: "c" }).context, "c");
+  assert.throws(() => canvasToolCommand("openSession", { sessionPath: "/project/session.jsonl" }), /context/);
   assert.throws(() => canvasToolCommand("openSession", { context: "c" }), /sessionPath/);
   assert.throws(() => canvasCommand({ action: "openSession", context: "c", sessionPath: " " }), /sessionPath/);
   assert.throws(() => canvasCommand({ action: "read", context: "c", nodeId: "n", sessionPath: "p" }), /only supported/);

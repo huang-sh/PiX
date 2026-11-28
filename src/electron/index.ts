@@ -50,6 +50,8 @@ let closeHttpProxy: (() => Promise<void>) | undefined;
 let tray: Tray | undefined;
 let isQuitting = false;
 let quitPromptAbort: AbortController | undefined;
+// Set by a termination signal: the exit it starts must not wait on a dialog.
+let terminating = false;
 const setKeepAwake = createKeepAwake(powerSaveBlocker, () => isQuitting);
 // Set once the startup chain reaches its end; anything earlier leaves no usable window.
 let started = false;
@@ -69,6 +71,9 @@ const zhUi = () => {
  */
 function reportFailure(kind: "startup" | "window", context: string, error: unknown) {
   debugLog(context, error);
+  // The window a termination signal just tore down did not fail to open, and a
+  // dialog shown while the app exits would never close.
+  if (terminating) return;
   // A startup failure can predate the settings service, so the wording must not
   // depend on reading it; the OS locale answers instead.
   let zh: boolean;
@@ -249,6 +254,14 @@ async function create() {
   else await created.loadFile(join(dir, "../renderer/index.html"));
 }
 app.whenReady().then(async () => {
+  // Electron turns SIGTERM into a Quit request that can wait on the host's
+  // confirmation, and installs its handler after the main script has run. Take
+  // the signal over here so it ends only this desktop and spares the host;
+  // registered any earlier, this listener would be overridden.
+  if (process.platform !== "win32") process.on("SIGTERM", () => {
+    if (localHostInstallInProgress()) app.quit();
+    else { terminating = true; app.exit(143); }
+  });
   if (isMacInstallSource(process.platform, app.isPackaged, app.getPath("exe"))) {
     const language = readAppSettings().language;
     await offerMacInstall({
@@ -466,10 +479,6 @@ app.whenReady().then(async () => {
 });
 let clientDetached = false;
 let detachingClient = false;
-if (process.platform === "linux") process.on("SIGTERM", () => {
-  if (localHostInstallInProgress()) app.quit();
-  else app.exit(143);
-});
 app.on("before-quit", (event) => {
   // Cancel delayed startup before disconnecting from the execution host.
   clearTimeout(prewarmTimer);

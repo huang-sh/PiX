@@ -1,5 +1,5 @@
 import { nextTick } from "vue";
-import { canvasSessionPage, type CanvasCommand } from "../../../shared/pixie-tools";
+import type { CanvasCommand } from "../../../shared/pixie-tools";
 import { GRAPH_FILTERS } from "../../../shared/graph-filter";
 import type { GraphFilter, GraphNode, RuntimeModel } from "../../../shared/types";
 import type { ComposerDraft } from "../../lib/composer-submission";
@@ -137,7 +137,7 @@ export function createCanvasActions(view: CanvasView) {
       if (command.context) checkContext(command);
       return inspect(command);
     }
-    if (command.action !== "sessions" || command.context) checkContext(command);
+    checkContext(command);
     if (previewBefore.has(command.action) && layout.mode === "pixie" && !layout.pixiePreviewOpen) {
       showPreview();
       await nextTick();
@@ -145,15 +145,8 @@ export function createCanvasActions(view: CanvasView) {
     }
     let result: unknown;
     switch (command.action) {
-      case "sessions": case "openSession": {
+      case "openSession": {
         const project = workspace.project;
-        if (command.action === "sessions") {
-          const expected = { ...command, context: view.context() };
-          await session.refresh();
-          checkContext(expected);
-          if (workspace.project !== project) throw new Error("The project changed; inspect again");
-          return { context: view.context(), ...canvasSessionPage(session.sessions, command) };
-        }
         await session.open(command.sessionPath!, undefined, true);
         if (workspace.project !== project || session.current?.session.path !== command.sessionPath)
           throw new Error("The session changed while opening; inspect again");

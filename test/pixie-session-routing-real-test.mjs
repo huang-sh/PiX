@@ -125,10 +125,11 @@ async function testSessionRouting() {
     console.log(`Starting real routing turn ${i + 1}`);
     const snapshot = await controller.invoke('pixie.send', { text: prompts[i], provider, modelId: model, thinkingLevel: 'off', canvas: 'headless' });
     controller.pixie.followUpsPaused = true;
-    const calls = usage(snapshot.entries.filter(e => !seenEntries.has(e.id)));
+    const fresh = snapshot.entries.filter(e => !seenEntries.has(e.id));
+    const calls = usage(fresh);
     const tasks = controller.pixie.tasks.list().filter(t => !taskIds.has(t.id));
     const turn = { index: i + 1, elapsedMs: Date.now() - start, usage: totals(calls), calls, toolTraffic: toolTraffic.slice(trafficStart), tasks,
-      toolErrors: snapshot.entries.filter(e => !seenEntries.has(e.id) && e.message?.role === "toolResult" && e.message.isError).map(e => ({ tool: e.message.toolName, content: e.message.content })),
+      toolErrors: fresh.filter(e => e.message?.role === "toolResult" && e.message.isError).map(e => ({ tool: e.message.toolName, content: e.message.content })),
       reply: snapshot.projection.messages.filter(m => m.role === 'assistant').at(-1)?.text };
     seenEntries = new Set(snapshot.entries.map(e => e.id));
     report.turns.push(turn); save();
@@ -139,8 +140,15 @@ async function testSessionRouting() {
     assert.equal(tasks[0].target.session, targetPath, 'selected the older relevant session');
     if (i === 0) {
       assert.equal(tasks[0].parentNodeId, targetNode, 'selected the acceptance node instead of the newer copywriting branch');
-      assert.ok(turn.reply.includes(marker), 'coordinator retrieved the marker outside the preview');
-      assert.ok(calls.flatMap(c => c.tools).some(t => t.name === 'read' && t.arguments.path === targetPath), 'retrieval used an actual read tool');
+      const originalReads = new Set(fresh.flatMap(e => e.message?.role === 'assistant'
+        ? e.message.content.filter(part => part.type === 'toolCall' && part.name === 'read' && part.arguments.path === targetPath).map(part => part.id)
+        : []));
+      report.checks.firstTurnReadMarker = fresh.some(e => e.message?.role === 'toolResult'
+        && originalReads.has(e.message.toolCallId) && !e.message.isError && JSON.stringify(e.message.content).includes(marker));
+      report.checks.firstTurnReportedMarker = Boolean(turn.reply?.includes(marker));
+      save();
+      assert.ok(report.checks.firstTurnReadMarker, 'the original marker was present in a read result');
+      assert.ok(report.checks.firstTurnReportedMarker, 'Pixie included the original marker in its own reply');
     }
     const until = Date.now() + 150000;
     while (Date.now() < until) {
@@ -163,10 +171,10 @@ async function testSessionRouting() {
     report.checks[`turn${i + 1}CorrectTargetAndInheritedContext`] = true; save();
   }
   report.checks.secondTurnReusesTask = report.turns[1].tasks[0].parentTaskId === report.turns[0].tasks[0].id;
-  report.checks.secondTurnSkipsSessionEnumeration = !report.turns[1].toolTraffic.some(t => ['sessions', 'openSession'].includes(t.action));
+  report.checks.secondTurnSkipsSessionSwitch = !report.turns[1].toolTraffic.some(t => t.action === 'openSession');
   save();
   assert.ok(report.checks.secondTurnReusesTask, 'the second delegation must continue the first tracked task');
-  assert.ok(report.checks.secondTurnSkipsSessionEnumeration, 'a tracked continuation must not reopen the session picker');
+  assert.ok(report.checks.secondTurnSkipsSessionSwitch, 'a tracked continuation must not switch the visible session');
   console.log(JSON.stringify({ reportPath, checks: report.checks, usage: report.turns.map(t => t.usage) }));
 }
 

@@ -111,7 +111,7 @@ test("the Pixie task list accepts an optional non-empty conversation ID", () => 
   assert.throws(() => validateRouteInput("pixie.tasks", { conversationId: " " }), /conversationId must be a non-empty string/);
 });
 
-test("session discovery is compact and opening a listed session changes subsequent reads", async () => {
+test("opening a known session changes subsequent reads", async () => {
   const oldPath = "/work/.pi/sessions/older.jsonl";
   const sessions = [
     { id: "old", path: oldPath, name: "Login", firstMessage: "x".repeat(10000), modified: "2026-11-01", messageCount: 2 },
@@ -122,13 +122,7 @@ test("session discovery is compact and opening a listed session changes subseque
     openSession: async path => { if (path === "/outside") throw new Error("Session does not belong to the selected project"); opened.push(path); return { ...snapshot(), session: { ...snapshot().session, path } }; } });
   const canvas = headlessCanvas(f);
   const first = await canvas(canvasCommand({ action: "inspect" })) as { context: string };
-  const page = await canvas(canvasCommand({ action: "sessions", context: first.context, limit: 1 })) as any;
-  assert.equal(page.sessions[0].path, sessionPath);
-  assert.equal(page.nextOffset, 1);
-  const filtered = await canvas(canvasCommand({ action: "sessions", context: first.context, offset: 1 })) as any;
-  assert.equal(filtered.sessions[0].path, oldPath);
-  assert.equal(filtered.sessions[0].preview.length, 160);
-  assert.deepEqual(opened, [sessionPath], "listing does not read transcripts");
+  assert.deepEqual(opened, [sessionPath]);
   await assert.rejects(canvas(canvasCommand({ action: "openSession", context: first.context, sessionPath: "/outside" })), /selected project/);
   const selected = await canvas(canvasCommand({ action: "openSession", context: first.context, sessionPath: oldPath })) as any;
   assert.equal(selected.session.path, oldPath);
@@ -136,18 +130,4 @@ test("session discovery is compact and opening a listed session changes subseque
   await assert.rejects(canvas(canvasCommand({ action: "inspect", context: first.context })), /session changed/);
   await canvas(canvasCommand({ action: "inspect", context: selected.context }));
   assert.equal(opened.at(-1), oldPath);
-});
-
-test("discovery starts without inspecting unrelated history and inspect validates optional context", async () => {
-  let opens = 0;
-  const f = deps(snapshot(), { openSession: async () => { opens++; return snapshot(); } });
-  const canvas = headlessCanvas(f);
-  const listed = await canvas(canvasCommand({ action: "sessions" })) as any;
-  assert.equal(opens, 0, "listing must not open the current transcript");
-  assert.ok(listed.context);
-  const opened = await canvas(canvasCommand({ action: "openSession", context: listed.context, sessionPath })) as any;
-  const inspected = await canvas(canvasCommand({ action: "inspect", context: opened.context })) as any;
-  assert.equal(inspected.session.path, sessionPath);
-  await assert.rejects(canvas(canvasCommand({ action: "inspect", context: listed.context })), /session changed/);
-  await assert.rejects(canvas(canvasCommand({ action: "sessions", context: listed.context })), /session changed/);
 });
