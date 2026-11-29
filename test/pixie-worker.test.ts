@@ -13,7 +13,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { getCurrentSystemPrompt, getCurrentTools, type Message } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, getCurrentTools, type Message, type Tool } from "@earendil-works/pi-ai";
+import { SessionManager, type FileEntry } from "@earendil-works/pi-coding-agent";
 import { PixieRpc, type PixiePlatform } from "../src/core/pixie/pixie-rpc.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
@@ -23,6 +24,7 @@ import { archiveProjectDirectory } from "../src/core/archive/conversation-archiv
 import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import { composePixieSystemPrompt } from "../src/shared/pixie-prompt.js";
 import { CANVAS_ACTIONS, PIXIE_READ_TOOL } from "../src/shared/pixie-tools.js";
 
 // Real subprocess/SDK coverage: all providers, credentials, settings and project
@@ -51,6 +53,7 @@ function fixture(
   writeFileSync(
     join(agentDir, "extensions", "faux.ts"),
     `
+    import { getCurrentSystemPrompt, getCurrentTools } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
     import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
     export default pi => {
       const faux = fauxProvider({ models: [
@@ -126,13 +129,30 @@ function fixture(
 test("a Pixie session keeps its startup prompt across turns and restore", { timeout: 30_000 }, async (t) => {
   let project = "A",
     loads = 0;
-  const f = fixture(t, {}, "", {
-    projectContext: async () => {
-      loads++;
-      return { memory: `project ${project} at startup`, cwd: `/projects/${project}`, host: "local" };
+  const f = fixture(
+    t,
+    {},
+    `faux.setResponses(Array.from({ length: 5 }, () => context => fauxAssistantMessage(JSON.stringify({
+        prompt: getCurrentSystemPrompt(context.messages), tools: getCurrentTools(context.messages)
+     }))));
+     pi.on("before_agent_start", () => ({ systemPrompt: "Attempted per-turn replacement" }));`,
+    {
+      projectContext: async () => {
+        loads++;
+        return {
+          systemPrompt: project === "A" ? "Pixie configuration A" : undefined,
+          memory: `project ${project} at startup`,
+          cwd: `/projects/${project}`,
+          host: "local",
+        };
+      },
     },
-  });
-  async function turn() {
+  );
+  const writeResources = (version: string) => {
+    writeFileSync(join(f.agentDir, "AGENTS.md"), `Context file ${version}`);
+    writeFileSync(join(f.agentDir, "APPEND_SYSTEM.md"), `System addendum ${version}`);
+  };
+  async function turn(promptEntries = 1) {
     const settled = new Promise<void>((resolve) => {
       const off = f.rpc.onEvent((event) => {
         if (event.type === "agent_settled") {
@@ -147,28 +167,46 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
       entries: { type: string; message?: Message }[];
     };
     const system = entries.flatMap((entry) => (entry.message?.role === "system" ? [entry.message] : []));
-    const tools = getCurrentTools(system);
-    assert.ok(!tools.some((tool) => tool.name === "canvas_sessions"));
-    assert.ok(tools.find((tool) => tool.name === "read")?.description.startsWith(PIXIE_READ_TOOL.description));
-    assert.equal(tools.find((tool) => tool.name === "canvas_delegate")?.description, CANVAS_ACTIONS.delegate);
-    return getCurrentSystemPrompt(system);
+    const prompt = getCurrentSystemPrompt(system);
+    const reply = entries.filter((entry) => entry.message?.role === "assistant").at(-1)?.message;
+    assert.ok(reply?.role === "assistant" && reply.content[0]?.type === "text");
+    const received = JSON.parse(reply.content[0].text) as { prompt: string; tools: Tool[] };
+    assert.equal(received.prompt, prompt, "the model sees the recorded prompt");
+    assert.ok(!received.tools.some((tool) => tool.name === "canvas_sessions"));
+    assert.ok(received.tools.find((tool) => tool.name === "read")?.description.startsWith(PIXIE_READ_TOOL.description));
+    assert.equal(received.tools.find((tool) => tool.name === "canvas_delegate")?.description, CANVAS_ACTIONS.delegate);
+    assert.equal(system.filter((message) => message.sections).length, promptEntries);
+    return prompt;
   }
+  writeResources("A");
   await f.start();
+  await f.state();
+  project = "B";
+  writeResources("B");
   const first = await turn();
+  assert.match(first, /Pixie configuration A/);
   assert.match(first, /project A at startup/);
+  assert.match(first, /System addendum A/);
+  assert.match(first, /Context file A/);
   assert.ok(first.includes("<cwd>\n/projects/A\n</cwd>"));
   const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
   assert.equal(dirname(sessionFile), join(f.cwd, "sessions"), "new Pixie chats use dedicated storage");
-  project = "B";
   assert.equal(await turn(), first);
   assert.equal(loads, 1);
 
   await f.rpc.request({ type: "new_session" });
   const second = await turn();
+  assert.ok(second.startsWith(`${composePixieSystemPrompt()}\n\n`), "a new session uses the default prompt body");
   assert.match(second, /project B at startup/);
+  assert.match(second, /System addendum B/);
+  assert.match(second, /Context file B/);
   assert.ok(second.includes("<cwd>\n/projects/B\n</cwd>"));
   assert.equal(loads, 2);
   await f.rpc.stop();
+
+  const transcript = readFileSync(sessionFile, "utf8");
+  const saved = SessionManager.open(sessionFile);
+  saved.appendCompaction("Compacted first Pixie turns", null, 100);
   await f.start();
   await f.state();
   const beforeRestore = loads;
@@ -178,11 +216,24 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
   const oldDir = join(f.agentDir, "sessions", basename(pixSessionDir(f.cwd)));
   mkdirSync(oldDir, { recursive: true });
   const legacy = join(oldDir, "saved.jsonl");
-  const transcript = readFileSync(sessionFile, "utf8");
   assert.match(transcript, /"customType":"pixie\.owner"/);
+  const entries = transcript
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as FileEntry);
+  const legacySystem = entries
+    .flatMap((entry) => (entry.type === "message" && entry.message.role === "system" ? [entry.message] : []))
+    .find((message) => message.sections);
+  assert.ok(legacySystem?.sections?.project_memory);
+  legacySystem.sections.preamble += "\n\n" + legacySystem.sections.project_memory;
+  delete legacySystem.sections.project_memory;
+  const legacyPrompt = getCurrentSystemPrompt([legacySystem]);
+  const compaction = saved.getLeafEntry();
+  assert.ok(compaction?.type === "compaction");
+  entries.push({ ...compaction, systemMessage: undefined });
   writeFileSync(
     legacy,
-    transcript
+    (entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n")
       .replace('"customType":"pixie.owner"', '"customType":"fixture"')
       .replace(
         '"toolsAdded":[',
@@ -196,7 +247,7 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     "old SDK transcripts can be identified from their recorded Pixie tools",
   );
   await f.rpc.request({ type: "switch_session", sessionPath: legacy });
-  assert.equal(await turn(), first, "legacy restore refreshes tool guidance while keeping the startup prompt");
+  assert.equal(await turn(2), legacyPrompt, "legacy restore preserves the original prompt without a checkpoint");
   await f.rpc.request({ type: "new_session" });
   const next = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
   assert.equal(
@@ -277,6 +328,8 @@ test(
     const a = await send();
     assert.doesNotMatch(prompt(a), /fixture-unreadable/);
     assert.ok(getCurrentTools(systemMessages(a)).some((tool) => tool.name === "canvas_skill"));
+    const nextPrompt = "Custom prompt saved while alpha is open.";
+    await controller.invoke("settings.update", { scope: "app", patch: { pixie: { prompt: { full: nextPrompt } } } });
     const otherWindow = new MainController(beta, headlessPlatform, controller.host);
     const sameProject = new MainController(alpha, headlessPlatform, controller.host);
     const rpc = controller.pixie["rpc"];
@@ -300,10 +353,13 @@ test(
     }
     assert.ok(prompt(a).includes(`<cwd>\n${alpha}\n</cwd>`));
     controller.configure(alpha);
-    assert.equal((await send()).session.id, a.session.id);
+    const same = await send();
+    assert.equal(same.session.id, a.session.id);
+    assert.equal(prompt(same), prompt(a));
     controller.configure(beta);
     const b = await send();
     assert.notEqual(b.session.id, a.session.id);
+    assert.ok(prompt(b).startsWith(nextPrompt));
     assert.ok(prompt(b).includes(`<cwd>\n${beta}\n</cwd>`));
     assert.match(prompt(b), /Memory for beta/);
     assert.doesNotMatch(prompt(b), /Memory for alpha/);
@@ -368,6 +424,19 @@ test(
       tool?.role === "toolResult" && !tool.isError && JSON.stringify(tool.content).includes("workspace fixture"),
       "Pixie reads regular workspace files with the SDK's built-in read tool",
     );
+    const archive = join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "root.md");
+    writeFileSync(
+      archive,
+      `---\nsource_jsonl:\n  main: ${JSON.stringify(main)}\nsession_id: alpha\nnode_id: turn:archive\n---\n\nPrior finding`,
+    );
+    const archived = await controller.pixie.send({ text: "Read receipt " + archive });
+    const evidence = archived.entries
+      .map((e) => e.message as Message | undefined)
+      .reverse()
+      .find((m) => m?.role === "toolResult");
+    assert.ok(evidence?.role === "toolResult" && !evidence.isError);
+    assert.ok(evidence.content[0]?.type === "text");
+    assert.ok(evidence.content[0].text.includes(JSON.stringify({ sessionId: "alpha", nodeId: "turn:archive" })));
     assert.equal(await receipt(alpha), "alpha");
   },
 );

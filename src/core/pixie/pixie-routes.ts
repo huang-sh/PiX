@@ -120,8 +120,19 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
     view,
     switched,
     viewChange,
-    prepareArchive: async (path) => {
+    prepareArchive: async (address) => {
       if (!project || project !== view.project) throw new Error("Project changed");
+      let path: string;
+      if ("sessionId" in address) {
+        const sessions = (await view.invoke("session.list")) as SessionSummary[];
+        if (project !== view.project) throw new Error("Project changed");
+        const matches = sessions.filter((session) => session.id === address.sessionId);
+        if (matches.length !== 1)
+          throw new Error(
+            matches.length ? "Session ID is ambiguous; use its full path" : "Session not found in this project",
+          );
+        path = matches[0]!.path;
+      } else path = address.sessionPath;
       const prepared = (await view.invoke("session.prepare", { path })) as { path: string };
       if (project !== view.project) throw new Error("Project changed");
       return { project, session: prepared.path };

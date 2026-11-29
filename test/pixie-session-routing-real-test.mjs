@@ -164,15 +164,16 @@ try {
 }
 
 async function testSessionRouting() {
+  const useSessionId = process.argv.includes("--session-id");
   report.fixture.sessions = 30;
   const dir = controller.files.dir;
   mkdirSync(dir, { recursive: true });
   const marker = `LOGIN-ACCEPTED-${randomUUID()}`;
-  let targetPath, targetNode, targetEntry;
+  let targetPath, targetId, targetNode, targetEntry;
   let fullHistoryBytes = 0;
   for (let i = 0; i < 30; i++) {
     const id = randomUUID(),
-      path = join(dir, `fixture-${id}.jsonl`);
+      path = join(dir, useSessionId && i === 0 ? "renamed-history.jsonl" : `fixture-${id}.jsonl`);
     const timestamp = new Date(Date.UTC(2026, 9, i + 1)).toISOString();
     const entries = [{ type: "session", version: 3, id, cwd: workspace, timestamp }];
     let parentId = null,
@@ -244,19 +245,23 @@ async function testSessionRouting() {
     writeFileSync(path, text);
     utimesSync(path, new Date(timestamp), new Date(timestamp));
     fullHistoryBytes += Buffer.byteLength(text);
-    if (i === 0) targetPath = path;
+    if (i === 0) {
+      targetPath = path;
+      targetId = id;
+    }
   }
   const memory = join(workspace, ".pix", "memory", archiveProjectDirectory(workspace));
   mkdirSync(join(memory, "login"), { recursive: true });
   writeFileSync(join(memory, "index.md"), "# 项目记忆\n\n- [登录兼容性验收](./login/index.md)\n");
   writeFileSync(
     join(memory, "login", "index.md"),
-    `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`,
+    `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n${useSessionId ? `session_id: ${targetId}\nnode_id: ${targetNode}\n` : ""}---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`,
   );
   report.fixture.fullHistoryBytes = fullHistoryBytes;
   report.fixture.markerOutsideNodePreview = true;
   report.fixture.targetNotDiscoverableByTitleOrFirstMessage = true;
   report.fixture.targetSession = targetPath;
+  if (useSessionId) report.fixture.targetSessionId = targetId;
   report.fixture.targetNode = targetNode;
   save();
   const toolTraffic = [];
@@ -292,7 +297,7 @@ async function testSessionRouting() {
       taskIds = new Set(controller.pixie.tasks.list().map((t) => t.id));
     console.log(`Starting real routing turn ${i + 1}`);
     const snapshot = await controller.invoke("pixie.send", {
-      text: prompts[i],
+      text: i === 0 && useSessionId ? prompts[i] + "派单时请使用归档记录中的会话 ID 和节点 ID。" : prompts[i],
       provider,
       modelId: model,
       thinkingLevel: "off",
@@ -326,6 +331,12 @@ async function testSessionRouting() {
     );
     assert.equal(tasks[0].target.session, targetPath, "selected the older relevant session");
     if (i === 0) {
+      if (useSessionId) {
+        report.checks.delegatedBySessionId = calls.some((call) =>
+          call.tools.some((tool) => tool.name === "canvas_delegate" && tool.arguments.sessionId === targetId),
+        );
+        assert.ok(report.checks.delegatedBySessionId, "the tool used the session ID from the archive");
+      }
       assert.equal(
         tasks[0].parentNodeId,
         targetNode,

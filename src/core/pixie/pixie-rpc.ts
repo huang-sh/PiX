@@ -14,8 +14,9 @@ export interface PixieWorkerOptions {
 
 export interface PixieProjectContext {
   cwd?: string;
-  host: string;
-  memory: string;
+  host?: string;
+  memory?: string;
+  systemPrompt?: string;
 }
 
 export interface PixiePlatform {

@@ -471,7 +471,7 @@ export class PixieTasks {
       const parent = snapshot.projection.nodes.find((node) => node.id === command.nodeId);
       if (!parent)
         throw new Error(
-          command.sessionPath
+          command.sessionPath || command.sessionId
             ? "Unknown parent nodeId in this archive. Read node_id from its interval page, or trace the source entry to its user message and use turn:<user entry id>."
             : "Unknown parent nodeId; inspect the session for an exact ID",
         );

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, dirname, delimiter } from "node:path";
+import { join, dirname, delimiter, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { graphToolEvidence } from "../lib/graph-tool-evidence.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -38,7 +38,8 @@ if (existsSync(join(source, "models.json"))) {
     });
 }
 const interleaved = process.argv.includes("--archive-followup-interleaved");
-const archiveMode = interleaved || process.argv.includes("--archive-followup");
+const sessionIdMode = process.argv.includes("--archive-session-id");
+const archiveMode = sessionIdMode || interleaved || process.argv.includes("--archive-followup");
 const settings = JSON.parse(readFileSync(join(source, "settings.json"), "utf8"));
 writeFileSync(
   join(agent, "settings.json"),
@@ -61,7 +62,7 @@ writeFileSync(
   }),
 );
 const archiveScenario = archiveMode ? await import("../lib/archive-followup-scenario.mjs") : undefined;
-const fixture = archiveScenario?.prepareArchiveFollowup(workspace, provider, model);
+const fixture = archiveScenario?.prepareArchiveFollowup(workspace, provider, model, sessionIdMode);
 const input = {
   nonce: randomUUID(),
   currency: "CNY",
@@ -335,13 +336,13 @@ async function testOrderWorkflow() {
   const { entries: executionEntries, calls: toolCalls } = graphToolEvidence(graph);
   save("tool-calls.json", toolCalls);
   // The verifier may cat the script before running it; the evidence is the call that executes it.
-  const verificationCall = toolCalls.find(
+  const verificationCalls = toolCalls.filter(
     (c) =>
       c.branchId !== tasks[0].branchId &&
       c.name === "bash" &&
       /\bnode\s+["']?\.?\/?verify\.mjs\b/.test(c.arguments.command ?? ""),
   );
-  assert.ok(verificationCall, "independent verifier actually ran the script");
+  assert.ok(verificationCalls.length, "independent verifier actually ran the script");
   assert.ok(
     toolCalls.some((c) => c.name === "bash" && c.arguments.command?.includes("wait-input.mjs")),
     "worker actually waited for external data",
@@ -350,13 +351,27 @@ async function testOrderWorkflow() {
     executionEntries.some(
       (e) =>
         e.message?.role === "toolResult" &&
-        e.message.toolCallId === verificationCall.id &&
+        verificationCalls.some((call) => call.id === e.message.toolCallId) &&
         !e.message.isError &&
         JSON.stringify(e.message.content).includes("INDEPENDENT_VERIFICATION_PASSED " + input.nonce),
     ),
     "successful verification comes from actual tool output",
   );
   result.checks.realToolsExecuted = true;
+  const normalizeTmpPath = (path) => resolve(path).replace(/^\/private\/tmp\//, "/tmp/");
+  const projectPath = normalizeTmpPath(workspace);
+  result.checks.noExternalTmpFilesObserved = toolCalls
+    .filter((call) => call.name === "bash")
+    .every((call) =>
+      [...(call.arguments.command ?? "").matchAll(/\/(?:private\/)?tmp\/[^\s"'\x60;&|<>]+/g)].every(([path]) => {
+        const target = normalizeTmpPath(path);
+        return target === projectPath || target.startsWith(projectPath + sep);
+      }),
+    );
+  assert.ok(
+    result.checks.noExternalTmpFilesObserved,
+    "task forbids accessing files outside its workspace, including /tmp",
+  );
   const pixieTools = completed.snapshot.entries.flatMap((e) =>
     e.message?.role === "assistant" && Array.isArray(e.message.content)
       ? e.message.content.filter((c) => c.type === "toolCall").map((c) => c.name)
@@ -439,13 +454,6 @@ async function testOrderWorkflow() {
   result.tasks = tasks;
   result.rendererExceptions = cdp.errors;
   assert.deepEqual(cdp.errors, []);
-  result.checks.noExternalTmpFilesObserved = !toolCalls.some(
-    (call) => call.name === "bash" && /\/(?:private\/)?tmp\//.test(call.arguments.command ?? ""),
-  );
-  assert.ok(
-    result.checks.noExternalTmpFilesObserved,
-    "task forbids accessing files outside its workspace, including /tmp",
-  );
 }
 try {
   progress("launch");
@@ -459,10 +467,12 @@ try {
     await client.open();
     return client;
   });
-  await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-pixie-sprite]'))`));
-  await cdp.click("[data-pixie-sprite]");
+  await cdp.click('[data-action="activity-pixie"]:not(:disabled)');
   await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea:not(:disabled)'))`));
-  if (archiveMode) {
+  if (sessionIdMode) {
+    await archiveScenario.testSessionIdFollowup({ fixture, ask, journal, until, state, save, cdp });
+    result.checks.sessionIdAndTaskIdFollowup = true;
+  } else if (archiveMode) {
     await archiveScenario.testArchiveFollowup({ fixture, interleaved, ask, journal, until, state, save, cdp });
     result.checks.archiveFollowupAndIndependentControl = true;
   } else await testOrderWorkflow();

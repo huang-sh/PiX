@@ -25,9 +25,9 @@ import type {
   SessionSummary,
 } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
-import type { SystemMessage } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
 import { parseSessionJsonl, projectSession, summarizeSession, turnNodeId } from "../../shared/session.js";
-import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../../shared/pixie-prompt.js";
+import { composePixieSystemPrompt } from "../../shared/pixie-prompt.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
 import {
@@ -95,18 +95,6 @@ function conversationProject({ cwd, host }: { cwd?: string; host?: string }) {
       : {}),
   };
   return { id: projectId(project), name: project.name, cwd };
-}
-
-/** The worker supplies native tool descriptions and the startup project snapshot. */
-export function composePixieSystemPrompt(customization?: PixiePromptCustomization): string {
-  const full = customization?.full?.trim();
-  if (full) return full;
-  return [
-    customization?.identity?.trim() || PIXIE_IDENTITY,
-    `<rules>\n${customization?.rules?.trim() || PIXIE_RULES}\n</rules>`,
-    `<docs>\n${customization?.docs?.trim() || PIXIE_DOCS}\n</docs>`,
-    PIXIE_CANVAS_GUIDANCE,
-  ].join("\n\n");
 }
 
 function delegationReceipt(task: PixieTask, duplicate?: boolean) {
@@ -183,7 +171,7 @@ interface CanvasTargetView {
   totalNodes?: number;
   runs?: { status: string }[];
 }
-type PrepareArchive = (path: string) => Promise<PixieTaskTarget>;
+type PrepareArchive = (address: { sessionId: string } | { sessionPath: string }) => Promise<PixieTaskTarget>;
 type PixieCanvas = (command: CanvasCommand) => Promise<unknown>;
 
 /** How the view that selects a project answers for it. */
@@ -328,9 +316,11 @@ export class PixieRuntime {
         if (parent.state === "cancelled") throw new Error("This delegation was cancelled");
         target = parent.target;
         command = { ...command, nodeId: command.nodeId === undefined ? parent.nodeId : command.nodeId };
-      } else if (command.sessionPath) {
+      } else if (command.sessionPath || command.sessionId) {
         if (!this.turnProject?.prepareArchive) throw new Error("The project archive is unavailable");
-        target = await this.turnProject.prepareArchive(command.sessionPath);
+        target = await this.turnProject.prepareArchive(
+          command.sessionPath ? { sessionPath: command.sessionPath } : { sessionId: command.sessionId! },
+        );
         this.checkTurnProject();
       } else {
         const canvas = this.canvas;
@@ -360,7 +350,10 @@ export class PixieRuntime {
             !this.tasks.ownsCanvas(source.sessionId, projectId(project), view.session.path))
         )
           view = await this.createCanvas(canvas, view.context, source, projectId(project));
-        if (!view.session?.path) throw new Error("No graph session is open for this delegation");
+        if (!view.session?.path)
+          throw new Error(
+            "No graph session is open. For fresh work, call canvas_delegate with newSession=true and omit context.",
+          );
         target = { project, session: view.session.path };
       }
       const { task, duplicate } = await this.tasks.delegate(command, source, target, command.taskId);
@@ -621,7 +614,8 @@ export class PixieRuntime {
       ...platform,
       projectContext: async () => {
         const project = this.project;
-        if (project) return { cwd: project.cwd, host: project.host, memory: await project.memory() };
+        const systemPrompt = this.promptPreview();
+        return { systemPrompt, cwd: project?.cwd, host: project?.host, memory: await project?.memory() };
       },
     });
     migrateLegacyWorkspace();
@@ -791,8 +785,7 @@ export class PixieRuntime {
   }
 
   private async startAgent(sessionPath?: string, rpc = this.rpc): Promise<void> {
-    const prompt = this.promptPreview();
-    await rpc.start(pixieWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, { systemPrompt: prompt, sessionPath });
+    await rpc.start(pixieWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, { sessionPath });
   }
 
   /**
@@ -828,21 +821,16 @@ export class PixieRuntime {
 
   /** The cwd and project_host sections a conversation's prompt was recorded for. */
   private recordedProject(entries: RawSessionEntry[]): { cwd?: string; host?: string } {
-    // Replayed as the SDK replays a prompt: a later section replaces its
-    // namesake and a null one removes it. Older entries carry no content, so
-    // this reads the sections alone.
-    const sections: Record<string, unknown> = {};
-    for (const { message } of entries) {
+    const messages = entries.flatMap(({ message }) => {
       const system = message as SystemMessage | undefined;
-      if (system?.role !== "system") continue;
-      for (const [name, value] of Object.entries(system.sections ?? {})) {
-        if (value === null) delete sections[name];
-        else sections[name] = value;
-      }
-    }
+      return system?.role === "system"
+        ? [{ role: "system", content: "", sections: system.sections, timestamp: 0 }]
+        : [];
+    });
+    const sections = getCurrentSystemMessage(messages)?.sections;
     // The SDK stores each section with its tags.
     const section = (tag: string) => {
-      const value = sections[tag];
+      const value = sections?.[tag];
       return typeof value === "string"
         ? new RegExp(`^<${tag}>\\n([\\s\\S]*)\\n</${tag}>$`).exec(value)?.[1]
         : undefined;
@@ -1276,7 +1264,7 @@ export class PixieRuntime {
     }
   }
 
-  /** Defer prompt/catalog changes until idle, preserving the conversation. */
+  /** Reload the catalog when idle, preserving the conversation and its startup prompt. */
   async reload(): Promise<void> {
     if (this.closed) return;
     this.reloadPending = true;
@@ -1291,9 +1279,15 @@ export class PixieRuntime {
         return;
       }
       const resume = state.sessionFile;
+      // The SDK keeps a new conversation in memory until its first message.
+      // Restarting before that would discard the session and its startup context.
+      if (!resume || !existsSync(resume)) {
+        this.reloadPending = true;
+        return;
+      }
       await this.rpc.stop();
       if (this.closed) return;
-      await this.startAgent(resume && existsSync(resume) ? resume : undefined);
+      await this.startAgent(resume);
       if (this.closed) {
         await this.rpc.stop();
         return;

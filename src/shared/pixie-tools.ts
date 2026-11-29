@@ -4,11 +4,12 @@ import { validatePromptImages } from "./images.js";
 export const CANVAS_ACTIONS = {
   openSession: "Switch to a project session and return its new canvas context.",
   delegate:
-    "Assign project work, including read-only investigation. Continue tracked work by taskId. Use sessionPath + nodeId directly for an archived node, or context + nodeId for a visible node. Set branch=true for separate work in the same session. Use newSession=true when no session fits or the user requests it.",
+    "Assign project work asynchronously, including read-only investigation. Every call needs one target. Use taskId for the task the user refers to. To continue an earlier session, pass its sessionId and nodeId. A known sessionPath can substitute for sessionId. For a visible canvas target, use context. For new work with no relevant target, pass newSession=true on the first call. Use branch=true for separate work in the same session.",
   tasks: "List tracked delegations, or look up the requirements and status of one taskId.",
   updateTask:
     "Change a tracked task's requirements or completion mode. Cancel automatic follow-up with taskState=cancelled.",
-  inspect: "Read the active project, session, nodes and runs. Returns context for canvas actions.",
+  inspect:
+    "Read the active project, session, nodes and runs. Omit context to inspect the current canvas. Only pass context with a nonzero offset to continue paging the same session.",
   read: "Read a tracked task's requirements and recent exchanges on its branch. limit counts user prompts and final agent replies (default 10).",
   newSession: "Open an empty graph session and return its new canvas context.",
   select: "Select a node and show its conversation (nodeId).",
@@ -50,6 +51,7 @@ export interface CanvasCommand {
   action: CanvasAction;
   newSession?: boolean;
   taskId?: string;
+  sessionId?: string;
   sessionPath?: string;
   completion?: "followUp" | "notify";
   purpose?: string;
@@ -84,21 +86,28 @@ export function canvasCommand(value: unknown): CanvasCommand {
     throw new Error("Unknown canvas action");
   const taskAction = ["tasks", "updateTask"].includes(String(v.action)) || v.taskId !== undefined;
   const newRoot = v.action === "delegate" && v.newSession === true;
-  const archived = v.action === "delegate" && v.sessionPath !== undefined;
+  const archived = v.action === "delegate" && (v.sessionId !== undefined || v.sessionPath !== undefined);
   if (
     v.newSession !== undefined &&
     (!newRoot || v.nodeId != null || v.context !== undefined || v.taskId !== undefined || archived || v.branch)
   )
     throw new Error("newSession=true requires a delegation without another target or fork");
-  if (archived && (!v.nodeId || v.context !== undefined || v.taskId !== undefined))
-    throw new Error("An archived delegation requires sessionPath and nodeId together as its only target");
+  if (
+    archived &&
+    (!v.nodeId ||
+      v.context !== undefined ||
+      v.taskId !== undefined ||
+      (v.sessionId !== undefined && v.sessionPath !== undefined))
+  )
+    throw new Error("An archived delegation requires either sessionId or sessionPath with nodeId as its only target");
   if (v.action === "delegate" && !newRoot && !archived && !v.taskId && !v.context)
     throw new Error(
-      "Choose a delegation target: taskId, context for the visible canvas, sessionPath with nodeId, or newSession=true",
+      "Choose a delegation target: newSession=true for fresh work, taskId for tracked work, sessionId or sessionPath with nodeId for an archived node, or context for an open canvas session.",
     );
   if (v.action !== "inspect" && !newRoot && !archived && !taskAction && (typeof v.context !== "string" || !v.context))
     throw new Error("Inspect the canvas first and provide its context");
   for (const key of [
+    "sessionId",
     "sessionPath",
     "context",
     "text",
@@ -112,7 +121,7 @@ export function canvasCommand(value: unknown): CanvasCommand {
     "acceptance",
   ])
     if (v[key] !== undefined && typeof v[key] !== "string") throw new Error(`${key} must be a string`);
-  for (const key of ["sessionPath", "taskId", "purpose", "acceptance"])
+  for (const key of ["sessionId", "sessionPath", "taskId", "purpose", "acceptance"])
     if (typeof v[key] === "string" && !v[key].trim()) throw new Error(`${key} must not be empty`);
   if (
     v.taskId !== undefined &&
@@ -134,6 +143,7 @@ export function canvasCommand(value: unknown): CanvasCommand {
   )
     throw new Error("Invalid inspect include sections");
   if (v.action === "openSession" && !v.sessionPath) throw new Error("sessionPath is required");
+  if (v.sessionId !== undefined && !archived) throw new Error("sessionId is only supported by delegate");
   if (v.sessionPath !== undefined && v.action !== "openSession" && !archived)
     throw new Error("sessionPath is only supported by openSession or delegate");
   if ((v.action === "updateTask" || v.action === "read") && !v.taskId) throw new Error("taskId is required");
@@ -177,20 +187,21 @@ const CANVAS_FIELDS = {
     type: "boolean",
     const: true,
     description:
-      "Start in an empty session when no existing session fits or the user requests a fresh one. Omit context, nodeId, taskId, sessionPath and branch.",
+      "Start an unrelated or explicitly fresh task. Returning to a prior investigation uses its saved target. Omit context, nodeId, taskId, sessionId, sessionPath and branch.",
   },
+  sessionId: { type: "string", description: "Exact Canvas session ID in the current project. Provide nodeId with it." },
   sessionPath: { type: "string", description: "Known main session JSONL path, such as the path from project memory." },
   taskId: {
     type: "string",
     description:
-      "Stable delegation ID returned by canvas_delegate. Targets the saved project/session independently of the visible canvas.",
+      "Stable ID returned by canvas_delegate. Use it for a follow-up to that delegation, ahead of its original archive or visible canvas target.",
   },
   purpose: { type: "string", description: "Optional additional rationale or constraints for the task." },
   completion: {
     type: "string",
     enum: ["followUp", "notify"],
     description:
-      "Controls delivery when the worker finishes. followUp (default) resumes Pixie; notify posts the worker report.",
+      "Both modes run in the background. Keep the default followUp when Pixie needs to review results, verify work or continue after completion. Use notify only if the user asks for the worker report with no further action.",
   },
   acceptance: {
     type: "string",
@@ -205,7 +216,7 @@ const CANVAS_FIELDS = {
   nodeId: {
     type: ["string", "null"],
     description:
-      'Exact node ID from the visible canvas or archived graph. Omit to continue from the result of an explicit taskId or to start at the root of an empty session. JSON null also means root; never use the string "null".',
+      'Exact graph node ID from the visible canvas or archive node_id. A raw assistant entry_id is not a node ID. Omit for the result of a tracked task or the root of an empty session. JSON null also means root; never use the string "null".',
   },
   text: {
     type: "string",
@@ -268,6 +279,7 @@ const CANVAS_TOOL_INPUTS = {
   delegate: {
     fields: [
       "newSession",
+      "sessionId",
       "sessionPath",
       "context",
       "nodeId",
@@ -340,13 +352,15 @@ export const CANVAS_TOOLS = (Object.entries(CANVAS_TOOL_INPUTS) as Array<[Canvas
         ? {
             oneOf: [
               { required: ["taskId"] },
-              { required: ["context"] },
+              { required: ["sessionId", "nodeId"] },
               { required: ["sessionPath", "nodeId"] },
+              { required: ["context"] },
               { required: ["newSession"] },
             ],
           }
-        : {}),
-      ...(input.target ? { oneOf: [{ required: ["taskId"] }, { required: ["context", "nodeId"] }] } : {}),
+        : input.target
+          ? { oneOf: [{ required: ["taskId"] }, { required: ["context", "nodeId"] }] }
+          : {}),
       additionalProperties: false,
     },
   }),
@@ -402,7 +416,7 @@ export const CANVAS_SKILL_TOOL = {
 export const PIXIE_READ_TOOL = {
   name: "read",
   description:
-    "Read a local archive page, session record, or file the user explicitly asks to open. Use absolute paths and offset/limit for long records. Delegate project investigation.",
+    "Read a local archive page, session record, or file the user explicitly asks to open. When checking a previous finding, reuse the exact source file that supplied it, including any .pix-tree branch path. Use absolute paths and offset/limit for long records. Delegate project investigation.",
 };
 
 export const PIXIE_DEFAULT_TOOLS = [...CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_READ_TOOL];
@@ -418,5 +432,8 @@ export function canvasToolCommand(action: CanvasAction, value: unknown): CanvasC
   for (const key of input.required ?? []) if (args[key] === undefined) throw new Error(`${key} is required`);
   if (input.target && !args.taskId && (!args.context || !args.nodeId))
     throw new Error("Provide taskId, or context and nodeId");
-  return canvasCommand({ ...args, action });
+  const command = canvasCommand({ ...args, action });
+  // The first page refreshes a stale target. A later page still belongs to the original session.
+  if (action === "inspect" && !command.offset) delete command.context;
+  return command;
 }

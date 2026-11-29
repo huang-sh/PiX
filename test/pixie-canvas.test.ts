@@ -54,6 +54,12 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
     validate("delegate", { ...work, sessionPath: "/project/history.jsonl", nodeId: "turn:abc" }).nodeId,
     "turn:abc",
   );
+  assert.equal(validate("delegate", { ...work, sessionId: "history", nodeId: "turn:abc" }).sessionId, "history");
+  assert.throws(() => validate("delegate", { ...work, sessionId: "history" }), /Validation failed/);
+  assert.throws(
+    () => canvasToolCommand("delegate", { ...work, sessionId: "history", sessionPath: "p", nodeId: "turn:abc" }),
+    /only target/,
+  );
   assert.throws(() => validate("delegate", { ...work, nodeId: "turn:abc" }), /Validation failed/);
   for (const extra of [{}, { nodeId: null }, { nodeId: "n", context: "c" }, { nodeId: "n", taskId: "t" }])
     assert.throws(
@@ -152,13 +158,13 @@ test(
         },
         context => {
           if (!getCurrentTools(context.messages).some(tool => tool.name === 'read')) throw new Error('Built-in read must remain available');
-          if (!getCurrentSystemMessage(context.messages)?.sections?.preamble?.includes(${JSON.stringify(index)})) throw new Error('Startup index lost');
+          if (!getCurrentSystemMessage(context.messages)?.sections?.project_memory?.includes(${JSON.stringify(index)})) throw new Error('Startup index lost');
           return fauxAssistantMessage('Archive retained.');
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
           if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Unexpected active tool set: ' + names.join(','));
-          const section = getCurrentSystemMessage(context.messages)?.sections?.preamble;
+          const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
           if (!section?.includes('<project_memory>') || !section.includes(${JSON.stringify(index)})) throw new Error('Missing project memory section');
           return fauxAssistantMessage([fauxToolCall("read", { path: ${JSON.stringify(index)} })], { stopReason: "toolUse" });
         },
@@ -185,14 +191,14 @@ test(
         fauxAssistantMessage([fauxToolCall("canvas_delete", { context: "fixture", nodeId: "turn:busy" })], { stopReason: "toolUse" }),
         fauxAssistantMessage("Canvas work submitted; busy node was kept."),
         context => {
-          const section = getCurrentSystemMessage(context.messages)?.sections?.preamble;
+          const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
           if (!section?.includes(${JSON.stringify(index)}) || section.includes('/second/index.md')) throw new Error('Startup memory changed after switching');
           return fauxAssistantMessage('Project memory retained.');
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
           if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Auxiliary tools leaked into the next turn: ' + names);
-          const section = getCurrentSystemMessage(context.messages)?.sections?.preamble;
+          const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
           if (!section?.includes(${JSON.stringify(index)})) throw new Error('Lost startup memory');
           return fauxAssistantMessage('Core tools restored.');
         }
@@ -289,7 +295,8 @@ test("opening a known session requires its path and canvas context", () => {
     "/project/session.jsonl",
   );
   assert.throws(() => canvasCommand({ action: "sessions" }), /Unknown canvas action/);
-  assert.equal(canvasToolCommand("inspect", { context: "c" }).context, "c");
+  assert.equal(canvasToolCommand("inspect", { context: "c" }).context, undefined);
+  assert.equal(canvasToolCommand("inspect", { context: "c", offset: 40 }).context, "c");
   assert.throws(() => canvasToolCommand("openSession", { sessionPath: "/project/session.jsonl" }), /context/);
   assert.throws(() => canvasToolCommand("openSession", { context: "c" }), /sessionPath/);
   assert.throws(() => canvasCommand({ action: "openSession", context: "c", sessionPath: " " }), /sessionPath/);

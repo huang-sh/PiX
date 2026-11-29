@@ -193,6 +193,7 @@ test("physical branch-local IDs in model requests resolve through generated YAML
     "branch:left": graph.path("left"),
     "branch:right": graph.path("right"),
   });
+  assert.equal(frontMatterOf(result.path).session_id, main.header.id);
   const transmitted = f.server.requests.map((req) =>
     (req.messages as { content: string | { text: string }[] }[])
       .map((m) => (typeof m.content === "string" ? m.content : m.content.map((part) => part.text).join("")))
@@ -212,7 +213,8 @@ test("physical branch-local IDs in model requests resolve through generated YAML
     assert.deepEqual(raw?.message, { role: "assistant", content: [{ type: "text", text: `Verdict for ${id}` }] });
     const metadata = frontMatterOf(join(dirname(result.path), dir, "index.md"));
     assert.equal(typeof metadata.node_id, "string");
-    assert.deepEqual(Object.keys(metadata).sort(), ["node_id", "source_jsonl"]);
+    assert.equal(metadata.session_id, main.header.id);
+    assert.deepEqual(Object.keys(metadata).sort(), ["node_id", "session_id", "source_jsonl"]);
   }
 });
 

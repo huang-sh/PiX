@@ -1,10 +1,27 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { parseDocument } from "yaml";
 import { archiveProjectDirectories } from "../archive/conversation-archive.js";
 import { matchesSessionCwd } from "../paths.js";
 import type { SessionFiles } from "../session/session-files.js";
 import type { ProjectMemoryIndex } from "../../shared/pixie-prompt.js";
+
+/** Read the concrete delegation address written by the archive generator. */
+export function archiveDelegationTarget(path: string, text: string) {
+  if (!path.replaceAll("\\", "/").includes("/.pix/memory/") || !path.endsWith(".md")) return;
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
+  if (!header) return;
+  const document = parseDocument(header);
+  if (document.errors.length) return;
+  const nodeId = document.get("node_id");
+  if (typeof nodeId !== "string" || !nodeId.startsWith("turn:")) return;
+  const sessionId = document.get("session_id");
+  if (typeof sessionId === "string" && sessionId.trim()) return { sessionId, nodeId };
+  const sessionPath = document.getIn(["source_jsonl", "main"]);
+  if (typeof sessionPath === "string" && isAbsolute(sessionPath) && sessionPath.endsWith(".jsonl"))
+    return { sessionPath, nodeId };
+}
 
 async function openRegularFile(path: string) {
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));

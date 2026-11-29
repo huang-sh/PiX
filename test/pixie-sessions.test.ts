@@ -180,6 +180,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
   assert.equal(requests.filter((type) => type === "new_session").length, 1);
   assert.equal(events.filter((event) => event.type === "pixie").length, 1);
   assert.deepEqual(await runtime["rpc"]["platform"].projectContext?.(), {
+    systemPrompt: runtime.promptPreview(),
     cwd: path,
     host: "ssh:third",
     memory: "Archive on third",

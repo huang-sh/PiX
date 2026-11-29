@@ -16,7 +16,7 @@ import {
   type SettingsBundle,
 } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
-import { headlessCanvasFor } from "../src/core/pixie/pixie-routes.js";
+import { headlessCanvasFor, selectPixieProject } from "../src/core/pixie/pixie-routes.js";
 import { GraphFiles, type BranchRecord } from "../src/core/graph/graph-files.js";
 import { durableWrite } from "../src/core/durable-write.js";
 import { encodeSession } from "../src/core/session/session-codec.js";
@@ -535,6 +535,27 @@ test("project-only opening and session preparation refuse a session of another p
   await assert.rejects(controller.invoke("session.prepare", { path: other }), /selected project/);
 });
 
+test("Pixie resolves Canvas session IDs within the selected project regardless of filename", async (t) => {
+  const project = realpathSync(mkdtempSync(join(home, "memory-session-id-")));
+  const controller = new MainController(project, platform, new HostContext(platform));
+  t.after(() => controller.closeAll());
+  selectPixieProject(controller);
+  const prepare = controller.pixie["project"]?.prepareArchive;
+  assert.ok(prepare);
+  const target = join(controller.files.dir!, "renamed.jsonl");
+  const id = "archived-conversation";
+  const header = (cwd: string, sessionId = id) =>
+    JSON.stringify({ type: "session", version: 3, id: sessionId, cwd, timestamp: new Date().toISOString() }) + "\n";
+  writeFileSync(target, header(project));
+  writeFileSync(join(controller.files.dir!, "foreign.jsonl"), header(home, "foreign-id"));
+  const expected = { project: controller.project, session: realpathSync(target) };
+  assert.deepEqual(await prepare({ sessionId: id }), expected);
+  await assert.rejects(prepare({ sessionId: "foreign-id" }), /not found in this project/);
+  writeFileSync(join(controller.files.dir!, "copied.jsonl"), header(project));
+  await assert.rejects(prepare({ sessionId: id }), /ambiguous/);
+  assert.deepEqual(await prepare({ sessionPath: target }), expected);
+});
+
 test("headless Pixie keeps the chosen session across turns and resets it on a project switch", async (t) => {
   const first = realpathSync(mkdtempSync(join(home, "headless-a-")));
   const second = realpathSync(mkdtempSync(join(home, "headless-b-")));
@@ -591,6 +612,7 @@ test("remote session preparation uses the host even when the same absolute path 
     settings: controller.settings.bundle(),
     client: {
       request: async (route: string, input: unknown) => {
+        if (route === "session.list") return [{ id: "remote-session", path }];
         assert.equal(route, "session.prepare");
         assert.ok(typeof input === "object" && input && "path" in input);
         assert.equal((input as { path: string }).path, path);
@@ -601,4 +623,8 @@ test("remote session preparation uses the host even when the same absolute path 
   t.mock.method(controller.pool, "active", () => remote as never);
   t.mock.method(controller.pool, "slot", () => remote as never);
   assert.deepEqual(await controller.invoke("session.prepare", { path }), { path });
+  selectPixieProject(controller);
+  const prepare = controller.pixie["project"]?.prepareArchive;
+  assert.ok(prepare);
+  assert.deepEqual(await prepare({ sessionId: "remote-session" }), { project: controller.project, session: path });
 });

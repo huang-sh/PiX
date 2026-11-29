@@ -73,7 +73,9 @@ const completionHeading = "Delegated task results for this conversation.";
 const completionInstructions =
   completionHeading +
   " Review these reports against the originating request and its updates. " +
-  "Continue by taskId from the report, with branch=true for an independent check. The live canvas is unavailable.\n";
+  "Continue by taskId from the report, with branch=true for an independent check. " +
+  "For an explicit verification command, tell the verifier to run it verbatim from the project directory and report its stdout and exit status. " +
+  "The live canvas is unavailable.\n";
 
 export default function pixieCanvasExtension(pi: ExtensionAPI) {
   // One completion turn may cover several returns to the same original request.

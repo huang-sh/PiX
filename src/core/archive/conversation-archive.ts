@@ -41,8 +41,15 @@ export interface ArchiveMessage {
   origin?: ArchiveEntrySource;
 }
 
-const sourceHeader = (sources: Record<string, string> | string[], nodeId?: string) =>
-  `---\n${toYaml({ source_jsonl: sources, ...(nodeId ? { node_id: nodeId } : {}) }, { lineWidth: 0 })}---\n\n`;
+const sourceHeader = (sources: Record<string, string> | string[], target?: { sessionId: string; nodeId?: string }) =>
+  `---\n${toYaml(
+    {
+      source_jsonl: sources,
+      ...(target ? { session_id: target.sessionId } : {}),
+      ...(target?.nodeId ? { node_id: target.nodeId } : {}),
+    },
+    { lineWidth: 0 },
+  )}---\n\n`;
 
 interface SummaryNode {
   nodeId: string;
@@ -921,7 +928,7 @@ export async function archiveConversationTree(options: {
       ]);
       const header = sourceHeader(
         { main: sessionPath, ...Object.fromEntries(aliases.map((alias) => [alias, sourceFiles.get(alias)!])) },
-        node.id,
+        { sessionId, nodeId: node.id },
       );
       const back =
         node.id === foldedRootId
@@ -1018,7 +1025,7 @@ export async function archiveConversationTree(options: {
     const finding = overview ? outcomeExcerpt(overview.text) : "Summary pending: no completed intervals.";
     await atomicWrite(
       join(stage, "index.md"),
-      sourceHeader(Object.fromEntries(sourceFiles)) +
+      sourceHeader(Object.fromEntries(sourceFiles), { sessionId }) +
         `# ${md(sessionTitle)}\n\n${finding}\n\n${coverage}${uncovered}${summary ? `\n\n## Turn history\n\n${summary}` : ""}\n\n[Project index](../index.md)\n`,
     );
     // Serialize publication and navigation; cancellation before publication preserves the old tree.

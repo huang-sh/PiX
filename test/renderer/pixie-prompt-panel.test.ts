@@ -43,7 +43,7 @@ async function openPixieSettings(stored: SettingsBundle) {
   return { wrapper, invoke, layout };
 }
 
-it("saves the customized prompt as a complete snapshot and reloads the idle agent", async () => {
+it("saves the customized prompt for new sessions without reloading the active session", async () => {
   i18n.global.locale.value = "en";
   const stored = {
     app: {
@@ -71,7 +71,7 @@ it("saves the customized prompt as a complete snapshot and reloads the idle agen
   await flushPromises();
 
   expect(stored.app.pixie).toEqual({ prompt: { identity: "My Pixie.", rules: "Always cite files." } });
-  expect(invoke).toHaveBeenCalledWith("pixie.reload");
+  expect(invoke).not.toHaveBeenCalledWith("pixie.reload");
   // The preview composes from the live draft and renders main-side.
   await wrapper.get('[data-pixie-edit="docs"]').trigger("click");
   await wrapper.get("[data-pixie-prompt-docs]").setValue("Notes.");

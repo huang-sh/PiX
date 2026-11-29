@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PixieRuntime, composePixieSystemPrompt } from "../src/core/pixie/pixie-runtime.js";
-import { PIXIE_CANVAS_GUIDANCE, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../src/shared/pixie-prompt.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import { composePixieSystemPrompt, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../src/shared/pixie-prompt.js";
 import { SettingsService } from "../src/core/settings.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { PixiePromptCustomization } from "../src/shared/types.js";
@@ -38,6 +38,9 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
   const saved = join(home, "saved.jsonl");
   writeFileSync(saved, "{}");
   const request = t.mock.method(runtime["rpc"], "request", async () => ({ sessionFile: saved }));
+  request.mock.mockImplementationOnce(async () => ({ sessionFile: join(home, "unsaved.jsonl") }));
+  await runtime.reload();
+  assert.equal(stop.mock.callCount(), 0, "keep an empty conversation and its prompt in memory");
   const sending = runtime.send({ text: "ongoing work" });
   await runtime.reload();
   await runtime.reload();
@@ -54,15 +57,15 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
   assert.equal(stop.mock.callCount(), 1, "never discard a conversation whose resume path could not be read");
 });
 
-test("the default prompt supplies the role and leaves tool and project sections to the worker", () => {
+test("the default prompt includes SDK-style tool, rules and docs tags and uses archive IDs", () => {
   const text = composePixieSystemPrompt();
   assert.ok(text.startsWith(PIXIE_IDENTITY));
-  assert.ok(text.endsWith(PIXIE_CANVAS_GUIDANCE));
+  assert.deepEqual(text.match(/<(tools|rules|docs)>/g), ["<tools>", "<rules>", "<docs>"]);
+  assert.match(text, /<tools>\n- read: [\s\S]+- canvas_delegate: [\s\S]+<\/tools>/);
   assert.ok(text.includes(`<rules>\n${PIXIE_RULES}\n</rules>`));
-  assert.ok(text.includes(`<docs>\n${PIXIE_DOCS}\n</docs>`));
-  assert.doesNotMatch(text, /<(tools|cwd|skills|project_context|project_memory)>/);
-  assert.equal(countOccurrences(text, "<rules>"), 1);
-  assert.equal(countOccurrences(text, "<docs>"), 1);
+  assert.match(text, /pass sessionId and\s+the exact nodeId from session_id and node_id/);
+  assert.ok(text.endsWith(`<docs>\n${PIXIE_DOCS}\n</docs>`));
+  assert.doesNotMatch(text, /<(cwd|skills|project_context|project_host|project_memory)>/);
 });
 
 test("custom identity, rules and docs replace the coordination defaults", () => {
@@ -79,7 +82,7 @@ test("custom identity, rules and docs replace the coordination defaults", () => 
   assert.ok(text.includes("<rules>\nAlways answer in verse.\n</rules>"));
   assert.equal(countOccurrences(text, "<docs>"), 1);
   assert.ok(text.includes("<docs>\nProject notes here.\n</docs>"));
-  assert.ok(text.endsWith(PIXIE_CANVAS_GUIDANCE));
+  assert.equal(countOccurrences(text, "<tools>"), 1);
 });
 
 test("blank sections restore defaults and XML-like customization stays opaque", () => {
@@ -105,7 +108,7 @@ test("full replacement is verbatim; a blank full falls back to the sections", ()
 
   const fallback = composePixieSystemPrompt({ full: "  ", rules: "R" });
   assert.ok(fallback.includes("<rules>\nR\n</rules>"));
-  assert.ok(fallback.includes(PIXIE_CANVAS_GUIDANCE));
+  assert.ok(fallback.includes("<tools>"));
 });
 
 test("promptPreview prefers the caller's draft and falls back to saved settings", () => {

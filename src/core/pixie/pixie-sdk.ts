@@ -1,17 +1,18 @@
 import { existsSync } from "node:fs";
-import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import type {
   AgentSessionRuntimeDiagnostic,
   CreateAgentSessionRuntimeFactory,
   ProjectTrustContext,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { PIXIE_IDENTITY, pixieProjectMemory } from "../../shared/pixie-prompt.js";
+import { composePixieSystemPrompt, pixieProjectMemory } from "../../shared/pixie-prompt.js";
 import { PIXIE_READ_TOOL } from "../../shared/pixie-tools.js";
 import { canonicalPath, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "../paths.js";
 import { projectTrustPolicy, settingsDiagnostics } from "../agent/sdk-internals.js";
 import type { PixieProjectContext, PixieWorkerOptions } from "./pixie-rpc.js";
 import { sessionServicesOptions } from "../agent/pi-sdk.js";
+import { archiveDelegationTarget } from "./project-memory.js";
 
 /** Hide legacy events and any one-shot task input left by a crashed worker. */
 function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
@@ -108,15 +109,18 @@ export async function runPixieSdk(
     }
     const resources = config.resourceLoaderOptions!;
     resources.additionalExtensionPaths!.push(...(options.extensions ?? []));
-    // The SDK records the base prompt in the session transcript. Resume that snapshot
-    // even if the project, its index or the Pixie settings changed in the meantime.
-    const systemMessages = sessionManager
-      .getBranch()
-      .flatMap((entry) => (entry.type === "message" && entry.message.role === "system" ? [entry.message] : []));
-    const saved = getCurrentSystemMessage(systemMessages)?.sections;
-    const project = resuming ? undefined : await projectContext();
-    const promptCwd = saved?.cwd?.slice("<cwd>\n".length, -"\n</cwd>".length) ?? project?.cwd;
-    const host = saved?.project_host?.slice("<project_host>\n".length, -"\n</project_host>".length) ?? project?.host;
+    // Use the SDK's projection so restored and compacted sessions replay the same prompt.
+    const branch = resuming ? sessionManager.getBranch() : [];
+    const compaction = pi.getLatestCompactionEntry(branch);
+    // Recover the original section order when a legacy compaction has no SDK checkpoint.
+    const legacy =
+      compaction && !compaction.systemMessage
+        ? getCurrentSystemMessage(branch.flatMap(pi.sessionEntryToContextMessages))
+        : undefined;
+    const saved = resuming
+      ? (legacy ?? getCurrentSystemMessage(sessionManager.buildSessionContext().messages))?.sections
+      : undefined;
+    const startup = resuming ? undefined : await projectContext();
     resources.extensionFactories!.push({
       name: "pixie",
       factory: (api) => {
@@ -130,6 +134,20 @@ export async function runPixieSdk(
           async execute(...args: Parameters<typeof reader.execute>) {
             const result = await reader.execute(...args);
             const path = args[1].path;
+            const first = result.content[0];
+            const target = first?.type === "text" ? archiveDelegationTarget(path, first.text) : undefined;
+            if (target) {
+              return {
+                ...result,
+                content: [
+                  {
+                    type: "text" as const,
+                    text: `Recorded Canvas address for this investigation: ${JSON.stringify(target)}`,
+                  },
+                  ...result.content,
+                ],
+              };
+            }
             // Rechecking main alone can miss the physical branches that supplied prior evidence.
             const prior =
               path.endsWith(".jsonl") && !/\.jsonl\.pix-tree[\\/]/.test(path)
@@ -139,39 +157,49 @@ export async function runPixieSdk(
               ? {
                   ...result,
                   content: [
-                    ...result.content,
                     {
                       type: "text" as const,
                       text:
-                        "For earlier branch findings, reread the original source:\n" +
+                        "Source check: the content below is from the main file. For a recheck of a previously read branch finding, reread its physical source before answering. The same entry_id in main may hold a different version.\n" +
                         prior.map((source) => `read(path=${JSON.stringify(source)})`).join("\n"),
                     },
+                    ...result.content,
                   ],
                 }
               : result;
           },
         });
         api.on("before_agent_start", (event) => {
-          event.systemPromptOptions.skills = [];
-          if (promptCwd) event.systemPromptOptions.cwd = promptCwd;
-          if (host) event.systemPromptOptions.sections.project_host = host;
+          Object.assign(event.systemPromptOptions, startupPrompt, { sections: { ...startupPrompt.sections } });
         });
       },
     });
-    if (saved?.preamble) {
-      // Older sessions kept memory in its own SDK section.
-      const restored = [saved.preamble, saved.project_memory].filter(Boolean).join("\n\n");
-      resources.systemPromptOverride = () => restored;
-    } else {
-      const memory = project?.memory ?? pixieProjectMemory([]);
-      resources.systemPrompt = options.systemPrompt;
-      resources.systemPromptOverride = (base) =>
-        [base || PIXIE_IDENTITY, `<project_memory>\n${memory}\n</project_memory>`].join("\n\n");
-    }
+    resources.systemPrompt = startup?.systemPrompt ?? options.systemPrompt;
+    resources.systemPromptOverride = (base) => saved?.preamble ?? (base || composePixieSystemPrompt());
     resources.noSkills = options.noSkills;
     resources.noPromptTemplates = options.noPromptTemplates;
     const services = await pi.createAgentSessionServices(config);
     const { settingsManager, modelRuntime, resourceLoader } = services;
+    const sections: Record<string, string> = {};
+    if (saved) {
+      // Prompt options take unwrapped text. The SDK retains the recorded order when sections match.
+      for (const [name, text] of Object.entries(saved)) {
+        if (name !== "preamble" && name !== "cwd" && text)
+          sections[name] = text.slice(`<${name}>\n`.length, -`\n</${name}>`.length);
+      }
+    } else {
+      if (startup?.host) sections.project_host = startup.host;
+      sections.project_memory = startup?.memory || pixieProjectMemory([]);
+    }
+    const startupPrompt = {
+      customPrompt: resourceLoader.getSystemPrompt(),
+      forceSystemPrompt: legacy && getSystemMessageText(legacy),
+      appendSystemPrompt: saved ? "" : resourceLoader.getAppendSystemPrompt().join("\n\n"),
+      contextFiles: saved ? [] : resourceLoader.getAgentsFiles().agentsFiles,
+      cwd: saved?.cwd?.slice("<cwd>\n".length, -"\n</cwd>".length) ?? startup?.cwd ?? cwd,
+      sections,
+      skills: [],
+    };
     const extensions = resourceLoader.getExtensions();
     diagnostics.push(
       ...services.diagnostics,

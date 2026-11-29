@@ -134,11 +134,8 @@ function revealWorkspace() {
   void desktop.invoke("pixie.reveal", {}).catch(() => {});
 }
 
-// The prompt patch is a complete snapshot with explicit null removals —
-// the settings merge would keep stale sections otherwise. Saving persists
-// the visible configuration: full replacement drops the hidden sections,
-// the sections drop an unset full. A saved prompt restarts the idle Pixie
-// so it takes effect immediately.
+// Save the complete configuration for new sessions. Explicit nulls clear
+// settings from the previous editing mode.
 async function savePrompt() {
   if (promptSaving.value) return;
   promptSaving.value = true;
@@ -158,10 +155,9 @@ async function savePrompt() {
           full: null,
         };
     await settings.update("app", { pixie: { prompt } });
-    await desktop.invoke("pixie.reload");
     draft.value = { ...settings.settings?.app.pixie?.prompt };
     editing.value = null;
-    notice.showNotice(t("settings.pixiePromptApplied"));
+    notice.showNotice(t("settings.pixiePromptSaved"));
   } catch (error) {
     notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   } finally {
@@ -176,9 +172,8 @@ function resetPrompt(name?: PromptSection) {
   void savePrompt();
 }
 
-// The preview shows exactly what the next idle restart passes to the agent,
-// composed main-side from the current draft. Debounced so typing does not
-// spam the route; the request counter drops stale replies.
+// Preview the prompt body a new session would use. Debounce typing and
+// ignore stale replies.
 const preview = ref("");
 const previewBusy = ref(false);
 const previewError = ref("");
