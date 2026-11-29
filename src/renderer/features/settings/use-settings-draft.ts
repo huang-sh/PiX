@@ -186,14 +186,6 @@ export function useSettingsDraft(outputStyleSkills?: Ref<string[]>) {
             description: "settings.rows.defaultProjectTrustDesc",
           },
           {
-            path: "enableInstallTelemetry",
-            label: "settings.rows.installTelemetry",
-            scope: "global",
-            type: "check",
-            fallback: true,
-            description: "settings.rows.installTelemetryDesc",
-          },
-          {
             path: "warnings.anthropicExtraUsage",
             label: "settings.rows.anthropicWarnings",
             scope: "global",

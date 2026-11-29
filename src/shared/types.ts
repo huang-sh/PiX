@@ -498,10 +498,14 @@ export interface PiSettings {
     trueColor?: boolean | "auto";
   };
   hideThinkingBlock?: boolean;
-  showCacheMissNotices?: boolean;
+  notices?: {
+    cacheMisses?: boolean;
+    cacheWarming?: boolean;
+    compactionCosts?: boolean;
+    reasoningDrops?: boolean;
+  };
   quietStartup?: boolean;
   collapseChangelog?: boolean;
-  enableInstallTelemetry?: boolean;
   enableSkillCommands?: boolean;
   showHardwareCursor?: boolean;
   editorPaddingX?: number;
