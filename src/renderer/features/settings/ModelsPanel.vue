@@ -177,7 +177,7 @@ const {
               {{ section.label }}<span class="ui-badge">{{ section.providers.length }}</span>
             </h2>
           </header>
-          <div class="provider-section-grid" :data-provider-section-grid="section.id">
+          <div class="settings-card" :data-provider-section-grid="section.id">
             <section
               v-for="provider in section.providers"
               :key="provider.id"
@@ -403,25 +403,14 @@ const {
   gap: 8px;
   margin: 0;
 }
-.provider-section-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
 .provider-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 0 12px 0 0;
+  padding-inline-end: var(--settings-row-padding-inline);
   transition: background-color 120ms ease;
-}
-.provider-group + .provider-group {
-  border-top: 1px solid var(--border);
 }
 .provider-group:hover {
   background: var(--surface-subtle);
@@ -518,11 +507,13 @@ const {
 }
 .provider-model-toggle {
   display: flex;
+  align-self: stretch;
   align-items: center;
   width: 100%;
   min-width: 0;
   gap: 12px;
-  padding: 12px 0 12px 16px;
+  padding-block: var(--settings-row-padding-block);
+  padding-inline-start: var(--settings-row-padding-inline);
   text-align: left;
 }
 .provider-model-toggle .provider-identity {
@@ -556,10 +547,6 @@ const {
   .model-overview {
     flex-wrap: wrap;
     gap: 12px;
-  }
-  .provider-group {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
   }
 }
 </style>

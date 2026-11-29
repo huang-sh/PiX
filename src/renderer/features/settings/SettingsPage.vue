@@ -163,7 +163,6 @@ const categoryGroups = computed(() => [
 ]);
 
 const activeCategory = computed(() => categoryMap.value[layout.settingsCategory]);
-const isWideCategory = computed(() => ["models", "usage", "skills", "extensions"].includes(layout.settingsCategory));
 
 const categoryDescription = computed(() => {
   switch (layout.settingsCategory) {
@@ -336,7 +335,7 @@ watch(
       />
     </aside>
 
-    <main ref="mainEl" :class="{ 'is-wide': isWideCategory }">
+    <main ref="mainEl">
       <header>
         <div>
           <h1>{{ activeCategory?.[1] }}</h1>
@@ -564,11 +563,8 @@ watch(
   padding: 28px clamp(24px, 4vw, 56px) 88px;
 }
 .settings-page > main > * {
-  max-width: 780px;
-  margin-inline: auto;
-}
-.settings-page > main.is-wide > * {
   max-width: 1080px;
+  margin-inline: auto;
 }
 .settings-page > main > header {
   display: flex;

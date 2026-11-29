@@ -1,10 +1,3 @@
-:root[data-density="compact"] .setting-row {
-  min-height: 64px;
-  padding-block: 8px;
-}
-:root[data-density="compact"] .provider-group {
-  padding-block: 8px;
-}
 :root[data-density="compact"] .model-row {
   min-height: 52px;
   padding-block: 7px;
@@ -511,17 +504,27 @@
 .settings-tab-panel .setting-row:last-child {
   border-bottom: 0;
 }
+.setting-row,
+.provider-group {
+  --settings-row-padding-block: 13px;
+  --settings-row-padding-inline: 18px;
+  min-height: 76px;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-density="compact"] :is(.setting-row, .provider-group) {
+  --settings-row-padding-block: 8px;
+  min-height: 64px;
+}
 .setting-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) min(46%, var(--setting-control-max-width, 340px));
   align-items: center;
   gap: 24px;
-  min-height: 76px;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--border);
+  padding: var(--settings-row-padding-block) var(--settings-row-padding-inline);
   transition: background-color 220ms ease;
 }
-.setting-row:last-child {
+.setting-row:last-child,
+.provider-group:last-child {
   border-bottom: 0;
 }
 [data-setting-path].is-highlighted {
@@ -944,8 +947,9 @@
   }
 }
 @container settings-content (width < 27rem) {
-  .setting-row {
-    padding-inline: 12px;
+  .setting-row,
+  .provider-group {
+    --settings-row-padding-inline: 12px;
   }
   .settings-tabs {
     column-gap: 12px;
