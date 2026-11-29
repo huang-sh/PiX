@@ -37,7 +37,6 @@ import UsageSettingsPanel from "./UsageSettingsPanel.vue";
 import { useLayoutStore } from "../../stores/layout";
 import { useSessionStore } from "../../stores/session";
 import { useSettingsStore } from "../../stores/settings";
-import { useWorkspaceStore } from "../../stores/workspace";
 import { createInspectorFocus } from "./inspector-focus";
 import {
   settingsDraftKey,
@@ -52,7 +51,6 @@ import { useSkills } from "./use-skills";
 import { useExtensions } from "./use-extensions";
 
 const layout = useLayoutStore();
-const workspace = useWorkspaceStore();
 const session = useSessionStore();
 const settingsStore = useSettingsStore();
 const { t } = useI18n();
@@ -159,7 +157,7 @@ const categoryGroups = computed(() => [
   { id: "application", items: ["general", "appearance", "shortcuts"].map((id) => categoryMap.value[id]!) },
   { id: "workflow", items: ["models", "agent", "tools", "skills", "pixie"].map((id) => categoryMap.value[id]!) },
   { id: "workspace", items: ["sessions", "usage", "extensions"].map((id) => categoryMap.value[id]!) },
-  { id: "system", items: ["shell", "remote", "experimental"].map((id) => categoryMap.value[id]!) },
+  { id: "system", items: ["shell", "remote", "experimental", "about"].map((id) => categoryMap.value[id]!) },
 ]);
 
 const activeCategory = computed(() => categoryMap.value[layout.settingsCategory]);
@@ -302,22 +300,6 @@ watch(
           </button>
         </div>
       </nav>
-      <div v-show="!navQuery.trim()" class="settings-nav-group is-bottom">
-        <button
-          type="button"
-          data-settings-category="about"
-          :class="{ active: layout.settingsCategory === 'about' }"
-          @click="layout.settingsCategory = 'about'"
-        >
-          <Info :size="16" aria-hidden="true" />
-          {{ categoryMap.about![1] }}
-        </button>
-      </div>
-      <footer v-if="workspace.project">
-        <strong>{{ workspace.project.name }}</strong><small :title="workspace.project.path">{{
-          workspace.project.path
-        }}</small>
-      </footer>
       <div
         class="settings-resize resize-handle"
         role="separator"
@@ -477,9 +459,6 @@ watch(
   text-align: center;
 }
 
-/* The bottom of the list fades where it is cut off, so a clipped category does
-   not read as the one right above About. When everything fits, only padding
-   sits in the faded band. */
 .settings-page > aside > nav {
   flex: 1;
   min-height: 0;
@@ -487,17 +466,11 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 4px 0 16px;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
+  padding: 4px 0;
 }
 .settings-nav-group {
   display: grid;
   gap: 2px;
-}
-.settings-nav-group.is-bottom {
-  flex: none;
-  padding: 0 0 8px;
-  border-top: 1px solid var(--border);
 }
 .settings-nav-label {
   padding: 4px 10px 2px;
@@ -532,27 +505,6 @@ watch(
 }
 .settings-nav-group > button.active svg {
   color: var(--accent-strong);
-}
-
-.settings-page > aside > footer {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  margin-top: auto;
-  padding: 10px 10px 4px;
-  border-top: 1px solid var(--border);
-  font-size: var(--font-size-caption);
-}
-.settings-page > aside > footer strong,
-.settings-page > aside > footer small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.settings-page > aside > footer small {
-  color: var(--faint);
-  font-size: var(--font-size-micro);
 }
 
 .settings-page > main {
@@ -675,9 +627,6 @@ watch(
   .settings-page > aside > nav {
     gap: 8px;
   }
-  .settings-nav-group.is-bottom {
-    padding-block: 4px;
-  }
   .settings-nav-label {
     padding-inline: 6px;
     overflow-wrap: anywhere;
@@ -685,9 +634,6 @@ watch(
   .settings-search-item strong {
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .settings-page > aside > footer {
-    padding: 5px 4px;
   }
   .settings-page > main,
   .settings-page.has-details-panel > main {

@@ -324,7 +324,7 @@ describe("SettingsPage auto-save", () => {
     const previousLocale = i18n.global.locale.value;
     try {
       i18n.global.locale.value = "en";
-      await wrapper.get('[data-settings-category="about"]').trigger("click");
+      await wrapper.get('nav .settings-nav-group > [data-settings-category="about"]').trigger("click");
       expect(wrapper.get("#about-name").text()).toBe("PiX");
       expect(wrapper.get(".about-version").text()).toBe(`Version ${version}`);
       expect(wrapper.get(".about-logo").attributes("src")).toBe("icon.png");
@@ -2131,7 +2131,7 @@ describe("SettingsPage auto-save", () => {
     await flushPromises();
 
     // Grouped nav preserves all categories inside nav groups.
-    expect(wrapper.findAll(".settings-nav-group")).toHaveLength(5);
+    expect(wrapper.findAll(".settings-nav-group")).toHaveLength(4);
 
     // Search finds settings across categories and jumps to the target row.
     const search = wrapper.get(".settings-nav-search input");
