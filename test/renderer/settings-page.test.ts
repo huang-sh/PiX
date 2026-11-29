@@ -325,10 +325,16 @@ describe("SettingsPage auto-save", () => {
     try {
       i18n.global.locale.value = "en";
       await wrapper.get('nav .settings-nav-group > [data-settings-category="about"]').trigger("click");
-      expect(wrapper.get("#about-name").text()).toBe("PiX");
+      expect(wrapper.get("main").attributes("aria-label")).toBe("About");
+      expect(wrapper.get("main h1").text()).toBe("PiX");
+      expect(wrapper.find("main > header").exists()).toBe(false);
       expect(wrapper.get(".about-version").text()).toBe(`Version ${version}`);
       expect(wrapper.get(".about-logo").attributes("src")).toBe("icon.png");
       expect(wrapper.findAll(".settings-card").filter((card) => card.isVisible())).toHaveLength(0);
+      expect(wrapper.findAll(".about-page button").map((button) => button.text())).toEqual([
+        "Check for updates",
+        "GitHub",
+      ]);
       await wrapper.get("[data-about-updates]").trigger("click");
       await flushPromises();
       expect(desktop.invoke).toHaveBeenCalledWith("app.openExternal", {
@@ -337,14 +343,13 @@ describe("SettingsPage auto-save", () => {
       await wrapper.get("[data-about-source]").trigger("click");
       await flushPromises();
       expect(desktop.invoke).toHaveBeenCalledWith("app.openExternal", { url: "https://github.com/huang-sh/PiX" });
-      await wrapper.get("[data-about-config]").trigger("click");
-      expect(desktop.invoke).toHaveBeenCalledWith("app.openConfigDirectory");
       i18n.global.locale.value = "zh-CN";
       vi.mocked(desktop.invoke).mockRejectedValueOnce(new Error("Browser unavailable"));
       await wrapper.get("[data-about-source]").trigger("click");
       await flushPromises();
-      expect(wrapper.get("main > header h1").text()).toBe("关于");
+      expect(wrapper.get("main").attributes("aria-label")).toBe("关于");
       expect(wrapper.get(".about-version").text()).toBe(`版本 ${version}`);
+      expect(wrapper.get("[data-about-updates]").text()).toBe("检查更新");
       expect(wrapper.get('[role="alert"]').text()).toBe("无法打开链接，请重试。");
       await wrapper.get("[data-about-source]").trigger("click");
       await flushPromises();

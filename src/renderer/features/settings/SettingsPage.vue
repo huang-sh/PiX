@@ -161,6 +161,7 @@ const categoryGroups = computed(() => [
 ]);
 
 const activeCategory = computed(() => categoryMap.value[layout.settingsCategory]);
+const isAbout = computed(() => layout.settingsCategory === "about");
 
 const categoryDescription = computed(() => {
   switch (layout.settingsCategory) {
@@ -317,8 +318,8 @@ watch(
       />
     </aside>
 
-    <main ref="mainEl">
-      <header>
+    <main ref="mainEl" :class="{ 'is-about': isAbout }" :aria-label="isAbout ? activeCategory?.[1] : undefined">
+      <header v-if="!isAbout">
         <div>
           <h1>{{ activeCategory?.[1] }}</h1>
           <p>{{ categoryDescription }}</p>
@@ -359,7 +360,7 @@ watch(
       <UsageSettingsPanel v-else-if="layout.settingsCategory === 'usage'" :highlighted-path="highlightedPath" />
       <RemotePanel v-else-if="layout.settingsCategory === 'remote'" />
       <ExtensionsPanel v-else-if="layout.settingsCategory === 'extensions'" />
-      <AboutPage v-else-if="layout.settingsCategory === 'about'" />
+      <AboutPage v-else-if="isAbout" />
       <SettingsRowsPanel v-else-if="layout.settingsCategory !== 'shortcuts'" />
     </main>
     <ModelInspector v-if="layout.settingsCategory === 'models'" />
@@ -513,6 +514,12 @@ watch(
   min-height: 0;
   overflow: auto;
   padding: 28px clamp(24px, 4vw, 56px) 88px;
+}
+.settings-page > main.is-about {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  padding-block: 24px clamp(24px, 10vh, 112px);
 }
 .settings-page > main > * {
   max-width: 1080px;
