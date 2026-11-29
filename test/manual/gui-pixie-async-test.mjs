@@ -170,8 +170,7 @@ try {
     await connected.open();
     return connected;
   });
-  await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-pixie-sprite]'))`));
-  await cdp.click("[data-pixie-sprite]");
+  await cdp.click('[data-action="activity-pixie"]:not(:disabled)');
   await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea:not(:disabled)'))`));
   await until(() => previewIs(false));
   result.checks.previewDefaultsClosed = true;
@@ -467,7 +466,8 @@ try {
     return context.project === otherProjectId && context.conversation !== original.source.sessionId;
   });
   await cdp.click('[data-action="activity-pixie"]');
-  await cdp.click('[data-pixie-sessions] .pixie-session[title^="GUI_ASYNC"]');
+  await cdp.click('[data-action="pixie-other-projects"][aria-expanded="false"]');
+  await cdp.click(`[data-pixie-sessions] [data-conversation=${JSON.stringify(original.source.sessionId)}]`);
   await until(async () => {
     const context = await pixieContext();
     return context.project === otherProjectId && context.conversation === original.source.sessionId && context.warning;

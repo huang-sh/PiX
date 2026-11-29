@@ -6,14 +6,17 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { electronBinary } from "./lib/electron-binary.mjs";
+import { createGuiWorkspace } from "./lib/gui-workspace.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const artifacts = join(root, "artifacts");
 const allowEmpty = process.env.PIX_GUI_EMPTY === "1";
 const verifyHmr = process.argv.includes("--hmr");
-const testHome = join(artifacts, verifyHmr ? "gui-home-hmr" : allowEmpty ? "gui-home-empty" : "gui-home");
 const verifyWsl = process.argv.includes("--wsl");
 const verifySsh = process.argv.includes("--ssh");
+const mode = verifyWsl ? "-wsl" : verifySsh ? "-ssh" : verifyHmr ? "-hmr" : allowEmpty ? "-empty" : "";
+const testHome = join(artifacts, "gui-home" + mode);
+const project = createGuiWorkspace(root, testHome, { empty: allowEmpty });
 const sshTestArgs = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "stempdac.hpc4ai.unito.it"];
 const sshWorkspace = verifySsh
   ? String(
@@ -98,7 +101,7 @@ function testEnv() {
     // A production smoke must load this worktree's build, not an inherited dev server.
     ELECTRON_RENDERER_URL: devServer?.resolvedUrls.local[0] ?? "",
     PIX_HOME: testHome,
-    PIX_PROJECT: allowEmpty ? root : join(root, "test", "workspace"),
+    PIX_PROJECT: project,
     PI_OFFLINE: "1",
     ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
   };
@@ -1370,18 +1373,10 @@ try {
     const hasPdfStep = await cdp.evaluate("Boolean(document.querySelector('[data-file-path=\"sample.pdf\"]'))");
     if (hasPdfStep) {
       await cdp.evaluate("document.querySelector('[data-file-path=\"sample.pdf\"]')?.click()");
-      try {
-        await retry(async () => {
-          if (
-            !(await cdp.evaluate(
-              "Boolean(document.querySelector('[data-pdf-view]')) && document.querySelectorAll('.pdf-pages canvas').length >= 1 && document.querySelector('.pdf-canvas-stack canvas')?.width > 0",
-            ))
-          )
-            throw new Error("PDF preview did not render");
-        }, 3000);
-      } catch {
-        // Builds without PDF support fall through; the drag probes still run.
-      }
+      await retry(async () => {
+        if (!(await cdp.evaluate("document.querySelector('.pdf-canvas-stack canvas')?.width > 0")))
+          throw new Error("PDF preview did not render");
+      });
     }
     // The tree handle collapses the tree when dragged past its minimum and can
     // drag it back out — the panel stays mounted while collapsed (the historic
@@ -1429,14 +1424,13 @@ try {
       const collapsed = await dragBy(220);
       if (collapsed > 0)
         throw new Error(`Dragging the tree past its minimum did not collapse it: ${start} → ${collapsed}`);
-      // A collapsed tree only reopens once the drag reaches its min-size (reka
-      // rejects the layout otherwise), so pull past that distance.
       const reopenedByDrag = await dragBy(-240);
       if (reopenedByDrag < 180)
         throw new Error(`Dragging a collapsed tree back out did not reopen it: ${reopenedByDrag}`);
-      const grown = await dragBy(-120);
-      if (grown <= reopenedByDrag)
-        throw new Error(`Dragging the tree wider did not grow it: ${reopenedByDrag} → ${grown}`);
+      // If reopening took most of the available room, resize inward instead.
+      const resized = await dragBy(reopenedByDrag >= 280 ? 80 : -120);
+      if (resized < 180 || resized === reopenedByDrag)
+        throw new Error(`Dragging the open tree did not resize it: ${reopenedByDrag} → ${resized}`);
       // Resizing the chat/tool boundary must not reset a dragged tree width to
       // its default: tree bounds derived from the live group width changed the
       // panel constraints on every workbench drag, re-initializing the layout.
@@ -1485,8 +1479,8 @@ try {
         );
       await dragBoundaryBy(-120);
       const restored = await treeWidth();
-      if (Math.abs(restored - grown) > 4)
-        throw new Error(`Restoring the workbench width moved the tree: ${grown} → ${restored}`);
+      if (Math.abs(restored - resized) > 4)
+        throw new Error(`Restoring the workbench width moved the tree: ${resized} → ${restored}`);
       // The toolbar button hides the tree and restores the pre-collapse width
       // (the historic bug: the button and the drag collapsed state desynced).
       const beforeHide = await treeWidth();
@@ -1587,12 +1581,14 @@ try {
         throw new Error("Function panel did not keep multiple tabs");
     });
     await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('.terminal-host .xterm-helper-textarea'))")))
-        throw new Error("Interactive terminal did not mount");
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.terminal-host .xterm-rows')?.textContent.trim())")))
+        throw new Error("Interactive terminal did not show a shell prompt");
     });
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await cdp.evaluate("document.querySelector('.terminal-host .xterm-helper-textarea').focus()");
     await cdp.send("Input.insertText", {
-      text: process.platform === "win32" ? "Write-Output pix-terminal-gui" : "printf 'pix-terminal-gui\\n'",
+      text:
+        process.platform === "win32" ? "Write-Output ('pix-terminal' + '-gui')" : "printf '%s%s\\n' pix-terminal -gui",
     });
     await cdp.send("Input.dispatchKeyEvent", {
       type: "keyDown",
@@ -1643,6 +1639,7 @@ try {
     result.toolTabs = true;
     result.fileWorkspace = true;
     result.imagePreview = imagePreview;
+    if (hasPdfStep) result.pdfPreview = true;
     result.fileTreeReopenWidths = fileTreeReopenWidths;
     screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
     writeFileSync(

@@ -7,10 +7,12 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { electronBinary } from "./lib/electron-binary.mjs";
+import { createGuiWorkspace } from "./lib/gui-workspace.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const artifacts = join(root, "artifacts");
 const testHome = join(artifacts, "gui-home-slash");
+const project = createGuiWorkspace(root, testHome);
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 mkdirSync(join(testHome, ".pix", "agent", "prompts"), { recursive: true });
@@ -53,7 +55,7 @@ const { child, stop } = launchElectron(root, {
   userDataDir: join(testHome, "electron"),
   port,
   cwd: root,
-  env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: join(root, "test", "workspace") },
+  env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: project },
   windowsHide: true,
 });
 let stderr = "";

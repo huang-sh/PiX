@@ -9,10 +9,12 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { electronBinary } from "./lib/electron-binary.mjs";
+import { createGuiWorkspace } from "./lib/gui-workspace.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const artifacts = join(root, "artifacts");
 const testHome = join(artifacts, "gui-home-toast");
+const project = createGuiWorkspace(root, testHome);
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 mkdirSync(join(testHome, ".pix", "agent", "extensions"), { recursive: true });
@@ -44,7 +46,10 @@ writeFileSync(
   // Toasts are what this test measures, so it keeps the summary out of the corner.
   JSON.stringify({ defaultProjectTrust: "always", conversationArchive: { enabled: false } }),
 );
-writeFileSync(join(testHome, ".pix", "gui.settings.json"), JSON.stringify({ openLastSessionOnStartup: true }));
+writeFileSync(
+  join(testHome, ".pix", "gui.settings.json"),
+  JSON.stringify({ language: "en", openLastSessionOnStartup: true }),
+);
 
 const port = 9900 + Math.floor(Math.random() * 90);
 const { child, stop } = launchElectron(root, {
@@ -52,7 +57,7 @@ const { child, stop } = launchElectron(root, {
   userDataDir: join(testHome, "electron"),
   port,
   cwd: root,
-  env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: join(root, "test", "workspace") },
+  env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: project },
   windowsHide: true,
 });
 let stderr = "";
@@ -96,6 +101,7 @@ try {
   await cdp.open();
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
   await retry(async () => {
     const ready = await cdp.evaluate(
@@ -209,36 +215,51 @@ try {
   await waitForToastGone();
   results.errorClickDismisses = true;
 
+  await cdp.evaluate(`(() => {
+    window.__dialogEvents = [];
+    window.pix.onEvent(event => {
+      if (event.type === 'ui.request' || event.type === 'ui.dismiss')
+        window.__dialogEvents.push(event);
+    });
+  })()`);
   await dispatch("dialog-check");
-  const waitForDialog = (selector) =>
+  const clickDialogButton = (label) =>
+    retry(() =>
+      cdp.evaluate(`(() => {
+        const button = [...document.querySelectorAll('[data-extension-dialog] footer button:not(:disabled)')]
+          .find((item) => item.textContent.trim() === ${JSON.stringify(label)});
+        if (!button) throw new Error('Dialog button is unavailable');
+        button.click();
+      })()`),
+    );
+  const waitForDialog = (selector, title) =>
     retry(async () => {
-      if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-extension-dialog] ${selector}'))`)))
-        throw new Error(`dialog missing ${selector}`);
+      const dialog = await cdp.evaluate(`({
+          matches: Boolean(document.querySelector('[data-extension-dialog] ${selector}')),
+          title: document.querySelector('[data-extension-dialog] .ui-dialog-title')?.textContent,
+          toast: document.querySelector('.toast')?.textContent,
+          events: window.__dialogEvents,
+        })`);
+      if (!dialog.matches || (title && dialog.title !== title))
+        throw new Error(`dialog missing ${selector}: ${JSON.stringify(dialog)}`);
     });
   await waitForDialog("select");
   await shot("gui-extension-select.png");
   await cdp.evaluate(`(() => {
     const select = document.querySelector('[data-extension-dialog] select');
     select.value = 'remote'; select.dispatchEvent(new Event('change', { bubbles: true }));
-    document.querySelector('[data-extension-dialog] button[type="submit"]').click();
   })()`);
+  await clickDialogButton("Continue");
   await waitForDialog("input");
   await cdp.evaluate(`(() => {
     const input = document.querySelector('[data-extension-dialog] input');
     input.value = '1234'; input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   await shot("gui-extension-input.png");
-  await cdp.evaluate(`document.querySelector('[data-extension-dialog] button[type="submit"]').click()`);
-  await retry(async () => {
-    if (
-      !(await cdp.evaluate(
-        `document.querySelector('[data-extension-dialog]')?.textContent.includes('Connect server?')`,
-      ))
-    )
-      throw new Error("confirmation missing");
-  });
+  await clickDialogButton("Continue");
+  await waitForDialog(".ui-dialog-title", "Connect server?");
   await shot("gui-extension-confirm.png");
-  await cdp.evaluate(`document.querySelector('[data-extension-dialog] button[type="button"]').click()`);
+  await clickDialogButton("Cancel");
   await waitForToast('"confirmed":false');
   results.extensionDialogsRoundTrip = (await cdp.evaluate(toastProbe)).text.includes('"choice":"remote","code":"1234"');
 

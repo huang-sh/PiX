@@ -1,9 +1,10 @@
 import { Cdp } from "./lib/gui-cdp.mjs";
-import { spawnElectron } from "./lib/gui-electron.mjs";
+import { launchElectron } from "./lib/gui-electron.mjs";
 // Real Electron check with an isolated profile and local billing endpoints.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -131,7 +132,7 @@ writeFileSync(
     cost: { total: 0.25 },
   }),
 );
-const child = spawnElectron(root, {
+const { child, stop } = launchElectron(root, {
   userDataDir: join(home, "electron"),
   port,
   cwd: root,
@@ -376,14 +377,15 @@ try {
   }
   throw error;
 } finally {
-  if (cdp?.socket.readyState === WebSocket.OPEN) await evaluate("window.pix.invoke('app.quit')").catch(() => {});
   await cdp?.close();
-  if (child.exitCode === null) {
-    const exited = new Promise((resolve) => child.once("exit", resolve));
-    child.kill("SIGTERM");
-    await exited;
-  }
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
+  await stop();
+  // The detached test host owns the usage cache and must finish writing before removal.
+  if (existsSync(join(home, ".pix", "run", "host.json")))
+    execFileSync(process.execPath, [join(root, "bin", "pix.mjs"), "--cwd", workspace, "host", "stop", "--force"], {
+      env: { ...process.env, PIX_HOME: home, PI_OFFLINE: "1" },
+      timeout: 20_000,
+    });
   rmSync(home, { recursive: true, force: true });
 }

@@ -30,7 +30,7 @@ import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringif
 export default pi => {
   const faux = fauxProvider({ models: [{ id: "dual", contextWindow: 128000 }] });
   pi.registerProvider(faux.provider);
-  let guiStage = 0, cliStage = 0, taskId;
+  let taskId;
   const respond = async context => {
     faux.appendResponses([respond]);
     const user = [...context.messages].reverse().find(message => message.role === "user");
@@ -39,7 +39,9 @@ export default pi => {
     const toolIndex = roles.lastIndexOf("toolResult");
     const last = toolIndex > roles.lastIndexOf("user") ? context.messages[toolIndex] : undefined;
     if (last?.isError) return fauxAssistantMessage("Tool failed: " + JSON.stringify(last.content).slice(0, 300));
-    const state = last ? JSON.parse(last.content.find(part => part.type === "text").text) : undefined;
+    const state = last?.toolName.startsWith("canvas_")
+      ? JSON.parse(last.content.find(part => part.type === "text").text)
+      : undefined;
     if (json.includes("PIXIE-GUI-FLOW")) {
       if (state?.task) { taskId = state.task.id; return fauxAssistantMessage("GUI delegation dispatched."); }
       return fauxAssistantMessage([fauxToolCall("canvas_delegate", { newSession: true, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
