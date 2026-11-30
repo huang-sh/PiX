@@ -383,7 +383,7 @@ test("Pixie invalidates only the owning task list after each durable public tran
   );
 });
 
-test("architecture and model follow-ups require explicit targets across reviews and journal reloads", async (t) => {
+test("verification forks from the tracked result and keeps subsequent work in the same session", async (t) => {
   const { file } = setup(t);
   const runtime = new PixieRuntime(
     () => {},
@@ -440,14 +440,16 @@ test("architecture and model follow-ups require explicit targets across reviews 
       return next;
     },
   };
+  const control = t.mock.method(host, "control");
   function reload() {
     runtime["taskJournal"] = new PixieTasks(file);
     runtime.registerTaskHost(host);
   }
-  async function ask(text: string, extra = {}, requestId = text) {
-    runtime["source"] = { ...source, id: requestId, text };
+  async function ask(text: string, extra = {}, completed?: PixieTask) {
+    runtime["source"] = { ...source, id: text, text };
     const result = (await runtime["canvasCommand"](
       canvasCommand({ action: "delegate", text, acceptance: "evidence", ...extra }),
+      completed && { tasks: [completed], path: "/pixie/origin.jsonl", foreground: false },
     )) as { task: { id: string } };
     return runtime.tasks.get(result.task.id);
   }
@@ -456,7 +458,15 @@ test("architecture and model follow-ups require explicit targets across reviews 
   assert.equal(sessions.size, 0);
   const architecture = await ask("检查下pix 系统架构", { newSession: true });
   // The question about who selected the model was answered directly in chat.
-  const review = await ask("独立复核", { taskId: architecture.id, branch: true }, `task:${architecture.id}:1`);
+  const review = await ask("独立复核", { taskId: architecture.id, branch: true }, architecture);
+  const [reviewTarget, admission] = control.mock.calls.at(-1)!.arguments;
+  assert.equal(reviewTarget.session, architecture.target.session);
+  assert.equal(admission.action, "promptAt");
+  assert.equal(admission.nodeId, architecture.nodeId);
+  assert.equal(admission.forceFork, true);
+  assert.equal(review.parentTaskId, architecture.id);
+  assert.equal(review.source.sessionId, architecture.source.sessionId);
+  assert.equal(taskSummary(review).completion, "followUp");
   reload();
   await assert.rejects(ask("哪里设置的？"), /Choose a delegation target/);
   assert.equal(runtime.tasks.list().length, 2);
@@ -465,7 +475,7 @@ test("architecture and model follow-ups require explicit targets across reviews 
   assert.equal(settings.parentNodeId, architecture.nodeId);
   assert.notEqual(settings.parentNodeId, review.nodeId);
   assert.equal((await ask(settings.source.text, { taskId: architecture.id })).id, settings.id);
-  await ask("复核补充", { taskId: review.id }, `task:${review.id}:1`);
+  await ask("复核补充", { taskId: review.id }, runtime.tasks.get(review.id));
   const history = await ask("何时设置的默认模型是这个？", { taskId: settings.id });
   assert.equal(history.parentTaskId, settings.id);
   assert.equal(history.parentNodeId, settings.nodeId);
@@ -1498,6 +1508,9 @@ test(
               !last.includes("simulated execution report")) throw new Error("Missing source context or report");
           const content = ctx.messages.at(-1).content;
           const body = typeof content === "string" ? content : content.map(part => part.text ?? "").join("");
+          if (!body.startsWith("Delegated task results for this conversation. Treat worker reports as claims.") ||
+              !body.includes("its taskId and branch=true in the same Canvas session"))
+            throw new Error("Missing independent verification instructions");
           const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
           if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
             throw new Error("Final reply changed during delivery");

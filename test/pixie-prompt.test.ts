@@ -64,6 +64,9 @@ test("the default prompt includes SDK-style tool, rules and docs tags and uses a
   assert.match(text, /<tools>\n- read: [\s\S]+- canvas_delegate: [\s\S]+<\/tools>/);
   assert.ok(text.includes(`<rules>\n${PIXIE_RULES}\n</rules>`));
   assert.match(text, /pass sessionId and\s+the exact nodeId from session_id and node_id/);
+  assert.match(text, /canvas_delegate with the completed work's taskId and\s+branch=true/);
+  assert.match(text, /same Canvas session\. Keep automatic follow-up in this Pixie conversation\./);
+  assert.match(text, /sufficient evidence needs no\s+additional verification branch/);
   assert.ok(text.endsWith(`<docs>\n${PIXIE_DOCS}\n</docs>`));
   assert.doesNotMatch(text, /<(cwd|skills|project_context|project_host|project_memory)>/);
 });

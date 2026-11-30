@@ -41,10 +41,14 @@ availability notice. Tracked task outputs remain available through `canvas_read`
 with a task ID.
 
 A delegation that only needs a notification can specify `completion: "notify"`
-to deliver a report without a model call. Otherwise the originating conversation
-reads a bounded execution report and decides what to do next. Ready results from
-the same request can share a turn. The SDK records a receipt for each batch with
-its event IDs, model calls and reported tokens.
+to deliver a report without a model call. For work that Pixie will assess, it
+sends an independent verification task with `canvas_delegate`, the completed
+task's `taskId`, and `branch: true`. The verifier checks the original acceptance
+criteria using source evidence or test results in a new branch of the same
+Canvas session. Its report returns to the originating Pixie conversation, where
+Pixie reports the verified results and any outstanding checks. Ready results
+from the same request can share a turn. The SDK records a receipt for each
+batch with its event IDs, model calls and reported tokens.
 
 An inactive conversation can finish while the user continues chatting in another
 project. Restarting Pixie restores the last selected conversation even if a
