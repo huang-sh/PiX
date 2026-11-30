@@ -40,7 +40,9 @@ async function panel(rows: SessionSummary[]) {
   );
   const pixie = usePixieStore();
   pixie.sessions = rows;
-  const resize = usePanelResize("pixieSession", () => ({ minWidth: 184, maxWidth: 600, defaultWidth: 220 }));
+  const resize = usePanelResize("pixieSession", () => ({ minWidth: 184, maxWidth: 600, defaultWidth: 220 }), {
+    collapsible: true,
+  });
   const wrapper = mount(PixieSessionPanel, {
     attachTo: document.body,
     props: { resize },
@@ -199,6 +201,40 @@ it("offers nothing to manage for a conversation that is not saved yet", async ()
   await flushPromises();
   for (const action of ["rename", "pin", "archive", "reveal", "copy-path", "delete"])
     expect(menuItem(action).getAttribute("aria-disabled")).toBe("true");
+});
+
+it("collapses to zero by dragging or clicking, restores its width, and keeps session selection usable", async () => {
+  const { wrapper, pixie } = await panel([row("one"), row("two")]);
+  const aside = wrapper.get("#pixie-session-panel");
+  const handle = wrapper.get("[data-pixie-session-resize]");
+  (handle.element as HTMLElement).setPointerCapture = vi.fn();
+
+  for (const [type, clientX] of [
+    ["pointerdown", 220],
+    ["pointermove", 40],
+    ["pointerup", 40],
+  ] as const) {
+    const event = new MouseEvent(type, { button: 0, clientX, bubbles: true });
+    Object.defineProperty(event, "pointerId", { value: 1 });
+    handle.element.dispatchEvent(event);
+  }
+  await flushPromises();
+  expect(aside.attributes("style")).toContain("width: 0px");
+  expect(aside.attributes("data-collapsed")).toBe("true");
+  expect(handle.attributes("aria-valuenow")).toBe("0");
+  expect(wrapper.get(".conversation-content").attributes("style")).toContain("display: none");
+
+  await wrapper.get('[data-action="pixie-expand-sessions"]').trigger("click");
+  expect(aside.attributes("style")).toContain("width: 220px");
+  expect(rows(wrapper)).toHaveLength(2);
+  const switchSession = vi.spyOn(pixie, "switchSession").mockResolvedValue();
+  await rows(wrapper)[1]!.trigger("click");
+  expect(switchSession).toHaveBeenCalledWith("/sessions/two.jsonl");
+
+  await wrapper.get('[data-action="pixie-collapse-sessions"]').trigger("click");
+  expect(aside.attributes("style")).toContain("width: 0px");
+  await handle.trigger("keydown", { key: "ArrowRight" });
+  expect(handle.attributes("aria-valuenow")).toBe("230");
 });
 
 it("resizes with the pointer and the keyboard, and a double click restores the default", async () => {

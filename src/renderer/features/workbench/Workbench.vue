@@ -54,11 +54,15 @@ const PIXIE_TOOLS_MIN_WIDTH = 220;
 const shellWidth = ref(1032);
 const toolsOpen = computed(() => !layout.layout.collapsed.content);
 // The conversation sidebar keeps the navigator's density until the user widens it.
-const sessionResize = usePanelResize("pixieSession", () => ({
-  minWidth: 160,
-  maxWidth: Math.max(220, Math.round(shellWidth.value * 0.32)),
-  defaultWidth: Math.round(Math.min(220, Math.max(160, shellWidth.value * 0.14))),
-}));
+const sessionResize = usePanelResize(
+  "pixieSession",
+  () => ({
+    minWidth: 160,
+    maxWidth: Math.max(220, Math.round(shellWidth.value * 0.32)),
+    defaultWidth: Math.round(Math.min(220, Math.max(160, shellWidth.value * 0.14))),
+  }),
+  { collapsible: true },
+);
 const pixieSessionWidth = sessionResize.width;
 const navigatorCollapsed = computed(() => pixie.visible || layout.layout.collapsed.navigator);
 const navigatorWidth = computed(() => Math.min(420, Math.max(210, layout.layout.widths.navigator)));

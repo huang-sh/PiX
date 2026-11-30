@@ -714,6 +714,182 @@ try {
         );
     });
     results.directCanvasCreationDoesNotAddTask = true;
+
+    // The zero-width sidebar keeps its handle just inside the shell so the
+    // same edge gesture can reopen it. Exercise that hit target at both wide
+    // and narrow viewport sizes, then cover the explicit and keyboard paths.
+    const sessionGeometry = () =>
+      second.cdp.evaluate(`(() => {
+        const panel = document.querySelector('#pixie-session-panel').getBoundingClientRect();
+        const canvas = document.querySelector('.canvas-region').getBoundingClientRect();
+        const shell = document.querySelector('.shell').getBoundingClientRect();
+        const handleElement = document.querySelector('[data-pixie-session-resize]');
+        const handle = handleElement.getBoundingClientRect();
+        const x = handle.left + handle.width / 2, y = handle.top + handle.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { viewport: innerWidth, panel: panel.width, canvas: canvas.width,
+          shellLeft: shell.left, shellRight: shell.right, handleLeft: handle.left, handleRight: handle.right,
+          handleX: x, handleY: y, handleReachable: hit === handleElement || handleElement.contains(hit),
+          expandVisible: document.querySelector('[data-action="pixie-expand-sessions"]')?.checkVisibility() === true,
+          contentVisible: document.querySelector('.conversation-content')?.checkVisibility() === true,
+          rows: document.querySelectorAll('.pixie-session').length,
+          current: document.querySelector('.pixie-session[aria-current="true"]')?.getAttribute('data-conversation') };
+      })()`);
+    const dragSessionHandle = async (delta) => {
+      const before = await sessionGeometry();
+      await second.cdp.mouse("mouseMoved", before.handleX, before.handleY);
+      await second.cdp.mouse("mousePressed", before.handleX, before.handleY, { buttons: 1 });
+      await second.cdp.mouse("mouseMoved", before.handleX + delta, before.handleY, { buttons: 1 });
+      await second.cdp.mouse("mouseReleased", before.handleX + delta, before.handleY);
+      return before;
+    };
+    const collapseSessionByDrag = async () => {
+      const before = await sessionGeometry();
+      await dragSessionHandle(-before.panel - 40);
+      const collapsed = await retry(async () => {
+        const value = await sessionGeometry();
+        if (
+          value.panel > 0.5 ||
+          !value.expandVisible ||
+          value.contentVisible ||
+          value.canvas < before.canvas + before.panel - 2 ||
+          value.handleLeft < value.shellLeft ||
+          value.handleRight > value.shellRight ||
+          !value.handleReachable
+        )
+          throw new Error(`Conversation edge was not usable at zero width: ${JSON.stringify({ before, value })}`);
+        return value;
+      });
+      return { before, collapsed };
+    };
+    const dragCollapsedSessionOpen = async (collapsed) => {
+      await dragSessionHandle(120);
+      return retry(async () => {
+        const value = await sessionGeometry();
+        if (value.panel < 159 || Math.abs(value.canvas - (collapsed.canvas - value.panel)) > 2 || !value.contentVisible)
+          throw new Error(`Conversation edge drag did not reopen the panel: ${JSON.stringify({ collapsed, value })}`);
+        return value;
+      });
+    };
+    const clickSessionAction = async (action) => {
+      const point = await second.cdp.evaluate(`(() => {
+        const element = document.querySelector('[data-action="${action}"]');
+        const r = element.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      await second.cdp.click(point.x, point.y);
+    };
+
+    const wideCollapse = await collapseSessionByDrag();
+    const wideEdgeRestored = await dragCollapsedSessionOpen(wideCollapse.collapsed);
+    const wideResizeStart = await dragSessionHandle(36);
+    const sessionResized = await retry(async () => {
+      const value = await sessionGeometry();
+      if (Math.abs(value.panel - wideResizeStart.panel - 36) > 1)
+        throw new Error(`Conversation resize landed at ${value.panel}`);
+      return value;
+    });
+
+    await clickSessionAction("pixie-collapse-sessions");
+    await retry(async () => {
+      if ((await sessionGeometry()).panel > 0.5) throw new Error("Collapse button left conversation width behind");
+    });
+    await clickSessionAction("pixie-expand-sessions");
+    const buttonRestored = await retry(async () => {
+      const value = await sessionGeometry();
+      if (Math.abs(value.panel - sessionResized.panel) > 1 || value.current !== wideCollapse.before.current)
+        throw new Error(`Collapse button did not preserve width and selection: ${JSON.stringify(value)}`);
+      return value;
+    });
+
+    await second.cdp.evaluate(`document.querySelector('[data-pixie-session-resize]').focus()`);
+    await second.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Home", code: "Home" });
+    await second.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Home", code: "Home" });
+    await retry(async () => {
+      if ((await sessionGeometry()).panel > 0.5) throw new Error("Home did not collapse the conversation panel");
+    });
+    await second.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight" });
+    await second.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight" });
+    const keyboardRestored = await retry(async () => {
+      const value = await sessionGeometry();
+      if (value.panel <= buttonRestored.panel)
+        throw new Error("ArrowRight did not restore and widen the conversation panel");
+      return value;
+    });
+
+    await second.cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1080,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const narrowCollapse = await collapseSessionByDrag();
+    const narrowEdgeRestored = await dragCollapsedSessionOpen(narrowCollapse.collapsed);
+    const narrowResizeStart = await dragSessionHandle(36);
+    const narrowResized = await retry(async () => {
+      const value = await sessionGeometry();
+      if (Math.abs(value.panel - narrowResizeStart.panel - 36) > 1)
+        throw new Error(`Narrow conversation resize landed at ${value.panel}`);
+      return value;
+    });
+    await second.cdp.send("Emulation.clearDeviceMetricsOverride");
+    await retry(async () => {
+      if ((await sessionGeometry()).viewport === 1080) throw new Error("Wide viewport did not return");
+    });
+    const previousConversation = wideCollapse.before.current;
+    await clickSessionAction("pixie-new-session");
+    await retry(async () => {
+      const current = await second.cdp.evaluate(
+        `document.querySelector('.pixie-session[aria-current="true"]')?.getAttribute('data-conversation')`,
+      );
+      if (!current || current === previousConversation) throw new Error("New conversation did not become selected");
+    });
+    const previousPoint = await second.cdp.evaluate(`(() => {
+      const element = document.querySelector('.pixie-session[data-conversation=${JSON.stringify(previousConversation)}]');
+      const r = element.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await second.cdp.click(previousPoint.x, previousPoint.y);
+    await retry(async () => {
+      const current = await second.cdp.evaluate(
+        `document.querySelector('.pixie-session[aria-current="true"]')?.getAttribute('data-conversation')`,
+      );
+      if (current !== previousConversation) throw new Error(`Conversation selection did not restore: ${current}`);
+    });
+    results.sessionPanelCollapse = {
+      wide: {
+        viewport: wideCollapse.before.viewport,
+        beforeWidth: wideCollapse.before.panel,
+        collapsedWidth: wideCollapse.collapsed.panel,
+        handleLeft: wideCollapse.collapsed.handleLeft,
+        shellLeft: wideCollapse.collapsed.shellLeft,
+        handleReachable: wideCollapse.collapsed.handleReachable,
+        canvasGain: wideCollapse.collapsed.canvas - wideCollapse.before.canvas,
+        edgeRestoredWidth: wideEdgeRestored.panel,
+        resizedWidth: sessionResized.panel,
+        buttonRestoredWidth: buttonRestored.panel,
+        keyboardRestoredWidth: keyboardRestored.panel,
+      },
+      narrow: {
+        viewport: narrowCollapse.before.viewport,
+        beforeWidth: narrowCollapse.before.panel,
+        collapsedWidth: narrowCollapse.collapsed.panel,
+        handleLeft: narrowCollapse.collapsed.handleLeft,
+        shellLeft: narrowCollapse.collapsed.shellLeft,
+        handleReachable: narrowCollapse.collapsed.handleReachable,
+        canvasGain: narrowCollapse.collapsed.canvas - narrowCollapse.before.canvas,
+        edgeRestoredWidth: narrowEdgeRestored.panel,
+        resizedWidth: narrowResized.panel,
+      },
+      selectedConversation: previousConversation,
+    };
+    if (!(await previewIs(second.cdp, true))) {
+      await clickPreviewToggle(second.cdp);
+      await retry(async () => {
+        if (!(await previewIs(second.cdp, true))) throw new Error("Selected conversation did not reopen its preview");
+      });
+    }
+    await second.cdp.shot("gui-pixie-session-panel-restored.png");
     await second.cdp.shot("gui-pixie-canvas.png");
     if (
       await second.cdp.evaluate(
