@@ -197,6 +197,15 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
   await f.rpc.request({ type: "new_session" });
   const second = await turn();
   assert.ok(second.startsWith(`${composePixieSystemPrompt()}\n\n`), "a new session uses the default prompt body");
+  for (const rule of [
+    "Divide work by independently verifiable outcomes.",
+    "then keep the original task.",
+    "execution order does not change task ownership.",
+    "checkable acceptance conditions in acceptance.",
+    "distinguish planned work, work in progress, verified checks,",
+  ])
+    assert.equal(second.split(rule).length - 1, 1, `the active prompt contains one copy of: ${rule}`);
+  assert.doesNotMatch(second, /execution order (?:changes|determines) task ownership/i);
   assert.match(second, /project B at startup/);
   assert.match(second, /System addendum B/);
   assert.match(second, /Context file B/);

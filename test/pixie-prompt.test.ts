@@ -71,6 +71,21 @@ test("the default prompt includes SDK-style tool, rules and docs tags and uses a
   assert.doesNotMatch(text, /<(cwd|skills|project_context|project_host|project_memory)>/);
 });
 
+test("the default prompt states the coordination lifecycle once without changing task ownership", () => {
+  const text = composePixieSystemPrompt();
+  const rules = [
+    "Divide work by independently verifiable outcomes.",
+    "then keep the original task.",
+    "Choose parallel execution, isolation, or serialization based on",
+    "execution order does not change task ownership.",
+    "checkable acceptance conditions in acceptance.",
+    "distinguish planned work, work in progress, verified checks,",
+    "Do not describe a plan or ongoing activity as",
+  ];
+  for (const rule of rules) assert.equal(countOccurrences(text, rule), 1, `expected one copy of: ${rule}`);
+  assert.doesNotMatch(text, /execution order (?:changes|determines) task ownership/i);
+});
+
 test("custom identity, rules and docs replace the coordination defaults", () => {
   const text = composePixieSystemPrompt({
     identity: "You are Nova.",
