@@ -1,5 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { SplitterPanel } from "reka-ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FileNode } from "../../src/shared/types";
 import ToolPanel from "../../src/renderer/features/tools/ToolPanel.vue";
@@ -46,11 +47,16 @@ describe("file tree filtering", () => {
     // (filesMeasured gates them).
     await flushPromises();
     expect(wrapper.get('[role="separator"]').attributes("aria-label")).toBe(i18n.global.t("tools.resizeTree"));
+    const panels = wrapper.findAllComponents(SplitterPanel);
+    expect(panels.find((panel) => panel.attributes("id") === "file-tree-panel")?.props("order")).toBe(1);
+    expect(panels.find((panel) => panel.attributes("id") === "file-editor-panel")?.props("order")).toBe(2);
 
     await wrapper.get('[data-action="toggle-file-tree"]').trigger("click");
     expect(wrapper.find(".file-explorer").exists()).toBe(false);
+    expect(wrapper.get(".file-resize-handle").classes()).toContain("is-collapsed");
     await wrapper.get('[data-action="toggle-file-tree"]').trigger("click");
     expect(wrapper.find(".file-explorer").exists()).toBe(true);
+    expect(wrapper.get(".file-resize-handle").classes()).not.toContain("is-collapsed");
     wrapper.unmount();
   });
 

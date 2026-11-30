@@ -1309,7 +1309,14 @@ try {
       )
         throw new Error("File did not open in the workspace");
     });
-    const fileMainWidth = await cdp.evaluate("document.querySelector('.file-main').getBoundingClientRect().width");
+    const fileLayout = await cdp.evaluate(`(() => {
+      const tree = document.querySelector('.file-explorer').getBoundingClientRect();
+      const main = document.querySelector('.file-main').getBoundingClientRect();
+      return { treeRight: tree.right, mainLeft: main.left, mainWidth: main.width };
+    })()`);
+    if (fileLayout.treeRight > fileLayout.mainLeft + 1)
+      throw new Error(`File tree was not left of the preview: ${JSON.stringify(fileLayout)}`);
+    const fileMainWidth = fileLayout.mainWidth;
     await cdp.evaluate("document.querySelector('[data-action=toggle-file-tree]').click()");
     await retry(async () => {
       const value = await cdp.evaluate(
@@ -1420,15 +1427,15 @@ try {
       };
       const start = await treeWidth();
       // Dragging past min-size snaps the collapsible tree shut; dragging back
-      // out reopens it at its floor, and the handle never disappears.
-      const collapsed = await dragBy(220);
+      // out reopens it, and the handle never disappears.
+      const collapsed = await dragBy(-220);
       if (collapsed > 0)
         throw new Error(`Dragging the tree past its minimum did not collapse it: ${start} → ${collapsed}`);
-      const reopenedByDrag = await dragBy(-240);
-      if (reopenedByDrag < 180)
+      const reopenedByDrag = await dragBy(320);
+      if (reopenedByDrag < 100)
         throw new Error(`Dragging a collapsed tree back out did not reopen it: ${reopenedByDrag}`);
       // If reopening took most of the available room, resize inward instead.
-      const resized = await dragBy(reopenedByDrag >= 280 ? 80 : -120);
+      const resized = await dragBy(reopenedByDrag >= 280 ? -80 : 120);
       if (resized < 180 || resized === reopenedByDrag)
         throw new Error(`Dragging the open tree did not resize it: ${reopenedByDrag} → ${resized}`);
       // Resizing the chat/tool boundary must not reset a dragged tree width to

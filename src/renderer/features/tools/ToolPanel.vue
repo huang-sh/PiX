@@ -7,7 +7,7 @@ import {
   FolderTree,
   GitBranch,
   Globe,
-  PanelRight,
+  PanelLeft,
   Plus,
   RefreshCw,
   Search,
@@ -484,7 +484,62 @@ async function save(tab: WorkspaceTab) {
            id: the tree always opens at the default width, or in a narrow
            panel with the room the editor's toolbar leaves it. -->
       <SplitterGroup ref="fileGroup" id="pix-file-workspace" direction="horizontal" class="file-workspace">
-        <SplitterPanel id="file-editor-panel" :order="1" :min-size="fileEditorMin">
+        <SplitterPanel
+          v-if="filesMeasured"
+          ref="fileTreePanel"
+          id="file-tree-panel"
+          :order="1"
+          collapsible
+          :collapsed-size="0"
+          :default-size="fileTreeDefault"
+          :min-size="fileTreeMin"
+          :max-size="pct(800)"
+          @collapse="fileTreeCollapse"
+          @expand="fileTreeExpand"
+        >
+          <aside v-if="fileTreeOpen" class="file-explorer">
+            <div class="file-filter">
+              <Search :size="14" />
+              <input
+                v-model="fileQuery"
+                type="search"
+                :placeholder="t('tools.filterFiles')"
+                :aria-label="t('tools.filterFiles')"
+              />
+            </div>
+            <div class="file-tree">
+              <FileTree
+                :key="fileQuery"
+                :nodes="filteredFiles"
+                :query="fileQuery"
+                :active-path="activeFile?.path"
+                :local="!workspace.project?.remote"
+                :open-with-apps="appsForTreeNode"
+                @open="openFile"
+                @expand="workspace.loadChildren"
+                @copy-path="copyTreePath"
+                @open-external="openTreePath"
+                @open-with="openTreeWith"
+                @open-with-app="openTreeWithApp"
+                @menu-open="treeMenuOpened"
+              />
+              <p v-if="fileQuery && !filteredFiles.length" class="empty-copy">{{ t("tools.noMatchingFiles") }}</p>
+            </div>
+          </aside>
+        </SplitterPanel>
+
+        <!-- Gated with the tree: a handle without both panels makes reka's
+             drag assert, and dragging before the group settles can
+             only misresize anyway. Stays mounted once the tree is collapsed —
+             the handle is what drags a collapsed tree back out. -->
+        <SplitterResizeHandle
+          v-if="filesMeasured"
+          class="resize-handle file-resize-handle"
+          :class="{ 'is-collapsed': !fileTreeOpen }"
+          :aria-label="t('tools.resizeTree')"
+        />
+
+        <SplitterPanel id="file-editor-panel" :order="2" :min-size="fileEditorMin">
           <main class="file-main">
             <header class="file-toolbar">
               <nav class="file-breadcrumb" :aria-label="t('tools.filePath')">
@@ -506,7 +561,7 @@ async function save(tab: WorkspaceTab) {
                   data-action="toggle-file-tree"
                   @click="toggleFileTree"
                 >
-                  <PanelRight :size="16" />
+                  <PanelLeft :size="16" />
                 </Button>
                 <Button
                   v-if="isMarkdown && (!activeFile?.document?.readonly || markdownEditing)"
@@ -563,60 +618,6 @@ async function save(tab: WorkspaceTab) {
               />
             </div>
           </main>
-        </SplitterPanel>
-
-        <!-- Gated with the tree: a handle with no right-hand panel makes
-             reka's drag assert, and dragging before the group settles can
-             only misresize anyway. Stays mounted once the tree is collapsed —
-             the handle is what drags a collapsed tree back out. -->
-        <SplitterResizeHandle
-          v-if="filesMeasured"
-          class="resize-handle file-resize-handle"
-          :aria-label="t('tools.resizeTree')"
-        />
-
-        <SplitterPanel
-          v-if="filesMeasured"
-          ref="fileTreePanel"
-          id="file-tree-panel"
-          :order="2"
-          collapsible
-          :collapsed-size="0"
-          :default-size="fileTreeDefault"
-          :min-size="fileTreeMin"
-          :max-size="pct(800)"
-          @collapse="fileTreeCollapse"
-          @expand="fileTreeExpand"
-        >
-          <aside v-if="fileTreeOpen" class="file-explorer">
-            <div class="file-filter">
-              <Search :size="14" />
-              <input
-                v-model="fileQuery"
-                type="search"
-                :placeholder="t('tools.filterFiles')"
-                :aria-label="t('tools.filterFiles')"
-              />
-            </div>
-            <div class="file-tree">
-              <FileTree
-                :key="fileQuery"
-                :nodes="filteredFiles"
-                :query="fileQuery"
-                :active-path="activeFile?.path"
-                :local="!workspace.project?.remote"
-                :open-with-apps="appsForTreeNode"
-                @open="openFile"
-                @expand="workspace.loadChildren"
-                @copy-path="copyTreePath"
-                @open-external="openTreePath"
-                @open-with="openTreeWith"
-                @open-with-app="openTreeWithApp"
-                @menu-open="treeMenuOpened"
-              />
-              <p v-if="fileQuery && !filteredFiles.length" class="empty-copy">{{ t("tools.noMatchingFiles") }}</p>
-            </div>
-          </aside>
         </SplitterPanel>
       </SplitterGroup>
     </template>
@@ -903,6 +904,12 @@ async function save(tab: WorkspaceTab) {
 }
 .file-resize-handle {
   cursor: col-resize;
+}
+/* A collapsed left tree puts this handle on top of the workbench's own
+   left-edge handle. Offset only its hit target so reopening the tree cannot
+   resize the whole Tool Panel at the same time. */
+.file-resize-handle.is-collapsed {
+  transform: translateX(8px);
 }
 .file-explorer {
   width: 100%;
