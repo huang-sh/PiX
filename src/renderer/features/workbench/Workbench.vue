@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from "reka-ui";
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Maximize2 } from "@lucide/vue";
+import { Maximize2, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { DelegationDestination, PanelId, ProjectGroup, SessionSummary } from "../../../shared/types";
 import Button from "../../components/ui/Button.vue";
@@ -632,7 +632,17 @@ watch(
                   :title="t('pixie.expandCanvas')"
                   @click="pixie.hide()"
                 >
-                  <Maximize2 :size="15" />
+                  <Maximize2 :size="15" aria-hidden="true" />
+                </Button>
+                <Button
+                  data-action="pixie-close-canvas-preview"
+                  variant="ghost"
+                  size="icon"
+                  :aria-label="t('pixie.closeCanvasPreview')"
+                  :title="t('pixie.closeCanvasPreview')"
+                  @click="layout.setPixiePreviewOpen(false)"
+                >
+                  <X :size="15" aria-hidden="true" />
                 </Button>
               </div>
               <WelcomeScreen v-if="!workspace.project && !pixie.visible" @open-project="$emit('pickProject')" />

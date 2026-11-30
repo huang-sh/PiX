@@ -889,6 +889,100 @@ try {
         if (!(await previewIs(second.cdp, true))) throw new Error("Selected conversation did not reopen its preview");
       });
     }
+    const previewHeaderActions = () =>
+      second.cdp.evaluate(`(() => {
+        const header = document.querySelector('.pixie-canvas-header');
+        const expand = document.querySelector('[data-action="pixie-expand-canvas"]');
+        const close = document.querySelector('[data-action="pixie-close-canvas-preview"]');
+        if (!header || !expand || !close) return null;
+        const h = header.getBoundingClientRect(), e = expand.getBoundingClientRect(), c = close.getBoundingClientRect();
+        const closeHit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+        return { headerRight: h.right, expandRight: e.right, closeLeft: c.left, closeRight: c.right,
+          closeReachable: close.contains(closeHit), closeLabel: close.getAttribute('aria-label'),
+          closeTitle: close.getAttribute('title') };
+      })()`);
+    const widePreviewBeforeClose = await pixieColumns(second.cdp);
+    const wideHeader = await previewHeaderActions();
+    if (
+      !wideHeader?.closeReachable ||
+      wideHeader.closeLeft < wideHeader.expandRight - 1 ||
+      Math.abs(wideHeader.headerRight - wideHeader.closeRight) > 12 ||
+      wideHeader.closeLabel !== "Close canvas preview" ||
+      wideHeader.closeTitle !== wideHeader.closeLabel
+    )
+      throw new Error(`The preview close button was not beside expand at the top right: ${JSON.stringify(wideHeader)}`);
+    await clickSessionAction("pixie-close-canvas-preview");
+    const widePreviewClosed = await retry(async () => {
+      const columns = await pixieColumns(second.cdp);
+      const mode = await second.cdp.evaluate(
+        `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').mode`,
+      );
+      if (
+        !(await previewIs(second.cdp, false)) ||
+        mode !== "pixie" ||
+        !(await cardVisible(second.cdp)) ||
+        columns.chat.width < widePreviewBeforeClose.chat.width + widePreviewBeforeClose.graph.width - 3
+      )
+        throw new Error(`Closing the inline preview did not release its space: ${JSON.stringify(columns)}`);
+      return columns;
+    });
+    await clickPreviewToggle(second.cdp);
+    await retry(async () => {
+      const columns = await pixieColumns(second.cdp);
+      if (
+        !(await previewIs(second.cdp, true)) ||
+        Math.abs(columns.chat.width - widePreviewBeforeClose.chat.width) > 2 ||
+        Math.abs(columns.graph.width - widePreviewBeforeClose.graph.width) > 2
+      )
+        throw new Error(`The inline preview did not reopen at its previous layout: ${JSON.stringify(columns)}`);
+    });
+
+    await second.cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1080,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await clickSessionAction("pixie-collapse-sessions");
+    await retry(async () => {
+      if ((await sessionGeometry()).panel > 0.5) throw new Error("Narrow preview path did not collapse conversations");
+    });
+    const narrowPreviewBeforeClose = await pixieColumns(second.cdp);
+    await clickSessionAction("pixie-close-canvas-preview");
+    const narrowPreviewClosed = await retry(async () => {
+      const columns = await pixieColumns(second.cdp);
+      if (
+        !(await previewIs(second.cdp, false)) ||
+        (await sessionGeometry()).panel > 0.5 ||
+        columns.chat.width < narrowPreviewBeforeClose.chat.width + narrowPreviewBeforeClose.graph.width - 3
+      )
+        throw new Error(`Narrow collapsed-panel close did not release preview space: ${JSON.stringify(columns)}`);
+      return columns;
+    });
+    await clickPreviewToggle(second.cdp);
+    await retry(async () => {
+      if (!(await previewIs(second.cdp, true)) || !(await previewHeaderActions())?.closeReachable)
+        throw new Error("Narrow collapsed-panel path did not reopen the preview actions");
+    });
+    await clickSessionAction("pixie-expand-sessions");
+    await second.cdp.send("Emulation.clearDeviceMetricsOverride");
+    await retry(async () => {
+      if ((await sessionGeometry()).viewport === 1080 || !(await previewHeaderActions())?.closeReachable)
+        throw new Error("Wide preview layout did not return after the narrow close path");
+    });
+    results.inlinePreviewClose = {
+      wide: {
+        button: wideHeader,
+        beforeChat: widePreviewBeforeClose.chat.width,
+        beforePreview: widePreviewBeforeClose.graph.width,
+        closedChat: widePreviewClosed.chat.width,
+      },
+      narrowCollapsedSessions: {
+        beforeChat: narrowPreviewBeforeClose.chat.width,
+        beforePreview: narrowPreviewBeforeClose.graph.width,
+        closedChat: narrowPreviewClosed.chat.width,
+      },
+    };
     await second.cdp.shot("gui-pixie-session-panel-restored.png");
     await second.cdp.shot("gui-pixie-canvas.png");
     if (
