@@ -715,6 +715,82 @@ try {
     });
     results.directCanvasCreationDoesNotAddTask = true;
 
+    // The top-right card presents delegated destinations as nodes. Exercise a
+    // real multi-node canvas while keeping the session list free of task totals.
+    const nodeCard = await second.cdp.evaluate(`(() => {
+      const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+      const pixie = pinia._s.get('pixie');
+      const session = pinia._s.get('session');
+      const nodes = session.current.projection.nodes;
+      const target = nodes.find(node => node.parentId)?.id;
+      const path = session.current.session.path;
+      const projectId = session.activeProjectId;
+      const summary = { total: 2, running: 0, attention: 0 };
+      pixie.sessions = pixie.sessions.map(row => row.id === pixie.snapshot.session.id ? { ...row, tasks: summary } : row);
+      pixie.snapshot.session.tasks = summary;
+      pixie.tasks = [
+        { id: 'node-two', state: 'settled', revision: 1, purpose: 'Second node', createdAt: '', updatedAt: '',
+          destination: { taskId: 'node-two', projectId, sessionPath: path, nodeId: target, purpose: 'Second node' } },
+        { id: 'node-one', state: 'settled', revision: 1, purpose: 'First node', createdAt: '', updatedAt: '',
+          destination: { taskId: 'node-one', projectId, sessionPath: path, nodeId: nodes[0].id, purpose: 'First node' } },
+      ];
+      return { target, path, conversationId: pixie.snapshot.session.id };
+    })()`);
+    const nodeCardUi = await retry(async () => {
+      const value = await second.cdp.evaluate(`(() => {
+        const toggle = document.querySelector('[data-action="pixie-tasks"]');
+        const card = document.querySelector('[data-pixie-tasks]');
+        const row = card?.querySelector('[data-pixie-task]');
+        const current = document.querySelector('.pixie-session[aria-current="true"]');
+        return { visible: card?.checkVisibility(), label: toggle?.getAttribute('aria-label'),
+          title: toggle?.getAttribute('title'), heading: card?.querySelector('#pixie-tasks-title')?.textContent?.trim(),
+          rowText: row?.textContent?.replace(/\\s+/g, ' ').trim(), rows: card?.querySelectorAll('[data-pixie-task]').length,
+          sessionMeta: current?.querySelector('.conversation-meta-text')?.textContent?.trim() ?? '',
+          sessionMetaTitle: current?.querySelector('.conversation-meta')?.getAttribute('title') ?? '',
+          conversationId: current?.getAttribute('data-conversation') };
+      })()`);
+      if (
+        !value.visible ||
+        value.label !== "Nodes" ||
+        value.title !== "Nodes" ||
+        value.heading !== "Nodes" ||
+        value.rows !== 1 ||
+        !value.rowText?.includes("Completed · 2 nodes") ||
+        value.sessionMeta ||
+        value.sessionMetaTitle ||
+        value.conversationId !== nodeCard.conversationId
+      )
+        throw new Error(`Pixie node wording or session-list count was wrong: ${JSON.stringify(value)}`);
+      return value;
+    });
+    await second.cdp.shot("gui-pixie-nodes-card.png");
+    const nodeRowPoint = await second.cdp.evaluate(`(() => {
+      const row = document.querySelector('[data-pixie-tasks] [data-pixie-task]');
+      const rect = row.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await second.cdp.click(nodeRowPoint.x, nodeRowPoint.y);
+    const nodeNavigation = await retry(async () => {
+      const value = await second.cdp.evaluate(`(() => {
+        const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
+        const session = pinia._s.get('session');
+        return { path: session.current?.session.path, selected: session.selectedNode?.id,
+          conversationId: document.querySelector('.pixie-session[aria-current="true"]')?.getAttribute('data-conversation') };
+      })()`);
+      if (
+        value.path !== nodeCard.path ||
+        value.selected !== nodeCard.target ||
+        value.conversationId !== nodeCard.conversationId
+      )
+        throw new Error(
+          `Node-card navigation did not preserve the conversation and select its node: ${JSON.stringify(value)}`,
+        );
+      return value;
+    });
+    results.nodeCardUsesNodeWording = nodeCardUi;
+    results.nodeCardNavigation = nodeNavigation;
+    await second.cdp.shot("gui-pixie-node-selected.png");
+
     // The zero-width sidebar keeps its handle just inside the shell so the
     // same edge gesture can reopen it. Exercise that hit target at both wide
     // and narrow viewport sizes, then cover the explicit and keyboard paths.

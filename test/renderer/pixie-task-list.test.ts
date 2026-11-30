@@ -44,11 +44,16 @@ it("lists one row per delegated session, newest session first", async () => {
     task("b", "a.jsonl", "settled"),
     task("a", "a.jsonl", "settled"),
   ]);
+  expect(wrapper.get('[data-action="pixie-tasks"]').attributes()).toMatchObject({
+    "aria-label": "Nodes",
+    title: "Nodes",
+  });
+  expect(wrapper.get("#pixie-tasks-title").text()).toBe("Nodes");
   expect(
     rows(wrapper).map((row) => [row.get("strong").text(), row.get("small").text(), row.attributes("data-pixie-task")]),
   ).toEqual([
     ["Canvas b.jsonl", "Running", "c"],
-    ["Canvas a.jsonl", "Completed · 2 tasks", "b"],
+    ["Canvas a.jsonl", "Completed · 2 nodes", "b"],
   ]);
   await rows(wrapper)[1]!.trigger("click");
   expect(wrapper.emitted("open")).toEqual([
@@ -85,7 +90,7 @@ it("lets a live delegation lead its session before its newest one", async () => 
   expect([row.attributes("data-pixie-task"), row.attributes("data-task-state"), row.get("small").text()]).toEqual([
     "running",
     "running",
-    "Running · 3 tasks",
+    "Running · 3 nodes",
   ]);
   await row.trigger("click");
   expect(wrapper.emitted("open")).toEqual([
@@ -110,6 +115,19 @@ it("keeps each delegation's purpose, state and error in the tooltip", async () =
     "data-task-state": "failed",
     title: "Purpose newest — Failed\nboom\nPurpose older — Interrupted",
   });
+});
+
+it("uses node wording for the card states in English and Chinese", async () => {
+  const wrapper = list([]);
+  const toggle = wrapper.get('[data-action="pixie-tasks"]');
+  await toggle.trigger("click");
+  expect(wrapper.get(".tasks-list-message").text()).toBe("No nodes in this conversation yet.");
+
+  i18n.global.locale.value = "zh-CN";
+  await wrapper.vm.$nextTick();
+  expect(toggle.attributes()).toMatchObject({ "aria-label": "节点", title: "节点" });
+  expect(wrapper.get("#pixie-tasks-title").text()).toBe("节点");
+  expect(wrapper.get(".tasks-list-message").text()).toBe("本对话还没有节点。");
 });
 
 it("skips tasks that name no session", () => {

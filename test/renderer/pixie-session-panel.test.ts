@@ -92,7 +92,7 @@ it("lists the project's conversations with pinned ones on top and other projects
   await toggle.trigger("click");
   expect(ids(wrapper)).toEqual(["pinned", "newer", "older", "elsewhere", "remote"]);
   const elsewhere = rows(wrapper)[3]!;
-  expect(elsewhere.get(".conversation-meta-text").text()).toBe("elsewhere · 3 tasks");
+  expect(elsewhere.get(".conversation-meta-text").text()).toBe("elsewhere");
   expect(elsewhere.get(".conversation-foreign").exists()).toBe(true);
   expect(elsewhere.attributes("title")).toBe(`elsewhere prompt\n${i18n.global.t("pixie.foreignConversation")}`);
   expect(rows(wrapper)[1]!.get(".conversation-title-text").text()).toBe("newer prompt");
@@ -128,7 +128,7 @@ it("keeps archived conversations out of the list until asked, except the open on
   expect(toggle.attributes("aria-pressed")).toBe("true");
 });
 
-it("shows what each conversation delegated and which one is answering", async () => {
+it("shows task status without a task count and marks which conversation is answering", async () => {
   const { wrapper, pixie } = await panel([
     row("running", { tasks: { total: 3, running: 1, attention: 0 } }),
     row("failed", { tasks: { total: 2, running: 0, attention: 1 } }),
@@ -140,12 +140,13 @@ it("shows what each conversation delegated and which one is answering", async ()
     failed = byId("failed"),
     quiet = byId("quiet");
   expect(running.get(".conversation-task-running").exists()).toBe(true);
-  expect(running.get(".conversation-meta-text").text()).toBe("3 tasks");
-  expect(running.get(".conversation-meta").attributes("title")).toBe("3 tasks · 1 running");
+  expect(running.find(".conversation-meta-text").exists()).toBe(false);
+  expect(running.get(".conversation-meta").attributes("title")).toBe("1 running");
   expect(failed.get(".conversation-attention").exists()).toBe(true);
-  expect(failed.get(".conversation-meta").attributes("title")).toBe("2 tasks · 1 needs a look");
-  expect(byId("single").get(".conversation-meta-text").text()).toBe("1 task");
-  expect(byId("single").get(".conversation-meta").attributes("title")).toBe("1 task · 1 needs a look");
+  expect(failed.find(".conversation-meta-text").exists()).toBe(false);
+  expect(failed.get(".conversation-meta").attributes("title")).toBe("1 needs a look");
+  expect(byId("single").find(".conversation-meta-text").exists()).toBe(false);
+  expect(byId("single").get(".conversation-meta").attributes("title")).toBe("1 needs a look");
   expect(quiet.find(".conversation-meta-text").exists()).toBe(false);
   expect(quiet.get("time").text()).toBe(i18n.global.t("time.now"));
   expect(wrapper.find(".conversation-running").exists()).toBe(false);

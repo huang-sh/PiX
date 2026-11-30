@@ -108,8 +108,8 @@ function close(event: KeyboardEvent) {
     data-action="pixie-tasks"
     :aria-expanded="open"
     aria-controls="pixie-tasks"
-    :aria-label="t('pixie.tasks')"
-    :title="t('pixie.tasks')"
+    :aria-label="t('pixie.nodes')"
+    :title="t('pixie.nodes')"
     @click="manualOpen = !open"
     @keydown.esc="close"
     ><ListChecks :size="16" aria-hidden="true"
@@ -123,11 +123,11 @@ function close(event: KeyboardEvent) {
     @keydown.esc="close"
   >
     <header class="tasks-card-header">
-      <strong id="pixie-tasks-title">{{ t("pixie.tasks") }}</strong>
+      <strong id="pixie-tasks-title">{{ t("pixie.nodes") }}</strong>
     </header>
     <div class="tasks-card-body">
       <div v-if="error" class="tasks-list-message tasks-list-error" role="alert">
-        <p :title="error">{{ t("pixie.tasksLoadFailed") }}</p>
+        <p :title="error">{{ t("pixie.nodesLoadFailed") }}</p>
         <Button
           type="button"
           size="sm"
@@ -139,7 +139,7 @@ function close(event: KeyboardEvent) {
         >
       </div>
       <p v-else-if="!rows.length" class="tasks-list-message" role="status">
-        {{ t(loading ? "pixie.tasksLoading" : "pixie.tasksEmpty") }}
+        {{ t(loading ? "pixie.nodesLoading" : "pixie.nodesEmpty") }}
       </p>
       <ul v-if="rows.length" class="tasks-list">
         <li v-for="row in rows" :key="row.key">
@@ -163,7 +163,7 @@ function close(event: KeyboardEvent) {
               <small
                 >{{ t(`pixie.taskState.${row.state}`)
                 }}<template v-if="row.count > 1">
-                  · {{ t("pixie.taskCount", { n: row.count }, row.count) }}</template
+                  · {{ t("pixie.nodeCount", { n: row.count }, row.count) }}</template
                 ></small
               >
             </span>

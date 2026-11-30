@@ -96,26 +96,21 @@ function tooltip(row: SessionSummary) {
   return row.foreign ? `${title(row)}\n${t("pixie.foreignConversation")}` : title(row);
 }
 
-/** The second line: the project a conversation from elsewhere was recorded for, and what it delegated. */
+/** The second line names the project a conversation from elsewhere was recorded for. */
 function meta(row: SessionSummary) {
-  return [row.foreign ? (row.project?.name ?? t("pixie.noProject")) : "", row.tasks ? taskCount(row.tasks.total) : ""]
-    .filter(Boolean)
-    .join(" · ");
+  return row.foreign ? (row.project?.name ?? t("pixie.noProject")) : "";
 }
 
 function metaTitle(row: SessionSummary) {
   const tasks = row.tasks;
   if (!tasks) return "";
   return [
-    taskCount(tasks.total),
     tasks.running ? t("pixie.tasksRunning", { n: tasks.running }, tasks.running) : "",
     tasks.attention ? t("pixie.tasksAttention", { n: tasks.attention }, tasks.attention) : "",
   ]
     .filter(Boolean)
     .join(" · ");
 }
-
-const taskCount = (n: number) => t("pixie.taskCount", { n }, n);
 
 function relative(value: string) {
   const { unit, n } = relativeTimeUnit(Date.now() - new Date(value).getTime());
