@@ -6,13 +6,14 @@ import type {
   ProjectTrustContext,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { composePixieSystemPrompt, pixieProjectMemory } from "../../shared/pixie-prompt.js";
+import { pixieProjectMemory } from "../../shared/pixie-prompt.js";
 import { PIXIE_READ_TOOL } from "../../shared/pixie-tools.js";
 import { canonicalPath, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "../paths.js";
 import { projectTrustPolicy, settingsDiagnostics } from "../agent/sdk-internals.js";
 import type { PixieProjectContext, PixieWorkerOptions } from "./pixie-rpc.js";
 import { sessionServicesOptions } from "../agent/pi-sdk.js";
 import { archiveDelegationTarget } from "./project-memory.js";
+import { composeRuntimePixieSystemPrompt } from "./pixie-system-prompt.js";
 
 /** Hide legacy events and any one-shot task input left by a crashed worker. */
 function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
@@ -175,7 +176,8 @@ export async function runPixieSdk(
       },
     });
     resources.systemPrompt = startup?.systemPrompt ?? options.systemPrompt;
-    resources.systemPromptOverride = (base) => saved?.preamble ?? (base || composePixieSystemPrompt());
+    const fallbackSystemPrompt = saved?.preamble ? "" : await composeRuntimePixieSystemPrompt();
+    resources.systemPromptOverride = (base) => saved?.preamble ?? (base || fallbackSystemPrompt);
     resources.noSkills = options.noSkills;
     resources.noPromptTemplates = options.noPromptTemplates;
     const services = await pi.createAgentSessionServices(config);

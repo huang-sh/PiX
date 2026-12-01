@@ -248,7 +248,7 @@ export function createCanvasActions(view: CanvasView) {
         const project = workspace.project;
         if (!project) throw new Error("Open a project before creating a session");
         if (session.creating) throw new Error("A new session is already being prepared");
-        const created = await session.createFresh();
+        const created = await session.createFresh(command.sessionName);
         await nextTick();
         if (!created || workspace.project !== project || session.current?.session.path !== created.session.path)
           throw new Error("The session changed while creating it; inspect again");

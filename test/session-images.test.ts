@@ -10,7 +10,8 @@ import { validateRouteInput } from "../src/shared/contracts.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
-import type { SessionSnapshot } from "../src/shared/types.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import type { ImageReference, SessionSnapshot } from "../src/shared/types.js";
 
 const image = { type: "image", mimeType: "image/png", data: "a".repeat(1_000_000) };
 function snapshot(): SessionSnapshot {
@@ -112,7 +113,7 @@ test("reopening changed read-only history invalidates image caches even without 
   );
 });
 
-test("on-demand reads return exact original bytes and reject stale references or arbitrary files", async () => {
+test("on-demand reads return exact original bytes and reject stale references or arbitrary files", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "pix-session-images-"));
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
@@ -152,6 +153,21 @@ test("on-demand reads return exact original bytes and reject stale references or
       content: [...Array.from({ length: 10001 }, () => ({ type: "text", text: "" })), image],
     };
     assert.deepEqual(await controller.invoke("session.image", { ...request, epoch: undefined, index: 10001 }), image);
+
+    // Pixie owns its conversation in a separate worker, outside the graph-session registry.
+    controller.current = undefined;
+    const pixieRead = t.mock.method(controller.pixie, "image", async (reference: ImageReference) =>
+      reference.session === "/pixie.jsonl" ? image : undefined,
+    );
+    assert.deepEqual(
+      await controller.invoke("session.image", { session: "/pixie.jsonl", entryId: "user", index: 1 }),
+      image,
+    );
+    assert.equal(pixieRead.mock.callCount(), 1);
+    await assert.rejects(
+      controller.invoke("session.image", { session: "/not-pixie.jsonl", entryId: "user", index: 1 }),
+      /unavailable/,
+    );
   } finally {
     await controller.closeAll();
     controller.dispose();
@@ -159,6 +175,32 @@ test("on-demand reads return exact original bytes and reject stale references or
     else process.env.PIX_HOME = previous;
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("Pixie image reads stay bound to the worker's active conversation", async (t) => {
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  const rpc = runtime["rpc"];
+  t.mock.getter(rpc, "running", () => true);
+  const states = [
+    { sessionId: "pixie", sessionFile: "/pixie.jsonl" },
+    { sessionId: "pixie", sessionFile: "/pixie.jsonl" },
+  ];
+  t.mock.method(rpc, "request", async (request: { type: string }) => {
+    if (request.type === "get_state") return states.shift();
+    if (request.type === "get_entries") return { entries: snapshot().entries };
+    assert.fail(`Unexpected request: ${request.type}`);
+  });
+  assert.deepEqual(await runtime.image({ session: "/pixie.jsonl", entryId: "user", index: 1 }), image);
+
+  states.push({ sessionId: "other", sessionFile: "/other.jsonl" });
+  assert.equal(await runtime.image({ session: "/pixie.jsonl", entryId: "user", index: 1 }), undefined);
+
+  states.push({ sessionId: "pixie", sessionFile: "/pixie.jsonl" }, { sessionId: "new", sessionFile: "/new.jsonl" });
+  await assert.rejects(runtime.image({ session: "/pixie.jsonl", entryId: "user", index: 1 }), /changed/);
+  await runtime.close();
 });
 
 test("image references preserve Windows, UNC and WSL paths without local filesystem translation", async () => {

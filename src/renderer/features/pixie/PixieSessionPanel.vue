@@ -32,7 +32,7 @@ const pixie = usePixieStore();
 const notice = useNoticeStore();
 const { t } = useI18n();
 const changing = ref(false);
-const busy = computed(() => changing.value || pixie.running);
+const newSessionBusy = computed(() => changing.value || pixie.running);
 const current = computed(() => pixie.snapshot?.session);
 const {
   width: panelWidth,
@@ -65,7 +65,7 @@ const sessions = computed(() => {
   // The open conversation stays listed while it is open, archived or not;
   // pinned ones top the list and the rest follow their last change, as in the canvas navigator.
   return saved
-    .filter((row) => pixie.showArchived || !row.archived || row.id === snapshot?.session.id)
+    .filter((row) => !row.archived || row.id === snapshot?.session.id)
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.modified.localeCompare(a.modified));
 });
 
@@ -118,7 +118,7 @@ function relative(value: string) {
 }
 
 async function changeSession(row?: SessionSummary) {
-  if (busy.value || (row && isCurrent(row))) return;
+  if (changing.value || (row ? isCurrent(row) : pixie.running)) return;
   changing.value = true;
   try {
     if (row) await pixie.switchSession(row.path);
@@ -198,7 +198,7 @@ function copy(value: string) {
           variant="outline"
           class="new-conversation"
           data-action="pixie-new-session"
-          :disabled="busy"
+          :disabled="newSessionBusy"
           @click="changeSession()"
         >
           <Plus :size="14" aria-hidden="true" />
@@ -260,7 +260,8 @@ function copy(value: string) {
                         :title="tooltip(row)"
                         :aria-current="isCurrent(row) ? 'true' : undefined"
                         :data-conversation="row.id"
-                        :disabled="busy && !isCurrent(row)"
+                        :data-running="row.running || (isCurrent(row) && pixie.running) || undefined"
+                        :disabled="changing && !isCurrent(row)"
                         @click="changeSession(row)"
                       >
                         <span class="conversation-copy">
@@ -273,7 +274,6 @@ function copy(value: string) {
                               class="conversation-foreign"
                               aria-hidden="true"
                             />
-                            <small v-if="row.archived" class="archived-tag">{{ t("pixie.archivedConversation") }}</small>
                           </span>
                           <span class="conversation-meta" :title="metaTitle(row)">
                             <LoaderCircle
@@ -293,7 +293,7 @@ function copy(value: string) {
                           </span>
                         </span>
                         <LoaderCircle
-                          v-if="isCurrent(row) && pixie.running"
+                          v-if="row.running || (isCurrent(row) && pixie.running)"
                           :size="13"
                           class="conversation-running spin"
                           role="img"
@@ -358,20 +358,6 @@ function copy(value: string) {
           </ul>
         </div>
       </nav>
-      <footer class="conversation-footer">
-        <Button
-          type="button"
-          variant="ghost"
-          class="archived-toggle"
-          :class="{ 'is-active': pixie.showArchived }"
-          :aria-pressed="pixie.showArchived"
-          data-action="pixie-show-archived"
-          @click="pixie.showArchived = !pixie.showArchived"
-        >
-          <Archive :size="15" aria-hidden="true" />
-          {{ t(pixie.showArchived ? "pixie.hideArchived" : "pixie.showArchived") }}
-        </Button>
-      </footer>
     </div>
   </aside>
 </template>
@@ -509,14 +495,6 @@ function copy(value: string) {
 .conversation-foreign {
   color: var(--muted);
 }
-.archived-tag {
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 0 4px;
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-}
 .pixie-session.foreign .conversation-title-text {
   color: var(--muted);
 }
@@ -592,18 +570,5 @@ function copy(value: string) {
   margin-bottom: 6px;
   color: var(--danger);
   overflow-wrap: anywhere;
-}
-.conversation-footer {
-  flex: none;
-  padding: 6px 7px 8px;
-  border-top: 1px solid var(--border);
-}
-.archived-toggle {
-  justify-content: flex-start;
-  width: 100%;
-}
-/* The accent marks the pressed state and yields to the hover colour. */
-.archived-toggle.is-active:not(:hover) {
-  color: var(--accent);
 }
 </style>

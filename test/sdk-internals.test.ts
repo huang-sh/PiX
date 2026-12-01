@@ -14,6 +14,7 @@ test("every SDK module behind the package entry still exports what PiX loads fro
     contextEntryProjector: ["projectContextEntry"],
     compactionFileOps: ["createFileOps", "extractFileOpsFromMessage", "computeFileLists", "formatFileOperations"],
     toolPathUtils: ["resolveToCwd"],
+    piPackagePaths: ["getReadmePath", "getDocsPath", "getExamplesPath"],
     systemPromptBuilder: ["buildSystemPromptSections", "buildSystemPromptState", "buildSystemPrompt"],
   } as const;
   assert.deepEqual(

@@ -19,12 +19,12 @@ import { PixieRpc, type PixiePlatform } from "../src/core/pixie/pixie-rpc.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
-import type { SessionSnapshot } from "../src/shared/types.js";
+import type { PixieSettings, SessionSnapshot } from "../src/shared/types.js";
 import { archiveProjectDirectory } from "../src/core/archive/conversation-archive.js";
 import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
-import { composePixieSystemPrompt } from "../src/shared/pixie-prompt.js";
+import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
 import { CANVAS_ACTIONS, PIXIE_READ_TOOL } from "../src/shared/pixie-tools.js";
 
 // Real subprocess/SDK coverage: all providers, credentials, settings and project
@@ -196,7 +196,10 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
 
   await f.rpc.request({ type: "new_session" });
   const second = await turn();
-  assert.ok(second.startsWith(`${composePixieSystemPrompt()}\n\n`), "a new session uses the default prompt body");
+  assert.ok(
+    second.startsWith(`${await composeRuntimePixieSystemPrompt()}\n\n`),
+    "a new session uses the host-resolved default prompt body",
+  );
   for (const rule of [
     "Divide work by independently verifiable outcomes.",
     "then keep the original task.",
@@ -662,6 +665,67 @@ test("Pixie cycles with scoped thinking levels", { timeout: 30_000 }, async (t) 
 });
 
 test(
+  "fresh Pixie conversations reuse composer choices while saved conversations restore their own",
+  { timeout: 60_000 },
+  async (t) => {
+    const previous = { PIX_HOME: process.env.PIX_HOME, PI_OFFLINE: process.env.PI_OFFLINE, HOME: process.env.HOME };
+    const f = fixture(t);
+    Object.assign(process.env, { PIX_HOME: f.home, PI_OFFLINE: "1", HOME: f.home });
+    let settings: PixieSettings = {
+      restoreLastConversation: false,
+      lastModel: { provider: "faux", id: "second" },
+      lastThinkingLevel: "high",
+    };
+    let runtime = new PixieRuntime(
+      () => {},
+      () => settings,
+    );
+    t.after(async () => {
+      await runtime.close();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    const configuration = async () => {
+      const snapshot = await runtime.ensure();
+      return { model: snapshot.runtime.model?.id, thinking: snapshot.runtime.thinkingLevel };
+    };
+
+    assert.deepEqual(await configuration(), { model: "second", thinking: "high" });
+    const historical = await runtime.send({ text: "Save this conversation configuration" });
+    settings = {
+      ...settings,
+      lastModel: { provider: "faux", id: "first" },
+      lastThinkingLevel: "medium",
+    };
+    const fresh = await runtime.newSession();
+    assert.equal(fresh.runtime.model?.id, "first");
+    assert.equal(fresh.runtime.thinkingLevel, "medium");
+
+    const saved = await runtime.switchSession(historical.session.path);
+    assert.equal(saved.runtime.model?.id, "second");
+    assert.equal(saved.runtime.thinkingLevel, "high");
+
+    settings = { ...settings, restoreLastConversation: true };
+    await runtime.close();
+    runtime = new PixieRuntime(
+      () => {},
+      () => settings,
+    );
+    assert.deepEqual(await configuration(), { model: "second", thinking: "high" });
+
+    settings = { ...settings, restoreLastConversation: false };
+    await runtime.close();
+    runtime = new PixieRuntime(
+      () => {},
+      () => settings,
+    );
+    assert.deepEqual(await configuration(), { model: "first", thinking: "medium" });
+  },
+);
+
+test(
   "Pixie reports every extension initialization failure and exits 1 before RPC admission",
   { timeout: 30_000 },
   async (t) => {
@@ -712,10 +776,26 @@ for (const operation of ["new_session", "switch_session"] as const) {
     const before = await runtime.send({ text: "Before the failed replacement" });
     assert.equal(settled, 1);
     const child = rpc["child"]!;
+    let switchTarget = before.session.path;
+    if (operation === "switch_session") {
+      const rows = readFileSync(before.session.path, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      rows[0].id = "replacement-session";
+      switchTarget = join(dirname(before.session.path), "replacement-session.jsonl");
+      writeFileSync(switchTarget, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    }
     const broken = join(f.agentDir, "extensions", "broken.ts");
     writeFileSync(broken, `export default () => { throw new Error("Replacement initialization failed"); };`);
+    if (operation === "switch_session") {
+      const same = await runtime.switchSession(before.session.path);
+      assert.equal(same.session.id, before.session.id, "selecting the held session is a no-op");
+      assert.equal(rpc["child"], child);
+      assert.equal(rpc.running, true);
+    }
     await assert.rejects(
-      operation === "new_session" ? runtime.newSession() : runtime.switchSession(before.session.path),
+      operation === "new_session" ? runtime.newSession() : runtime.switchSession(switchTarget),
       /Failed to load extension.*Replacement initialization failed/,
     );
     assert.equal(runtime.busy, false, "failed replacement must release the host lifecycle lock");

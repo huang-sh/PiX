@@ -45,11 +45,15 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
   assert.throws(() => validate("delegate", { taskId: "t", text: "work" }), /acceptance/);
   const work = { text: "work", acceptance: "proof" };
   assert.throws(() => validate("delegate", work), /Validation failed/);
-  assert.throws(() => canvasCommand({ action: "delegate", ...work }), /Choose a delegation target/);
-  assert.throws(() => canvasToolCommand("delegate", { ...work, newSession: false }), /newSession/);
-  assert.equal(validate("delegate", { ...work, newSession: true }).newSession, true);
-  for (const extra of [{ taskId: "t" }, { context: "c" }, { sessionPath: "p", nodeId: "n" }, { branch: true }])
-    assert.throws(() => canvasToolCommand("delegate", { ...work, newSession: true, ...extra }), /newSession/);
+  assert.throws(() => canvasCommand({ action: "delegate", ...work }), /Choose an existing delegation target/);
+  assert.throws(() => canvasToolCommand("delegate", { ...work, newSession: true }), /Unexpected argument.*newSession/);
+  assert.throws(() => canvasCommand({ action: "delegate", ...work, newSession: true }), /canvas_new_session/);
+  assert.throws(
+    () => canvasToolCommand("delegate", { ...work, context: "c", sessionName: "Login audit" }),
+    /Unexpected argument.*sessionName/,
+  );
+  assert.equal(validate("newSession", { context: "c", sessionName: "  Login\naudit " }).sessionName, "Login audit");
+  assert.throws(() => validate("newSession", { context: "c", sessionName: " \n " }), /sessionName/);
   assert.equal(
     validate("delegate", { ...work, sessionPath: "/project/history.jsonl", nodeId: "turn:abc" }).nodeId,
     "turn:abc",
@@ -73,6 +77,16 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
   );
   assert.throws(() => canvasToolCommand("inspect", { action: "delete" }), /Unexpected argument/);
   assert.throws(() => validate("minimap", { context: "c", enabled: true, text: "unused" }), /text/);
+});
+
+test("the dedicated session creator is exposed by default and delegate has no creation parameters", () => {
+  const names = PIXIE_DEFAULT_TOOLS.map((tool) => tool.name);
+  assert.ok(names.includes("canvas_new_session"));
+  const delegate = CANVAS_TOOLS.find((tool) => tool.action === "delegate")!;
+  assert.ok(!Object.hasOwn(delegate.parameters.properties, "newSession"));
+  assert.ok(!Object.hasOwn(delegate.parameters.properties, "sessionName"));
+  const editing = CANVAS_SKILLS.find((skill) => skill.name === "canvas-editing")!;
+  assert.ok(!(editing.actions as readonly string[]).includes("newSession"));
 });
 
 test("canvas commands reject unknown actions, missing context and malformed attachments", () => {

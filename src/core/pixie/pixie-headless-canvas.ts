@@ -15,7 +15,7 @@ export interface HeadlessCanvasDeps {
   project(): ProjectInfo | null;
   listSessions(): Promise<SessionSummary[]>;
   openSession(path: string): Promise<SessionSnapshot>;
-  createSession(): Promise<SessionSnapshot>;
+  createSession(sessionName?: string): Promise<SessionSnapshot>;
   control(path: string, input: AgentControl): Promise<SessionSnapshot>;
 }
 
@@ -129,7 +129,7 @@ export function headlessCanvas(deps: HeadlessCanvasDeps, currentPath?: string, r
     // be blocked by the no-session guard below.
     if (command.action === "newSession") {
       checkContext(command);
-      const snapshot = await deps.createSession();
+      const snapshot = await deps.createSession(command.sessionName);
       checkContext(command);
       checkProject();
       select(snapshot.session.path);

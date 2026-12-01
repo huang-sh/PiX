@@ -707,14 +707,23 @@ export class PiRuntime {
     this.bind();
     return this.snapshot();
   }
-  async create() {
+  async create(sessionName?: string) {
     if (this.closing) throw new Error("Session is closing");
     const pi = await this.pi();
     if (this.runtime) {
       await this.extensionStartup;
-      await this.runtime.newSession();
+      await this.runtime.newSession(
+        sessionName === undefined
+          ? undefined
+          : {
+              setup: async (manager: SessionManager) => {
+                manager.appendSessionInfo(sessionName);
+              },
+            },
+      );
     } else {
       const manager = pi.SessionManager.create(this.cwd, this.dir);
+      if (sessionName !== undefined) manager.appendSessionInfo(sessionName);
       this.runtime = await pi.createAgentSessionRuntime(this.factory(pi), {
         cwd: this.cwd,
         agentDir: this.agentDir(),
@@ -725,16 +734,20 @@ export class PiRuntime {
     return this.snapshot();
   }
   /**
-   * Creates an empty session file without holding any runtime on it, so the
+   * Creates a session file without holding any runtime on it, so the
    * registry can hand the file to a runtime of its own choosing.
    */
-  async createSessionFile(): Promise<string> {
+  async createSessionFile(sessionName?: string): Promise<string> {
     const { cwd, dir } = this;
     const pi = await this.pi();
     const manager = pi.SessionManager.create(cwd, dir);
     const path = manager.getSessionFile();
-    // The registry needs an empty file before the SDK persists the first user message.
-    durableWrite(path, encodeSession({ header: { ...manager.getHeader(), pixOwner: "canvas" }, entries: [] }));
+    if (sessionName !== undefined) manager.appendSessionInfo(sessionName);
+    // The registry needs the file before the SDK persists the first user message.
+    durableWrite(
+      path,
+      encodeSession({ header: { ...manager.getHeader(), pixOwner: "canvas" }, entries: manager.getEntries() }),
+    );
     return path;
   }
   private queueSnapshot(): QueuedMessage[] {
@@ -1159,7 +1172,7 @@ export class PiRuntime {
       });
     },
     navigateTree: (input, s) => s.navigateTree(input.entryId, { summarize: false }),
-    newSession: () => this.create(),
+    newSession: (input) => this.create(input.sessionName),
     fork: async (input, _s) => {
       await this.runtime.fork(input.entryId, { position: "before" });
       this.bind();

@@ -342,11 +342,11 @@ export class GraphRuntime {
       throw error;
     }
   }
-  create(): Promise<SessionSnapshot> {
+  create(sessionName?: string): Promise<SessionSnapshot> {
     return this.exclusive(async () => {
       await this.closeInternal();
       this.stopping = false;
-      return this.openInternal(await this.main.createSessionFile());
+      return this.openInternal(await this.main.createSessionFile(sessionName));
     });
   }
   /** Branch transcripts beyond this total size load lazily after the open snapshot. */
@@ -738,7 +738,7 @@ export class GraphRuntime {
       this.notify();
       return Promise.resolve(this.snapshot());
     }
-    if (input.action === "newSession") return this.create();
+    if (input.action === "newSession") return this.create(input.sessionName);
     if (this.stopping && this.main.runtime && !["abort", "branchAbort", "promptAt"].includes(input.action))
       return Promise.reject(new Error("Session is closing"));
     if (

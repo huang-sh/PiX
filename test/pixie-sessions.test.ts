@@ -180,7 +180,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
   assert.equal(requests.filter((type) => type === "new_session").length, 1);
   assert.equal(events.filter((event) => event.type === "pixie").length, 1);
   assert.deepEqual(await runtime["rpc"]["platform"].projectContext?.(), {
-    systemPrompt: runtime.promptPreview(),
+    systemPrompt: await runtime.promptPreview(),
     cwd: path,
     host: "ssh:third",
     memory: "Archive on third",
@@ -246,13 +246,25 @@ test("listings follow file changes: edited summaries re-read, deleted files drop
   );
 });
 
-test("switchSession refuses files outside Pixie's session dirs and busy runtimes", async (t) => {
-  const { runtime } = fixture(t, [
+test("switchSession refuses outside files but moves a busy conversation to the background", async (t) => {
+  const { runtime, paths } = fixture(t, [
     { name: "a.jsonl", id: "aaaa1111", text: "first prompt", modified: new Date("2026-01-01T00:00:00Z") },
   ]);
   await assert.rejects(runtime.switchSession(join(tmpdir(), "elsewhere.jsonl")), /Not a saved Pixie conversation/);
+  const original = runtime["rpc"];
   runtime["turnTiming"] = { promptAt: Date.now() };
-  await assert.rejects(runtime.switchSession(join("nonexistent", "path.jsonl")), /Stop Pixie/);
+  const marker = {
+    session: { id: "aaaa1111", path: paths.get("aaaa1111")! },
+    entries: [],
+    projection: { messages: [], nodes: [] },
+    runtime: { isStreaming: false },
+  };
+  t.mock.method(runtime as any, "snapshot", async () => marker);
+
+  assert.equal(await runtime.switchSession(paths.get("aaaa1111")!), marker);
+  assert.notEqual(runtime["rpc"], original);
+  assert.equal(runtime["turns"].get(original)?.timing?.promptAt !== undefined, true);
+  assert.equal(runtime.busy, false);
 });
 
 /** The sections a conversation's prompt recorded for its project. */

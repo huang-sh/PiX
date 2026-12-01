@@ -26,6 +26,7 @@ import { GitService } from "../src/core/git-service.js";
 import { offerMacInstall } from "../src/electron/mac-install.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress } from "../src/shared/host-protocol.js";
 import { PIX_HOST_VERSION } from "../src/shared/remote-protocol.js";
+import type { ShellResult } from "../src/shared/types.js";
 
 async function until(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 500; i++) {
@@ -421,6 +422,22 @@ test("installation preserves shell requests awaiting a desktop's approval", asyn
       await client.close();
       await command.catch(() => {});
       await host.shutdown();
+    }
+  });
+});
+
+test("a spawned host keeps Electron's startup flag out of its shells", async () => {
+  await profile(async (file) => {
+    const client = await connectLocalHost(join(file, "../../.."));
+    try {
+      const command =
+        process.platform === "win32" ? "if ($env:ELECTRON_RUN_AS_NODE) { exit 1 }" : 'test -z "$ELECTRON_RUN_AS_NODE"';
+      const result = await client.invoke<ShellResult>("shell.run", { command, confirmed: true });
+      assert.equal(result.exitCode, 0, result.output);
+      await client.request({ method: "shutdown" });
+      await until(() => !existsSync(file));
+    } finally {
+      await client.close();
     }
   });
 });

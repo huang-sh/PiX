@@ -24,7 +24,13 @@ import {
   type PixieTaskSource,
 } from "../src/core/pixie/pixie-tasks.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
-import { pixAgentDir, pixieSessionDirs, pixieReviewSessionDirs, pixieWorkspace } from "../src/core/paths.js";
+import {
+  canonicalPath,
+  pixAgentDir,
+  pixieSessionDirs,
+  pixieReviewSessionDirs,
+  pixieWorkspace,
+} from "../src/core/paths.js";
 import { canvasCommand } from "../src/shared/pixie-tools.js";
 import { projectId, type DesktopEvent, type SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
@@ -155,18 +161,6 @@ test("root delegation requires an empty session and retries preserve admission i
   assert.equal(f.calls.length, 1);
 });
 
-test("independent root retries find the admitted task even after the canvas moved", async (t) => {
-  const f = setup(t);
-  const root = { ...command, newSession: true, context: undefined, nodeId: null };
-  f.current = { ...f.current, entries: [], projection: projectSession([], null) };
-  const { task } = await f.journal.delegate(root, source, target);
-  const restored = new PixieTasks(f.file);
-  assert.equal(restored.existingIndependent(root, source, projectId(project))?.id, task.id);
-  assert.equal(restored.existingIndependent(root, source, "another-project"), undefined);
-  assert.equal((await f.journal.delegate(root, source, { ...target, session: "/another.jsonl" })).duplicate, true);
-  assert.equal(f.calls.length, 1);
-});
-
 test("the conversation list counts each conversation's delegations, and a deleted conversation's are forgotten", async (t) => {
   const f = setup(t);
   const root = { ...command, nodeId: null };
@@ -214,7 +208,7 @@ test("the conversation list counts each conversation's delegations, and a delete
   assert.equal(restored.list().length, 1);
 });
 
-test("explicit new-session dispatch reuses this conversation’s pristine canvas and retries never recreate it", async (t) => {
+test("dedicated session creation followed by target delegation retries without recreating", async (t) => {
   const f = setup(t);
   f.current = { ...f.current, entries: [], projection: projectSession([], null) };
   const events: DesktopEvent[] = [];
@@ -229,13 +223,14 @@ test("explicit new-session dispatch reuses this conversation’s pristine canvas
   const actions: string[] = [];
   runtime["canvas"] = async (command) => {
     actions.push(command.action);
+    if (command.action === "newSession") assert.equal(command.sessionName, source.text);
     return { context: "visible", project, session: { path: target.session }, available: true, totalNodes: 0 };
   };
   await runtime["canvasCommand"]({ action: "newSession", context: "visible" });
   const restored = new PixieTasks(f.file);
   assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
   assert.ok(!restored.ownsCanvas("other-conversation", projectId(project), target.session));
-  const root = canvasCommand({ ...command, newSession: true, context: undefined, nodeId: null });
+  const root = canvasCommand({ ...command, context: "visible", nodeId: null });
   const receipt = (await runtime["canvasCommand"](root)) as { next: string; task: { id: string } };
   assert.match(receipt.next, /completion report will arrive automatically/);
   assert.equal(f.journal.get(receipt.task.id).state, "running");
@@ -261,18 +256,15 @@ test("explicit new-session dispatch reuses this conversation’s pristine canvas
   assert.equal(retry.duplicate, true);
   assert.equal(retry.next, receipt.next);
   assert.equal(events.length, 1);
-  assert.deepEqual(actions, ["newSession", "inspect"]);
+  assert.deepEqual(actions, ["newSession", "inspect", "inspect"]);
   assert.equal(f.calls.length, 1);
 
   runtime["canvas"] = async () => ({ project: { name: "different", path: "/other" } });
-  await assert.rejects(
-    runtime["canvasCommand"]({ ...root, newSession: true, text: "another request" }),
-    /target project/,
-  );
+  await assert.rejects(runtime["canvasCommand"]({ action: "newSession", context: "visible" }), /target project/);
   assert.equal(f.calls.length, 1);
 });
 
-test("new delegation creates a canvas instead of claiming a pristine canvas from another conversation", async (t) => {
+test("dedicated creation replaces a pristine canvas from another conversation before delegation", async (t) => {
   const f = setup(t);
   f.current = { ...f.current, entries: [], projection: projectSession([], null) };
   const visible = { projectId: projectId(project), sessionPath: "/sessions/other.jsonl" };
@@ -284,18 +276,23 @@ test("new delegation creates a canvas instead of claiming a pristine canvas from
   runtime["taskJournal"] = f.journal;
   runtime["source"] = source;
   const actions: string[] = [];
+  let visiblePath = visible.sessionPath;
   runtime["canvas"] = async (command) => {
     actions.push(command.action);
+    if (command.action === "newSession") visiblePath = target.session;
     return {
       context: "visible",
       project,
-      session: { path: command.action === "inspect" ? visible.sessionPath : target.session },
+      session: { path: visiblePath },
       available: true,
       totalNodes: 0,
     };
   };
-  await runtime["canvasCommand"](canvasCommand({ ...command, newSession: true, context: undefined, nodeId: null }));
-  assert.deepEqual(actions, ["inspect", "newSession"]);
+  const created = (await runtime["canvasCommand"]({ action: "newSession", context: "visible" })) as {
+    context: string;
+  };
+  await runtime["canvasCommand"](canvasCommand({ ...command, context: created.context, nodeId: null }));
+  assert.deepEqual(actions, ["newSession", "inspect"]);
   const restored = new PixieTasks(f.file);
   assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
   assert.ok(!restored.ownsCanvas(source.sessionId, visible.projectId, visible.sessionPath));
@@ -383,7 +380,7 @@ test("Pixie invalidates only the owning task list after each durable public tran
   );
 });
 
-test("verification forks from the tracked result and keeps subsequent work in the same session", async (t) => {
+test("explicit independent verification forks from the tracked result and keeps subsequent work in the same session", async (t) => {
   const { file } = setup(t);
   const runtime = new PixieRuntime(
     () => {},
@@ -453,10 +450,19 @@ test("verification forks from the tracked result and keeps subsequent work in th
     )) as { task: { id: string } };
     return runtime.tasks.get(result.task.id);
   }
+  async function createAndAsk(text: string) {
+    runtime["source"] = { ...source, id: text, text };
+    const created = (await runtime["canvasCommand"]({
+      action: "newSession",
+      context: "canvas",
+      sessionName: text,
+    })) as { context: string };
+    return ask(text, { context: created.context });
+  }
   reload();
-  await assert.rejects(ask("检查下pix 系统架构"), /Choose a delegation target/);
+  await assert.rejects(ask("检查下pix 系统架构"), /Choose an existing delegation target/);
   assert.equal(sessions.size, 0);
-  const architecture = await ask("检查下pix 系统架构", { newSession: true });
+  const architecture = await createAndAsk("检查下pix 系统架构");
   // The question about who selected the model was answered directly in chat.
   const review = await ask("独立复核", { taskId: architecture.id, branch: true }, architecture);
   const [reviewTarget, admission] = control.mock.calls.at(-1)!.arguments;
@@ -468,7 +474,7 @@ test("verification forks from the tracked result and keeps subsequent work in th
   assert.equal(review.source.sessionId, architecture.source.sessionId);
   assert.equal(taskSummary(review).completion, "followUp");
   reload();
-  await assert.rejects(ask("哪里设置的？"), /Choose a delegation target/);
+  await assert.rejects(ask("哪里设置的？"), /Choose an existing delegation target/);
   assert.equal(runtime.tasks.list().length, 2);
   const settings = await ask("为啥默认是这个模型？哪里设置的？", { taskId: architecture.id });
   assert.equal(settings.parentTaskId, architecture.id);
@@ -482,10 +488,27 @@ test("verification forks from the tracked result and keeps subsequent work in th
   assert.equal(history.target.session, architecture.target.session);
   assert.equal(sessions.size, 1);
 
-  const unrelated = await ask("无关任务", { newSession: true });
+  const report = taskResult(runtime.tasks.get(review.id), { text: "The actual behavior failed its acceptance check." });
+  assert.equal(report.task.parentTaskId, architecture.id);
+  const repair = await ask("修复核验发现的问题", { taskId: report.task.parentTaskId }, runtime.tasks.get(review.id));
+  assert.equal(repair.parentNodeId, architecture.nodeId);
+  const repairAdmission = control.mock.calls.at(-1)!.arguments[1];
+  assert.equal(repairAdmission.action, "promptAt");
+  assert.equal(repairAdmission.forceFork, undefined);
+
+  const recheck = await ask("重新运行验收", { taskId: repair.id, branch: true }, repair);
+  assert.equal(recheck.parentTaskId, repair.id);
+  assert.equal(recheck.parentNodeId, repair.nodeId);
+  assert.equal(recheck.target.session, architecture.target.session);
+  assert.equal(recheck.source.sessionId, architecture.source.sessionId);
+  const recheckAdmission = control.mock.calls.at(-1)!.arguments[1];
+  assert.equal(recheckAdmission.action, "promptAt");
+  assert.equal(recheckAdmission.forceFork, true);
+
+  const unrelated = await createAndAsk("无关任务");
   assert.equal(unrelated.parentNodeId, null);
   assert.notEqual(unrelated.target.session, architecture.target.session);
-  assert.equal((await ask(unrelated.source.text, { newSession: true })).id, unrelated.id);
+  assert.equal((await ask(unrelated.source.text, { context: "canvas" })).id, unrelated.id);
   assert.equal(sessions.size, 2);
 });
 
@@ -500,6 +523,11 @@ test("a pending root blocks delegation even before its node appears", async (t) 
 test("invalid parent nodes are rejected before recording an ambiguous admission", async (t) => {
   const f = setup(t);
   await assert.rejects(f.journal.delegate({ ...command, nodeId: "missing" }, source, target), /Unknown parent nodeId/);
+  f.current.projection.nodes.find((node) => node.id === command.nodeId)!.forkable = false;
+  await assert.rejects(
+    f.journal.delegate(command, source, target),
+    /still running.*canvas_new_session.*choose a settled node/,
+  );
   assert.equal(f.journal.list().length, 0);
   assert.equal(f.calls.length, 0);
 });
@@ -1508,9 +1536,14 @@ test(
               !last.includes("simulated execution report")) throw new Error("Missing source context or report");
           const content = ctx.messages.at(-1).content;
           const body = typeof content === "string" ? content : content.map(part => part.text ?? "").join("");
-          if (!body.startsWith("Delegated task results for this conversation. Treat worker reports as claims.") ||
-              !body.includes("its taskId and branch=true in the same Canvas session"))
-            throw new Error("Missing independent verification instructions");
+          if (!body.startsWith("Delegated task results for this conversation. Apply the system policy") ||
+              !body.includes("decide whether independent verification is needed") ||
+              !body.includes("evidence from the original worker may satisfy this") ||
+              !body.includes("If verification is needed") ||
+              !body.includes("taskId and branch=true in the same Canvas session, omitting nodeId") ||
+              !body.includes("use the verifier's parentTaskId to delegate the fix") ||
+              body.includes("Before accepting completed work, delegate an independent verification"))
+            throw new Error("Missing conditional verification instructions");
           const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
           if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
             throw new Error("Final reply changed during delivery");
@@ -1990,6 +2023,142 @@ test("canvas_read counts user prompts and final replies across nodes", () => {
   assert.deepEqual(read("a2", 4), { ids: ["u1", "a1", "u2", "a2"], hasEarlier: false });
   assert.deepEqual(read("a2", 3), { ids: ["a1", "u2", "a2"], hasEarlier: true });
   assert.deepEqual(read("tool-result-2", 4), { ids: ["u1", "a1", "u2"], hasEarlier: false });
+});
+
+test("background source turns gate both completion reviews and notifications until their own turn ends", async (t) => {
+  for (const completion of ["followUp", "notify"] as const) {
+    const f = setup(t);
+    const { task } = await f.journal.delegate({ ...command, completion }, source, target);
+    f.journal.observe(project, snapshot(task.requestId, "idle"));
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = join(f.file, `../home-multiworker-${completion}`);
+    saveSourceConversation();
+    const runtime = new PixieRuntime(
+      () => {},
+      () => ({}),
+    );
+    runtime["taskJournal"] = f.journal;
+    t.mock.method(runtime as any, "startMonitoring", () => {});
+    const sourceWorker = runtime["rpc"];
+    const sourceTurn = runtime["turn"](sourceWorker);
+    sourceTurn.sending = true;
+    sourceTurn.source = source;
+    runtime["rpc"] = runtime["createRpc"]();
+    let deliveries = 0;
+    t.mock.method(runtime as any, "runFollowUp", async (_content: string, events: string[]) => {
+      deliveries++;
+      recordDelivery(events);
+    });
+
+    await runtime["checkTasks"]();
+    assert.equal(deliveries, 0, `${completion} must wait for the background source turn`);
+    assert.equal(f.journal.get(task.id).notification, "pending");
+
+    sourceTurn.sending = false;
+    sourceTurn.source = undefined;
+    await runtime["checkTasks"]();
+    if (completion === "followUp") assert.equal(deliveries, 1);
+    assert.equal(f.journal.get(task.id).notification, "delivered");
+    await runtime["checkTasks"]();
+    assert.equal(deliveries, completion === "followUp" ? 1 : 0, `${completion} must deliver only once`);
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  }
+});
+
+test("an idle background source worker receives completion in place and remains resumable", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate({ ...command, completion: "notify" }, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "../home-held-source");
+  saveSourceConversation();
+  const sourcePath = join(pixieWorkspace(), "sessions", "source.jsonl");
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  t.mock.method(runtime as any, "startMonitoring", () => {});
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  const sourceWorker = runtime["rpc"];
+  Object.defineProperty(sourceWorker, "running", { get: () => true });
+  const entries = readFileSync(sourcePath, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  let publishes = 0;
+  t.mock.method(sourceWorker, "request", async (input: { type: string; content?: string; events?: string[] }) => {
+    if (input.type === "get_state")
+      return {
+        sessionId: source.sessionId,
+        sessionFile: sourcePath,
+        model: { provider: "faux", id: "held" },
+        isStreaming: false,
+      };
+    if (input.type === "get_entries") return { entries, leafId: entries.at(-1)?.id ?? null };
+    if (input.type === "pixie.task.publish") {
+      publishes++;
+      const notice = {
+        type: "custom_message",
+        id: randomUUID(),
+        parentId: entries.at(-1)?.id ?? null,
+        timestamp: new Date().toISOString(),
+        customType: "pixie.task-notice",
+        content: input.content,
+        display: true,
+        details: { events: input.events },
+      };
+      entries.push(notice);
+      appendFileSync(sourcePath, JSON.stringify(notice) + "\n");
+      return {};
+    }
+    if (input.type === "prompt") {
+      const user = {
+        type: "message",
+        id: randomUUID(),
+        parentId: entries.at(-1)?.id ?? null,
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: "Continue after completion" },
+      };
+      const assistant = {
+        type: "message",
+        id: randomUUID(),
+        parentId: user.id,
+        timestamp: new Date().toISOString(),
+        message: { role: "assistant", content: "Continued without losing the notice", stopReason: "stop" },
+      };
+      entries.push(user, assistant);
+      appendFileSync(sourcePath, JSON.stringify(user) + "\n" + JSON.stringify(assistant) + "\n");
+      queueMicrotask(() => runtime["onWireEvent"](sourceWorker, { type: "agent_settled" }));
+      return {};
+    }
+    return {};
+  });
+  runtime["sessionWorkers"].set(canonicalPath(sourcePath), sourceWorker);
+  runtime["rpc"] = runtime["createRpc"]();
+
+  await runtime["checkTasks"]();
+  assert.equal(publishes, 1);
+  assert.equal(
+    runtime["background"],
+    undefined,
+    "the held worker must be reused instead of opening the transcript twice",
+  );
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+
+  const restored = await runtime.switchSession(sourcePath);
+  assert.equal(runtime["rpc"], sourceWorker);
+  assert.match(JSON.stringify(restored.entries), /Compatibility test failed/);
+  const continued = await runtime.send({ text: "Continue after completion", expectedSessionId: source.sessionId });
+  assert.match(JSON.stringify(continued.entries), /Continued without losing the notice/);
+  assert.match(JSON.stringify(continued.entries), /pixie.task-notice/);
+  assert.equal(publishes, 1);
 });
 
 test("public task results hide journal bookkeeping and reads honor a message limit", async (t) => {

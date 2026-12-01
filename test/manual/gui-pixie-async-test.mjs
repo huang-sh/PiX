@@ -103,9 +103,12 @@ export default pi => {
     if (input.startsWith('GUI_ASYNC')) {
       const state = tool ? JSON.parse(text(tool)) : null;
       if (state?.task) return fauxAssistantMessage('GUI_DISPATCHED：任务已异步派出。你可以继续提问，完成后我会自动跟进。');
-      return call('canvas_delegate', {
-        newSession: true, text: 'GUI_WORK: create the compatibility report', purpose: 'Preserve legacy client compatibility',
+      if (tool?.toolName === 'canvas_new_session') return call('canvas_delegate', {
+        context: state.context, text: 'GUI_WORK: create the compatibility report', purpose: 'Preserve legacy client compatibility',
         acceptance: 'Produce report.txt and arrange independent verification', provider: 'faux', modelId: 'gui-async' });
+      if (tool?.toolName === 'canvas_inspect') return call('canvas_new_session', {
+        context: state.context, sessionName: 'Legacy client compatibility' });
+      return call('canvas_inspect', {});
     }
     return fauxAssistantMessage('GUI unexpected input: ' + input);
   }; faux.setResponses([respond]);

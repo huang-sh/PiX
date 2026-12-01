@@ -72,11 +72,11 @@ export function priorBranchReads(manager: SessionManager, mainPath: string) {
 const completionHeading = "Delegated task results for this conversation.";
 const completionInstructions =
   completionHeading +
-  " Treat worker reports as claims. Before accepting completed work, delegate an independent verification with its taskId and branch=true in the same Canvas session. " +
-  "Give the verifier the originating request and its updates. Ask it to inspect primary evidence and run the acceptance checks without changing the deliverable. Wait for its report in this Pixie conversation. " +
-  "For an explicit verification command, tell the verifier to run it verbatim from the project directory and report its stdout and exit status. " +
-  "Assess a verifier's report against the acceptance checks. If evidence is sufficient, conclude without another verification branch. If verification is blocked, say what remains unverified. " +
-  "The live canvas is unavailable.\n";
+  " Apply the system policy to review the returned evidence against the user's actual goal and latest constraints, and decide whether independent verification is needed. " +
+  "For runnable behavior require real execution evidence from the requested build or environment; evidence from the original worker may satisfy this. " +
+  "If verification is needed, delegate with the completed work's taskId and branch=true in the same Canvas session, omitting nodeId. Give the verifier the acceptance checks and the specific uncertainty to resolve. " +
+  "If a check exposes a defect within authorized work, use the verifier's parentTaskId to delegate the fix on the work being verified, then fork from the corrected result and rerun the checks. " +
+  "When the evidence is sufficient, conclude without another verification branch. Use taskId to address work during this completion turn.\n";
 
 export default function pixieCanvasExtension(pi: ExtensionAPI) {
   // One completion turn may cover several returns to the same original request.

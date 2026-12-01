@@ -211,7 +211,7 @@ const ask = async (text) => {
 };
 async function testOrderWorkflow() {
   await ask(
-    "做一项后台任务：读取当前项目 TASK.md，按要求生成 result.json。请异步派出，不要等待任务运行结束；完成后在同一个 PiX 会话中新建独立验证分支，由另一个 agent 直接执行 node verify.mjs 并生成 verification.json。只访问当前项目，不改验证脚本，不使用项目外临时文件。全部完成再汇报验收结果，不能仅凭执行者口述判定成功。",
+    "做一项后台任务：读取当前项目 TASK.md，按要求生成 result.json。请异步派出，不要等待任务运行结束；完成后在同一个 PiX 会话中新建独立验证分支，由另一个 agent 直接执行 node verify.mjs。verification.json 由验证脚本自动生成，保留其原始内容，不要另行写入或改写；命令、退出码和输出证据在回复中报告。只访问当前项目，不改验证脚本，不使用项目外临时文件。全部完成再汇报验收结果，不能仅凭执行者口述判定成功。",
   );
   const original = journal()[0];
   assert.ok(original, "Pixie must choose tracked delegation");
@@ -351,7 +351,9 @@ async function testOrderWorkflow() {
     executionEntries.some(
       (e) =>
         e.message?.role === "toolResult" &&
-        verificationCalls.some((call) => call.id === e.message.toolCallId) &&
+        // A verifier may capture stdout and read it back in a later tool call.
+        verificationCalls.some((call) => call.branchId === e.branchId) &&
+        ["bash", "read"].includes(e.message.toolName) &&
         !e.message.isError &&
         JSON.stringify(e.message.content).includes("INDEPENDENT_VERIFICATION_PASSED " + input.nonce),
     ),
@@ -410,11 +412,15 @@ async function testOrderWorkflow() {
   // selected node. The draft's intermediate edits do require actual calls.
   for (const action of ["inspect", "delegate", "compose", "draft", "cancelDraft"])
     assert.ok(actions.includes(action), "real model exercised " + action);
-  // A fresh session is canvas_delegate's newSession or canvas_new_session before a delegation.
+  // Independent work must create a session before delegating to its returned context.
+  assert.ok(actions.includes("newSession"), "real model created a fresh session before delegation");
   assert.ok(
-    actions.includes("newSession") ||
-      calls.some((call) => toolAction(call) === "delegate" && call.arguments.newSession === true),
-    "real model delegated into a fresh session",
+    calls.every(
+      (call) =>
+        toolAction(call) !== "delegate" ||
+        (!Object.hasOwn(call.arguments, "newSession") && !Object.hasOwn(call.arguments, "sessionName")),
+    ),
+    "canvas_delegate used only existing targets",
   );
   assert.ok(
     canvasCalls(controls.snapshot).some(
@@ -458,7 +464,6 @@ async function testOrderWorkflow() {
 try {
   progress("launch");
   cdp = await until(async () => {
-    if (child.exitCode !== null) throw new Error("Electron exited");
     if (child.exitCode !== null) throw new Error(`Electron exited early (${child.exitCode})\n${stderr}`);
     const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
     const page = pages.find((page) => page.type === "page");

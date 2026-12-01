@@ -1,9 +1,10 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectSession } from "../../src/shared/session";
-import type { RawSessionEntry, RuntimeModel, SessionSnapshot } from "../../src/shared/types";
+import type { RawSessionEntry, RuntimeModel, SessionSnapshot, SettingsBundle } from "../../src/shared/types";
 import { desktop } from "../../src/renderer/api";
 import { usePixieStore } from "../../src/renderer/stores/pixie";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 
 const entries = (): RawSessionEntry[] => [
   {
@@ -186,19 +187,105 @@ describe("pixie store", () => {
     expect(pixie.pending).toBeUndefined();
   });
 
-  it("clears session overrides when another window starts a conversation", async () => {
+  it("keeps an earlier conversation's send from clearing the conversation switched into", async () => {
     const pixie = usePixieStore();
-    const invoke = vi
-      .spyOn(desktop, "invoke")
-      .mockImplementation(async (route) => (route === "agent.control" ? [model] : snapshot("a1")));
+    const a = snapshot("a1");
+    a.session.id = "a";
+    a.session.path = "a.jsonl";
+    const b = snapshot("a1");
+    b.session.id = "b";
+    b.session.path = "b.jsonl";
+    let finishA!: (value: SessionSnapshot) => void;
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
+      if (route === "agent.control") return [model];
+      if (route === "pixie.send" && (input as { expectedSessionId?: string }).expectedSessionId === "a")
+        return new Promise((resolve) => {
+          finishA = resolve;
+        });
+      if (route === "pixie.switchSession") return b;
+      return a;
+    });
+    await pixie.ensure();
+
+    const sendingA = pixie.send("A is slow");
+    await vi.waitFor(() => expect(pixie.pending?.text).toBe("A is slow"));
+    await pixie.switchSession("b.jsonl");
+    expect(pixie.snapshot?.session.id).toBe("b");
+    expect(pixie.pending).toBeUndefined();
+
+    const bPending = {
+      text: "B is also running",
+      timestamp: new Date().toISOString(),
+      knownEntryIds: new Set<string>(),
+    };
+    pixie.pending = bPending;
+    finishA(a);
+    expect(await sendingA).toBe(true);
+    expect(pixie.snapshot?.session.id).toBe("b");
+    expect(pixie.pending?.text).toBe(bPending.text);
+  });
+
+  it("persists explicit composer choices before creating a conversation", async () => {
+    const pixie = usePixieStore();
+    useSettingsStore().settings = { app: {} } as SettingsBundle;
+    const saved = { app: { pixie: {} } } as SettingsBundle;
+    const writes: Array<{ patch: unknown; release: () => void }> = [];
+    const next = snapshot("a1");
+    next.session.id = "next";
+    next.runtime.model = model;
+    next.runtime.thinkingLevel = "high";
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
+      if (route === "settings.update")
+        return new Promise((resolve) =>
+          writes.push({
+            patch: input,
+            release: () => resolve(saved),
+          }),
+        );
+      if (route === "pixie.newSession") return next;
+      return snapshot("a1");
+    });
+
+    pixie.selectModel(model);
+    pixie.selectThinking("high");
+    const creating = pixie.newSession();
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(invoke.mock.calls.some(([route]) => route === "pixie.newSession")).toBe(false);
+    writes[0]!.release();
+    await vi.waitFor(() => expect(writes).toHaveLength(2));
+    writes[1]!.release();
+    await creating;
+
+    expect(writes.map(({ patch }) => patch)).toEqual([
+      { scope: "app", patch: { pixie: { lastModel: { provider: "test", id: "big" } } } },
+      { scope: "app", patch: { pixie: { lastThinkingLevel: "high" } } },
+    ]);
+    expect(invoke).toHaveBeenCalledWith("pixie.newSession");
+    expect(pixie.model).toBeUndefined();
+    expect(pixie.thinking).toBeUndefined();
+    expect(pixie.snapshot?.runtime.model).toEqual(model);
+    expect(pixie.snapshot?.runtime.thinkingLevel).toBe("high");
+  });
+
+  it("clears local overrides when opening another conversation so its saved configuration wins", async () => {
+    const pixie = usePixieStore();
+    const replacement = snapshot("a1");
+    replacement.session.id = "next";
+    replacement.runtime.model = { provider: "saved", id: "small", name: "Small" };
+    replacement.runtime.thinkingLevel = "low";
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
+      if (route === "agent.control") return [model];
+      if (route === "pixie.send") return replacement;
+      return snapshot("a1");
+    });
     await pixie.ensure();
     pixie.model = model;
     pixie.thinking = "high";
-    const replacement = snapshot("a1");
-    replacement.session.id = "next";
     pixie.onEvent({ type: "snapshot", payload: replacement });
     await pixie.send("hello");
     expect(invoke).toHaveBeenCalledWith("pixie.send", { text: "hello", expectedSessionId: "next" });
+    expect(pixie.snapshot?.runtime.model?.id).toBe("small");
+    expect(pixie.snapshot?.runtime.thinkingLevel).toBe("low");
   });
 
   it("keeps the draft verdict false and the pending turn gone when the send fails", async () => {
@@ -300,6 +387,7 @@ describe("pixie store", () => {
     });
     await pixie.ensure();
     expect(pixie.running).toBe(true);
+    invoke.mockClear();
 
     await pixie.newSession();
 

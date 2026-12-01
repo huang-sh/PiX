@@ -47,7 +47,11 @@ export default pi => {
     if (json.includes("Graph verification")) return fauxAssistantMessage("Verification complete.");
     if (json.includes("PIXIE-E2E-DELEGATE")) {
       if (state?.task) return fauxAssistantMessage("Delegated; tracking.");
-      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { newSession: true, text: "Graph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
+      if (last?.toolName === "canvas_new_session")
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: "Graph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
+      if (last?.toolName === "canvas_inspect")
+        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context, sessionName: "Graph work item" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
     }
     if (json.includes("PIXIE-E2E-INSPECT"))
       return state?.session ? fauxAssistantMessage(state.session.path)
@@ -103,14 +107,17 @@ const until = async (check, timeout = 60_000) => {
 };
 
 try {
-  // 1. A terminal turn dispatches a fresh delegation through the headless canvas.
-  const dispatch = await cli("bin/pixie.mjs", ["PIXIE-E2E-DELEGATE please"]);
+  // 1. A terminal turn explicitly requests work and independent acceptance.
+  const dispatch = await cli("bin/pixie.mjs", ["PIXIE-E2E-DELEGATE please, then independently verify the result"]);
   if (dispatch.code !== 0) throw new Error(`pixie one-shot failed: ${dispatch.stderr}`);
   if (!/Delegated/.test(dispatch.stdout)) throw new Error(`no dispatch reply: ${JSON.stringify(dispatch)}`);
   const task = await until(() => {
     const found = readJournal().find((task) => task.purpose === "Complete the item");
     return found && ["running", "settled"].includes(found.state) ? found : undefined;
   });
+  const initialEntry = JSON.parse(readFileSync(task.target.session, "utf8").split("\n")[1]);
+  if (initialEntry.type !== "session_info" || initialEntry.name !== "Graph work item")
+    throw new Error(`Dedicated session creation did not preserve its name: ${JSON.stringify(initialEntry)}`);
   // 2. The graph agent settles and the source conversation commissions verification.
   const settled = await until(() =>
     readJournal().find((entry) => entry.id === task.id && entry.notification === "delivered"),
@@ -142,7 +149,10 @@ try {
 
   // 5. Saved conversations list from the terminal, and switching repoints Pixie.
   const sessions = await cli("bin/pixie.mjs", ["sessions"]);
-  if (sessions.code !== 0 || !/● .{8}  .*(PIXIE-E2E-DELEGATE please|hello there)/.test(sessions.stdout))
+  if (
+    sessions.code !== 0 ||
+    !/● .{8}  .*(PIXIE-E2E-DELEGATE please, then independently verify the result|hello there)/.test(sessions.stdout)
+  )
     throw new Error(`pixie sessions failed: ${JSON.stringify(sessions)}`);
   const id = sessions.stdout.match(/● (.{8})/)?.[1];
   if (!id) throw new Error(`no live conversation listed: ${JSON.stringify(sessions.stdout)}`);

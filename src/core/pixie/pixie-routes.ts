@@ -33,7 +33,8 @@ export function headlessCanvasFor(conversation: SessionSnapshot, view: Pick<Pixi
       listSessions: () =>
         view.project ? (view.invoke("session.list") as Promise<SessionSummary[]>) : Promise.resolve([]),
       openSession: (path) => view.invoke("session.open", { path, projectOnly: true }) as Promise<SessionSnapshot>,
-      createSession: () => view.invoke("agent.control", { action: "newSession" }) as Promise<SessionSnapshot>,
+      createSession: (sessionName) =>
+        view.invoke("agent.control", { action: "newSession", sessionName }) as Promise<SessionSnapshot>,
       control: (path, input) => view.invoke("agent.control", input, path) as Promise<SessionSnapshot>,
     },
     path,

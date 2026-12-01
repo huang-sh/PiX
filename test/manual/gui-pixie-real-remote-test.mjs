@@ -65,7 +65,7 @@ ssh(`printf '真实远程标记行：%s\\n' '${marker}' > '${remoteWorkspace}/in
 process.once("exit", () => {
   rmSync(join(agent, "auth.json"), { force: true });
   rmSync(home, { recursive: true, force: true });
-  if (!keep) ssh(`rm -rf -- '${remoteWorkspace}'`, { timeout: 30_000 });
+  if (!keep) ssh(`rm -rf -- '${remoteWorkspace}'`, 30_000);
 });
 
 const env = { ...process.env, PIX_HOME: home, PI_CODING_AGENT_DIR: agent, PI_SKIP_VERSION_CHECK: "1" };
@@ -157,7 +157,7 @@ try {
 
   await cdp.evaluate(
     `window.pix.invoke("pixie.send", { text: ${JSON.stringify(
-      `当前画布连接的是远程服务器上的工作区。请派一个任务（模型指定 deepseek/deepseek-chat）：读取工作区根目录的 input.txt，并在报告中原样引用其中的标记行。任务结果到达后，把标记内容告诉我。`,
+      `当前画布连接的是远程服务器上的工作区。请派一个任务（模型指定 ${provider}/${model}）：读取工作区根目录的 input.txt，并在报告中原样引用其中的标记行。任务结果到达后，把标记内容告诉我。`,
     )} })`,
   );
   const task = await until(
@@ -169,13 +169,16 @@ try {
     "remote delegation to settle and be reviewed",
   );
   const view = await snapshotView(cdp);
-  results.task = { state: task.state, purpose: task.purpose.slice(0, 60), target: task.target.session };
+  results.task = {
+    state: task.state,
+    purpose: task.purpose.slice(0, 60),
+    project: task.target.project.path,
+    target: task.target.session,
+  };
   results.markerReported = view.replies.includes(marker);
   results.toolTrace = view.tools;
-  results.remoteSessionFiles = String(ssh(`ls '${remoteWorkspace}/.pi/sessions/' 2>/dev/null | head -3`).stdout)
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const sessionPath = "'" + task.target.session.replaceAll("'", "'\"'\"'") + "'";
+  results.remoteSessionPersisted = ssh(`test -f ${sessionPath}`).status === 0;
 } catch (error) {
   results.error = String(error.message ?? error);
 } finally {
@@ -187,8 +190,6 @@ try {
 
 console.log(JSON.stringify(results, null, 2));
 const ok =
-  results.markerReported === true &&
-  results.remoteSessionFiles?.length > 0 &&
-  results.task?.target.startsWith(results.remoteWorkspace);
+  results.markerReported === true && results.remoteSessionPersisted && results.task?.project === remoteWorkspace;
 console.log(ok ? "\nREAL REMOTE PIXIE: PASS" : "\nREAL REMOTE PIXIE: FAIL");
 process.exit(ok ? 0 : 1);

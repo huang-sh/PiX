@@ -230,6 +230,25 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
       pixie.prompt = prompt;
     }
     delete pixie.systemPrompt;
+    for (const key of ["sprite", "restoreLastConversation"])
+      if (pixie[key] !== undefined && typeof pixie[key] !== "boolean") delete pixie[key];
+    if (pixie.defaultModel !== undefined && (typeof pixie.defaultModel !== "string" || !pixie.defaultModel.trim()))
+      delete pixie.defaultModel;
+    const lastModel = asRecord(pixie.lastModel);
+    if (
+      !lastModel ||
+      typeof lastModel.provider !== "string" ||
+      !lastModel.provider.trim() ||
+      typeof lastModel.id !== "string" ||
+      !lastModel.id.trim()
+    )
+      delete pixie.lastModel;
+    else pixie.lastModel = { provider: lastModel.provider, id: lastModel.id };
+    if (
+      pixie.lastThinkingLevel !== undefined &&
+      (typeof pixie.lastThinkingLevel !== "string" || !pixie.lastThinkingLevel.trim())
+    )
+      delete pixie.lastThinkingLevel;
     const saved = asRecord(pixie.prompt);
     if (saved) {
       const prompt: Record<string, string> = {};

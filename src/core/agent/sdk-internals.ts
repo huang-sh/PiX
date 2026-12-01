@@ -112,6 +112,15 @@ export function toolPathUtils(): Promise<{
   return internal("./core/tools/path-utils.js");
 }
 
+/** Paths to the documentation shipped with the active SDK installation. */
+export function piPackagePaths(): Promise<{
+  getReadmePath(): string;
+  getDocsPath(): string;
+  getExamplesPath(): string;
+}> {
+  return internal("./config.js");
+}
+
 /** The section builder behind the SDK's system prompt. */
 export function systemPromptBuilder(): Promise<{
   buildSystemPromptSections(input: BuildSystemPromptOptions): Record<string, string>;

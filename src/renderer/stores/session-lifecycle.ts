@@ -26,8 +26,8 @@ interface LifecycleView {
   loadCommands(): Promise<void>;
   control<T = SessionSnapshot>(input: AgentControl): Promise<T>;
   applySnapshot(snapshot: SessionSnapshot): void;
-  applyCreate(): Promise<SessionSnapshot | null>;
-  createFresh(): Promise<SessionSnapshot | undefined>;
+  applyCreate(sessionName?: string): Promise<SessionSnapshot | null>;
+  createFresh(sessionName?: string): Promise<SessionSnapshot | undefined>;
   applyRename(path: string, name: string): Promise<void>;
   applyDeletion(path: string, sessions: SessionSummary[]): void;
   syncProject(): void;
@@ -128,8 +128,8 @@ export const lifecycleActions = {
     }
     await this.createFresh();
   },
-  async createFresh(this: LifecycleView) {
-    const snapshot = await this.applyCreate();
+  async createFresh(this: LifecycleView, sessionName?: string) {
+    const snapshot = await this.applyCreate(sessionName);
     if (!snapshot) return;
     const createdPath = snapshot.session.path;
     // Redo recreates a fresh session (a new path each time); the label from
@@ -150,13 +150,13 @@ export const lifecycleActions = {
         return true;
       },
       redo: async () => {
-        await this.applyCreate();
+        await this.applyCreate(sessionName);
         return true;
       },
     });
     return snapshot;
   },
-  async applyCreate(this: LifecycleView): Promise<SessionSnapshot | null> {
+  async applyCreate(this: LifecycleView, sessionName?: string): Promise<SessionSnapshot | null> {
     if (this.creating) return null;
     if (!useWorkspaceStore().project) {
       useNoticeStore().showNotice(i18n.global.t("notice.openProjectFirst"), "warning");
@@ -167,7 +167,10 @@ export const lifecycleActions = {
     this.loading = true;
     this.creation = { request, status: "pending" };
     try {
-      const snapshot = await this.control<SessionSnapshot>({ action: "newSession" });
+      const snapshot = await this.control<SessionSnapshot>({
+        action: "newSession",
+        ...(sessionName !== undefined ? { sessionName } : {}),
+      });
       // Only an actual session/project selection releases this creation.
       // A failed navigation may advance viewRequest while leaving this view intact.
       if (this.creation?.request !== request || project !== this.activeProjectId) return null;

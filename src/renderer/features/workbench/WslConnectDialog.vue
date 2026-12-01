@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   Check,
@@ -35,6 +35,7 @@ const emit = defineEmits<{
   connectWsl: [input: { distro: string; cwd: string; browse?: boolean }];
   connectSsh: [input: { host: string; cwd: string; browse?: boolean }];
   probeWsl: [];
+  directoryDraft: [path: string];
   browseDirectory: [path: string];
   openDirectory: [path: string];
 }>();
@@ -45,7 +46,20 @@ const mode = ref<"wsl" | "ssh">("ssh");
 const distro = ref("");
 const host = ref("");
 const path = ref("");
+const typedPathPending = ref(false);
+let typedPathTimer: ReturnType<typeof setTimeout> | undefined;
 const selectedDistro = computed(() => props.distributions.find((item) => item.name === distro.value));
+const normalizePath = (value?: string) => {
+  const trimmed = value?.trim() ?? "";
+  return trimmed === "/" ? trimmed : trimmed.replace(/\/+$/u, "");
+};
+const pathMatchesListing = computed(
+  () => Boolean(props.connectedPath) && normalizePath(path.value) === normalizePath(props.connectedPath),
+);
+const pathLoading = computed(() => typedPathPending.value || props.directoryBusy);
+const canBrowseTypedPath = computed(
+  () => Boolean(path.value.trim()) && !pathMatchesListing.value && !props.directoryBusy,
+);
 const steps = computed(() => [t("remote.step1"), t("remote.step2"), t("remote.step3"), t("remote.step4")]);
 const title = computed(
   () =>
@@ -90,14 +104,38 @@ watch(
   (connectedPath) => {
     if (!props.open || !connectedPath) return;
     path.value = connectedPath;
+    typedPathPending.value = false;
     step.value = 4;
   },
 );
 
 watch(
+  path,
+  (draft) => {
+    clearTimeout(typedPathTimer);
+    typedPathTimer = undefined;
+    const input = draft.trim();
+    if (step.value !== 4 || !props.open || !input || pathMatchesListing.value) {
+      typedPathPending.value = false;
+      return;
+    }
+    typedPathPending.value = true;
+    emit("directoryDraft", input);
+    typedPathTimer = setTimeout(() => {
+      typedPathTimer = undefined;
+      typedPathPending.value = false;
+      emit("browseDirectory", input);
+    }, 400);
+  },
+  { flush: "sync" },
+);
+
+onBeforeUnmount(() => clearTimeout(typedPathTimer));
+
+watch(
   () => [props.error, props.busy] as const,
   ([error, busy]) => {
-    if (error && !busy) step.value = props.connectedPath ? 4 : 2;
+    if (error && !busy) step.value = step.value === 4 || props.connectedPath ? 4 : 2;
   },
 );
 
@@ -117,21 +155,28 @@ function connect() {
     });
 }
 
+function browse(path: string) {
+  clearTimeout(typedPathTimer);
+  typedPathTimer = undefined;
+  typedPathPending.value = false;
+  emit("browseDirectory", path);
+}
+
 function enterDirectory(node: FileNode) {
   path.value = node.path;
-  emit("browseDirectory", node.path);
+  browse(node.path);
 }
 
 function parentDirectory() {
   const current = path.value.replace(/\/+$/u, "");
   const parent = current.slice(0, current.lastIndexOf("/")) || "/";
   path.value = parent;
-  emit("browseDirectory", parent);
+  browse(parent);
 }
 
 function browseTypedPath() {
   const input = path.value.trim();
-  if (input) emit("browseDirectory", input);
+  if (input) browse(input);
 }
 
 function finish() {
@@ -299,28 +344,36 @@ function previous() {
               <span>{{ t("remote.remoteDirectory") }}</span>
               <div class="remote-path-row">
                 <input v-model="path" data-wsl-path autocomplete="off" @keydown.enter.prevent="browseTypedPath" />
-                <Button type="button" variant="outline" :disabled="directoryBusy" @click="browseTypedPath">
+                <Button
+                  data-action="remote-browse-directory"
+                  type="button"
+                  variant="outline"
+                  :disabled="!canBrowseTypedPath"
+                  @click="browseTypedPath"
+                >
                   <LoaderCircle v-if="directoryBusy" class="remote-inline-spinner" :size="15" />
                   {{ directoryBusy ? t("remote.loading") : t("common.go") }}
                 </Button>
               </div>
               <small>{{ t("remote.selectFolderHint") }}</small>
             </label>
-            <div class="remote-folder-list">
-              <button v-if="path !== '/'" type="button" :disabled="directoryBusy" @click="parentDirectory">
-                <Folder :size="17" /><span>..</span><small>{{ t("remote.parentDirectory") }}</small>
-              </button>
-              <button
-                v-for="node in directories"
-                :key="node.path"
-                type="button"
-                :disabled="directoryBusy"
-                @click="enterDirectory(node)"
-              >
-                <Folder :size="17" /><span>{{ node.name }}</span
-                ><ChevronRight :size="15" />
-              </button>
-              <p v-if="!directoryBusy && !directories.length" class="remote-empty">{{ t("remote.noFolders") }}</p>
+            <div class="remote-folder-list" :aria-busy="pathLoading">
+              <template v-if="pathMatchesListing">
+                <button v-if="path !== '/'" type="button" :disabled="pathLoading" @click="parentDirectory">
+                  <Folder :size="17" /><span>..</span><small>{{ t("remote.parentDirectory") }}</small>
+                </button>
+                <button
+                  v-for="node in directories"
+                  :key="node.path"
+                  type="button"
+                  :disabled="pathLoading"
+                  @click="enterDirectory(node)"
+                >
+                  <Folder :size="17" /><span>{{ node.name }}</span
+                  ><ChevronRight :size="15" />
+                </button>
+                <p v-if="!pathLoading && !directories.length" class="remote-empty">{{ t("remote.noFolders") }}</p>
+              </template>
             </div>
           </div>
 
@@ -331,7 +384,14 @@ function previous() {
           <Button v-if="step === 1" variant="ghost" type="button" @click="emit('close')">{{
             t("common.cancel")
           }}</Button>
-          <Button v-else-if="step !== 3" variant="outline" type="button" :disabled="busy" @click="previous">
+          <Button
+            v-else-if="step !== 3"
+            data-action="remote-back"
+            variant="outline"
+            type="button"
+            :disabled="busy"
+            @click="previous"
+          >
             <ChevronLeft :size="15" /> {{ t("common.back") }}
           </Button>
           <Button v-else data-action="remote-cancel" variant="outline" type="button" @click="emit('close')">{{
@@ -356,7 +416,7 @@ function previous() {
             data-action="remote-open-folder"
             class="remote-primary"
             type="button"
-            :disabled="busy || !path.trim()"
+            :disabled="busy || pathLoading || !path.trim() || !pathMatchesListing"
             @click="finish"
             >{{ t("remote.openFolder") }}</Button
           >

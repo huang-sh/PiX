@@ -132,7 +132,6 @@ function delegationKey(command: CanvasCommand, sourceId: string, project: string
         command.modelId,
         command.thinkingLevel,
         command.branch ?? false,
-        ...(command.newSession ? ["newSession"] : []),
         ...(command.completion === "notify" ? ["notify"] : []),
       ]),
     )
@@ -426,11 +425,6 @@ export class PixieTasks {
     this.onChanged?.(conversation);
   }
 
-  existingIndependent(command: CanvasCommand, source: PixieTaskSource, project: string) {
-    const key = delegationKey(command, source.id, project, null);
-    return [...this.tasks.values()].find((task) => task.key === key && task.state !== "cancelled");
-  }
-
   async delegate(command: CanvasCommand, source: PixieTaskSource, target: PixieTaskTarget, parentTaskId?: string) {
     if (this.persistenceError) throw this.persistenceError;
     if (!command.text?.trim() || !command.acceptance?.trim())
@@ -439,12 +433,7 @@ export class PixieTasks {
     if (command.promptOverride)
       throw new Error("Use a task's model options or include persona instructions in its text");
     // Tool argument order and a refreshed canvas context must not change admission identity.
-    const key = delegationKey(
-      command,
-      parentTaskId ?? source.id,
-      projectId(target.project),
-      command.newSession ? null : target.session,
-    );
+    const key = delegationKey(command, parentTaskId ?? source.id, projectId(target.project), target.session);
     // A cancelled delegation is dead intent: the same command must be able to
     // start fresh work. Live and uncertain keys still dedup retries.
     const previous = [...this.tasks.values()].find((task) => task.key === key && task.state !== "cancelled");
@@ -465,7 +454,7 @@ export class PixieTasks {
       (snapshot.projection.nodes.length || snapshot.graph.runs.some((run) => run.status === "running"))
     )
       throw new Error(
-        "This session already has a root or a running prompt. For an independent task, pass newSession=true; for a continuation, specify its parent nodeId.",
+        "This session already has a root or a running prompt. For independent work, call canvas_new_session first; for a continuation, specify its parent nodeId.",
       );
     if (command.nodeId !== null) {
       const parent = snapshot.projection.nodes.find((node) => node.id === command.nodeId);
@@ -475,7 +464,10 @@ export class PixieTasks {
             ? "Unknown parent nodeId in this archive. Read node_id from its interval page, or trace the source entry to its user message and use turn:<user entry id>."
             : "Unknown parent nodeId; inspect the session for an exact ID",
         );
-      if (parent.forkable === false) throw new Error("Choose a parent node that is not running");
+      if (parent.forkable === false)
+        throw new Error(
+          "The target node is still running. For independent work, call canvas_new_session and delegate with its context. For a related parallel branch, choose a settled node. To continue the running task, wait for it to settle or use canvas_follow_up for additional details.",
+        );
     }
     const id = `pixie-task-${randomUUID()}`,
       now = new Date().toISOString();
@@ -913,7 +905,13 @@ export function taskResult(task: PixieTask, output: unknown) {
     acceptance: task.acceptance,
     report: reply?.text ?? "",
     unavailable: reply?.unavailable,
-    task: { id: task.id, state: task.state, revision: task.revision, error: task.error },
+    task: {
+      id: task.id,
+      parentTaskId: task.parentTaskId,
+      state: task.state,
+      revision: task.revision,
+      error: task.error,
+    },
   };
 }
 export function taskEventId(task: PixieTask) {

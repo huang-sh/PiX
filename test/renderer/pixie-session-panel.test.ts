@@ -108,7 +108,7 @@ it("lists the project's conversations with pinned ones on top and other projects
   expect(rows(wrapper)[1]!.attributes("aria-current")).toBe("true");
 });
 
-it("keeps archived conversations out of the list until asked, except the open one", async () => {
+it("keeps archived conversations out of the list except for the open one", async () => {
   const { wrapper, pixie } = await panel([
     row("archived", { archived: true, modified: "2026-11-05T00:00:00Z" }),
     row("open", { archived: true, modified: "2026-11-02T00:00:00Z" }),
@@ -117,15 +117,9 @@ it("keeps archived conversations out of the list until asked, except the open on
   pixie.applySnapshot(conversation("open"));
   await flushPromises();
   expect(ids(wrapper)).toEqual(["recent", "open"]);
-  expect(rows(wrapper)[1]!.get(".archived-tag").text()).toBe("Archived");
-
-  const toggle = wrapper.get('[data-action="pixie-show-archived"]');
-  expect(toggle.text()).toBe("Show archived");
-  expect(toggle.attributes("aria-pressed")).toBe("false");
-  await toggle.trigger("click");
-  expect(ids(wrapper)).toEqual(["archived", "recent", "open"]);
-  expect(toggle.text()).toBe("Hide archived");
-  expect(toggle.attributes("aria-pressed")).toBe("true");
+  expect(rows(wrapper)[1]!.get(".conversation-title").text()).toBe("open prompt");
+  expect(wrapper.find('[data-action="pixie-show-archived"]').exists()).toBe(false);
+  expect(wrapper.find(".conversation-footer").exists()).toBe(false);
 });
 
 it("shows task status without a task count and marks which conversation is answering", async () => {
@@ -151,13 +145,16 @@ it("shows task status without a task count and marks which conversation is answe
   expect(quiet.get("time").text()).toBe(i18n.global.t("time.now"));
   expect(wrapper.find(".conversation-running").exists()).toBe(false);
 
-  // While Pixie answers, its own row shows that and the others wait.
+  // While Pixie answers, its own row shows that and other conversations remain selectable.
   pixie.applySnapshot(conversation("failed", { isStreaming: true }));
   await flushPromises();
   expect(byId("failed").get(".conversation-running").exists()).toBe(true);
   expect(byId("failed").attributes("disabled")).toBeUndefined();
   expect(byId("failed").attributes("aria-current")).toBe("true");
-  for (const id of ["running", "single", "quiet"]) expect(byId(id).attributes("disabled")).toBeDefined();
+  for (const id of ["running", "single", "quiet"]) expect(byId(id).attributes("disabled")).toBeUndefined();
+  const switchSession = vi.spyOn(pixie, "switchSession").mockResolvedValue();
+  await byId("quiet").trigger("click");
+  expect(switchSession).toHaveBeenCalledWith("/sessions/quiet.jsonl");
 });
 
 it("renames, pins, archives, reveals, copies and deletes from a row's context menu", async () => {

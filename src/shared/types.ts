@@ -535,8 +535,12 @@ export interface PixieSettings {
   sprite?: boolean;
   /** False boots a fresh conversation each launch instead of restoring the latest. */
   restoreLastConversation?: boolean;
-  /** "provider/modelId" applied to new conversations; unset follows the Pi profile default. */
+  /** "provider/modelId" applied until the Pixie composer has an explicit model choice. */
   defaultModel?: string;
+  /** Last explicit Pixie composer model; fresh conversations reuse it. */
+  lastModel?: { provider: string; id: string };
+  /** Last explicit Pixie composer thinking choice; fresh conversations reuse it. */
+  lastThinkingLevel?: string;
   /** Fully customizable prompt, like the agent prompt customization. */
   prompt?: PixiePromptCustomization;
 }
@@ -662,7 +666,8 @@ interface DesktopEventPayloads {
     | { type: "snapshot"; payload: SessionSnapshot }
     | { type: "notice"; payload: { level: string; message: string } }
     | { type: "delegation"; payload: { conversationId: string; destination: DelegationDestination } }
-    | { type: "tasksChanged"; payload: { conversationId: string } };
+    | { type: "tasksChanged"; payload: { conversationId: string } }
+    | { type: "sessionsChanged"; payload: { conversationId: string } };
   "canvas.request": { id: string; command: import("./pixie-tools.js").CanvasCommand };
   shell: { id: string; chunk: string };
   terminal: TerminalEvent;

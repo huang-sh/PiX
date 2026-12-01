@@ -48,6 +48,7 @@ export function useWorkspaceConnection() {
   const remoteDirectoryBusy = ref(false);
   const hostRecovery = ref<HostConnectionState | null>(null);
   const hostBusy = ref(false);
+  let remoteDirectoryRequest = 0;
   let hostStatusRequest = 0;
 
   function applyLanguage(bundle: SettingsBundle) {
@@ -175,8 +176,10 @@ export function useWorkspaceConnection() {
     wslBusy.value = false;
     wslError.value = "";
     remoteStages.value = [];
+    ++remoteDirectoryRequest;
     remoteBrowseRoot.value = "";
     remoteDirectories.value = [];
+    remoteDirectoryBusy.value = false;
     sshLoading.value = true;
     wslNamesLoading.value = true;
     desktop
@@ -218,7 +221,11 @@ export function useWorkspaceConnection() {
   async function connectSsh(input: { host: string; cwd: string; browse?: boolean }) {
     const request = ++session.viewRequest;
     const attempt = ++remoteUiAttempt;
+    ++remoteDirectoryRequest;
     remoteStages.value = [];
+    remoteBrowseRoot.value = "";
+    remoteDirectories.value = [];
+    remoteDirectoryBusy.value = false;
     wslBusy.value = true;
     wslError.value = "";
     try {
@@ -245,7 +252,11 @@ export function useWorkspaceConnection() {
   async function connectWsl(input: { distro: string; cwd: string; browse?: boolean }) {
     const request = ++session.viewRequest;
     const attempt = ++remoteUiAttempt;
+    ++remoteDirectoryRequest;
     remoteStages.value = [];
+    remoteBrowseRoot.value = "";
+    remoteDirectories.value = [];
+    remoteDirectoryBusy.value = false;
     wslBusy.value = true;
     wslError.value = "";
     try {
@@ -269,26 +280,40 @@ export function useWorkspaceConnection() {
     }
   }
 
+  function draftRemoteDirectory(_path?: string) {
+    ++remoteDirectoryRequest;
+    remoteBrowseRoot.value = "";
+    remoteDirectories.value = [];
+    remoteDirectoryBusy.value = false;
+    wslError.value = "";
+  }
+
   async function browseRemoteDirectory(path: string) {
     const attempt = remoteUiAttempt;
+    const request = ++remoteDirectoryRequest;
     remoteDirectoryBusy.value = true;
+    remoteBrowseRoot.value = "";
+    remoteDirectories.value = [];
     wslError.value = "";
     try {
       const listing = await desktop.invoke("remote.directories", { path });
-      if (attempt !== remoteUiAttempt) return;
+      if (attempt !== remoteUiAttempt || request !== remoteDirectoryRequest) return;
       remoteBrowseRoot.value = listing.path;
       remoteDirectories.value = listing.entries;
     } catch (error) {
-      if (attempt !== remoteUiAttempt) return;
+      if (attempt !== remoteUiAttempt || request !== remoteDirectoryRequest) return;
       wslError.value = error instanceof Error ? error.message : String(error);
     } finally {
-      if (attempt === remoteUiAttempt) remoteDirectoryBusy.value = false;
+      if (attempt === remoteUiAttempt && request === remoteDirectoryRequest) remoteDirectoryBusy.value = false;
     }
   }
 
   async function openRemoteDirectory(path: string) {
     const request = ++session.viewRequest;
     const attempt = remoteUiAttempt;
+    ++remoteDirectoryRequest;
+    remoteDirectoryBusy.value = false;
+    remoteDirectories.value = [];
     wslBusy.value = true;
     wslError.value = "";
     try {
@@ -310,6 +335,7 @@ export function useWorkspaceConnection() {
 
   async function resetRemoteConnection() {
     ++remoteUiAttempt;
+    ++remoteDirectoryRequest;
     wslBusy.value = true;
     wslError.value = "";
     try {
@@ -468,6 +494,7 @@ export function useWorkspaceConnection() {
     probeWslHomes,
     connectSsh,
     connectWsl,
+    draftRemoteDirectory,
     browseRemoteDirectory,
     openRemoteDirectory,
     resetRemoteConnection,

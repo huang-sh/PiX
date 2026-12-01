@@ -290,11 +290,13 @@ watch(
 
 // --- Composer ----------------------------------------------------------------
 function selectModel(model: RuntimeModel) {
-  pixie.model = model;
+  pixie.selectModel(model);
+  // A model-driven clamp is local, like the graph composer: only explicit
+  // thinking-menu picks replace the remembered thinking preference.
   if (model.reasoning === false) pixie.thinking = "off";
 }
 function setThinking(level: string, explicit: boolean) {
-  if (explicit) pixie.thinking = level;
+  if (explicit) pixie.selectThinking(level);
 }
 // The prompt itself runs in the background: the composer stays editable for
 // the next draft while the live activity carries the stream. A failed send

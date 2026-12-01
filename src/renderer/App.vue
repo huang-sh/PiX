@@ -63,6 +63,7 @@ const {
   probeWslHomes,
   connectSsh,
   connectWsl,
+  draftRemoteDirectory,
   browseRemoteDirectory,
   openRemoteDirectory,
   resetRemoteConnection,
@@ -472,6 +473,7 @@ onBeforeUnmount(() => {
     :stages="remoteStages"
     @close="closeRemoteDialog"
     @back="resetRemoteConnection"
+    @directory-draft="draftRemoteDirectory"
     @browse-directory="browseRemoteDirectory"
     @open-directory="openRemoteDirectory"
     @connect-wsl="connectWsl"

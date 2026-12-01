@@ -44,7 +44,11 @@ export default pi => {
       : undefined;
     if (json.includes("PIXIE-GUI-FLOW")) {
       if (state?.task) { taskId = state.task.id; return fauxAssistantMessage("GUI delegation dispatched."); }
-      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { newSession: true, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
+      if (last?.toolName === "canvas_new_session")
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
+      if (last?.toolName === "canvas_inspect")
+        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context, sessionName: "Canvas delegation" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
     }
     if (json.includes("PIXIE-CLI-FLOW")) {
       if (state?.output) {
@@ -161,6 +165,8 @@ try {
     "GUI delegation to settle and be reviewed",
   );
   results.guiDispatch = { state: guiTask.state, notification: guiTask.notification };
+  const initialEntry = JSON.parse(readFileSync(guiTask.target.session, "utf8").split("\n")[1]);
+  results.namedAtCreation = initialEntry.type === "session_info" && initialEntry.name === "Canvas delegation";
 
   // --- CLI surface: headless continuation of the SAME task line --------------
   const cliRun = await cli(["PIXIE-CLI-FLOW continue the shared line"]);
@@ -232,6 +238,7 @@ console.log(JSON.stringify(results, null, 2));
 const ok =
   results.guiDispatch.state === "settled" &&
   results.guiDispatch.notification === "delivered" &&
+  results.namedAtCreation &&
   results.cliSentinelEchoed &&
   results.cliLineage.parentFromGui &&
   results.cliLineage.childState === "settled" &&

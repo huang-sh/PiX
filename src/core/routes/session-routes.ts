@@ -61,6 +61,7 @@ type SessionView = Pick<
   | "files"
   | "host"
   | "platform"
+  | "pixie"
   | "pool"
   | "progress"
   | "project"
@@ -259,7 +260,7 @@ export function createSessionRoutes(view: SessionView) {
         files.dir,
         // Canonicalize through the session files service so junctioned and
         // symlinked projects key and look up the same entry.
-        async () => files.managed(await view.projectRuntime.createSessionFile()),
+        async () => files.managed(await view.projectRuntime.createSessionFile(input.sessionName)),
       );
       return { result, entry: view.registry.entry((result as SessionSnapshot).session.path) };
     }
@@ -330,13 +331,18 @@ export function createSessionRoutes(view: SessionView) {
       const current = view.current?.session.path === v.session ? view.current : undefined;
       const entry = current ? view.activeEntry() : view.entryFor(v.session)?.entry;
       const snapshot = current ?? (entry ? view.registry.snapshotOf(entry) : undefined);
-      if (!snapshot) throw new Error("Image unavailable; reopen the session and try again");
-      if (v.epoch && snapshot.graph?.epoch !== v.epoch) throw new Error("Session changed; reopen the image");
-      // The snapshot's entries are a bounded window; the runtime holds the rest.
-      let record = entry?.runtime?.entryById(v.entryId) ?? snapshot.entries.find((item) => item.id === v.entryId);
-      if (!record && current && view.remoteClient) record = await remoteImageEntry(snapshot, v.entryId);
-      const message = record?.message as { content?: unknown } | undefined;
-      const image = Array.isArray(message?.content) ? message.content[v.index] : undefined;
+      let image: unknown;
+      if (snapshot) {
+        if (v.epoch && snapshot.graph?.epoch !== v.epoch) throw new Error("Session changed; reopen the image");
+        // The snapshot's entries are a bounded window; the runtime holds the rest.
+        let record = entry?.runtime?.entryById(v.entryId) ?? snapshot.entries.find((item) => item.id === v.entryId);
+        if (!record && current && view.remoteClient) record = await remoteImageEntry(snapshot, v.entryId);
+        const message = record?.message as { content?: unknown } | undefined;
+        image = Array.isArray(message?.content) ? message.content[v.index] : undefined;
+      } else {
+        // Pixie's conversation worker is intentionally separate from the graph-session registry.
+        image = await view.pixie.image(v);
+      }
       if (!isPromptImage(image)) throw new Error("Image unavailable; reopen the session and try again");
       if (
         v.digest &&

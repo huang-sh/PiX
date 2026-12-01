@@ -13,6 +13,7 @@ import { deliversPendingTurn } from "../../shared/session";
 import { desktop } from "../api";
 import type { ComposerDraft } from "../lib/composer-submission";
 import { useLayoutStore } from "./layout";
+import { useSettingsStore } from "./settings";
 
 // The chat panel registers its DOM handle here: focus moves and the
 // focus-state check behind Ctrl+E belong to whichever panel is mounted, while
@@ -46,8 +47,6 @@ export const usePixieStore = defineStore("pixie", {
     sessionsRequest: 0,
     /** Listing failure, kept in the sidebar so the conversation stays usable. */
     sessionsError: "",
-    /** Archived conversations rejoin the sidebar while this is on. */
-    showArchived: false,
     activity: undefined as AgentActivity | undefined,
     /** Optimistic user turn, shown until the send reply carries the real entry. */
     pending: undefined as
@@ -57,6 +56,9 @@ export const usePixieStore = defineStore("pixie", {
     /** Local model/thinking overrides; undefined follows the session's own. */
     model: undefined as RuntimeModel | null | undefined,
     thinking: undefined as string | undefined,
+    /** Serialized app-settings write for the last explicit composer choices. */
+    preferenceFlight: undefined as Promise<void> | undefined,
+    preferenceError: "",
     error: "",
     /** Single-flight init promise: a fresh store instance starts a fresh flight. */
     initFlight: undefined as Promise<void> | undefined,
@@ -112,6 +114,30 @@ export const usePixieStore = defineStore("pixie", {
     async loadModels() {
       this.models = await desktop.invoke<RuntimeModel[]>("agent.control", { action: "getModels" });
     },
+    savePreference(patch: Record<string, unknown>) {
+      const previous = this.preferenceFlight;
+      const flight = (previous ? previous.catch(() => {}) : Promise.resolve())
+        .then(async () => {
+          await useSettingsStore().update("app", { pixie: patch });
+          this.preferenceError = "";
+        })
+        .catch((error) => {
+          this.preferenceError = error instanceof Error ? error.message : String(error);
+          this.error = this.preferenceError;
+        });
+      const settled = flight.finally(() => {
+        if (this.preferenceFlight === settled) this.preferenceFlight = undefined;
+      });
+      this.preferenceFlight = settled;
+    },
+    selectModel(model: RuntimeModel) {
+      this.model = model;
+      this.savePreference({ lastModel: { provider: model.provider, id: model.id } });
+    },
+    selectThinking(level: string) {
+      this.thinking = level;
+      this.savePreference({ lastThinkingLevel: level });
+    },
     async loadTasks() {
       const conversationId = this.snapshot?.session.id;
       if (!conversationId) return;
@@ -140,6 +166,7 @@ export const usePixieStore = defineStore("pixie", {
       snapshot.projection = markRaw(snapshot.projection);
       if (this.snapshot?.session.id !== snapshot.session.id) {
         if (this.snapshot) useLayoutStore().setPixiePreviewOpen(false);
+        this.pending = undefined;
         this.model = undefined;
         this.thinking = undefined;
         this.activity = undefined;
@@ -172,12 +199,13 @@ export const usePixieStore = defineStore("pixie", {
       if (!this.snapshot) await this.ensure();
       if (!this.snapshot || this.running) return false;
       const expectedSessionId = this.snapshot.session.id;
-      this.pending = {
+      const pending = {
         text,
         images: images?.length ? images : undefined,
         timestamp: new Date().toISOString(),
         knownEntryIds: new Set(this.snapshot.entries.map((entry) => entry.id)),
       };
+      this.pending = pending;
       try {
         const snapshot = await desktop.invoke("pixie.send", {
           text,
@@ -187,17 +215,21 @@ export const usePixieStore = defineStore("pixie", {
           ...(this.thinking ? { thinkingLevel: this.thinking } : {}),
         });
         if (this.snapshot.session.id === expectedSessionId) this.applySnapshot(snapshot);
-        // The reply closes the turn: it supersedes the optimistic message even
-        // if the projection match above somehow missed the entry.
-        this.pending = undefined;
-        this.retireSettledActivity();
-        this.error = "";
+        // The reply closes this conversation's turn. A different conversation
+        // may have started its own send while this request was in the background.
+        if (this.snapshot.session.id === expectedSessionId) {
+          this.pending = undefined;
+          this.retireSettledActivity();
+          this.error = "";
+        }
         return true;
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
-        // PromptComposer restores the draft on a failed submit; the pending
-        // turn must go with it or the card would show a message never sent.
-        this.pending = undefined;
+        if (this.snapshot?.session.id === expectedSessionId) {
+          this.error = error instanceof Error ? error.message : String(error);
+          // PromptComposer restores the draft on a failed submit; the pending
+          // turn must go with it or the card would show a message never sent.
+          this.pending = undefined;
+        }
         return false;
       }
     },
@@ -211,6 +243,8 @@ export const usePixieStore = defineStore("pixie", {
     async newSession() {
       if (this.running) return;
       try {
+        await this.preferenceFlight;
+        if (this.preferenceError) return;
         this.applySnapshot(await desktop.invoke("pixie.newSession"));
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
@@ -232,7 +266,6 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async switchSession(path: string) {
-      if (this.running) return;
       try {
         this.applySnapshot(await desktop.invoke("pixie.switchSession", { path }));
       } catch (error) {

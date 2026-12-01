@@ -62,15 +62,16 @@ it("creates a fresh session for Pixie while another empty session is visible", a
   const session = setup();
   session.applySnapshot(snapshot("empty.jsonl"));
   const created = snapshot("new.jsonl");
+  created.session.name = "Login audit";
   const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
     if (route === "agent.control") return created;
     if (route === "session.list") return [snapshot("empty.jsonl").session, created.session];
     return [];
   });
 
-  expect((await session.createFresh())?.session.path).toBe(created.session.path);
+  expect((await session.createFresh("Login audit"))?.session).toEqual(created.session);
   expect(session.current?.session.path).toBe(created.session.path);
-  expect(invoke).toHaveBeenCalledWith("agent.control", { action: "newSession" });
+  expect(invoke).toHaveBeenCalledWith("agent.control", { action: "newSession", sessionName: "Login audit" });
   expect(invoke).not.toHaveBeenCalledWith("session.open", expect.anything());
 });
 

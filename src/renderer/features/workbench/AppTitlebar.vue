@@ -3,7 +3,6 @@ import { ChevronDown, Folder, MessageSquare, MonitorUp, PanelLeft, PanelRight, U
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
-import GitBranchPicker from "../../components/GitBranchPicker.vue";
 import { useLayoutStore } from "../../stores/layout";
 import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
@@ -116,7 +115,6 @@ function disconnectRemote() {
 
     <div class="app-titlebar-side app-titlebar-right">
       <template v-if="layout.screen === 'workbench'">
-        <GitBranchPicker />
         <Button
           v-if="layout.mode === 'canvas'"
           data-action="navigator-panel"

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { composePixieSystemPrompt, PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../src/shared/pixie-prompt.js";
 import { SettingsService } from "../src/core/settings.js";
+import { piPackagePaths } from "../src/core/agent/sdk-internals.js";
+import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import type { PixiePromptCustomization } from "../src/shared/types.js";
 
@@ -60,13 +62,33 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
 test("the default prompt includes SDK-style tool, rules and docs tags and uses archive IDs", () => {
   const text = composePixieSystemPrompt();
   assert.ok(text.startsWith(PIXIE_IDENTITY));
+  assert.match(text, /review delegated evidence before\s+relying on results/);
+  assert.doesNotMatch(text, /coordinate independent verification/);
+  assert.doesNotMatch(text, /self[- ]check/i);
   assert.deepEqual(text.match(/<(tools|rules|docs)>/g), ["<tools>", "<rules>", "<docs>"]);
-  assert.match(text, /<tools>\n- read: [\s\S]+- canvas_delegate: [\s\S]+<\/tools>/);
+  assert.match(text, /<tools>\n- read: [\s\S]+- canvas_delegate: [\s\S]+- canvas_new_session: [\s\S]+<\/tools>/);
   assert.ok(text.includes(`<rules>\n${PIXIE_RULES}\n</rules>`));
   assert.match(text, /pass sessionId and\s+the exact nodeId from session_id and node_id/);
-  assert.match(text, /canvas_delegate with the completed work's taskId and\s+branch=true/);
-  assert.match(text, /same Canvas session\. Keep automatic follow-up in this Pixie conversation\./);
-  assert.match(text, /sufficient evidence needs no\s+additional verification branch/);
+  assert.match(text, /Use canvas_steer only when the user explicitly asks to redirect\s+that running task/);
+  assert.match(text, /A delegation error does\s+not authorize steering/);
+  assert.match(text, /canvas_new_session with that\s+context and a short sessionName/);
+  assert.match(text, /Delegate only after\s+creation succeeds, using the returned context/);
+  assert.match(text, /Review delegated results against the user's goal/);
+  assert.match(text, /simple,\s+low-risk work directly when the evidence is sufficient/);
+  assert.match(text, /Routine translation, text editing, straightforward\s+factual lookup/);
+  assert.match(text, /local commit of already accepted changes normally\s+qualify/);
+  assert.match(text, /changes are substantial or high-risk/);
+  assert.match(text, /material uncertainty or conflicts/);
+  assert.match(text, /user explicitly asks\s+for it/);
+  assert.match(text, /When needed, call canvas_delegate with the completed work's taskId\s+and branch=true/);
+  assert.match(text, /same Canvas\s+session\. Keep automatic follow-up in this Pixie conversation\./);
+  assert.match(text, /evidence may come from the original worker/);
+  assert.match(text, /Keep verification proportional and reuse applicable existing evidence/);
+  assert.doesNotMatch(text, /Before presenting delegated work as correct or complete/);
+  assert.doesNotMatch(text, /newSession=true/);
+  assert.match(text, /sufficient\s+evidence needs no additional verification branch/);
+  assert.match(text, /actual running interface or exercise that\s+path in a GUI test/);
+  assert.match(text, /fork again from the corrected result/);
   assert.ok(text.endsWith(`<docs>\n${PIXIE_DOCS}\n</docs>`));
   assert.doesNotMatch(text, /<(cwd|skills|project_context|project_host|project_memory)>/);
 });
@@ -83,7 +105,27 @@ test("the default prompt states the coordination lifecycle once without changing
     "Do not describe a plan or ongoing activity as",
   ];
   for (const rule of rules) assert.equal(countOccurrences(text, rule), 1, `expected one copy of: ${rule}`);
+  assert.doesNotMatch(text, /Separate\s+deliverables get separate Canvas sessions by default/);
   assert.doesNotMatch(text, /execution order (?:changes|determines) task ownership/i);
+});
+
+test("runtime defaults use the SDK's host paths without duplicating docs", async () => {
+  const { getReadmePath, getDocsPath, getExamplesPath } = await piPackagePaths();
+  const text = await composeRuntimePixieSystemPrompt();
+  assert.ok(text.includes(PIXIE_DOCS));
+  assert.ok(text.includes(`- Main documentation: ${getReadmePath()}`));
+  assert.ok(text.includes(`- Additional docs: ${getDocsPath()}`));
+  assert.ok(text.includes(`- Examples: ${getExamplesPath()}`));
+  assert.equal(countOccurrences(text, "<docs>"), 1);
+  assert.equal(countOccurrences(text, "</docs>"), 1);
+
+  const customDocs = await composeRuntimePixieSystemPrompt({ docs: "Project notes here." });
+  assert.ok(customDocs.includes("<docs>\nProject notes here.\n</docs>"));
+  assert.ok(!customDocs.includes(getReadmePath()));
+  assert.equal(countOccurrences(customDocs, "<docs>"), 1);
+
+  const full = "A complete custom prompt.";
+  assert.equal(await composeRuntimePixieSystemPrompt({ full }), full);
 });
 
 test("custom identity, rules and docs replace the coordination defaults", () => {
@@ -129,7 +171,7 @@ test("full replacement is verbatim; a blank full falls back to the sections", ()
   assert.ok(fallback.includes("<tools>"));
 });
 
-test("promptPreview prefers the caller's draft and falls back to saved settings", () => {
+test("promptPreview prefers the caller's draft and falls back to saved settings", async () => {
   const home = mkdtempSync(join(tmpdir(), "pix-pixie-preview-"));
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
@@ -139,8 +181,8 @@ test("promptPreview prefers the caller's draft and falls back to saved settings"
       () => {},
       () => ({ prompt: saved }),
     );
-    assert.ok(pixie.promptPreview().includes("Saved identity."));
-    assert.equal(pixie.promptPreview({ full: "Draft full text." }), "Draft full text.");
+    assert.ok((await pixie.promptPreview()).includes("Saved identity."));
+    assert.equal(await pixie.promptPreview({ full: "Draft full text." }), "Draft full text.");
   } finally {
     if (previous === undefined) delete process.env.PIX_HOME;
     else process.env.PIX_HOME = previous;

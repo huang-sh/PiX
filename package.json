@@ -41,6 +41,7 @@
     "test:gui:chat-switch": "npm run build && node test/gui-session-chat-switch.mjs",
     "test:gui:wsl": "node scripts/install-wsl-server.mjs && npm run build && node test/gui-test.mjs --wsl",
     "test:gui:ssh": "npm run build && node test/gui-test.mjs --ssh",
+    "test:gui:remote-directory": "npm run build && node test/gui-remote-directory-test.mjs",
     "test:scenarios": "npm run test:cli && npm run test:cli:pixie && npm run test:summary:surfaces && npm run test:gui:navigator && npm run test:gui:changes && npm run test:gui:links && npm run test:gui:slash && npm run test:gui:toast && npm run test:gui:terminal && npm run test:gui:typography && npm run test:gui:usage && npm run test:gui:pixie && npm run test:gui:pixie:dual && npm run test:gui:stop && npm run test:gui:chat-switch && npm run test:gui:quit && npm run test:gui:install",
     "verify": "npm run lint && npm run format:check && npm run typecheck && npm test && npm run test:pi && npm run test:gui && npm run test:scenarios",
     "dist": "npm run build && electron-builder --win",

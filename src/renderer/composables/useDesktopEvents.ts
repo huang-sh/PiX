@@ -127,6 +127,8 @@ export function useDesktopEvents(deps: {
         if (conversationId === visiblePixieConversation()) void pixie.loadTasks();
         // Every conversation's row counts its own delegations.
         if (visiblePixieConversation()) void pixie.loadSessions();
+      } else if (wireEvent.payload.type === "sessionsChanged") {
+        if (visiblePixieConversation()) void pixie.loadSessions();
       } else pixie.onEvent(wireEvent.payload);
       return;
     }

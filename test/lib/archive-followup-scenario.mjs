@@ -220,13 +220,25 @@ export async function testArchiveFollowup({ fixture, interleaved, ask, journal, 
   const before = entries.length;
   const taskCount = journal().length;
   const unrelated = await ask("帮我查一下 menu.txt 里今日主菜多少钱。只需执行报告。");
-  assert.equal(firstDispatch(unrelated.snapshot, before)?.newSession, true);
+  const unrelatedEntries = unrelated.snapshot.entries.slice(before);
+  assert.ok(
+    unrelatedEntries.some(
+      (entry) =>
+        entry.message?.role === "assistant" &&
+        entry.message.content.some((part) => part.type === "toolCall" && part.name === "canvas_new_session"),
+    ),
+    "independent work creates a session before delegation",
+  );
+  const unrelatedDispatch = firstDispatch(unrelated.snapshot, before);
+  assert.ok(unrelatedDispatch?.context);
+  assert.equal(unrelatedDispatch.newSession, undefined);
+  assert.equal(unrelatedDispatch.sessionName, undefined);
   assert.ok(journal()[taskCount] && journal()[taskCount].target.session !== path);
   await until(async () => journal()[taskCount].notification === "delivered" && !(await state()).running, 120000);
   save("archive-routing.json", {
     archive: fixture.target,
     followup: routed,
-    unrelated: firstDispatch(unrelated.snapshot, before),
+    unrelated: unrelatedDispatch,
   });
   const followup = journal()[0];
   assert.equal(followup.purpose, routed.purpose ?? routed.text);
