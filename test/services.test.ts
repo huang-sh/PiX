@@ -24,7 +24,7 @@ import { readJson } from "../src/core/json-file.js";
 import { projectId } from "../src/shared/types.js";
 import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 const root = resolve(process.cwd(), "test", "workspace");
-test("workspace reads real files and blocks traversal", () => {
+test("workspace reads real files", () => {
   const w = new WorkspaceService(root);
   const tree = w.tree();
   assert.deepEqual(
@@ -35,9 +35,8 @@ test("workspace reads real files and blocks traversal", () => {
   assert.ok(w.tree("src").some((entry) => entry.name === "example.ts"));
   assert.ok(w.directories(root).entries.some((entry) => entry.name === "src"));
   assert.match(w.read("README.md").content, /PiX validation workspace/);
-  assert.throws(() => w.read("../package.json"));
 });
-test("workspace blocks symbolic links that escape the project", () => {
+test("workspace reads, writes and lists outside paths and symbolic links", () => {
   const temp = mkdtempSync(join(tmpdir(), "pix-workspace-"));
   const project = join(temp, "project"),
     outside = join(temp, "outside");
@@ -46,7 +45,17 @@ test("workspace blocks symbolic links that escape the project", () => {
     mkdirSync(outside);
     writeFileSync(join(outside, "secret.txt"), "secret");
     symlinkSync(outside, join(project, "escape"), "junction");
-    assert.throws(() => new WorkspaceService(project).read("escape/secret.txt"));
+    const workspace = new WorkspaceService(project);
+    for (const path of ["../outside/secret.txt", join(outside, "secret.txt"), "escape/secret.txt"])
+      assert.equal(workspace.read(path).content, "secret");
+    assert.equal(workspace.tree("../outside")[0]?.path, "../outside/secret.txt");
+    assert.equal(workspace.tree(outside)[0]?.name, "secret.txt");
+    workspace.write("../outside/secret.txt", "relative write");
+    assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "relative write");
+    workspace.write(join(outside, "absolute.txt"), "absolute write");
+    workspace.write("escape/linked.txt", "linked write");
+    assert.equal(readFileSync(join(outside, "absolute.txt"), "utf8"), "absolute write");
+    assert.equal(readFileSync(join(outside, "linked.txt"), "utf8"), "linked write");
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

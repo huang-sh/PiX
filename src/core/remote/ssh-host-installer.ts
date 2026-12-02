@@ -22,7 +22,7 @@ export function validateSshHost(host: string) {
   return host;
 }
 
-const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+export const quoteShellArgument = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
  * What gets copied from the local server bundle to the remote staging
@@ -37,8 +37,8 @@ export function sshProjectPath(cwd: string) {
   if (/[\r\n]/u.test(cwd) || (cwd !== "~" && !cwd.startsWith("~/") && !cwd.startsWith("/")))
     throw new Error("SSH project path must be ~, ~/path, or an absolute Linux path");
   if (cwd === "~") return '"$HOME"';
-  if (cwd.startsWith("~/")) return `"$HOME"/${quote(cwd.slice(2))}`;
-  return quote(cwd);
+  if (cwd.startsWith("~/")) return `"$HOME"/${quoteShellArgument(cwd.slice(2))}`;
+  return quoteShellArgument(cwd);
 }
 
 export function parseSshHosts(config: string) {
@@ -166,7 +166,7 @@ export async function uploadSshHostBundle(host: string, source: string, stage: s
       "ssh",
       sshArgs(
         host,
-        `tar -xzf ${quote(`${stage}/${name}`)} -C ${quote(stage)} && rm -f -- ${quote(`${stage}/${name}`)}`,
+        `tar -xzf ${quoteShellArgument(`${stage}/${name}`)} -C ${quoteShellArgument(stage)} && rm -f -- ${quoteShellArgument(`${stage}/${name}`)}`,
       ),
       120_000,
       signal,
@@ -256,7 +256,7 @@ export async function ensureHostInstalled(
   const root = `${home}/.pix/server`;
   const target = `${root}/versions/${PIX_HOST_VERSION}-${Date.now()}`;
   const stage = await exec(
-    `mkdir -p ${quote(root)} ${quote(`${root}/versions`)} && mktemp -d ${quote(`${root}/.install-XXXXXX`)}`,
+    `mkdir -p ${quoteShellArgument(root)} ${quoteShellArgument(`${root}/versions`)} && mktemp -d ${quoteShellArgument(`${root}/.install-XXXXXX`)}`,
   );
   if (!stage.startsWith(`${root}/.install-`) || /[\r\n\0]/u.test(stage) || stage.slice(root.length + 1).includes("/"))
     throw new Error("Invalid remote staging directory");
@@ -265,13 +265,16 @@ export async function ensureHostInstalled(
     onProgress?.("upload");
     await transport.upload(source, stage);
     onProgress?.("install");
-    await exec(`sh ${quote(`${stage}/bin/install-host`)} ${quote(root)} ${quote(stage)} ${quote(target)}`, 300_000);
+    await exec(
+      `sh ${quoteShellArgument(`${stage}/bin/install-host`)} ${quoteShellArgument(root)} ${quoteShellArgument(stage)} ${quoteShellArgument(target)}`,
+      300_000,
+    );
   } catch (error) {
     // A cancelled SSH command may still be winding down remotely. Leave its
     // unique staging directory alone rather than racing it with a deletion.
     // Preserve the stage on timeout too: a remote npm process may still own it.
     if (!signal?.aborted && !/timed out/iu.test(String(error)))
-      await exec(`rm -rf -- ${quote(stage)}`, 5_000).catch(() => undefined);
+      await exec(`rm -rf -- ${quoteShellArgument(stage)}`, 5_000).catch(() => undefined);
     throw error;
   }
 }

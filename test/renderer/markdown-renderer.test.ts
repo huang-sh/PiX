@@ -179,8 +179,8 @@ describe("MarkdownRenderer", () => {
     // A binary project file the built-in viewer cannot show: the system's
     // default application takes it instead of a "not found" notice.
     ["binary project file", "[data](./assets/model.onnx)", "./assets/model.onnx", "Binary file"],
-    // Absolute targets outside the project root resolve as root-relative in
-    // the built-in viewer; the miss hands them to the system handler.
+    // An outside file unavailable to the built-in viewer can still have a
+    // system handler.
     [
       "outside project",
       "[manual](</Users/foo/Downloads/manual.docx>)",
@@ -237,6 +237,7 @@ describe("MarkdownRenderer", () => {
     [macProject, "[report](</Users/foo/project/My Report.pdf:12>)"],
     [macProject, "[literal](./report%3A12)"],
     [macProject, "[folder](./docs)"],
+    [macProject, "[parent](../report.pdf)"],
     [macProject, "[外部文档](</Users/foo/Downloads/中文 文档/技术白皮书.docx>)"],
     [macProject, "[外部行号](file:///Users/foo/Downloads/report.md:12)"],
     [project, "[notes](file:///D:/dev/PiX/test/workspace/docs/notes.md:3)"],
@@ -284,12 +285,10 @@ describe("MarkdownRenderer", () => {
     },
   );
 
-  it.each(["remote", "changed project", "outside project"])("disables local opening for %s", async (scenario) => {
+  it.each(["remote", "changed project"])("disables local opening for %s", async (scenario) => {
     const workspace = useWorkspaceStore();
     workspace.project = scenario === "remote" ? { ...macProject, remote: { kind: "ssh", host: "server" } } : macProject;
-    const wrapper = await mountWithLink(
-      scenario === "outside project" ? "[report](../report.pdf)" : "[report](report.pdf)",
-    );
+    const wrapper = await mountWithLink("[report](report.pdf)");
     try {
       await wrapper.get("a").trigger("contextmenu", { button: 2 });
       if (scenario === "changed project") workspace.project = { name: "other", path: "/other" };
@@ -369,7 +368,7 @@ describe("MarkdownRenderer", () => {
   it.each([
     "no default application",
     "Path was not found or is inaccessible: /project/report.docx",
-    "Path escapes project",
+    "EACCES: permission denied",
   ])("reports the actual link opening failure: %s", async (error) => {
     useWorkspaceStore().project = macProject;
     const wrapper = await mountWithLink("[report](report.pdf)");
@@ -493,17 +492,16 @@ describe("MarkdownRenderer", () => {
     wrapper.unmount();
   });
 
-  it("hands drive-letter links outside the project root to the system app", async () => {
+  it("opens drive-letter links outside the project root in the Files tool", async () => {
     useSettingsStore().settings = settingsWith(true);
     useWorkspaceStore().project = project;
-    const layout = useLayoutStore();
     const wrapper = await mountWithLink("see [qc](D:/project/shuang/QC_overview.png)");
 
     expect(await clickFirstLink(wrapper)).toBe(true);
     await flushPromises();
 
-    expect(useWorkspaceStore().tabs).toHaveLength(0);
-    expect(window.pix!.invoke).toHaveBeenCalledWith("app.openFileLink", { href: "D:/project/shuang/QC_overview.png" });
+    expect(useWorkspaceStore().tabs.map((tab) => tab.path)).toContain("D:/project/shuang/QC_overview.png");
+    expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "D:/project/shuang/QC_overview.png" });
     expect(useNoticeStore().notice).toBeUndefined();
     wrapper.unmount();
   });
@@ -709,24 +707,39 @@ describe("MarkdownRenderer", () => {
     }
   });
 
-  it("warns instead of navigating for links that escape the project", async () => {
+  it.each([
+    ["../../outside/report.txt", "../../outside/report.txt"],
+    ["./docs/../../../outside/report.txt", "../../outside/report.txt"],
+    ["C:/outside/report.txt", "C:/outside/report.txt"],
+    ["file:///C:/outside/report.txt", "C:/outside/report.txt"],
+    ["%2F%2Fserver/share/report.txt", "//server/share/report.txt"],
+    ["/home/dev/report.txt", "/home/dev/report.txt"],
+    ["file:///report.txt", "/report.txt"],
+  ])("opens outside links in the Files tool: %s", async (href, path) => {
     useSettingsStore().settings = settingsWith(true);
     useWorkspaceStore().project = project;
-    const layout = useLayoutStore();
-    // The main process refuses escaping paths on the system route too.
-    vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
-      if (route === "app.openFileLink") throw new Error("Path escapes project");
-      return {};
-    });
-    const wrapper = await mountWithLink("steal [secrets](../../outside/secrets.txt)");
+    const wrapper = await mountWithLink(`[report](${href})`);
 
     expect(await clickFirstLink(wrapper)).toBe(true);
     await flushPromises();
 
-    expect(useWorkspaceStore().tabs).toHaveLength(0);
-    expect(useNoticeStore().notice?.message).toContain("secrets.txt");
-    expect(useNoticeStore().notice?.level).toBe("warning");
+    expect(useWorkspaceStore().tabs.map((tab) => tab.path)).toContain(path);
+    expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path });
+    expect(useNoticeStore().notice).toBeUndefined();
     wrapper.unmount();
+  });
+
+  it("preserves differently cased POSIX directories outside the project", async () => {
+    useSettingsStore().settings = settingsWith(true);
+    useWorkspaceStore().project = { name: "project", path: "/home/dev/Project" };
+    const wrapper = await mountWithLink("[report](/home/dev/project/report.txt)");
+    try {
+      await clickFirstLink(wrapper);
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "/home/dev/project/report.txt" });
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("warns when the resolved file does not exist", async () => {

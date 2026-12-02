@@ -1,7 +1,8 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import {
@@ -15,11 +16,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
 import { RemoteHostClient } from "../src/core/remote/remote-host-client.js";
+import { quoteShellArgument, sshProjectPath } from "../src/core/remote/ssh-host-installer.js";
 import {
   HostStarted,
   RemoteHostIncompatible,
@@ -1110,29 +1112,62 @@ function seedLingeringHost(home: string) {
   writeFileSync(join(home, ".pix", "remote-hosts.json"), JSON.stringify({ [key]: seededHandle }));
 }
 
-test("the launcher script detaches the host and reports readiness via a file", () => {
-  const script = launcherScript({
-    exe: "/home/u/.pix/server/current/bin/pix-agent-host",
-    cwd: "/proj",
-    port: 41234,
-    base: "/home/u/.pix",
-  });
-  assert.match(script, /--cwd \/proj --port 41234 --ready-file "\$F"/);
-  assert.match(script, /setsid \$C \|\| nohup \$C/, "the host detaches from the launching session");
-  assert.match(script, /<\/dev\/null >>\$L 2>&1 &/, "stdio is redirected so the wrapper can exit");
-  assert.match(script, /cat "\$F"/, "readiness reaches the desktop through the wrapper's stdout");
-  assert.match(script, /tail -n 5 "\$L"/, "startup failures surface their log tail");
-  assert.ok(!script.includes("'"), "the ssh transport wraps the script in single quotes");
-  assert.ok(!/[&]\s*;/.test(script), "a ';' after the background '&' is a POSIX sh syntax error");
-  const deployed = launcherScript({
-    exe: "$HOME/.pix/server/current/bin/pix-agent-host",
-    cwd: "/p",
-    port: 1,
-    base: "$HOME/.pix",
-    deployCredentials: true,
-  });
-  assert.match(deployed, /--allow-credential-deploy/);
-});
+for (const ssh of [false, true])
+  for (const fallback of [false, true])
+    for (const cwd of ssh
+      ? [
+          "/srv/项目 ' \" $HOME `literal` $(touch injected) & #",
+          "~",
+          "~/项目 ' \" $HOME `literal` $(touch injected) & #",
+        ]
+      : ["/mnt/c/My Projects/项目 ' \" $HOME `literal` $(touch injected) & #"])
+      test(
+        `launcher preserves ${ssh ? "SSH" : "WSL"} paths (${fallback ? "nohup" : "setsid"}, ${cwd})`,
+        { skip: process.platform === "win32" },
+        async () => {
+          const root = realpathSync(mkdtempSync(join(tmpdir(), "pix-launcher-")));
+          const home = join(root, "用户 ' \" $HOME `literal` $(touch injected) & #");
+          const base = join(home, ".pix");
+          const exe = join(base, "server/current/bin/pix-agent-host");
+          const record = join(root, "args.json");
+          mkdirSync(dirname(exe), { recursive: true });
+          writeFileSync(
+            exe,
+            `#!${process.execPath}\nconst fs = require('node:fs');\nconst args = process.argv.slice(2);\nfs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(args));\nfs.writeFileSync(args[args.indexOf('--ready-file') + 1], 'READY\\n');\n`,
+            { mode: 0o755 },
+          );
+          const script = launcherScript({
+            exe: ssh ? '"$HOME/.pix/server/current/bin/pix-agent-host"' : quoteShellArgument(exe),
+            cwd: ssh ? sshProjectPath(cwd) : quoteShellArgument(cwd),
+            base: ssh ? '"$HOME/.pix"' : quoteShellArgument(base),
+            port: 41234,
+            deployCredentials: fallback,
+          });
+          // Exercise the remote login shell's extra parsing pass as well as WSL's direct sh -c.
+          const launch = `setsid() { ${fallback ? "return 1" : '"$@"'}; }\n${script}`;
+          try {
+            const { stdout } = await promisify(execFile)(
+              "sh",
+              ["-c", ssh ? `sh -c ${quoteShellArgument(launch)}` : launch],
+              { cwd: root, env: { ...process.env, HOME: home }, timeout: 5000 },
+            );
+            assert.equal(stdout, "READY\n");
+            assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), [
+              "serve",
+              "--cwd",
+              cwd === "~" ? home : cwd.startsWith("~/") ? `${home}/${cwd.slice(2)}` : cwd,
+              "--port",
+              "41234",
+              "--ready-file",
+              join(base, "host-41234.ready"),
+              ...(fallback ? ["--allow-credential-deploy"] : []),
+            ]);
+            assert.equal(existsSync(join(root, "injected")), false);
+          } finally {
+            rmSync(root, { recursive: true, force: true });
+          }
+        },
+      );
 
 test(
   "the SSH launcher stays alive after READY until its input closes",
@@ -1141,16 +1176,16 @@ test(
     timeout: 30_000,
   },
   async (t) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "pix-ssh-launcher-")));
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "pix ssh ' 项目-")));
     const port = await availableLocalPort();
     const child = spawn(
       "sh",
       [
         "-c",
         launcherScript({
-          exe: `${process.execPath} ${fileURLToPath(new URL("../src/server/index.js", import.meta.url))}`,
-          cwd: root,
-          base: root,
+          exe: `${quoteShellArgument(process.execPath)} ${quoteShellArgument(fileURLToPath(new URL("../src/server/index.js", import.meta.url)))}`,
+          cwd: quoteShellArgument(root),
+          base: quoteShellArgument(root),
           port,
           keepAlive: true,
         }),

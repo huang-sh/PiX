@@ -55,7 +55,7 @@ const externalFileBlocked = computed(() => {
       (!link.project ||
         link.project !== workspace.project ||
         Boolean(link.project.remote) ||
-        (!absoluteFilePath(fileLinkPath(link.href)) && !resolveProjectPath(link.href, link.project.path))))
+        (!absoluteFilePath(fileLinkPath(link.href)) && !resolveWorkspacePath(link.href, link.project.path))))
   );
 });
 
@@ -187,7 +187,7 @@ onBeforeUnmount(() => listObserver?.disconnect());
 // document directory (or project for chat) and open as workspace files,
 // regardless of modifiers (anchors scroll within the message).
 // What the built-in viewer cannot show — binary
-// formats, files outside the project — falls through to the system's default
+// formats — falls through to the system's default
 // application; only a missing file reports "not found".
 async function onContentClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
@@ -218,13 +218,13 @@ async function onContentClick(event: MouseEvent) {
     }
   }
   const project = workspace.project;
-  let path = resolveProjectPath(href, project?.path);
+  let path = resolveWorkspacePath(href, project?.path);
   // Decode after parsing so a percent-encoded colon stays in the filename.
   const suffix = /:([1-9]\d*)$/.exec(href);
   const line = suffix && Number.isSafeInteger(Number(suffix[1])) ? Number(suffix[1]) : undefined;
   event.preventDefault();
-  // The built-in viewer owns project text, images and PDFs. Anything it cannot
-  // show — a binary format, a file outside the project — may still exist on
+  // The built-in viewer owns text, images and PDFs. Anything it cannot
+  // show — a binary format — may still exist on
   // disk, so hand the link to the system's default application before giving
   // up; only a link with no file behind it reports "not found". Remote
   // workspaces refuse the route and keep the notice.
@@ -241,7 +241,7 @@ async function onContentClick(event: MouseEvent) {
     notice.showNotice(t("links.fileNotFound", { path: href }), "warning");
     return;
   }
-  const linePath = line ? resolveProjectPath(href.slice(0, suffix!.index), project?.path) : null;
+  const linePath = line ? resolveWorkspacePath(href.slice(0, suffix!.index), project?.path) : null;
   try {
     if (linePath && project?.path.startsWith("/") && !project.path.startsWith("//")) {
       // POSIX filenames can end in :digits. Preserve existing file links,
@@ -267,61 +267,46 @@ async function onContentClick(event: MouseEvent) {
   }
 }
 
-// Maps a markdown href onto a project-relative workspace path. file: URLs and
-// drive-letter/UNC paths must sit under the project root; bare paths resolve
-// against it ("x", "./x" and "/x" all count from the root, since chat has no
-// per-file base). A "/x" href that spells out the project root itself counts
-// as a POSIX absolute path instead. Anything escaping the root yields null.
-function resolveProjectPath(href: string, root: string | undefined): string | null {
+// Keep project files relative for existing tabs, while preserving outside
+// absolute paths and parent references for the host to resolve. A single
+// leading-slash filename such as /README.md remains chat's project shorthand.
+function resolveWorkspacePath(href: string, root: string | undefined): string | null {
   if (!root) return null;
-  // A single-letter prefix is a Windows drive ("D:/a.png"), not a URL scheme;
-  // every scheme that reaches this handler (file:, mailto:, …) is longer.
-  if (/^[a-z]{2,}:/i.test(href)) {
-    if (!/^file:/i.test(href)) return null;
-    try {
-      // file:///D:/a/b.md → "/D:/a/b.md"; percent-decoded once, here.
-      const segments = hrefSegments(decodePath(new URL(href).pathname));
-      return segments ? sliceUnderRoot(segments, root) : null;
-    } catch {
-      return null;
-    }
-  }
-  const normalized = decodePath(href).replaceAll("\\", "/");
+  const url = linkUrl(href);
+  if (url && url.protocol !== "file:") return null;
+  const normalized = fileLinkPath(href).replaceAll("\\", "/");
   const segments = hrefSegments(normalized);
   if (!segments) return null;
-  if (/^[a-zA-Z]:\//.test(normalized) || normalized.startsWith("//")) return sliceUnderRoot(segments, root);
-  // A lone leading "/" is ambiguous in chat: "/README.md" is root-relative
-  // shorthand, but "/Users/me/proj/x" spells out a POSIX absolute path. The
-  // absolute reading only wins when it lands under the root; otherwise the
-  // href stays root-relative like any bare path.
-  if (normalized.startsWith("/")) {
+  if (absoluteFilePath(normalized)) {
     const sliced = sliceUnderRoot(segments, root);
     if (sliced) return sliced;
+    if (!url && /^\/[^/]+$/.test(normalized)) return segments.join("/");
+    return normalized;
   }
   return segments.join("/");
 }
 
 // Splits a decoded path into clean segments, dropping "." and folding ".."
-// upwards; null when a ".." would climb past the start or nothing remains.
+// upwards while retaining parent references beyond the project directory.
 function hrefSegments(path: string): string[] | null {
   const segments: string[] = [];
   for (const segment of path.split("/")) {
     if (!segment || segment === ".") continue;
-    if (segment === "..") {
-      if (!segments.pop()) return null;
-    } else segments.push(segment);
+    if (segment === ".." && segments.length && segments.at(-1) !== "..") segments.pop();
+    else segments.push(segment);
   }
   return segments.length ? segments : null;
 }
 
-// Absolute paths are matched segment-wise against the root (case-blind,
-// Windows-friendly) instead of slicing strings, so case mismatches and
-// multi-byte lowercasing cannot shift the boundary.
+// Match whole path segments, ignoring case only for Windows paths.
 function sliceUnderRoot(segments: string[], root: string): string | null {
   const rootSegments = root.replaceAll("\\", "/").replace(/\/+$/, "").split("/").filter(Boolean);
+  const windows = /^(?:[a-zA-Z]:[\\/]|[\\/]{2})/.test(root);
   const underRoot =
     rootSegments.length < segments.length &&
-    rootSegments.every((segment, index) => segments[index]!.toLowerCase() === segment.toLowerCase());
+    rootSegments.every((segment, index) =>
+      windows ? segments[index]!.toLowerCase() === segment.toLowerCase() : segments[index] === segment,
+    );
   return underRoot ? segments.slice(rootSegments.length).join("/") : null;
 }
 

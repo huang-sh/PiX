@@ -62,7 +62,7 @@ export function createAppRoutes(
     "app.openPath": async (v) => {
       // Local-side only: remote workspace files have no local filesystem path.
       if (view.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      await view.platform.openPath(view.workspace.safe(v.path));
+      await view.platform.openPath(view.workspace.resolvePath(v.path));
     },
     "app.openFileLink": async (v) => {
       // Local-side only: remote workspace files have no local filesystem path.
@@ -85,7 +85,7 @@ export function createAppRoutes(
       if (url && url.protocol !== "file:") throw new Error("Expected a file link or filesystem path");
       let path = url ? fileURLToPath(url) : decoded;
       const resolvePath = (input: string) => {
-        if (!isAbsolute(input)) return view.workspace.safe(input);
+        if (!isAbsolute(input)) return view.workspace.resolvePath(input);
         const path = resolve(input);
         // file: URLs are explicitly absolute, including when their file is
         // missing. Never substitute a project file with the same name.
@@ -93,7 +93,7 @@ export function createAppRoutes(
         // Preserve chat's /README.md project shorthand when no absolute target
         // exists; a real absolute target always takes precedence.
         try {
-          const relative = view.workspace.safe(input.replace(/^[/\\]+/, ""));
+          const relative = view.workspace.resolvePath(input.replace(/^[/\\]+/, ""));
           if (existsSync(relative)) return relative;
         } catch {
           /* No project-relative alternative; keep the absolute path. */
@@ -120,16 +120,16 @@ export function createAppRoutes(
     },
     "app.openWith": async (v) => {
       if (view.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      await view.platform.openWith(view.workspace.safe(v.path));
+      await view.platform.openWith(view.workspace.resolvePath(v.path));
       return;
     },
     "app.openWithApps": async (v) => {
       if (view.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      return view.platform.openWithApps(view.workspace.safe(v.path));
+      return view.platform.openWithApps(view.workspace.resolvePath(v.path));
     },
     "app.openWithApp": async (v) => {
       if (view.project?.remote) throw new Error("Remote files cannot be opened with local applications");
-      await view.platform.openWithApp(view.workspace.safe(v.path), v.appId);
+      await view.platform.openWithApp(view.workspace.resolvePath(v.path), v.appId);
       return;
     },
     "app.openProject": async (v) => {

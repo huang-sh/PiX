@@ -72,15 +72,15 @@ test("file links resolve line suffixes without changing file-tree paths or liter
   }
   await controller.invoke("app.openPath", { path: "My Report.md:12" });
   assert.equal(opened.at(-1), join(project, "My Report.md:12"), "file-tree actions never interpret line suffixes");
+  await controller.invoke("app.openFileLink", { href: "../outside.md:12" });
+  assert.equal(opened.at(-1), resolve(project, "../outside.md"));
   const count = opened.length;
-  await assert.rejects(controller.invoke("app.openFileLink", { href: "../outside.md:12" }), /escapes project/);
-  assert.equal(opened.length, count);
   controller.project!.remote = { kind: "ssh", host: "server" };
   await assert.rejects(controller.invoke("app.openPath", { path: "My Report.md" }), /Remote files/);
   assert.equal(opened.length, count);
 });
 
-test("explicit file links preserve outside absolute paths while workspace actions remain confined", async () => {
+test("file links and workspace actions open outside absolute and relative paths", async () => {
   const project = mkdtempSync(join(home, "file-links-"));
   const downloads = mkdtempSync(join(home, "下载 文档-"));
   const document = join(downloads, "技术白皮书.docx");
@@ -125,9 +125,11 @@ test("explicit file links preserve outside absolute paths while workspace action
     assert.equal(opened.at(-1), join(project, shorthand));
   }
   assert.equal(controller.project, initial);
+  await controller.invoke("app.openPath", { path: document });
+  assert.equal(opened.at(-1), document);
+  await controller.invoke("app.openFileLink", { href: "../outside.docx" });
+  assert.equal(opened.at(-1), resolve(project, "../outside.docx"));
   const count = opened.length;
-  await assert.rejects(controller.invoke("app.openPath", { path: document }), /escapes project/);
-  await assert.rejects(controller.invoke("app.openFileLink", { href: "../outside.docx" }), /escapes project/);
   await assert.rejects(
     controller.invoke("app.openFileLink", { href: "https://example.com/report.docx" }),
     /Expected a file link/,

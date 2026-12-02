@@ -1,15 +1,5 @@
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  openSync,
-  readSync,
-  realpathSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+import { closeSync, fstatSync, openSync, readSync, realpathSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
 import type { DirectoryListing, FileDocument, FileNode } from "../shared/types.js";
 
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -39,22 +29,15 @@ export class WorkspaceService {
   setRoot(p: string | null) {
     this.root = p ? resolve(p) : null;
   }
-  safe(p: string) {
+  resolvePath(p: string) {
     const root = this.root;
     if (!root) throw new Error("Open a project first");
-    const target = resolve(root, p),
-      r = relative(root, target);
-    if (r === ".." || r.startsWith(`..${sep}`)) throw new Error("Path escapes project");
-    const realRoot = realpathSync(root),
-      resolved = realpathSync(existsSync(target) ? target : dirname(target)),
-      real = relative(realRoot, resolved);
-    if (real === ".." || real.startsWith(`..${sep}`)) throw new Error("Path escapes project through a symbolic link");
-    return target;
+    return resolve(root, p);
   }
   tree(p = "") {
     const root = this.root;
     if (!root) throw new Error("Open a project first");
-    const directory = this.safe(p);
+    const directory = this.resolvePath(p);
     if (!statSync(directory).isDirectory()) throw new Error("Directory not found");
     return readdirSync(directory)
       .sort()
@@ -90,7 +73,7 @@ export class WorkspaceService {
   read(p: string): FileDocument {
     const root = this.root;
     if (!root) throw new Error("Open a project first");
-    const a = this.safe(p),
+    const a = this.resolvePath(p),
       ext = extname(a).toLowerCase(),
       binaries: Record<string, { mime: string; language: string }> = {
         ".avif": { mime: "image/avif", language: "image" },
@@ -142,7 +125,7 @@ export class WorkspaceService {
     };
   }
   write(p: string, c: string) {
-    const a = this.safe(p);
+    const a = this.resolvePath(p);
     writeFileSync(a, c, "utf8");
     return this.read(p);
   }

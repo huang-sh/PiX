@@ -165,7 +165,7 @@ export class FileChangeTracker {
   }
   async before(callId: string, path: string, cwd: string, session: string, branch: RawSessionEntry[]) {
     const display = relative(cwd, path).split(sep).join("/");
-    // Match PiX's workspace access boundary, including links out of the project.
+    // Keep project change history scoped to project files, including resolved links.
     const inside = (root: string, target: string) => {
       const rel = relative(root, target);
       return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);

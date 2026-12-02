@@ -45,6 +45,7 @@ export class HostStarted extends Error {
  * it, so unplanned disconnects leave its running work alive.
  */
 export function launcherScript(v: {
+  /** Shell expressions: callers quote literal paths and preserve intentional $HOME expansion. */
   exe: string;
   cwd: string;
   port: number;
@@ -57,10 +58,10 @@ export function launcherScript(v: {
     `--cwd ${v.cwd} --port ${v.port} --ready-file "$F"` + (v.deployCredentials ? " --allow-credential-deploy" : "");
   return [
     `B=${v.base}; F=$B/host-${v.port}.ready; L=$B/host-${v.port}.log`,
-    `C="${v.exe} serve ${flags}"`,
+    `set -- ${v.exe} serve ${flags}`,
     // Newlines, not semicolons: a ";" right after the backgrounding "&" is a
     // POSIX shell syntax error, and dash enforces it.
-    "(command -v setsid >/dev/null 2>&1 && setsid $C || nohup $C) </dev/null >>$L 2>&1 &",
+    '(command -v setsid >/dev/null 2>&1 && setsid "$@" || nohup "$@") </dev/null >>"$L" 2>&1 &',
     'i=0; while [ ! -s "$F" ] && [ "$i" -lt 140 ]; do sleep 0.2; i=$((i+1)); done',
     'if [ ! -s "$F" ]; then echo pix-agent-host failed to start; tail -n 5 "$L" 2>/dev/null; fi',
     // The host removes its own ready file shortly after; the wrapper must

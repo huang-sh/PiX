@@ -32,6 +32,7 @@ import {
   SSH_UNATTENDED_OPTIONS,
   ensureSshHostInstalled,
   ensureWslHostInstalled,
+  quoteShellArgument,
   runSshCommand,
   sshProjectPath,
   validateSshHost,
@@ -203,10 +204,10 @@ export class RemoteHostClient {
     const base = options.executable.replace(/\/server\/current\/bin\/pix-agent-host$/u, "");
     const port = randomInt(30_000, 60_000);
     const script = launcherScript({
-      exe: options.executable,
-      cwd: options.cwd,
+      exe: quoteShellArgument(options.executable),
+      cwd: quoteShellArgument(options.cwd),
       port,
-      base,
+      base: quoteShellArgument(base),
       deployCredentials: options.deployCredentials,
     });
     const child = spawn("wsl.exe", [...(options.distro ? ["-d", options.distro] : []), "--exec", "sh", "-c", script], {
@@ -244,12 +245,11 @@ export class RemoteHostClient {
       options.signal?.throwIfAborted();
       options.onProgress?.("starting");
       const remotePort = randomInt(30_000, 60_000);
-      // Single-quoted so the remote login shell hands the script to sh -c verbatim.
       const script = launcherScript({
-        exe: "$HOME/.pix/server/current/bin/pix-agent-host",
+        exe: '"$HOME/.pix/server/current/bin/pix-agent-host"',
         cwd: remoteCwd,
         port: remotePort,
-        base: "$HOME/.pix",
+        base: '"$HOME/.pix"',
         deployCredentials: options.deployCredentials,
         keepAlive: true,
       });
@@ -261,7 +261,7 @@ export class RemoteHostClient {
           "-L",
           `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
           host,
-          `sh -c '${script}'`,
+          `sh -c ${quoteShellArgument(script)}`,
         ],
         { windowsHide: true },
       );

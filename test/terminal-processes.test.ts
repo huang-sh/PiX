@@ -153,7 +153,7 @@ test("a failed process lookup keeps terminal activity unknown", { timeout: 15000
   });
 });
 
-test("a shell that ignores its hangup is killed once the grace period has passed", async (t) => {
+test("terminal close escalates a stubborn Unix shell after the grace period without signalling ConPTY", async (t) => {
   const shell = new ShellService(null, () => {});
   const signals: (string | undefined)[] = [];
   shell.terminals.set("stubborn", {
@@ -168,7 +168,7 @@ test("a shell that ignores its hangup is killed once the grace period has passed
   t.mock.timers.tick(HANGUP_GRACE_MS - 1);
   assert.deepEqual(signals, [undefined]);
   t.mock.timers.tick(1);
-  assert.deepEqual(signals, [undefined, "SIGKILL"]);
+  assert.deepEqual(signals, process.platform === "win32" ? [undefined] : [undefined, "SIGKILL"]);
   shell.dispose();
 });
 

@@ -11,21 +11,17 @@ export function mergePath(current: string, login: string) {
   return merged.join(":");
 }
 
-// Interactive shells may greet or warn on stdout; keep the last line that
-// actually looks like a PATH so decorations cannot corrupt the merge.
+// NUL delimiters separate the PATH from shell greetings and exit messages.
+// printenv adds one newline; whitespace within the PATH is filesystem data.
 export function parseLoginPath(output: string) {
-  const lines = output
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  for (let index = lines.length - 1; index >= 0; index--)
-    if (/^\/[\w:./-]*$/u.test(lines[index]!)) return lines[index]!;
-  return "";
+  const end = output.lastIndexOf("\0");
+  const start = output.lastIndexOf("\0", end - 1);
+  return start < 0 || start === end ? "" : output.slice(start + 1, end).replace(/\n$/, "");
 }
 
 function probeLoginPath(shell: string, timeoutMs: number): Promise<string> {
   return new Promise((accept) => {
-    const child = spawn(shell, ["-ilc", "printenv PATH"], {
+    const child = spawn(shell, ["-ilc", "printf '\\000'; printenv PATH; printf '\\000'"], {
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     });
