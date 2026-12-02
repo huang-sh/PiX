@@ -1,5 +1,5 @@
 import { refreshesSessionSnapshot } from "./session/agent-event-forwarder.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   projectId,
   type DesktopEvent,
@@ -74,6 +74,13 @@ export class HostContext {
     pixie.registerTaskHost({
       available: (target) => !target.project.remote,
       snapshot: async (target) => this.taskRuntime(target.project, target.session)?.snapshot(),
+      prepare: async (target) => {
+        const entry = this.registry.entry(target.session);
+        if (entry && projectId(entry.project) === projectId(target.project))
+          return this.registry.openBackground(target.project, entry.dir ?? dirname(entry.path), entry.path);
+        const path = await this.taskSessionPath(target.project, target.session);
+        return this.registry.openBackground(target.project, dirname(path), path);
+      },
       requestStatus: (target) => (requestId) => this.taskRequestStatus(target.project, target.session, requestId),
       control: async (target, input) => {
         const entry = this.registry.entry(target.session);

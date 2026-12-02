@@ -495,7 +495,7 @@ test("an uncertified short window cannot serve full history even when all messag
   await assert.rejects(controller.invoke("session.prompts", { session: path }), /Session is not open/);
 });
 
-test("project memory supplies a bounded index body and its path for normal file reads", async (t) => {
+test("project memory supplies only index paths for on-demand file reads", async (t) => {
   const project = realpathSync(mkdtempSync(join(home, "memory-")));
   const controller = new MainController(project, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
@@ -507,9 +507,7 @@ test("project memory supplies a bounded index body and its path for normal file 
   mkdirSync(normal, { recursive: true });
   const path = join(normal, "index.md");
   writeFileSync(path, "---\nsource_jsonl: []\n---\n# 项目\n- [会话](./a/index.md)\n");
-  assert.deepEqual(await indexes(), [
-    { path, text: `# 项目\n- 会话 — read(path=${JSON.stringify(join(normal, "a", "index.md"))})`, truncated: false },
-  ]);
+  assert.deepEqual(await indexes(), [{ path }]);
   const alias = project + "-alias";
   symlinkSync(project, alias, process.platform === "win32" ? "junction" : "dir");
   const aliasController = new MainController(alias, platform, new HostContext(platform));
@@ -518,10 +516,7 @@ test("project memory supplies a bounded index body and its path for normal file 
   mkdirSync(short, { recursive: true });
   const long = join(short, "index.md");
   writeFileSync(long, "# Older index\n" + "long row".repeat(700));
-  assert.deepEqual(await indexes(), [
-    { path, text: `# 项目\n- 会话 — read(path=${JSON.stringify(join(normal, "a", "index.md"))})`, truncated: false },
-    { path: long, text: "# Older index", truncated: true },
-  ]);
+  assert.deepEqual(await indexes(), [{ path }, { path: long }]);
   assert.equal(controller.current, undefined);
 });
 

@@ -994,6 +994,73 @@ test("installation waits for idle cleanup and replaces the app without task prom
   });
 });
 
+for (const operation of ["status", "stop"] as const)
+  for (const phase of ["connect", "status"] as const)
+    test(`${operation} accepts a host that finishes shutdown during ${phase}`, async (t) => {
+      await profile(async (file) => {
+        const host = await serveLocalHost();
+        const id = (await localHostStatus()).host!.id;
+        const open = HostClient.open;
+        const finished = async () => {
+          await host.shutdown();
+          throw new Error("Host finished shutting down");
+        };
+        t.mock.method(HostClient, "open", async (...args: Parameters<typeof HostClient.open>) => {
+          if (phase === "connect") return finished();
+          const client = await open(...args);
+          t.mock.method(client, "request", finished);
+          return client;
+        });
+        try {
+          if (operation === "status") {
+            const state = await localHostStatus();
+            assert.equal(state.host, undefined);
+            assert.equal(state.error, undefined);
+          } else await stopLocalHost(id, false, true, true);
+          assert.equal(existsSync(file), false);
+        } finally {
+          await host.shutdown();
+        }
+      });
+    });
+
+test("shutdown releases the profile after cleanup and before closing its connections", async (t) => {
+  await profile(async (file) => {
+    const host = await serveLocalHost();
+    const client = await HostClient.open(host.address);
+    const publishedAtClose: boolean[] = [];
+    const socket = client["socket"];
+    const prototype = Object.getPrototypeOf(socket) as typeof socket;
+    const close = prototype.close;
+    t.mock.method(prototype, "close", function (this: typeof socket, ...args: Parameters<typeof close>) {
+      publishedAtClose.push(existsSync(file));
+      return close.apply(this, args);
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const closeAll = host.owner.closeAll.bind(host.owner);
+    t.mock.method(host.owner, "closeAll", async () => {
+      await gate;
+      await closeAll();
+    });
+    const shuttingDown = host.shutdown();
+    try {
+      assert.equal(existsSync(file), true, "cleanup must finish before releasing ownership");
+      release();
+      await shuttingDown;
+      assert.ok(publishedAtClose.length > 0);
+      assert.ok(
+        publishedAtClose.every((published) => !published),
+        "closed sockets must not have a published address",
+      );
+    } finally {
+      release();
+      await shuttingDown;
+      await client.close();
+    }
+  });
+});
+
 test("installation excludes competing host starters until app replacement completes", { timeout: 20000 }, async () => {
   await profile(async (file) => {
     const host = await serveLocalHost();

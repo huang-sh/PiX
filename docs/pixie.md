@@ -21,15 +21,14 @@ Pixie mode's conversation sidebar lists saved conversations with the project eac
 
 ### Project memory and follow-ups
 
-At session creation, Pixie captures the opening project's index paths in `<project_memory>` along with up to 4,000 characters of their Markdown bodies. The SDK records this prompt with the conversation. Resuming it restores the same snapshot; a new Pixie session captures a fresh index.
+At session creation, Pixie captures only the opening project's archive index paths in `<project_memory>`. Index bodies stay on disk and are read on demand. The SDK records these paths with the conversation. Resuming it restores the same paths; a new Pixie session discovers the available indexes again.
 
-For historical task status or results, Pixie opens the relevant archive page with
-the SDK's built-in `read` tool. Reading a main session JSONL also names the
-physical branch transcripts this conversation already read, so a recheck rereads
+For historical task status or results, Pixie reads a project index and opens the
+relevant archive page with the SDK's built-in `read` tool. Reading a main session
+JSONL also names the physical branch transcripts this conversation already read, so a recheck rereads
 them instead of repeating an earlier reply. Multi-branch overviews link to
-individual branch pages. The project host resolves archive navigation links to
-literal read paths when presenting the startup index to Pixie; pages read from
-disk keep their relative links. The index lookup runs on the project host,
+individual branch pages. Pages read from disk keep their relative links, which
+Pixie decodes relative to the page. The index lookup runs on the project host,
 including SSH and WSL. `read` opens local files only, so a remote project's
 archive pages and session records cannot be opened from the desktop. A failed
 index lookup surfaces its error and can be retried.

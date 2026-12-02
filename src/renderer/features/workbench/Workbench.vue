@@ -138,7 +138,7 @@ function splitKeyboardResize(panel: PanelId, event: KeyboardEvent) {
 function userResizing(panel: PanelId) {
   return (
     (keyboardResize?.panel === panel && keyboardResize.event.eventPhase !== Event.NONE) ||
-    !!shell.value?.querySelector("[data-resize-handle-active]")
+    !!shell.value?.querySelector('[data-resize-handle-active="pointer"]')
   );
 }
 
@@ -178,7 +178,7 @@ function panelGlide(panel: PanelId) {
   const animating = ref(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   function arm() {
-    if (!document.querySelector("[data-resize-handle-active]")) return;
+    if (!shell.value?.querySelector('[data-resize-handle-active="pointer"]')) return;
     animating.value = true;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
@@ -879,8 +879,8 @@ watch(
     flex-basis 260ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 180ms ease;
 }
-.shell:has([data-resize-handle-active], [data-resize-handle]:focus-visible) #chat-panel,
-.shell:has([data-resize-handle-active], [data-resize-handle]:focus-visible) #content-panel {
+.shell:has([data-resize-handle-active="pointer"], [data-resize-handle]:focus-visible) #chat-panel,
+.shell:has([data-resize-handle-active="pointer"], [data-resize-handle]:focus-visible) #content-panel {
   transition: none;
 }
 /* The chat slot holds the selection-following column plus up to two pinned

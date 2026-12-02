@@ -97,7 +97,7 @@ describe.each([
     // Simulate an active handle drag, like reka marks it while the pointer is down.
     document
       .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
-      .setAttribute("data-resize-handle-active", "true");
+      .setAttribute("data-resize-handle-active", "pointer");
     const layout = useLayoutStore();
 
     panelComponent().vm.$emit("collapse");
@@ -123,12 +123,23 @@ describe.each([
     expect(panelElement().style.transition).toBe("");
   });
 
+  it("does not treat a focused keyboard handle as a pointer drag", async () => {
+    await mountWorkbench();
+    document
+      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
+      .setAttribute("data-resize-handle-active", "keyboard");
+    panelComponent().vm.$emit("collapse");
+    await nextTick();
+    expect(useLayoutStore().layout.collapsed[panel]).toBe(true);
+    expect(panelElement().style.transition).toBe("");
+  });
+
   it("a reverse drag landing in the arm window disarms the glide immediately", async () => {
     await mountWorkbench();
     vi.useFakeTimers();
     document
       .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
-      .setAttribute("data-resize-handle-active", "true");
+      .setAttribute("data-resize-handle-active", "pointer");
     const layout = useLayoutStore();
 
     panelComponent().vm.$emit("collapse");
@@ -146,7 +157,7 @@ describe.each([
     vi.useFakeTimers();
     document
       .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
-      .setAttribute("data-resize-handle-active", "true");
+      .setAttribute("data-resize-handle-active", "pointer");
     const layout = useLayoutStore();
 
     panelComponent().vm.$emit("collapse");
@@ -224,14 +235,14 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
   }
 
   it.each(["chat", "content"] as const)(
-    "saves %s arrow-key resizes without an active-handle attribute",
+    "saves deliberate %s arrow-key resizes while the handle is focused",
     async (panel) => {
       const layout = await mountRealSplitters();
       const group = panel === "chat" ? "pix-primary" : "pix-workbench";
       const handle = wrapper!.get(`[data-resize-handle][data-panel-group-id="${group}"]`);
       (handle.element as HTMLElement).focus();
       await nextTick();
-      expect(handle.attributes("data-resize-handle-active")).toBeUndefined();
+      expect(handle.attributes("data-resize-handle-active")).toBe("keyboard");
       const before = layout.layout.widths[panel];
       vi.useFakeTimers();
       await handle.trigger("keydown", { key: "ArrowLeft" });
@@ -253,10 +264,16 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
     await flushPromises();
     const handle = wrapper!.get('[data-resize-handle][data-panel-group-id="pix-workbench"]');
     const before = layout.layout.widths.content;
+    const content = wrapper!.get<HTMLElement>("#content-panel");
+    const preferred = content.element.style.flexBasis;
+    (handle.element as HTMLElement).focus();
+    await nextTick();
+    expect(handle.attributes("data-resize-handle-active")).toBe("keyboard");
     handle.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
-    wrapper!.findComponent("#content-panel").vm.$emit("resize", before - 40);
+    wrapper!.findComponent("#content-panel").vm.$emit("resize", parseFloat(preferred) - 40);
     await nextTick();
     expect(layout.layout.widths.content).toBe(before);
+    expect(content.element.style.flexBasis).toBe(preferred);
   });
 
   it("keeps preferred sizes through restore animations while accepting deliberate keyboard resizes", async () => {

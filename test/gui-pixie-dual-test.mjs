@@ -2,8 +2,9 @@ import { spawnElectron } from "./lib/gui-electron.mjs";
 // Dual-surface consistency: one host, one Pixie, two surfaces. The GUI (live
 // canvas through the renderer) dispatches a delegation whose graph agent runs
 // the REAL read tool; the CLI (headless canvas) then continues the SAME task
-// line. Asserts shared conversation, shared journal lineage, real tool data
-// flowing across surfaces, and identical delivery semantics.
+// line. Also checks that ordinary CLI replies, failures and interruptions
+// reach the GUI's existing store without switching or fetching history.
+import assert from "node:assert/strict";
 import { Cdp } from "./lib/gui-cdp.mjs";
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -35,6 +36,9 @@ export default pi => {
     faux.appendResponses([respond]);
     const user = [...context.messages].reverse().find(message => message.role === "user");
     const json = JSON.stringify(user);
+    if (json.includes("PIXIE-CLI-CHAT")) return fauxAssistantMessage("CLI_CHAT_VISIBLE");
+    if (json.includes("PIXIE-CLI-ERROR")) return fauxAssistantMessage([], { stopReason: "error", errorMessage: "CLI_MODEL_ERROR_VISIBLE" });
+    if (json.includes("PIXIE-CLI-ABORT")) return fauxAssistantMessage([], { stopReason: "aborted", errorMessage: "CLI_MODEL_ABORT_VISIBLE" });
     const roles = context.messages.map(message => message.role);
     const toolIndex = roles.lastIndexOf("toolResult");
     const last = toolIndex > roles.lastIndexOf("user") ? context.messages[toolIndex] : undefined;
@@ -155,6 +159,48 @@ try {
     "GUI to mount",
   );
 
+  await until(() => cdp.evaluate(`Boolean(window.__pixTest.state().project)`), 30_000, "project bootstrap");
+  await cdp.evaluate(`document.querySelector('[data-action="activity-pixie"]').click()`);
+  const guiState = () =>
+    cdp.evaluate(`(() => {
+    const store = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('pixie');
+    return { id:store.snapshot?.session.id, entries:store.snapshot?.entries ?? [], running:store.running };
+  })()`);
+  const initial = await until(
+    async () => {
+      const state = await guiState();
+      return state.id ? state : undefined;
+    },
+    30_000,
+    "Pixie GUI snapshot",
+  );
+  results.cliHistoryVisibleWithoutRefresh = [];
+  for (const [prompt, expected, exitCode, json] of [
+    ["PIXIE-CLI-CHAT plain", "CLI_CHAT_VISIBLE", 0, false],
+    ["PIXIE-CLI-CHAT json", "CLI_CHAT_VISIBLE", 0, true],
+    ["PIXIE-CLI-ERROR", "CLI_MODEL_ERROR_VISIBLE", 1, false],
+    ["PIXIE-CLI-ABORT", "CLI_MODEL_ABORT_VISIBLE", 1, false],
+  ]) {
+    const sent = await cli([prompt, ...(json ? ["--json"] : [])]);
+    assert.equal(sent.code, exitCode, sent.stderr);
+    const visible = await until(
+      async () => {
+        const state = await guiState();
+        const user = state.entries.findLast((entry) => entry.message?.role === "user")?.message;
+        const assistant = state.entries.findLast((entry) => entry.message?.role === "assistant")?.message;
+        return !state.running &&
+          JSON.stringify(user?.content).includes(prompt) &&
+          JSON.stringify(assistant).includes(expected)
+          ? state
+          : undefined;
+      },
+      5_000,
+      "CLI history to appear in the GUI without a refresh",
+    );
+    assert.equal(visible.id, initial.id);
+    results.cliHistoryVisibleWithoutRefresh.push(prompt);
+  }
+
   await cdp.evaluate(`window.pix.invoke("pixie.send", { text: "PIXIE-GUI-FLOW dispatch the read task" })`);
   const guiTask = await until(
     () => {
@@ -212,11 +258,11 @@ try {
   };
 
   // --- Shared conversation: the GUI sees the CLI's turn ----------------------
-  const shared = await cdp.evaluate(`(async () => {
-    const snapshot = await window.pix.invoke("pixie.ensure");
-    return { gui: snapshot.entries.some(e => JSON.stringify(e).includes("PIXIE-GUI-FLOW")),
-             cli: snapshot.entries.some(e => JSON.stringify(e).includes("PIXIE-CLI-FLOW")) };
-  })()`);
+  const visible = await guiState();
+  const shared = {
+    gui: visible.entries.some((e) => JSON.stringify(e).includes("PIXIE-GUI-FLOW")),
+    cli: visible.entries.some((e) => JSON.stringify(e).includes("PIXIE-CLI-FLOW")),
+  };
   results.sharedConversation = shared;
 
   // --- Terminal task listing --------------------------------------------------
@@ -236,6 +282,7 @@ try {
 
 console.log(JSON.stringify(results, null, 2));
 const ok =
+  results.cliHistoryVisibleWithoutRefresh.length === 4 &&
   results.guiDispatch.state === "settled" &&
   results.guiDispatch.notification === "delivered" &&
   results.namedAtCreation &&

@@ -1087,6 +1087,10 @@ export class PixieRuntime {
       turn.canvas = typeof canvas === "function" ? canvas : canvas?.forSession(snapshot);
       if (project !== this.project) throw new Error("Project changed before Pixie could send");
       const settled = await this.sendTurn(rpc, input);
+      // The caller's reply does not update other attached surfaces. Publish
+      // settled history only while this conversation remains in view.
+      if (!this.closed && rpc === this.rpc)
+        this.emit({ type: "pixie", payload: { type: "snapshot", payload: settled } });
       // A delivered chat turn proves its own provider works: resume the
       // reviews paused under that provider.
       this.tasks.unblockAll(settled.runtime?.model?.provider);

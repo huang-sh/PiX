@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { pixieWorkspace } from "../src/core/paths.js";
-import type { DesktopEvent } from "../src/shared/types.js";
+import type { DesktopEvent, SessionSnapshot } from "../src/shared/types.js";
 
 const line = (value: unknown) => JSON.stringify(value) + "\n";
 const sessionFile = (id: string, text: string) =>
@@ -211,6 +211,41 @@ test("another window's project change waits for the active turn and rejects a st
   assert.equal((await runtime["rpc"]["platform"].projectContext?.())?.cwd, "/b");
   await assert.rejects(runtime.send({ text: "follow-up", expectedSessionId: "a-chat" }), /conversation changed/);
   assert.ok(!requests.includes("prompt"));
+});
+
+test("a send that finishes after switching conversations cannot publish its old snapshot", async (t) => {
+  const { runtime, events } = fixture(t, []);
+  const sender = runtime["rpc"];
+  const settled = {
+    session: { id: "a-chat" },
+    entries: [],
+    projection: { messages: [], nodes: [] },
+    runtime: { isStreaming: false },
+  } as unknown as SessionSnapshot;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let started!: () => void;
+  const admitted = new Promise<void>((resolve) => (started = resolve));
+  t.mock.method(runtime, "ensure", async () => settled);
+  t.mock.method(runtime as any, "snapshot", async () => settled);
+  t.mock.method(sender, "request", async ({ type }: { type: string }) => {
+    if (type === "get_state") return { sessionId: "a-chat", model: { provider: "faux", id: "first" } };
+    if (type === "prompt") {
+      started();
+      await held;
+      runtime["onWireEvent"](sender, { type: "agent_settled" });
+    }
+    return {};
+  });
+  const sending = runtime.send({ text: "Finish in A" });
+  await admitted;
+  runtime["rpc"] = runtime["createRpc"]();
+  events.length = 0;
+  release();
+  assert.equal(await sending, settled, "the original caller still receives its own result");
+  assert.deepEqual(events, [
+    { type: "pixie", payload: { type: "sessionsChanged", payload: { conversationId: "a-chat" } } },
+  ]);
 });
 
 test("listings follow file changes: edited summaries re-read, deleted files dropped", async (t) => {

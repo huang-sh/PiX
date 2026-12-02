@@ -25,9 +25,9 @@ export const PIXIE_RULES = `- Answer directly when the conversation already prov
   Treat evidence from a different build as evidence about that build. Use source
   and history to explain findings. Source inspection alone cannot establish
   runtime behavior.
-- For historical questions, use project_memory first. Read a linked archive
-  page if it lacks detail. For an exact quote or confirmation of what was
-  recorded, read the original source and match entry_id when available.
+- For historical questions, read an index listed in project_memory, then read
+  a linked archive page if it lacks detail. For an exact quote or confirmation
+  of what was recorded, read the original source and match entry_id when available.
   If evidence is missing, say what the archive establishes.
 - Use canvas_tasks or canvas_read for tracked work. Delegate requests to
   investigate the current workspace, make changes, or run tests. A gap
@@ -107,25 +107,16 @@ export function composePixieSystemPrompt(customization?: PixiePromptCustomizatio
 
 export interface ProjectMemoryIndex {
   path: string;
-  text: string;
-  truncated: boolean;
 }
 
 export function pixieProjectMemory(indexes: readonly ProjectMemoryIndex[], remote = false): string {
   if (!indexes.length)
     return "No archive index was available at startup. If the user asks what this project's archive establishes, answer directly that the archive is unavailable. The question needs no tool calls.";
-  const entries = indexes.map(({ path, text, truncated }) => {
-    const quote = text
-      .replaceAll("<", "&lt;")
-      .split("\n")
-      .map((line) => "> " + line)
-      .join("\n");
-    return `Index ${JSON.stringify(path)}${truncated ? " (excerpt)" : ""}\n${quote}`;
-  });
+  const entries = indexes.map(({ path }) => `Index ${JSON.stringify(path)}`);
   const guide = remote
-    ? "Use the index and tracked reports. The local reader cannot open remote files."
-    : `Open the linked summary or branch interval when the index lacks detail. Use literal read paths or decode links relative to their page. Reopen the index for omitted entries or a fresh listing.
+    ? "These indexes are on the remote project host. The local reader cannot open remote files. Use tracked reports for available results."
+    : `Read an index with the read tool when historical information is needed, then open the linked summary or branch interval for details. Decode links relative to their page. Read the index again for an updated listing.
 For exact receipts and rechecks, read the physical source of the finding. Pair its source alias with the corresponding source_jsonl path, then match entry_id within that file. Reread the same branch file when it supplied the earlier answer. A matching entry_id in main can be an earlier version of a branch entry.
 For an archived continuation use session_id and node_id. On older archive pages, use source_jsonl.main as sessionPath. If node_id is missing, use turn:<user entry id> from the originating turn. Follow parentId from the finding to its user entry. An assistant message's entry_id is not a canvas node ID.`;
-  return `Startup archive snapshot. When the requested fact appears in the quoted index below, answer it without a tool call. ${guide}\n\n${entries.join("\n\n")}`;
+  return `Project archive index paths captured at startup. ${guide}\n\n${entries.join("\n\n")}`;
 }

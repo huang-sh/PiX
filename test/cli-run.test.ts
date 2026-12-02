@@ -339,13 +339,13 @@ test("one-shot Pixie sends target the conversation observed before dispatch", as
       onEvent: () => () => {},
       async invoke(route: string, input?: { expectedSessionId?: string }) {
         if (route === "pixie.ensure") {
-          const snapshot = { session: { id: selected } };
+          const snapshot = { session: { id: selected }, entries: [] };
           selected = "second";
           return snapshot;
         }
         assert.equal(route, "pixie.send");
         if (input?.expectedSessionId && input.expectedSessionId !== selected) throw new Error("Conversation changed");
-        return { session: { id: selected } };
+        return { session: { id: selected }, entries: [] };
       },
     } as unknown as HostClient;
     await assert.rejects(pixieOnce(client, "message for the first conversation", { json }), /Conversation changed/);

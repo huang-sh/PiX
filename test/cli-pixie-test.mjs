@@ -2,10 +2,12 @@
 // headless canvas, the graph agent settles it, the originating Pixie chat follows up,
 // and `pixie tasks` lists the journal — all against the real local host.
 import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HostClient } from "../server/dist/host/client.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 if (!existsSync(join(root, "server/dist/cli/index.js")))
@@ -17,6 +19,9 @@ const agent = join(home, ".pix", "agent");
 mkdirSync(cwd, { recursive: true });
 mkdirSync(join(agent, "extensions"), { recursive: true });
 writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "pixie-e2e" }));
+writeFileSync(join(agent, "auth.json"), JSON.stringify({ faux: { type: "api_key", key: "offline-test-only" } }), {
+  mode: 0o600,
+});
 writeFileSync(
   join(agent, "extensions", "pixie-e2e.js"),
   `
@@ -28,12 +33,22 @@ export default pi => {
   const respond = async context => {
     faux.appendResponses([respond]);
     const user = [...context.messages].reverse().find(message => message.role === "user");
+    const input = typeof user.content === "string" ? user.content : user.content.map(part => part.text ?? "").join("");
     const json = JSON.stringify(user);
     const roles = context.messages.map(message => message.role);
     const last = roles.lastIndexOf("toolResult") > roles.lastIndexOf("user")
       ? context.messages[roles.lastIndexOf("toolResult")] : undefined;
     if (last?.isError) return fauxAssistantMessage("Canvas tool failed: " + JSON.stringify(last));
     const state = last ? JSON.parse(last.content.find(part => part.type === "text").text) : undefined;
+    if (input === 'PIXIE-E2E-ERROR') return fauxAssistantMessage([], { stopReason: 'error', errorMessage: 'Model connection timed out' });
+    if (input === 'PIXIE-E2E-ABORT') return fauxAssistantMessage([], { stopReason: 'aborted', errorMessage: 'Model reply aborted' });
+    if (input.startsWith('PIXIE-E2E-CONTINUE ')) {
+      if (state?.task) return fauxAssistantMessage('Continued; tracking.');
+      return fauxAssistantMessage([fauxToolCall('canvas_delegate', {
+        taskId: input.split(' ')[1], text: 'Graph continuation', acceptance: 'Return continuation report', completion: 'notify'
+      })], { stopReason: 'toolUse' });
+    }
+    if (input.includes('Graph continuation')) return fauxAssistantMessage('Continuation complete.');
     if (json.includes("Delegated task results")) {
       const tools = getCurrentTools(context.messages).map(tool => tool.name);
       if (!tools.includes("canvas_delegate") || tools.includes("canvas_inspect") || tools.includes("read"))
@@ -96,16 +111,17 @@ const cli = (entry, args) =>
       resolve({ code, stdout, stderr });
     });
   });
-const until = async (check, timeout = 60_000) => {
+const until = async (check, timeout = 60_000, what = "the Pixie delegation cycle") => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const value = await check();
     if (value) return value;
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error("Timed out waiting for the Pixie delegation cycle");
+  throw new Error(`Timed out waiting for ${what}`);
 };
 
+let observer;
 try {
   // 1. A terminal turn explicitly requests work and independent acceptance.
   const dispatch = await cli("bin/pixie.mjs", ["PIXIE-E2E-DELEGATE please, then independently verify the result"]);
@@ -142,6 +158,9 @@ try {
   const tasks = await cli("bin/pixie.mjs", ["tasks"]);
   if (tasks.code !== 0 || !/Complete the item/.test(tasks.stdout))
     throw new Error(`pixie tasks failed: ${JSON.stringify(tasks)}`);
+  for (const id of [task.id, child.id])
+    if (!tasks.stdout.split("\n").some((row) => row.startsWith(id + "  ")))
+      throw new Error(`Task list lost its usable full ID ${id}: ${tasks.stdout}`);
 
   // 4. The shared entry (`pix pixie ...`) reaches the same Pixie.
   const shared = await cli("bin/pix.mjs", ["pixie", "hello there"]);
@@ -179,10 +198,81 @@ try {
   if (inspect.code !== 0 || !inspect.stdout.includes(task.target.session))
     throw new Error(`reconnected CLI lost its selected session: ${JSON.stringify(inspect)}`);
 
+  // A cold host must open the tracked target itself, without an inspect/open retry.
+  const beforeRestart = await cli("bin/pix.mjs", ["host", "status"]);
+  const stopped = await cli("bin/pix.mjs", ["host", "stop"]);
+  if (stopped.code !== 0) throw new Error(`Host stop failed: ${stopped.stderr}`);
+  const continued = await cli("bin/pixie.mjs", [`PIXIE-E2E-CONTINUE ${task.id}`]);
+  if (continued.code !== 0 || !continued.stdout.includes("Continued; tracking."))
+    throw new Error(`Cold taskId continuation failed: ${JSON.stringify(continued)}`);
+  const afterRestart = await cli("bin/pix.mjs", ["host", "status"]);
+  if (JSON.parse(beforeRestart.stdout).pid === JSON.parse(afterRestart.stdout).pid)
+    throw new Error("Continuation did not use a new host process");
+  const continuation = await until(() =>
+    readJournal().find(
+      (entry) => entry.id !== child.id && entry.parentTaskId === task.id && entry.notification === "delivered",
+    ),
+  );
+  if (continuation.target.session !== task.target.session) throw new Error("Continuation changed its target session");
+
+  // A second attached surface receives settled history without sending or
+  // fetching a snapshot itself, including error and interrupted turns.
+  observer = await HostClient.connect(JSON.parse(readFileSync(join(home, ".pix/run/host.json"), "utf8")), cwd);
+  const observed = [];
+  observer.onEvent((event) => {
+    if (event.type === "pixie" && event.payload.type === "snapshot") observed.push(event.payload.payload);
+  });
+  const reply = (snapshot) => snapshot.entries.findLast((entry) => entry.message?.role === "assistant");
+  for (const json of [false, true]) {
+    const before = observed.length;
+    const sent = await cli("bin/pix.mjs", ["pixie", "hello from another surface", ...(json ? ["--json"] : [])]);
+    assert.equal(sent.code, 0, sent.stderr);
+    const shared = await until(
+      () => observed.slice(before).find((snapshot) => reply(snapshot)?.message.stopReason === "stop"),
+      3000,
+      "settled history broadcast to another client",
+    );
+    assert.equal(shared.session.id, task.source.sessionId);
+    assert.equal(shared.runtime.isStreaming, false);
+    assert.ok(shared.projection.messages.some((message) => message.role === "assistant" && message.text === "ok."));
+    if (json) assert.equal(reply(shared).id, reply(JSON.parse(sent.stdout)).id);
+  }
+
+  // Both terminal output modes must fail the process when the SDK reports a failed turn.
+  for (const [prompt, expected] of [
+    ["PIXIE-E2E-ERROR", "Model connection timed out"],
+    ["PIXIE-E2E-ABORT", "Model reply aborted"],
+  ]) {
+    for (const json of [false, true]) {
+      const before = observed.length;
+      const failed = await cli("bin/pix.mjs", ["pixie", prompt, ...(json ? ["--json"] : [])]);
+      if (failed.code === 0) throw new Error(`Failed Pixie turn exited successfully: ${JSON.stringify(failed)}`);
+      if (json) {
+        const output = JSON.parse(failed.stdout);
+        if (output.type !== "error" || output.message !== expected)
+          throw new Error(`Invalid JSON error: ${failed.stdout}`);
+      } else if (!failed.stderr.includes(expected)) throw new Error(`Missing model error: ${JSON.stringify(failed)}`);
+      const shared = await until(
+        () => observed.slice(before).find((snapshot) => reply(snapshot)?.message.errorMessage === expected),
+        3000,
+        "failed/interrupted history broadcast to another client",
+      );
+      assert.equal(shared.runtime.isStreaming, false);
+      assert.equal(reply(shared).message.stopReason, prompt.endsWith("ABORT") ? "aborted" : "error");
+    }
+  }
+  // A new successful turn is not failed by earlier errors in the restored history.
+  const jsonReply = await cli("bin/pix.mjs", ["pixie", "hello after errors", "--json"]);
+  if (jsonReply.code !== 0) throw new Error(`Successful JSON turn failed: ${jsonReply.stderr}`);
+  const jsonSnapshot = JSON.parse(jsonReply.stdout);
+  if (!jsonSnapshot.projection.messages.some((message) => message.role === "assistant" && message.text === "ok."))
+    throw new Error(`Missing JSON Pixie result: ${jsonReply.stdout}`);
+
   console.log(
-    "cli pixie e2e passed: headless dispatch, source-chat follow-up, notification-only verification, tasks listing, shared entry, session switch",
+    "cli pixie e2e passed: headless dispatch, source-chat follow-up, full task IDs, session switch, cold taskId continuation, model failures, JSON results, cross-client settled history",
   );
 } finally {
+  await observer?.close();
   await cli("bin/pix.mjs", ["host", "stop"]).catch(() => {});
   await new Promise((r) => setTimeout(r, 500));
   rmSync(home, { recursive: true, force: true });

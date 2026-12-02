@@ -50,7 +50,7 @@ export async function pixieTasks(client: HostClient, json?: boolean) {
     return tasks;
   }
   const rows = tasks.map((task) => ({
-    id: task.id.slice(0, 8),
+    id: task.id,
     state:
       task.state === "running"
         ? "●"
@@ -62,12 +62,15 @@ export async function pixieTasks(client: HostClient, json?: boolean) {
               ? "?"
               : "!",
     followUp: task.notification === "pending" ? "follow-up pending" : "",
-    purpose: task.purpose.replace(/\s+/g, " ").slice(0, 72),
+    purpose: task.purpose.replace(/\s+/g, " "),
   }));
-  process.stdout.write("ID       ST  PURPOSE                                                            FOLLOW-UP\n");
+  const idWidth = Math.max(2, ...rows.map((row) => row.id.length));
+  process.stdout.write(
+    `${"ID".padEnd(idWidth)}  ST  PURPOSE                                                            FOLLOW-UP\n`,
+  );
   for (const row of rows)
     process.stdout.write(
-      `${row.id}  ${row.state}  ${row.purpose.padEnd(68).slice(0, 68)}${row.followUp ? `  ${row.followUp}` : ""}\n`,
+      `${row.id.padEnd(idWidth)}  ${row.state}  ${row.purpose.padEnd(68).slice(0, 68)}${row.followUp ? `  ${row.followUp}` : ""}\n`,
     );
   process.stdout.write(
     `(${tasks.length} delegation${tasks.length === 1 ? "" : "s"}; pix tree shows the session tree)\n`,
@@ -142,41 +145,52 @@ export async function pixieSwitch(client: HostClient, selector: string, options:
 export async function pixieOnce(client: HostClient, text: string, options: PixieOptions) {
   const ready = await client.invoke<SessionSnapshot>("pixie.ensure");
   const input = { text, canvas: canvasMode(options), expectedSessionId: ready.session.id };
-  if (options.json) return client.invoke<SessionSnapshot>("pixie.send", input);
-  if (ready.toolWarning) process.stderr.write(ready.toolWarning + "\n");
+  const previousEntries = new Set(ready.entries.map((entry) => entry.id));
+  if (!options.json && ready.toolWarning) process.stderr.write(ready.toolWarning + "\n");
   let printed = "";
   let inReply = false;
-  const unsubscribe = pixieEvents(client, (event) => {
-    if (event.type === "agent") {
-      const payload = event.payload as {
-        type?: string;
-        message?: { role?: string; content?: Array<{ type?: string; text?: string }> };
-      };
-      if (payload.type === "message_update" && payload.message?.role === "assistant") {
-        const full = (payload.message.content ?? [])
-          .filter((part) => part.type === "text")
-          .map((part) => part.text ?? "")
-          .join("");
-        if (full.startsWith(printed)) process.stdout.write(full.slice(printed.length));
-        else if (full) process.stdout.write(`\n${full}`);
-        printed = full;
-        inReply = true;
-      } else if (payload.type === "tool_execution_start") {
-        const name = (payload as { toolName?: string }).toolName ?? "tool";
-        process.stderr.write(`→ ${name}\n`);
-        if (inReply) {
-          process.stdout.write("\n");
-          printed = "";
-          inReply = false;
+  const unsubscribe = options.json
+    ? () => {}
+    : pixieEvents(client, (event) => {
+        if (event.type === "agent") {
+          const payload = event.payload as {
+            type?: string;
+            message?: { role?: string; content?: Array<{ type?: string; text?: string }> };
+          };
+          if (payload.type === "message_update" && payload.message?.role === "assistant") {
+            const full = (payload.message.content ?? [])
+              .filter((part) => part.type === "text")
+              .map((part) => part.text ?? "")
+              .join("");
+            if (full.startsWith(printed)) process.stdout.write(full.slice(printed.length));
+            else if (full) process.stdout.write(`\n${full}`);
+            printed = full;
+            inReply = true;
+          } else if (payload.type === "tool_execution_start") {
+            const name = (payload as { toolName?: string }).toolName ?? "tool";
+            process.stderr.write(`→ ${name}\n`);
+            if (inReply) {
+              process.stdout.write("\n");
+              printed = "";
+              inReply = false;
+            }
+          }
+        } else if (event.type === "notice") {
+          const notice = event.payload as { level?: string; message?: string };
+          if (notice.level === "error" && notice.message) process.stderr.write(`${notice.message}\n`);
         }
-      }
-    } else if (event.type === "notice") {
-      const notice = event.payload as { level?: string; message?: string };
-      if (notice.level === "error" && notice.message) process.stderr.write(`${notice.message}\n`);
-    }
-  });
+      });
   try {
-    return await client.invoke<SessionSnapshot>("pixie.send", input);
+    const snapshot = await client.invoke<SessionSnapshot>("pixie.send", input);
+    const reply = snapshot.entries
+      .filter((entry) => entry.type === "message" && !previousEntries.has(entry.id))
+      .map((entry) => entry.message as { role?: string; stopReason?: string; errorMessage?: string } | undefined)
+      .reverse()
+      .find((message) => message?.role === "assistant");
+    if (reply && ["error", "aborted"].includes(reply.stopReason ?? ""))
+      throw new Error(reply.errorMessage || `Pixie ${reply.stopReason}`);
+    if (options.json) process.stdout.write(JSON.stringify(snapshot) + "\n");
+    return snapshot;
   } finally {
     unsubscribe();
   }

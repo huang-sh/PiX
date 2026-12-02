@@ -76,6 +76,7 @@ test("a connected remote project serves delegation, control and reads over the p
 
   const requests: Array<{ route: string; input: unknown; session: string | undefined }> = [];
   let current = snapshot("pixie-t1", "running");
+  let cold = false;
   let connected = true;
   let durableStatus = false;
   const client = {
@@ -87,7 +88,11 @@ test("a connected remote project serves delegation, control and reads over the p
     },
     request: async (route: string, input: unknown, _signal: unknown, session?: string) => {
       requests.push({ route, input, session });
-      if (route === "session.snapshot") return current;
+      if (route === "session.snapshot") return cold ? undefined : current;
+      if (route === "session.prepare") {
+        cold = false;
+        return { path: target.session };
+      }
       if (route === "agent.control") {
         const action = (input as { action: string }).action;
         if (action === "promptAt") current = snapshot((input as { requestId: string }).requestId, "running");
@@ -200,4 +205,15 @@ test("a connected remote project serves delegation, control and reads over the p
     input: { session: target.session, leafId: "a", limit: 1, bytes: 4 << 20, cold: true },
     session: target.session,
   });
+
+  cold = true;
+  requests.length = 0;
+  const remoteHost = hosts.find((host) => host.available(target))!;
+  assert.equal(await remoteHost.prepare!(target), current);
+  assert.deepEqual(requests, [
+    { route: "session.snapshot", input: undefined, session: target.session },
+    { route: "session.prepare", input: { path: target.session }, session: undefined },
+    { route: "session.snapshot", input: undefined, session: target.session },
+  ]);
+  assert.equal(controller.pool.slot(projectId(remoteProject))!.activePath, target.session);
 });

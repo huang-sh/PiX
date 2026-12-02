@@ -168,6 +168,8 @@ test(
       faux.setResponses([
         context => {
           if (!getCurrentTools(context.messages).some(tool => tool.name === 'read')) throw new Error('Missing initial memory reader');
+          const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
+          if (!section?.includes(${JSON.stringify(index)}) || section.includes('archive page fixture')) throw new Error('Startup memory must contain only the index path');
           return fauxAssistantMessage('Archive available.');
         },
         context => {
@@ -237,7 +239,7 @@ test(
           return {
             host: "local",
             cwd: home,
-            memory: pixieProjectMemory(indexes.map((path) => ({ path, text: "archive fixture", truncated: false }))),
+            memory: pixieProjectMemory(indexes.map((path) => ({ path }))),
           };
         },
       },

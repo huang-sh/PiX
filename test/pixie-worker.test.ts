@@ -338,6 +338,8 @@ test(
       return JSON.parse(content.text).value;
     };
     const a = await send();
+    assert.ok(prompt(a).includes(join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "index.md")));
+    assert.doesNotMatch(prompt(a), /Memory for alpha/);
     assert.doesNotMatch(prompt(a), /fixture-unreadable/);
     assert.ok(getCurrentTools(systemMessages(a)).some((tool) => tool.name === "canvas_skill"));
     const nextPrompt = "Custom prompt saved while alpha is open.";
@@ -373,8 +375,8 @@ test(
     assert.notEqual(b.session.id, a.session.id);
     assert.ok(prompt(b).startsWith(nextPrompt));
     assert.ok(prompt(b).includes(`<cwd>\n${beta}\n</cwd>`));
-    assert.match(prompt(b), /Memory for beta/);
-    assert.doesNotMatch(prompt(b), /Memory for alpha/);
+    assert.ok(prompt(b).includes(join(beta, ".pix", "memory", archiveProjectDirectory(beta), "index.md")));
+    assert.doesNotMatch(prompt(b), /Memory for (alpha|beta)/);
     const newer = new Date(Date.now() + 60000);
     utimesSync(a.session.path, newer, newer); // A late review touches the inactive transcript.
     await controller.closeAll();

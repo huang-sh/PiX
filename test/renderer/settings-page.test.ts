@@ -2155,12 +2155,21 @@ describe("SettingsPage auto-save", () => {
     expect(retry.classes()).toContain("is-highlighted");
     expect(retry.element.closest('[data-agent-panel="connection"]')?.hasAttribute("hidden")).toBe(false);
 
-    // Visual theme swatch updates the theme directly.
+    // Visual theme swatch uses the concise Chinese label and updates the same theme ID directly.
     layout.settingsCategory = "appearance";
-    await flushPromises();
-    await wrapper.get('[data-theme-option="teal"]').trigger("click");
-    await flushPromises();
-    expect(stored.app.theme).toBe("teal");
+    const locale = i18n.global.locale.value;
+    try {
+      i18n.global.locale.value = "zh-CN";
+      await flushPromises();
+      const tealOption = wrapper.get('[data-theme-option="teal"]');
+      expect(tealOption.get(".theme-swatch-name").text()).toBe("青色");
+      expect(wrapper.text()).not.toContain("经典青色");
+      await tealOption.trigger("click");
+      await flushPromises();
+      expect(stored.app.theme).toBe("teal");
+    } finally {
+      i18n.global.locale.value = locale;
+    }
 
     // Interactive tool chips toggle built-in tools and persist defaultTools.
     layout.settingsCategory = "tools";

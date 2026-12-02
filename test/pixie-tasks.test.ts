@@ -146,6 +146,24 @@ function recordDelivery(events: string[]) {
   );
 }
 
+test("delegation prepares a writable target while status reconciliation remains read-only", async (t) => {
+  const f = setup(t);
+  let opens = 0;
+  f.host.snapshot = async () => undefined;
+  f.host.prepare = async () => {
+    opens++;
+    return f.current;
+  };
+  const { task } = await f.journal.delegate(command, source, target);
+  assert.equal(task.state, "running");
+  assert.equal(opens, 1);
+  await f.journal.reconcile();
+  assert.equal(opens, 1, "polling must not reopen or lock a cold target");
+  const retried = await f.journal.delegate(command, source, target);
+  assert.equal(retried.task.id, task.id);
+  assert.equal(opens, 1, "a duplicate must not reopen or submit its target");
+});
+
 test("root delegation requires an empty session and retries preserve admission identity", async (t) => {
   const f = setup(t);
   const root = { ...command, nodeId: null };

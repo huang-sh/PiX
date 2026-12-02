@@ -374,7 +374,8 @@ export async function localHostStatus(): Promise<HostConnectionState> {
       terminalUnknown: status.terminalUnknown,
     };
   } catch (error) {
-    state.error = error instanceof Error ? error.message : String(error);
+    if (!readAddress()) delete state.host;
+    else state.error = error instanceof Error ? error.message : String(error);
   }
   return state;
 }
@@ -385,8 +386,9 @@ export async function stopLocalHost(expectedId: string, force = false, quitClien
   if (!address) return;
   if (hostId(address) !== expectedId)
     throw new Error("The PiX host changed. Review its current status before restarting it.");
-  const client = await HostClient.open(address);
+  let client: HostClient | undefined;
   try {
+    client = await HostClient.open(address);
     const status = await verifiedStatus(client);
     if (install && !force && status.terminals && !status.terminalActivity)
       throw new Error(
@@ -436,8 +438,12 @@ export async function stopLocalHost(expectedId: string, force = false, quitClien
       }
       await delay(50);
     }
+  } catch (error) {
+    // A concurrent graceful shutdown can finish while this connection opens
+    // or waits for status. Its released profile is already safe to replace.
+    if (readAddress()) throw error;
   } finally {
-    await client.close();
+    await client?.close();
   }
 }
 

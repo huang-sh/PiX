@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parseDocument } from "yaml";
 import { archiveProjectDirectories } from "../archive/conversation-archive.js";
 import { matchesSessionCwd } from "../paths.js";
@@ -42,70 +42,19 @@ function memoryDirectories(root: string, project: string) {
   return [...new Set([...archiveProjectDirectories(root), ...archiveProjectDirectories(project)])];
 }
 
-/** Present the generated navigation rows as literal tool arguments on the owning host. */
-function archiveLinkForRead(line: string, page: string, directory: string): string {
-  return line.replace(
-    /^(\s*(?:- |> )?)\[((?:\\.|[^\\\]])*)\]\((\.\.?\/[^\s()]+)\)/,
-    (original, prefix: string, label: string, href: string) => {
-      let parts: string[];
-      try {
-        parts = href.split("/").map(decodeURIComponent);
-      } catch {
-        return original;
-      }
-      if (!["index.md", "root.md"].includes(parts.at(-1)!) || parts.some((part) => /[/\\\0]/.test(part)))
-        return original;
-      const target = resolve(dirname(page), ...parts);
-      if (!target.startsWith(directory + sep)) return original;
-      return `${prefix}${label} — read(path=${JSON.stringify(target)})`;
-    },
-  );
-}
-
-/** Only the project index body is included in the prompt. Linked files stay on disk. */
+/** Discover project index paths without reading their contents. */
 export async function projectMemoryIndexes(project: string): Promise<ProjectMemoryIndex[]> {
   const root = await realpath(project);
-  const paths: string[] = [];
+  const indexes: ProjectMemoryIndex[] = [];
   for (const name of memoryDirectories(root, project)) {
     const path = join(root, ".pix", "memory", name, "index.md");
     try {
-      if ((await realpath(path)) === path && (await stat(path)).isFile()) paths.push(path);
+      if ((await realpath(path)) === path && (await stat(path)).isFile()) indexes.push({ path });
     } catch (error) {
       if (!["ENOENT", "ENOTDIR", "ENAMETOOLONG"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
     }
   }
-  const limit = Math.floor(4000 / Math.max(1, paths.length));
-  return Promise.all(
-    paths.map(async (path) => {
-      const file = await openRegularFile(path);
-      let first = true,
-        frontmatter = false,
-        text = "";
-      try {
-        for await (const line of file.readLines()) {
-          if (first) {
-            first = false;
-            if (line === "---") {
-              frontmatter = true;
-              continue;
-            }
-          }
-          if (frontmatter) {
-            if (line === "---") frontmatter = false;
-            continue;
-          }
-          const row = archiveLinkForRead(line, path, dirname(path)) + "\n";
-          if (text.length + row.length > limit) {
-            return { path, text: text.trimEnd() || row.slice(0, limit), truncated: true };
-          }
-          text += row;
-        }
-        return { path, text: text.trimEnd(), truncated: false };
-      } finally {
-        await file.close();
-      }
-    }),
-  );
+  return indexes;
 }
 
 function checkSessionHeader(files: SessionFiles, line: string, sessionId?: string) {

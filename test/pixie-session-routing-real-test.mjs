@@ -518,17 +518,29 @@ async function testMemoryBehavior() {
   const alpha = "WAVE-" + randomUUID().slice(0, 8);
   const first = fixture(workspace, alpha);
   const original = await controller.invoke("pixie.ensure");
-  writeFileSync(first.index, "# changed after session start\n");
+  const currentMeeting = "MEET-" + randomUUID().slice(0, 8);
+  writeFileSync(first.index, readFileSync(first.index, "utf8").replace(first.meeting, currentMeeting));
+  const reads = (turn) => turn.tools.filter((tool) => tool.name === "read").map((tool) => tool.arguments);
   const hello = await ask("greeting", "你好！");
   check("greetingSkippedMemory", !hello.tools.some((tool) => tool.name === "read"));
+  check(
+    "startupContainsOnlyIndexPaths",
+    !hello.memorySection.includes(first.meeting) && !hello.memorySection.includes(currentMeeting),
+  );
 
   const overview = await ask("indexAnswer", "这个项目上次交接会议的会议编号是什么？");
-  check("indexAnsweredDirectly", overview.reply.includes(first.meeting) && overview.tools.length === 0);
+  check(
+    "indexReadOnDemand",
+    overview.reply.includes(currentMeeting) && reads(overview).some((r) => r.path === first.index),
+  );
 
   const decision = await ask("summary", "这个项目上次交接会议定下的最终发布批次代号是什么？");
-  const reads = (turn) => turn.tools.filter((tool) => tool.name === "read").map((tool) => tool.arguments);
   check("summaryAnswer", decision.reply.includes(alpha));
-  check("summaryUsedIndexesOnly", reads(decision).length > 0 && reads(decision).every((r) => r.path === first.summary));
+  check(
+    "summaryReadOnDemand",
+    reads(decision).some((r) => r.path === first.summary) &&
+      reads(decision).every((r) => [first.index, first.summary].includes(r.path)),
+  );
 
   const exact = await ask("original", "那次交接的最终验收回执号是什么？请给我完整的原值。");
   check("exactAnswer", exact.reply.includes(first.marker));
@@ -545,7 +557,12 @@ async function testMemoryBehavior() {
   const switched = await ask("switchProject", "我切换了项目。现在这个项目上次交接会议定下的最终发布批次代号是什么？");
   check("switchedProjectSession", switched.sessionId !== original.session.id);
   check("switchedProjectAnswer", switched.reply.includes(beta) && !switched.reply.includes(alpha));
-  check("switchedProjectReads", reads(switched).length > 0 && reads(switched).every((r) => r.path === second.summary));
+  check(
+    "switchedProjectReads",
+    reads(switched).some((r) => r.path === second.index) &&
+      reads(switched).some((r) => r.path === second.summary) &&
+      reads(switched).every((r) => [second.index, second.summary].includes(r.path)),
+  );
   const emptyProject = join(home, "empty-project");
   mkdirSync(emptyProject);
   controller.configure(emptyProject);
@@ -556,10 +573,12 @@ async function testMemoryBehavior() {
   check("emptyProjectSkippedMemory", reads(empty).length === 0);
   check("emptyProjectDidNotReuseAnswer", !empty.reply.includes(alpha) && !empty.reply.includes(beta));
   await controller.invoke("pixie.switchSession", { path: original.session.path });
-  const restored = await ask("restore", "从这个会话的初始快照看，上次交接的会议编号是什么？");
+  const restored = await ask("restore", "从这个会话记录看，上次交接的会议编号是什么？");
   check(
-    "restoredStartupIndex",
-    restored.sessionId === original.session.id && restored.reply.includes(first.meeting) && restored.tools.length === 0,
+    "restoredIndexPaths",
+    restored.sessionId === original.session.id &&
+      restored.memorySection.includes(first.index) &&
+      restored.reply.includes(currentMeeting),
   );
   controller.configure(workspace);
   await controller.invoke("pixie.switchSession", { path: original.session.path });

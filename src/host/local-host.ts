@@ -192,14 +192,16 @@ export async function serveLocalHost() {
     }
     await owner.closeAll();
     await closeProxy();
-    for (const socket of wss.clients) socket.close();
-    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    // Once cleanup releases the profile, stop advertising the host before
+    // disconnecting probes that may be waiting for its final status.
     try {
       const current = JSON.parse(readFileSync(hostAddressFile(), "utf8")) as HostAddress;
       if (current.token === token) rmSync(hostAddressFile(), { force: true });
     } catch {
       /* Another host may already have replaced a stale address. */
     }
+    for (const socket of wss.clients) socket.close();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
   };
   wss.on("connection", (socket) => {
     lastLive = Date.now();

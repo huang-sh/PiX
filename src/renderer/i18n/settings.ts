@@ -1227,7 +1227,7 @@ export const zhCN: typeof en = {
     "i-have-adhd": "ADHD患者",
     light: "浅色",
     dark: "深色",
-    teal: "经典青色",
+    teal: "青色",
     peach: "暖蜜桃",
     paper: "纸白",
     graphite: "石墨",
