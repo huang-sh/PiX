@@ -424,7 +424,7 @@ watch(
   align-items: center;
   gap: 9px;
   padding: 7px 9px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--text);
   text-align: left;
   transition: background-color 120ms ease;
@@ -482,7 +482,7 @@ watch(
   gap: 9px;
   height: 34px;
   padding: 0 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: var(--font-size-small);
   font-weight: 500;

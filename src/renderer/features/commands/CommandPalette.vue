@@ -113,7 +113,7 @@ function run(name: string) {
   width: 100%;
   min-height: 49px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   text-align: left;
 }
 .command-list button:hover {

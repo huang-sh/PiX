@@ -404,7 +404,7 @@
   overflow-y: auto;
   padding: 5px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow);
   animation: menu-in 130ms ease-out;
@@ -415,10 +415,18 @@
   gap: 9px;
   min-height: 34px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   outline: none;
   font-size: var(--font-size-small);
   cursor: pointer;
+}
+/* Optional leading icons share a column with text-only items. */
+.menu-with-icons > .menu-item > svg,
+.menu-with-icons > .menu-item:not(:has(> svg))::before {
+  flex: 0 0 14px;
+}
+.menu-with-icons > .menu-item:not(:has(> svg))::before {
+  content: "";
 }
 .menu-item[data-highlighted] {
   background: var(--muted-surface);

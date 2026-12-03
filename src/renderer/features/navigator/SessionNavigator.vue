@@ -196,7 +196,7 @@ async function revealSession(record: ProjectGroup, path: string) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuPortal>
-                <DropdownMenuContent data-navigator-menu class="menu-content" :side-offset="5">
+                <DropdownMenuContent data-navigator-menu class="menu-content menu-with-icons" :side-offset="5">
                   <DropdownMenuItem class="menu-item" @select="emit('activateProject', record)">
                     {{ t("nav.openProject") }}
                   </DropdownMenuItem>
@@ -261,7 +261,7 @@ async function revealSession(record: ProjectGroup, path: string) {
                 </button>
               </ContextMenuTrigger>
               <ContextMenuPortal>
-                <ContextMenuContent data-navigator-menu class="menu-content" :side-offset="5">
+                <ContextMenuContent data-navigator-menu class="menu-content menu-with-icons" :side-offset="5">
                   <ContextMenuItem
                     v-if="item.running"
                     data-action="session-stop"
@@ -370,6 +370,7 @@ async function revealSession(record: ProjectGroup, path: string) {
 }
 .navigator-actions {
   display: flex;
+  align-items: center;
   gap: 3px;
   padding: 10px 9px 6px;
 }
@@ -390,7 +391,7 @@ async function revealSession(record: ProjectGroup, path: string) {
   display: flex;
   align-items: center;
   min-height: 42px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
 }
 .project-row:hover,
 .project-row.active {
@@ -459,7 +460,7 @@ async function revealSession(record: ProjectGroup, path: string) {
   min-height: 32px;
   margin: 1px 0;
   padding: 5px 7px 5px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   text-align: left;
 }
 .session-item:hover {

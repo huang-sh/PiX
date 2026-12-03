@@ -94,7 +94,7 @@ function badge(command: RuntimeCommand) {
   max-height: min(280px, var(--reka-popover-content-available-height));
   padding: 5px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow);
   animation: menu-in 130ms ease-out;

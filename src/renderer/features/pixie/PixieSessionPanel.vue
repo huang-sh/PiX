@@ -302,7 +302,7 @@ function copy(value: string) {
                       </button>
                     </ContextMenuTrigger>
                     <ContextMenuPortal>
-                      <ContextMenuContent data-pixie-menu class="menu-content" :side-offset="5">
+                      <ContextMenuContent data-pixie-menu class="menu-content menu-with-icons" :side-offset="5">
                         <ContextMenuItem
                           data-action="pixie-session-rename"
                           class="menu-item"
@@ -454,7 +454,7 @@ function copy(value: string) {
   width: 100%;
   min-height: 42px;
   padding: 5px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   text-align: left;
   font-size: var(--font-size-small);
   font-weight: 400;
@@ -545,7 +545,7 @@ function copy(value: string) {
   width: 100%;
   min-height: 30px;
   padding: 3px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: var(--font-size-caption);
   font-weight: 600;
