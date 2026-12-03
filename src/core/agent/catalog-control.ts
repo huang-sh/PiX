@@ -45,7 +45,8 @@ export async function runCatalogControl(runtime: PiRuntime, input: CatalogContro
   const s = runtime.session;
   switch (input.action) {
     case "refreshModels": {
-      await runtime.refreshModelCatalog();
+      if (input.allowNetwork === false) await (await runtime.modelRuntime()).refresh({ allowNetwork: false });
+      else await runtime.refreshModelCatalog();
       return { ok: true };
     }
     case "getModels": {

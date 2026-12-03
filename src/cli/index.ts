@@ -9,6 +9,9 @@ import {
   type HostClient,
 } from "../host/client.js";
 import { runTask } from "./run.js";
+import { runSdkCli, sdkInvocation } from "./sdk.js";
+import { piSdkVersion } from "../core/agent/pi-sdk.js";
+import { PIX_HOST_VERSION } from "../shared/remote-protocol.js";
 import { GRAPH_FILTERS, graphFilterIds, matchesGraphFilter } from "../shared/graph-filter.js";
 import type { GraphFilter, SessionSnapshot, SessionSummary } from "../shared/types.js";
 
@@ -31,6 +34,8 @@ Usage: pix [command] [arguments] [options]
   respond <id> [value]         Answer a pending input request
   host <status|stop|restart>   Inspect, stop or restart the background host
   command <install|uninstall|status>  Manage the terminal command and PATH
+  install/remove/update/list/config/auth/mcp  Native Pi package, auth and MCP commands
+  sdk [arguments]              Full Pi SDK CLI, including --mode json/rpc and all native flags
 
   --cwd <path>                 Project directory (default: current directory)
   --session <id-or-path>       Select a session (required for tree/stop/fork)
@@ -46,12 +51,16 @@ Usage: pix [command] [arguments] [options]
   --request-id <id>            Stable submission ID for safe retries
   --branch <id> --run-id <id>  Stop exactly one run
   --help                       Show this help
+  --version                    Show PiX and bundled Pi SDK versions
 
 GUI and CLI share ~/.pix and the same JSONL + .pix-tree files.
 Closing a client leaves accepted tasks running. Ctrl+C stops this CLI's run.
 Concurrent branches share project files; use worktrees for file isolation.
 `;
+const native = sdkInvocation(process.argv.slice(2));
+if (native) process.exitCode = await runSdkCli(native.args, native.cwd);
 const parsed = parseArgs({
+  args: native ? ["--help"] : process.argv.slice(2),
   allowPositionals: true,
   options: {
     cwd: { type: "string" },
@@ -70,6 +79,7 @@ const parsed = parseArgs({
     force: { type: "boolean" },
     "live-canvas": { type: "boolean" },
     help: { type: "boolean", short: "h" },
+    version: { type: "boolean", short: "v" },
   },
 });
 const options = parsed.values;
@@ -131,6 +141,10 @@ function showTree(snapshot: SessionSnapshot) {
 }
 
 async function main() {
+  if (options.version) {
+    process.stdout.write(`PiX ${PIX_HOST_VERSION} · Pi SDK ${await piSdkVersion()}\n`);
+    return;
+  }
   if (options.help || command === "help") {
     process.stdout.write(help);
     return;
@@ -283,7 +297,12 @@ async function main() {
     }
     const node = options.root ? null : (forkNode ?? options.node ?? snapshot.projection.activeNodeId);
     // Task admission checks the node after resolving durable request retries.
-    if (prompt) await runTask(client, snapshot, prompt, node, { ...options, requestId: options["request-id"] });
+    if (prompt)
+      await runTask(client, snapshot, prompt, node, {
+        ...options,
+        forceFork: command === "fork",
+        requestId: options["request-id"],
+      });
     else if (command === "run") throw new Error("Provide a prompt or pipe it to pix run");
     else {
       if (node && !snapshot.projection.nodes.some((item) => item.id === node && item.forkable))
@@ -293,16 +312,17 @@ async function main() {
         throw new Error("Interactive mode needs a terminal. Use pix run with a prompt or stdin.");
       if (options.json) throw new Error("Use pix run --json for structured output");
       const { interactive } = await import("./tui.js");
-      await interactive(client, snapshot, options);
+      await interactive(client, snapshot, { ...options, forceFork: command === "fork" });
     }
   } finally {
     await client.close();
   }
 }
 
-main().catch((error) => {
-  const message = error instanceof Error ? error.message : String(error);
-  if (options.json) print({ type: "error", message });
-  else process.stderr.write(`pix: ${message}\n`);
-  process.exitCode = error && typeof error === "object" && "exitCode" in error ? Number(error.exitCode) : 1;
-});
+if (!native)
+  main().catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (options.json) print({ type: "error", message });
+    else process.stderr.write(`pix: ${message}\n`);
+    process.exitCode = error && typeof error === "object" && "exitCode" in error ? Number(error.exitCode) : 1;
+  });

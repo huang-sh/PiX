@@ -33,6 +33,56 @@ pix command uninstall
 
 命令卸载后，GUI 不会在下次启动时自动装回；手动 `command install` 可恢复。重新打开终端后 PATH 变化生效。注册不会覆盖目标位置已有的其他命令；GUI 也不会主动遮蔽 PATH 中已有的 `pix`。直接删除 macOS 应用不能自动清理 shell 文件；如果已经删除，可删除 shell 配置中 `# >>> PiX CLI >>>` 到 `# <<< PiX CLI <<<` 的整块内容及 `~/.pix/bin/pix`。
 
+## 原生 Pi CLI 与账号登录
+
+`pix` 交互界面提供 Pi 的全部公开内置斜杠命令。认证与配置在客户端处理，会话修改通过共享 Host 执行；这些命令不会作为任务发送给模型。扩展命令、技能和提示词模板继续交给 SDK 处理，`/reload` 后刷新命令补全。
+
+```text
+/login openai-codex
+/logout openai-codex
+/settings
+/settings defaultThinkingLevel "high"
+/scoped-models ["openai-codex/*", "deepseek/*"]
+/compact 保留实现决策和未完成的任务
+/name 实验分析
+/session
+/export "会话备份.jsonl"
+/import "已有会话.jsonl"
+```
+
+`/login` 使用 Pi 原生的提供商选择、API key 输入、浏览器 OAuth 和设备码交互，支持扩展注册的提供商。取消授权不会写入新凭据。登录记录保存到 `~/.pix/agent/auth.json`，GUI、`pix`、`pixie` 与下面的原生入口共用这份配置；`PIX_HOME` 可整体迁移 profile。登录后先同步本地凭据和缓存模型，不等待网络模型目录刷新。需要新模型目录时，在桌面设置中刷新或使用原生 SDK 的模型管理功能。
+
+`/settings` 提供设置键选择和 JSON 值编辑，也接受 `/settings <key> <JSON>`。设置写入全局 Pi 配置并重载当前会话资源，`null` 删除对应覆盖值。`/scoped-models` 保存模型匹配列表，`Ctrl+P` / `Ctrl+Shift+P` 按 SDK 规则向前/向后切换。原生设置菜单的全部选项及其原生界面也可在 `pix sdk` 中使用。
+
+其他内置命令包括 `/copy`、`/changelog`、`/hotkeys`、`/fork`、`/clone`、`/trust`、`/share`、`/bug`、`/new`、`/resume`、`/tree`、`/model`、`/thinking`、`/reload` 和 `/quit`。`!命令` 在 Host 中执行 shell 命令并记录输出，`!!命令` 将输出排除在模型上下文之外。Esc / Ctrl+C 可停止当前 shell 命令或手动压缩。`/share` 与 `/bug` 使用 Pi 原生流程，读取 Host 生成的临时导出，保留原生认证、确认和上传行为，不直接打开图的源文件写入。
+
+终端管理命令直接使用安装内的 SDK，不依赖另外安装的 `pi`：
+
+```sh
+pix auth login openai-codex
+pix auth login openai-codex --no-browser
+pix auth check --provider openai-codex --json
+pix auth logout openai-codex
+pix install npm:pi-web-access
+pix update
+pix list
+pix config
+pix mcp --help
+pix --version
+```
+
+`pix sdk` 保留完整的 Pi CLI，包括所有原生参数、扩展参数、`@file`、JSON 输出与 RPC 协议。参数与退出码直接传递给当前安装内的 SDK；使用 `pix --cwd <path> sdk …` 指定执行目录，`sdk` 后的参数保留原生含义。
+
+```sh
+pix sdk
+pix sdk --help
+pix sdk --mode json --print "检查当前目录"
+pix sdk --mode rpc
+pix --cwd /path/to/project sdk --no-session --print "解释 README"
+```
+
+原生 SDK 模式的会话默认保存在 `~/.pix/agent/sdk-sessions/<project-hash>/`，由原生 SDK 管理；它们不加入共享 Host 的 PiX 会话树。`/sdk` 可从 PiX 交互界面暂时进入原生 CLI，退出原生界面后返回 PiX。继续 PiX 会话请用 `pix resume`；原生入口拒绝直接恢复或写入 PiX 的 profile 会话目录及图侧文件，避免两个运行时同时写同一棵树。显式 `--session-dir` 可指定其他原生会话目录。
+
 ## 常用操作
 
 ```sh
@@ -123,6 +173,7 @@ pix respond <请求ID> "回答"
 npm run typecheck
 npm test
 npm run test:cli
+npm run test:cli:commands
 npm run test:cli:package
 npm run test:installation
 npm run test:gui:install
@@ -131,6 +182,8 @@ PIX_REAL_PROVIDER=zai PIX_REAL_MODEL=glm-5.3 npm run test:cli:tui:real
 ```
 
 `test:cli` 使用真实 Pi SDK、真实文件工具、本机可控 HTTP 模型、多个 CLI 进程和真实 Electron GUI，验证并发启动、分支并行、上下文隔离、独立停止、退出存活、GUI 实时同步和重启恢复。需要允许本机监听和桌面应用运行。
+
+`test:cli:commands` 使用隔离 profile、离线模型和真实 PTY，验证原生 JSON/RPC 入口、API key 登录与退出、Codex OAuth 发起与取消、设置、模型范围、shell 命令、会话命名及导入导出，不使用真实账号或外部模型。
 
 `test:gui:install` 在 macOS 创建独立临时应用，验证正常退出、拒绝退出和确认强制关闭，不操作已安装的 PiX；其他系统跳过原生测试。
 

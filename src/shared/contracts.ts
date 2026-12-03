@@ -286,13 +286,17 @@ const controlInputs = {
   commands: empty,
   cycleModel: empty,
   cycleThinking: empty,
-  exportJsonl: empty,
+  exportJsonl: (v) => ({
+    ...(v.outputPath !== undefined ? { outputPath: str(v.outputPath, "outputPath", true)! } : {}),
+  }),
   getCustomModels: empty,
   getProviders: empty,
   getState: empty,
   getThinkingLevels: empty,
   getTools: empty,
-  refreshModels: empty,
+  refreshModels: (v) => ({
+    ...(v.allowNetwork !== undefined ? { allowNetwork: booleanField(v.allowNetwork, "allowNetwork") } : {}),
+  }),
   reload: empty,
   stats: empty,
   systemPromptPreview: empty,
@@ -646,10 +650,10 @@ export const desktopRoutes = {
       thumbnail: v.thumbnail === true,
     };
   }),
-  "session.import": route<undefined, { imported: string; sessions: SessionSummary[] } | null>()(
+  "session.import": route<{ path?: string } | undefined, { imported: string; sessions: SessionSummary[] } | null>()(
     "desktop",
     "project",
-    empty,
+    (v) => ({ ...(v.path !== undefined ? { path: str(v.path, "path") } : {}) }),
   ),
   "session.list": remoteRoute<undefined, SessionSummary[]>()("forward", "project", empty),
   "session.open": remoteRoute<{ path: string; projectOnly?: boolean }, SessionSnapshot>()(

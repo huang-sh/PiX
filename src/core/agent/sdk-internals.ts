@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { Tool } from "@earendil-works/pi-ai";
 import type {
   AgentSessionRuntimeDiagnostic,
   BuildSystemPromptOptions,
@@ -22,6 +23,42 @@ import type {
  * needs the package within reach.
  */
 const internal = (path: string) => import(new URL(path, import.meta.resolve("@earendil-works/pi-coding-agent")).href);
+
+export const piCliEntry = () => new URL("./bundle/cli.js", import.meta.resolve("@earendil-works/pi-coding-agent"));
+
+export function piCliArgumentParser(): Promise<{
+  parseArgs(args: string[]): { session?: string; sessionDir?: string; unknownFlags: Map<string, boolean | string> };
+}> {
+  return internal("./cli/args.js");
+}
+
+export function piSlashCommands(): Promise<{ BUILTIN_SLASH_COMMANDS: Array<{ name: string; description: string }> }> {
+  return internal("./core/slash-commands.js");
+}
+
+export const piChangelog = () => new URL("../CHANGELOG.md", import.meta.resolve("@earendil-works/pi-coding-agent"));
+
+export function piSettingsSchema(): Promise<{
+  SettingsSchema: Tool["parameters"] & { properties: Record<string, { description?: string; default?: unknown }> };
+}> {
+  return internal("./core/settings-schema.js");
+}
+
+export function piSessionSharing(): Promise<{
+  shareSession(context: Record<string, unknown>): Promise<void>;
+}> {
+  return internal("./modes/interactive/session-share.js");
+}
+
+export function piBugReporting(): Promise<{
+  reportBug(context: Record<string, unknown>, hint?: string): Promise<void>;
+}> {
+  return internal("./modes/interactive/bug-report.js");
+}
+
+export function piKeybindings(): Promise<{ KeybindingsManager: { create(agentDir: string): unknown } }> {
+  return internal("./core/keybindings.js");
+}
 
 /** The SDK's settings surface the settings service writes through. */
 interface PiSettingsSdk {

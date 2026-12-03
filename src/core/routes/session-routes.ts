@@ -439,8 +439,8 @@ export function createSessionRoutes(view: SessionView) {
       view.rememberSnapshot(project, snapshot);
       return snapshot;
     },
-    "session.import": async () => {
-      const p = await view.platform.pickSession();
+    "session.import": async (v) => {
+      const p = v?.path ?? (await view.platform.pickSession());
       if (!p) return null;
       try {
         await view.projectRuntime.validate(p);

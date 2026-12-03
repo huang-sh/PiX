@@ -12,6 +12,9 @@ import {
   ToolExecutionComponent,
   TreeSelectorComponent,
   UserMessageComponent,
+  LoginDialogComponent,
+  OAuthSelectorComponent,
+  copyToClipboard,
   type SessionTreeNode,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -47,9 +50,14 @@ import type {
   SessionSnapshot,
   SessionSummary,
 } from "../shared/types.js";
-import { promptDisplayTextMap, validateHistoryWindow } from "../shared/session.js";
+import { promptDisplayTextMap, promptRecall, validateHistoryWindow } from "../shared/session.js";
 import { GRAPH_FILTERS, graphFilterIds, matchesGraphFilter } from "../shared/graph-filter.js";
 import { runTask, type Run, type RunOptions } from "./run.js";
+import { CLI_COMMANDS, runCliCommand } from "./commands.js";
+import { cliModelScope, cliServices, openCliExport } from "../core/agent/pi-sdk.js";
+import { piBugReporting, piKeybindings, piSessionSharing } from "../core/agent/sdk-internals.js";
+import { pixAgentDir } from "../core/paths.js";
+import { runSdkCli } from "./sdk.js";
 
 // This module is the terminal's sanctioned home for Pi's presentation
 // components; sibling CLI entry points import them from here.
@@ -60,18 +68,7 @@ interface InteractiveOptions extends RunOptions {
   node?: string;
   root?: boolean;
 }
-const commands = [
-  { name: "tree", description: "Navigate the session tree and choose a branch" },
-  { name: "sessions", description: "Search and resume a project session" },
-  { name: "model", description: "Choose a model" },
-  { name: "thinking", description: "Choose a thinking level" },
-  { name: "new", description: "Start a new session" },
-  { name: "node", description: "Continue from a node ID, or root" },
-  { name: "stop", description: "Stop this terminal's task" },
-  { name: "theme", description: "Choose the light or dark Pi theme" },
-  { name: "help", description: "Commands and keyboard shortcuts" },
-  { name: "exit", description: "Detach; accepted tasks continue in the Host" },
-];
+const commands = CLI_COMMANDS;
 const shortPath = (path: string) => (path.startsWith(homedir() + "/") ? "~" + path.slice(homedir().length) : path);
 const branchName = (id?: string) => (!id || id === "main" ? "main" : `branch ${id.slice(0, 8)}`);
 
@@ -535,6 +532,11 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
   let busy = false,
     closed = false,
     selectedTheme: string | undefined;
+  let localCommand = false;
+  let nativeFlow = false;
+  let cancelCommand: (() => void) | undefined;
+  let services: ReturnType<typeof cliServices> | undefined;
+  const getServices = () => (services ??= cliServices(cwd));
   let abort: AbortController | undefined;
   let dialogReject: ((error: Error) => void) | undefined;
   let dismissDialog: (() => void) | undefined;
@@ -591,7 +593,7 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
     const usage = target?.footer?.contextUsage?.percent;
     footer.setText(
       md.quote(
-        `${model} · thinking ${options.thinking ?? runtime.thinkingLevel} · ${branchName(target?.branchId)} · ${snapshot.projection.nodes.length} turns${usage == null ? "" : ` · context ${Math.round(usage)}%`}${running ? ` · ${running} running` : ""} · ${busy ? "working" : "ready"}`,
+        `${model} · thinking ${options.thinking ?? runtime.thinkingLevel} · ${branchName(target?.branchId)} · ${snapshot.projection.nodes.length} turns${usage == null ? "" : ` · context ${Math.round(usage)}%`}${running ? ` · ${running} running` : ""} · ${busy || localCommand ? "working" : "ready"}`,
       ),
     );
     hints.setText(md.quote("enter send · shift+enter new line · tab complete · /tree branches · ctrl+d exit"));
@@ -672,7 +674,8 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
     );
   }
   function stop() {
-    if (busy) {
+    if (cancelCommand) cancelCommand();
+    else if (busy) {
       abort?.abort();
       notice("Stopping this task…");
     } else notice("No task from this terminal is running.");
@@ -680,6 +683,7 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
   function close() {
     if (closed) return;
     closed = true;
+    panelCancel?.();
     historyReader.clear();
     dialogReject?.(new Error("Terminal detached; input request remains pending in the Host"));
     loader.stop();
@@ -718,6 +722,184 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
         );
       panel(component, () => complete(undefined));
     });
+  }
+  function select(title: string, items: SelectItem[]): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      panel(
+        new SearchSelector(
+          title,
+          items,
+          terminal.rows,
+          (value) => {
+            restoreEditor();
+            resolve(value);
+          },
+          () => {
+            restoreEditor();
+            resolve(undefined);
+          },
+        ),
+        () => {
+          restoreEditor();
+          resolve(undefined);
+        },
+      );
+    });
+  }
+  function input(title: string, initialValue?: string): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const finish = (value?: string) => {
+        component.dispose();
+        restoreEditor();
+        resolve(value);
+      };
+      const component = new ExtensionInputComponent(title, undefined, finish, () => finish(), {
+        tui: ui,
+        initialValue,
+      });
+      panel(component, () => finish());
+    });
+  }
+  async function login(providerRef?: string, logout = false) {
+    const { modelRuntime, settingsManager } = await getServices();
+    const credentials = await modelRuntime.listCredentials();
+    const providers = modelRuntime
+      .getProviders()
+      .flatMap((provider) =>
+        (["oauth", "api_key"] as const)
+          .filter((type) =>
+            logout
+              ? credentials.some((c) => c.providerId === provider.id && c.type === type)
+              : provider.auth?.[type === "api_key" ? "apiKey" : "oauth"]?.login,
+          )
+          .map((authType) => ({ id: provider.id, name: provider.name, authType })),
+      );
+    const matches = providerRef
+      ? providers.filter((p) => p.id === providerRef || p.name.toLowerCase() === providerRef.toLowerCase())
+      : providers;
+    if (!matches.length)
+      throw new Error(
+        logout ? "No saved login matches; environment credentials are unchanged" : "No matching login provider",
+      );
+    const selected =
+      matches.length === 1
+        ? matches[0]!
+        : await new Promise<(typeof providers)[number] | undefined>((resolve) => {
+            const finish = (value?: (typeof providers)[number]) => {
+              selector.dispose();
+              restoreEditor();
+              resolve(value);
+            };
+            const selector = new OAuthSelectorComponent(
+              logout ? "logout" : "login",
+              matches,
+              (id, authType) => finish(matches.find((p) => p.id === id && p.authType === authType)),
+              () => finish(),
+              undefined,
+              ui,
+            );
+            panel(selector, () => finish());
+          });
+    if (!selected) return;
+    if (logout) {
+      await modelRuntime.logout(selected.id);
+    } else {
+      const dialog = new LoginDialogComponent(ui, selected.id, () => {}, selected.name);
+      const showLogin = () => panel(dialog, () => dialog.handleInput("\x1b"));
+      showLogin();
+      try {
+        await modelRuntime.login(
+          selected.id,
+          selected.authType,
+          {
+            signal: dialog.signal,
+            prompt: async (prompt) => {
+              const response =
+                prompt.type === "select"
+                  ? select(
+                      prompt.message,
+                      prompt.options.map((option) => ({
+                        value: option.id,
+                        label: option.label,
+                        description: option.description,
+                      })),
+                    ).then((value) => {
+                      showLogin();
+                      if (value === undefined) throw new Error("Login cancelled");
+                      return value;
+                    })
+                  : prompt.type === "manual_code"
+                    ? dialog.showManualInput(prompt.message)
+                    : dialog.showPrompt(prompt.message, prompt.placeholder);
+              if (!prompt.signal) return response;
+              const signal = prompt.signal;
+              signal.throwIfAborted();
+              let onAbort!: () => void;
+              const aborted = new Promise<never>((_, reject) => {
+                onAbort = () => reject(new Error("Login cancelled"));
+                signal.addEventListener("abort", onAbort, { once: true });
+              });
+              try {
+                return await Promise.race([response, aborted]);
+              } finally {
+                signal.removeEventListener("abort", onAbort);
+              }
+            },
+            notify: (event) => {
+              if (event.type === "auth_url") dialog.showAuth(event.url, event.instructions);
+              else if (event.type === "device_code") {
+                dialog.showDeviceCode(event);
+                dialog.showWaiting("Waiting for authentication…");
+              } else if (event.type === "info") dialog.showInfo(event.message, event.links);
+              else dialog.showProgress(event.message);
+              ui.requestRender();
+            },
+          },
+          { getDeviceId: () => settingsManager.getOrCreateDeviceId() },
+        );
+      } finally {
+        restoreEditor();
+      }
+    }
+    await client.invoke("agent.control", { action: "refreshModels", allowNetwork: false });
+    await modelRuntime.settleCredentialWrites();
+    notice(
+      logout
+        ? `Removed saved login for ${selected.name}; environment credentials are unchanged`
+        : `Logged in to ${selected.name}; credentials saved in ${pixAgentDir()}/auth.json`,
+    );
+  }
+  async function nativeCommand(command: "sdk" | "share" | "bug", path?: string, hint?: string) {
+    if (command === "sdk") {
+      await terminal.drainInput(200);
+      ui.stop();
+      try {
+        await runSdkCli([], cwd);
+      } finally {
+        ui.start();
+        ui.setFocus(editor);
+        ui.invalidate();
+      }
+      notice("Returned to PiX shared Host");
+      return;
+    }
+    const { session } = await openCliExport(cwd, path!);
+    const context = { session, ui, editorContainer: editorSlot, editor, showStatus: notice, showError: notice };
+    nativeFlow = true;
+    try {
+      if (command === "share") await (await piSessionSharing()).shareSession(context);
+      else
+        await (
+          await piBugReporting()
+        ).reportBug(
+          { ...context, keybindings: (await piKeybindings()).KeybindingsManager.create(pixAgentDir()) },
+          hint,
+        );
+    } finally {
+      nativeFlow = false;
+      session.dispose();
+      restoreEditor();
+    }
   }
   async function submit(text: string) {
     text = text.trim();
@@ -776,11 +958,11 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
       panel(treePanel, restoreEditor);
       return;
     }
-    if (busy) {
+    if (busy || localCommand) {
       notice("A task is running. Esc stops it; /exit detaches without stopping it.");
       return;
     }
-    if (command === "/help") {
+    if (command === "/help" || command === "/hotkeys") {
       notice(
         commands.map((item) => `/${item.name}  ${item.description}`).join("\n") +
           "\nctrl+o expand tools · ctrl+t show/hide thinking · ctrl+c clear input / stop task · ctrl+d exit",
@@ -850,6 +1032,27 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
       );
       return;
     }
+    if (command === "/fork") {
+      const nodes = snapshot.projection.nodes.filter((item) => item.forkable);
+      const id =
+        argument ||
+        (await select(
+          "Fork from a user message",
+          nodes.map((item) => ({ value: item.id, label: item.title })),
+        ));
+      if (!id) return;
+      const selected = nodes.find((item) => item.id === id);
+      if (!selected) throw new Error("Choose a settled node from /tree");
+      const originalPrompt = promptRecall(
+        await branchHistory(client, snapshot.session.path, selected.userEntryId, snapshot.graph?.epoch),
+      ).at(-1);
+      node = selected.parentId;
+      options.forceFork = node !== null;
+      loadHistory();
+      editor.setText(originalPrompt ?? selected.title);
+      notice("Edit the prompt and send to create a new branch");
+      return;
+    }
     if (command === "/model" || command === "/thinking") {
       if (command === "/model") {
         const models = await client.invoke<RuntimeModel[]>(
@@ -865,11 +1068,17 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
           renderStatus();
           notice(`Model: ${value}`);
         };
-        if (argument) await apply(argument);
+        const matches = argument
+          ? fuzzyFilter(models, argument, (model) => `${model.provider}/${model.id} ${model.name ?? ""}`)
+          : models;
+        const exact =
+          argument && models.find((model) => model.id === argument || `${model.provider}/${model.id}` === argument);
+        if (exact) await apply(`${exact.provider}/${exact.id}`);
+        else if (argument && matches.length === 1) await apply(`${matches[0]!.provider}/${matches[0]!.id}`);
         else
           choose(
             "Select model",
-            models.map((model) => ({
+            matches.map((model) => ({
               value: `${model.provider}/${model.id}`,
               label: model.name ?? model.id,
               description: `${model.provider}/${model.id}`,
@@ -898,6 +1107,52 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
       }
       return;
     }
+    if (text.startsWith("!") || commands.some((item) => `/${item.name}` === command)) {
+      localCommand = true;
+      renderStatus();
+      const cancellation = text.startsWith("!") ? "abortBash" : command === "/compact" ? "abortCompaction" : undefined;
+      if (cancellation)
+        cancelCommand = () => {
+          void client
+            .invoke("agent.control", { action: cancellation }, snapshot.session.path)
+            .catch((error) => notice(error.message));
+        };
+      try {
+        const handled = await runCliCommand(text, {
+          client,
+          cwd,
+          snapshot,
+          node,
+          notice,
+          select,
+          input,
+          login,
+          native: nativeCommand,
+          copy: copyToClipboard,
+          entries: async () =>
+            conversationEntries(
+              snapshot,
+              node,
+              await historyReader.read(snapshot.session.path, viewedLeaf(snapshot), snapshot.graph?.epoch),
+            ),
+          replace: (value) => {
+            snapshot = value;
+            node = value.projection.activeNodeId;
+            loadHistory();
+          },
+        });
+        if (!handled) throw new Error(`Command not handled: ${command}`);
+        if (["/reload", "/settings", "/trust", "/sdk"].includes(command ?? "")) {
+          services = undefined;
+          await refreshCommands();
+        }
+        return;
+      } finally {
+        localCommand = false;
+        cancelCommand = undefined;
+        renderStatus();
+      }
+    }
     historyToken++;
     historyReader.clear();
     busy = true;
@@ -918,6 +1173,7 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
         },
         notice,
         snapshot: (current: SessionSnapshot, run: Run) => {
+          options.forceFork = false;
           snapshot = current;
           node = run.nodeId ?? node;
           if (!closed) renderStatus();
@@ -953,6 +1209,16 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
     void submit(text).catch((error) => notice(error instanceof Error ? error.message : String(error)));
   };
   editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, cwd));
+  async function refreshCommands() {
+    const extra = await client.invoke<RuntimeCommand[]>("agent.control", { action: "commands" }, snapshot.session.path);
+    if (!closed)
+      editor.setAutocompleteProvider(
+        new CombinedAutocompleteProvider(
+          [...commands, ...extra.filter((item) => !commands.some((command) => command.name === item.name))],
+          cwd,
+        ),
+      );
+  }
   const unsubscribe = client.onEvent((event) => {
     if (closed) return;
     if (event.type === "host.shutdown") {
@@ -976,20 +1242,21 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
     if (!closed) notice(error.message + " · /exit to detach and reconnect");
   });
   ui.addInputListener((data) => {
+    if (nativeFlow) return undefined;
     if (matchesKey(data, "ctrl+d") && !panelCancel && !editor.getText()) {
       close();
       return { consume: true };
     }
     if (matchesKey(data, "ctrl+c")) {
       if (panelCancel) panelCancel();
-      else if (busy) stop();
+      else if (busy || localCommand) stop();
       else if (editor.getText()) {
         editor.setText("");
         ui.requestRender();
       } else close();
       return { consume: true };
     }
-    if (matchesKey(data, "escape") && busy && !panelCancel && !editor.isShowingAutocomplete()) {
+    if (matchesKey(data, "escape") && (busy || localCommand) && !panelCancel && !editor.isShowingAutocomplete()) {
       stop();
       return { consume: true };
     }
@@ -1001,6 +1268,24 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
     if (!panelCancel && matchesKey(data, "ctrl+t")) {
       conversation.toggleThinking();
       ui.requestRender();
+      return { consume: true };
+    }
+    if (!panelCancel && !busy && !localCommand && (matchesKey(data, "ctrl+p") || matchesKey(data, "ctrl+shift+p"))) {
+      const direction = matchesKey(data, "ctrl+shift+p") ? -1 : 1;
+      void (async () => {
+        const models = await cliModelScope(await getServices());
+        if (!models.length) {
+          notice("No available models in the cycling scope");
+          return;
+        }
+        const current = options.model ?? `${selectedRuntime().model?.provider}/${selectedRuntime().model?.id}`;
+        const index = models.findIndex(({ model }) => `${model.provider}/${model.id}` === current);
+        const next = models[(index + direction + models.length) % models.length]!;
+        options.model = `${next.model.provider}/${next.model.id}`;
+        options.thinking = next.thinkingLevel ?? options.thinking;
+        renderStatus();
+        notice(`Model: ${options.model}`);
+      })().catch((error) => notice(error.message));
       return { consume: true };
     }
     return undefined;
@@ -1024,18 +1309,7 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
       .queryTerminalColors({ timeoutMs: 500, onLateReply: applyColors })
       .then(applyColors)
       .catch(() => {});
-    void client
-      .invoke<RuntimeCommand[]>("agent.control", { action: "commands" }, snapshot.session.path)
-      .then((extra) => {
-        if (!closed)
-          editor.setAutocompleteProvider(
-            new CombinedAutocompleteProvider(
-              [...commands, ...extra.filter((item) => !commands.some((command) => command.name === item.name))],
-              cwd,
-            ),
-          );
-      })
-      .catch(() => {});
+    void refreshCommands().catch(() => {});
     await finished;
   } finally {
     closed = true;

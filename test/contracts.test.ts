@@ -2,6 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { customModelInput, validateRouteInput } from "../src/shared/contracts.js";
 
+test("CLI exports, imports and local auth refresh preserve their inputs", () => {
+  const control = (input: unknown) => validateRouteInput("agent.control", input);
+  assert.deepEqual(control({ action: "exportJsonl", outputPath: "/tmp/named export.jsonl" }), {
+    action: "exportJsonl",
+    outputPath: "/tmp/named export.jsonl",
+  });
+  assert.deepEqual(control({ action: "refreshModels", allowNetwork: false }), {
+    action: "refreshModels",
+    allowNetwork: false,
+  });
+  assert.throws(() => control({ action: "refreshModels", allowNetwork: "false" }));
+  assert.deepEqual(validateRouteInput("session.import", undefined), {});
+  assert.deepEqual(validateRouteInput("session.import", { path: "/tmp/import.jsonl" }), { path: "/tmp/import.jsonl" });
+  assert.throws(() => validateRouteInput("session.import", { path: 12 }));
+});
+
 test("layout save validates the persisted workbench shape", () => {
   const layout = {
     version: 1,

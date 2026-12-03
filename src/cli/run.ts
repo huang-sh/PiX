@@ -7,6 +7,7 @@ import type { ExtensionDialog, SessionHistoryWindow, SessionSnapshot } from "../
 
 export type Run = NonNullable<SessionSnapshot["graph"]>["runs"][number];
 export interface RunOptions {
+  forceFork?: boolean;
   model?: string;
   thinking?: string;
   requestId?: string;
@@ -101,6 +102,7 @@ export async function runTask(
         action: "promptAt",
         requestId,
         nodeId: node,
+        ...(options.forceFork ? { forceFork: true } : {}),
         text,
         ...(model ? { provider: model.slice(0, slash), modelId: model.slice(slash + 1) } : {}),
         ...(options.thinking ? { thinkingLevel: options.thinking } : {}),

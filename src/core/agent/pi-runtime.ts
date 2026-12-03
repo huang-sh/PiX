@@ -1137,7 +1137,7 @@ export class PiRuntime {
       s.abortBash();
     },
     stats: (_input, s) => s.getSessionStats(),
-    exportJsonl: (_input, s) => ({ path: s.exportToJsonl() }),
+    exportJsonl: (input, s) => ({ path: s.exportToJsonl(input.outputPath) }),
     exportHtml: async (input, s) => ({ path: await s.exportToHtml(input.outputPath) }),
     setName: (input, s) => {
       s.setSessionName(input.name);

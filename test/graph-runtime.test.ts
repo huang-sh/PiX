@@ -1234,7 +1234,10 @@ test(
         runtime.snapshot().projection.nodes.find((node) => node.id === branchNode.id)?.label,
         "分支测试通过",
       );
-      const exported = (await runtime.control({ action: "exportJsonl" })) as { path: string };
+      const exportPath = join(cwd, "chosen export.jsonl");
+      const exported = (await runtime.control({ action: "exportJsonl", outputPath: exportPath })) as { path: string };
+      assert.equal(exported.path, exportPath);
+      await assert.rejects(runtime.control({ action: "exportJsonl", outputPath: exportPath }), /already exists/);
       const data = parseStrict(readFileSync(exported.path, "utf8"));
       assert.ok(
         data.entries.some(

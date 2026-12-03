@@ -5,8 +5,9 @@
  * ./sdk-internals.
  */
 import { readFileSync } from "node:fs";
+import { validateToolArguments } from "@earendil-works/pi-ai";
 import { join } from "node:path";
-import { coreDir } from "../paths.js";
+import { coreDir, pixAgentDir } from "../paths.js";
 import type {
   CreateAgentSessionServicesOptions,
   InlineExtension,
@@ -16,7 +17,7 @@ import { detectWindowsBash, memoizeOnce, withDefaultPowershellTool, withDetected
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { debugLog } from "../debug-log.js";
 import { appendOutputStyle, isOutputStyleFile, type OutputStyleSkill } from "./output-style.js";
-import { sessionHtmlExporter } from "./sdk-internals.js";
+import { piSettingsSchema, sessionHtmlExporter } from "./sdk-internals.js";
 
 // Re-exported for the session runtime so the SDK boundary stays in this adapter.
 export type { CreateAgentSessionServicesOptions, InlineExtension, SessionManager };
@@ -33,6 +34,67 @@ export async function piSdkVersion(): Promise<string> {
 export async function loadPiSdk(agentDir: string): Promise<any> {
   process.env.PI_CODING_AGENT_DIR = agentDir;
   return import("@earendil-works/pi-coding-agent");
+}
+
+/** Local CLI services share PiX credentials without opening a second session writer. */
+export async function cliServices(cwd: string) {
+  const pi = await loadPiSdk(pixAgentDir());
+  const defaultTrust = pi.SettingsManager.create(cwd, pixAgentDir(), {
+    projectTrusted: false,
+  }).getDefaultProjectTrust();
+  const trusted = new pi.ProjectTrustStore(pixAgentDir()).get(cwd) ?? defaultTrust === "always";
+  return pi.createAgentSessionServices(
+    sessionServicesOptions(pi, cwd, pixAgentDir(), async () => {}, trusted),
+  ) as Promise<import("@earendil-works/pi-coding-agent").AgentSessionServices>;
+}
+
+export async function setCliProjectTrust(cwd: string, trusted: boolean) {
+  const pi = await loadPiSdk(pixAgentDir());
+  new pi.ProjectTrustStore(pixAgentDir()).set(cwd, trusted);
+}
+
+export async function validateCliSettings(patch: Record<string, unknown>) {
+  const withoutRemovals = (value: Record<string, unknown>): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(value)
+        .filter(([, value]) => value !== null)
+        .map(([key, value]) => [
+          key,
+          value && typeof value === "object" && !Array.isArray(value)
+            ? withoutRemovals(value as Record<string, unknown>)
+            : value,
+        ]),
+    );
+  const { SettingsSchema } = await piSettingsSchema();
+  validateToolArguments(
+    { name: "settings", description: "Pi settings", parameters: SettingsSchema },
+    {
+      type: "toolCall",
+      id: "settings",
+      name: "settings",
+      arguments: withoutRemovals(patch) as Parameters<typeof validateToolArguments>[1]["arguments"],
+    },
+  );
+}
+
+export async function cliModelScope(
+  services: import("@earendil-works/pi-coding-agent").AgentSessionServices,
+): Promise<import("@earendil-works/pi-coding-agent").ScopedModel[]> {
+  const pi = await loadPiSdk(services.agentDir);
+  await services.settingsManager.reload();
+  const patterns = services.settingsManager.getEnabledModels();
+  if (patterns?.length)
+    return (await pi.resolveModelScopeWithDiagnostics(patterns, services.modelRuntime)).scopedModels;
+  return (await services.modelRuntime.getAvailable()).map((model) => ({ model }));
+}
+
+/** Native sharing reads a disposable export, never a graph owned by the Host. */
+export async function openCliExport(cwd: string, path: string) {
+  const pi = await loadPiSdk(pixAgentDir());
+  return pi.createAgentSession({
+    ...(await cliServices(cwd)),
+    sessionManager: pi.SessionManager.open(path),
+  }) as Promise<import("@earendil-works/pi-coding-agent").CreateAgentSessionResult>;
 }
 
 /** Shared SDK services for canvas sessions and the isolated Pixie worker. */

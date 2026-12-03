@@ -791,7 +791,7 @@ export class GraphRuntime {
     if (input.action === "promptAt") return this.acceptAt(input);
     if (input.action === "exportJsonl" || input.action === "exportHtml")
       return this.exclusive(async () => ({
-        work: this.exportTree(input.action === "exportHtml" ? input : { action: "exportJsonl" }),
+        work: this.exportTree(input),
       })).then(({ work }) => work);
     if (input.action === "exportBranchSession")
       return this.exclusive(async () => ({ work: this.exportBranch(input) })).then(({ work }) => work);
@@ -1372,7 +1372,7 @@ export class GraphRuntime {
       });
     });
   }
-  private async exportTree(input: Extract<AgentControl, { action: "exportHtml" }> | { action: "exportJsonl" }) {
+  private async exportTree(input: Extract<AgentControl, { action: "exportHtml" | "exportJsonl" }>) {
     const graph = this.graph;
     if (!graph || !this.main.runtime) throw new Error("Open a session before exporting");
     if (graph.recoveryMessages.length || [...graph.records.values()].some((r) => r.error))
@@ -1380,13 +1380,12 @@ export class GraphRuntime {
         "Some source data needs recovery; export cancelled to avoid omitting data. Original files are retained.",
       );
     const branches = await this.exportSources();
-    const outputPath =
-      input.action === "exportHtml" && input.outputPath
-        ? resolve(this.main.cwd ?? ".", input.outputPath)
-        : join(
-            this.main.cwd ?? resolve(graph.main, ".."),
-            `pix-tree-${randomUUID()}.${input.action === "exportHtml" ? "html" : "jsonl"}`,
-          );
+    const outputPath = input.outputPath
+      ? resolve(this.main.cwd ?? ".", input.outputPath)
+      : join(
+          this.main.cwd ?? resolve(graph.main, ".."),
+          `pix-tree-${randomUUID()}.${input.action === "exportHtml" ? "html" : "jsonl"}`,
+        );
     if (existsSync(outputPath)) throw new Error("Export destination already exists; choose a new file");
     return this.runExportWorker({
       main: graph.main,
