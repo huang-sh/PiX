@@ -44,7 +44,7 @@ async function fixture(
   reply: (input: string, signal: AbortSignal) => string | Promise<string> = () =>
     "## Goal\nIndependent process summary.",
 ) {
-  const root = mkdtempSync(join(tmpdir(), "pix-independent-summary-")),
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pix-independent-summary-"))),
     agentDir = join(root, "agent");
   const server = await archiveHttpFixture(reply);
   server.install(agentDir);

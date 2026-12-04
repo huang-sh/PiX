@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -90,7 +91,7 @@ const data = (): SessionData => ({
 });
 const serialize = (messages: AgentMessage[]) => serializeConversation(convertToLlm(messages));
 function fixture(t: test.TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "pix-archive-"));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pix-archive-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const inputs: string[] = [];
   const agent: ArchiveSummarizer = {

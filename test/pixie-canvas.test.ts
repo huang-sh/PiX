@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateToolArguments } from "@earendil-works/pi-ai";
@@ -149,7 +149,7 @@ test(
   "the real Pi subprocess loads skills on demand, preserves core tools and resets auxiliary tools next turn",
   { timeout: 60_000 },
   async (t) => {
-    const home = mkdtempSync(join(tmpdir(), "pixie-canvas-"));
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pixie-canvas-")));
     const previousHome = process.env.PIX_HOME;
     process.env.PIX_HOME = home;
     const agentDir = join(home, "agent");

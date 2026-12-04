@@ -1692,7 +1692,7 @@ test(
   "independent branches persist without merging; export during a run preserves the live runtime",
   { timeout: 30000 },
   async () => {
-    const home = mkdtempSync(join(tmpdir(), "pix-parallel-"));
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pix-parallel-")));
     const previous = process.env.PIX_HOME,
       previousAgent = process.env.PI_CODING_AGENT_DIR;
     process.env.PIX_HOME = home;

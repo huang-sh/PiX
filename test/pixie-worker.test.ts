@@ -35,7 +35,7 @@ function fixture(
   trustHandler = "",
   platform: PixiePlatform = {},
 ) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "pixie-worker-")));
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pixie-worker-")));
   const agentDir = join(home, ".pix", "agent");
   const cwd = join(agentDir, "pixie");
   mkdirSync(join(agentDir, "extensions"), { recursive: true });
@@ -125,6 +125,20 @@ function fixture(
   };
   return { home, agentDir, cwd, rpc, start, state, project, sessionFile };
 }
+
+test("concurrent Pixie stops wait for the worker and its pipes to close", async (t) => {
+  const f = fixture(t);
+  await f.start();
+  await f.state();
+  let closed = false;
+  f.rpc["child"]!.once("close", () => {
+    closed = true;
+  });
+  const stopping = f.rpc.stop();
+  await f.rpc.stop();
+  assert.equal(closed, true);
+  await stopping;
+});
 
 test("a Pixie session keeps its startup prompt across turns and restore", { timeout: 30_000 }, async (t) => {
   let project = "A",

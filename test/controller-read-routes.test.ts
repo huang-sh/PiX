@@ -23,11 +23,12 @@ import { encodeSession } from "../src/core/session/session-codec.js";
 import type { GraphRequestStatus } from "../src/shared/request-status.js";
 import { archiveProjectDirectories } from "../src/core/archive/conversation-archive.js";
 import { SessionFiles } from "../src/core/session/session-files.js";
+import { projectSessionFile } from "../src/core/pixie/project-memory.js";
 
 // Settled sessions are remembered into PIX_HOME's settings.json, so without an
 // isolated home these tests would enroll their temp workspaces in the real
 // session panel.
-const home = mkdtempSync(join(tmpdir(), "pix-read-routes-home-"));
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pix-read-routes-home-")));
 process.env.PIX_HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));
@@ -52,6 +53,23 @@ const platform: Platform = {
   showItemInFolder() {},
   quit() {},
 };
+
+test("project session descriptors accept directory aliases but reject file symlinks", async (t) => {
+  const project = mkdtempSync(join(home, "file-alias-"));
+  const directory = join(project, "sessions");
+  const files = new SessionFiles(project, directory);
+  const source = join(directory, "owned.jsonl");
+  writeFileSync(source, JSON.stringify({ type: "session", version: 3, id: "owned", cwd: project }) + "\n");
+  const alias = join(project, "alias");
+  symlinkSync(directory, alias, process.platform === "win32" ? "junction" : "dir");
+  let target = join(alias, "owned.jsonl");
+  // Windows can retain a short directory spelling after managed-path validation.
+  t.mock.method(files, "managed", () => target);
+  assert.equal(await projectSessionFile(files, source), target);
+  target = join(directory, "linked.jsonl");
+  symlinkSync(source, target);
+  await assert.rejects(projectSessionFile(files, target), /regular project file|ELOOP/);
+});
 
 test("remote project hosts run project operations without local coordination", async () => {
   const project = join(home, "remote-project");

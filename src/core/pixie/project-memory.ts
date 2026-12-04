@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
+import { lstat, open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parseDocument } from "yaml";
 import { archiveProjectDirectories } from "../archive/conversation-archive.js";
@@ -27,8 +27,8 @@ async function openRegularFile(path: string) {
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const actual = await file.stat();
-    if (!actual.isFile() || (await realpath(path)) !== path) throw new Error("Expected a regular project file");
-    const current = await stat(path);
+    const current = await lstat(path);
+    if (!actual.isFile() || !current.isFile()) throw new Error("Expected a regular project file");
     if (actual.dev !== current.dev || actual.ino !== current.ino) throw new Error("Project file changed while opening");
     return file;
   } catch (error) {

@@ -41,6 +41,7 @@ export class PixieRpc {
     private readonly platform: PixiePlatform = {},
   ) {}
   private child?: ChildProcess;
+  private closed?: Promise<void>;
   private replies = new PendingRequests((sequence) => `pix-${sequence}`);
   private listeners = new Set<(event: RpcLine) => void>();
   private exitListeners = new Set<(error: Error) => void>();
@@ -74,6 +75,7 @@ export class PixieRpc {
     this.exitError = undefined;
     this.buffer = "";
     this.child = child;
+    this.closed = new Promise((resolve) => child.once("close", () => resolve()));
     child.on("message", (value: unknown) => {
       const message = value as { type?: string; id?: string; command?: unknown; method?: string; url?: string } | null;
       if (message?.type === "pixie.host.request" && typeof message.id === "string") {
@@ -200,19 +202,19 @@ export class PixieRpc {
 
   async stop(): Promise<void> {
     const child = this.child;
-    if (!child) return;
+    if (!child) return this.closed;
+    const closed = this.closed;
     this.child = undefined;
     const stopped = new Error("Pixie process was stopped");
     this.replies.fail(stopped);
     for (const listener of [...this.exitListeners]) listener(stopped);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 2_000);
     child.kill();
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 2_000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-    if (child.exitCode === null) child.kill("SIGKILL");
+    try {
+      await closed;
+    } finally {
+      clearTimeout(timer);
+      if (this.closed === closed) this.closed = undefined;
+    }
   }
 }
