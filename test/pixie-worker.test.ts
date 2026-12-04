@@ -287,6 +287,13 @@ test(
   "project switches start an isolated Pixie conversation with the SDK cwd and opening project index",
   { timeout: 45_000 },
   async (t) => {
+    const previous = process.env.PIX_HOME;
+    let controller!: MainController;
+    t.after(async () => {
+      await controller?.closeAll();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+    });
     const f = fixture(
       t,
       {},
@@ -304,7 +311,6 @@ test(
     }));
   `,
     );
-    const previous = process.env.PIX_HOME;
     process.env.PIX_HOME = f.home;
     function createProject(name: string) {
       const path = join(f.home, name);
@@ -325,12 +331,7 @@ test(
     );
     const alpha = createProject("alpha"),
       beta = createProject("beta");
-    let controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
-    t.after(async () => {
-      await controller.closeAll();
-      if (previous === undefined) delete process.env.PIX_HOME;
-      else process.env.PIX_HOME = previous;
-    });
+    controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
     const send = () =>
       controller.invoke("pixie.send", { text: "Hello", canvas: "headless" }) as Promise<SessionSnapshot>;
     const systemMessages = (snapshot: SessionSnapshot) =>
@@ -381,7 +382,7 @@ test(
       otherWindow.detach();
       sameProject.detach();
     }
-    assert.ok(prompt(a).includes(`<cwd>\n${alpha}\n</cwd>`));
+    assert.ok(prompt(a).includes(`<cwd>\n${alpha.replaceAll("\\", "/")}\n</cwd>`));
     controller.configure(alpha);
     const same = await send();
     assert.equal(same.session.id, a.session.id);
@@ -390,7 +391,7 @@ test(
     const b = await send();
     assert.notEqual(b.session.id, a.session.id);
     assert.ok(prompt(b).startsWith(nextPrompt));
-    assert.ok(prompt(b).includes(`<cwd>\n${beta}\n</cwd>`));
+    assert.ok(prompt(b).includes(`<cwd>\n${beta.replaceAll("\\", "/")}\n</cwd>`));
     assert.ok(
       prompt(b).includes(JSON.stringify(join(beta, ".pix", "memory", archiveProjectDirectory(beta), "index.md"))),
     );

@@ -1692,12 +1692,12 @@ test(
   "independent branches persist without merging; export during a run preserves the live runtime",
   { timeout: 30000 },
   async () => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pix-parallel-")));
+    const home = realpathSync.native(mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "pix-p-")));
     const previous = process.env.PIX_HOME,
       previousAgent = process.env.PI_CODING_AGENT_DIR;
     process.env.PIX_HOME = home;
     process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
-    const cwd = join(home, "workspace");
+    const cwd = join(home, "w");
     mkdirSync(cwd);
     const runtime = testRuntime(
       cwd,
