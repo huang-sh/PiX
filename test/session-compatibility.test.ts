@@ -69,13 +69,14 @@ test("new and legacy sessions list, resume and mutate in place while new session
   const oldHome = process.env.PIX_HOME,
     oldAgent = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home;
-  // Session persistence tests do not require a desktop or native UI helper.
+  // Session persistence tests do not require a desktop, native UI helper or summary worker.
   const agentDir = join(home, ".pix", "agent");
   mkdirSync(agentDir, { recursive: true });
   writeFileSync(
     join(agentDir, "settings.json"),
     JSON.stringify({
       packages: [{ source: "npm:@injaneity/pi-computer-use", autoload: false }],
+      conversationArchive: { enabled: false },
     }),
   );
   const project = join(home, "project");

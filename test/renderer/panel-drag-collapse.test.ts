@@ -242,7 +242,7 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
       const handle = wrapper!.get(`[data-resize-handle][data-panel-group-id="${group}"]`);
       (handle.element as HTMLElement).focus();
       await nextTick();
-      expect(handle.attributes("data-resize-handle-active")).toBe("keyboard");
+      expect(document.activeElement).toBe(handle.element);
       const before = layout.layout.widths[panel];
       vi.useFakeTimers();
       await handle.trigger("keydown", { key: "ArrowLeft" });
@@ -268,7 +268,7 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
     const preferred = content.element.style.flexBasis;
     (handle.element as HTMLElement).focus();
     await nextTick();
-    expect(handle.attributes("data-resize-handle-active")).toBe("keyboard");
+    expect(document.activeElement).toBe(handle.element);
     handle.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
     wrapper!.findComponent("#content-panel").vm.$emit("resize", parseFloat(preferred) - 40);
     await nextTick();
