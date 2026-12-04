@@ -10,7 +10,6 @@ import {
   renameSync,
   rmSync,
   writeFileSync,
-  cpSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -192,7 +191,7 @@ test("quarantine accepts legacy session directories near the component limit", a
     first = await archiveConversationTree(f);
   const projectDir = dirname(dirname(first.path)),
     duplicate = join(projectDir, "d".repeat(250));
-  cpSync(dirname(first.path), duplicate, { recursive: true });
+  await fsPromises.cp(dirname(first.path), duplicate, { recursive: true });
   const result = await archiveConversationTree(f);
   assert.equal(result.generated, 0);
   assert.ok(existsSync(result.path));
@@ -273,7 +272,7 @@ for (const installed of [false, true])
     );
     // Filesystem states left by SIGKILL before/after installing a renamed session.
     renameSync(dirname(first.path), backup);
-    if (installed) cpSync(backup, join(projectDir, "New title"), { recursive: true });
+    if (installed) await fsPromises.cp(backup, join(projectDir, "New title"), { recursive: true });
     f.data.entries.push({ type: "session_info", id: "rename", parentId: "br", timestamp: "", name: "New title" });
     f.data.entries[1]!.message = { role: "assistant", content: [{ type: "text", text: "Changed evidence" }] };
     f.agent.summarize = async () => {
@@ -1621,7 +1620,7 @@ test("duplicate session directories adopt deterministically and quarantine inste
   const first = await archiveConversationTree(f);
   const sessionDir = dirname(first.path),
     projectDir = dirname(sessionDir);
-  cpSync(sessionDir, join(projectDir, "copy-new"), { recursive: true });
+  await fsPromises.cp(sessionDir, join(projectDir, "copy-new"), { recursive: true });
   renameSync(sessionDir, join(projectDir, "copy-old"));
   const newer = JSON.parse(readFileSync(join(projectDir, "copy-new", "meta.json"), "utf8"));
   newer.capturedAt = "2027-01-01T00:00:00Z";
@@ -1642,7 +1641,7 @@ test("the project index lists one row per session even with stray copies", async
   const first = await archiveConversationTree(f);
   const sessionDir = dirname(first.path),
     projectDir = dirname(sessionDir);
-  cpSync(sessionDir, join(projectDir, "stray--copy"), { recursive: true });
+  await fsPromises.cp(sessionDir, join(projectDir, "stray--copy"), { recursive: true });
   const stray = JSON.parse(readFileSync(join(projectDir, "stray--copy", "meta.json"), "utf8"));
   stray.capturedAt = "2028-01-01T00:00:00Z";
   writeFileSync(join(projectDir, "stray--copy", "meta.json"), JSON.stringify(stray));
@@ -1825,7 +1824,7 @@ test("a stale copy of this session beside its published directory is quarantined
   const first = await archiveConversationTree(f);
   const sessionDir = dirname(first.path),
     projectDir = dirname(sessionDir);
-  cpSync(sessionDir, join(projectDir, "stale--copy"), { recursive: true });
+  await fsPromises.cp(sessionDir, join(projectDir, "stale--copy"), { recursive: true });
   const second = await archiveConversationTree(f);
   assert.equal(second.generated, 0, "no summaries are regenerated");
   assert.ok(existsSync(join(projectDir, ".duplicate-stale--copy")), "the stale copy is quarantined, not deleted");

@@ -352,7 +352,9 @@ test(
       return JSON.parse(content.text).value;
     };
     const a = await send();
-    assert.ok(prompt(a).includes(join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "index.md")));
+    assert.ok(
+      prompt(a).includes(JSON.stringify(join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "index.md"))),
+    );
     assert.doesNotMatch(prompt(a), /Memory for alpha/);
     assert.doesNotMatch(prompt(a), /fixture-unreadable/);
     assert.ok(getCurrentTools(systemMessages(a)).some((tool) => tool.name === "canvas_skill"));
@@ -389,7 +391,9 @@ test(
     assert.notEqual(b.session.id, a.session.id);
     assert.ok(prompt(b).startsWith(nextPrompt));
     assert.ok(prompt(b).includes(`<cwd>\n${beta}\n</cwd>`));
-    assert.ok(prompt(b).includes(join(beta, ".pix", "memory", archiveProjectDirectory(beta), "index.md")));
+    assert.ok(
+      prompt(b).includes(JSON.stringify(join(beta, ".pix", "memory", archiveProjectDirectory(beta), "index.md"))),
+    );
     assert.doesNotMatch(prompt(b), /Memory for (alpha|beta)/);
     const newer = new Date(Date.now() + 60000);
     utimesSync(a.session.path, newer, newer); // A late review touches the inactive transcript.
@@ -685,6 +689,14 @@ test(
   { timeout: 60_000 },
   async (t) => {
     const previous = { PIX_HOME: process.env.PIX_HOME, PI_OFFLINE: process.env.PI_OFFLINE, HOME: process.env.HOME };
+    let runtime!: PixieRuntime;
+    t.after(async () => {
+      await runtime?.close();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
     const f = fixture(t);
     Object.assign(process.env, { PIX_HOME: f.home, PI_OFFLINE: "1", HOME: f.home });
     let settings: PixieSettings = {
@@ -692,17 +704,10 @@ test(
       lastModel: { provider: "faux", id: "second" },
       lastThinkingLevel: "high",
     };
-    let runtime = new PixieRuntime(
+    runtime = new PixieRuntime(
       () => {},
       () => settings,
     );
-    t.after(async () => {
-      await runtime.close();
-      for (const [key, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    });
     const configuration = async () => {
       const snapshot = await runtime.ensure();
       return { model: snapshot.runtime.model?.id, thinking: snapshot.runtime.thinkingLevel };

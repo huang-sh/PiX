@@ -1778,7 +1778,8 @@ test(
         "branch snapshots retain the main session title",
       );
       assert.equal(runtime.main.runtime.session.isStreaming, true);
-      await until(() => summaryInputs.some((input) => input.includes("A answer")));
+      while (!summaryInputs.some((input) => input.includes("A answer")))
+        await runtime.control({ action: "archiveConversation", graphId: mainFile });
       assert.ok(
         !summaryInputs.some((input) => input.includes("main question")),
         "unfinished main turn must not enter interval summaries",
@@ -1790,7 +1791,8 @@ test(
       assert.equal(runtime.graph!.records.size, beforeContinuation, "continuing an idle leaf reuses its session");
       await runtime.control({ action: "promptAt", requestId: "B-run", nodeId: a.nodeId, text: "B question" });
       await until(() => runtime.snapshot().graph!.runs.some((r) => r.requestId === "B-run" && r.status === "idle"));
-      await until(() => summaryInputs.some((input) => input.includes("B answer")));
+      while (!summaryInputs.some((input) => input.includes("B answer")))
+        await runtime.control({ action: "archiveConversation", graphId: mainFile });
       assert.ok(
         !summaryInputs.some((input) => input.includes("A next question")),
         "unfinished A must not block B or enter its summary",

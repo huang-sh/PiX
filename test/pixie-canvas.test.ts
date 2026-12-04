@@ -169,19 +169,19 @@ test(
         context => {
           if (!getCurrentTools(context.messages).some(tool => tool.name === 'read')) throw new Error('Missing initial memory reader');
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
-          if (!section?.includes(${JSON.stringify(index)}) || section.includes('archive page fixture')) throw new Error('Startup memory must contain only the index path');
+          if (!section?.includes(${JSON.stringify(JSON.stringify(index))}) || section.includes('archive page fixture')) throw new Error('Startup memory must contain only the index path');
           return fauxAssistantMessage('Archive available.');
         },
         context => {
           if (!getCurrentTools(context.messages).some(tool => tool.name === 'read')) throw new Error('Built-in read must remain available');
-          if (!getCurrentSystemMessage(context.messages)?.sections?.project_memory?.includes(${JSON.stringify(index)})) throw new Error('Startup index lost');
+          if (!getCurrentSystemMessage(context.messages)?.sections?.project_memory?.includes(${JSON.stringify(JSON.stringify(index))})) throw new Error('Startup index lost');
           return fauxAssistantMessage('Archive retained.');
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
           if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Unexpected active tool set: ' + names.join(','));
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
-          if (!section?.includes('<project_memory>') || !section.includes(${JSON.stringify(index)})) throw new Error('Missing project memory section');
+          if (!section?.includes('<project_memory>') || !section.includes(${JSON.stringify(JSON.stringify(index))})) throw new Error('Missing project memory section');
           return fauxAssistantMessage([fauxToolCall("read", { path: ${JSON.stringify(index)} })], { stopReason: "toolUse" });
         },
         context => {
@@ -208,14 +208,14 @@ test(
         fauxAssistantMessage("Canvas work submitted; busy node was kept."),
         context => {
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
-          if (!section?.includes(${JSON.stringify(index)}) || section.includes('/second/index.md')) throw new Error('Startup memory changed after switching');
+          if (!section?.includes(${JSON.stringify(JSON.stringify(index))}) || section.includes('/second/index.md')) throw new Error('Startup memory changed after switching');
           return fauxAssistantMessage('Project memory retained.');
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
           if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Auxiliary tools leaked into the next turn: ' + names);
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
-          if (!section?.includes(${JSON.stringify(index)})) throw new Error('Lost startup memory');
+          if (!section?.includes(${JSON.stringify(JSON.stringify(index))})) throw new Error('Lost startup memory');
           return fauxAssistantMessage('Core tools restored.');
         }
       ]);
