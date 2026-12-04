@@ -34,16 +34,18 @@ const history = (cwd: string, id: string) =>
     .map((entry) => JSON.stringify(entry))
     .join("\n") + "\n";
 
-test("pixieSessionDirs covers the workspace dir and both CLI slotted spellings", () => {
+test("pixieSessionDirs covers workspace and CLI slotted paths without duplicates", () => {
   withTempHome(() => {
-    // The workspace exists once Pixie has run; realpath then resolves the
-    // platform's symlinked spellings (/var vs /private/var) into two slugs.
+    // Only symlinked profiles have distinct original and canonical CLI slugs.
     mkdirSync(pixieWorkspace(), { recursive: true });
-    assert.deepEqual(pixieSessionDirs().slice(0, 3), [
+    const dirs = pixieSessionDirs();
+    for (const expected of [
       join(pixieWorkspace(), "sessions"),
       join(pixAgentDir(), "sessions", slug(pixieWorkspace())),
       join(pixAgentDir(), "sessions", slug(canonicalPath(pixieWorkspace()))),
-    ]);
+    ])
+      assert.ok(dirs.includes(expected), `missing session directory: ${expected}`);
+    assert.equal(new Set(dirs).size, dirs.length);
   });
 });
 
