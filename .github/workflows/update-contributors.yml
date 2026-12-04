@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Rewrites the section between the CONTRIBUTORS markers in both READMEs
+      # Rewrites the section between the CONTRIBUTORS markers in the READMEs
       # from the GitHub contributors API. A failed request aborts the job
       # rather than wiping the section. The img tags pin width/height because
       # the avatar CDN ignores the s= parameter for some PNG avatars and
@@ -31,6 +31,7 @@ jobs:
           block=/tmp/block.md
           {
             echo '<!-- CONTRIBUTORS:START -->'
+            echo
             cat /tmp/avatars.md
             echo '<!-- CONTRIBUTORS:END -->'
           } > "$block"
