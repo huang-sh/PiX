@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SettingsService } from "../src/main/services.js";
+import { SettingsService } from "../src/core/settings.js";
 
 test("shortcut overrides persist atomically, reset independently, and reject invalid writes", () => {
   const directory = mkdtempSync(join(tmpdir(), "pix-shortcuts-"));
@@ -28,7 +28,6 @@ test("shortcut overrides persist atomically, reset independently, and reject inv
     rmSync(directory, { recursive: true, force: true });
   }
 });
-
 
 test("saved custom bindings survive new default collisions and unrelated settings writes", () => {
   const directory = mkdtempSync(join(tmpdir(), "pix-shortcut-upgrade-"));
@@ -55,5 +54,7 @@ test("saved custom bindings survive new default collisions and unrelated setting
     // A claimed alias must leave the other default alias available.
     writeFileSync(service.appPath, JSON.stringify({ keyboardShortcuts: { navigator: ["Mod+Shift+p"] } }));
     assert.deepEqual(service.bundle().app.keyboardShortcuts, { navigator: ["Mod+Shift+p"], commands: ["Mod+k"] });
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { electronBinary } from "./lib/electron-binary.mjs";
 
 const file = fileURLToPath(import.meta.url);
@@ -16,8 +16,7 @@ if (!process.versions.electron) {
   });
   // status is null when the binary could not be launched at all (e.g. the
   // electron dist was never downloaded because its postinstall was skipped).
-  if (result.error)
-    throw new Error(`Failed to launch ${electron}: ${result.error.message}`);
+  if (result.error) throw new Error(`Failed to launch ${electron}: ${result.error.message}`);
   if (result.status !== 0)
     throw new Error(
       `Electron PTY test exited with code ${result.status ?? "unknown"}\n${result.stderr || result.stdout}`,
@@ -34,9 +33,7 @@ if (!process.versions.electron) {
       cwd: root,
       cols: 80,
       rows: 24,
-      env: Object.fromEntries(
-        Object.entries(process.env).filter((entry) => entry[1] !== undefined),
-      ),
+      env: Object.fromEntries(Object.entries(process.env).filter((entry) => entry[1] !== undefined)),
       ...(win ? { useConpty: true } : {}),
     },
   );
@@ -53,11 +50,7 @@ if (!process.versions.electron) {
       terminal.kill();
       resolve();
     });
-    terminal.write(
-      win
-        ? "Write-Output pix-electron-pty\r"
-        : "printf 'pix-electron-pty\\n'\r",
-    );
+    terminal.write(win ? "Write-Output pix-electron-pty\r" : "printf 'pix-electron-pty\\n'\r");
   });
   process.stdout.write("Electron PTY passed\n");
   // Killed PTYs can surface teardown errors after the script body finishes

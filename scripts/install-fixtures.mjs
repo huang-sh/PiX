@@ -1,23 +1,13 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { basename, join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url)),
   workspace = join(root, "test", "workspace"),
   dest = join(workspace, ".pi", "sessions");
 mkdirSync(dest, { recursive: true });
-const ids = [
-  "01a05820-0a00-73a4-a6cb-ac4ee5223f4b",
-  "01a05c3c-8181-7527-9509-ff9d5358c3a0",
-];
+const ids = ["01a05820-0a00-73a4-a6cb-ac4ee5223f4b", "01a05c3c-8181-7527-9509-ff9d5358c3a0"];
 const usage = {
   input: 100,
   output: 40,
@@ -131,85 +121,47 @@ function generated(id, index) {
         : "Design PiX as a graph-first workbench for Pi Agent sessions.",
       null,
     ),
-    a1 = assistant(
-      "I will inspect the project and preserve Pi's canonical session tree.",
-      u1,
-      "read",
-    ),
+    a1 = assistant("I will inspect the project and preserve Pi's canonical session tree.", u1, "read"),
     r1 = result("read", "Loaded src/example.ts and .pi/settings.json", a1),
     f1 = footer(r1, 4_200),
-    u2 = user(
-      "Implement a horizontal conversation graph and branch-only chat projection.",
-      f1,
-    ),
-    a2 = assistant(
-      "The graph now derives from stable id/parentId relationships.",
-      u2,
-      "write",
-    ),
+    u2 = user("Implement a horizontal conversation graph and branch-only chat projection.", f1),
+    a2 = assistant("The graph now derives from stable id/parentId relationships.", u2, "write"),
     r2 = result("write", "Updated graph projection and renderer", a2),
     f2 = footer(r2, 8_600),
     u3 = user("Add resizable panels and a collapsible utility dock.", f2),
-    a3 = assistant(
-      "Navigator, Chat, Content, and the bottom dock now have independent layout state.",
-      u3,
-    );
+    a3 = assistant("Navigator, Chat, Content, and the bottom dock now have independent layout state.", u3);
   footer(a3, 12_800);
   const alt = add(
       {
         type: "branch_summary",
         fromId: a3,
-        summary:
-          "The abandoned branch explored a fixed vertical graph and was rejected.",
+        summary: "The abandoned branch explored a fixed vertical graph and was rejected.",
       },
       r1,
     ),
     u4 = user("Use a left-to-right graph instead and keep the GUI clean.", alt),
-    a4 = assistant(
-      "Applied left-to-right layout with restrained mint accents and warm surfaces.",
-      u4,
-      "edit",
-    ),
+    a4 = assistant("Applied left-to-right layout with restrained mint accents and warm surfaces.", u4, "edit"),
     r4 = result("edit", "Horizontal layout applied", a4);
   let leaf = footer(r4, 21_000);
   if (index === 0) {
-    const mc = add(
-        { type: "model_change", provider: "openai", modelId: "gpt-5.6" },
-        leaf,
-      ),
+    const mc = add({ type: "model_change", provider: "openai", modelId: "gpt-5.6" }, leaf),
       th = add({ type: "thinking_level_change", thinkingLevel: "high" }, mc),
-      u5 = user(
-        "Integrate real file, Git, shell, browser, and settings surfaces.",
-        th,
-      ),
-      a5 = assistant(
-        "All desktop authority stays in Electron Main while the Renderer uses typed routes.",
-        u5,
-      );
-    leaf = add(
-      { type: "label", targetId: u5, label: "workbench-complete" },
-      a5,
-    );
+      u5 = user("Integrate real file, Git, shell, browser, and settings surfaces.", th),
+      a5 = assistant("All desktop authority stays in Electron Main while the Renderer uses typed routes.", u5);
+    leaf = add({ type: "label", targetId: u5, label: "workbench-complete" }, a5);
     leaf = footer(leaf, 33_600);
   } else {
     const compact = add(
         {
           type: "compaction",
-          summary:
-            "PiX uses Pi SessionManager as canonical state; graph and chat are projections.",
+          summary: "PiX uses Pi SessionManager as canonical state; graph and chat are projections.",
           firstKeptEntryId: u4,
           tokensBefore: 42000,
         },
         leaf,
       ),
-      u5 = user(
-        "Validate this session through Pi's own parser and switch between both sessions.",
-        compact,
-      ),
-      a5 = assistant(
-        "The validation flow calls Pi RPC get_entries and get_tree, then runs GUI switching tests.",
-        u5,
-      );
+      u5 = user("Validate this session through Pi's own parser and switch between both sessions.", compact),
+      a5 = assistant("The validation flow calls Pi RPC get_entries and get_tree, then runs GUI switching tests.", u5);
     leaf = add(
       {
         type: "custom_message",
@@ -231,11 +183,7 @@ function generated(id, index) {
   return [header, ...e];
 }
 function candidates(id) {
-  const roots = [
-    "/mnt/data",
-    join(root, "test", "fixtures"),
-    "/mnt/data/PiX-input-sessions",
-  ];
+  const roots = ["/mnt/data", join(root, "test", "fixtures"), "/mnt/data/PiX-input-sessions"];
   const all = [];
   for (const r of roots) {
     if (!existsSync(r)) continue;
@@ -251,12 +199,7 @@ function candidates(id) {
         }
         if (s.isDirectory()) {
           if (!p.startsWith(dest)) walk(p, depth + 1);
-        } else if (
-          n.endsWith(".jsonl") &&
-          n.includes(id) &&
-          !p.startsWith(dest)
-        )
-          all.push(p);
+        } else if (n.endsWith(".jsonl") && n.includes(id) && !p.startsWith(dest)) all.push(p);
       }
     };
     walk(r);
@@ -294,21 +237,14 @@ for (const [id, index] of ids.map((x, i) => [x, i])) {
   });
 }
 mkdirSync(join(root, "artifacts"), { recursive: true });
-writeFileSync(
-  join(root, "artifacts", "session-manifest.json"),
-  JSON.stringify(manifest, null, 2) + "\n",
-);
+writeFileSync(join(root, "artifacts", "session-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 // src/example.ts lives only in the nested git baseline (the outer repo ignores
 // it), so a fresh clone needs it on disk before the baseline commit below.
 if (!existsSync(join(workspace, "src", "example.ts"))) {
   mkdirSync(join(workspace, "src"), { recursive: true });
-  writeFileSync(
-    join(workspace, "src", "example.ts"),
-    'export const greeting = "Hello from the PiX workspace";\n',
-  );
+  writeFileSync(join(workspace, "src", "example.ts"), 'export const greeting = "Hello from the PiX workspace";\n');
 }
-const git = (args) =>
-  spawnSync("git", args, { cwd: workspace, encoding: "utf8" });
+const git = (args) => spawnSync("git", args, { cwd: workspace, encoding: "utf8" });
 if (!existsSync(join(workspace, ".git"))) {
   git(["init", "-q"]);
   git(["config", "user.email", "pix@example.invalid"]);
@@ -316,12 +252,6 @@ if (!existsSync(join(workspace, ".git"))) {
   git(["add", "."]);
   git(["commit", "-qm", "fixture baseline"]);
 }
-writeFileSync(
-  join(workspace, "src", "example.ts"),
-  'export const greeting = "Hello from the edited PiX workspace";\n',
-);
-writeFileSync(
-  join(workspace, "src", "new-file.ts"),
-  "export const createdByPiX = true;\n",
-);
+writeFileSync(join(workspace, "src", "example.ts"), 'export const greeting = "Hello from the edited PiX workspace";\n');
+writeFileSync(join(workspace, "src", "new-file.ts"), "export const createdByPiX = true;\n");
 console.log(JSON.stringify(manifest, null, 2));

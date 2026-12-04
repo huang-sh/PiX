@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePricingTable, pricingResolver, resolvePricing } from "../src/main/usage-pricing.js";
+import { parsePricingTable, pricingResolver, resolvePricing } from "../src/core/usage/usage-pricing.js";
 
 // A slice shaped like LiteLLM's model_prices_and_context_window.json.
 const table = parsePricingTable({
@@ -19,8 +19,8 @@ const table = parsePricingTable({
     input_cost_per_token: 2.7e-7,
     output_cost_per_token: 1.1e-6,
   },
-  "sample_spec": { max_input_tokens: 4096 },
-  "embedder": { input_cost_per_token: "not-a-number" },
+  sample_spec: { max_input_tokens: 4096 },
+  embedder: { input_cost_per_token: "not-a-number" },
 });
 
 test("parsing keeps entries with rates and drops metadata", () => {

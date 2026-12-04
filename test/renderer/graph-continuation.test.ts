@@ -10,12 +10,21 @@ import type { SessionSnapshot } from "../../src/shared/types";
 enableAutoUnmount(afterEach);
 
 function snapshot(graph: boolean): SessionSnapshot {
-  const entries = [["root", null], ["mid", "root"], ["tip", "mid"]]
-    .map(([id, parentId], index) => ({ type: "message", id: id!, parentId, timestamp: String(index),
-      message: { role: "user", content: id! } }));
+  const entries = [
+    ["root", null],
+    ["mid", "root"],
+    ["tip", "mid"],
+  ].map(([id, parentId], index) => ({
+    type: "message",
+    id: id!,
+    parentId,
+    timestamp: String(index),
+    message: { role: "user", content: id! },
+  }));
   const value = {
     session: { id: "continue", path: "C:/tmp/continue.jsonl" },
-    entries, projection: projectSession(entries, "tip"),
+    entries,
+    projection: projectSession(entries, "tip"),
     runtime: { available: true },
   } as unknown as SessionSnapshot;
   if (graph) {
@@ -28,7 +37,11 @@ function snapshot(graph: boolean): SessionSnapshot {
 
 describe("graph continuation arrows", () => {
   beforeAll(() => {
-    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
   });
   beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
@@ -41,7 +54,8 @@ describe("graph continuation arrows", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("offers the horizontal arrow on the tip alone of a graph session", async () => {
-    const pinia = createPinia(); setActivePinia(pinia);
+    const pinia = createPinia();
+    setActivePinia(pinia);
     const session = useSessionStore();
     session.current = snapshot(true);
     const wrapper = mount(GraphPanel, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
@@ -56,7 +70,8 @@ describe("graph continuation arrows", () => {
   });
 
   it("keeps the horizontal arrow on every node of a plain session", async () => {
-    const pinia = createPinia(); setActivePinia(pinia);
+    const pinia = createPinia();
+    setActivePinia(pinia);
     const session = useSessionStore();
     session.current = snapshot(false);
     const wrapper = mount(GraphPanel, { attachTo: document.body, global: { plugins: [pinia, i18n] } });

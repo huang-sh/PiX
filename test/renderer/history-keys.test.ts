@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import type { HistoryKind } from "../../src/renderer/experimental/history/store";
 import { redoSteps, resetForTest, track, undoSteps } from "../../src/renderer/experimental/history/store";
 import { handleHistoryKeys } from "../../src/renderer/experimental/history/keys";
@@ -34,13 +34,19 @@ describe("handleHistoryKeys", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     // The module is experimental: the key handler only runs while enabled.
-    useLayoutStore().settings = { app: { experimentalHistory: true } } as never;
+    useSettingsStore().settings = { app: { experimentalHistory: true } } as never;
     resetForTest();
     vi.useFakeTimers();
   });
-  afterEach(() => { vi.useRealTimers(); resetForTest(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    resetForTest();
+  });
 
-  function trackEntry(undoImpl: () => Promise<boolean> = async () => true, redoImpl: () => Promise<boolean> = async () => true) {
+  function trackEntry(
+    undoImpl: () => Promise<boolean> = async () => true,
+    redoImpl: () => Promise<boolean> = async () => true,
+  ) {
     const undo = vi.fn(undoImpl);
     const redo = vi.fn(redoImpl);
     const entry = track({ kind: "pin" as HistoryKind, label: "Pin", undo, redo });

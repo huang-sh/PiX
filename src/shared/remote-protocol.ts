@@ -1,59 +1,29 @@
-import type { DesktopEvent, DesktopRoute } from "./types.js";
+import { desktopRoutes, type RemoteDesktopRoute } from "./contracts.js";
+import type { HostEvent } from "./host-protocol.js";
+import type { DesktopRoute } from "./types.js";
 
 // Installers compare protocol and product version so outdated hosts are upgraded.
-export const PIX_REMOTE_PROTOCOL = 17;
-export const PIX_HOST_VERSION = "0.0.37";
-// Session snapshots and broker contexts include base64 images from prior turns.
-export const MAX_REMOTE_PAYLOAD = 128 * 1024 * 1024;
+export const PIX_REMOTE_PROTOCOL = 24;
+export const PIX_HOST_VERSION = "0.1.0";
 
-export const PROJECT_ROUTES = [
-  "ui.respond",
-  "ui.pending",
-  "session.list",
-  "session.snapshot",
-  "session.open",
-  "session.stop",
-  "session.branchWindow",
-  "session.search",
-  "session.prompts",
-  "session.rename",
-  "session.delete",
-  "usage.overview",
-  "agent.control",
-  "workspace.tree",
-  "workspace.directories",
-  "workspace.open",
-  "workspace.read",
-  "workspace.write",
-  "git.status",
-  "git.branches",
-  "git.switch",
-  "git.diff",
-  "changes.read",
-  "shell.run",
-  "shell.abort",
-  "terminal.create",
-  "terminal.write",
-  "terminal.resize",
-  "terminal.kill",
-  "settings.get",
-  "settings.update",
-  "settings.reset",
-  "host.activity",
-  "host.shutdown",
-] as const satisfies readonly (DesktopRoute | "host.activity" | "host.shutdown")[];
-
-export type ProjectRoute = (typeof PROJECT_ROUTES)[number];
-
+const hostRoutes = ["host.activity", "host.shutdown"] as const;
+export type ProjectRoute = RemoteDesktopRoute | (typeof hostRoutes)[number];
+export const PROJECT_ROUTES: readonly ProjectRoute[] = [
+  ...(Object.keys(desktopRoutes) as DesktopRoute[]).filter(
+    (route): route is RemoteDesktopRoute => desktopRoutes[route].remote,
+  ),
+  ...hostRoutes,
+];
 export const isProjectRoute = (value: unknown): value is ProjectRoute =>
-  typeof value === "string" &&
-  (PROJECT_ROUTES as readonly string[]).includes(value);
+  typeof value === "string" && (PROJECT_ROUTES as readonly string[]).includes(value);
 
 export interface HostRequest {
   type: "request";
   id: string;
   route: ProjectRoute;
   input?: unknown;
+  /** Stable session target, independent of the remote host's current view. */
+  sessionPath?: string;
 }
 
 export type HostResponse =
@@ -80,6 +50,8 @@ export interface HostHello {
   workActivity?: boolean;
   /** Acknowledges idle shutdown only after workspace resources have been released. */
   shutdownAck?: boolean;
+  /** Supports persisted request status and cold branch-window reads. */
+  requestStatus?: boolean;
 }
 
 export interface HostActivity {
@@ -92,12 +64,6 @@ export interface HostActivity {
 
 export function hasHostWork(activity: HostActivity) {
   return Boolean(activity.running || activity.pending || activity.commands || activity.terminalUnknown);
-}
-
-export interface HostEvent {
-  type: "event";
-  sequence: number;
-  event: DesktopEvent;
 }
 
 export type ModelOperation = "stream" | "streamSimple" | "generateImages" | "classify";
@@ -144,14 +110,5 @@ export interface HostHandle {
   pid: number;
 }
 
-export type HostMessage =
-  | HostHello
-  | HostResponse
-  | HostEvent
-  | HostModelRequest
-  | HostModelCancel;
-export type ClientMessage =
-  | HostRequest
-  | ClientModelEvent
-  | ClientModelFailure
-  | ClientShutdown;
+export type HostMessage = HostHello | HostResponse | HostEvent | HostModelRequest | HostModelCancel;
+export type ClientMessage = HostRequest | ClientModelEvent | ClientModelFailure | ClientShutdown;

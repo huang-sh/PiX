@@ -11,10 +11,16 @@ import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
+import { projectSession } from "../../src/shared/session";
+import type { SessionSnapshot } from "../../src/shared/types";
 
-vi.mock("../../src/renderer/features/graph/GraphPanel.vue", () => ({ default: { template: '<div class="graph-test" tabindex="0" />' } }));
-vi.mock("../../src/renderer/features/branch-context/BranchContextPanel.vue", () => ({ default: { template: '<div />' } }));
-vi.mock("../../src/renderer/features/tools/ToolPanel.vue", () => ({ default: { template: '<div />' } }));
+vi.mock("../../src/renderer/features/graph/GraphPanel.vue", () => ({
+  default: { template: '<div class="graph-test" tabindex="0" />' },
+}));
+vi.mock("../../src/renderer/features/branch-context/BranchContextPanel.vue", () => ({
+  default: { template: "<div />" },
+}));
+vi.mock("../../src/renderer/features/tools/ToolPanel.vue", () => ({ default: { template: "<div />" } }));
 
 describe("session panel controls", () => {
   let wrapper: VueWrapper;
@@ -35,20 +41,26 @@ describe("session panel controls", () => {
     useWorkspaceStore().hydrate({ name: "project", path: "/project" });
     useSessionStore().activeProjectId = "local:/project";
     layout = useLayoutStore();
-    wrapper = mount({ components: { AppTitlebar, Workbench }, template: "<AppTitlebar /><Workbench />" }, {
-      attachTo: document.body,
-      global: {
-        plugins: [pinia, i18n],
-        stubs: {
-          SplitterGroup: { template: '<div><slot /></div>' },
-          SplitterPanel: { template: '<div><slot /></div>' },
-          SplitterResizeHandle: true,
-          GraphPanel: { template: '<div class="graph-test" tabindex="0" />' },
-          BranchContextPanel: true,
-          ToolPanel: true,
+    layout.hydrated = true;
+    wrapper = mount(
+      { components: { AppTitlebar, Workbench }, template: "<AppTitlebar /><Workbench />" },
+      {
+        attachTo: document.body,
+        global: {
+          plugins: [pinia, i18n],
+          stubs: {
+            SplitterGroup: { template: "<div><slot /></div>" },
+            SplitterPanel: { template: "<div><slot /></div>", methods: { collapse() {}, expand() {}, resize() {} } },
+            SplitterResizeHandle: true,
+            GraphPanel: { template: '<div class="graph-test" tabindex="0" />' },
+            GitBranchPicker: true,
+            PixieSessionPanel: true,
+            BranchContextPanel: true,
+            ToolPanel: true,
+          },
         },
       },
-    });
+    );
   });
   afterEach(() => {
     wrapper.unmount();
@@ -60,10 +72,24 @@ describe("session panel controls", () => {
     const graph = wrapper.get(".graph-test").element;
     useWorkspaceStore().hydrate(null);
     useSessionStore().activeProjectId = "";
-    const record = { id: "local:/saved", project: { name: "saved", path: "/saved" },
-      sessions: [{ id: "saved-session", path: "/saved/session.jsonl", name: "saved session", cwd: "/saved",
-        created: "2026-10-27T00:00:00Z", modified: "2026-10-27T00:00:00Z", messageCount: 1, firstMessage: "hello" }],
-      lastOpened: "", connected: false };
+    const record = {
+      id: "local:/saved",
+      project: { name: "saved", path: "/saved" },
+      sessions: [
+        {
+          id: "saved-session",
+          path: "/saved/session.jsonl",
+          name: "saved session",
+          cwd: "/saved",
+          created: "2026-10-27T00:00:00Z",
+          modified: "2026-10-27T00:00:00Z",
+          messageCount: 1,
+          firstMessage: "hello",
+        },
+      ],
+      lastOpened: "",
+      connected: false,
+    };
     useSessionStore().projects = [record];
     await nextTick();
     expect(wrapper.get("#graph-panel [data-welcome]").exists()).toBe(true);
@@ -73,7 +99,10 @@ describe("session panel controls", () => {
     expect(panel().isVisible()).toBe(true);
     await wrapper.get(".project-main").trigger("click");
     await wrapper.get(".session-item").trigger("click");
-    expect(wrapper.getComponent(Workbench).emitted("openProjectSession")?.[0]).toEqual([record, record.sessions[0]!.path]);
+    expect(wrapper.getComponent(Workbench).emitted("openProjectSession")?.[0]).toEqual([
+      record,
+      record.sessions[0]!.path,
+    ]);
     await pin().trigger("click");
     expect(layout.layout.navigatorPinned).toBe(true);
     await wrapper.get('[data-action="welcome-open-project"]').trigger("click");
@@ -203,7 +232,9 @@ describe("session panel controls", () => {
 
     const resize = wrapper.get<HTMLElement>(".navigator-resize");
     resize.element.setPointerCapture = vi.fn();
-    resize.element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 248 }));
+    resize.element.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 248 }),
+    );
     document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 312 }));
     await vi.advanceTimersByTimeAsync(3000);
     expect(layout.layout.collapsed.navigator).toBe(false);
@@ -231,5 +262,82 @@ describe("session panel controls", () => {
     wrapper.unmount();
     await vi.advanceTimersByTimeAsync(5000);
     expect(layout.layout.collapsed.navigator).toBe(false);
+  });
+
+  it("floats Pixie's task list inside chat without showing or changing the Canvas navigator", async () => {
+    const graph = wrapper.get(".graph-test").element;
+    const card = () => wrapper.find("#pixie-chat-panel [data-pixie-tasks]");
+    const cardVisible = () => card().exists() && card().isVisible();
+    expect(layout.layout.collapsed.navigator).toBe(true);
+    layout.mode = "pixie";
+    await nextTick();
+
+    expect(wrapper.find('[data-action="navigator-panel"]').exists()).toBe(false);
+    expect(panel().isVisible()).toBe(false);
+    expect(cardVisible()).toBe(false);
+    const tasks = wrapper.get('[data-action="pixie-tasks"]');
+    await tasks.trigger("click");
+    expect(cardVisible()).toBe(true);
+    expect(panel().isVisible()).toBe(false);
+    expect(tasks.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get(".graph-test").element).toBe(graph);
+    await card().trigger("keydown", { key: "Escape" });
+    expect(cardVisible()).toBe(false);
+    expect(layout.mode).toBe("pixie");
+    expect(document.activeElement).toBe(tasks.element);
+    await tasks.trigger("click");
+    expect(cardVisible()).toBe(true);
+    await tasks.trigger("click");
+    expect(cardVisible()).toBe(false);
+    expect(tasks.attributes("aria-expanded")).toBe("false");
+
+    layout.mode = "canvas";
+    await nextTick();
+    expect(wrapper.findComponent(SessionNavigator).exists()).toBe(true);
+    expect(button().attributes("aria-expanded")).toBe("false");
+    expect(panel().isVisible()).toBe(false);
+    expect(wrapper.get(".graph-test").element).toBe(graph);
+  });
+
+  it("keeps Canvas pinned branches mounted and out of the Pixie overlay", async () => {
+    const entries = ["a", "b"].map((id) => ({
+      type: "message",
+      id,
+      parentId: null,
+      timestamp: "2026-10-27T00:00:00Z",
+      message: { role: "user", content: id },
+    }));
+    useSessionStore().current = {
+      session: {
+        id: "pinned-branches",
+        path: "/project/pinned.jsonl",
+        cwd: "/project",
+        created: "",
+        modified: "",
+        messageCount: entries.length,
+        firstMessage: "a",
+      },
+      entries,
+      projection: projectSession(entries, "a"),
+      runtime: { available: true },
+    } as SessionSnapshot;
+    await nextTick();
+    layout.chatColumns = ["turn:a", "turn:b"];
+    await layout.setCollapsed("chat", false);
+    await nextTick();
+    const columns = wrapper.findAll("#chat-panel .chat");
+    expect(columns).toHaveLength(3);
+
+    layout.mode = "pixie";
+    await layout.setCollapsed("chat", false);
+    await nextTick();
+    expect(columns.map((column) => column.isVisible())).toEqual([true, false, false]);
+
+    layout.mode = "canvas";
+    await nextTick();
+    expect(wrapper.findAll("#chat-panel .chat").map((column) => column.element)).toEqual(
+      columns.map((column) => column.element),
+    );
+    expect(columns.every((column) => column.isVisible())).toBe(true);
   });
 });

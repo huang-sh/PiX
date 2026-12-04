@@ -1,13 +1,15 @@
-import { mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
-import { runCommandKey } from "../../src/renderer/features/commands/runCommand";
+import { runCommandKey } from "../../src/renderer/composables/useRunCommand";
 import { i18n } from "../../src/renderer/i18n";
 import { filterSlashCommands, matchSlashTrigger } from "../../src/renderer/lib/slash";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import type { RuntimeCommand } from "../../src/shared/types";
+
+enableAutoUnmount(afterEach);
 
 function mountComposer(run?: (name: string) => Promise<void>) {
   return mount(PromptComposer, {
@@ -30,7 +32,7 @@ function mountComposer(run?: (name: string) => Promise<void>) {
 
 async function type(wrapper: ReturnType<typeof mountComposer>, text: string) {
   await wrapper.find("textarea").setValue(text);
-  await nextTick();
+  await flushPromises();
 }
 
 function menu() {
@@ -74,11 +76,11 @@ describe("filterSlashCommands", () => {
 
 describe("PromptComposer slash menu", () => {
   beforeEach(() => {
+    document.body.innerHTML = "";
     setActivePinia(createPinia());
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    document.body.innerHTML = "";
   });
 
   it("opens above the textarea when the draft is a pending command", async () => {
@@ -89,19 +91,17 @@ describe("PromptComposer slash menu", () => {
     const names = menuItems().map((item) => item.textContent ?? "");
     expect(names.join("\n")).toContain("/model");
     expect(names.join("\n")).not.toContain("/compact");
-    wrapper.unmount();
   });
 
   it("a bare slash keeps builtins first even with more than twelve extension commands", async () => {
     useSessionStore().commands = Array.from({ length: 20 }, (_, i) => ({ name: `ext${i}`, source: "extension" }));
     const wrapper = mountComposer(vi.fn().mockResolvedValue(undefined));
     await type(wrapper, "/");
-    const names = [...document.querySelectorAll(".slash-name")].map(item => item.textContent);
+    const names = [...document.querySelectorAll(".slash-name")].map((item) => item.textContent);
     expect(names.slice(0, 3)).toEqual(["/settings", "/model", "/tree"]);
     expect(names).toContain("/compact");
     expect(names).toContain("/session");
     expect(names).toContain("/ext19");
-    wrapper.unmount();
   });
 
   it("ArrowDown then Enter executes the highlighted builtin and clears the draft", async () => {
@@ -114,7 +114,6 @@ describe("PromptComposer slash menu", () => {
     expect(run).toHaveBeenCalledWith("model");
     expect((textarea.element as HTMLTextAreaElement).value).toBe("");
     expect(menu()).toBeNull();
-    wrapper.unmount();
   });
 
   it("Ctrl+n moves the highlight like ArrowDown", async () => {
@@ -125,7 +124,6 @@ describe("PromptComposer slash menu", () => {
     await textarea.trigger("keydown", { key: "n", ctrlKey: true });
     await textarea.trigger("keydown", { key: "Enter" });
     expect(run).toHaveBeenCalledWith("model");
-    wrapper.unmount();
   });
 
   it("selecting an agent command inserts the token for arguments", async () => {
@@ -142,7 +140,6 @@ describe("PromptComposer slash menu", () => {
     expect(menu()).toBeNull();
     await textarea.trigger("keydown", { key: "Enter" });
     expect(wrapper.props("onSubmit")).toHaveBeenCalledWith("/review");
-    wrapper.unmount();
   });
 
   it("sending an exact builtin uses the same dispatcher after the menu closes", async () => {
@@ -153,7 +150,6 @@ describe("PromptComposer slash menu", () => {
     expect(run).toHaveBeenCalledWith("session");
     expect(wrapper.props("onSubmit")).not.toHaveBeenCalled();
     expect(wrapper.find("textarea").element.value).toBe("");
-    wrapper.unmount();
   });
 
   it("Enter with no matches submits the literal text", async () => {
@@ -174,7 +170,6 @@ describe("PromptComposer slash menu", () => {
     await type(wrapper, "/zzz");
     await wrapper.find("textarea").trigger("keydown", { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledWith("/zzz");
-    wrapper.unmount();
   });
 
   it("Escape and outside pointer presses close the menu", async () => {
@@ -189,7 +184,6 @@ describe("PromptComposer slash menu", () => {
     document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     await nextTick();
     expect(menu()).toBeNull();
-    wrapper.unmount();
   });
 
   it("typing a space or newline closes the menu", async () => {
@@ -199,7 +193,6 @@ describe("PromptComposer slash menu", () => {
     expect(menu()).not.toBeNull();
     await type(wrapper, "/mo d");
     expect(menu()).toBeNull();
-    wrapper.unmount();
   });
 
   it("IME composition Enter neither selects nor submits", async () => {
@@ -217,7 +210,6 @@ describe("PromptComposer slash menu", () => {
     await textarea.trigger("keydown", { key: "Enter" });
     expect(run).not.toHaveBeenCalled();
     expect(menu()).not.toBeNull();
-    wrapper.unmount();
   });
 
   it("hides builtin commands when no dispatcher is provided", async () => {
@@ -226,6 +218,5 @@ describe("PromptComposer slash menu", () => {
     await type(wrapper, "/");
     expect(menuItems()).toHaveLength(0);
     expect(menu()?.textContent).toContain(i18n.global.t("draft.slashEmpty") as string);
-    wrapper.unmount();
   });
 });

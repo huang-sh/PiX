@@ -1,18 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ProgressLedger } from "../src/main/progress-ledger.js";
+import { ProgressLedger } from "../src/core/session/progress-ledger.js";
 import type { DesktopEvent, SessionSnapshot } from "../src/shared/types.js";
 
-const snapshotOf = (id: string, epoch: string): SessionSnapshot => ({
-  session: { path: id }, entries: [], projection: null as never, runtime: {} as never,
-  graph: { id, epoch, revision: 1, runs: [] },
-}) as unknown as SessionSnapshot;
-const stream = (graphId: string, text = "streaming"): DesktopEvent => ({ type: "agent", payload: {
-  type: "message_update", graphId, message: { role: "assistant", content: [{ type: "text", text }] },
-} } as never);
-const settle = (graphId: string): DesktopEvent => ({ type: "agent", payload: {
-  type: "message_end", graphId, message: { role: "assistant", content: [{ type: "text", text: "done" }] },
-} } as never);
+const snapshotOf = (id: string, epoch: string): SessionSnapshot =>
+  ({
+    session: { path: id },
+    entries: [],
+    projection: null as never,
+    runtime: {} as never,
+    graph: { id, epoch, revision: 1, runs: [] },
+  }) as unknown as SessionSnapshot;
+const stream = (graphId: string, text = "streaming"): DesktopEvent =>
+  ({
+    type: "agent",
+    payload: {
+      type: "message_update",
+      graphId,
+      message: { role: "assistant", content: [{ type: "text", text }] },
+    },
+  }) as never;
+const settle = (graphId: string): DesktopEvent =>
+  ({
+    type: "agent",
+    payload: {
+      type: "message_end",
+      graphId,
+      message: { role: "assistant", content: [{ type: "text", text: "done" }] },
+    },
+  }) as never;
 
 function ledger(live: string[] = [], viewed?: string) {
   const set = new Set(live);

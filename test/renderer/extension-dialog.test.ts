@@ -8,8 +8,16 @@ import type { DesktopEvent, ExtensionDialog } from "../../src/shared/types";
 it("ignores a stale pending-dialog reply from a disconnected host", async () => {
   let emit!: (event: DesktopEvent) => void;
   let replay!: (requests: ExtensionDialog[]) => void;
-  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation(listener => { emit = listener; return () => {}; });
-  const invoke = vi.spyOn(window.pix!, "invoke").mockImplementation(() => new Promise(resolve => { replay = resolve as typeof replay; }));
+  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation((listener) => {
+    emit = listener;
+    return () => {};
+  });
+  const invoke = vi.spyOn(window.pix!, "invoke").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        replay = resolve as typeof replay;
+      }),
+  );
   const wrapper = mount(ExtensionDialogHost, { attachTo: document.body, global: { plugins: [createPinia(), i18n] } });
   const request: ExtensionDialog = { id: "old-host-dialog", kind: "input", title: "Old input", source: "extension" };
   try {
@@ -21,15 +29,27 @@ it("ignores a stale pending-dialog reply from a disconnected host", async () => 
     replay([{ ...request, id: "new-host-dialog", title: "Restored input" }]);
     await flushPromises();
     expect(document.querySelector("[data-extension-dialog]")?.textContent).toContain("Restored input");
-  } finally { wrapper.unmount(); events.mockRestore(); invoke.mockRestore(); }
+  } finally {
+    wrapper.unmount();
+    events.mockRestore();
+    invoke.mockRestore();
+  }
 });
 
 it("restores pending input after an initially failed host connection", async () => {
   let emit!: (event: DesktopEvent) => void;
   let connected = false;
-  const request: ExtensionDialog = { id: "waiting", kind: "input", title: "Enter verification code", source: "extension" };
-  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation(listener => { emit = listener; return () => {}; });
-  const invoke = vi.spyOn(window.pix!, "invoke").mockImplementation(async route => {
+  const request: ExtensionDialog = {
+    id: "waiting",
+    kind: "input",
+    title: "Enter verification code",
+    source: "extension",
+  };
+  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation((listener) => {
+    emit = listener;
+    return () => {};
+  });
+  const invoke = vi.spyOn(window.pix!, "invoke").mockImplementation(async (route) => {
     if (route === "ui.pending") {
       if (!connected) throw new Error("Host unavailable");
       return [request];
@@ -46,17 +66,36 @@ it("restores pending input after an initially failed host connection", async () 
     emit({ type: "host.connection", payload: { connected: false } });
     await flushPromises();
     expect(document.querySelector("[data-extension-dialog]")).toBeNull();
-  } finally { wrapper.unmount(); events.mockRestore(); invoke.mockRestore(); }
+  } finally {
+    wrapper.unmount();
+    events.mockRestore();
+    invoke.mockRestore();
+  }
 });
 
 it("replays pending dialogs without reviving dismissed requests and routes replies to their host", async () => {
   let emit!: (event: DesktopEvent) => void;
   let replay!: (requests: ExtensionDialog[]) => void;
-  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation(listener => { emit = listener; return () => {}; });
+  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation((listener) => {
+    emit = listener;
+    return () => {};
+  });
   const invoke = vi.spyOn(window.pix!, "invoke").mockImplementation((route) =>
-    route === "ui.pending" ? new Promise(resolve => { replay = resolve as typeof replay; }) : Promise.resolve(true) as any);
+    route === "ui.pending"
+      ? new Promise((resolve) => {
+          replay = resolve as typeof replay;
+        })
+      : (Promise.resolve(true) as any),
+  );
   const wrapper = mount(ExtensionDialogHost, { attachTo: document.body, global: { plugins: [createPinia(), i18n] } });
-  const request: ExtensionDialog = { id: "remote", projectId: "ssh", kind: "select", title: "Choose server", source: "remote project", options: ["one", "two"] };
+  const request: ExtensionDialog = {
+    id: "remote",
+    projectId: "ssh",
+    kind: "select",
+    title: "Choose server",
+    source: "remote project",
+    options: ["one", "two"],
+  };
   const input: ExtensionDialog = { id: "local", kind: "input", title: "Verification code", source: "local project" };
   const form = () => document.querySelector<HTMLFormElement>("[data-extension-dialog] form")!;
   try {
@@ -66,7 +105,8 @@ it("replays pending dialogs without reviving dismissed requests and routes repli
     await flushPromises();
     expect(document.querySelector("[data-extension-dialog]")!.textContent).toContain(input.title);
     const field = document.querySelector<HTMLInputElement>("[data-extension-dialog] input")!;
-    field.value = "1234"; field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.value = "1234";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
     form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await flushPromises();
     expect(invoke).toHaveBeenLastCalledWith("ui.respond", { id: "local", value: "1234", projectId: undefined });
@@ -84,18 +124,33 @@ it("replays pending dialogs without reviving dismissed requests and routes repli
     emit({ type: "remote.connection", payload: { projectId: "ssh", connected: false } });
     await flushPromises();
     expect(document.querySelector("[data-extension-dialog]")).toBeNull();
-  } finally { wrapper.unmount(); events.mockRestore(); invoke.mockRestore(); }
+  } finally {
+    wrapper.unmount();
+    events.mockRestore();
+    invoke.mockRestore();
+  }
 });
 
 it("keeps browser sign-in nonmodal, collapses manual input, and dismisses it when the callback completes", async () => {
   let emit!: (event: DesktopEvent) => void;
-  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation(listener => { emit = listener; return () => {}; });
-  const invoke = vi.spyOn(window.pix!, "invoke").mockImplementation(async route => route === "ui.pending" ? [] : true as any);
+  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation((listener) => {
+    emit = listener;
+    return () => {};
+  });
+  const invoke = vi
+    .spyOn(window.pix!, "invoke")
+    .mockImplementation(async (route) => (route === "ui.pending" ? [] : (true as any)));
   const focused = document.createElement("button");
   document.body.append(focused);
   focused.focus();
   const wrapper = mount(ExtensionDialogHost, { attachTo: document.body, global: { plugins: [createPinia(), i18n] } });
-  const request: ExtensionDialog = { id: "oauth", kind: "oauth", title: "Manual fallback", source: "openai", placeholder: "http://127.0.0.1:1455/auth/callback" };
+  const request: ExtensionDialog = {
+    id: "oauth",
+    kind: "oauth",
+    title: "Manual fallback",
+    source: "openai",
+    placeholder: "http://127.0.0.1:1455/auth/callback",
+  };
   try {
     await flushPromises();
     emit({ type: "ui.request", payload: request });
@@ -107,7 +162,10 @@ it("keeps browser sign-in nonmodal, collapses manual input, and dismisses it whe
     expect(document.querySelector<HTMLDetailsElement>("[data-oauth-notice] details")!.open).toBe(false);
     expect(invoke.mock.calls.filter(([route]) => route === "ui.respond")).toHaveLength(0);
     // A pending sign-in must not hold unrelated interactive requests in the queue.
-    emit({ type: "ui.request", payload: { id: "confirm", kind: "confirm", title: "Confirm action", source: "extension" } });
+    emit({
+      type: "ui.request",
+      payload: { id: "confirm", kind: "confirm", title: "Confirm action", source: "extension" },
+    });
     await flushPromises();
     expect(document.querySelector("[data-extension-dialog]")!.textContent).toContain("Confirm action");
     emit({ type: "ui.dismiss", payload: { id: "confirm" } });
@@ -115,14 +173,30 @@ it("keeps browser sign-in nonmodal, collapses manual input, and dismisses it whe
     await flushPromises();
     expect(document.querySelector("[data-oauth-notice]")).toBeNull();
     expect(invoke.mock.calls.filter(([route]) => route === "ui.respond")).toHaveLength(0);
-  } finally { wrapper.unmount(); focused.remove(); events.mockRestore(); invoke.mockRestore(); }
+  } finally {
+    wrapper.unmount();
+    focused.remove();
+    events.mockRestore();
+    invoke.mockRestore();
+  }
 });
 
 it("submits manual OAuth fallback to its host and can cancel a subsequent sign-in without reusing its answer", async () => {
   let emit!: (event: DesktopEvent) => void;
-  const request: ExtensionDialog = { id: "oauth-manual", projectId: "ssh", kind: "oauth", title: "Manual fallback", source: "openai" };
-  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation(listener => { emit = listener; return () => {}; });
-  const invoke = vi.spyOn(window.pix!, "invoke").mockImplementation(async route => route === "ui.pending" ? [request] : true as any);
+  const request: ExtensionDialog = {
+    id: "oauth-manual",
+    projectId: "ssh",
+    kind: "oauth",
+    title: "Manual fallback",
+    source: "openai",
+  };
+  const events = vi.spyOn(window.pix!, "onEvent").mockImplementation((listener) => {
+    emit = listener;
+    return () => {};
+  });
+  const invoke = vi
+    .spyOn(window.pix!, "invoke")
+    .mockImplementation(async (route) => (route === "ui.pending" ? [request] : (true as any)));
   const wrapper = mount(ExtensionDialogHost, { attachTo: document.body, global: { plugins: [createPinia(), i18n] } });
   try {
     await flushPromises();
@@ -141,15 +215,23 @@ it("submits manual OAuth fallback to its host and can cancel a subsequent sign-i
     expect(submit.disabled).toBe(false);
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await flushPromises();
-    expect(invoke).toHaveBeenLastCalledWith("ui.respond", { id: request.id, projectId: "ssh", value: field.value.trim() });
+    expect(invoke).toHaveBeenLastCalledWith("ui.respond", {
+      id: request.id,
+      projectId: "ssh",
+      value: field.value.trim(),
+    });
     expect(document.querySelector("[data-oauth-notice]")).toBeNull();
     emit({ type: "ui.request", payload: { ...request, id: "oauth-cancel" } });
     await flushPromises();
     expect(document.querySelector<HTMLDetailsElement>("[data-oauth-notice] details")!.open).toBe(false);
     expect(document.querySelector<HTMLInputElement>("[data-oauth-notice] input")!.value).toBe("");
-    document.querySelector<HTMLButtonElement>('[data-oauth-notice] > footer button')!.click();
+    document.querySelector<HTMLButtonElement>("[data-oauth-notice] > footer button")!.click();
     await flushPromises();
     expect(invoke).toHaveBeenLastCalledWith("ui.respond", { id: "oauth-cancel", projectId: "ssh", value: undefined });
     expect(document.querySelector("[data-oauth-notice]")).toBeNull();
-  } finally { wrapper.unmount(); events.mockRestore(); invoke.mockRestore(); }
+  } finally {
+    wrapper.unmount();
+    events.mockRestore();
+    invoke.mockRestore();
+  }
 });

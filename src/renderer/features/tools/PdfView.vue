@@ -35,8 +35,7 @@ function clampZoom(next: number) {
 function decodeDataUrl(dataUrl: string): Uint8Array {
   const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
   const data = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++)
-    data[index] = binary.charCodeAt(index);
+  for (let index = 0; index < binary.length; index++) data[index] = binary.charCodeAt(index);
   return data;
 }
 
@@ -110,11 +109,14 @@ async function render() {
 
 watch(pages, (list) => pagesEl.value?.replaceChildren(...list));
 watch(zoom, () => void render());
-watch(() => props.dataUrl, () => {
-  loading.value = true;
-  pages.value = [];
-  void load();
-});
+watch(
+  () => props.dataUrl,
+  () => {
+    loading.value = true;
+    pages.value = [];
+    void load();
+  },
+);
 onMounted(() => void load());
 onBeforeUnmount(() => {
   run++;
@@ -160,3 +162,52 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.pdf-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--muted-surface);
+}
+.pdf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 34px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.pdf-zoom-level {
+  min-width: 44px;
+  color: var(--muted);
+  font: var(--font-size-code)/1 var(--font-mono);
+  text-align: center;
+}
+.pdf-page-count {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+}
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+}
+.pdf-canvas-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.pdf-pages canvas {
+  box-shadow: 0 8px 30px rgb(15 30 26 / 14%);
+  background: white;
+}
+</style>

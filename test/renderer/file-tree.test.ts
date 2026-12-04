@@ -1,5 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { SplitterPanel } from "reka-ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FileNode } from "../../src/shared/types";
 import ToolPanel from "../../src/renderer/features/tools/ToolPanel.vue";
@@ -28,9 +29,7 @@ describe("file tree filtering", () => {
       { name: "README.md", path: "README.md", kind: "file" },
     ];
 
-    expect(filterFileTree(nodes, "THEME")).toEqual([
-      { ...nodes[0], children: [nodes[0]!.children![1]] },
-    ]);
+    expect(filterFileTree(nodes, "THEME")).toEqual([{ ...nodes[0], children: [nodes[0]!.children![1]] }]);
     expect(filterFileTree(nodes, "  ")).toBe(nodes);
   });
 
@@ -47,14 +46,17 @@ describe("file tree filtering", () => {
     // The tree panel and its handle mount one flush after the group binds
     // (filesMeasured gates them).
     await flushPromises();
-    expect(wrapper.get('[role="separator"]').attributes("aria-label")).toBe(
-      i18n.global.t("tools.resizeTree"),
-    );
+    expect(wrapper.get('[role="separator"]').attributes("aria-label")).toBe(i18n.global.t("tools.resizeTree"));
+    const panels = wrapper.findAllComponents(SplitterPanel);
+    expect(panels.find((panel) => panel.attributes("id") === "file-tree-panel")?.props("order")).toBe(1);
+    expect(panels.find((panel) => panel.attributes("id") === "file-editor-panel")?.props("order")).toBe(2);
 
     await wrapper.get('[data-action="toggle-file-tree"]').trigger("click");
     expect(wrapper.find(".file-explorer").exists()).toBe(false);
+    expect(wrapper.get(".file-resize-handle").classes()).toContain("is-collapsed");
     await wrapper.get('[data-action="toggle-file-tree"]').trigger("click");
     expect(wrapper.find(".file-explorer").exists()).toBe(true);
+    expect(wrapper.get(".file-resize-handle").classes()).not.toContain("is-collapsed");
     wrapper.unmount();
   });
 
@@ -68,16 +70,19 @@ describe("file tree filtering", () => {
     layout.contentSection = "files";
     layout.layout.collapsed.content = false;
     workspace.project = { name: "project", path: "/project" };
-    workspace.files = [{ name: "src", path: "src", kind: "directory", children: [
-      { name: "old.ts", path: "src/old.ts", kind: "file" },
-    ] }];
+    workspace.files = [
+      { name: "src", path: "src", kind: "directory", children: [{ name: "old.ts", path: "src/old.ts", kind: "file" }] },
+    ];
     const invoke = vi.mocked(window.pix!.invoke);
     let children: FileNode[] = workspace.files[0]!.children!;
     invoke.mockImplementation(async (_method, params) =>
-      (params as { path: string }).path === "src" ? children : [
-        { name: "src", path: "src", kind: "directory" },
-        { name: "unopened", path: "unopened", kind: "directory" },
-      ]);
+      (params as { path: string }).path === "src"
+        ? children
+        : [
+            { name: "src", path: "src", kind: "directory" },
+            { name: "unopened", path: "unopened", kind: "directory" },
+          ],
+    );
     const wrapper = mount(ToolPanel, { global: { plugins: [pinia, i18n] } });
     try {
       await flushPromises();
@@ -123,7 +128,11 @@ describe("file tree filtering", () => {
     await workspace.loadFiles();
     expect(workspace.files[0]?.name).toBe("old.ts");
     let resolve!: (nodes: FileNode[]) => void;
-    invoke.mockReturnValueOnce(new Promise<FileNode[]>((done) => { resolve = done; }));
+    invoke.mockReturnValueOnce(
+      new Promise<FileNode[]>((done) => {
+        resolve = done;
+      }),
+    );
     const pending = workspace.loadFiles();
     workspace.hydrate({ name: "second", path: "/second" });
     resolve([{ name: "stale.ts", path: "stale.ts", kind: "file" }]);
@@ -149,15 +158,13 @@ describe("file tree context menu", () => {
   it("offers copy-path and open-external on file rows", async () => {
     const wrapper = mountTree({});
     await wrapper.get('[data-file-path="README.md"]').trigger("contextmenu", { button: 2 });
-    await vi.waitFor(() =>
-      expect(document.querySelectorAll('[data-action="tree-copy-path"]')).toHaveLength(1));
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-action="tree-copy-path"]')).toHaveLength(1));
     document.querySelector<HTMLElement>('[data-action="tree-copy-path"]')!.click();
     await flushPromises();
     expect(wrapper.emitted("copyPath")?.[0]?.[0]).toMatchObject({ path: "README.md" });
 
     await wrapper.get('[data-file-path="README.md"]').trigger("contextmenu", { button: 2 });
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-action="tree-open-external"]')).toBeTruthy());
+    await vi.waitFor(() => expect(document.querySelector('[data-action="tree-open-external"]')).toBeTruthy());
     document.querySelector<HTMLElement>('[data-action="tree-open-external"]')!.click();
     await flushPromises();
     expect(wrapper.emitted("openExternal")?.[0]?.[0]).toMatchObject({ path: "README.md" });
@@ -167,28 +174,23 @@ describe("file tree context menu", () => {
   it("opens only the nested row's menu, not the ancestor directory's", async () => {
     const wrapper = mountTree({});
     await wrapper.get('[data-file-path="src/app.ts"]').trigger("contextmenu", { button: 2 });
-    await vi.waitFor(() =>
-      expect(document.querySelectorAll('[data-action="tree-copy-path"]')).toHaveLength(1));
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-action="tree-copy-path"]')).toHaveLength(1));
     wrapper.unmount();
   });
 
   it("disables opening remote files with local applications", async () => {
     const wrapper = mountTree({ local: false });
     await wrapper.get('[data-file-path="README.md"]').trigger("contextmenu", { button: 2 });
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-action="tree-open-external"]')).toBeTruthy());
-    expect(document.querySelector('[data-action="tree-open-external"]')!.hasAttribute("data-disabled"))
-      .toBe(true);
+    await vi.waitFor(() => expect(document.querySelector('[data-action="tree-open-external"]')).toBeTruthy());
+    expect(document.querySelector('[data-action="tree-open-external"]')!.hasAttribute("data-disabled")).toBe(true);
     wrapper.unmount();
   });
 
   it("emits openWith from the plain chooser entry on non-Linux platforms", async () => {
     const wrapper = mountTree({});
     await wrapper.get('[data-file-path="README.md"]').trigger("contextmenu", { button: 2 });
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-action="tree-open-with"]')).toBeTruthy());
-    expect(document.querySelector('[data-action="tree-open-with"]')!.getAttribute("aria-haspopup"))
-      .toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[data-action="tree-open-with"]')).toBeTruthy());
+    expect(document.querySelector('[data-action="tree-open-with"]')!.getAttribute("aria-haspopup")).toBeNull();
     document.querySelector<HTMLElement>('[data-action="tree-open-with"]')!.click();
     await flushPromises();
     expect(wrapper.emitted("openWith")?.[0]?.[0]).toMatchObject({ path: "README.md" });
@@ -197,7 +199,10 @@ describe("file tree context menu", () => {
 
   it("lists registered applications in a submenu on Linux", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    const apps = [{ id: "code.desktop", name: "Visual Studio Code" }, { id: "writer.desktop", name: "LibreOffice Writer" }];
+    const apps = [
+      { id: "code.desktop", name: "Visual Studio Code" },
+      { id: "writer.desktop", name: "LibreOffice Writer" },
+    ];
     const wrapper = mount(FileTree, {
       props: { nodes, local: true, openWithApps: () => apps },
       global: { plugins: [i18n] },
@@ -212,12 +217,13 @@ describe("file tree context menu", () => {
     const move = new (window.PointerEvent ?? Event)("pointermove", { bubbles: true }) as PointerEvent;
     Object.defineProperty(move, "pointerType", { value: "mouse" });
     trigger.dispatchEvent(move);
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-app="code.desktop"]')).toBeTruthy(), 1500);
+    await vi.waitFor(() => expect(document.querySelector('[data-app="code.desktop"]')).toBeTruthy(), 1500);
     expect(document.querySelector('[data-app="none"]')).toBeNull();
     document.querySelector<HTMLElement>('[data-app="code.desktop"]')!.click();
     await flushPromises();
-    expect(wrapper.emitted("openWithApp")).toEqual([[{ path: "README.md", name: "README.md", kind: "file" }, "code.desktop"]]);
+    expect(wrapper.emitted("openWithApp")).toEqual([
+      [{ path: "README.md", name: "README.md", kind: "file" }, "code.desktop"],
+    ]);
     platform.mockRestore();
     wrapper.unmount();
   });
@@ -229,14 +235,12 @@ describe("file tree context menu", () => {
       global: { plugins: [i18n] },
     });
     await wrapper.get('[data-file-path="README.md"]').trigger("contextmenu", { button: 2 });
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-action="tree-open-with"]')).toBeTruthy());
+    await vi.waitFor(() => expect(document.querySelector('[data-action="tree-open-with"]')).toBeTruthy());
     const trigger = document.querySelector<HTMLElement>('[data-action="tree-open-with"]')!;
     const move = new (window.PointerEvent ?? Event)("pointermove", { bubbles: true }) as PointerEvent;
     Object.defineProperty(move, "pointerType", { value: "mouse" });
     trigger.dispatchEvent(move);
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-app="none"]')).toBeTruthy(), 1500);
+    await vi.waitFor(() => expect(document.querySelector('[data-app="none"]')).toBeTruthy(), 1500);
     platform.mockRestore();
     wrapper.unmount();
   });

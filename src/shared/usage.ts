@@ -6,8 +6,17 @@ import type { RawSessionEntry } from "./types.js";
  * The main process extracts one UsageRecord per billed event from session
  * files; everything here is pure aggregation on top of those records.
  */
-export type UsageRange = "today" | "7d" | "30d" | "all";
-export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d", "all"];
+export type UsageRange = "today" | "7d" | "30d" | "all" | "custom";
+export const USAGE_RANGES: readonly UsageRange[] = ["today", "7d", "30d", "all", "custom"];
+export type UsageSource = "all" | "canvas" | "pixie" | "summary";
+export interface UsageFilters {
+  projectId?: string;
+  sessionKey?: string;
+  source?: UsageSource;
+  from?: string;
+  to?: string;
+}
+export const USAGE_UNASSIGNED_PROJECT = "usage:unassigned";
 
 export interface UsageAmount {
   input: number;
@@ -33,7 +42,7 @@ export interface ModelPricing {
 /** One billed event: an assistant reply, auxiliary usage entry, or summary generation. */
 export interface UsageRecord {
   timestamp: string;
-  /** "provider/modelId" attribution; summary/tool usage shares the SDK's "Tools/summaries" bucket. */
+  /** "provider/modelId" attribution; legacy auxiliary usage may lack a model. */
   model: string;
   usage: UsageAmount;
   /** Session entry id; forks and exports copy entries into new files with the
@@ -41,6 +50,8 @@ export interface UsageRecord {
   entryId?: string;
   /** Raw SDK cost availability, refined by estimateUsageCosts. */
   source?: CostSource;
+  /** Archive requests come from the separate summary ledger, not model-name guesses. */
+  summary?: { scope: "interval" | "session"; status: "completed" | "error" | "aborted"; reported: boolean };
 }
 
 /**
@@ -54,7 +65,8 @@ export function dedupeUsageRecords(sessions: UsageSessionInput[]): void {
   for (const session of sessions) {
     if (!session.records.some((record) => record.entryId)) continue;
     session.records = session.records.filter((record) => {
-      if (!record.entryId || seen.has(record.entryId)) return false;
+      if (!record.entryId) return true;
+      if (seen.has(record.entryId)) return false;
       seen.add(record.entryId);
       return true;
     });
@@ -79,9 +91,18 @@ export interface UsageSessionInput {
   firstMessage: string;
   records: UsageRecord[];
   project?: UsageProjectRef;
+  /** "pixie" marks the coordinator agent's own sessions; everything else —
+   *  graph sessions, branches, workers — is canvas execution usage. */
+  agent?: "pixie";
 }
 
-export interface UsageSessionRow {
+/** The group has requests, but none supplied usage; numeric sums stay zero. */
+export interface UsageAvailability {
+  usageUnavailable?: boolean;
+}
+
+export interface UsageSessionRow extends UsageAvailability {
+  key: string;
   id: string;
   path: string;
   name?: string;
@@ -92,15 +113,16 @@ export interface UsageSessionRow {
   /** Portion of usage.cost estimated from price tables. */
   estimatedCost: number;
   project?: UsageProjectRef;
+  agent?: "pixie";
 }
 
-export interface UsageModelRow {
+export interface UsageModelRow extends UsageAvailability {
   model: string;
   usage: UsageAmount;
   estimatedCost: number;
 }
 
-export interface UsageProjectRow {
+export interface UsageProjectRow extends UsageAvailability {
   id: string;
   name: string;
   path: string;
@@ -109,7 +131,17 @@ export interface UsageProjectRow {
   estimatedCost: number;
 }
 
-export interface UsageDayRow {
+/** Which agent ran the session, including its summary usage. */
+export type UsageAgent = "pixie" | "canvas";
+
+export interface UsageAgentRow extends UsageAvailability {
+  agent: UsageAgent;
+  sessions: number;
+  usage: UsageAmount;
+  estimatedCost: number;
+}
+
+export interface UsageDayRow extends UsageAvailability {
   /** Local calendar day, "yyyy-mm-dd". */
   day: string;
   cost: number;
@@ -118,24 +150,52 @@ export interface UsageDayRow {
   tokens: number;
 }
 
-export interface UsageOverview {
+export interface UsageSummaryRow {
+  id: string;
+  timestamp: string;
+  sessionPath: string;
+  sessionName: string;
+  project?: UsageProjectRef;
+  model: string;
+  scope: "interval" | "session";
+  status: "completed" | "error" | "aborted";
+  reported: boolean;
+  usage: UsageAmount;
+  estimatedCost: number;
+}
+
+export interface UsageOverview extends UsageAvailability {
   generatedAt: string;
   range: UsageRange;
   totals: UsageAmount;
   /** Portion of totals.cost estimated from price tables. */
   estimatedCost: number;
   today: UsageAmount;
+  todayUsageUnavailable?: boolean;
   sessionCount: number;
   days: UsageDayRow[];
   models: UsageModelRow[];
   projects: UsageProjectRow[];
+  /** Pixie and canvas rows include their summaries and sum to totals. */
+  agents: UsageAgentRow[];
   sessions: UsageSessionRow[];
+  /** A subset of agent usage, never an additional charge. */
+  summaries: {
+    requests: number;
+    unavailable: number;
+    usage: UsageAmount;
+    estimatedCost: number;
+    records: UsageSummaryRow[];
+  };
+  /** Picker identities are not restricted by date/source or the history row limit. */
+  choices?: {
+    projects: UsageProjectRef[];
+    sessions: { key: string; name: string; path: string; projectId: string }[];
+  };
 }
 
 /** Day buckets never grow beyond this even for "all", so the chart stays readable. */
 const MAX_DAY_BUCKETS = 90;
-/** Sessions beyond the newest of these would only pad the table. */
-const MAX_SESSION_ROWS = 200;
 
 export const emptyAmount = (): UsageAmount => ({
   input: 0,
@@ -145,8 +205,7 @@ export const emptyAmount = (): UsageAmount => ({
   cost: 0,
 });
 
-const numberOrZero = (value: unknown) =>
-  typeof value === "number" && Number.isFinite(value) ? value : 0;
+const numberOrZero = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
 export const usageAmount = (usage: {
   input?: unknown;
@@ -159,13 +218,10 @@ export const usageAmount = (usage: {
   output: numberOrZero(usage.output),
   cacheRead: numberOrZero(usage.cacheRead),
   cacheWrite: numberOrZero(usage.cacheWrite),
-  cost: numberOrZero(
-    typeof usage.cost === "number" ? usage.cost : usage.cost?.total,
-  ),
+  cost: numberOrZero(typeof usage.cost === "number" ? usage.cost : usage.cost?.total),
 });
 
-export const usageTokens = (amount: UsageAmount) =>
-  amount.input + amount.output + amount.cacheRead + amount.cacheWrite;
+export const usageTokens = (amount: UsageAmount) => amount.input + amount.output + amount.cacheRead + amount.cacheWrite;
 
 /**
  * Fills in each record's cost source: subscription-billed providers (coding
@@ -178,7 +234,7 @@ export function estimateUsageCosts(
   resolve: (model: string) => ModelPricing | undefined,
   unbilled: ReadonlySet<string> = new Set(),
 ): void {
-  const unbilledProviders = new Set([...unbilled].map(provider => provider.toLowerCase()));
+  const unbilledProviders = new Set([...unbilled].map((provider) => provider.toLowerCase()));
   for (const session of sessions)
     for (const record of session.records) {
       const slash = record.model.indexOf("/");
@@ -219,83 +275,172 @@ const addAmount = (sum: UsageAmount, record: UsageRecord) => {
   sumAmount(sum, record.usage);
 };
 
-const estimatedCostOf = (record: UsageRecord) =>
-  record.source === "estimated" ? record.usage.cost : 0;
+const estimatedCostOf = (record: UsageRecord) => (record.source === "estimated" ? record.usage.cost : 0);
 
 /** Group-by accumulator: an amount plus the estimated portion inside it. */
 interface UsageBucket {
   amount: UsageAmount;
   estimated: number;
+  reported: boolean;
+  unavailable: boolean;
 }
+const emptyBucket = (): UsageBucket => ({ amount: emptyAmount(), estimated: 0, reported: false, unavailable: false });
+const availability = (bucket: UsageBucket): UsageAvailability =>
+  bucket.unavailable && !bucket.reported ? { usageUnavailable: true } : {};
 const bucketFor = (map: Map<string, UsageBucket>, key: string) => {
   let bucket = map.get(key);
-  if (!bucket) map.set(key, (bucket = { amount: emptyAmount(), estimated: 0 }));
+  if (!bucket) map.set(key, (bucket = emptyBucket()));
   return bucket;
 };
 const addRecord = (bucket: UsageBucket, record: UsageRecord) => {
+  if (record.summary && !record.summary.reported) {
+    bucket.unavailable = true;
+    return;
+  }
+  bucket.reported = true;
   addAmount(bucket.amount, record);
   bucket.estimated += estimatedCostOf(record);
 };
+const mergeBucket = (target: UsageBucket, source: UsageBucket) => {
+  sumAmount(target.amount, source.amount);
+  target.estimated += source.estimated;
+  target.reported ||= source.reported;
+  target.unavailable ||= source.unavailable;
+};
 
 const localDay = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate(),
-  ).padStart(2, "0")}`;
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
-const midnight = (d: Date) =>
-  new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
 /** Inclusive start of a range as a local-time epoch; null means unbounded. */
 export function usageStart(range: UsageRange, now = new Date()): number | null {
-  if (range === "all") return null;
+  if (range === "all" || range === "custom") return null;
   const days = range === "today" ? 1 : range === "7d" ? 7 : 30;
   const start = new Date(now);
   start.setDate(start.getDate() - (days - 1));
   return midnight(start);
 }
 
+/** Local calendar dates, with an exclusive next-midnight end (including DST). */
+export function usageDateBounds(from?: string, to?: string): [number, number] {
+  const parse = (value?: string) => {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error("Invalid usage date");
+    const [year, month, day] = value.split("-").map(Number) as [number, number, number];
+    const date = new Date(year, month - 1, day);
+    if (localDay(date) !== value) throw new Error("Invalid usage date");
+    return date;
+  };
+  const start = parse(from),
+    end = parse(to);
+  if (start > end) throw new Error("Usage start date must not be after end date");
+  end.setDate(end.getDate() + 1);
+  return [start.getTime(), end.getTime()];
+}
+
+const usageProjectOf = (session: UsageSessionInput): UsageProjectRef =>
+  session.agent !== "pixie" && session.project
+    ? session.project
+    : { id: USAGE_UNASSIGNED_PROJECT, name: "Unassigned project", path: "" };
+export const usageSessionKey = (session: UsageSessionInput) =>
+  JSON.stringify([usageProjectOf(session).id, session.path, session.id]);
+const usageSessionName = (session: UsageSessionInput) =>
+  session.name || session.firstMessage || session.path.split(/[/\\]/).at(-1) || session.id;
+
 export function aggregateUsage(
   sessions: UsageSessionInput[],
   range: UsageRange,
   now = new Date(),
+  filters: UsageFilters = {},
 ): UsageOverview {
-  const startMs = usageStart(range, now);
+  const [startMs, endMs] =
+    range === "custom" ? usageDateBounds(filters.from, filters.to) : [usageStart(range, now), Infinity];
+  const lastDay = range === "custom" ? new Date(endMs - 1) : now;
   const todayKey = localDay(now);
-  const totals = { amount: emptyAmount(), estimated: 0 };
-  const today = emptyAmount();
+  const totals = emptyBucket();
+  const today = emptyBucket();
   const byModel = new Map<string, UsageBucket>();
   const byDay = new Map<string, UsageBucket>();
   const byProject = new Map<string, { project: UsageProjectRef; bucket: UsageBucket; sessions: number }>();
+  const byAgent = new Map<UsageAgent, { bucket: UsageBucket; sessions: number }>(
+    (["pixie", "canvas"] as const).map((agent) => [agent, { bucket: emptyBucket(), sessions: 0 }]),
+  );
   const rows: UsageSessionRow[] = [];
+  const summaryRows: UsageSummaryRow[] = [];
+  const summaryUsage = emptyBucket();
+  let summaryRequests = 0,
+    unavailableSummaries = 0;
+  const choices: NonNullable<UsageOverview["choices"]> = {
+    projects: [
+      ...new Map(
+        sessions.map((session) => {
+          const project = usageProjectOf(session);
+          return [project.id, project];
+        }),
+      ).values(),
+    ],
+    sessions: sessions.map((session) => ({
+      key: usageSessionKey(session),
+      name: usageSessionName(session),
+      path: session.path,
+      projectId: usageProjectOf(session).id,
+    })),
+  };
 
   for (const session of sessions) {
-    const inRange = { amount: emptyAmount(), estimated: 0 };
+    const project = usageProjectOf(session);
+    if (filters.projectId && project.id !== filters.projectId) continue;
+    if (filters.sessionKey && usageSessionKey(session) !== filters.sessionKey) continue;
+    const agent: UsageAgent = session.agent === "pixie" ? "pixie" : "canvas";
+    if ((filters.source === "canvas" || filters.source === "pixie") && filters.source !== agent) continue;
+    const inRange = emptyBucket();
+    let hasRequests = false;
     for (const record of session.records) {
+      if (filters.source === "summary" && !record.summary) continue;
       const time = Date.parse(record.timestamp);
       if (!Number.isFinite(time)) continue;
       if (startMs !== null && time < startMs) continue;
+      if (time >= endMs) continue;
+      hasRequests = true;
+      if (record.summary) {
+        summaryRequests++;
+        if (!record.summary.reported) unavailableSummaries++;
+        summaryRows.push({
+          id: record.entryId ?? `${session.path}:${record.timestamp}:${summaryRequests}`,
+          timestamp: record.timestamp,
+          sessionPath: session.path,
+          sessionName: usageSessionName(session),
+          ...(project.id !== USAGE_UNASSIGNED_PROJECT ? { project } : {}),
+          model: record.model,
+          ...record.summary,
+          usage: record.usage,
+          estimatedCost: estimatedCostOf(record),
+        });
+        addRecord(summaryUsage, record);
+      }
       const dayKey = localDay(new Date(time));
       addRecord(inRange, record);
       addRecord(totals, record);
-      if (dayKey === todayKey) addAmount(today, record);
+      if (dayKey === todayKey) addRecord(today, record);
       addRecord(bucketFor(byModel, record.model), record);
       addRecord(bucketFor(byDay, dayKey), record);
     }
-    if (usageTokens(inRange.amount) === 0 && inRange.amount.cost === 0) continue;
-    if (session.project) {
-      const entry =
-        byProject.get(session.project.id) ??
-        (byProject.set(session.project.id, {
-          project: session.project,
-          bucket: { amount: emptyAmount(), estimated: 0 },
-          sessions: 0,
-        }),
-        byProject.get(session.project.id)!);
-      sumAmount(entry.bucket.amount, inRange.amount);
-      entry.bucket.estimated += inRange.estimated;
-      entry.sessions++;
+    if (!hasRequests) continue;
+    // Pixie's own sessions count toward their agent row, never toward the
+    // project whose scan root swept them in: a shared custom sessionDir can
+    // place them under a project's tree, but they are not project work.
+    const agentEntry = byAgent.get(agent)!;
+    mergeBucket(agentEntry.bucket, inRange);
+    agentEntry.sessions++;
+    let projectEntry = byProject.get(project.id);
+    if (!projectEntry) {
+      projectEntry = { project, bucket: emptyBucket(), sessions: 0 };
+      byProject.set(project.id, projectEntry);
     }
+    mergeBucket(projectEntry.bucket, inRange);
+    projectEntry.sessions++;
     rows.push({
+      key: usageSessionKey(session),
       id: session.id,
       path: session.path,
       ...(session.name ? { name: session.name } : {}),
@@ -303,8 +448,10 @@ export function aggregateUsage(
       modified: session.modified,
       messageCount: session.messageCount,
       usage: inRange.amount,
+      ...availability(inRange),
       estimatedCost: inRange.estimated,
-      ...(session.project ? { project: session.project } : {}),
+      ...(session.project && agent === "canvas" ? { project: session.project } : {}),
+      ...(session.agent ? { agent: session.agent } : {}),
     });
   }
 
@@ -314,16 +461,15 @@ export function aggregateUsage(
   // between active days still render, days advance through calendar
   // arithmetic to stay on local midnight across DST transitions, and "all"
   // keeps only the most recent days under the cap.
-  const earliest =
-    byDay.size ? midnight(new Date([...byDay.keys()].sort()[0]!)) : midnight(now);
+  const earliest = byDay.size ? midnight(new Date(`${[...byDay.keys()].sort()[0]!}T00:00:00`)) : midnight(lastDay);
   const firstBucket = Math.max(
     startMs ?? Number.NEGATIVE_INFINITY,
     earliest,
-    midnight(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (MAX_DAY_BUCKETS - 1))),
+    midnight(new Date(lastDay.getFullYear(), lastDay.getMonth(), lastDay.getDate() - (MAX_DAY_BUCKETS - 1))),
   );
   const days: UsageDayRow[] = [];
   const cursor = new Date(firstBucket);
-  while (midnight(cursor) <= midnight(now) && days.length < MAX_DAY_BUCKETS) {
+  while (midnight(cursor) <= midnight(lastDay) && days.length < MAX_DAY_BUCKETS) {
     const key = localDay(cursor);
     const bucket = byDay.get(key);
     days.push({
@@ -331,6 +477,7 @@ export function aggregateUsage(
       cost: bucket?.amount.cost ?? 0,
       estimatedCost: bucket?.estimated ?? 0,
       tokens: bucket ? usageTokens(bucket.amount) : 0,
+      ...(bucket ? availability(bucket) : {}),
     });
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -338,38 +485,46 @@ export function aggregateUsage(
   return {
     generatedAt: now.toISOString(),
     range,
+    choices,
     totals: totals.amount,
+    ...availability(totals),
     estimatedCost: totals.estimated,
-    today,
+    today: today.amount,
+    ...(availability(today).usageUnavailable ? { todayUsageUnavailable: true } : {}),
     sessionCount: rows.length,
     days,
     models: [...byModel]
       .map(([model, bucket]) => ({
         model,
         usage: bucket.amount,
+        ...availability(bucket),
         estimatedCost: bucket.estimated,
       }))
-      .filter((row) => usageTokens(row.usage) > 0 || row.usage.cost > 0)
-      .sort(
-        (a, b) =>
-          b.usage.cost - a.usage.cost ||
-          usageTokens(b.usage) - usageTokens(a.usage),
-      ),
+      .filter((row) => row.usageUnavailable || usageTokens(row.usage) > 0 || row.usage.cost > 0)
+      .sort((a, b) => b.usage.cost - a.usage.cost || usageTokens(b.usage) - usageTokens(a.usage)),
     projects: [...byProject.values()]
       .map(({ project, bucket, sessions }) => ({
         ...project,
         sessions,
         usage: bucket.amount,
+        ...availability(bucket),
         estimatedCost: bucket.estimated,
       }))
-      .sort(
-        (a, b) =>
-          b.usage.cost - a.usage.cost ||
-          usageTokens(b.usage) - usageTokens(a.usage),
-      ),
-    sessions: rows
-      .sort((a, b) => b.modified.localeCompare(a.modified))
-      .slice(0, MAX_SESSION_ROWS),
+      .sort((a, b) => b.usage.cost - a.usage.cost || usageTokens(b.usage) - usageTokens(a.usage)),
+    agents: (["pixie", "canvas"] as const).map((agent) => {
+      const { bucket, sessions } = byAgent.get(agent)!;
+      return { agent, sessions, usage: bucket.amount, estimatedCost: bucket.estimated, ...availability(bucket) };
+    }),
+    sessions: rows.sort((a, b) => b.modified.localeCompare(a.modified)),
+    summaries: {
+      requests: summaryRequests,
+      unavailable: unavailableSummaries,
+      usage: summaryUsage.amount,
+      estimatedCost: summaryUsage.estimated,
+      records: summaryRows
+        .sort((a, b) => b.timestamp.localeCompare(a.timestamp) || a.id.localeCompare(b.id))
+        .slice(0, 200),
+    },
   };
 }
 
@@ -385,7 +540,7 @@ const UNATTRIBUTED_USAGE_MODEL = "Tools/summaries";
 export function usageRecordsOf(entries: RawSessionEntry[]): UsageRecord[] {
   const records: UsageRecord[] = [];
   const object = (value: unknown): Record<string, unknown> | undefined =>
-    value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
   for (const entry of entries) {
     const message = object(entry.message);
     let model: string | undefined;

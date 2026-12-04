@@ -6,52 +6,121 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
-import { GraphFiles, durableWrite, encodeSession, parseStrict, readStrict, type BranchRecord, type SessionData } from "../src/main/graph-files.js";
+import { GraphFiles, type BranchRecord } from "../src/core/graph/graph-files.js";
+import { durableWrite } from "../src/core/durable-write.js";
+import { encodeSession, parseStrict, readStrict, type SessionData } from "../src/core/session/session-codec.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE } from "../src/shared/types.js";
 
 const header = { type: "session", version: 3, id: "test", cwd: "/test", timestamp: "2026-01-01" };
-const user = (id: string, parentId: string | null) => ({ type: "message", id, parentId, timestamp: "2026-01-01", message: { role: "user", content: id, timestamp: 1 } });
+const user = (id: string, parentId: string | null) => ({
+  type: "message",
+  id,
+  parentId,
+  timestamp: "2026-01-01",
+  message: { role: "user", content: id, timestamp: 1 },
+});
 const initial: SessionData = { header, entries: [user("root", null)] };
 function record(id: string, parent = "main", fork = "root"): BranchRecord {
-  return { id, parentId: parent, forkEntryId: fork, requestId: id, request: { text: id }, inherited: { root: "root" },
-    header: { ...header, id }, baseline: initial.entries, runId: id, status: "idle" };
+  return {
+    id,
+    parentId: parent,
+    forkEntryId: fork,
+    requestId: id,
+    request: { text: id },
+    inherited: { root: "root" },
+    header: { ...header, id },
+    baseline: initial.entries,
+    runId: id,
+    status: "idle",
+  };
 }
 
 test("permanent deletion prunes branch sources, checkpoints, requests and backups without changing siblings", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-delete-files-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     const a = record("A");
-    const aData = { header: a.header, entries: [...initial.entries, user("keep", "root"), user("DELETE_SECRET", "keep")] };
-    graph.create(a, aData); graph.save(a);
+    const aData = {
+      header: a.header,
+      entries: [...initial.entries, user("keep", "root"), user("DELETE_SECRET", "keep")],
+    };
+    graph.create(a, aData);
+    graph.save(a);
     const b = record("B", "A", "A:DELETE_SECRET");
-    b.baseline = aData.entries; b.inherited = { root: "root", keep: "A:keep", DELETE_SECRET: "A:DELETE_SECRET" };
+    b.baseline = aData.entries;
+    b.inherited = { root: "root", keep: "A:keep", DELETE_SECRET: "A:DELETE_SECRET" };
     graph.create(b, { header: b.header, entries: [...aData.entries, user("child", "DELETE_SECRET")] });
     const sibling = record("sibling");
     graph.create(sibling, { header: sibling.header, entries: [...initial.entries, user("other", "root")] });
     const siblingBefore = readFileSync(graph.path("sibling"), "utf8");
-    durableWrite(join(graph.dir, "request-removed.json"), JSON.stringify({ branchId: "A", text: "DELETE_SECRET", state: "settled" }));
-    durableWrite(join(graph.dir, "request-queued.json"), JSON.stringify({ requestId: "queued", branchId: "A", nodeId: "turn:A:keep", text: "still wanted", state: "queued" }));
-    durableWrite(join(graph.dir, "request-prepared.json"), JSON.stringify({ requestId: "prepared", branchId: "A", nodeId: "turn:A:keep", text: "unfinished", state: "prepared" }));
-    durableWrite(join(graph.dir, "request-deleted-input.json"), JSON.stringify({ requestId: "deleted-input", branchId: "A", nodeId: "turn:A:keep", text: "DELETE_SECRET", state: "prepared" }));
+    durableWrite(
+      join(graph.dir, "request-removed.json"),
+      JSON.stringify({ branchId: "A", text: "DELETE_SECRET", state: "settled" }),
+    );
+    durableWrite(
+      join(graph.dir, "request-queued.json"),
+      JSON.stringify({
+        requestId: "queued",
+        branchId: "A",
+        nodeId: "turn:A:keep",
+        text: "still wanted",
+        state: "queued",
+      }),
+    );
+    durableWrite(
+      join(graph.dir, "request-prepared.json"),
+      JSON.stringify({
+        requestId: "prepared",
+        branchId: "A",
+        nodeId: "turn:A:keep",
+        text: "unfinished",
+        state: "prepared",
+      }),
+    );
+    durableWrite(
+      join(graph.dir, "request-deleted-input.json"),
+      JSON.stringify({
+        requestId: "deleted-input",
+        branchId: "A",
+        nodeId: "turn:A:keep",
+        text: "DELETE_SECRET",
+        state: "prepared",
+      }),
+    );
     durableWrite(`${graph.path("A")}.recovered`, encodeSession(aData));
     graph.deleteNode("A:DELETE_SECRET", "root");
-    graph.records.clear(); graph.load();
+    graph.records.clear();
+    graph.load();
     assert.equal(graph.records.has("B"), false);
-    assert.deepEqual(graph.candidate(initial).entries.map(e => e.id), ["root", "A:keep", "sibling:other"]);
+    assert.deepEqual(
+      graph.candidate(initial).entries.map((e) => e.id),
+      ["root", "A:keep", "sibling:other"],
+    );
     assert.equal(readFileSync(graph.path("sibling"), "utf8"), siblingBefore);
-    for (const name of readdirSync(graph.dir)) assert.ok(!readFileSync(join(graph.dir, name), "utf8").includes("DELETE_SECRET"), name);
+    for (const name of readdirSync(graph.dir))
+      assert.ok(!readFileSync(join(graph.dir, name), "utf8").includes("DELETE_SECRET"), name);
     assert.equal(existsSync(join(graph.dir, "delete-pending.json")), false);
-    assert.deepEqual(JSON.parse(readFileSync(join(graph.dir, "request-removed.json"), "utf8")), { requestId: "removed", state: "settled" });
-    assert.deepEqual(JSON.parse(readFileSync(join(graph.dir, "request-deleted-input.json"), "utf8")), { requestId: "deleted-input", state: "cancelled" });
-    assert.deepEqual(graph.recoveredInputs.map(input => input.text).sort(), ["still wanted", "unfinished"].sort());
+    assert.deepEqual(JSON.parse(readFileSync(join(graph.dir, "request-removed.json"), "utf8")), {
+      requestId: "removed",
+      state: "settled",
+    });
+    assert.deepEqual(JSON.parse(readFileSync(join(graph.dir, "request-deleted-input.json"), "utf8")), {
+      requestId: "deleted-input",
+      state: "cancelled",
+    });
+    assert.deepEqual(graph.recoveredInputs.map((input) => input.text).sort(), ["still wanted", "unfinished"].sort());
     graph.deleteNode("root", "root");
-    graph.records.clear(); graph.load();
+    graph.records.clear();
+    graph.load();
     assert.equal(graph.records.size, 0);
     assert.equal(graph.leafId, null);
     assert.deepEqual(parseStrict(readFileSync(graph.main, "utf8")).entries, []);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("deleting an image turn removes its parent display marker and sanitizes the original-input receipt", () => {
@@ -61,41 +130,82 @@ test("deleting an image turn removes its parent display marker and sanitizes the
   const normalizedImage = { ...image, data: "cmVzaXplZA==" };
   try {
     graph.acquire();
-    durableWrite(graph.main, encodeSession({ header, entries: [
-      { type: "custom", id: "display", parentId: null, timestamp: "2026-01-01",
-        customType: PROMPT_DISPLAY_CUSTOM_TYPE, data: { text: "检查截图", requestId: "image" } },
-      { type: "message", id: "image", parentId: "display", timestamp: "2026-01-01",
-        message: { role: "user", content: [{ type: "text", text: "model-only coordinate hint" }, normalizedImage], timestamp: 1 } },
-      { type: "message", id: "assistant", parentId: "image", timestamp: "2026-01-01",
-        message: fauxAssistantMessage("done") },
-    ] }));
-    durableWrite(join(graph.dir, "request-image.json"), JSON.stringify({ requestId: "image", state: "prepared",
-      nodeId: null, text: "检查截图", images: [image] }));
+    durableWrite(
+      graph.main,
+      encodeSession({
+        header,
+        entries: [
+          {
+            type: "custom",
+            id: "display",
+            parentId: null,
+            timestamp: "2026-01-01",
+            customType: PROMPT_DISPLAY_CUSTOM_TYPE,
+            data: { text: "检查截图", requestId: "image" },
+          },
+          {
+            type: "message",
+            id: "image",
+            parentId: "display",
+            timestamp: "2026-01-01",
+            message: {
+              role: "user",
+              content: [{ type: "text", text: "model-only coordinate hint" }, normalizedImage],
+              timestamp: 1,
+            },
+          },
+          {
+            type: "message",
+            id: "assistant",
+            parentId: "image",
+            timestamp: "2026-01-01",
+            message: fauxAssistantMessage("done"),
+          },
+        ],
+      }),
+    );
+    durableWrite(
+      join(graph.dir, "request-image.json"),
+      JSON.stringify({ requestId: "image", state: "prepared", nodeId: null, text: "检查截图", images: [image] }),
+    );
 
     assert.equal(graph.deleteNode("image", "assistant"), null);
     assert.deepEqual(readStrict(graph.main).entries, []);
-    assert.deepEqual(JSON.parse(readFileSync(join(graph.dir, "request-image.json"), "utf8")),
-      { requestId: "image", state: "cancelled" });
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+    assert.deepEqual(JSON.parse(readFileSync(join(graph.dir, "request-image.json"), "utf8")), {
+      requestId: "image",
+      state: "cancelled",
+    });
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("an interrupted deletion finishes on load and rejects paths outside its graph", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-delete-recovery-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     graph.create(record("A"), { header, entries: [...initial.entries, user("child", "root")] });
     const writes = { main: encodeSession({ header, entries: [] }), "cursor.json": '{"leafId":null}\n' };
-    const removes = readdirSync(graph.dir).filter(name => name.startsWith("A.jsonl"));
+    const removes = readdirSync(graph.dir).filter((name) => name.startsWith("A.jsonl"));
     durableWrite(join(graph.dir, "delete-pending.json"), JSON.stringify({ writes, removes }));
-    graph.records.clear(); graph.load();
+    graph.records.clear();
+    graph.load();
     assert.deepEqual(parseStrict(readFileSync(graph.main, "utf8")).entries, []);
     assert.equal(graph.records.size, 0);
     assert.equal(graph.leafId, null);
-    durableWrite(join(graph.dir, "delete-pending.json"), JSON.stringify({ writes: { "../outside": "bad" }, removes: [] }));
+    durableWrite(
+      join(graph.dir, "delete-pending.json"),
+      JSON.stringify({ writes: { "../outside": "bad" }, removes: [] }),
+    );
     assert.throws(() => graph.finishDeletion(), /Invalid node deletion journal/);
     assert.equal(existsSync(join(dir, "outside")), false);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("deleting a main-tree fork removes dangling metadata while preserving the sibling conversation", () => {
@@ -103,75 +213,145 @@ test("deleting a main-tree fork removes dangling metadata while preserving the s
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
     graph.acquire();
-    const data: SessionData = { header, entries: [...initial.entries, user("remove", "root"),
-      { type: "label", id: "label", parentId: "root", timestamp: "now", targetId: "remove", label: "deleted label" },
-      { type: "branch_summary", id: "summary", parentId: "label", timestamp: "now", fromId: "remove", summary: "deleted summary" },
-      { type: "context_edit", id: "edit", parentId: "summary", timestamp: "now", targetId: "remove", replacement: { content: "deleted replacement" } },
-      user("keep", "edit")] };
+    const data: SessionData = {
+      header,
+      entries: [
+        ...initial.entries,
+        user("remove", "root"),
+        { type: "label", id: "label", parentId: "root", timestamp: "now", targetId: "remove", label: "deleted label" },
+        {
+          type: "branch_summary",
+          id: "summary",
+          parentId: "label",
+          timestamp: "now",
+          fromId: "remove",
+          summary: "deleted summary",
+        },
+        {
+          type: "context_edit",
+          id: "edit",
+          parentId: "summary",
+          timestamp: "now",
+          targetId: "remove",
+          replacement: { content: "deleted replacement" },
+        },
+        user("keep", "edit"),
+      ],
+    };
     durableWrite(graph.main, encodeSession(data));
     graph.deleteNode("remove", "keep");
     const kept = parseStrict(readFileSync(graph.main, "utf8"));
-    assert.deepEqual(kept.entries.map(e => [e.id, e.parentId]), [["root", null], ["keep", "root"]]);
-    const brokenReference: SessionData = { header, entries: [...initial.entries, user("remove", "root"),
-      { type: "compaction", id: "compact", parentId: "root", timestamp: "now", firstKeptEntryId: "remove", summary: "context" }] };
+    assert.deepEqual(
+      kept.entries.map((e) => [e.id, e.parentId]),
+      [
+        ["root", null],
+        ["keep", "root"],
+      ],
+    );
+    const brokenReference: SessionData = {
+      header,
+      entries: [
+        ...initial.entries,
+        user("remove", "root"),
+        {
+          type: "compaction",
+          id: "compact",
+          parentId: "root",
+          timestamp: "now",
+          firstKeptEntryId: "remove",
+          summary: "context",
+        },
+      ],
+    };
     const original = encodeSession(brokenReference);
     durableWrite(graph.main, original);
     assert.throws(() => graph.deleteNode("remove", "compact"), /retained compaction/);
     assert.equal(readFileSync(graph.main, "utf8"), original);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 test("deleting a fork point reparents a surviving branch without breaking its parent links", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-fork-reparent-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     const a = record("A");
     const at = user("t1", "root");
     graph.create(a, { header: a.header, entries: [...initial.entries, at, user("t2", "t1")] });
     graph.save(a);
     // B forked from A at t1 and also holds a turn off the inherited root, so it
     // outlives the fork point.
-    const b = { ...record("B", "A", "A:t1"), baseline: [...initial.entries, at], inherited: { root: "root", t1: "A:t1" } };
+    const b = {
+      ...record("B", "A", "A:t1"),
+      baseline: [...initial.entries, at],
+      inherited: { root: "root", t1: "A:t1" },
+    };
     graph.create(b, { header: b.header, entries: [...b.baseline, user("b1", "t1"), user("b2", "root")] });
     graph.save(b);
     graph.deleteNode("A:t1", "root");
-    graph.records.clear(); graph.load();
+    graph.records.clear();
+    graph.load();
     assert.deepEqual(graph.recoveryMessages, [], "a rewritten record still satisfies the inherited invariants");
     assert.equal(graph.records.has("A"), false);
     assert.equal(graph.records.get("B")?.forkEntryId, "root", "the fork point reparented to the surviving ancestor");
     assert.deepEqual(graph.records.get("B")?.inherited, { root: "root" });
     // Every merged parent link resolves inside the merged graph, or names no parent.
-    const entries = new Map(readStrict(graph.main).entries.map(entry => [entry.id, entry]));
+    const entries = new Map(readStrict(graph.main).entries.map((entry) => [entry.id, entry]));
     for (const record of graph.records.values())
-      for (const entry of graph.delta(record, readStrict(graph.path(record.id))))
-        entries.set(entry.id, entry);
+      for (const entry of graph.delta(record, readStrict(graph.path(record.id)))) entries.set(entry.id, entry);
     for (const entry of entries.values())
       assert.ok(!entry.parentId || entries.has(entry.parentId), `${entry.id} points at missing ${entry.parentId}`);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("an origin that collapses two entries onto one id is refused instead of corrupting the graph", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-origin-alias-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     const a = record("A");
     const entries = [...initial.entries, user("t1", "root")];
     graph.create(a, { header: a.header, entries });
     graph.save({ ...a, baseline: entries, inherited: { root: "root", t1: "root" } });
-    graph.records.clear(); graph.load();
+    graph.records.clear();
+    graph.load();
     assert.equal(graph.records.has("A"), false);
-    assert.ok(graph.recoveryMessages.some(message => message.includes("A.jsonl.origin.json")));
+    assert.ok(graph.recoveryMessages.some((message) => message.includes("A.jsonl.origin.json")));
     assert.equal(readFileSync(graph.path("A"), "utf8"), encodeSession({ header: a.header, entries }));
     assert.equal(readFileSync(graph.main, "utf8"), encodeSession(initial));
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("strict validation rejects malformed lines, duplicates, orphans and dangling references", () => {
-  for (const raw of [encodeSession(initial) + "{broken\n", encodeSession({ header, entries: [user("x", "missing")] }),
+  for (const raw of [
+    encodeSession(initial) + "{broken\n",
+    encodeSession({ header, entries: [user("x", "missing")] }),
     encodeSession({ header, entries: [user("root", null), user("root", null)] }),
-    encodeSession({ header, entries: [...initial.entries, { type: "compaction", id: "c", parentId: "root", timestamp: "now", firstKeptEntryId: "absent" }] }),
-    encodeSession({ header, entries: [...initial.entries, { type: "context_edit", id: "edit", parentId: "root", timestamp: "now", targetId: "absent", replacement: null }] })])
+    encodeSession({
+      header,
+      entries: [
+        ...initial.entries,
+        { type: "compaction", id: "c", parentId: "root", timestamp: "now", firstKeptEntryId: "absent" },
+      ],
+    }),
+    encodeSession({
+      header,
+      entries: [
+        ...initial.entries,
+        { type: "context_edit", id: "edit", parentId: "root", timestamp: "now", targetId: "absent", replacement: null },
+      ],
+    }),
+  ])
     assert.throws(() => parseStrict(raw));
 });
 
@@ -179,7 +359,8 @@ test("SDK usage and context edits survive branch persistence and export without 
   const dir = mkdtempSync(join(tmpdir(), "pix-context-edits-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     const a = record("A");
     const manager = SessionManager.inMemory(dir, undefined, [a.header, ...a.baseline] as any);
     const question = manager.appendMessage({ role: "user", content: "original question", timestamp: 1 });
@@ -188,10 +369,11 @@ test("SDK usage and context edits survive branch persistence and export without 
     manager.appendContextEdit(question, { content: "edited question" });
     manager.appendContextEdit(answer, null);
     const usage = manager.appendUsage("cache_warm", "faux", "test", fauxAssistantMessage("").usage);
-    const data = { header: a.header, entries: manager.getEntries().map(entry => ({ ...entry })) };
+    const data = { header: a.header, entries: manager.getEntries().map((entry) => ({ ...entry })) };
     graph.create(a, data);
     assert.deepEqual(graph.seal(a, data), data);
-    graph.records.clear(); graph.load();
+    graph.records.clear();
+    graph.load();
     assert.deepEqual(graph.recoveryMessages, []);
     const exported = graph.candidate(initial);
     const restored = SessionManager.inMemory(dir, undefined, [exported.header, ...exported.entries] as any);
@@ -204,9 +386,12 @@ test("SDK usage and context edits survive branch persistence and export without 
     const mainMessage = restored.buildSessionContext().messages[0];
     assert.equal(mainMessage?.role === "user" && mainMessage.content, "root", "branch edits stay off the main branch");
     const compact = manager.appendCompaction("summary only", null, 100);
-    const compacted = { header: a.header, entries: manager.getEntries().map(entry => ({ ...entry })) };
+    const compacted = { header: a.header, entries: manager.getEntries().map((entry) => ({ ...entry })) };
     assert.equal(parseStrict(encodeSession(compacted)).entries.at(-1)?.firstKeptEntryId, compact);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a refused replacement leaves no temp file behind", () => {
@@ -218,17 +403,21 @@ test("a refused replacement leaves no temp file behind", () => {
     assert.equal(readFileSync(file, "utf8"), "second\n");
     assert.deepEqual(readdirSync(dir), ["value.json"]);
     // A destination that cannot be replaced reports its own error, not litter.
-    rmSync(file); mkdirSync(file);
+    rmSync(file);
+    mkdirSync(file);
     assert.throws(() => durableWrite(file, "third\n"));
     assert.deepEqual(readdirSync(dir), ["value.json"]);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a checkpoint that cannot be refreshed leaves the branch usable", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-checkpoint-locked-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     const a = record("A");
     const data = { header: a.header, entries: [...initial.entries, user("turn", "root")] };
     // A locked or otherwise unreplaceable checkpoint path must not fail the
@@ -238,7 +427,10 @@ test("a checkpoint that cannot be refreshed leaves the branch usable", () => {
     assert.deepEqual(graph.seal(a, data), data);
     assert.equal(readFileSync(graph.path(a.id), "utf8"), encodeSession(data));
     assert.deepEqual(readStrict(graph.path(a.id)), data);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("persistence checks use Pi JSON semantics but still reject changed or missing data", () => {
@@ -246,9 +438,10 @@ test("persistence checks use Pi JSON semantics but still reject changed or missi
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
     graph.acquire();
-    const memory: SessionData = { header: { ...header, parentSession: undefined }, entries: [
-      { ...user("root", null), message: { role: "user", content: "root", optional: undefined } },
-    ] };
+    const memory: SessionData = {
+      header: { ...header, parentSession: undefined },
+      entries: [{ ...user("root", null), message: { role: "user", content: "root", optional: undefined } }],
+    };
     durableWrite(graph.main, encodeSession(memory));
     graph.sealMain(memory);
     const a = { ...record("A"), header: memory.header, baseline: memory.entries };
@@ -264,101 +457,161 @@ test("persistence checks use Pi JSON semantics but still reject changed or missi
     assert.throws(() => graph.seal(a, changed), /differs from memory/);
     assert.equal(readFileSync(graph.main, "utf8"), encodeSession(memory));
     assert.equal(readFileSync(graph.path("A"), "utf8"), encodeSession(memory));
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 test("prompt display metadata survives branch export with its target canonicalized", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-prompt-display-export-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    durableWrite(graph.main, encodeSession(initial)); graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
     const a = record("A");
-    const data: SessionData = { header: a.header, entries: [...initial.entries,
-      { type: "custom", id: "display", parentId: "root", timestamp: "2026-01-01",
-        customType: PROMPT_DISPLAY_CUSTOM_TYPE, data: { text: "检查截图" } },
-      user("image", "display"),
-      user("legacy-image", "image"),
-      { type: "custom", id: "legacy-display", parentId: "legacy-image", timestamp: "2026-01-01",
-        customType: PROMPT_DISPLAY_CUSTOM_TYPE, data: { targetId: "legacy-image", text: "旧版截图" } },
-    ] };
+    const data: SessionData = {
+      header: a.header,
+      entries: [
+        ...initial.entries,
+        {
+          type: "custom",
+          id: "display",
+          parentId: "root",
+          timestamp: "2026-01-01",
+          customType: PROMPT_DISPLAY_CUSTOM_TYPE,
+          data: { text: "检查截图" },
+        },
+        user("image", "display"),
+        user("legacy-image", "image"),
+        {
+          type: "custom",
+          id: "legacy-display",
+          parentId: "legacy-image",
+          timestamp: "2026-01-01",
+          customType: PROMPT_DISPLAY_CUSTOM_TYPE,
+          data: { targetId: "legacy-image", text: "旧版截图" },
+        },
+      ],
+    };
     graph.create(a, data);
     const exported = graph.candidate(initial);
-    const display = exported.entries.find(entry => entry.id === "A:display");
+    const display = exported.entries.find((entry) => entry.id === "A:display");
     assert.equal(display?.parentId, "root");
-    assert.equal(exported.entries.find(entry => entry.id === "A:image")?.parentId, "A:display");
-    const legacyDisplay = exported.entries.find(entry => entry.id === "A:legacy-display");
+    assert.equal(exported.entries.find((entry) => entry.id === "A:image")?.parentId, "A:display");
+    const legacyDisplay = exported.entries.find((entry) => entry.id === "A:legacy-display");
     assert.equal((legacyDisplay?.data as { targetId?: string })?.targetId, "A:legacy-image");
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("nested branches export in dependency order without modifying any source", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-archive-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    durableWrite(graph.main, encodeSession(initial)); graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
     const a = record("A");
     const aData = { header: a.header, entries: [...initial.entries, user("a", "root")] };
     const b = record("B", "A", "A:a");
-    b.baseline = aData.entries; b.inherited = { root: "root", a: "A:a" };
+    b.baseline = aData.entries;
+    b.inherited = { root: "root", a: "A:a" };
     const bData = { header: b.header, entries: [...aData.entries, user("b", "a")] };
-    graph.create(b, bData); graph.create(a, aData);
+    graph.create(b, bData);
+    graph.create(a, aData);
     const merged = graph.candidate(initial);
-    assert.deepEqual(merged.entries.map(e => [e.id, e.parentId]), [["root", null], ["A:a", "root"], ["B:b", "A:a"]]);
+    assert.deepEqual(
+      merged.entries.map((e) => [e.id, e.parentId]),
+      [
+        ["root", null],
+        ["A:a", "root"],
+        ["B:b", "A:a"],
+      ],
+    );
     assert.deepEqual(graph.candidate(merged), merged);
     assert.equal(readFileSync(graph.main, "utf8"), encodeSession(initial));
-    assert.equal(SessionManager.inMemory(dir, undefined, [merged.header as any, ...merged.entries as any]).getTree().length, 1);
+    assert.equal(
+      SessionManager.inMemory(dir, undefined, [merged.header as any, ...(merged.entries as any)]).getTree().length,
+      1,
+    );
     assert.equal(readFileSync(graph.path("B"), "utf8"), encodeSession(bData));
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 test("corrupt checkpoint does not modify main or stop an independent branch", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-bad-branch-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
-    for (const id of ["bad", "good"]) graph.create(record(id), { header, entries: [...initial.entries, user("child", "root")] });
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
+    for (const id of ["bad", "good"])
+      graph.create(record(id), { header, entries: [...initial.entries, user("child", "root")] });
     writeFileSync(graph.checkpointPath("bad"), "broken");
     assert.throws(() => graph.candidate(initial), /Cannot export branch bad/);
     assert.equal(readFileSync(graph.main, "utf8"), encodeSession(initial));
-    durableWrite(graph.checkpointPath("bad"), encodeSession({ header, entries: [...initial.entries, user("child", "root")] }));
-    assert.ok(graph.candidate(initial).entries.some(e => e.id === "bad:child"));
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+    durableWrite(
+      graph.checkpointPath("bad"),
+      encodeSession({ header, entries: [...initial.entries, user("child", "root")] }),
+    );
+    assert.ok(graph.candidate(initial).entries.some((e) => e.id === "bad:child"));
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("damaged origin metadata is restored from its backup without changing main", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-origin-recovery-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
-    const a = record("A"); graph.create(a, { header: a.header, entries: initial.entries });
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
+    const a = record("A");
+    graph.create(a, { header: a.header, entries: initial.entries });
     graph.save(a);
     writeFileSync(`${graph.path("A")}.origin.json`, "broken");
     graph.load();
     assert.equal(graph.records.get("A")?.forkEntryId, "root");
     assert.ok(graph.recoveryMessages.length);
     assert.equal(readFileSync(graph.main, "utf8"), encodeSession(initial));
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("restart restores prepared branches and unfinished inputs without replaying work", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-prepared-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     const a = { ...record("A"), status: "prepared" as const };
     graph.save(a); // Crash before creating the source file or invoking Pi.
-    durableWrite(join(graph.dir, "request-A.json"), JSON.stringify({ requestId: "A", text: "saved input", state: "prepared" }));
+    durableWrite(
+      join(graph.dir, "request-A.json"),
+      JSON.stringify({ requestId: "A", text: "saved input", state: "prepared" }),
+    );
     graph.load();
     assert.ok(existsSync(graph.path("A")));
     assert.equal(graph.records.get("A")?.status, "interrupted");
     assert.equal(graph.recoveredInputs[0]?.text, "saved input");
     assert.deepEqual(parseStrict(readFileSync(graph.path("A"), "utf8")).entries, initial.entries);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("missing branch origins recover from backup or remain explicitly unavailable instead of disappearing", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-missing-origin-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); durableWrite(graph.main, encodeSession(initial));
+    graph.acquire();
+    durableWrite(graph.main, encodeSession(initial));
     const a = record("A");
     graph.create(a, { header: a.header, entries: [...initial.entries, user("child", "root")] });
     graph.save(a);
@@ -370,7 +623,8 @@ test("missing branch origins recover from backup or remain explicitly unavailabl
     assert.deepEqual(recovered.unavailableBranchMetadata, []);
     assert.ok(existsSync(origin));
 
-    rmSync(origin); rmSync(`${origin}.bak`);
+    rmSync(origin);
+    rmSync(`${origin}.bak`);
     for (const checkpointOnly of [false, true]) {
       if (checkpointOnly) rmSync(graph.path("A"));
       const unavailable = new GraphFiles(graph.main);
@@ -379,7 +633,10 @@ test("missing branch origins recover from backup or remain explicitly unavailabl
       assert.deepEqual(unavailable.unavailableBranchMetadata, ["A.jsonl.origin.json"]);
       assert.ok(existsSync(graph.checkpointPath("A")));
     }
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("main tail recovery and SDK legacy migration retain originals; structural damage is refused", () => {
@@ -394,42 +651,64 @@ test("main tail recovery and SDK legacy migration retain originals; structural d
     const damaged = encodeSession(initial) + '{"type":"message"';
     durableWrite(graph.main, damaged);
     assert.deepEqual(graph.readMain(migrate), initial);
-    assert.equal(readFileSync(join(graph.dir, readdirSync(graph.dir).find(n => n.startsWith("main-damaged-"))!), "utf8"), damaged);
+    assert.equal(
+      readFileSync(
+        join(
+          graph.dir,
+          readdirSync(graph.dir).find((n) => n.startsWith("main-damaged-"))!,
+        ),
+        "utf8",
+      ),
+      damaged,
+    );
     durableWrite(graph.main, encodeSession({ header: { ...header, version: 2 }, entries: initial.entries }));
     assert.equal(graph.readMain(migrate).header.version, 3);
     const orphan = encodeSession({ header, entries: [...initial.entries, user("bad", "absent")] });
     durableWrite(graph.main, orphan);
     assert.throws(() => graph.readMain(migrate), /Missing/);
     assert.equal(readFileSync(graph.main, "utf8"), orphan);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("recovering a damaged branch never rewrites its original", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-tail-recovery-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); const a = record("A"); graph.create(a, initial);
+    graph.acquire();
+    const a = record("A");
+    graph.create(a, initial);
     const damaged = encodeSession(initial) + '{"type":"message"';
     durableWrite(graph.path("A"), damaged);
     assert.deepEqual(graph.readBranch(a), initial);
     assert.equal(readFileSync(graph.path("A"), "utf8"), damaged);
     assert.ok(existsSync(`${graph.path("A")}.recovered`));
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("tree ownership is exclusive and released sessions can reopen", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-directory-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); graph.create(record("A"), initial);
+    graph.acquire();
+    graph.create(record("A"), initial);
     const original = readFileSync(graph.path("A"), "utf8");
     assert.throws(() => new GraphFiles(graph.main).acquire(), /already open/);
     graph.release();
-    graph.acquire(); graph.load();
+    graph.acquire();
+    graph.load();
     assert.ok(graph.dir.endsWith(".pix-tree"));
     assert.equal(readFileSync(graph.path("A"), "utf8"), original);
     assert.throws(() => new GraphFiles(graph.main).acquire(), /already open/);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a foreign-host lock explains recovery, stays intact, and an independent copy can reopen after removing it", () => {
@@ -442,20 +721,26 @@ test("a foreign-host lock explains recovery, stays intact, and an independent co
     const host = `${hostname()}-other`;
     const lock = JSON.stringify({ pid: process.pid, host });
     writeFileSync(file, lock);
-    assert.throws(() => graph.acquire(), (error: Error) => {
-      assert.ok(error.message.includes(host));
-      assert.ok(error.message.includes(hostname()));
-      assert.ok(error.message.includes(file));
-      assert.match(error.message, /shared.*close.*owning computer/);
-      assert.match(error.message, /independent copy.*remove only.*copied lock file/);
-      return true;
-    });
+    assert.throws(
+      () => graph.acquire(),
+      (error: Error) => {
+        assert.ok(error.message.includes(host));
+        assert.ok(error.message.includes(hostname()));
+        assert.ok(error.message.includes(file));
+        assert.match(error.message, /shared.*close.*owning computer/);
+        assert.match(error.message, /independent copy.*remove only.*copied lock file/);
+        return true;
+      },
+    );
     assert.equal(readFileSync(file, "utf8"), lock);
     rmSync(file);
     graph.acquire();
     assert.equal(JSON.parse(readFileSync(file, "utf8")).host, hostname());
     assert.deepEqual(readStrict(graph.main), initial);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a stale lock whose pid was recycled by an unrelated process is taken over", () => {
@@ -475,7 +760,10 @@ test("a stale lock whose pid was recycled by an unrelated process is taken over"
     } finally {
       holder.kill();
     }
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a corrupt or shapeless lock guards nothing and is replaced", () => {
@@ -491,30 +779,52 @@ test("a corrupt or shapeless lock guards nothing and is replaced", () => {
     graph.release();
     writeFileSync(join(graph.dir, "owner.json"), JSON.stringify({ pid: "not-a-pid", host: hostname() }));
     graph.acquire();
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("export rejects unresolved descendants instead of silently omitting them", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-missing-parent-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
-    graph.acquire(); graph.create(record("B", "A", "A:missing"), initial);
+    graph.acquire();
+    graph.create(record("B", "A", "A:missing"), initial);
     assert.throws(() => graph.candidate(initial), /Missing export/);
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
-
 
 test("deleting a later task retains bookmarks on surviving ancestors", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-label-prune-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));
   try {
     graph.acquire();
-    const data = { header: initial.header, entries: [user("root", null), user("later", "root"),
-      { type: "label", id: "bookmark", parentId: "later", timestamp: "2026-10-25", targetId: "root", label: "keep me" }] };
+    const data = {
+      header: initial.header,
+      entries: [
+        user("root", null),
+        user("later", "root"),
+        {
+          type: "label",
+          id: "bookmark",
+          parentId: "later",
+          timestamp: "2026-10-25",
+          targetId: "root",
+          label: "keep me",
+        },
+      ],
+    };
     durableWrite(graph.main, encodeSession(data));
     graph.deleteNode("later", "bookmark");
     const kept = parseStrict(readFileSync(graph.main, "utf8"));
-    assert.equal(kept.entries.find(entry => entry.id === "bookmark")?.parentId, "root");
-    assert.equal(kept.entries.find(entry => entry.id === "bookmark")?.label, "keep me");
-  } finally { graph.release(); rmSync(dir, { recursive: true, force: true }); }
+    assert.equal(kept.entries.find((entry) => entry.id === "bookmark")?.parentId, "root");
+    assert.equal(kept.entries.find((entry) => entry.id === "bookmark")?.label, "keep me");
+  } finally {
+    graph.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

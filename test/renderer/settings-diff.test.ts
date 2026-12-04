@@ -8,8 +8,9 @@ describe("settingsDiff", () => {
   });
 
   it("reports only changed scalars", () => {
-    expect(settingsDiff({ language: "zh-CN", closeToTray: true }, { language: "en", closeToTray: true }))
-      .toEqual({ language: "zh-CN" });
+    expect(settingsDiff({ language: "zh-CN", closeToTray: true }, { language: "en", closeToTray: true })).toEqual({
+      language: "zh-CN",
+    });
   });
 
   it("descends into objects so sibling leaves survive", () => {
@@ -20,21 +21,21 @@ describe("settingsDiff", () => {
   });
 
   it("replaces arrays wholesale", () => {
-    expect(settingsDiff({ enabledModels: ["openai/*"] }, { enabledModels: [] }))
-      .toEqual({ enabledModels: ["openai/*"] });
+    expect(settingsDiff({ enabledModels: ["openai/*"] }, { enabledModels: [] })).toEqual({
+      enabledModels: ["openai/*"],
+    });
     expect(settingsDiff({ enabledModels: ["a"] }, { enabledModels: ["a"] })).toEqual({});
   });
 
   it("encodes a cleared key as null so JSON transports keep the removal", () => {
-    expect(settingsDiff({ enabledModels: undefined }, { enabledModels: ["a"] }))
-      .toEqual({ enabledModels: null });
-    expect(settingsDiff({ modelThinkingLevels: {} }, { modelThinkingLevels: { "openai/gpt": "high" } }))
-      .toEqual({ modelThinkingLevels: { "openai/gpt": null } });
+    expect(settingsDiff({ enabledModels: undefined }, { enabledModels: ["a"] })).toEqual({ enabledModels: null });
+    expect(settingsDiff({ modelThinkingLevels: {} }, { modelThinkingLevels: { "openai/gpt": "high" } })).toEqual({
+      modelThinkingLevels: { "openai/gpt": null },
+    });
   });
 
   it("carries a type change and a removed subtree as plain values", () => {
-    expect(settingsDiff({ sessionDir: ".pi/s" }, { sessionDir: { old: true } }))
-      .toEqual({ sessionDir: ".pi/s" });
+    expect(settingsDiff({ sessionDir: ".pi/s" }, { sessionDir: { old: true } })).toEqual({ sessionDir: ".pi/s" });
     expect(settingsDiff({}, { stale: { deep: 1 } })).toEqual({ stale: null });
   });
 });

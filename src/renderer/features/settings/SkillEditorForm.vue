@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
-import { DialogRoot, DialogOverlay, DialogContent, DialogTitle } from "reka-ui";
 import { useI18n } from "vue-i18n";
-import { X } from "@lucide/vue";
-import { MAX_SKILL_BYTES, skillBodyError, skillDescriptionError, skillDisplayNameError, slugifySkillName } from "../../../shared/skills";
+import {
+  MAX_SKILL_BYTES,
+  skillBodyError,
+  skillDescriptionError,
+  skillDisplayNameError,
+  slugifySkillName,
+} from "../../../shared/skills";
 import type { RuntimeSkillDocument } from "../../../shared/types";
 import { useSessionStore } from "../../stores/session";
 import Button from "../../components/ui/Button.vue";
+import Dialog from "../../components/ui/Dialog.vue";
+import Switch from "../../components/ui/Switch.vue";
 
 const props = defineProps<{ skill?: RuntimeSkillDocument; scope: "user" | "project"; readonly?: boolean }>();
 const emit = defineEmits<{ saved: [path: string]; cancel: [] }>();
@@ -31,7 +37,7 @@ const draft = reactive({
 const left = reactive({ name: false, description: false, body: false });
 // The folder an existing skill lives in, taken from its own path: a skill can
 // sit in `.agents/skills` or a package, so naming a root here would lie.
-const skillFolder = computed(() => props.skill ? props.skill.path.replace(/[\\/][^\\/]*$/, "") : "");
+const skillFolder = computed(() => (props.skill ? props.skill.path.replace(/[\\/][^\\/]*$/, "") : ""));
 const bytes = computed(() => new TextEncoder().encode(draft.body).length);
 // The counter exists to warn about the cap, so it never reports a non-empty
 // body as "0 KB": under a kilobyte it says so, and small sizes keep a decimal.
@@ -48,14 +54,17 @@ const invalid = computed(() => !!(nameIssue.value || descriptionIssue.value || b
 // the user leaves it, so the form never complains about a field still ahead.
 const errorKey = computed(() => {
   if (nameIssue.value && (left.name || draft.name.trim())) return `settings.skillError.${nameIssue.value}`;
-  if (descriptionIssue.value && (left.description || draft.description.trim())) return `settings.skillError.${descriptionIssue.value}`;
+  if (descriptionIssue.value && (left.description || draft.description.trim()))
+    return `settings.skillError.${descriptionIssue.value}`;
   if (bodyIssue.value && (left.body || draft.body.trim())) return `settings.skillError.${bodyIssue.value}`;
   return "";
 });
 
 // A host error describes the attempt that just failed, so editing the draft
 // clears it instead of leaving a stale message under a fixed form.
-watch(draft, () => { error.value = ""; });
+watch(draft, () => {
+  error.value = "";
+});
 
 function setName(value: string) {
   draft.name = value;
@@ -64,8 +73,20 @@ function setName(value: string) {
   if (!props.skill && !draft.body.trim()) draft.body = starter(value);
 }
 
+// Leaving a field for another field is the moment an empty one may speak.
+// Leaving it for a button is not: the dialog grows when a message appears, and
+// a centred dialog then lifts that button from under the pointer mid-click.
+function leave(field: "name" | "description" | "body", event: FocusEvent) {
+  left[field] = !(event.relatedTarget instanceof Element && event.relatedTarget.closest("button"));
+}
+
 async function save() {
-  if (busy.value || invalid.value) return;
+  if (busy.value) return;
+  // Every field has its say once Save is pressed.
+  if (invalid.value) {
+    left.name = left.description = left.body = true;
+    return;
+  }
   busy.value = true;
   error.value = "";
   // The frontmatter name has to satisfy the Agent Skills spec even when the
@@ -99,112 +120,181 @@ async function save() {
 </script>
 
 <template>
-  <DialogRoot :open="true" @update:open="!$event && !busy && emit('cancel')">
-    <DialogOverlay class="dialog-overlay" />
-    <DialogContent class="skill-sheet" aria-describedby="skill-sheet-subtitle" @open-auto-focus.prevent="nextTick(() => nameInput?.focus())" @interact-outside.prevent @escape-key-down="busy && $event.preventDefault()">
-      <form class="skill-sheet-form" data-skill-form :aria-busy="busy" @submit.prevent="save">
-        <header class="skill-sheet-head">
-          <div>
-            <DialogTitle class="skill-sheet-title">{{ t(props.readonly ? "settings.viewSkill" : skill ? "settings.editSkill" : "settings.newSkill") }}</DialogTitle>
-            <p id="skill-sheet-subtitle" class="skill-sheet-sub">{{ t("settings.skillSheetSubtitle") }}</p>
-          </div>
-          <button type="button" class="skill-sheet-close" :aria-label="t('common.close')" :disabled="busy" @click="emit('cancel')"><X :size="15" /></button>
-        </header>
+  <Dialog
+    as="form"
+    size="md"
+    data-skill-form
+    :aria-busy="busy"
+    closable
+    :busy="busy"
+    :title="t(props.readonly ? 'settings.viewSkill' : skill ? 'settings.editSkill' : 'settings.newSkill')"
+    :description="t('settings.skillSheetSubtitle')"
+    @open-auto-focus.prevent="nextTick(() => nameInput?.focus())"
+    @submit.prevent="save"
+    @cancel="emit('cancel')"
+  >
+    <label class="ui-field">
+      <span>{{ t("settings.skillName") }}</span>
+      <input
+        ref="nameInput"
+        :value="draft.name"
+        data-skill-name
+        :placeholder="t('settings.skillNamePlaceholder')"
+        :readonly="props.readonly"
+        @input="setName(($event.target as HTMLInputElement).value)"
+        @blur="leave('name', $event)"
+      />
+    </label>
 
-        <div class="skill-sheet-body">
-          <label class="skill-field">
-            <span class="skill-field-label">{{ t("settings.skillName") }}</span>
-            <input
-              ref="nameInput"
-              :value="draft.name"
-              data-skill-name
-              :placeholder="t('settings.skillNamePlaceholder')"
-              :readonly="props.readonly"
-              @input="setName(($event.target as HTMLInputElement).value)"
-              @blur="left.name = true"
-            />
-          </label>
+    <label class="ui-field">
+      <span>{{ t("settings.skillDescription") }}</span>
+      <textarea
+        v-model="draft.description"
+        data-skill-description
+        rows="2"
+        :placeholder="t('settings.skillDescriptionPlaceholder')"
+        :readonly="props.readonly"
+        @blur="leave('description', $event)"
+      />
+    </label>
 
-          <label class="skill-field">
-            <span class="skill-field-label">{{ t("settings.skillDescription") }}</span>
-            <textarea v-model="draft.description" data-skill-description rows="2" :placeholder="t('settings.skillDescriptionPlaceholder')" :readonly="props.readonly" @blur="left.description = true" />
-          </label>
+    <div class="ui-field">
+      <span class="skill-field-heading"
+        ><span>{{ t("settings.skillBody") }}</span
+        ><span class="skill-byte-count" :class="{ 'is-over': bytes > MAX_SKILL_BYTES }">{{
+          t("settings.skillBytes", { used: kilobytes, max: MAX_SKILL_BYTES / 1024 })
+        }}</span></span
+      >
+      <textarea
+        v-model="draft.body"
+        class="skill-body"
+        data-skill-body
+        rows="14"
+        spellcheck="false"
+        :aria-label="t('settings.skillBody')"
+        :placeholder="starter('')"
+        :readonly="props.readonly"
+        @blur="leave('body', $event)"
+      />
+    </div>
 
-          <div class="skill-field">
-            <div class="skill-field-label skill-field-label-row">
-              <span>{{ t("settings.skillBody") }}</span>
-              <span class="skill-byte-count" :class="{ 'is-over': bytes > MAX_SKILL_BYTES }">{{ t("settings.skillBytes", { used: kilobytes, max: MAX_SKILL_BYTES / 1024 }) }}</span>
-            </div>
-            <textarea v-model="draft.body" class="skill-body" data-skill-body rows="14" spellcheck="false" :aria-label="t('settings.skillBody')" :placeholder="starter('')" :readonly="props.readonly" @blur="left.body = true" />
-          </div>
-
-          <div class="skill-field">
-            <span class="skill-field-label">{{ t("settings.skillScope") }}</span>
-            <div class="skill-tile">
-              <div class="skill-tile-copy">
-                <span v-if="skill" class="skill-tile-label is-path" :title="skill.path">{{ skillFolder }}</span>
-                <template v-else>
-                  <span class="skill-tile-label">{{ scope === "project" ? t("settings.skillScopeProject") : t("settings.skillScopeUser") }}</span>
-                  <span class="skill-tile-hint">{{ t(scope === "project" ? "settings.skillScopeDecided" : "settings.skillScopeDefaultUser") }}</span>
-                </template>
-              </div>
-            </div>
-          </div>
-
-          <div class="skill-field">
-            <span class="skill-field-label">{{ t("settings.skillInvocation") }}</span>
-            <div class="skill-tile">
-              <div class="skill-tile-copy">
-                <span class="skill-tile-label">{{ t(draft.disableModelInvocation ? "settings.manualSkill" : "settings.skillAuto") }}</span>
-                <span class="skill-tile-hint">{{ t(draft.disableModelInvocation ? "settings.skillManualOnlyHint" : "settings.skillAutoHint") }}</span>
-              </div>
-              <button type="button" class="skill-switch" role="switch" data-skill-invocation :aria-checked="!draft.disableModelInvocation" :aria-label="t('settings.skillAuto')" :disabled="props.readonly" @click="draft.disableModelInvocation = !draft.disableModelInvocation">
-                <span class="skill-switch-thumb" />
-              </button>
-            </div>
-          </div>
+    <div class="ui-field">
+      <span>{{ t("settings.skillScope") }}</span>
+      <div class="skill-tile">
+        <div class="skill-tile-copy">
+          <span v-if="skill" class="skill-tile-label is-path" :title="skill.path">{{ skillFolder }}</span>
+          <template v-else>
+            <span class="skill-tile-label">{{
+              scope === "project" ? t("settings.skillScopeProject") : t("settings.skillScopeUser")
+            }}</span>
+            <span class="skill-tile-hint">{{
+              t(scope === "project" ? "settings.skillScopeDecided" : "settings.skillScopeDefaultUser")
+            }}</span>
+          </template>
         </div>
+      </div>
+    </div>
 
-        <p v-if="error" class="skill-sheet-error" role="alert">{{ error }}</p>
-        <p v-else-if="errorKey" class="skill-sheet-error" role="alert">{{ t(errorKey) }}</p>
+    <label class="ui-field">
+      <span>{{ t("settings.skillInvocation") }}</span>
+      <div class="skill-tile">
+        <div class="skill-tile-copy">
+          <span class="skill-tile-label">{{
+            t(draft.disableModelInvocation ? "settings.manualSkill" : "settings.skillAuto")
+          }}</span>
+          <span class="skill-tile-hint">{{
+            t(draft.disableModelInvocation ? "settings.skillManualOnlyHint" : "settings.skillAutoHint")
+          }}</span>
+        </div>
+        <Switch
+          data-skill-invocation
+          :model-value="!draft.disableModelInvocation"
+          :aria-label="t('settings.skillAuto')"
+          :disabled="props.readonly"
+          @update:model-value="draft.disableModelInvocation = !draft.disableModelInvocation"
+        />
+      </div>
+    </label>
 
-        <footer class="skill-sheet-actions">
-          <span class="skill-sheet-note">{{ t("settings.skillSheetNote") }}</span>
-          <div class="skill-sheet-actions-end">
-            <Button type="button" variant="ghost" :disabled="busy" @click="emit('cancel')">{{ t("settings.customCancel") }}</Button>
-            <Button v-if="!props.readonly" type="submit" data-skill-save :disabled="busy || invalid">{{ t(busy ? "settings.saving" : "common.save") }}</Button>
-          </div>
-        </footer>
-      </form>
-    </DialogContent>
-  </DialogRoot>
+    <template #footer>
+      <p v-if="error" class="ui-callout is-danger skill-sheet-error" role="alert">{{ error }}</p>
+      <p v-else-if="errorKey" class="ui-callout is-danger skill-sheet-error" role="alert">{{ t(errorKey) }}</p>
+      <span class="skill-sheet-note">{{ t("settings.skillSheetNote") }}</span>
+      <Button type="button" variant="ghost" :disabled="busy" @click="emit('cancel')">{{
+        t("settings.customCancel")
+      }}</Button>
+      <Button v-if="!props.readonly" type="submit" data-skill-save :disabled="busy || invalid">{{
+        t(busy ? "settings.saving" : "common.save")
+      }}</Button>
+    </template>
+  </Dialog>
 </template>
 
 <style scoped>
-/* Head, body and actions are separated by spacing, not rules; only the fields
-   scroll, so the title and the actions stay put. */
-.skill-sheet { position: fixed; z-index: 151; top: 40px; left: 50%; display: flex; width: min(100% - 32px, 560px); max-height: calc(100vh - 80px); overflow: hidden; transform: translateX(-50%); border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 30px 90px rgba(14, 38, 31, .26); }
-.skill-sheet-form { display: flex; min-height: 0; flex: 1; flex-direction: column; }
-.skill-sheet-head { display: flex; align-items: center; gap: 12px; padding: 16px 16px 10px 18px; }
-.skill-sheet-head > div { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
-.skill-sheet-title { margin: 0; color: var(--text); font-size: var(--font-size-body); font-weight: 650; letter-spacing: -.01em; }
-.skill-sheet-sub { margin: 0; color: var(--muted); font-size: var(--font-size-small); line-height: 1.5; }
-.skill-sheet-close { display: inline-flex; width: 26px; height: 26px; flex: 0 0 auto; align-items: center; justify-content: center; border-radius: 6px; color: var(--faint); }
-.skill-sheet-close:hover:not(:disabled) { background: var(--muted-surface); color: var(--text); }
-.skill-sheet-body { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 16px; padding: 12px 18px 16px; overflow-y: auto; }
-.skill-field { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
-.skill-field-label { color: var(--text); font-size: var(--font-size-small); font-weight: 600; }
-.skill-field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.skill-byte-count { color: var(--faint); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
-.skill-byte-count.is-over { color: var(--danger); }
-.skill-body { font-family: var(--font-mono); font-size: var(--font-size-caption); line-height: 1.6; resize: vertical; }
-.skill-tile { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--surface-subtle); }
-.skill-tile-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
-.skill-tile-label { color: var(--text); font-size: var(--font-size-small); font-weight: 500; }
-.skill-tile-label.is-path { display: block; overflow: hidden; font-family: var(--font-mono); font-size: 11px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.skill-tile-hint { color: var(--muted); font-size: var(--font-size-caption); line-height: 1.45; }
-.skill-sheet-error { margin: 0 18px 8px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--danger) 8%, var(--surface)); color: var(--danger); font-size: var(--font-size-small); line-height: 1.5; }
-.skill-sheet-actions { display: flex; align-items: center; gap: 12px; padding: 6px 18px 14px; }
-.skill-sheet-note { max-width: 30ch; color: var(--faint); font-size: var(--font-size-caption); line-height: 1.45; }
-.skill-sheet-actions-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.skill-field-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.skill-byte-count {
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.skill-byte-count.is-over {
+  color: var(--danger);
+}
+.skill-body {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-caption);
+  line-height: 1.6;
+  resize: vertical;
+}
+.skill-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+.skill-tile-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.skill-tile-label {
+  color: var(--text);
+  font-size: var(--font-size-small);
+  font-weight: 500;
+}
+.skill-tile-label.is-path {
+  display: block;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-tile-hint {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+}
+/* The message takes the footer's full first line, above the actions. */
+.skill-sheet-error {
+  flex-basis: 100%;
+}
+.skill-sheet-note {
+  max-width: 30ch;
+  margin-right: auto;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+}
 </style>

@@ -1,0 +1,2212 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import {
+  PixieTasks,
+  taskOutput,
+  taskResult,
+  taskSummary,
+  taskDetails,
+  type PixieTask,
+  type PixieTaskHost,
+  type PixieTaskSource,
+} from "../src/core/pixie/pixie-tasks.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import {
+  canonicalPath,
+  pixAgentDir,
+  pixieSessionDirs,
+  pixieReviewSessionDirs,
+  pixieWorkspace,
+} from "../src/core/paths.js";
+import { canvasCommand } from "../src/shared/pixie-tools.js";
+import { projectId, type DesktopEvent, type SessionSnapshot } from "../src/shared/types.js";
+import { projectSession } from "../src/shared/session.js";
+
+const project = { name: "source", path: "/source" };
+const target = { project, session: "/sessions/source.jsonl" };
+const source: PixieTaskSource = {
+  id: "user-request-1",
+  text: "Fix login and preserve old clients",
+  sessionId: "pixie-chat-1",
+};
+const command = {
+  action: "delegate" as const,
+  context: "canvas-1",
+  nodeId: "turn:user",
+  text: "Fix login and run the compatibility tests",
+  purpose: "Restore login while preserving old clients",
+  acceptance: "Login and compatibility tests pass",
+};
+function snapshot(requestId = "", status: "running" | "idle" | "interrupted" = "running", runId = "run-1") {
+  const entries = [
+    {
+      type: "message",
+      id: "user",
+      parentId: null,
+      timestamp: "2026-11-05",
+      message: { role: "user", content: command.text },
+    },
+    {
+      type: "message",
+      id: "answer",
+      parentId: "user",
+      timestamp: "2026-11-05",
+      message: { role: "assistant", content: "Compatibility test failed; work is incomplete." },
+    },
+  ];
+  return {
+    session: { id: "session-1", path: target.session },
+    entries,
+    projection: projectSession(entries, "answer"),
+    runtime: { available: true },
+    graph: {
+      id: target.session,
+      revision: 1,
+      runs: requestId ? [{ requestId, runId, branchId: "main", nodeId: "turn:user", status }] : [],
+    },
+  } as unknown as SessionSnapshot;
+}
+function saveSourceConversation() {
+  const dir = join(pixieWorkspace(), "sessions");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "source.jsonl"),
+    [
+      { type: "session", version: 3, id: source.sessionId, cwd: pixieWorkspace(), timestamp: new Date().toISOString() },
+      { type: "custom", id: "owner", parentId: null, customType: "pixie.owner", data: {} },
+      {
+        type: "message",
+        id: "request",
+        parentId: "owner",
+        message: { role: "user", content: source.text, timestamp: 1 },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n") + "\n",
+  );
+}
+
+function setup(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "pixie-tasks-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "delegations.json");
+  const journal = new PixieTasks(file);
+  let current = snapshot();
+  const calls: unknown[] = [];
+  const host: PixieTaskHost = {
+    available: (value) => value.session === target.session && value.project.path === project.path,
+    snapshot: async () => current,
+    control: async (_target, input) => {
+      calls.push(input);
+      if (input.action === "promptAt") {
+        assert.equal(JSON.parse(readFileSync(file, "utf8")).tasks.at(-1).state, "submitting");
+        current = snapshot(input.requestId);
+      }
+      return current;
+    },
+    read: async () => ({ text: "Compatibility test failed; work is incomplete." }),
+  };
+  journal.addHost(host);
+  return {
+    journal,
+    file,
+    host,
+    calls,
+    get current() {
+      return current;
+    },
+    set current(value: SessionSnapshot) {
+      current = value;
+    },
+  };
+}
+
+function recordDelivery(events: string[]) {
+  appendFileSync(
+    join(pixieWorkspace(), "sessions", "source.jsonl"),
+    JSON.stringify({
+      type: "custom",
+      id: randomUUID(),
+      customType: "pixie.task-delivered",
+      data: { events },
+    }) + "\n",
+  );
+}
+
+test("delegation prepares a writable target while status reconciliation remains read-only", async (t) => {
+  const f = setup(t);
+  let opens = 0;
+  f.host.snapshot = async () => undefined;
+  f.host.prepare = async () => {
+    opens++;
+    return f.current;
+  };
+  const { task } = await f.journal.delegate(command, source, target);
+  assert.equal(task.state, "running");
+  assert.equal(opens, 1);
+  await f.journal.reconcile();
+  assert.equal(opens, 1, "polling must not reopen or lock a cold target");
+  const retried = await f.journal.delegate(command, source, target);
+  assert.equal(retried.task.id, task.id);
+  assert.equal(opens, 1, "a duplicate must not reopen or submit its target");
+});
+
+test("root delegation requires an empty session and retries preserve admission identity", async (t) => {
+  const f = setup(t);
+  const root = { ...command, nodeId: null };
+  await assert.rejects(f.journal.delegate(root, source, target), /already has a root/);
+  assert.equal(f.journal.list().length, 0);
+  assert.equal(f.calls.length, 0);
+  f.current = { ...f.current, entries: [], projection: projectSession([], null) };
+  const { task } = await f.journal.delegate(root, source, target);
+  assert.equal(task.state, "running");
+  assert.equal((f.calls[0] as { requireEmptySession: boolean }).requireEmptySession, true);
+  assert.equal((await f.journal.delegate(root, source, target)).duplicate, true);
+  await assert.rejects(f.journal.delegate({ ...root, text: "Another root" }, source, target), /already has a root/);
+  assert.equal(f.calls.length, 1);
+});
+
+test("the conversation list counts each conversation's delegations, and a deleted conversation's are forgotten", async (t) => {
+  const f = setup(t);
+  const root = { ...command, nodeId: null };
+  // One canvas session takes one root, so every admission sees an idle canvas.
+  const empty = () => {
+    f.current = {
+      ...f.current,
+      entries: [],
+      projection: projectSession([], null),
+      graph: { ...f.current.graph!, runs: [] },
+    };
+  };
+  const admit = async (from: PixieTaskSource, text: string) => {
+    empty();
+    return (await f.journal.delegate({ ...root, text }, from, target)).task;
+  };
+  const end = (task: PixieTask, status: "idle" | "interrupted", error?: string) => {
+    f.current = snapshot(task.requestId, status);
+    if (error) (f.current.graph!.runs[0] as { error?: string }).error = error;
+    f.journal.observe(project, f.current);
+  };
+  const other = { ...source, id: "user-request-2", text: "Document the release", sessionId: "pixie-chat-2" };
+  await admit(source, command.text);
+  const failed = await admit(other, "Document the release");
+  end(failed, "idle", "Tests failed");
+  const interrupted = await admit(other, "Draft the announcement");
+  end(interrupted, "interrupted");
+  f.journal.addCanvas(other.sessionId, { projectId: projectId(project), sessionPath: target.session });
+
+  assert.deepEqual(
+    [...f.journal.counts()],
+    [
+      ["pixie-chat-1", { total: 1, running: 1, attention: 0 }],
+      ["pixie-chat-2", { total: 2, running: 0, attention: 2 }],
+    ],
+  );
+
+  f.journal.forget(other.sessionId);
+  assert.deepEqual([...f.journal.counts()], [["pixie-chat-1", { total: 1, running: 1, attention: 0 }]]);
+  const restored = new PixieTasks(f.file);
+  assert.equal(restored.list().length, 1);
+  assert.equal(restored.ownsCanvas(other.sessionId, projectId(project), target.session), false);
+  // An unknown conversation leaves the journal as it is.
+  f.journal.forget("never-existed");
+  assert.equal(restored.list().length, 1);
+});
+
+test("dedicated session creation followed by target delegation retries without recreating", async (t) => {
+  const f = setup(t);
+  f.current = { ...f.current, entries: [], projection: projectSession([], null) };
+  const events: DesktopEvent[] = [];
+  const runtime = new PixieRuntime(
+    (event) => events.push(event),
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  runtime.selectProject(project, { memory: async () => "" });
+  runtime["turnProject"] = runtime["project"];
+  runtime["source"] = source;
+  const actions: string[] = [];
+  runtime["canvas"] = async (command) => {
+    actions.push(command.action);
+    if (command.action === "newSession") assert.equal(command.sessionName, source.text);
+    return { context: "visible", project, session: { path: target.session }, available: true, totalNodes: 0 };
+  };
+  await runtime["canvasCommand"]({ action: "newSession", context: "visible" });
+  const restored = new PixieTasks(f.file);
+  assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
+  assert.ok(!restored.ownsCanvas("other-conversation", projectId(project), target.session));
+  const root = canvasCommand({ ...command, context: "visible", nodeId: null });
+  const receipt = (await runtime["canvasCommand"](root)) as { next: string; task: { id: string } };
+  assert.match(receipt.next, /completion report will arrive automatically/);
+  assert.equal(f.journal.get(receipt.task.id).state, "running");
+  assert.deepEqual(events, [
+    {
+      type: "pixie",
+      payload: {
+        type: "delegation",
+        payload: {
+          conversationId: source.sessionId,
+          destination: {
+            taskId: receipt.task.id,
+            projectId: projectId(project),
+            sessionPath: target.session,
+            nodeId: "turn:user",
+            purpose: command.purpose,
+          },
+        },
+      },
+    },
+  ]);
+  const retry = (await runtime["canvasCommand"](root)) as { next: string; duplicate: boolean };
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.next, receipt.next);
+  assert.equal(events.length, 1);
+  assert.deepEqual(actions, ["newSession", "inspect", "inspect"]);
+  assert.equal(f.calls.length, 1);
+
+  runtime["canvas"] = async () => ({ project: { name: "different", path: "/other" } });
+  await assert.rejects(runtime["canvasCommand"]({ action: "newSession", context: "visible" }), /target project/);
+  assert.equal(f.calls.length, 1);
+});
+
+test("dedicated creation replaces a pristine canvas from another conversation before delegation", async (t) => {
+  const f = setup(t);
+  f.current = { ...f.current, entries: [], projection: projectSession([], null) };
+  const visible = { projectId: projectId(project), sessionPath: "/sessions/other.jsonl" };
+  f.journal.addCanvas("other-conversation", visible);
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  runtime["source"] = source;
+  const actions: string[] = [];
+  let visiblePath = visible.sessionPath;
+  runtime["canvas"] = async (command) => {
+    actions.push(command.action);
+    if (command.action === "newSession") visiblePath = target.session;
+    return {
+      context: "visible",
+      project,
+      session: { path: visiblePath },
+      available: true,
+      totalNodes: 0,
+    };
+  };
+  const created = (await runtime["canvasCommand"]({ action: "newSession", context: "visible" })) as {
+    context: string;
+  };
+  await runtime["canvasCommand"](canvasCommand({ ...command, context: created.context, nodeId: null }));
+  assert.deepEqual(actions, ["newSession", "inspect"]);
+  const restored = new PixieTasks(f.file);
+  assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
+  assert.ok(!restored.ownsCanvas(source.sessionId, visible.projectId, visible.sessionPath));
+  assert.ok(restored.ownsCanvas("other-conversation", visible.projectId, visible.sessionPath));
+});
+
+test("only a user turn publishes a delegation for the visible canvas", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  const events: DesktopEvent[] = [];
+  const runtime = new PixieRuntime(
+    (event) => events.push(event),
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  const continuation = { ...command, taskId: task.id, text: "Check the new evidence" };
+  await runtime["canvasCommand"](continuation, { tasks: [task], path: "", foreground: true });
+  assert.equal(events.length, 0);
+  runtime["source"] = source;
+  await runtime["canvasCommand"]({ ...continuation, text: "User asks for another check" });
+  assert.equal(events.length, 1);
+  const event = events[0];
+  assert.ok(event?.type === "pixie" && event.payload.type === "delegation");
+  assert.equal(event.payload.payload.destination.sessionPath, target.session);
+  assert.ok(
+    !f.journal.ownsCanvas(source.sessionId, projectId(project), target.session),
+    "delegating into existing work does not claim its canvas",
+  );
+  assert.equal(f.calls.length, 3);
+});
+
+test("Pixie invalidates only the owning task list after each durable public transition", async (t) => {
+  const f = setup(t);
+  const changes: Array<{ conversationId: string; states: string[] }> = [];
+  const runtime = new PixieRuntime(
+    (event) => {
+      if (event.type !== "pixie" || event.payload.type !== "tasksChanged") return;
+      const { conversationId } = event.payload.payload;
+      const states = new PixieTasks(f.file).rows(conversationId).map((task) => task.state);
+      changes.push({ conversationId, states });
+    },
+    () => ({}),
+  );
+  Object.defineProperty(runtime, "taskFile", { value: f.file });
+  runtime.registerTaskHost(f.host);
+  const journal = runtime.tasks;
+  const { task } = await journal.delegate(command, source, target);
+  journal.observe(project, snapshot(task.requestId));
+  journal.observe(project, snapshot(task.requestId, "idle"));
+  assert.deepEqual(
+    changes,
+    ["submitting", "running", "settled"].map((state) => ({
+      conversationId: source.sessionId,
+      states: [state],
+    })),
+  );
+
+  const otherSource = { ...source, id: "another-request", sessionId: "another-conversation" };
+  const { task: other } = await journal.delegate(command, otherSource, target);
+  const [row] = journal.rows(source.sessionId);
+  assert.deepEqual(row?.destination, {
+    taskId: task.id,
+    projectId: projectId(project),
+    sessionPath: target.session,
+    nodeId: "turn:user",
+    purpose: command.purpose,
+  });
+  assert.deepEqual(
+    journal.rows(otherSource.sessionId).map((task) => task.id),
+    [other.id],
+  );
+  assert.deepEqual(journal.rows("absent"), []);
+  assert.deepEqual(
+    journal.rows().map((task) => task.id),
+    [other.id, task.id],
+  );
+  assert.ok(
+    journal.rows().every((task) => !Object.hasOwn(task, "destination")),
+    "the no-argument CLI shape remains unchanged",
+  );
+  journal.clear();
+  assert.deepEqual(
+    changes.slice(-2),
+    [source, otherSource].map((source) => ({ conversationId: source.sessionId, states: [] })),
+  );
+});
+
+test("explicit independent verification forks from the tracked result and keeps subsequent work in the same session", async (t) => {
+  const { file } = setup(t);
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime.selectProject(project, { memory: async () => "" });
+  runtime["turnProject"] = runtime["project"];
+  const sessions = new Map<string, SessionSnapshot>();
+  let visible = "";
+  runtime["canvas"] = async (input) => {
+    if (input.action === "newSession") {
+      visible = `/sessions/${sessions.size}.jsonl`;
+      sessions.set(visible, {
+        ...snapshot(),
+        session: { ...snapshot().session, id: visible, path: visible },
+        entries: [],
+        projection: projectSession([], null),
+      });
+    } else assert.equal(input.action, "inspect");
+    return {
+      project,
+      context: "canvas",
+      session: visible && { path: visible },
+      available: true,
+      totalNodes: sessions.get(visible)?.projection.nodes.length ?? 0,
+    };
+  };
+  const host: PixieTaskHost = {
+    available: (target) => sessions.has(target.session),
+    snapshot: async (target) => sessions.get(target.session),
+    read: async () => ({}),
+    control: async (target, input) => {
+      assert.equal(input.action, "promptAt");
+      const current = sessions.get(target.session)!;
+      const id = String(current.entries.length + 1);
+      const entry = {
+        type: "message",
+        id,
+        parentId: input.nodeId?.slice(5) ?? null,
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: input.text },
+      };
+      const entries = [...current.entries, entry];
+      const next = {
+        ...current,
+        entries,
+        projection: projectSession(entries, id),
+        graph: {
+          ...current.graph!,
+          runs: [{ ...snapshot(input.requestId, "idle").graph!.runs[0]!, nodeId: "turn:" + id }],
+        },
+      };
+      sessions.set(target.session, next);
+      return next;
+    },
+  };
+  const control = t.mock.method(host, "control");
+  function reload() {
+    runtime["taskJournal"] = new PixieTasks(file);
+    runtime.registerTaskHost(host);
+  }
+  async function ask(text: string, extra = {}, completed?: PixieTask) {
+    runtime["source"] = { ...source, id: text, text };
+    const result = (await runtime["canvasCommand"](
+      canvasCommand({ action: "delegate", text, acceptance: "evidence", ...extra }),
+      completed && { tasks: [completed], path: "/pixie/origin.jsonl", foreground: false },
+    )) as { task: { id: string } };
+    return runtime.tasks.get(result.task.id);
+  }
+  async function createAndAsk(text: string) {
+    runtime["source"] = { ...source, id: text, text };
+    const created = (await runtime["canvasCommand"]({
+      action: "newSession",
+      context: "canvas",
+      sessionName: text,
+    })) as { context: string };
+    return ask(text, { context: created.context });
+  }
+  reload();
+  await assert.rejects(ask("检查下pix 系统架构"), /Choose an existing delegation target/);
+  assert.equal(sessions.size, 0);
+  const architecture = await createAndAsk("检查下pix 系统架构");
+  // The question about who selected the model was answered directly in chat.
+  const review = await ask("独立复核", { taskId: architecture.id, branch: true }, architecture);
+  const [reviewTarget, admission] = control.mock.calls.at(-1)!.arguments;
+  assert.equal(reviewTarget.session, architecture.target.session);
+  assert.equal(admission.action, "promptAt");
+  assert.equal(admission.nodeId, architecture.nodeId);
+  assert.equal(admission.forceFork, true);
+  assert.equal(review.parentTaskId, architecture.id);
+  assert.equal(review.source.sessionId, architecture.source.sessionId);
+  assert.equal(taskSummary(review).completion, "followUp");
+  reload();
+  await assert.rejects(ask("哪里设置的？"), /Choose an existing delegation target/);
+  assert.equal(runtime.tasks.list().length, 2);
+  const settings = await ask("为啥默认是这个模型？哪里设置的？", { taskId: architecture.id });
+  assert.equal(settings.parentTaskId, architecture.id);
+  assert.equal(settings.parentNodeId, architecture.nodeId);
+  assert.notEqual(settings.parentNodeId, review.nodeId);
+  assert.equal((await ask(settings.source.text, { taskId: architecture.id })).id, settings.id);
+  await ask("复核补充", { taskId: review.id }, runtime.tasks.get(review.id));
+  const history = await ask("何时设置的默认模型是这个？", { taskId: settings.id });
+  assert.equal(history.parentTaskId, settings.id);
+  assert.equal(history.parentNodeId, settings.nodeId);
+  assert.equal(history.target.session, architecture.target.session);
+  assert.equal(sessions.size, 1);
+
+  const report = taskResult(runtime.tasks.get(review.id), { text: "The actual behavior failed its acceptance check." });
+  assert.equal(report.task.parentTaskId, architecture.id);
+  const repair = await ask("修复核验发现的问题", { taskId: report.task.parentTaskId }, runtime.tasks.get(review.id));
+  assert.equal(repair.parentNodeId, architecture.nodeId);
+  const repairAdmission = control.mock.calls.at(-1)!.arguments[1];
+  assert.equal(repairAdmission.action, "promptAt");
+  assert.equal(repairAdmission.forceFork, undefined);
+
+  const recheck = await ask("重新运行验收", { taskId: repair.id, branch: true }, repair);
+  assert.equal(recheck.parentTaskId, repair.id);
+  assert.equal(recheck.parentNodeId, repair.nodeId);
+  assert.equal(recheck.target.session, architecture.target.session);
+  assert.equal(recheck.source.sessionId, architecture.source.sessionId);
+  const recheckAdmission = control.mock.calls.at(-1)!.arguments[1];
+  assert.equal(recheckAdmission.action, "promptAt");
+  assert.equal(recheckAdmission.forceFork, true);
+
+  const unrelated = await createAndAsk("无关任务");
+  assert.equal(unrelated.parentNodeId, null);
+  assert.notEqual(unrelated.target.session, architecture.target.session);
+  assert.equal((await ask(unrelated.source.text, { context: "canvas" })).id, unrelated.id);
+  assert.equal(sessions.size, 2);
+});
+
+test("a pending root blocks delegation even before its node appears", async (t) => {
+  const f = setup(t);
+  f.current = { ...snapshot("pending"), entries: [], projection: projectSession([], null) };
+  await assert.rejects(f.journal.delegate({ ...command, nodeId: null }, source, target), /running prompt/);
+  assert.equal(f.journal.list().length, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test("invalid parent nodes are rejected before recording an ambiguous admission", async (t) => {
+  const f = setup(t);
+  await assert.rejects(f.journal.delegate({ ...command, nodeId: "missing" }, source, target), /Unknown parent nodeId/);
+  f.current.projection.nodes.find((node) => node.id === command.nodeId)!.forkable = false;
+  await assert.rejects(
+    f.journal.delegate(command, source, target),
+    /still running.*canvas_new_session.*choose a settled node/,
+  );
+  assert.equal(f.journal.list().length, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test("omitting purpose dispatches the instructions once and preserves the receipt after reload", async (t) => {
+  const f = setup(t);
+  const work = { ...command, purpose: undefined };
+  const { task } = await f.journal.delegate(work, source, target);
+  assert.equal(task.state, "running");
+  assert.equal(
+    (f.calls[0] as { text: string }).text,
+    `${work.text}\n\nRequired deliverables and checks:\n${work.acceptance}`,
+  );
+  const restored = new PixieTasks(f.file);
+  assert.equal(restored.destination(task.id, source.sessionId)?.purpose, work.text);
+  assert.equal((await restored.delegate({ ...work, purpose: work.text }, source, target)).task.id, task.id);
+  assert.equal(f.calls.length, 1);
+});
+
+test("a notification-only dispatch can enable automatic follow-up without starting another run", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate({ ...command, completion: "notify" }, source, target);
+  const change = canvasCommand({ action: "updateTask", taskId: task.id, completion: "followUp" });
+  const updated = f.journal.update(change);
+  assert.equal(taskSummary(updated).completion, "followUp");
+  assert.equal(f.journal.update(change).revision, updated.revision);
+  assert.equal(f.calls.length, 1);
+  const reopened = new PixieTasks(f.file);
+  reopened.addHost(f.host);
+  reopened.observe(project, snapshot(task.requestId, "idle"));
+  assert.equal(reopened.pending()?.id, task.id);
+  assert.equal(taskSummary(reopened.pending()!).completion, "followUp");
+});
+
+test("delegation persists its purpose before admission, returns while running, and queues completion once", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  assert.equal(task.state, "running");
+  assert.equal(f.journal.pending(), undefined);
+  const restored = new PixieTasks(f.file).get(task.id);
+  assert.equal(restored.source.text, source.text);
+  assert.equal(restored.acceptance, command.acceptance);
+  f.current = snapshot(task.requestId, "idle");
+  f.journal.observe(project, f.current);
+  const event = f.journal.pending()!;
+  assert.equal(event.id, task.id);
+  assert.equal((await f.journal.read(task.id)).task.purpose, command.purpose);
+  assert.equal(taskResult(event, null).acceptance, command.acceptance);
+  f.journal.delivery(task.id, event.revision, "delivered");
+  f.journal.observe(project, f.current);
+  assert.equal(f.journal.pending(), undefined);
+  assert.equal(new PixieTasks(f.file).pending(), undefined);
+});
+
+test("interrupted review resumes with stable identity and cannot duplicate child dispatch or queue mutations", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  f.journal.delivery(task.id, task.revision, "delivering");
+  const restarted = new PixieTasks(f.file);
+  restarted.addHost(f.host);
+  assert.equal(restarted.pending()?.id, task.id);
+  const eventSource = { ...source, id: `task:${task.id}:1` };
+  const child = await restarted.delegate(
+    { ...command, text: "Repair failed compatibility test" },
+    eventSource,
+    target,
+    task.id,
+  );
+  const retried = new PixieTasks(f.file);
+  retried.addHost(f.host);
+  const duplicate = await retried.delegate(
+    { ...command, text: "Repair failed compatibility test" },
+    eventSource,
+    target,
+    task.id,
+  );
+  assert.equal(duplicate.task.id, child.task.id);
+  assert.equal(duplicate.duplicate, true);
+  const reordered = {
+    acceptance: command.acceptance,
+    purpose: command.purpose,
+    text: "Repair failed compatibility test",
+    nodeId: command.nodeId,
+    action: "delegate" as const,
+    context: "refreshed-canvas",
+  };
+  assert.equal(
+    (await retried.delegate(reordered, { ...eventSource, id: "replayed-review" }, target, task.id)).task.id,
+    child.task.id,
+  );
+  await retried.control({ action: "followUp", taskId: child.task.id, text: "Report evidence" }, eventSource);
+  await retried.control({ action: "followUp", taskId: child.task.id, text: "Report evidence" }, eventSource);
+  assert.equal(f.calls.length, 3); // original, child, one follow-up
+});
+
+test("a failing task review backs off independently without blocking other completions", async (t) => {
+  const f = setup(t);
+  const first = (await f.journal.delegate(command, source, target)).task;
+  f.journal.observe(project, snapshot(first.requestId, "idle"));
+  const second = (await f.journal.delegate(command, { ...source, id: "second-request" }, target)).task;
+  f.journal.observe(project, snapshot(second.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  let now = Date.now(),
+    fail = true;
+  t.mock.method(Date, "now", () => now);
+  const attempts: string[] = [];
+  saveSourceConversation();
+  t.mock.method(runtime as any, "runFollowUp", async (_text: string, events: string[]) => {
+    const id = "task:" + events[0];
+    attempts.push(id);
+    if (id === `task:${first.id}:1` && fail) throw new Error("First task review failed");
+    recordDelivery(events);
+  });
+  await runtime["checkTasks"]();
+  for (const guard of ["sending", "lifecycle", "followUpsPaused"] as const) {
+    runtime[guard] = true;
+    await runtime["checkTasks"]();
+    assert.equal(attempts.length, 1, `${guard} must still prevent background reviews`);
+    runtime[guard] = false;
+  }
+  await Promise.all([runtime["checkTasks"](), runtime["checkTasks"]()]);
+  assert.equal(f.journal.get(first.id).notification, "pending");
+  assert.equal(f.journal.get(second.id).notification, "delivered");
+  assert.deepEqual(attempts, [`task:${first.id}:1`, `task:${second.id}:1`]);
+  now += 59_999;
+  await runtime["checkTasks"]();
+  assert.equal(attempts.length, 2, "the failed task must respect its retry delay");
+  now++;
+  await runtime["checkTasks"]();
+  assert.equal(attempts.length, 3, "the failed task becomes eligible again at its deadline");
+  const third = (await f.journal.delegate(command, { ...source, id: "third-request" }, target)).task;
+  f.journal.observe(project, snapshot(third.requestId, "idle"));
+  await runtime["checkTasks"]();
+  assert.equal(f.journal.get(third.id).notification, "delivered", "repeated failures cannot block new completions");
+  fail = false;
+  // The second consecutive failure doubled the retry delay to 120s.
+  now += 120_000;
+  await runtime["checkTasks"]();
+  assert.equal(f.journal.get(first.id).notification, "delivered");
+  assert.equal(f.journal.get(first.id).retryAt, undefined);
+  assert.equal(new PixieTasks(f.file).pending(), undefined, "successful retries must not replay after restart");
+  assert.equal(f.journal.pending(), undefined);
+  assert.deepEqual(
+    attempts,
+    [`task:${first.id}:1`, `task:${second.id}:1`, `task:${first.id}:1`, `task:${third.id}:1`, `task:${first.id}:1`],
+    "retries preserve the event identity for deduplication",
+  );
+});
+
+test("a repeatedly failing review backs off and reports each cause once", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const notices: string[] = [];
+  const runtime = new PixieRuntime(
+    (event) => {
+      if (event.type === "pixie" && (event.payload as { type?: string }).type === "notice")
+        notices.push(String((event.payload as { payload: { message?: string } }).payload.message));
+    },
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  let now = Date.now(),
+    message = "provider offline";
+  t.mock.method(Date, "now", () => now);
+  saveSourceConversation();
+  t.mock.method(runtime as any, "runFollowUp", async () => {
+    throw new Error(message);
+  });
+  await runtime["checkTasks"]();
+  assert.deepEqual(
+    notices.map((text) => text.includes("provider offline")),
+    [true],
+    "the first failure is reported",
+  );
+  now += 60_000;
+  await runtime["checkTasks"]();
+  now += 60_000;
+  await runtime["checkTasks"]();
+  assert.equal(notices.length, 1, "repeats of the same failure stay silent and the delay doubled");
+  now += 60_000;
+  await runtime["checkTasks"]();
+  assert.equal(notices.length, 1, "later repeats of the same failure stay silent");
+  message = "quota exceeded";
+  now += 240_000;
+  await runtime["checkTasks"]();
+  assert.equal(notices.length, 2, "a changed cause is a new error");
+  assert.match(notices[1]!, /quota exceeded/);
+  assert.equal(f.journal.get(task.id).retryAt, now + 60_000, "the new cause restarts from the base delay");
+});
+
+test("review failures persist their streak so a restart resumes the backoff", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtimes: PixieRuntime[] = [];
+  const makeRuntime = () => {
+    const runtime = new PixieRuntime(
+      () => {},
+      () => ({}),
+    );
+    runtime["taskJournal"] = f.journal;
+    saveSourceConversation();
+    t.mock.method(runtime as any, "runFollowUp", async () => {
+      throw new Error("provider offline");
+    });
+    runtimes.push(runtime);
+    return runtime;
+  };
+  t.after(async () => {
+    for (const runtime of runtimes) await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  await makeRuntime()["checkTasks"]();
+  assert.equal(f.journal.get(task.id).attempts, 1);
+  assert.equal(f.journal.get(task.id).retryAt, now + 60_000);
+  now += 60_000;
+  // A restart must not reset the streak to a one-minute retry.
+  await makeRuntime()["checkTasks"]();
+  assert.equal(f.journal.get(task.id).attempts, 2);
+  assert.equal(f.journal.get(task.id).retryAt, now + 120_000);
+  assert.equal(JSON.parse(readFileSync(f.file, "utf8")).version, 1, "the journal version is unchanged");
+});
+
+test("an authentication failure pauses reviews until a later model turn succeeds", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const notices: string[] = [];
+  const runtime = new PixieRuntime(
+    (event) => {
+      if (event.type === "pixie" && (event.payload as { type?: string }).type === "notice")
+        notices.push(String((event.payload as { payload: { message?: string } }).payload.message));
+    },
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  const attempts: string[] = [];
+  saveSourceConversation();
+  t.mock.method(runtime as any, "runFollowUp", async (_text: string, events: string[]) => {
+    const id = "task:" + events[0];
+    attempts.push(id);
+    throw new Error("OAuth refresh failed for openai: OpenAI OAuth token request failed (400): invalid_grant");
+  });
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  await runtime["checkTasks"]();
+  now += 60_000;
+  await runtime["checkTasks"]();
+  now += 60_000;
+  await runtime["checkTasks"]();
+  assert.equal(attempts.length, 1, "a paused review never re-enters the retry loop");
+  assert.equal(notices.length, 1, "the pause is reported once");
+  assert.match(f.journal.get(task.id).blockedReason!, /invalid_grant/);
+  assert.equal(f.journal.pending(), undefined);
+  // Any finished model turn — a chat reply or another task's review — resumes.
+  f.journal.unblockAll();
+  const resumed = f.journal.pending();
+  assert.equal(resumed!.id, task.id);
+  assert.ok(resumed!.retryAt! <= Date.now());
+});
+
+test("a persisted completion receipt closes a recovered journal entry without a model call", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  saveSourceConversation();
+  recordDelivery([`${task.id}:1`]);
+  runtime["taskJournal"] = new PixieTasks(f.file);
+  const call = t.mock.method(runtime as any, "runFollowUp", async () => {});
+  await runtime["checkTasks"]();
+  assert.equal(runtime.tasks.get(task.id).notification, "delivered");
+  assert.equal(call.mock.callCount(), 0);
+});
+
+for (const recovery of [
+  "during read",
+  "after a legacy uncertain state",
+  "after a legacy running state",
+  "after a current running state",
+])
+  test(`reconciled execution delivers its final report ${recovery}`, async (t) => {
+    const f = setup(t);
+    const { task } = await f.journal.delegate(command, source, target);
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = join(f.file, "..", "home");
+    const runtime = new PixieRuntime(
+      () => {},
+      () => ({}),
+    );
+    t.after(async () => {
+      await runtime.close();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+    });
+    saveSourceConversation();
+    runtime["taskJournal"] = f.journal;
+    const reports: Array<{ state: string; events: string[] }> = [];
+    t.mock.method(runtime as any, "runFollowUp", async (report: string, events: string[]) => {
+      reports.push({ state: JSON.parse(report)[0].task.state, events });
+      recordDelivery(events);
+    });
+
+    if (recovery !== "during read") {
+      if (recovery !== "after a current running state") {
+        f.current = snapshot();
+        await f.journal.reconcile();
+        f.journal.delivery(task.id, task.revision, "delivered");
+        recordDelivery([`${task.id}:1`]);
+        if (recovery === "after a legacy running state") f.journal.observe(project, snapshot(task.requestId));
+        const saved = JSON.parse(readFileSync(f.file, "utf8"));
+        delete saved.tasks[0].uncertainRevision;
+        writeFileSync(f.file, JSON.stringify(saved));
+      }
+      const restored = new PixieTasks(f.file);
+      restored.addHost(f.host);
+      runtime["taskJournal"] = restored;
+    } else {
+      let inspections = 0;
+      f.host.snapshot = async () => (++inspections === 1 ? snapshot() : snapshot(task.requestId));
+      await runtime["checkTasks"]();
+      assert.equal(runtime.tasks.get(task.id).state, "running");
+      assert.deepEqual(reports, [], "a run recovered during the report read is still active");
+    }
+
+    f.current = snapshot(task.requestId, "idle");
+    runtime.tasks.observe(project, f.current);
+    await runtime["checkTasks"]();
+    await runtime["checkTasks"]();
+    const event = recovery === "after a current running state" ? `${task.id}:1` : `${task.id}:1:final`;
+    assert.deepEqual(reports, [{ state: "settled", events: [event] }]);
+    assert.equal(new PixieTasks(f.file).get(task.id).notification, "delivered");
+  });
+
+test("a review in flight refuses chat turns", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  let finish!: () => void;
+  saveSourceConversation();
+  t.mock.method(
+    runtime as any,
+    "runFollowUp",
+    (_: string, events: string[]) =>
+      new Promise<void>((resolve) => {
+        finish = () => {
+          recordDelivery(events);
+          resolve();
+        };
+      }),
+  );
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  const review = runtime["checkTasks"]();
+  for (let i = 0; i < 200 && !finish; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal((runtime as any)["sending"], true, "the review is in flight");
+  await assert.rejects(runtime.send({ text: "hello" }), /already answering/);
+  finish();
+  await review;
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+});
+
+test("a paused review only resumes when its own provider succeeds", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  // A permanently rejected review provider pauses under its own name.
+  f.journal.block(task.id, task.revision, "403 unsupported_country_region_territory", "zai");
+  assert.equal(f.journal.pending(), undefined);
+  f.journal.unblockAll("openai");
+  assert.equal(f.journal.pending(), undefined, "a working chat provider cannot resume it");
+  f.journal.unblockAll("zai");
+  assert.equal(f.journal.pending()?.id, task.id, "its own provider's success resumes it");
+});
+
+test("a chat turn unblocks only the reviews paused under its provider", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  f.journal.block(task.id, task.revision, "403 unsupported_country_region_territory", "zai");
+  let provider = "openai";
+  const answered = () =>
+    ({ ...snapshot(), runtime: { available: true, model: { provider, id: "m" } } }) as unknown as SessionSnapshot;
+  t.mock.method(runtime as any, "ensure", async () => answered());
+  t.mock.method(runtime as any, "sendTurn", async () => answered());
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  await runtime.send({ text: "hello" });
+  assert.match(
+    f.journal.get(task.id).blockedReason!,
+    /unsupported_country/,
+    "a hello on another provider keeps the rejected review paused",
+  );
+  provider = "zai";
+  await runtime.send({ text: "hello again" });
+  assert.equal(f.journal.get(task.id).blockedReason, undefined, "a finished turn on the failing provider resumes it");
+  assert.equal(f.journal.pending()?.id, task.id);
+});
+
+test(
+  "legacy delegation events are edited out of a restored conversation's model context",
+  { timeout: 30_000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pixie-legacy-"));
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = dir;
+    mkdirSync(join(pixAgentDir()), { recursive: true });
+    // A polluted conversation in the shapes of the real incident: user turns
+    // interleaved with delegation events and their failed review replies.
+    const sessionId = randomUUID(),
+      name = `2026-11-16T03-24-42-898Z_${sessionId}.jsonl`;
+    const lines: string[] = [
+      JSON.stringify({
+        type: "session",
+        version: 3,
+        id: sessionId,
+        timestamp: "2026-11-16T03:24:42.898Z",
+        cwd: pixieWorkspace(),
+      }),
+    ];
+    let parent: string | null = null,
+      at = Date.parse("2026-11-16T10:30:00.000Z");
+    const assistant = (text: string) => ({
+      role: "assistant",
+      content: [{ type: "text", text }],
+      api: "faux",
+      provider: "faux",
+      model: "pixie-test",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "stop",
+      timestamp: at,
+    });
+    const push = (entry: Record<string, unknown>) => {
+      lines.push(JSON.stringify(entry));
+      parent = entry.id as string;
+      at += 1000;
+    };
+    const next = () => randomUUID().slice(0, 8);
+    for (let i = 0; i < 2; i++) {
+      push({
+        type: "message",
+        id: next(),
+        parentId: parent,
+        timestamp: new Date(at).toISOString(),
+        message: { role: "user", content: [{ type: "text", text: `Earlier question ${i}` }], timestamp: at },
+      });
+      push({
+        type: "message",
+        id: next(),
+        parentId: parent,
+        timestamp: new Date(at).toISOString(),
+        message: assistant(`Earlier answer ${i}`),
+      });
+    }
+    for (let i = 0; i < 3; i++) {
+      push({
+        type: "custom_message",
+        id: next(),
+        parentId: parent,
+        timestamp: new Date(at).toISOString(),
+        customType: "pixie.task-event",
+        display: false,
+        content: `A delegated PiX run needs your attention. This is an asynchronous task event, not a new user request.\n<delegation_event>\n${JSON.stringify({ eventId: `legacy-${i}:1`, task: { id: `legacy-${i}`, state: "settled", revision: 1 } })}\n</delegation_event>`,
+      });
+      push({
+        type: "message",
+        id: next(),
+        parentId: parent,
+        timestamp: new Date(at).toISOString(),
+        message: {
+          role: "assistant",
+          content: [],
+          api: "openai-responses",
+          provider: "openai",
+          model: "gpt-5.6-sol",
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "error",
+          errorMessage: "OAuth refresh failed for openai: invalid_grant",
+          timestamp: at,
+        },
+      });
+    }
+    for (const sessionDir of [...new Set(pixieSessionDirs())]) {
+      mkdirSync(sessionDir, { recursive: true });
+      writeFileSync(join(sessionDir, name), lines.join("\n") + "\n");
+    }
+    const extension = join(dir, "faux.mjs");
+    writeFileSync(
+      extension,
+      `
+    import { fauxProvider, fauxAssistantMessage } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "pixie-test", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      // The reply echoes how many delegation instructions the serialized model
+      // context still carries, proving the exclusion on the real payload.
+      faux.setResponses(Array.from({ length: 20 }, () => context => {
+        const text = context.messages.map(message =>
+          typeof message.content === "string" ? message.content
+          : (message.content ?? []).map(part => part.text ?? "").join("")).join("\\n");
+        const count = (text.match(/A delegated PiX run needs your attention/g) || []).length;
+        return fauxAssistantMessage("legacy-instructions=" + count + "; hello!");
+      }));
+    };
+  `,
+    );
+    const workerEnv = { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" };
+    const workerOptions = { extensions: [extension], noSkills: true, noPromptTemplates: true };
+    const boot = (runtime: PixieRuntime) => {
+      t.mock.method(runtime as any, "startAgent", async (sessionPath?: string, rpc = runtime["rpc"]) =>
+        rpc.start(pixieWorkspace(), workerEnv, { ...workerOptions, sessionPath }),
+      );
+      return runtime;
+    };
+    const runtimes: PixieRuntime[] = [];
+    const makeRuntime = () => {
+      const runtime = boot(
+        new PixieRuntime(
+          () => {},
+          () => ({ defaultModel: "faux/pixie-test", restoreLastConversation: true }),
+        ),
+      );
+      runtimes.push(runtime);
+      return runtime;
+    };
+    t.after(async () => {
+      for (const runtime of runtimes) await runtime.close();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+      rmSync(dir, { recursive: true, force: true });
+    });
+    // First restore: the legacy events are edited out of the model context; the
+    // session file keeps every entry, and a one-time notice explains the move.
+    const booted = await makeRuntime().ensure();
+    const events = booted.entries.filter(
+      (entry) => entry.type === "custom_message" && entry.customType === "pixie.task-event",
+    );
+    assert.equal(events.length, 3, "the history itself is untouched");
+    const edits = booted.entries.filter((entry) => entry.type === "context_edit");
+    assert.equal(edits.length, 3, "each legacy event is edited out exactly once");
+    assert.deepEqual(new Set(edits.map((entry) => String(entry.targetId))), new Set(events.map((entry) => entry.id)));
+    assert.ok(
+      booted.entries.some(
+        (entry) =>
+          entry.type === "custom_message" && entry.customType === "pixie.task-quarantine" && entry.display === true,
+      ),
+      "a one-time notice explains the migration",
+    );
+    // The serialized model context no longer carries the background instructions.
+    const messages = (await runtimes[0]!["rpc"].request({ type: "get_messages" })) as { messages: unknown[] };
+    const serialized = JSON.stringify(messages.messages);
+    assert.ok(
+      !serialized.includes("A delegated PiX run needs your attention"),
+      "no event instruction reaches the model",
+    );
+    assert.ok(!serialized.includes("<delegation_event>"), "no delegation payload reaches the model");
+    assert.ok(serialized.includes("Earlier question 1"), "the user's own history stays in context");
+    // A hello on the polluted conversation stays a plain hello: the faux reply
+    // echoes the instruction count of the request it actually answered.
+    const hello = await runtimes[0]!.send({ text: "hello" });
+    assert.match(
+      hello.projection.messages.filter((message) => message.role === "assistant").at(-1)!.text,
+      /legacy-instructions=0; hello!/,
+    );
+    // A restart edits nothing new and never repeats the notice.
+    const restarted = makeRuntime();
+    const rebooted = await restarted.ensure();
+    assert.equal(
+      rebooted.entries.filter((entry) => entry.type === "context_edit").length,
+      3,
+      "a restart edits nothing new",
+    );
+    assert.equal(
+      rebooted.entries.filter(
+        (entry) => entry.type === "custom_message" && entry.customType === "pixie.task-quarantine",
+      ).length,
+      1,
+      "the notice stays one-time",
+    );
+    // Switching away and back is equally inert.
+    await restarted.newSession();
+    const back = await restarted.switchSession(join(pixieSessionDirs()[1]!, name));
+    assert.equal(back.entries.filter((entry) => entry.type === "context_edit").length, 3);
+    assert.equal(
+      back.entries.filter((entry) => entry.type === "custom_message" && entry.customType === "pixie.task-quarantine")
+        .length,
+      1,
+    );
+  },
+);
+
+test("task updates version pending context and cancellation suppresses stale follow-up", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const revised = f.journal.update({
+    action: "updateTask",
+    taskId: task.id,
+    purpose: "Investigate only; do not change files",
+  });
+  f.journal.delivery(task.id, task.revision, "delivered");
+  assert.equal(f.journal.pending()?.revision, revised.revision);
+  f.journal.update({ action: "updateTask", taskId: task.id, taskState: "cancelled" });
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  assert.equal(f.journal.pending(), undefined);
+  await assert.rejects(
+    f.journal.control({ action: "followUp", taskId: task.id, text: "obsolete" }, source),
+    /cancelled/,
+  );
+});
+
+test("a failed steer or follow-up frees its receipt so an identical retry executes", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  const original = f.host.control;
+  let failNext = true;
+  f.host.control = async (destination, input) => {
+    if (input.action !== "promptAt" && failNext) {
+      failNext = false;
+      throw new Error("connection lost");
+    }
+    return original(destination, input);
+  };
+  await assert.rejects(
+    f.journal.control({ action: "followUp", taskId: task.id, text: "Queue the repair" }, source),
+    /connection lost/,
+  );
+  const retry = await f.journal.control({ action: "followUp", taskId: task.id, text: "Queue the repair" }, source);
+  assert.equal(retry.duplicate, undefined, "the identical retry must reach the host again");
+  assert.equal(
+    f.calls.filter((call) => (call as { action: string }).action === "followUp").length,
+    1,
+    "only the retry reached the host; without the fix the duplicate reply would have swallowed it",
+  );
+});
+
+test("an unreadable journal is quarantined and loads empty instead of failing its host", async (t) => {
+  const f = setup(t);
+  await f.journal.delegate(command, source, target);
+  const corrupt = "{ truncated garbage";
+  writeFileSync(f.file, corrupt);
+  const reloaded = new PixieTasks(f.file);
+  assert.equal(reloaded.list().length, 0);
+  assert.ok(reloaded.loadError);
+  assert.ok(existsSync(`${f.file}.corrupt`), "the unreadable file is kept beside its replacement");
+  assert.equal(readFileSync(`${f.file}.corrupt`, "utf8"), corrupt, "the unreadable bytes are kept for inspection");
+  assert.equal(new PixieTasks(f.file).loadError, undefined, "the replacement journal loads cleanly");
+});
+
+test("quarantining late canvas corruption exposes no partially loaded tasks or receipts", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const canvas = { projectId: projectId(project), sessionPath: target.session };
+  f.journal.addCanvas(source.sessionId, canvas);
+  const saved = JSON.parse(readFileSync(f.file, "utf8"));
+  saved.receipts.push(["old-control", "done"]);
+  saved.canvases.push(["invalid", [{ projectId: canvas.projectId }]]);
+  const corrupt = JSON.stringify(saved);
+  writeFileSync(f.file, corrupt);
+
+  const reloaded = new PixieTasks(f.file);
+  assert.match(reloaded.loadError?.message ?? "", /Invalid Pixie canvas record/);
+  assert.equal(readFileSync(`${f.file}.corrupt`, "utf8"), corrupt);
+  assert.deepEqual(reloaded.ready(), []);
+  assert.deepEqual(reloaded.list(), []);
+  assert.equal(reloaded.ownsCanvas(source.sessionId, canvas.projectId, canvas.sessionPath), false);
+  reloaded.addCanvas("new-conversation", canvas);
+  assert.deepEqual(JSON.parse(readFileSync(f.file, "utf8")).receipts, []);
+});
+
+test("a quarantined journal is reported once and never blocks follow-ups", async (t) => {
+  const f = setup(t);
+  writeFileSync(f.file, "{ truncated garbage");
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home");
+  const notices: Array<{ level?: string; message?: string }> = [];
+  const runtime = new PixieRuntime(
+    (event) => {
+      if (event.type === "pixie" && (event.payload as { type?: string }).type === "notice")
+        notices.push((event.payload as { payload: { level?: string; message?: string } }).payload);
+    },
+    () => ({}),
+  );
+  runtime["taskJournal"] = new PixieTasks(f.file);
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  await runtime["checkTasks"]();
+  await runtime["checkTasks"]();
+  assert.equal(notices.length, 1, "the quarantine notice is emitted exactly once");
+  assert.equal(notices[0]!.level, "error");
+  assert.match(String(notices[0]!.message), /delegations\.json\.corrupt/);
+});
+
+test("review backoff survives restart and cannot delay an updated or cancelled task", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  f.journal.delivery(task.id, task.revision, "pending", now + 60_000);
+  const restarted = new PixieTasks(f.file);
+  assert.equal(restarted.pending(), undefined);
+  now += 60_000;
+  assert.equal(restarted.pending()?.id, task.id);
+  restarted.delivery(task.id, task.revision, "delivering");
+  assert.equal(new PixieTasks(f.file).pending()?.id, task.id, "an interrupted retry remains recoverable");
+  restarted.delivery(task.id, task.revision, "pending", now + 60_000);
+  const revised = restarted.update({
+    action: "updateTask",
+    taskId: task.id,
+    purpose: "Review the corrected requirements",
+  });
+  restarted.delivery(task.id, task.revision, "pending", now + 60_000);
+  assert.equal(restarted.pending()?.revision, revised.revision, "an old review cannot defer a new revision");
+  assert.equal(restarted.get(task.id).retryAt, undefined);
+  restarted.delivery(task.id, revised.revision, "pending", now + 60_000);
+  restarted.update({ action: "updateTask", taskId: task.id, taskState: "cancelled" });
+  restarted.delivery(task.id, revised.revision, "pending", now + 60_000);
+  now += 60_000;
+  assert.equal(new PixieTasks(f.file).pending(), undefined, "a cancelled task never resumes after its retry deadline");
+});
+
+test("cancelling a parent cancels pending child follow-ups and preserves updated ancestor context", async (t) => {
+  const f = setup(t);
+  const parent = (await f.journal.delegate(command, source, target)).task;
+  const child = (
+    await f.journal.delegate(
+      { ...command, text: "Check a separate concern" },
+      { ...source, id: "child-source" },
+      target,
+      parent.id,
+    )
+  ).task;
+  f.journal.observe(project, snapshot(child.requestId, "idle"));
+  f.journal.delivery(child.id, child.revision, "pending", Date.now() + 60_000);
+  f.journal.update({ action: "updateTask", taskId: parent.id, purpose: "Requirements changed" });
+  assert.equal((await f.journal.read(child.id)).ancestors[0]!.purpose, "Requirements changed");
+  f.journal.update({ action: "updateTask", taskId: parent.id, taskState: "cancelled" });
+  f.journal.observe(project, snapshot(child.requestId, "idle"));
+  assert.equal(f.journal.get(child.id).state, "cancelled");
+  assert.equal(f.journal.get(child.id).retryAt, undefined);
+  assert.equal(f.journal.pending(), undefined);
+  await f.journal.control({ action: "stop", taskId: child.id }, source);
+  assert.equal((f.calls.at(-1) as { action: string }).action, "branchAbort");
+  await assert.rejects(f.journal.delegate(command, source, target, child.id), /cancelled/);
+});
+
+test("cancelling a delegation frees its admission key for a fresh identical dispatch", async (t) => {
+  const f = setup(t);
+  const first = (await f.journal.delegate(command, source, target)).task;
+  f.journal.update({ action: "updateTask", taskId: first.id, taskState: "cancelled" });
+  const second = await f.journal.delegate(command, source, target);
+  assert.equal(second.duplicate, undefined, "dead intent must not swallow the same command");
+  assert.notEqual(second.task.id, first.id);
+  assert.equal(f.journal.get(first.id).state, "cancelled");
+  const third = await f.journal.delegate(command, source, target);
+  assert.equal(third.duplicate, true, "live work with the same key still dedups");
+  assert.equal(third.task.id, second.task.id);
+});
+
+test("a dangling parent reference ends the ancestor walk instead of stalling notifications", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const saved = JSON.parse(readFileSync(f.file, "utf8"));
+  saved.tasks.at(-1).parentTaskId = "no-such-task";
+  writeFileSync(f.file, JSON.stringify(saved));
+  const reloaded = new PixieTasks(f.file);
+  reloaded.addHost(f.host);
+  assert.equal(reloaded.pending()?.id, task.id, "the completion is still delivered");
+  assert.deepEqual(reloaded.ancestors(task.id), []);
+});
+
+test("load prunes terminal delegations past retention and caps receipts", async (t) => {
+  const f = setup(t);
+  const canvas = { projectId: projectId(project), sessionPath: target.session };
+  f.journal.addCanvas(source.sessionId, canvas);
+  const parent = (await f.journal.delegate(command, { ...source, id: "parent" }, target)).task;
+  const child = (
+    await f.journal.delegate({ ...command, text: "Child work" }, { ...source, id: "child" }, target, parent.id)
+  ).task;
+  const runner = (await f.journal.delegate({ ...command, text: "Still running" }, { ...source, id: "runner" }, target))
+    .task;
+  const dropped = (await f.journal.delegate({ ...command, text: "Dropped work" }, { ...source, id: "dropped" }, target))
+    .task;
+  const waiting = (
+    await f.journal.delegate({ ...command, text: "Awaiting review" }, { ...source, id: "waiting" }, target)
+  ).task;
+  // Distinct run ids keep each observation scoped to its own task; the shared
+  // harness default would settle every live run in one shot.
+  for (const task of [child, parent]) f.journal.observe(project, snapshot(task.requestId, "idle", `run-${task.id}`));
+  f.journal.delivery(child.id, child.revision, "delivered");
+  f.journal.delivery(parent.id, parent.revision, "delivered");
+  // A delivery can race a run restart; running work must never be pruned.
+  f.journal.observe(project, snapshot(runner.requestId, "running", `run-${runner.id}`));
+  f.journal.delivery(runner.id, runner.revision, "delivered");
+  f.journal.update({ action: "updateTask", taskId: dropped.id, taskState: "cancelled" });
+  f.journal.observe(project, snapshot(waiting.requestId, "idle", `run-${waiting.id}`));
+
+  const saved = JSON.parse(readFileSync(f.file, "utf8"));
+  saved.tasks = saved.tasks.map((task: PixieTask) => ({
+    ...task,
+    updatedAt: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString(),
+  }));
+  saved.receipts = Array.from({ length: 505 }, (_, index) => [`receipt-${index}`, "done"]);
+  writeFileSync(f.file, JSON.stringify(saved));
+
+  const reloaded = new PixieTasks(f.file);
+  assert.deepEqual(
+    reloaded
+      .list()
+      .map((task) => task.source.id)
+      .sort(),
+    ["runner", "waiting"],
+    "running and undelivered work survives; terminal trees and cancellations go",
+  );
+  assert.ok(new PixieTasks(f.file).ownsCanvas(source.sessionId, canvas.projectId, canvas.sessionPath));
+  assert.equal(JSON.parse(readFileSync(f.file, "utf8")).receipts.length, 500, "receipts are capped");
+  assert.equal(new PixieTasks(f.file).loadError, undefined, "the pruned journal reloads cleanly");
+});
+
+test("journals saved before this fix load unchanged and gain the streak on failure", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  // A pre-upgrade journal carries none of the fields this fix introduced.
+  const saved = JSON.parse(readFileSync(f.file, "utf8"));
+  for (const record of saved.tasks) {
+    delete record.attempts;
+    delete record.lastFailure;
+    delete record.blockedReason;
+  }
+  writeFileSync(f.file, JSON.stringify(saved));
+  const legacy = new PixieTasks(f.file);
+  assert.equal(legacy.pending()!.id, task.id);
+  assert.equal(legacy.failure(task.id, task.revision, "provider offline"), 1);
+  const reloaded = JSON.parse(readFileSync(f.file, "utf8"));
+  assert.equal(reloaded.version, 1, "the journal version is unchanged");
+  assert.equal(reloaded.tasks[0].attempts, 1, "the streak persists in the same version");
+});
+
+test("run replacement and lost admission are uncertain, never replayed as new work", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.current = snapshot("someone-elses-request", "running", "new-run");
+  await assert.rejects(f.journal.control({ action: "stop", taskId: task.id }, source), /ended/);
+  await f.journal.reconcile();
+  assert.equal(f.journal.get(task.id).state, "uncertain");
+  const restored = new PixieTasks(f.file);
+  restored.addHost(f.host);
+  await restored.reconcile();
+  assert.equal(f.calls.length, 1);
+  const failedHost = {
+    ...f.host,
+    control: async () => {
+      throw new Error("connection lost after admission");
+    },
+  };
+  const other = new PixieTasks(join(f.file, "..", "other.json"));
+  other.addHost(failedHost);
+  const failed = await other.delegate(command, source, target);
+  assert.equal(failed.task.state, "uncertain");
+  assert.equal((await other.delegate(command, source, target)).duplicate, true);
+});
+
+test("a journal write failure prevents execution and further admissions", async (t) => {
+  const f = setup(t);
+  const blocked = join(f.file, "..", "not-a-directory");
+  const journal = new PixieTasks(join(blocked, "tasks.json"));
+  journal.addHost(f.host);
+  writeFileSync(blocked, "blocked");
+  await assert.rejects(journal.delegate(command, source, target), /persistence failed/);
+  await assert.rejects(journal.delegate(command, source, target), /persistence failed/);
+  assert.equal(f.calls.length, 0);
+});
+
+test("task schema works without a visible canvas and rejects ambiguous task targets", () => {
+  assert.deepEqual(canvasCommand({ action: "tasks" }), { action: "tasks" });
+  assert.equal(canvasCommand({ action: "read", taskId: "a" }).taskId, "a");
+  assert.throws(() => canvasCommand({ action: "delete", taskId: "a" }), /does not support/);
+  assert.throws(() => canvasCommand({ action: "updateTask" }), /taskId/);
+  assert.throws(() => canvasCommand({ action: "delegate", context: "a", purpose: " " }), /empty/);
+});
+
+test(
+  "origin chat consumes batched reports after switching projects; notify and replay need no model",
+  { timeout: 30_000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pixie-results-"));
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = dir;
+    const runtime = new PixieRuntime(
+      () => {},
+      () => ({ defaultModel: "faux/results" }),
+    );
+    t.after(async () => {
+      await runtime.close();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+      rmSync(dir, { recursive: true, force: true });
+    });
+    t.mock.method(runtime as any, "startMonitoring", () => {});
+    const calls = join(dir, "requests");
+    const extension = join(dir, "provider.mjs");
+    const reportText =
+      "  simulated execution report: opening evidence\nTool: example\n" + "0123456789".repeat(3_000) + "\n\n";
+    writeFileSync(
+      extension,
+      `
+    import { fauxProvider, fauxAssistantMessage } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    import { appendFileSync, existsSync } from "node:fs";
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "results", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      const respond = async ctx => {
+        const transcript = JSON.stringify(ctx.messages);
+        const last = JSON.stringify(ctx.messages.at(-1));
+        let reply = "Acknowledged.";
+        if (last.includes("hold B open")) {
+          appendFileSync(${JSON.stringify(join(dir, "B-started"))}, "1");
+          while (!existsSync(${JSON.stringify(join(dir, "B-done"))})) await new Promise(r => setTimeout(r, 10));
+        }
+        if (last.includes("Delegated task results")) {
+          appendFileSync(${JSON.stringify(calls)}, "followup\\n");
+          if (!transcript.includes("origin-only goal") || transcript.includes("B-only secret") ||
+              !last.includes("simulated execution report")) throw new Error("Missing source context or report");
+          const content = ctx.messages.at(-1).content;
+          const body = typeof content === "string" ? content : content.map(part => part.text ?? "").join("");
+          if (!body.startsWith("Delegated task results for this conversation. Apply the system policy") ||
+              !body.includes("decide whether independent verification is needed") ||
+              !body.includes("evidence from the original worker may satisfy this") ||
+              !body.includes("If verification is needed") ||
+              !body.includes("taskId and branch=true in the same Canvas session, omitting nodeId") ||
+              !body.includes("use the verifier's parentTaskId to delegate the fix") ||
+              body.includes("Before accepting completed work, delegate an independent verification"))
+            throw new Error("Missing conditional verification instructions");
+          const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
+          if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
+            throw new Error("Final reply changed during delivery");
+          if (last.includes("later sibling") && !ctx.messages.slice(0, -1).some(m =>
+              JSON.stringify(m).includes("Previously received canvas reports") && JSON.stringify(m).includes("early evidence")))
+            throw new Error("The first report was lost before its sibling arrived");
+          while (!existsSync(${JSON.stringify(join(dir, "proceed"))})) await new Promise(r => setTimeout(r, 10));
+          reply = "Followed the original goal and checked both reports.";
+        }
+        return fauxAssistantMessage(reply);
+      };
+      faux.setResponses(Array.from({length: 30}, () => respond));
+    }
+  `,
+    );
+    const start = t.mock.method(runtime as any, "startAgent", async (sessionPath?: string, rpc = runtime["rpc"]) =>
+      rpc.start(
+        pixieWorkspace(),
+        { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" },
+        { extensions: [extension], sessionPath },
+      ),
+    );
+    let current = snapshot();
+    let evidence = "early evidence";
+    runtime.registerTaskHost({
+      available: () => true,
+      snapshot: async () => current,
+      control: async (_target, input) => (current = snapshot((input as { requestId: string }).requestId)),
+      read: async (_target, leafId, selection = 40) =>
+        taskOutput(target.session, leafId, selection, {
+          hasEarlier: false,
+          entries: current.entries.map((entry) =>
+            entry.id === "answer"
+              ? { ...entry, message: { role: "assistant", content: [{ type: "text", text: reportText + evidence }] } }
+              : entry,
+          ),
+        }),
+    });
+    runtime.selectProject(project, { memory: async () => "A index" });
+    const origin = await runtime.send({ text: "origin-only goal" });
+    const request = { ...source, sessionId: origin.session.id, sessionFile: origin.session.path };
+    async function finishTask(text: string, completion?: "notify") {
+      const { task } = await runtime.tasks.delegate({ ...command, text, completion }, request, target);
+      current = snapshot(task.requestId, "idle");
+      runtime.tasks.observe(project, current);
+      return task;
+    }
+    const first = await finishTask("first"),
+      second = await finishTask("second");
+    runtime.selectProject({ name: "B", path: "/B" }, { memory: async () => "B index" });
+    const b = await runtime.send({ text: "B-only secret" });
+    const bTurn = runtime.send({ text: "hold B open" });
+    for (let i = 0; i < 400 && !existsSync(join(dir, "B-started")); i++) await new Promise((r) => setTimeout(r, 15));
+    const follow = runtime["checkTasks"]();
+    try {
+      for (let i = 0; i < 400 && !existsSync(calls); i++) await new Promise((r) => setTimeout(r, 15));
+      assert.ok(existsSync(calls), runtime.tasks.get(first.id).lastFailure);
+      writeFileSync(join(dir, "B-done"), "");
+      assert.equal((await bTurn).session.id, b.session.id);
+      assert.equal((await runtime.send({ text: "continue B" })).session.id, b.session.id);
+      await assert.rejects(runtime.switchSession(origin.session.path), /finishing a task/);
+    } finally {
+      writeFileSync(join(dir, "proceed"), "");
+      writeFileSync(join(dir, "B-done"), "");
+      await Promise.all([bTurn, follow]);
+    }
+    for (const task of [first, second])
+      assert.equal(runtime.tasks.get(task.id).notification, "delivered", runtime.tasks.get(task.id).lastFailure);
+    assert.equal(readFileSync(calls, "utf8").trim(), "followup");
+    assert.ok(!readFileSync(b.session.path, "utf8").includes("simulated execution report"));
+    const before = start.mock.callCount();
+    const notification = await finishTask("notify me", "notify");
+    const moved = origin.session.path + ".moved",
+      renamed = origin.session.path + ".renamed.jsonl";
+    renameSync(origin.session.path, moved);
+    await runtime["checkTasks"]();
+    assert.equal(
+      runtime.tasks.get(notification.id).notification,
+      "pending",
+      "a missing source cannot acknowledge delivery",
+    );
+    renameSync(moved, renamed);
+    runtime.tasks.delivery(notification.id, notification.revision, "pending");
+    await runtime["checkTasks"]();
+    assert.equal(runtime.tasks.get(notification.id).notification, "delivered");
+    runtime.tasks.delivery(first.id, first.revision, "pending");
+    await runtime["checkTasks"]();
+    assert.equal(start.mock.callCount(), before);
+    const reopened = await runtime.switchSession(renamed);
+    assert.ok(reopened.projection.messages.some((m) => m.text.includes("checked both reports")));
+    assert.equal(
+      reopened.projection.messages.find((m) => m.text.includes("simulated execution report"))?.text,
+      `${command.purpose} [settled]\n${reportText}early evidence`,
+    );
+    const receipts = reopened.entries.filter((e) => e.customType === "pixie.task-delivered");
+    assert.equal(receipts.length, 1);
+    assert.equal((receipts[0]!.data as { calls: number }).calls, 1);
+    assert.deepEqual(
+      (receipts[0]!.data as { events: string[] }).events.sort(),
+      [`${first.id}:1`, `${second.id}:1`].sort(),
+    );
+    evidence = "later sibling";
+    const late = await finishTask("staggered sibling");
+    await runtime["checkTasks"]();
+    assert.equal(runtime.tasks.get(late.id).notification, "delivered", runtime.tasks.get(late.id).lastFailure);
+    assert.ok(!pixieReviewSessionDirs().some((d) => existsSync(d)));
+  },
+);
+
+test("concurrent delegation and controls admit each mutation only once", async (t) => {
+  const f = setup(t);
+  const results = await Promise.all([
+    f.journal.delegate(command, source, target),
+    f.journal.delegate(command, source, target),
+  ]);
+  assert.equal(results[0].task.id, results[1].task.id);
+  assert.equal(f.calls.length, 1);
+  const control = { action: "followUp" as const, taskId: results[0].task.id, text: "Check compatibility" };
+  await Promise.all([f.journal.control(control, source), f.journal.control(control, source)]);
+  assert.equal(f.calls.length, 2);
+});
+
+test("cancellation during host lookup prevents new child execution", async (t) => {
+  const f = setup(t);
+  const parent = (await f.journal.delegate(command, source, target)).task;
+  f.host.snapshot = async () => {
+    f.journal.update({ action: "updateTask", taskId: parent.id, taskState: "cancelled" });
+    return f.current;
+  };
+  await assert.rejects(f.journal.delegate(command, source, target, parent.id), /cancelled/);
+  await assert.rejects(
+    f.journal.control({ action: "followUp", taskId: parent.id, text: "Continue" }, source),
+    /cancelled/,
+  );
+  assert.equal(f.calls.length, 1);
+});
+
+test("an admission error cannot revive a cancelled task", async (t) => {
+  const f = setup(t);
+  f.host.control = async () => {
+    f.journal.update({ action: "updateTask", taskId: f.journal.list()[0]!.id, taskState: "cancelled" });
+    throw new Error("connection lost");
+  };
+  const { task } = await f.journal.delegate(command, source, target);
+  assert.equal(task.state, "cancelled");
+  assert.equal(f.journal.pending(), undefined);
+});
+
+test("cancellation while a control reads its host prevents queue mutation", async (t) => {
+  const f = setup(t);
+  const task = (await f.journal.delegate(command, source, target)).task;
+  f.host.snapshot = async () => {
+    f.journal.update({ action: "updateTask", taskId: task.id, taskState: "cancelled" });
+    return f.current;
+  };
+  await assert.rejects(f.journal.control({ action: "steer", taskId: task.id, text: "Continue" }, source), /cancelled/);
+  assert.equal(f.calls.length, 1);
+});
+
+test("ensure waits for boot even after the subprocess starts running", async (t) => {
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  t.mock.method(runtime as any, "startMonitoring", () => {});
+  let finish!: (value: SessionSnapshot) => void;
+  const ready = snapshot();
+  t.mock.method(
+    runtime as any,
+    "boot",
+    () =>
+      new Promise<SessionSnapshot>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  t.mock.method(runtime as any, "snapshot", async () => {
+    throw new Error("Boot has not restored its session yet");
+  });
+  const first = runtime.ensure();
+  Object.defineProperty(runtime["rpc"], "running", { value: true });
+  const second = runtime.ensure();
+  finish(ready);
+  assert.deepEqual(await Promise.all([first, second]), [ready, ready]);
+});
+
+test("an unresolved model after session replacement is resolved to the default before dispatch", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pixie-model-guard-"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = dir;
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({ defaultModel: "faux/lifecycle-test" }),
+  );
+  let finish: (value: SessionSnapshot) => void;
+  t.mock.method(
+    runtime as any,
+    "boot",
+    () =>
+      new Promise<SessionSnapshot>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  t.mock.method(runtime as any, "snapshot", async () => snapshot());
+  const booted = runtime.ensure();
+  Object.defineProperty(runtime["rpc"], "running", { value: true });
+  finish!(snapshot());
+  await booted;
+  const calls: Array<Record<string, unknown>> = [];
+  let model: { provider: string; id: string } | undefined;
+  t.mock.method(runtime["rpc"], "request", async (command: Record<string, unknown>) => {
+    calls.push(command);
+    if (command.type === "get_state")
+      return { sessionId: "pixie-1", sessionFile: "/pixie/s.jsonl", model, thinkingLevel: "off" };
+    if (command.type === "set_model") model = { provider: String(command.provider), id: String(command.modelId) };
+    return {};
+  });
+  const send = async (input: { text: string; provider?: string; modelId?: string }) => {
+    calls.length = 0;
+    const turn = runtime.send(input);
+    for (let i = 0; i < 200 && (runtime["idleWaiters"] as Set<unknown>).size === 0; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    runtime["onWireEvent"]({ type: "agent_settled" });
+    await turn;
+  };
+
+  // A replacement that has not resolved its model yet: the configured default
+  // is applied before the prompt, or the turn would run on pi's placeholder.
+  model = undefined;
+  await send({ text: "after a switch" });
+  let setModel = calls.findIndex((call) => call.type === "set_model");
+  let prompt = calls.findIndex((call) => call.type === "prompt");
+  assert.ok(setModel >= 0 && prompt > setModel, "the default model is set before dispatching");
+  assert.deepEqual(
+    { provider: calls[setModel]!.provider, modelId: calls[setModel]!.modelId },
+    { provider: "faux", modelId: "lifecycle-test" },
+  );
+
+  // A session whose model restored: nothing is overridden.
+  model = { provider: "faux", id: "lifecycle-test" };
+  await send({ text: "restored session" });
+  assert.ok(!calls.some((call) => call.type === "set_model"), "a resolved model is left alone");
+
+  // An explicit caller model wins without the default hop.
+  model = undefined;
+  await send({ text: "explicit model", provider: "other", modelId: "model" });
+  setModel = calls.findIndex((call) => call.type === "set_model");
+  prompt = calls.findIndex((call) => call.type === "prompt");
+  assert.deepEqual(
+    calls.filter((call) => call.type === "set_model"),
+    [{ type: "set_model", provider: "other", modelId: "model" }],
+    "exactly the caller's model is set",
+  );
+  assert.ok(prompt > setModel);
+
+  await runtime.close();
+  if (previous === undefined) delete process.env.PIX_HOME;
+  else process.env.PIX_HOME = previous;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test(
+  "task follow-ups use only the live extension after new, switch, reload and restore",
+  { timeout: 30_000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pixie-followup-lifecycle-"));
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = dir;
+    const extension = join(dir, "faux.mjs");
+    writeFileSync(
+      extension,
+      `
+    import { fauxProvider, fauxAssistantMessage } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "lifecycle-test", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      faux.setResponses(Array.from({ length: 50 }, () => fauxAssistantMessage("Reviewed the delegated result.")));
+    }
+  `,
+    );
+    let current = snapshot();
+    let automatic: SessionSnapshot | undefined;
+    const notices: unknown[] = [];
+    const runtimes: PixieRuntime[] = [];
+    const createRuntime = () => {
+      const runtime = new PixieRuntime(
+        (event) => {
+          if (event.type !== "pixie") return;
+          const payload = event.payload as { type: string; payload: SessionSnapshot };
+          if (payload.type === "snapshot") automatic = payload.payload;
+          if (payload.type === "notice") notices.push(payload.payload);
+        },
+        () => ({ defaultModel: "faux/lifecycle-test", restoreLastConversation: true }),
+      );
+      runtimes.push(runtime);
+      t.mock.method(runtime as any, "startMonitoring", () => {});
+      const workerEnv = { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" };
+      const workerOptions = { extensions: [extension], noSkills: true, noPromptTemplates: true };
+      t.mock.method(runtime as any, "startAgent", async (sessionPath?: string, rpc = runtime["rpc"]) =>
+        rpc.start(pixieWorkspace(), workerEnv, { ...workerOptions, sessionPath }),
+      );
+      runtime.registerTaskHost({
+        available: () => true,
+        snapshot: async () => current,
+        control: async (_target, input) => {
+          current = snapshot((input as { requestId: string }).requestId);
+          return current;
+        },
+        read: async () => ({ text: "Verified result" }),
+      });
+      return runtime;
+    };
+    t.after(async () => {
+      for (const runtime of runtimes) await runtime.close();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+      rmSync(dir, { recursive: true, force: true });
+    });
+    let runtime = createRuntime();
+    const original = await runtime.send({ text: "Save a conversation to restore" });
+    const followUp = async (label: string) => {
+      automatic = undefined;
+      const chat = await runtime.ensure();
+      const { task } = await runtime.tasks.delegate(
+        command,
+        { ...source, id: label, sessionId: chat.session.id, sessionFile: chat.session.path },
+        target,
+      );
+      current = snapshot(task.requestId, "idle");
+      await runtime["checkTasks"]();
+      assert.deepEqual(notices, [], `${label}: no stale extension errors`);
+      assert.equal(runtime.tasks.get(task.id).notification, "delivered", label);
+      assert.equal(runtime.busy, false);
+      assert.ok(automatic, label);
+      const entries = (automatic as SessionSnapshot).entries;
+      assert.equal(
+        entries.filter((e) => e.customType === "pixie.task-result").filter((e) => String(e.content).includes(task.id))
+          .length,
+        1,
+      );
+      assert.ok(
+        entries.some((e) => e.customType === "pixie.task-delivered" && JSON.stringify(e.data).includes(task.id)),
+        label,
+      );
+    };
+    await runtime.newSession();
+    await runtime.send({ text: "Start work in the new session" });
+    await followUp("new-session");
+    await runtime["rpc"].request({ type: "switch_session", sessionPath: original.session.path });
+    await followUp("switch-session");
+    await runtime.reload();
+    await followUp("reload");
+    await runtime.close();
+    runtime = createRuntime();
+    await runtime.ensure();
+    await followUp("restore");
+  },
+);
+
+test("a failed review never leaks into the chat and a hello stays a hello", { timeout: 30_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pixie-async-"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = dir;
+  mkdirSync(join(pixAgentDir()), { recursive: true });
+  // Scripted provider errors must surface, not be retried into the next response.
+  writeFileSync(join(pixAgentDir(), "settings.json"), JSON.stringify({ retry: { enabled: false } }));
+  let current = snapshot();
+  let automatic: SessionSnapshot | undefined;
+  const runtime = new PixieRuntime(
+    (event) => {
+      if (event.type === "pixie" && (event.payload as { type?: string }).type === "snapshot")
+        automatic = (event.payload as { payload: SessionSnapshot }).payload;
+    },
+    () => ({ defaultModel: "faux/pixie-test", restoreLastConversation: false }),
+  );
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  runtime.registerTaskHost({
+    available: () => true,
+    snapshot: async () => current,
+    control: async (_target, input) => {
+      current = snapshot((input as { requestId: string }).requestId);
+      return current;
+    },
+    read: async () => ({ text: "Compatibility test failed; work is incomplete." }),
+  });
+  const extension = join(dir, "faux.mjs");
+  writeFileSync(
+    extension,
+    `
+    import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "pixie-test", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      const chat = [
+        fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxToolCall("canvas_delegate", ${JSON.stringify((({ action, ...args }) => args)(command))})], { stopReason: "toolUse" }),
+        fauxAssistantMessage("Submitted."),
+        fauxAssistantMessage("Hello!")
+      ];
+      const reviewFailure = fauxAssistantMessage("The transport hiccuped.", { stopReason: "error", errorMessage: "fetch failed" });
+      const reviewDone = fauxAssistantMessage("The login task returned a failed compatibility check; it is incomplete.");
+      let ci = 0, failedOnce = 0;
+      const dispatch = context => {
+        const last = context.messages.findLast(message => message.role === "user" || message.role === "custom");
+        const text = typeof last.content === "string" ? last.content : last.content.map(part => part.text ?? "").join("");
+        if (text.startsWith("Delegated task results")) return failedOnce++ === 0 ? reviewFailure : reviewDone;
+        if (text.includes("hello") && JSON.stringify(context.messages).includes("Delegated task results")) throw new Error("Stale completion instructions");
+        return chat[Math.min(ci++, chat.length - 1)];
+      };
+      faux.setResponses(Array.from({ length: 50 }, () => dispatch));
+    }
+  `,
+  );
+  const workerEnv = { PI_CODING_AGENT_DIR: pixAgentDir(), PI_OFFLINE: "1" };
+  const workerOptions = { extensions: [extension], noSkills: true, noPromptTemplates: true };
+  t.mock.method(runtime as any, "startAgent", async (sessionPath?: string, rpc = runtime["rpc"]) =>
+    rpc.start(pixieWorkspace(), workerEnv, { ...workerOptions, sessionPath }),
+  );
+  await runtime.send({ text: source.text }, async () => ({
+    context: "canvas-1",
+    project,
+    session: { path: target.session },
+  }));
+  const task = runtime.tasks.list()[0]!;
+  current = snapshot(task.requestId, "idle");
+  await runtime["checkTasks"]();
+  const failed = runtime.tasks.get(task.id);
+  assert.equal(failed.notification, "pending");
+  assert.equal(failed.attempts, 1, "a transient failure is recorded once");
+  assert.ok(failed.retryAt! > Date.now(), "a transient failure backs off");
+  const hello = await runtime.send({ text: "hello" });
+  assert.equal(hello.projection.messages.filter((message) => message.role === "assistant").at(-1)!.text, "Hello!");
+  assert.ok(
+    !hello.entries.some((entry) => entry.customType === "pixie.task-delivered"),
+    "a failed turn cannot retire its event",
+  );
+  // Retry in the original conversation after backoff.
+  runtime.tasks.delivery(task.id, task.revision, "pending", Date.now() - 1);
+  await runtime["checkTasks"]();
+  assert.equal(runtime.tasks.get(task.id).notification, "delivered");
+  assert.ok(
+    automatic!.entries.some(
+      (entry) => entry.customType === "pixie.task-delivered" && JSON.stringify(entry.data).includes(task.id),
+    ),
+  );
+  assert.ok(automatic!.projection.messages.some((m) => m.text.includes("failed compatibility check")));
+});
+
+test("canvas_read counts user prompts and final replies across nodes", () => {
+  const entry = (id: string, parentId: string | null, role: string, content: string, stopReason?: string) => ({
+    type: "message",
+    id,
+    parentId,
+    timestamp: "",
+    message: { role, content, stopReason },
+  });
+  const entries = [
+    entry("u1", null, "user", "First request"),
+    entry("tool-call-1", "u1", "assistant", "Checking first…", "toolUse"),
+    entry("tool-result-1", "tool-call-1", "toolResult", "First tool log"),
+    entry("a1", "tool-result-1", "assistant", "First final reply", "stop"),
+    entry("u2", "a1", "user", "Second request"),
+    entry("tool-call-2", "u2", "assistant", "Checking second…", "toolUse"),
+    entry("tool-result-2", "tool-call-2", "toolResult", "Second tool log"),
+    entry("a2", "tool-result-2", "assistant", "Second final reply", "stop"),
+  ];
+  const page = { entries, hasEarlier: false };
+  const read = (leafId: string, limit: number) => {
+    const output = taskOutput(target.session, leafId, limit, page);
+    assert.ok("messages" in output && output.messages);
+    return { ids: output.messages.map((message) => message.entryId), hasEarlier: output.hasEarlier };
+  };
+  assert.deepEqual(read("a2", 4), { ids: ["u1", "a1", "u2", "a2"], hasEarlier: false });
+  assert.deepEqual(read("a2", 3), { ids: ["a1", "u2", "a2"], hasEarlier: true });
+  assert.deepEqual(read("tool-result-2", 4), { ids: ["u1", "a1", "u2"], hasEarlier: false });
+});
+
+test("background source turns gate both completion reviews and notifications until their own turn ends", async (t) => {
+  for (const completion of ["followUp", "notify"] as const) {
+    const f = setup(t);
+    const { task } = await f.journal.delegate({ ...command, completion }, source, target);
+    f.journal.observe(project, snapshot(task.requestId, "idle"));
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = join(f.file, `../home-multiworker-${completion}`);
+    saveSourceConversation();
+    const runtime = new PixieRuntime(
+      () => {},
+      () => ({}),
+    );
+    runtime["taskJournal"] = f.journal;
+    t.mock.method(runtime as any, "startMonitoring", () => {});
+    const sourceWorker = runtime["rpc"];
+    const sourceTurn = runtime["turn"](sourceWorker);
+    sourceTurn.sending = true;
+    sourceTurn.source = source;
+    runtime["rpc"] = runtime["createRpc"]();
+    let deliveries = 0;
+    t.mock.method(runtime as any, "runFollowUp", async (_content: string, events: string[]) => {
+      deliveries++;
+      recordDelivery(events);
+    });
+
+    await runtime["checkTasks"]();
+    assert.equal(deliveries, 0, `${completion} must wait for the background source turn`);
+    assert.equal(f.journal.get(task.id).notification, "pending");
+
+    sourceTurn.sending = false;
+    sourceTurn.source = undefined;
+    await runtime["checkTasks"]();
+    if (completion === "followUp") assert.equal(deliveries, 1);
+    assert.equal(f.journal.get(task.id).notification, "delivered");
+    await runtime["checkTasks"]();
+    assert.equal(deliveries, completion === "followUp" ? 1 : 0, `${completion} must deliver only once`);
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  }
+});
+
+test("an idle background source worker receives completion in place and remains resumable", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate({ ...command, completion: "notify" }, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "../home-held-source");
+  saveSourceConversation();
+  const sourcePath = join(pixieWorkspace(), "sessions", "source.jsonl");
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  t.mock.method(runtime as any, "startMonitoring", () => {});
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+  const sourceWorker = runtime["rpc"];
+  Object.defineProperty(sourceWorker, "running", { get: () => true });
+  const entries = readFileSync(sourcePath, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  let publishes = 0;
+  t.mock.method(sourceWorker, "request", async (input: { type: string; content?: string; events?: string[] }) => {
+    if (input.type === "get_state")
+      return {
+        sessionId: source.sessionId,
+        sessionFile: sourcePath,
+        model: { provider: "faux", id: "held" },
+        isStreaming: false,
+      };
+    if (input.type === "get_entries") return { entries, leafId: entries.at(-1)?.id ?? null };
+    if (input.type === "pixie.task.publish") {
+      publishes++;
+      const notice = {
+        type: "custom_message",
+        id: randomUUID(),
+        parentId: entries.at(-1)?.id ?? null,
+        timestamp: new Date().toISOString(),
+        customType: "pixie.task-notice",
+        content: input.content,
+        display: true,
+        details: { events: input.events },
+      };
+      entries.push(notice);
+      appendFileSync(sourcePath, JSON.stringify(notice) + "\n");
+      return {};
+    }
+    if (input.type === "prompt") {
+      const user = {
+        type: "message",
+        id: randomUUID(),
+        parentId: entries.at(-1)?.id ?? null,
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: "Continue after completion" },
+      };
+      const assistant = {
+        type: "message",
+        id: randomUUID(),
+        parentId: user.id,
+        timestamp: new Date().toISOString(),
+        message: { role: "assistant", content: "Continued without losing the notice", stopReason: "stop" },
+      };
+      entries.push(user, assistant);
+      appendFileSync(sourcePath, JSON.stringify(user) + "\n" + JSON.stringify(assistant) + "\n");
+      queueMicrotask(() => runtime["onWireEvent"](sourceWorker, { type: "agent_settled" }));
+      return {};
+    }
+    return {};
+  });
+  runtime["sessionWorkers"].set(canonicalPath(sourcePath), sourceWorker);
+  runtime["rpc"] = runtime["createRpc"]();
+
+  await runtime["checkTasks"]();
+  assert.equal(publishes, 1);
+  assert.equal(
+    runtime["background"],
+    undefined,
+    "the held worker must be reused instead of opening the transcript twice",
+  );
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+
+  const restored = await runtime.switchSession(sourcePath);
+  assert.equal(runtime["rpc"], sourceWorker);
+  assert.match(JSON.stringify(restored.entries), /Compatibility test failed/);
+  const continued = await runtime.send({ text: "Continue after completion", expectedSessionId: source.sessionId });
+  assert.match(JSON.stringify(continued.entries), /Continued without losing the notice/);
+  assert.match(JSON.stringify(continued.entries), /pixie.task-notice/);
+  assert.equal(publishes, 1);
+});
+
+test("public task results hide journal bookkeeping and reads honor a message limit", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  const brief = taskSummary(task);
+  assert.equal(brief.id, task.id);
+  assert.ok(!("key" in brief));
+  assert.ok(!("source" in brief));
+  assert.ok(!("instruction" in brief));
+  const details = taskDetails(task);
+  assert.equal(details.source.text, source.text);
+  assert.ok(!("sessionFile" in details.source));
+  assert.ok(!("requestId" in details));
+  let readLimit: Parameters<PixieTaskHost["read"]>[2];
+  f.host.read = async (_target, _leaf, limit) => {
+    readLimit = limit;
+    return { messages: [] };
+  };
+  await f.journal.read(task.id, 7);
+  assert.equal(readLimit, 7);
+  f.host.read = async () => {
+    throw new Error("host disconnected");
+  };
+  const offline = await f.journal.read(task.id, 7);
+  assert.equal(offline.task.purpose, command.purpose);
+  assert.deepEqual(offline.output, { unavailable: "host disconnected" });
+  await assert.rejects(f.journal.read("missing"), /Unknown delegation task ID/);
+  const event = JSON.stringify(taskResult(task, offline.output));
+  assert.match(event, /host disconnected/);
+  assert.ok(!event.includes(source.text));
+  assert.ok(!event.includes(task.key));
+});

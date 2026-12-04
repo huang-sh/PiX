@@ -18,21 +18,43 @@ describe("image preview", () => {
     mounted.push(mount(ImagePreview, { attachTo: document.body, global: { plugins: [i18n] } }));
   });
   afterEach(() => {
-    mounted.splice(0).reverse().forEach((wrapper) => wrapper.unmount());
+    mounted
+      .splice(0)
+      .reverse()
+      .forEach((wrapper) => wrapper.unmount());
     vi.unstubAllGlobals();
   });
 
   it("fetches only visible thumbnails, caches them across mounts, and reads the original on click", async () => {
     let visible!: IntersectionObserverCallback;
     const disconnect = vi.fn();
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback: IntersectionObserverCallback) { visible = callback; }
-      observe() {} disconnect = disconnect;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          visible = callback;
+        }
+        observe() {}
+        disconnect = disconnect;
+      },
+    );
+    const reference = {
+      type: "image" as const,
+      mimeType: "image/png",
+      reference: { session: "visible.jsonl", entryId: "u", index: 0 },
+    };
+    const invoke = vi
+      .mocked(window.pix!.invoke)
+      .mockReset()
+      .mockImplementation(async (_route, input) => ({
+        ...image,
+        data: (input as { thumbnail: boolean }).thumbnail ? "dGh1bWI=" : image.data,
+      }));
+    const thumbnails = mount(MessageImages, {
+      props: { images: [reference] },
+      attachTo: document.body,
+      global: { plugins: [i18n] },
     });
-    const reference = { type: "image" as const, mimeType: "image/png", reference: { session: "visible.jsonl", entryId: "u", index: 0 } };
-    const invoke = vi.mocked(window.pix!.invoke).mockReset().mockImplementation(async (_route, input) =>
-      ({ ...image, data: (input as { thumbnail: boolean }).thumbnail ? "dGh1bWI=" : image.data }));
-    const thumbnails = mount(MessageImages, { props: { images: [reference] }, attachTo: document.body, global: { plugins: [i18n] } });
     mounted.push(thumbnails);
     expect(invoke).not.toHaveBeenCalled();
     expect(thumbnails.find("img").exists()).toBe(false);
@@ -41,51 +63,85 @@ describe("image preview", () => {
     expect(invoke).toHaveBeenCalledExactlyOnceWith("session.image", { ...reference.reference, thumbnail: true });
     expect(thumbnails.get("img").attributes("src")).toBe("data:image/png;base64,dGh1bWI=");
     expect(disconnect).toHaveBeenCalled();
-    await thumbnails.get("button").trigger("click"); await flushPromises();
+    await thumbnails.get("button").trigger("click");
+    await flushPromises();
     expect(invoke).toHaveBeenLastCalledWith("session.image", { ...reference.reference, thumbnail: false });
-    expect(document.querySelector("[data-image-preview] img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(document.querySelector("[data-image-preview] img")?.getAttribute("src")).toBe(
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
     useLayoutStore().imagePreview = undefined;
     thumbnails.unmount();
-    const again = mount(MessageImages, { props: { images: [reference] }, global: { plugins: [i18n] } }); mounted.push(again);
+    const again = mount(MessageImages, { props: { images: [reference] }, global: { plugins: [i18n] } });
+    mounted.push(again);
     visible([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
     await flushPromises();
-    await again.get("button").trigger("click"); await flushPromises();
+    await again.get("button").trigger("click");
+    await flushPromises();
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
   it("closing a preview during loading cannot reopen it when the original arrives", async () => {
     let finish!: (value: typeof image) => void;
-    vi.mocked(window.pix!.invoke).mockReset().mockImplementation((_route, input) =>
-      (input as { thumbnail: boolean }).thumbnail ? Promise.resolve(image) : new Promise(resolve => { finish = resolve; }));
-    const preview = useLayoutStore().previewImage({ type: "image", mimeType: "image/png",
-      reference: { session: "slow.jsonl", entryId: "u", index: 0 } }, "slow");
+    vi.mocked(window.pix!.invoke)
+      .mockReset()
+      .mockImplementation((_route, input) =>
+        (input as { thumbnail: boolean }).thumbnail
+          ? Promise.resolve(image)
+          : new Promise((resolve) => {
+              finish = resolve;
+            }),
+      );
+    const preview = useLayoutStore().previewImage(
+      { type: "image", mimeType: "image/png", reference: { session: "slow.jsonl", entryId: "u", index: 0 } },
+      "slow",
+    );
     await flushPromises();
     expect(document.querySelector("[data-image-preview] [role=status]")).not.toBeNull();
     useLayoutStore().imagePreview = undefined;
-    finish(image); await preview; await flushPromises();
+    finish(image);
+    await preview;
+    await flushPromises();
     expect(useLayoutStore().imagePreview).toBeUndefined();
     expect(document.querySelector("[data-image-preview]")).toBeNull();
   });
 
   it("resumes lazy observation when a cached branch history becomes active again", async () => {
     const callbacks: IntersectionObserverCallback[] = [];
-    const observe = vi.fn(), disconnect = vi.fn();
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback: IntersectionObserverCallback) { callbacks.push(callback); }
-      observe = observe; disconnect = disconnect;
-    });
+    const observe = vi.fn(),
+      disconnect = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          callbacks.push(callback);
+        }
+        observe = observe;
+        disconnect = disconnect;
+      },
+    );
     const shown = ref(true);
-    const reference = { type: "image" as const, mimeType: "image/png", reference: { session: "kept.jsonl", entryId: "u", index: 0 } };
+    const reference = {
+      type: "image" as const,
+      mimeType: "image/png",
+      reference: { session: "kept.jsonl", entryId: "u", index: 0 },
+    };
     const invoke = vi.mocked(window.pix!.invoke).mockReset().mockResolvedValue(image);
-    const host = mount(defineComponent({ components: { MessageImages }, setup: () => ({ shown, reference }),
-      template: '<KeepAlive><MessageImages v-if="shown" :images="[reference]" /></KeepAlive>' }),
-    { attachTo: document.body, global: { plugins: [i18n] } });
+    const host = mount(
+      defineComponent({
+        components: { MessageImages },
+        setup: () => ({ shown, reference }),
+        template: '<KeepAlive><MessageImages v-if="shown" :images="[reference]" /></KeepAlive>',
+      }),
+      { attachTo: document.body, global: { plugins: [i18n] } },
+    );
     mounted.push(host);
     await flushPromises();
     expect(invoke).not.toHaveBeenCalled();
-    shown.value = false; await flushPromises();
+    shown.value = false;
+    await flushPromises();
     const count = observe.mock.calls.length;
-    shown.value = true; await flushPromises();
+    shown.value = true;
+    await flushPromises();
     expect(observe.mock.calls.length).toBeGreaterThan(count);
     expect(observe.mock.lastCall![0].isConnected).toBe(true);
     callbacks.at(-1)!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
@@ -95,18 +151,28 @@ describe("image preview", () => {
   });
 
   it("opens a full preview, toggles original size and closes with Escape or the backdrop", async () => {
-    const thumbnails = mount(MessageImages, { props: { images: [image] }, attachTo: document.body, global: { plugins: [i18n] } });
+    const thumbnails = mount(MessageImages, {
+      props: { images: [image] },
+      attachTo: document.body,
+      global: { plugins: [i18n] },
+    });
     mounted.push(thumbnails);
     const trigger = thumbnails.get("button");
     (trigger.element as HTMLButtonElement).focus();
     await trigger.trigger("click");
-    await vi.waitFor(() => expect(document.querySelector("[data-image-preview] img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo="));
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-image-preview] img")?.getAttribute("src")).toBe(
+        "data:image/png;base64,iVBORw0KGgo=",
+      ),
+    );
     const zoom = document.querySelector<HTMLButtonElement>("[data-image-preview-zoom]")!;
     zoom.click();
     await flushPromises();
     expect(zoom.getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector(".image-viewer-stage.is-zoomed")).not.toBeNull();
-    document.querySelector("[data-image-preview]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    document
+      .querySelector("[data-image-preview]")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await vi.waitFor(() => expect(document.querySelector("[data-image-preview]")).toBeNull());
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger.element));
 
@@ -130,8 +196,17 @@ describe("image preview", () => {
     const onSubmit = vi.fn().mockResolvedValue(true);
     const model = { provider: "local", id: "vision", input: ["text", "image"] as ("text" | "image")[] };
     const composer = mount(PromptComposer, {
-      props: { runnable: true, model, models: [model], thinkingLevel: "off", onModel: vi.fn(), onThinking: vi.fn(), onSubmit },
-      attachTo: document.body, global: { plugins: [i18n] },
+      props: {
+        runnable: true,
+        model,
+        models: [model],
+        thinkingLevel: "off",
+        onModel: vi.fn(),
+        onThinking: vi.fn(),
+        onSubmit,
+      },
+      attachTo: document.body,
+      global: { plugins: [i18n] },
     });
     mounted.push(composer);
     await composer.get("textarea").setValue("Keep this text");

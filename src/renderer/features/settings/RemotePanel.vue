@@ -3,40 +3,33 @@ import { onMounted, ref } from "vue";
 import { MonitorUp } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { desktop } from "../../api";
-import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
 import Button from "../../components/ui/Button.vue";
 import SettingRow from "./SettingRow.vue";
 
-interface DeployedWorkspace {
-  id: string;
-  kind: "ssh" | "wsl";
-  target: string;
-  path: string;
-  connected: boolean;
-  pushedProviders: string[];
-}
+import type { DeployedWorkspace } from "../../../shared/desktop-routes";
 
 const { t } = useI18n();
-const layout = useLayoutStore();
+const notice = useNoticeStore();
 const deployed = ref<DeployedWorkspace[]>([]);
 const revoking = ref("");
 
 async function refresh() {
   try {
-    deployed.value = await desktop.invoke<DeployedWorkspace[]>("remote.deployed");
+    deployed.value = await desktop.invoke("remote.deployed");
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
 async function revoke(row: DeployedWorkspace) {
   revoking.value = row.id;
   try {
-    const result = await desktop.invoke<{ revoked: string[] }>("remote.revoke", { id: row.id });
-    layout.showNotice(t("settings.remote.revoked", { n: result.revoked.length }));
+    const result = await desktop.invoke("remote.revoke", { id: row.id });
+    notice.showNotice(t("settings.remote.revoked", { n: result.revoked.length }));
     await refresh();
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   } finally {
     revoking.value = "";
   }
@@ -89,3 +82,56 @@ onMounted(refresh);
     </section>
   </div>
 </template>
+
+<style scoped>
+.remote-subheading {
+  margin: 0;
+  padding: 16px 18px 4px;
+  color: var(--text);
+}
+.remote-hint {
+  margin: 0;
+  padding: 10px 18px 16px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.remote-deployed-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+}
+.remote-deployed-row > svg {
+  flex: none;
+  color: var(--muted);
+}
+.remote-deployed-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.remote-deployed-path {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-deployed-state {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.remote-deployed-state[data-connected="true"] {
+  color: var(--accent-strong);
+}
+.remote-deployed-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+</style>

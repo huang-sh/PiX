@@ -6,6 +6,7 @@ out/
 out-test/
 server/dist/
 server/skills/
+server/pixie-skills/
 server/LICENSE
 release/
 /.pix-installed-*/
@@ -14,9 +15,17 @@ release/
 # Test artifacts (screenshots, logs, reports)
 artifacts/
 
+# Local scratch output (dumps, recordings, installers)
+/output/
+
 # Pi agent session data (test/workspace/.pi/settings.json is a tracked fixture)
 /.pi/
+/.pix/summaries/
+/.pix/memory/
+/.pix/usage/
 test/workspace/.pi/sessions/
+# Session history and project memory a test run leaves in the workspace fixture.
+test/workspace/.pix/
 
 # Workspace fixture dirt: install-fixtures.mjs intentionally leaves
 # src/example.ts modified and src/new-file.ts untracked in the nested repo.

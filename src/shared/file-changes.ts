@@ -14,11 +14,17 @@ export interface FileChange {
 export function fileChange(entry: RawSessionEntry): FileChange | undefined {
   if (entry.type !== "custom" || entry.customType !== FILE_CHANGE_CUSTOM_TYPE) return;
   const data = entry.data as FileChange | undefined;
-  if (!data || typeof data.path !== "string" || !data.path ||
-      typeof data.ref !== "string" || !/^[a-f0-9-]{36}$/.test(data.ref) ||
-      !["added", "modified", "deleted", "unchanged"].includes(data.status) ||
-      ![data.added, data.removed].every(n => n === null || (Number.isSafeInteger(n) && n! >= 0)) ||
-      (data.reason !== undefined && !["binary", "large", "unavailable", "conflict"].includes(data.reason))) return;
+  if (
+    !data ||
+    typeof data.path !== "string" ||
+    !data.path ||
+    typeof data.ref !== "string" ||
+    !/^[a-f0-9-]{36}$/.test(data.ref) ||
+    !["added", "modified", "deleted", "unchanged"].includes(data.status) ||
+    ![data.added, data.removed].every((n) => n === null || (Number.isSafeInteger(n) && n! >= 0)) ||
+    (data.reason !== undefined && !["binary", "large", "unavailable", "conflict"].includes(data.reason))
+  )
+    return;
   return data;
 }
 
@@ -28,5 +34,7 @@ export function turnFileChanges(entries: RawSessionEntry[]): FileChange[] {
     const change = fileChange(entry);
     if (change) files.set(change.path, change);
   }
-  return [...files.values()].filter(change => change.status !== "unchanged").sort((a, b) => a.path.localeCompare(b.path));
+  return [...files.values()]
+    .filter((change) => change.status !== "unchanged")
+    .sort((a, b) => a.path.localeCompare(b.path));
 }

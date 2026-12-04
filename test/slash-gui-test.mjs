@@ -1,103 +1,65 @@
+import { launchElectron } from "./lib/gui-electron.mjs";
 // Focused GUI check for the composer slash menu: opens the graph draft node,
 // types a pending "/query", and verifies listing, keyboard selection, dynamic
 // prompt-template commands, and builtin dispatch against the real renderer.
-import { spawn } from "node:child_process";
+import { Cdp } from "./lib/gui-cdp.mjs";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { electronBinary } from "./lib/electron-binary.mjs";
+import { createGuiWorkspace } from "./lib/gui-workspace.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const artifacts = join(root, "artifacts");
 const testHome = join(artifacts, "gui-home-slash");
+const project = createGuiWorkspace(root, testHome);
 const electron = process.env.ELECTRON_BINARY ?? electronBinary(root);
 if (!existsSync(electron)) throw new Error("Electron binary not found");
 mkdirSync(join(testHome, ".pix", "agent", "prompts"), { recursive: true });
 mkdirSync(join(testHome, ".pix", "agent", "extensions"), { recursive: true });
 mkdirSync(join(testHome, ".pix", "agent", "skills", "slash-check"), { recursive: true });
-writeFileSync(join(testHome, ".pix", "agent", "skills", "slash-check", "SKILL.md"),
-  "---\nname: slash-check\ndescription: Slash GUI test skill\n---\nReply with a short greeting.\n");
-writeFileSync(join(testHome, ".pix", "agent", "extensions", "slash-check.ts"), `
+writeFileSync(
+  join(testHome, ".pix", "agent", "skills", "slash-check", "SKILL.md"),
+  "---\nname: slash-check\ndescription: Slash GUI test skill\n---\nReply with a short greeting.\n",
+);
+writeFileSync(
+  join(testHome, ".pix", "agent", "extensions", "slash-check.ts"),
+  `
 export default function(pi) {
   pi.registerCommand("slash-check", { description: "Test notification output",
     handler: (_args, ctx) => ctx.ui.notify("Slash command result\\nSecond line", "info") });
   pi.registerCommand("slash-failure", { description: "Test command error",
     handler: () => { throw new Error("Slash command failure"); } });
 }
-`);
+`,
+);
 mkdirSync(join(testHome, ".pix"), { recursive: true });
 writeFileSync(
   join(testHome, ".pix", "agent", "settings.json"),
-  JSON.stringify({ defaultProjectTrust: "always" }),
+  // Without credentials the background conversation summary cannot resolve the
+  // session's model, and reports that as an error toast that never expires.
+  // The chat section reads its own command's toast, so the summary stays out of the corner.
+  JSON.stringify({ defaultProjectTrust: "always", conversationArchive: { enabled: false } }),
 );
 // A global prompt template: selecting it must insert "/review " for arguments
 // and show its argument-hint in the menu.
 writeFileSync(
   join(testHome, ".pix", "agent", "prompts", "review.md"),
-  ['---', 'description: Review the changes', 'argument-hint: "<file>"', '---', '', 'Review $ARGUMENTS', ''].join("\n"),
+  ["---", "description: Review the changes", 'argument-hint: "<file>"', "---", "", "Review $ARGUMENTS", ""].join("\n"),
 );
-writeFileSync(
-  join(testHome, ".pix", "gui.settings.json"),
-  JSON.stringify({ openLastSessionOnStartup: true }),
-);
+writeFileSync(join(testHome, ".pix", "gui.settings.json"), JSON.stringify({ openLastSessionOnStartup: true }));
 
 const port = 9900 + Math.floor(Math.random() * 90);
-const args = [
-  "--no-sandbox",
-  "--disable-gpu",
-  `--user-data-dir=${join(testHome, "electron")}`,
-  `--remote-debugging-port=${port}`,
-  root,
-];
-const child = spawn(electron, args, {
+const { child, stop } = launchElectron(root, {
+  binary: electron,
+  userDataDir: join(testHome, "electron"),
+  port,
   cwd: root,
-  env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: join(root, "test", "workspace") },
+  env: { ...process.env, PIX_HOME: testHome, PIX_PROJECT: project },
   windowsHide: true,
 });
 let stderr = "";
 child.stderr.on("data", (chunk) => (stderr += String(chunk)));
-
-class Cdp {
-  constructor(url) {
-    this.socket = new WebSocket(url);
-    this.id = 0;
-    this.pending = new Map();
-  }
-  async open() {
-    await new Promise((resolve, reject) => {
-      this.socket.addEventListener("open", resolve, { once: true });
-      this.socket.addEventListener("error", reject, { once: true });
-    });
-    this.socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      const pending = this.pending.get(message.id);
-      if (!pending) return;
-      this.pending.delete(message.id);
-      message.error ? pending.reject(new Error(message.error.message)) : pending.resolve(message.result);
-    });
-  }
-  send(method, params = {}) {
-    const id = ++this.id;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.socket.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  async evaluate(expression) {
-    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
-    if (result.exceptionDetails)
-      throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    return result.result?.value;
-  }
-  async close() {
-    if (this.socket.readyState >= WebSocket.CLOSING) return;
-    await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 500);
-      this.socket.addEventListener("close", () => { clearTimeout(timeout); resolve(); }, { once: true });
-      this.socket.close();
-    });
-  }
-}
 
 async function retry(fn, attempts = 100, delay = 150) {
   let error;
@@ -124,6 +86,10 @@ try {
   await cdp.open();
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
+  // The remounted composer reopens its menu from a focus event, and Chromium delivers
+  // none to a window without the system focus. An emulated focused page keeps the check
+  // independent of whatever the desktop is doing.
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
   await retry(async () => {
     const ready = await cdp.evaluate(
@@ -151,7 +117,9 @@ try {
     })()`);
   };
   const key = (event) =>
-    cdp.evaluate(`document.querySelector('.draft-node textarea').dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify(event)}))`);
+    cdp.evaluate(
+      `document.querySelector('.draft-node textarea').dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify(event)}))`,
+    );
 
   // "/" opens the menu; agent commands arrive asynchronously, so retry until
   // the global prompt template shows up next to the builtins.
@@ -170,13 +138,14 @@ try {
   });
   await cdp.evaluate("document.querySelector('.draft-node textarea').focus()");
   // The graph centers a newly opened draft with a 280 ms animation.
-  await new Promise(resolve => setTimeout(resolve, 500));
+  await new Promise((resolve) => setTimeout(resolve, 500));
   const menuShot = await cdp.send("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(artifacts, "gui-slash-menu.png"), Buffer.from(menuShot.data, "base64"));
 
   // Move the live graph anchor without typing again: stale DOMRect snapshots
   // used to leave the menu offscreen after panning or resizing the workbench.
-  const placeAnchor = (left, top) => cdp.evaluate(`(() => {
+  const placeAnchor = (left, top) =>
+    cdp.evaluate(`(() => {
     const editor = document.querySelector('.draft-node textarea');
     const pane = editor.closest('.vue-flow__transformationpane');
     window.__slashPaneStyle ??= pane.getAttribute('style');
@@ -186,8 +155,9 @@ try {
     matrix.f += (${top}) - rect.top;
     pane.style.transform = matrix.toString();
   })()`);
-  const checkBounds = (side) => retry(async () => {
-    const value = await cdp.evaluate(`(() => {
+  const checkBounds = (side) =>
+    retry(async () => {
+      const value = await cdp.evaluate(`(() => {
       const menu = document.querySelector('.slash-menu');
       const rect = menu.getBoundingClientRect();
       const anchor = document.querySelector('.draft-node textarea').getBoundingClientRect();
@@ -197,19 +167,32 @@ try {
           : Math.abs(rect.top - 6 - anchor.bottom) < 2,
         focus: document.activeElement === document.querySelector('.draft-node textarea') };
     })()`);
-    if (value.left < 7 || value.top < 7 || value.right > value.width - 7 || value.bottom > value.height - 7
-      || !value.follows || !value.focus || (side && value.side !== side)) throw new Error(JSON.stringify(value));
-    return true;
+      if (
+        value.left < 7 ||
+        value.top < 7 ||
+        value.right > value.width - 7 ||
+        value.bottom > value.height - 7 ||
+        !value.follows ||
+        !value.focus ||
+        (side && value.side !== side)
+      )
+        throw new Error(JSON.stringify(value));
+      return true;
+    });
+  await placeAnchor("innerWidth - 90", "innerHeight - 110");
+  results.rightEdgeClamped = await checkBounds("top");
+  await placeAnchor("20", "40");
+  results.topEdgeFlipsAndFollowsPan = await checkBounds("bottom");
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 720,
+    height: 360,
+    deviceScaleFactor: 1,
+    mobile: false,
   });
-  await placeAnchor('innerWidth - 90', 'innerHeight - 110');
-  results.rightEdgeClamped = await checkBounds('top');
-  await placeAnchor('20', '40');
-  results.topEdgeFlipsAndFollowsPan = await checkBounds('bottom');
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 720, height: 360, deviceScaleFactor: 1, mobile: false });
-  results.followsViewportResize = await checkBounds('bottom');
-  await placeAnchor('innerWidth - 90', 'innerHeight - 110');
+  results.followsViewportResize = await checkBounds("bottom");
+  await placeAnchor("innerWidth - 90", "innerHeight - 110");
   results.smallViewportClamped = await checkBounds();
-  await key({ key: 'ArrowUp', bubbles: true });
+  await key({ key: "ArrowUp", bubbles: true });
   results.lastOptionScrollsIntoView = await retry(async () => {
     const visible = await cdp.evaluate(`(() => {
       const item = document.querySelector('.slash-item:last-child');
@@ -218,14 +201,16 @@ try {
       return { selected: item.getAttribute('aria-selected'), top: rect.top, bottom: rect.bottom,
         scrollTop: scroll.top, scrollBottom: scroll.bottom };
     })()`);
-    if (visible.selected !== 'true' || visible.top < visible.scrollTop - 1 || visible.bottom > visible.scrollBottom + 1)
-      throw new Error('Last command is clipped: ' + JSON.stringify(visible));
+    if (visible.selected !== "true" || visible.top < visible.scrollTop - 1 || visible.bottom > visible.scrollBottom + 1)
+      throw new Error("Last command is clipped: " + JSON.stringify(visible));
     return true;
   });
-  const boundaryShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
-  writeFileSync(join(artifacts, 'gui-slash-boundary.png'), Buffer.from(boundaryShot.data, 'base64'));
-  await cdp.send('Emulation.clearDeviceMetricsOverride');
-  await cdp.evaluate(`document.querySelector('.vue-flow__transformationpane').setAttribute('style', window.__slashPaneStyle)`);
+  const boundaryShot = await cdp.send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(artifacts, "gui-slash-boundary.png"), Buffer.from(boundaryShot.data, "base64"));
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+  await cdp.evaluate(
+    `document.querySelector('.vue-flow__transformationpane').setAttribute('style', window.__slashPaneStyle)`,
+  );
 
   // Escape closes, and typing reopens.
   await key({ key: "Escape", bubbles: true });
@@ -245,7 +230,8 @@ try {
       const editor = document.querySelector('.draft-node textarea');
       return { value: editor.value, caret: editor.selectionStart, menu: Boolean(document.querySelector('.slash-menu')) };
     })()`);
-    if (value.value !== "/review " || value.caret !== "/review ".length || value.menu) throw new Error(JSON.stringify(value));
+    if (value.value !== "/review " || value.caret !== "/review ".length || value.menu)
+      throw new Error(JSON.stringify(value));
     return true;
   });
   const insertShot = await cdp.send("Page.captureScreenshot", { format: "png" });
@@ -258,49 +244,67 @@ try {
     if (!(await cdp.evaluate("Boolean(document.querySelector('.branch-panel textarea'))")))
       throw new Error("Chat composer did not open");
   });
-  const chatType = text => cdp.evaluate(`(() => {
+  const chatType = (text) =>
+    cdp.evaluate(`(() => {
     const editor = document.querySelector('.branch-panel textarea');
     editor.value = ${JSON.stringify(text)};
     editor.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  const chatEnter = () => cdp.evaluate(`document.querySelector('.branch-panel textarea')
+  const chatEnter = () =>
+    cdp.evaluate(`document.querySelector('.branch-panel textarea')
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
-  await chatType('/');
+  await chatType("/");
   await retry(async () => {
     const names = await cdp.evaluate(`Array.from(document.querySelectorAll('.slash-name')).map(e => e.textContent)`);
-    if (names[1] !== '/model' || !names.includes('/compact') || !names.includes('/slash-check'))
-      throw new Error('Bare slash is missing builtins or extensions: ' + JSON.stringify(names));
+    if (names[1] !== "/model" || !names.includes("/compact") || !names.includes("/slash-check"))
+      throw new Error("Bare slash is missing builtins or extensions: " + JSON.stringify(names));
   });
   results.chatBareSlashIncludesBuiltins = true;
-  for (const name of ['review', 'skill:slash-check', 'slash-check', 'model']) {
-    await chatType('/' + name);
+  for (const name of ["review", "skill:slash-check", "slash-check", "model"]) {
+    await chatType("/" + name);
     await retry(async () => {
-      if (!(await cdp.evaluate(`Array.from(document.querySelectorAll('.slash-name')).some(e => e.textContent === ${JSON.stringify('/' + name)})`)))
-        throw new Error('Chat slash command missing: ' + name);
+      if (
+        !(await cdp.evaluate(
+          `Array.from(document.querySelectorAll('.slash-name')).some(e => e.textContent === ${JSON.stringify("/" + name)})`,
+        ))
+      )
+        throw new Error("Chat slash command missing: " + name);
     });
   }
   results.chatListsAllCommandSources = true;
-  for (const [name, output] of [['slash-check', 'Slash command result'], ['slash-failure', 'Slash command failure']]) {
-    await chatType('/' + name + ' ');
+  for (const [name, output] of [
+    ["slash-check", "Slash command result"],
+    ["slash-failure", "Slash command failure"],
+  ]) {
+    await chatType("/" + name + " ");
     await chatEnter();
     await retry(async () => {
       if (!(await cdp.evaluate(`document.querySelector('.toast')?.textContent.includes(${JSON.stringify(output)})`)))
-        throw new Error('Slash output missing: ' + name + ' ' + JSON.stringify(await cdp.evaluate(`({ toast: document.querySelector('.toast')?.textContent, text: document.querySelector('.branch-panel textarea')?.value, disabled: document.querySelector('.branch-panel .composer-submit')?.disabled, runs: window.__pixTest.state().current?.graph?.runs })`)));
+        throw new Error(
+          "Slash output missing: " +
+            name +
+            " " +
+            JSON.stringify(
+              await cdp.evaluate(
+                `({ toast: document.querySelector('.toast')?.textContent, text: document.querySelector('.branch-panel textarea')?.value, disabled: document.querySelector('.branch-panel .composer-submit')?.disabled, runs: window.__pixTest.state().current?.graph?.runs })`,
+              ),
+            ),
+        );
     });
   }
   results.chatShowsExtensionResultsAndErrors = true;
-  await chatType('/session ');
+  await chatType("/session ");
   await cdp.evaluate("document.querySelector('.branch-panel .composer-submit').click()");
   await retry(async () => {
     if (!(await cdp.evaluate("window.__pixTest.state().contentSection === 'output'")))
-      throw new Error('Chat send button did not execute builtin /session');
+      throw new Error("Chat send button did not execute builtin /session");
   });
   results.chatSendDispatchesBuiltin = true;
-  await chatType('/compact');
+  await chatType("/compact");
   await chatEnter();
   await retry(async () => {
     if (!(await cdp.evaluate("Boolean(document.querySelector('[data-compact-dialog] input'))")))
-      throw new Error('Compact did not open an in-app dialog');
+      throw new Error("Compact did not open an in-app dialog");
   });
   await cdp.evaluate("document.querySelector('[data-compact-dialog] button[type=button]').click()");
   results.compactUsesAppDialog = true;
@@ -317,13 +321,14 @@ try {
   });
   await key({ key: "Enter", bubbles: true });
   results.builtinDispatches = await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page'))"))) throw new Error("settings screen did not open");
+    if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page'))")))
+      throw new Error("settings screen did not open");
     return true;
   });
 
   await cdp.close();
 } finally {
-  child.kill();
+  await stop();
 }
 const failed = Object.entries(results).filter(([, ok]) => !ok);
 console.log(JSON.stringify(results, null, 2));

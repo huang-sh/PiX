@@ -4,24 +4,21 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MainController } from "../out-test/src/main/controller.js";
-import { WslHostClient } from "../out-test/src/main/wsl-host-client.js";
+import { MainController } from "../out-test/src/core/controller.js";
+import { HostContext } from "../out-test/src/core/host-context.js";
+import { RemoteHostClient } from "../out-test/src/core/remote/remote-host-client.js";
 
 if (process.platform !== "win32") {
   console.error("test:wsl requires Windows: it drives a WSL distribution through wsl.exe.");
   process.exit(1);
 }
 
-const distributions = await WslHostClient.distributions();
+const distributions = await RemoteHostClient.distributions();
 const distro = process.env.PIX_WSL_DISTRO || distributions[0]?.name;
 if (!distro) throw new Error("No WSL distribution is installed");
 const runWsl = (...args) =>
   new Promise((accept, reject) => {
-    const child = spawn(
-      "wsl.exe",
-      ["-d", distro, "--exec", ...args],
-      { windowsHide: true },
-    );
+    const child = spawn("wsl.exe", ["-d", distro, "--exec", ...args], { windowsHide: true });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");
@@ -30,9 +27,7 @@ const runWsl = (...args) =>
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.once("error", reject);
     child.once("exit", (code) =>
-      code === 0
-        ? accept(stdout.trim())
-        : reject(new Error(`WSL command failed: ${stderr.trim()}`)),
+      code === 0 ? accept(stdout.trim()) : reject(new Error(`WSL command failed: ${stderr.trim()}`)),
     );
   });
 
@@ -43,17 +38,19 @@ const localProject = fileURLToPath(new URL("../test/workspace", import.meta.url)
 const platform = {
   async pickProject() {},
   async pickSession() {},
-  async confirm() { return true; },
+  async confirm() {
+    return true;
+  },
   async openExternal() {},
   quit() {},
 };
-const controller = new MainController(localProject, platform);
+const controller = new MainController(localProject, platform, new HostContext(platform));
 try {
   const connected = await controller.invoke("wsl.connect", { distro, cwd });
   assert.deepEqual(connected.project.remote, { kind: "wsl", distro });
-  assert.equal(controller.wsl.hello.platform, "linux");
-  assert.equal(controller.wsl.hello.cwd, cwd);
-  const hello = controller.wsl.hello;
+  assert.equal(controller.remoteClient.hello.platform, "linux");
+  assert.equal(controller.remoteClient.hello.cwd, cwd);
+  const hello = controller.remoteClient.hello;
 
   await controller.invoke("workspace.write", {
     path: "hello.txt",
@@ -97,7 +94,7 @@ try {
   assert.equal(bundled.scope, "builtin");
   assert.equal(bundled.editable, false);
   assert.match(bundled.path, /skills\/zotero-cli\/SKILL\.md$/);
-  const disconnected = await controller.invoke("wsl.disconnect");
+  const disconnected = await controller.invoke("remote.disconnect");
   assert.equal(disconnected.project.path, localProject);
   assert.equal(disconnected.project.remote, undefined);
   assert.equal(disconnected.projects.find((project) => project.id.startsWith("wsl:"))?.connected, false);
@@ -107,17 +104,22 @@ try {
       distro,
       host: hello,
       workspace: cwd,
-      checks: ["controller", "websocket", "workspace", "shell", "pi-session", "session-rename", "project-session-create", "bundled-skills", "connection-state", "disconnect"],
+      checks: [
+        "controller",
+        "websocket",
+        "workspace",
+        "shell",
+        "pi-session",
+        "session-rename",
+        "project-session-create",
+        "bundled-skills",
+        "connection-state",
+        "disconnect",
+      ],
     })}\n`,
   );
 } finally {
   controller.dispose();
-  await runWsl(
-    "sh",
-    "-lc",
-    'case "$1" in /tmp/pix-wsl-test-*) rm -rf -- "$1" ;; *) exit 2 ;; esac',
-    "sh",
-    cwd,
-  );
+  await runWsl("sh", "-lc", 'case "$1" in /tmp/pix-wsl-test-*) rm -rf -- "$1" ;; *) exit 2 ;; esac', "sh", cwd);
   rmSync(localHome, { recursive: true, force: true });
 }

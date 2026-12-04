@@ -12,19 +12,26 @@ export function sessionImageUrl(image: SessionImage, thumbnail = false): Promise
   const key = JSON.stringify([image.reference, thumbnail]);
   const existing = cache.get(key);
   if (existing) {
-    cache.delete(key); cache.set(key, existing);
+    cache.delete(key);
+    cache.set(key, existing);
     return existing.promise;
   }
   const item = { bytes: 0, promise: Promise.resolve("") };
-  item.promise = desktop.invoke<PromptImage>("session.image", { ...image.reference, thumbnail }).then(result => {
-    const url = imageDataUrl(result);
-    if (cache.get(key) === item) {
-      item.bytes = url.length * 2;
-      cacheBytes += item.bytes;
-      trimCache();
-    }
-    return url;
-  }).catch(error => { if (cache.get(key) === item) cache.delete(key); throw error; });
+  item.promise = desktop
+    .invoke("session.image", { ...image.reference, thumbnail })
+    .then((result) => {
+      const url = imageDataUrl(result);
+      if (cache.get(key) === item) {
+        item.bytes = url.length * 2;
+        cacheBytes += item.bytes;
+        trimCache();
+      }
+      return url;
+    })
+    .catch((error) => {
+      if (cache.get(key) === item) cache.delete(key);
+      throw error;
+    });
   cache.set(key, item);
   trimCache();
   return item.promise;

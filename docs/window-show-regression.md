@@ -14,11 +14,11 @@ electron 44.4.0 起的 Windows 回归：**`show: false` 且带 `titleBarOverlay`
 
 版本二分（同代码同构建，仅换 electron）——引入点为 **44.4.0**，且 44.3.0 与 44.4.0 用同一 Chromium 却行为相反，说明回归在 Electron 自身补丁而非 Chromium；44.4.0 中把 WCO 几何改动 [#53639](https://github.com/electron/electron/pull/53639) 回移的 [#53812](https://github.com/electron/electron/pull/53812) 即触发点。
 
-| electron | Chromium | ready-to-show |
-|---|---|---|
-| 44.1.1 / 44.2.0 / 44.3.0 | .65 / .76 / .78 | ✅ 触发 |
+| electron                          | Chromium                | ready-to-show                              |
+| --------------------------------- | ----------------------- | ------------------------------------------ |
+| 44.1.1 / 44.2.0 / 44.3.0          | .65 / .76 / .78         | ✅ 触发                                    |
 | 44.4.0 / 44.4.1 / 44.4.2 / 44.4.3 | .78 / .78 / .130 / .130 | ❌ 不触发（去掉 `titleBarOverlay` 即恢复） |
-| 44.4.4 | .130 | ✅ 触发（上游修复） |
+| 44.4.4                            | .130                    | ✅ 触发（上游修复）                        |
 
 最小复现与上游跟踪：[electron/electron#54025](https://github.com/electron/electron/issues/54025)。
 
@@ -26,7 +26,7 @@ electron 44.4.0 起的 Windows 回归：**`show: false` 且带 `titleBarOverlay`
 
 修复 [#54090](https://github.com/electron/electron/pull/54090)（回移 [#54118](https://github.com/electron/electron/pull/54118)）：`RenderWidgetHostViewAura::DidNavigate` 只看 view 就把隐藏窗口的 widget 判为休眠并作废 LocalSurfaceId；44.4.0 起 WCO 几何在 `DidFinishNavigation` 即推送（[#53812](https://github.com/electron/electron/pull/53812)），首帧未确认时到达的 VisualProperties 没有表面 id 可用，渲染器于是推迟所有主帧直到 `show()`——窗口"活着但隐形"。修复让 `disable_hidden.patch` 改按宿主可见性判定，隐藏窗口跨导航持续产帧。同 PR 还修复了首帧前调用 `setZoomFactor` 触发同类冻结的 [#51972](https://github.com/electron/electron/issues/51972)；[#42409](https://github.com/electron/electron/issues/42409)（28.x 起间歇性同症状）同根因，机制上同愈，无需另行跟进。
 
-升级按「规矩」在 Windows 11 10.0.26200 x64（受影响平台）完成全链路验证，复现脚本固化为 `test/ready-to-show-check.mjs`：
+升级按「规矩」在 Windows 11 10.0.26200 x64（受影响平台）完成全链路验证，复现脚本固化为 `test/manual/ready-to-show-check.mjs`：
 
 - **最小复现**：44.1.1 ✅ / 44.4.3 ❌（`ready-to-show=false did-finish-load=true`，正是事故签名）/ 44.4.4 ✅。
 - **gui 冒烟**（`npm run test:gui`）：44.4.4 上窗口可见性断言通过（`document.visibilityState`，即 v0.0.20 事故的直接检测点）。套件尾部的"图草稿居中"断言失败，但换回 44.1.1 同样失败——dev 既有问题，与本次升级无关，另行跟进。

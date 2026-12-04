@@ -11,7 +11,19 @@ export { historyEnabled };
 export { handleHistoryKeys } from "./keys";
 export { default as HistoryPanel } from "./HistoryPanel.vue";
 export { default as HistoryButton } from "./HistoryButton.vue";
-export { history, undoSteps, redoSteps, undoTo, redoTo, undoDepth, redoDepth, lockIndex, togglePanel, closePanel, resetForTest } from "./store";
+export {
+  history,
+  undoSteps,
+  redoSteps,
+  undoTo,
+  redoTo,
+  undoDepth,
+  redoDepth,
+  lockIndex,
+  togglePanel,
+  closePanel,
+  resetForTest,
+} from "./store";
 export type { HistoryEntry, HistoryKind } from "./store";
 
 export function track(spec: Parameters<typeof store.track>[0]): ReturnType<typeof store.track> | undefined {
@@ -19,7 +31,9 @@ export function track(spec: Parameters<typeof store.track>[0]): ReturnType<typeo
   return store.track(spec);
 }
 
-export function trackEvent(spec: Parameters<typeof store.trackEvent>[0]): ReturnType<typeof store.trackEvent> | undefined {
+export function trackEvent(
+  spec: Parameters<typeof store.trackEvent>[0],
+): ReturnType<typeof store.trackEvent> | undefined {
   if (!historyEnabled.value) return;
   return store.trackEvent(spec);
 }

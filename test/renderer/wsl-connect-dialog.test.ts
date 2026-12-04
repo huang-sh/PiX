@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WslConnectDialog from "../../src/renderer/features/workbench/WslConnectDialog.vue";
 import { i18n } from "../../src/renderer/i18n";
 
@@ -19,6 +19,133 @@ function mountDialog(overrides: Record<string, unknown> = {}) {
 }
 
 describe("remote connect wizard", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function directoryStep(overrides: Record<string, unknown> = {}) {
+    const wrapper = mountDialog({
+      connectedPath: "/old",
+      directories: [{ name: "old-child", path: "/old/old-child", kind: "directory" }],
+      ...overrides,
+    });
+    await wrapper.setProps({ connectedPath: "" });
+    await wrapper.setProps({ connectedPath: "/old" });
+    return wrapper;
+  }
+
+  it("hides stale folders immediately and debounces a typed path browse", async () => {
+    vi.useFakeTimers();
+    const wrapper = await directoryStep();
+    const input = wrapper.get("[data-wsl-path]");
+
+    expect(wrapper.find(".remote-folder-list").text()).toContain("old-child");
+    await input.setValue("/new");
+
+    expect(wrapper.find(".remote-folder-list").text()).not.toContain("old-child");
+    expect(wrapper.get('[data-action="remote-open-folder"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-action="remote-browse-directory"]').attributes("disabled")).toBeUndefined();
+    expect(wrapper.emitted("directoryDraft")?.at(-1)).toEqual(["/new"]);
+    expect(wrapper.emitted("browseDirectory")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(399);
+    expect(wrapper.emitted("browseDirectory")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(wrapper.emitted("browseDirectory")).toEqual([["/new"]]);
+  });
+
+  it("lets Go commit during the debounce window without sending the timer request twice", async () => {
+    vi.useFakeTimers();
+    const wrapper = await directoryStep();
+    await wrapper.get("[data-wsl-path]").setValue("/new");
+    const go = wrapper.get('[data-action="remote-browse-directory"]');
+
+    expect(go.attributes("disabled")).toBeUndefined();
+    expect(go.text()).toBe(i18n.global.t("common.go"));
+    await go.trigger("click");
+    expect(wrapper.emitted("browseDirectory")).toEqual([["/new"]]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(wrapper.emitted("browseDirectory")).toHaveLength(1);
+
+    await wrapper.setProps({ directoryBusy: true });
+    expect(go.attributes("disabled")).toBeDefined();
+    expect(go.text()).toContain(i18n.global.t("remote.loading"));
+    expect(wrapper.get('[data-action="remote-open-folder"]').attributes("disabled")).toBeDefined();
+  });
+
+  it("commits Enter immediately, shows only the matching result, and allows retry after an error", async () => {
+    vi.useFakeTimers();
+    const wrapper = await directoryStep();
+    const input = wrapper.get("[data-wsl-path]");
+
+    await input.setValue("/denied");
+    await input.trigger("keydown.enter");
+    expect(wrapper.emitted("browseDirectory")).toEqual([["/denied"]]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(wrapper.emitted("browseDirectory")).toHaveLength(1);
+
+    await wrapper.setProps({ error: "EACCES: permission denied, scandir '/denied'" });
+    expect(wrapper.find(".wsl-dialog-error").text()).toContain("EACCES");
+    expect(wrapper.find(".remote-folder-list").text()).not.toContain("old-child");
+    await wrapper.get('[data-action="remote-browse-directory"]').trigger("click");
+    expect(wrapper.emitted("browseDirectory")).toEqual([["/denied"], ["/denied"]]);
+
+    await wrapper.setProps({
+      error: "",
+      connectedPath: "/denied",
+      directories: [{ name: "current-child", path: "/denied/current-child", kind: "directory" }],
+    });
+    expect(wrapper.find(".remote-folder-list").text()).toContain("current-child");
+    expect(wrapper.get('[data-action="remote-open-folder"]').attributes("disabled")).toBeUndefined();
+  });
+
+  it("lets Go recover the last successful path after a failed listing invalidates the root", async () => {
+    vi.useFakeTimers();
+    const wrapper = await directoryStep();
+    const input = wrapper.get("[data-wsl-path]");
+
+    await input.setValue("/missing");
+    await input.trigger("keydown.enter");
+    await wrapper.setProps({
+      connectedPath: "",
+      directories: [],
+      directoryBusy: false,
+      error: "ENOENT: no such file or directory, scandir '/missing'",
+    });
+    expect(wrapper.find("[data-wsl-path]").exists()).toBe(true);
+    expect(wrapper.find(".remote-folder-list").text()).not.toContain("old-child");
+
+    await input.setValue("/old");
+    const go = wrapper.get('[data-action="remote-browse-directory"]');
+    expect(go.attributes("disabled")).toBeUndefined();
+    await go.trigger("click");
+    expect(wrapper.emitted("browseDirectory")?.at(-1)).toEqual(["/old"]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(wrapper.emitted("browseDirectory")).toHaveLength(2);
+
+    await wrapper.setProps({
+      connectedPath: "/old",
+      directories: [{ name: "old-child", path: "/old/old-child", kind: "directory" }],
+      error: "",
+    });
+    expect(wrapper.find(".remote-folder-list").text()).toContain("old-child");
+    expect(go.attributes("disabled")).toBeDefined();
+  });
+
+  it("keeps folder, parent, and open-folder keyboard navigation on the validated path", async () => {
+    const wrapper = await directoryStep();
+    await wrapper
+      .findAll(".remote-folder-list button")
+      .find((button) => button.text().includes("old-child"))!
+      .trigger("click");
+    expect(wrapper.emitted("browseDirectory")?.at(-1)).toEqual(["/old/old-child"]);
+
+    await wrapper.setProps({ connectedPath: "/old/old-child", directories: [] });
+    await wrapper.find(".remote-folder-list button").trigger("click");
+    expect(wrapper.emitted("browseDirectory")?.at(-1)).toEqual(["/old"]);
+
+    await wrapper.setProps({ connectedPath: "/old", directories: [] });
+    await wrapper.get('[data-action="remote-open-folder"]').trigger("click");
+    expect(wrapper.emitted("openDirectory")?.at(-1)).toEqual(["/old"]);
+  });
+
   it("shows actual connection stages and allows cancellation while busy", async () => {
     const wrapper = mountDialog();
     await wrapper.find('[data-action="remote-next"]').trigger("click");
@@ -43,14 +170,10 @@ describe("remote connect wizard", () => {
     const wrapper = mountDialog({ sshHosts: [], sshLoading: true });
     await wrapper.find('[data-action="remote-next"]').trigger("click");
 
-    expect(wrapper.find(".remote-config small").text()).toBe(
-      i18n.global.t("remote.sshChecking"),
-    );
+    expect(wrapper.find(".remote-config small").text()).toBe(i18n.global.t("remote.sshChecking"));
 
     await wrapper.setProps({ sshHosts: ["alpha"], sshLoading: false });
-    expect(wrapper.find(".remote-config small").text()).toBe(
-      i18n.global.t("remote.sshHostsDetected"),
-    );
+    expect(wrapper.find(".remote-config small").text()).toBe(i18n.global.t("remote.sshHostsDetected"));
   });
 
   it("emits probeWsl only when the WSL branch is chosen", async () => {
@@ -69,9 +192,7 @@ describe("remote connect wizard", () => {
     await wrapper.find('[data-action="remote-next"]').trigger("click");
 
     expect(wrapper.find("[data-wsl-distro]").exists()).toBe(true);
-    expect(wrapper.find(".remote-config small").text()).toBe(
-      i18n.global.t("remote.detectingHome"),
-    );
+    expect(wrapper.find(".remote-config small").text()).toBe(i18n.global.t("remote.detectingHome"));
 
     await wrapper.setProps({ distributions: [{ name: "Ubuntu", home: "/home/dev" }] });
     expect(wrapper.find(".remote-config small").text()).toBe(

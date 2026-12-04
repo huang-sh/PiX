@@ -1,31 +1,21 @@
 import { defineStore } from "pinia";
 import { toRaw } from "vue";
-import type { ComposerDraft } from "../components/PromptComposer.vue";
-import type { LayoutState, PanelId, SessionSnapshot, SettingsBundle } from "../../shared/types";
+import type { ComposerDraft } from "../lib/composer-submission";
+import type { LayoutState, PanelId, SessionSnapshot } from "../../shared/types";
 import { desktop } from "../api";
 import { i18n } from "../i18n";
 import type { SessionImage } from "../../shared/types";
 import { sessionImageUrl } from "../lib/session-images";
-import { applyAppearance, applyTheme } from "../theme";
-import type { ThemePreference } from "../../shared/theme";
+import { useNoticeStore } from "./notice";
 
-export type ContentSection =
-  | "home"
-  | "files"
-  | "browser"
-  | "changes"
-  | "terminal"
-  | "output"
-  | "events";
+export type ContentSection = "home" | "files" | "browser" | "changes" | "terminal" | "output" | "events";
 export type ContentTab = Exclude<ContentSection, "home">;
 type GraphRunState = NonNullable<SessionSnapshot["graph"]>["runs"][number];
 
-export const NOTICE_AUTO_DISMISS_MS = 6000;
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-
 const defaultLayout = (): LayoutState => ({
-  version: 4,
+  version: 5,
   navigatorPinned: false,
+  activityBarPinned: true,
   widths: { navigator: 248, chat: 356, content: 320, settings: 260 },
   collapsed: { navigator: true, chat: true, content: true },
   minimap: false,
@@ -37,9 +27,11 @@ export const useLayoutStore = defineStore("layout", {
     hydrated: false,
     panelsSettled: false,
     screen: "workbench" as "workbench" | "settings",
+    mode: "canvas" as "canvas" | "pixie",
+    pixiePreviewOpen: false,
+    pixiePreviewMinimap: false,
+    pixieBranchCollapsed: true,
     settingsCategory: "general",
-    settings: undefined as SettingsBundle | undefined,
-    themeSaving: false,
     layout: defaultLayout(),
     contentSection: "home" as ContentSection,
     contentTabs: [] as ContentTab[],
@@ -58,40 +50,20 @@ export const useLayoutStore = defineStore("layout", {
     commandOpen: false,
     commandQuery: "",
     imagePreview: undefined as { src: string; alt: string; error?: string } | undefined,
-    notice: undefined as { level: string; message: string } | undefined,
   }),
+  getters: {
+    chatCollapsed(state): boolean {
+      return state.mode === "pixie" ? state.pixieBranchCollapsed : state.layout.collapsed.chat;
+    },
+    minimapEnabled(state): boolean {
+      return state.mode === "pixie" ? state.pixiePreviewMinimap : state.layout.minimap;
+    },
+  },
   actions: {
-    applySettings(settings: SettingsBundle) {
-      this.settings = settings;
-      applyTheme(settings.app.theme);
-      applyAppearance(settings.app);
-    },
-    // Fold the saved bundle back so the mirror never trails main: the next
-    // settings draft snapshots this state when the page opens.
-    async updateAppSettings(patch: Record<string, unknown>) {
-      this.applySettings(
-        await desktop.invoke<SettingsBundle>("settings.update", { scope: "app", patch }),
-      );
-    },
-    async setTheme(preference: ThemePreference) {
-      if (!this.settings || this.themeSaving) return;
-      const previous = this.settings.app.theme;
-      this.themeSaving = true;
-      this.settings.app.theme = preference;
-      applyTheme(preference);
-      try {
-        const saved = await desktop.invoke<SettingsBundle>("settings.update", {
-          scope: "app", patch: { theme: preference },
-        });
-        this.settings.app.theme = saved.app.theme;
-        applyTheme(saved.app.theme);
-      } catch (error) {
-        this.settings.app.theme = previous;
-        applyTheme(previous);
-        throw error;
-      } finally {
-        this.themeSaving = false;
-      }
+    // Leaving Pixie mode closes its canvas preview with it.
+    setMode(mode: "canvas" | "pixie") {
+      this.mode = mode;
+      if (mode === "canvas") this.setPixiePreviewOpen(false);
     },
     async previewImage(image: SessionImage, alt: string) {
       this.imagePreview = { src: "", alt };
@@ -103,13 +75,14 @@ export const useLayoutStore = defineStore("layout", {
         if (this.imagePreview === preview) preview.error = i18n.global.t("draft.imageLoadError");
       }
     },
-    hydrate(settings: SettingsBundle, layout?: LayoutState) {
-      this.applySettings(settings);
+    hydrate(layout?: LayoutState) {
       // Callers may pass reactive store state; toRaw keeps structuredClone happy.
       this.layout = structuredClone(toRaw(layout ?? defaultLayout()));
+      const version = this.layout.version ?? 0;
       // The chat panel opens on demand (node double-click, prompt submit) and is
       // never restored expanded: every boot/workspace reload starts with it closed.
       this.layout.collapsed.chat = true;
+      this.setPixiePreviewOpen(false);
       // Composer expansion is per-column ephemeral state; saved layouts may
       // still carry the old global flag.
       delete (this.layout as { composer?: unknown }).composer;
@@ -121,13 +94,31 @@ export const useLayoutStore = defineStore("layout", {
         }
         this.layout.collapsed.chat = true;
       }
+      if (typeof this.layout.activityBarPinned !== "boolean") this.layout.activityBarPinned = true;
       if (typeof this.layout.navigatorPinned !== "boolean") this.layout.navigatorPinned = false;
       // Layouts saved before the settings sidebar became resizable carry no
       // width for it; the default restores the fixed width it used to have.
       if (typeof this.layout.widths.settings !== "number") this.layout.widths.settings = 260;
+      const pixieWidth = this.layout.widths.pixie;
+      // Version 4 wrote 380px for anyone without a width preference.
+      if (!Number.isFinite(pixieWidth) || (pixieWidth ?? 0) <= 0 || (version < 5 && pixieWidth === 380))
+        delete this.layout.widths.pixie;
+      const pixieSessionWidth = this.layout.widths.pixieSession;
+      if (!Number.isFinite(pixieSessionWidth) || (pixieSessionWidth ?? 0) <= 0) delete this.layout.widths.pixieSession;
+      const sprite = this.layout.pixieSprite;
+      if (!sprite || !Number.isFinite(sprite.left) || !Number.isFinite(sprite.top)) this.layout.pixieSprite = undefined;
+      const pixieSize = this.layout.pixieSize;
+      if (
+        !pixieSize ||
+        !Number.isFinite(pixieSize.width) ||
+        !Number.isFinite(pixieSize.height) ||
+        pixieSize.width <= 0 ||
+        pixieSize.height <= 0
+      )
+        this.layout.pixieSize = undefined;
       if (!this.layout.navigatorPinned) this.layout.collapsed.navigator = true;
-      if ((this.layout.version ?? 0) < 4) {
-        this.layout.version = 4;
+      if (version < 5) {
+        this.layout.version = 5;
         void this.save();
       }
       if (!this.contentTabs.length) this.layout.collapsed.content = true;
@@ -135,24 +126,28 @@ export const useLayoutStore = defineStore("layout", {
       this.settleChatWidth();
       this.hydrated = true;
     },
-    showNotice(message: string, level = "info") {
-      clearTimeout(noticeTimer);
-      this.notice = { message, level };
-      // Errors stay until dismissed; anything less urgent auto-expires so the
-      // corner does not accumulate a stale message the user never clicked.
-      if (level !== "error")
-        noticeTimer = setTimeout(() => { this.notice = undefined; }, NOTICE_AUTO_DISMISS_MS);
-    },
-    dismissNotice() {
-      clearTimeout(noticeTimer);
-      this.notice = undefined;
+    setPixiePreviewOpen(open: boolean) {
+      this.pixiePreviewOpen = open;
+      if (!open) {
+        this.pixieBranchCollapsed = true;
+        this.pixiePreviewMinimap = false;
+      }
     },
     async setCollapsed(panel: PanelId, collapsed: boolean) {
+      if (panel === "chat" && this.mode === "pixie") {
+        if (!collapsed) this.setPixiePreviewOpen(true);
+        this.pixieBranchCollapsed = collapsed;
+        return;
+      }
       this.layout.collapsed[panel] = collapsed;
       await this.save();
     },
     async toggle(panel: PanelId) {
-      await this.setCollapsed(panel, !this.layout.collapsed[panel]);
+      await this.setCollapsed(panel, !(panel === "chat" ? this.chatCollapsed : this.layout.collapsed[panel]));
+    },
+    async setActivityBarPinned(pinned: boolean) {
+      this.layout.activityBarPinned = pinned;
+      await this.save();
     },
     async toggleNavigatorPinned() {
       this.layout.navigatorPinned = !this.layout.navigatorPinned;
@@ -164,7 +159,15 @@ export const useLayoutStore = defineStore("layout", {
       await this.save();
     },
     async toggleMinimap() {
+      if (this.mode === "pixie") {
+        this.pixiePreviewMinimap = !this.pixiePreviewMinimap;
+        return;
+      }
       this.layout.minimap = !this.layout.minimap;
+      await this.save();
+    },
+    async setPixieSprite(position: { left: number; top: number }) {
+      this.layout.pixieSprite = { left: Math.round(position.left), top: Math.round(position.top) };
       await this.save();
     },
     async openTool(section: ContentSection) {
@@ -193,7 +196,7 @@ export const useLayoutStore = defineStore("layout", {
         return;
       }
       if (this.chatColumns.length >= 2) {
-        this.showNotice(i18n.global.t("branch.panelLimit"), "warning");
+        useNoticeStore().showNotice(i18n.global.t("branch.panelLimit"), "warning");
         return;
       }
       this.chatColumns.push(nodeId);
@@ -207,7 +210,7 @@ export const useLayoutStore = defineStore("layout", {
       await this.setCollapsed("chat", false);
     },
     closeChatColumn(nodeId: string) {
-      this.chatColumns = this.chatColumns.filter(id => id !== nodeId);
+      this.chatColumns = this.chatColumns.filter((id) => id !== nodeId);
       delete this.chatColumnParents[nodeId];
       delete this.chatColumnComposers[nodeId];
       this.settleChatWidth();
@@ -216,6 +219,7 @@ export const useLayoutStore = defineStore("layout", {
       if (this.chatColumns.length) this.chatColumns = [];
       this.chatColumnParents = {};
       this.chatColumnComposers = {};
+      this.pixieBranchCollapsed = true;
       this.settleChatWidth();
     },
     // A pinned column that submitted follows its branch to the new node.
@@ -259,7 +263,7 @@ export const useLayoutStore = defineStore("layout", {
           this.closeChatColumn(id);
           continue;
         }
-        const run = runs.find(run => `pending:${run.runId}` === id);
+        const run = runs.find((run) => `pending:${run.runId}` === id);
         if (run?.nodeId && nodeIds.has(run.nodeId)) this.advanceChatColumn(id, run.nodeId);
         else if (run && run.status !== "running") {
           // A settled run carries no pending of its own; the parent comes from
@@ -267,14 +271,14 @@ export const useLayoutStore = defineStore("layout", {
           const parent = run.pending?.parentNodeId ?? this.chatColumnParents[id];
           if (parent && nodeIds.has(parent)) this.advanceChatColumn(id, parent);
           else this.closeChatColumn(id);
-        } else if (run?.pending?.parentNodeId)
-          this.chatColumnParents[id] = run.pending.parentNodeId;
+        } else if (run?.pending?.parentNodeId) this.chatColumnParents[id] = run.pending.parentNodeId;
         else if (!run) this.closeChatColumn(id);
       }
       this.settleChatWidth();
     },
     async save() {
-      await desktop.invoke("layout.save", { layout: structuredClone(toRaw(this.layout)) });
+      const layout = structuredClone(toRaw(this.layout));
+      await desktop.invoke("layout.save", { layout });
     },
   },
 });

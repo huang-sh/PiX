@@ -14,14 +14,18 @@ describe("code typography", () => {
     root.style.setProperty("--font-size-code", "13px");
     root.style.setProperty("--line-height-code", "1.6");
     expect(readCodeTypography()).toEqual({
-      fontFamily: 'Consolas, "Microsoft YaHei UI", monospace', fontSize: 13, lineHeight: 20.8,
+      fontFamily: 'Consolas, "Microsoft YaHei UI", monospace',
+      fontSize: 13,
+      lineHeight: 20.8,
     });
   });
 
   it("uses readable defaults when mounted without the application stylesheet", () => {
     root.removeAttribute("style");
     expect(readCodeTypography()).toEqual({
-      fontFamily: "ui-monospace, Consolas, monospace", fontSize: 13, lineHeight: 20.8,
+      fontFamily: "ui-monospace, Consolas, monospace",
+      fontSize: 13,
+      lineHeight: 20.8,
     });
   });
 

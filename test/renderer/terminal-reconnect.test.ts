@@ -10,25 +10,43 @@ vi.mock("@xterm/xterm", () => ({
     cols = 80;
     rows = 24;
     output: string[] = [];
-    constructor() { terminals.push(this); }
+    constructor() {
+      terminals.push(this);
+    }
     loadAddon() {}
     open() {}
     onData() {}
     focus() {}
-    write(text: string) { this.output.push(text); }
-    writeln(text: string) { this.output.push(text); }
-    reset() { this.output = []; }
+    write(text: string) {
+      this.output.push(text);
+    }
+    writeln(text: string) {
+      this.output.push(text);
+    }
+    reset() {
+      this.output = [];
+    }
     dispose() {}
   },
 }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}));
 afterEach(() => vi.unstubAllGlobals());
 
 it("disables a disconnected terminal and creates a fresh shell on reconnect without erasing its output", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   let created = 0;
   const invoke = vi.mocked(window.pix!.invoke).mockReset();
-  invoke.mockImplementation(async (route) => route === "terminal.create" ? { id: `shell-${++created}` } : {});
+  invoke.mockImplementation(async (route) => (route === "terminal.create" ? { id: `shell-${++created}` } : {}));
   const wrapper = mount(TerminalView, {
     props: { active: true, projectKey: "ssh:host:/project", connected: true },
     global: { plugins: [i18n] },

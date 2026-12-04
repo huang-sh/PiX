@@ -81,7 +81,8 @@ function setPendingPrompt(targetNodeId: string | null) {
   const session = useSessionStore();
   pendingEntryId = `pending:${Date.now()}`;
   session.pendingPrompts[pendingEntryId] = {
-    projectId: session.activeProjectId, sessionPath: session.current!.session.path,
+    projectId: session.activeProjectId,
+    sessionPath: session.current!.session.path,
     message: {
       entryId: pendingEntryId,
       turnId: pendingEntryId,
@@ -165,8 +166,13 @@ describe("GraphPanel pending prompt", () => {
     let rejectSend!: (error: Error) => void;
     const submit = vi.spyOn(session, "promptAt").mockImplementation(async () => {
       setPendingPrompt(null);
-      try { await new Promise<void>((_resolve, reject) => { rejectSend = reject; }); }
-      finally { delete session.pendingPrompts[pendingEntryId]; }
+      try {
+        await new Promise<void>((_resolve, reject) => {
+          rejectSend = reject;
+        });
+      } finally {
+        delete session.pendingPrompts[pendingEntryId];
+      }
     });
     const wrapper = await mountPanel(pinia);
     const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "graph.png", { type: "image/png" });

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isBundledExtension, resolveBuiltinPackages } from "../src/main/builtin-packages.js";
+import { isBundledExtension, resolveBuiltinPackages } from "../src/core/agent/builtin-packages.js";
 
 const PACKAGE_NAME = "@injaneity/pi-computer-use";
 
@@ -20,10 +20,8 @@ test("finds the bundled package in the packaged app layout", () => {
   try {
     // Mirrors electron-builder extraResources "pi-builtin" which nests the
     // package under a node_modules-style directory.
-    const packageDir = packageMarker(
-      join(root, "resources", "pi-builtin", "node_modules"),
-    );
-    const moduleDir = join(root, "resources", "app.asar", "out", "main");
+    const packageDir = packageMarker(join(root, "resources", "pi-builtin", "node_modules"));
+    const moduleDir = join(root, "resources", "app.asar", "dist", "core");
     assert.deepEqual(resolveBuiltinPackages(moduleDir), [packageDir]);
     assert.equal(isBundledExtension(moduleDir, join(packageDir, "extensions", "computer-use.ts")), true);
     assert.equal(isBundledExtension(moduleDir, join(`${packageDir}-other`, "index.ts")), false);
@@ -39,8 +37,8 @@ test("finds the bundled package in the dev and server layouts via node_modules",
     const packageDir = packageMarker(join(root, "node_modules"));
     for (const moduleDir of [
       join(root, "out", "main"), // dev Electron run
-      join(root, "dist", "main"), // installed server host
-      join(root, "server", "dist", "main"), // source CLI build
+      join(root, "dist", "core"), // installed server host
+      join(root, "server", "dist", "core"), // source CLI build
     ]) {
       assert.deepEqual(resolveBuiltinPackages(moduleDir), [packageDir]);
     }
@@ -52,11 +50,9 @@ test("finds the bundled package in the dev and server layouts via node_modules",
 test("prefers the packaged layout over node_modules when both exist", () => {
   const root = mkdtempSync(join(tmpdir(), "pix-builtin-"));
   try {
-    const packaged = packageMarker(
-      join(root, "resources", "pi-builtin", "node_modules"),
-    );
+    const packaged = packageMarker(join(root, "resources", "pi-builtin", "node_modules"));
     packageMarker(join(root, "node_modules"));
-    const moduleDir = join(root, "resources", "app.asar", "out", "main");
+    const moduleDir = join(root, "resources", "app.asar", "dist", "core");
     assert.deepEqual(resolveBuiltinPackages(moduleDir), [packaged]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -129,9 +125,7 @@ test("bundled packages are discovered and user installs suppress only their own 
   try {
     for (const [modules, moduleDir] of [
       [join(root, "node_modules"), join(root, "out", "main")],
-      [join(root, "node_modules"), join(root, "out", "main", "chunks")],
-      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "out", "main")],
-      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "out", "main", "chunks")],
+      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "dist", "core")],
     ] as const) {
       const computer = packageMarker(modules);
       const fff = packageMarker(modules, "@ff-labs/pi-fff");
@@ -160,25 +154,22 @@ test("pi loads the bundled packages and registers their tools and commands", asy
       agentDir,
       settingsManager,
       resourceLoaderOptions: {
-        additionalExtensionPaths: resolveBuiltinPackages(
-          dirname(fileURLToPath(import.meta.url)),
-          settingsManager,
-        ),
+        additionalExtensionPaths: resolveBuiltinPackages(dirname(fileURLToPath(import.meta.url)), settingsManager),
       },
     });
     const tools = new Set(
       services.resourceLoader
         .getExtensions()
-        .extensions.flatMap((extension: { tools: Map<string, unknown> }) => [
-          ...extension.tools.keys(),
-        ]),
+        .extensions.flatMap((extension: { tools: Map<string, unknown> }) => [...extension.tools.keys()]),
     );
     assert.ok(
       tools.has("observe_ui") && tools.has("act_ui"),
       `computer-use tools not registered, got: ${[...tools].join(", ")}`,
     );
     assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
-    assert.ok(services.resourceLoader.getExtensions().extensions.some((extension) => extension.commands.has("fff-mode")));
+    assert.ok(
+      services.resourceLoader.getExtensions().extensions.some((extension) => extension.commands.has("fff-mode")),
+    );
     const { session } = await pi.createAgentSessionFromServices({
       services,
       sessionManager: pi.SessionManager.inMemory(root),

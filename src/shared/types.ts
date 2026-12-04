@@ -6,6 +6,7 @@ import type { NodeCardField } from "./node-card.js";
 import type { UsageAmount } from "./usage.js";
 import type { BalanceQuery } from "./provider-balances.js";
 import type { CompactionRecord, RunTiming } from "./run-timing.js";
+import type { DesktopInvoke } from "./desktop-routes.js";
 
 export type PromptImage = ImageContent;
 export interface ImageReference {
@@ -17,13 +18,18 @@ export interface ImageReference {
 }
 export type SessionImage = PromptImage | { type: "image"; mimeType: string; reference: ImageReference };
 
-export const CUSTOM_MODEL_APIS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] as const;
+export const CUSTOM_MODEL_APIS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
 export interface CustomModelInput {
   provider: string;
   modelId: string;
   name?: string;
   baseUrl: string;
-  api: typeof CUSTOM_MODEL_APIS[number];
+  api: (typeof CUSTOM_MODEL_APIS)[number];
   apiKey?: string;
   contextWindow: number;
   maxTokens: number;
@@ -41,7 +47,9 @@ export interface DiscoveredModel {
 }
 type BrokerFields = "provider" | "id" | "name" | "api" | "input" | "cost";
 export type BrokerModel =
-  | (Pick<Model<Api>, BrokerFields | "reasoning" | "thinkingLevelMap" | "contextWindow" | "maxTokens"> & { type?: "chat" })
+  | (Pick<Model<Api>, BrokerFields | "reasoning" | "thinkingLevelMap" | "contextWindow" | "maxTokens"> & {
+      type?: "chat";
+    })
   | Pick<Extract<AnyModel, { type: "image" }>, BrokerFields | "type" | "output">
   | Pick<Extract<AnyModel, { type: "classifier" }>, BrokerFields | "type" | "contextWindow">;
 
@@ -57,9 +65,7 @@ export interface ProjectInfo {
   name: string;
   path: string;
   sessionDir?: string;
-  remote?:
-    | { kind: "wsl"; distro: string }
-    | { kind: "ssh"; host: string };
+  remote?: { kind: "wsl"; distro: string } | { kind: "ssh"; host: string };
 }
 export interface ProjectHistory {
   id: string;
@@ -93,8 +99,23 @@ export interface SessionSummary {
   firstMessage: string;
   /** A run is in flight in this session's live runtime. */
   running?: boolean;
+  /** This conversation is the live Pixie session (Pixie listings only). */
+  active?: boolean;
+  /** The project a Pixie conversation's prompt was recorded for; absent when it recorded none (Pixie listings only). */
+  project?: { id: string; name: string; cwd: string };
+  /** The conversation was recorded for a project other than the one in view, so its canvas and memory tools are unavailable there (Pixie listings only). */
+  foreign?: boolean;
+  /** The delegations a Pixie conversation dispatched (Pixie listings only). */
+  tasks?: PixieTaskCounts;
   pinned?: boolean;
   archived?: boolean;
+}
+/** What a list shows of one conversation's delegations: failed, interrupted and unconfirmed ones need a look. */
+export interface PixieTaskCounts {
+  total: number;
+  /** Queued or executing. */
+  running: number;
+  attention: number;
 }
 export interface RawSessionEntry {
   type: string;
@@ -201,7 +222,28 @@ export interface GraphEdge {
   source: string;
   target: string;
 }
+export interface DelegationDestination {
+  taskId: string;
+  projectId: string;
+  sessionPath: string;
+  nodeId?: string;
+  purpose: string;
+}
+export interface PixieTaskRow {
+  id: string;
+  state: "submitting" | "running" | "settled" | "interrupted" | "uncertain" | "cancelled";
+  revision: number;
+  parentTaskId?: string;
+  nodeId?: string;
+  error?: string;
+  notification?: "pending" | "delivering" | "delivered";
+  purpose: string;
+  createdAt: string;
+  updatedAt: string;
+  destination?: DelegationDestination;
+}
 export interface BranchMessage {
+  delegation?: DelegationDestination;
   compaction?: CompactionRecord;
   entryId: string;
   turnId: string;
@@ -315,6 +357,7 @@ export interface SessionHistoryWindow {
 }
 
 export interface SessionSnapshot {
+  toolWarning?: string;
   session: SessionSummary;
   entries: RawSessionEntry[];
   /** Set only by a full-history source; a wire window cannot certify completeness. */
@@ -332,9 +375,16 @@ export interface SessionSnapshot {
       runId: string;
       requestId?: string;
       nodeId: string | null;
+      /** The original request's turn, independent of the moving branch tip. */
+      requestNodeId?: string | null;
+      requestLeafId?: string;
       pending?: {
-        text: string; parentNodeId: string | null; images?: PromptImage[];
-        timestamp?: string; model?: RuntimeModel | null; thinkingLevel?: string;
+        text: string;
+        parentNodeId: string | null;
+        images?: PromptImage[];
+        timestamp?: string;
+        model?: RuntimeModel | null;
+        thinkingLevel?: string;
       };
       status: "running" | "idle" | "interrupted";
       error?: string;
@@ -397,18 +447,15 @@ export interface TerminalEvent {
   exitCode?: number;
 }
 export interface PiSettings {
+  /** Conversation summaries; global execution-host scope. */
+  conversationArchive?: { enabled?: boolean; model?: string };
   defaultProvider?: string;
   defaultModel?: string;
   defaultThinkingLevel?: string;
   modelThinkingLevels?: Record<string, string>;
   theme?: string;
   defaultProjectTrust?: "ask" | "always" | "never";
-  treeFilterMode?:
-    | "default"
-    | "no-tools"
-    | "user-only"
-    | "labeled-only"
-    | "all";
+  treeFilterMode?: "default" | "no-tools" | "user-only" | "labeled-only" | "all";
   doubleEscapeAction?: "tree" | "fork" | "none";
   steeringMode?: "all" | "one-at-a-time";
   followUpMode?: "all" | "one-at-a-time";
@@ -451,10 +498,14 @@ export interface PiSettings {
     trueColor?: boolean | "auto";
   };
   hideThinkingBlock?: boolean;
-  showCacheMissNotices?: boolean;
+  notices?: {
+    cacheMisses?: boolean;
+    cacheWarming?: boolean;
+    compactionCosts?: boolean;
+    reasoningDrops?: boolean;
+  };
   quietStartup?: boolean;
   collapseChangelog?: boolean;
-  enableInstallTelemetry?: boolean;
   enableSkillCommands?: boolean;
   showHardwareCursor?: boolean;
   editorPaddingX?: number;
@@ -466,6 +517,32 @@ export interface PiSettings {
   fullscreenCopyOnSelect?: boolean;
   warnings?: { anthropicExtraUsage?: boolean };
   [key: string]: unknown;
+}
+/** Pixie's system prompt customization; every part is optional and falls back to the built-in prompt. */
+export interface PixiePromptCustomization {
+  /** Replaces the built-in identity line. */
+  identity?: string;
+  /** Replaces the built-in coordination rules section. */
+  rules?: string;
+  /** Replaces the built-in delegation documentation section. */
+  docs?: string;
+  /** When set, used verbatim as the entire system prompt — nothing else is added. */
+  full?: string;
+}
+/** Pixie (the app-level assistant) preferences, stored in app settings. */
+export interface PixieSettings {
+  /** False hides the floating Pixie sprite from the window. */
+  sprite?: boolean;
+  /** False boots a fresh conversation each launch instead of restoring the latest. */
+  restoreLastConversation?: boolean;
+  /** "provider/modelId" applied until the Pixie composer has an explicit model choice. */
+  defaultModel?: string;
+  /** Last explicit Pixie composer model; fresh conversations reuse it. */
+  lastModel?: { provider: string; id: string };
+  /** Last explicit Pixie composer thinking choice; fresh conversations reuse it. */
+  lastThinkingLevel?: string;
+  /** Fully customizable prompt, like the agent prompt customization. */
+  prompt?: PixiePromptCustomization;
 }
 export interface AppSettings {
   keyboardShortcuts?: ShortcutOverrides;
@@ -497,6 +574,7 @@ export interface AppSettings {
   deployModelCredentialsToRemote: boolean;
   /** Experimental features are opt-in, default off, and may change or disappear. */
   experimentalHistory: boolean;
+  pixie?: PixieSettings;
   /** Latest release the user chose to stop being notified about. */
   updateSkippedVersion?: string;
   usage?: {
@@ -521,9 +599,16 @@ export interface LayoutState {
   branchOrders?: Record<string, Array<[string, number]>>;
   /** Keep the projects and sessions navigator open instead of auto-hiding it. */
   navigatorPinned?: boolean;
-  widths: { navigator: number; chat: number; content: number; settings: number };
+  /** Keep the activity bar visible; false reveals it at the left edge. */
+  activityBarPinned?: boolean;
+  /** The Pixie widths are the user's own; unset follows the responsive default. */
+  widths: { navigator: number; chat: number; content: number; settings: number; pixie?: number; pixieSession?: number };
   /** The width chat pins widened the slot from/to, so a pinless boot restores it. */
   chatPinWidth?: { from: number; to: number };
+  /** The floating Pixie sprite's pinned window position; unset = default corner. */
+  pixieSprite?: { left: number; top: number };
+  /** Legacy floating chat size, retained for saved-layout compatibility. */
+  pixieSize?: { width: number; height: number } | null;
   collapsed: Record<PanelId, boolean>;
   minimap: boolean;
   utility: {
@@ -570,165 +655,39 @@ export interface RuntimeExtension {
   tools: Array<{ name: string; label?: string; description?: string }>;
   commands: Array<{ name: string; description?: string }>;
 }
-export type AgentControl =
-  | { action: "deleteNode"; nodeId: string; graphId: string }
-  | { action: "exportBranchSession"; nodeId: string; graphId: string; direction?: "ancestors" | "descendants" }
-  | { action: "promptAt"; requestId: string; nodeId: string | null; forceFork?: boolean; text: string; images?: PromptImage[]; provider?: string; modelId?: string; thinkingLevel?: string; promptOverride?: PromptOverrideInput }
-  | { action: "branchAbort"; branchId: string; runId: string }
-  | { action: "prompt"; text: string; images?: PromptImage[]; submittedAt?: string }
-  | { action: "steer" | "followUp"; text: string; images?: PromptImage[]; graphId?: string; branchId?: string; runId?: string }
-  | { action: "clearQueue"; graphId?: string; branchId?: string; runId?: string }
-  | ({ action: "updateQueuedMessage"; id: string; graphId?: string; branchId?: string; runId?: string } & (
-      { operation: "steer" | "remove" } | { operation: "edit"; text: string }
-    ))
-  | {
-      action:
-        | "abort"
-        | "getState"
-        | "refreshModels"
-        | "cycleModel"
-        | "getThinkingLevels"
-        | "cycleThinking"
-        | "abortRetry"
-        | "abortBash"
-        | "abortCompaction"
-        | "stats"
-        | "commands"
-        | "getTools"
-        | "getProviders"
-        | "getCustomModels"
-        | "exportJsonl"
-        | "newSession"
-        | "clone"
-        | "reload";
-    }
-  | { action: "getSkills"; reload?: boolean }
-  | { action: "getSkill"; path: string }
-  | {
-      action: "createSkill";
-      scope: "user" | "project";
-      name: string;
-      description: string;
-      body: string;
-      disableModelInvocation: boolean;
-    }
-  | {
-      action: "importSkill";
-      scope: "user" | "project";
-      /** Fallback name when the document has no frontmatter name. */
-      name: string;
-      content: string;
-    }
-  | {
-      action: "updateSkill";
-      path: string;
-      name: string;
-      description: string;
-      body: string;
-      disableModelInvocation: boolean;
-    }
-  | { action: "deleteSkill"; path: string }
-  | { action: "setSkillManualOnly"; path: string; manualOnly: boolean }
-  | { action: "getModels"; broker?: boolean; allTypes?: boolean }
-  | { action: "getExtensions"; reload?: boolean }
-  | { action: "installExtension" | "removeExtension"; source: string }
-  | { action: "setModel"; provider: string; modelId: string; persist?: boolean }
-  | { action: "setThinking"; level: string }
-  | {
-      action: "setQueueMode";
-      kind: "steering" | "followUp";
-      mode: "all" | "one-at-a-time";
-    }
-  | { action: "compact"; instructions?: string }
-  | { action: "setAutoCompaction" | "setAutoRetry"; enabled: boolean }
-  | { action: "bash"; command: string; excludeFromContext?: boolean }
-  | { action: "exportHtml"; outputPath?: string }
-  | { action: "setName"; name: string }
-  | { action: "setTools"; names: string[] }
-  | { action: "setBrokerProviders"; providers: string[]; models?: BrokerModel[] }
-  | ({ action: "addCustomModel" | "updateCustomModel" } & CustomModelInput)
-  | ({ action: "addCustomModels" } & CustomModelsInput)
-  | ({ action: "discoverModels" } & CustomProviderInput)
-  | { action: "loginApiKey"; provider: string; apiKey: string }
-  | { action: "loginOAuth"; provider: string; method: "browser" | "device-code" }
-  | { action: "logout"; provider: string }
-  | { action: "setLabel"; entryId: string; label?: string }
-  | ({ action: "setPromptOverride" } & PromptOverrideInput)
-  | { action: "setPromptCustomization"; customization: PromptCustomization }
-  | { action: "systemPromptPreview" }
-  | { action: "navigateTree" | "fork"; entryId: string };
-export type DesktopRoute =
-  | "ui.respond"
-  | "ui.pending"
-  | "app.bootstrap"
-  | "app.hostStatus"
-  | "app.hostRestart"
-  | "app.pickProject"
-  | "app.openProject"
-  | "app.revealLogs"
-  | "app.forgetProject"
-  | "app.openExternal"
-  | "app.openPath"
-  | "app.openFileLink"
-  | "app.openWith"
-  | "app.openWithApps"
-  | "app.openWithApp"
-  | "app.revealSession"
-  | "app.quit"
-  | "wsl.list"
-  | "wsl.names"
-  | "wsl.connect"
-  | "wsl.disconnect"
-  | "ssh.list"
-  | "ssh.connect"
-  | "remote.disconnect"
-  | "remote.cancel"
-  | "remote.directories"
-  | "remote.openProject"
-  | "remote.deployed"
-  | "remote.revoke"
-  | "session.list"
-  | "session.image"
-  | "session.branchWindow"
-  | "session.search"
-  | "session.prompts"
-  | "session.snapshot"
-  | "session.open"
-  | "session.stop"
-  | "session.import"
-  | "session.rename"
-  | "session.delete"
-  | "usage.overview"
-  | "usage.balances"
-  | "library.pin"
-  | "library.archiveSession"
-  | "library.archiveProject"
-  | "agent.control"
-  | "workspace.tree"
-  | "workspace.directories"
-  | "workspace.open"
-  | "workspace.read"
-  | "workspace.write"
-  | "git.status"
-  | "git.branches"
-  | "git.switch"
-  | "git.diff"
-  | "changes.read"
-  | "shell.run"
-  | "shell.abort"
-  | "terminal.create"
-  | "terminal.write"
-  | "terminal.resize"
-  | "terminal.kill"
-  | "settings.get"
-  | "settings.update"
-  | "settings.reset"
-  | "theme.syncOverlay"
-  | "layout.save";
-export interface DesktopEvent {
-  type: "agent" | "shell" | "terminal" | "sessions" | "notice" | "host.connection" | "host.shutdown" | "remote.progress" | "remote.connection" | "update.available" | "ui.request" | "ui.dismiss";
-  payload: unknown;
+/** Derived from the per-action validators in contracts.ts, so the wire
+ *  type and its validation have one source. */
+export type AgentControl = import("./contracts.js").AgentControl;
+export type DesktopRoute = keyof typeof import("./contracts.js").desktopRoutes;
+interface DesktopEventPayloads {
+  agent: Record<string, unknown> & { type?: string; graphId?: string; branchId?: string };
+  pixie:
+    | { type: "agent"; payload: unknown }
+    | { type: "snapshot"; payload: SessionSnapshot }
+    | { type: "notice"; payload: { level: string; message: string } }
+    | { type: "delegation"; payload: { conversationId: string; destination: DelegationDestination } }
+    | { type: "tasksChanged"; payload: { conversationId: string } }
+    | { type: "sessionsChanged"; payload: { conversationId: string } };
+  "canvas.request": { id: string; command: import("./pixie-tools.js").CanvasCommand };
+  shell: { id: string; chunk: string };
+  terminal: TerminalEvent;
+  sessions: import("./session-updates.js").SessionUpdate & {
+    sessions?: SessionSummary[];
+    projects?: ProjectGroup[];
+    deletedPath?: string;
+  };
+  notice: { level?: string; message: string; source?: string };
+  "host.connection": { connected: boolean; reconnecting?: boolean };
+  "host.shutdown": Record<string, never>;
+  "remote.progress": { stage: RemoteConnectStage };
+  "remote.connection": { projectId: string; connected: boolean; reconnecting?: boolean; message?: string };
+  "update.available": { version: string; url: string };
+  "ui.request": ExtensionDialog;
+  "ui.dismiss": { id: string; projectId?: string };
 }
+export type DesktopEvent = {
+  [K in keyof DesktopEventPayloads]: { type: K; payload: DesktopEventPayloads[K] };
+}[keyof DesktopEventPayloads];
 export interface ExtensionDialog {
   /** Execution file, used to route terminal input to the correct run. */
   sessionPath?: string;
@@ -745,7 +704,7 @@ export interface ExtensionDialog {
 export type RemoteConnectStage = "checking" | "runtime" | "upload" | "install" | "starting" | "handshake" | "loading";
 export interface DesktopApi {
   initialTheme?: ThemePreference;
-  invoke<T = unknown>(route: DesktopRoute, input?: unknown): Promise<T>;
+  invoke: DesktopInvoke;
   onEvent(listener: (event: DesktopEvent) => void): () => void;
   filePath(file: File): string;
 }

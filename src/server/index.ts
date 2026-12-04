@@ -1,49 +1,35 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import type { AddressInfo } from "node:net";
-import WebSocket, { WebSocketServer } from "ws";
-import { MainController, type Platform } from "../main/controller.js";
-import { setDebugLogEnabled } from "../main/debug-log.js";
-import { pixHome } from "../main/paths.js";
-import { bootstrapPixProfile } from "../main/services.js";
+import type WebSocket from "ws";
+import { MainController } from "../core/controller.js";
+import type { Platform } from "../core/platform.js";
+import { setDebugLogEnabled } from "../core/debug-log.js";
+import { pixHome } from "../core/paths.js";
+import { bootstrapPixProfile } from "../core/settings.js";
 import { enrichLoginPath } from "./login-env.js";
-import { installHttpProxy } from "../main/http-proxy.js";
+import { installHttpProxy } from "../core/http-proxy.js";
+import { eventStream, listen, WebSocketPeer } from "../core/websocket-peer.js";
 import {
   PIX_HOST_VERSION,
   PIX_REMOTE_PROTOCOL,
-  MAX_REMOTE_PAYLOAD,
   isProjectRoute,
   hasHostWork,
   type ClientMessage,
-  type HostMessage,
   type HostRequest,
   type HostActivity,
 } from "../shared/remote-protocol.js";
-import type { DesktopEvent } from "../shared/types.js";
-import { brokerOptions, BrokerModelStream } from "../main/model-broker.js";
-import { piSdkVersion } from "../main/pi-runtime.js";
+import type { HostEvent } from "../shared/host-protocol.js";
+import { PromptAdmissionRejected } from "../shared/request-status.js";
+import { HostModelBridge } from "../core/remote/host-model-bridge.js";
+import { piSdkVersion } from "../core/agent/pi-sdk.js";
 
 const READY_MARKER = "PIX_AGENT_HOST_READY ";
+/** The desktop at the other end of this host's link. */
+type ClientPeer = WebSocketPeer<ClientMessage | HostEvent>;
 
 function option(name: string) {
   const index = process.argv.indexOf(name);
   return index < 0 ? undefined : process.argv[index + 1];
-}
-
-function send(socket: WebSocket, message: HostMessage) {
-  if (socket.readyState === WebSocket.OPEN)
-    socket.send(JSON.stringify(message));
-}
-
-function authorized(url: string | undefined, token: string) {
-  const candidate = new URL(url ?? "/", "ws://127.0.0.1").searchParams.get(
-    "token",
-  );
-  if (!candidate) return false;
-  const actual = Buffer.from(candidate);
-  const expected = Buffer.from(token);
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 async function serve() {
@@ -55,14 +41,13 @@ async function serve() {
   // real directory, so a symlink alias cannot create a second pooled owner.
   // Let filesystem errors retain their code and path (e.g. EACCES or ELOOP).
   const cwd = realpathSync(resolve(requestedCwd)).split(sep).join("/");
-  if (!statSync(cwd).isDirectory())
-    throw new Error(`Project path is not a directory: ${cwd}`);
+  if (!statSync(cwd).isDirectory()) throw new Error(`Project path is not a directory: ${cwd}`);
   const readyFile = option("--ready-file");
   // Credential deployment is a desktop decision: the host accepts
   // loginApiKey/logout only when the desktop started it with this flag.
   const allowCredentialDeploy = process.argv.includes("--allow-credential-deploy");
-  const port = Number(option("--port") ?? 0);
-  if (!Number.isInteger(port) || port < 0 || port > 65_535)
+  const requestedPort = Number(option("--port") ?? 0);
+  if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 65_535)
     throw new Error("--port must be an integer between 0 and 65535");
   const platform: Platform = {
     async pickProject() {
@@ -72,7 +57,9 @@ async function serve() {
       return undefined;
     },
     async confirm() {
-      return true;
+      // Nobody here can answer: a route that needs a confirmation is refused
+      // unless the desktop confirmed it before forwarding.
+      return false;
     },
     async openExternal() {
       throw new Error("Opening local URLs is unavailable on the remote host");
@@ -96,17 +83,12 @@ async function serve() {
   };
   await enrichLoginPath();
   bootstrapPixProfile(pixHome());
-  const controller = new MainController(cwd, platform);
+  const controller = new MainController(cwd, platform, "remote-project");
   const closeHttpProxy = installHttpProxy(() => controller.settings.bundle().piGlobal.httpProxy);
   const { VERSION: piVersion } = await controller.projectRuntime.pi();
-  const token = randomBytes(32).toString("base64url");
-  const wss = new WebSocketServer({
-    host: "127.0.0.1",
-    port,
-    maxPayload: MAX_REMOTE_PAYLOAD,
-    verifyClient: ({ req }, done) => done(authorized(req.url, token), 401),
-  });
-  let sequence = 0;
+  const { wss, token, port } = await listen(requestedPort);
+  const frame = eventStream();
+  const peers = new Map<WebSocket, ClientPeer>();
   // Refreshed by connections and running work; a lingering host exits once
   // this stops advancing for the whole linger window.
   let lastLive = Date.now();
@@ -114,21 +96,20 @@ async function serve() {
   // close event can land after a replacement connected; only the owner's
   // close may clear the broker.
   let brokerOwner: WebSocket | undefined;
-  const stopEvents = controller.onEvent((event: DesktopEvent) => {
-    const message: HostMessage = { type: "event", sequence: ++sequence, event };
-    for (const client of wss.clients) send(client, message);
+  const stopEvents = controller.onEvent((event) => {
+    const message = frame(event);
+    for (const peer of peers.values()) peer.send(message);
   }, true);
   let shuttingDown = false;
   const activity = async (): Promise<HostActivity> => {
-    const revision = controller.shell.terminalRevision;
-    const inspected = await controller.shell.terminalWork();
-    // Even an empty scan yields: another frame can create or write a
-    // terminal before this snapshot is used to admit shutdown.
-    const terminal = revision === controller.shell.terminalRevision
-      ? inspected : { commands: 0, unknown: controller.shell.terminals.size };
-    return { running: controller.registry.runningPaths().size, pending: controller.hasPendingWork,
-      commands: controller.shell.running.size + terminal.commands,
-      terminals: controller.shell.terminals.size, terminalUnknown: terminal.unknown };
+    const work = await controller.workActivity(await controller.scanWork());
+    return {
+      running: controller.registry.runningPaths().size,
+      pending: controller.hasPendingWork,
+      commands: work.commands,
+      terminals: work.terminals,
+      terminalUnknown: work.terminalUnknown,
+    };
   };
   const shutdown = async (acknowledge?: () => Promise<void>) => {
     if (shuttingDown) return;
@@ -149,50 +130,28 @@ async function serve() {
     } finally {
       controller.dispose();
       for (const socket of wss.clients) socket.close();
-      wss.close(() => { clearTimeout(timeout); process.exit(process.exitCode ?? 0); });
+      wss.close(() => {
+        clearTimeout(timeout);
+        process.exit(process.exitCode ?? 0);
+      });
     }
   };
 
   wss.on("connection", (socket) => {
-    // ws emits 'error' right before 'close'; without a listener the event
-    // throws and kills the host. The 'close' handler below does the cleanup.
-    socket.on("error", () => {});
-    if (shuttingDown) { socket.close(); return; }
-    lastLive = Date.now();
-    const modelStreams = new Map<string, BrokerModelStream>();
-    brokerOwner = socket;
-    controller.projectRuntime.setModelBroker((model, context, options, operation = "streamSimple") => {
-      const id = randomBytes(16).toString("hex");
-      const stream = new BrokerModelStream(model);
-      // A lingering host serves sessions between desktop connections; a
-      // brokered call with no live socket must fail fast instead of hanging.
-      if (socket.readyState !== WebSocket.OPEN) {
-        stream.fail("Desktop model broker is not connected");
-        return operation === "generateImages" || operation === "classify" ? stream.result() : stream;
-      }
-      const abort = () => {
-        send(socket, { type: "model.cancel", id });
-        stream.fail("Model request aborted", true);
-      };
-      modelStreams.set(id, stream);
-      options?.signal?.addEventListener("abort", abort, { once: true });
-      void stream.result().finally(() => {
-        modelStreams.delete(id);
-        options?.signal?.removeEventListener("abort", abort);
-      });
-      send(socket, {
-        type: "model.request",
-        id,
-        provider: String(model.provider),
-        modelId: String(model.id),
-        operation,
-        context,
-        options: brokerOptions(options),
-      });
-      if (options?.signal?.aborted) abort();
-      return operation === "generateImages" || operation === "classify" ? stream.result() : stream;
+    const peer = new WebSocketPeer<ClientMessage | HostEvent>(socket, {
+      closed: () => new Error("Desktop client disconnected"),
+      receive: (message) => void serve(message),
     });
-    send(socket, {
+    const models = new HostModelBridge(peer);
+    if (shuttingDown) {
+      socket.close();
+      return;
+    }
+    lastLive = Date.now();
+    peers.set(socket, peer);
+    brokerOwner = socket;
+    controller.projectRuntime.setModelBroker(models.broker);
+    peer.send({
       type: "hello",
       protocol: PIX_REMOTE_PROTOCOL,
       hostVersion: PIX_HOST_VERSION,
@@ -203,17 +162,25 @@ async function serve() {
       allowCredentialDeploy,
       workActivity: true,
       shutdownAck: true,
+      requestStatus: true,
     });
-    socket.on("message", async (data) => {
+    peer.onDisconnect(() => {
+      peers.delete(socket);
+      // A superseded connection must not clear its replacement's broker.
+      if (brokerOwner === socket) {
+        brokerOwner = undefined;
+        controller.projectRuntime.setModelBroker(undefined);
+      }
+      models.release();
+      // The host lingers on: unplanned disconnects leave running work alive,
+      // and the idle check below reaps it once nothing runs and nobody
+      // reconnects within the linger window.
+    });
+    const serve = async (message: ClientMessage) => {
       let request: HostRequest | undefined;
       try {
-        const message = JSON.parse(data.toString()) as ClientMessage;
-        if (message.type === "model.event") {
-          modelStreams.get(message.id)?.push(message.event);
-          return;
-        }
-        if (message.type === "model.failure") {
-          modelStreams.get(message.id)?.fail(message.error);
+        if (message.type === "model.event" || message.type === "model.failure") {
+          models.receive(message);
           return;
         }
         if (message.type === "shutdown") {
@@ -227,20 +194,13 @@ async function serve() {
         if (
           request.type !== "request" ||
           typeof request.id !== "string" ||
-          !isProjectRoute(request.route)
+          !isProjectRoute(request.route) ||
+          (request.sessionPath !== undefined && (typeof request.sessionPath !== "string" || !request.sessionPath))
         )
           throw new Error("Invalid remote request");
         if (
-          (request.route === "settings.update" ||
-            request.route === "settings.reset") &&
-          (request.input as { scope?: unknown } | undefined)?.scope === "app"
-        )
-          throw new Error("App settings are local-only");
-        if (
           request.route === "agent.control" &&
-          ["loginApiKey", "logout"].includes(
-            String((request.input as { action?: unknown } | undefined)?.action),
-          ) &&
+          ["loginApiKey", "logout"].includes(String((request.input as { action?: unknown } | undefined)?.action)) &&
           !allowCredentialDeploy
         )
           throw new Error("Model credentials are desktop-only");
@@ -249,62 +209,51 @@ async function serve() {
           const work = await activity();
           if (shuttingDown) throw new Error("Remote host is shutting down");
           if (hasHostWork(work)) {
-            send(socket, { type: "response", id: request.id, ok: true, result: { stopped: false } });
+            peer.send({ type: "response", id: request.id, ok: true, result: { stopped: false } });
           } else {
             // Commit shutdown after the live check; acknowledge only after
             // locks and sessions have been released so replacement is safe.
-            await shutdown(() => new Promise<void>((resolve, reject) => {
-              socket.send(JSON.stringify({ type: "response", id: request!.id, ok: true, result: { stopped: true } }),
-                error => error ? reject(error) : resolve());
-            }));
+            await shutdown(
+              () =>
+                new Promise<void>((resolve, reject) => {
+                  peer.send({ type: "response", id: request!.id, ok: true, result: { stopped: true } }, (error) =>
+                    error ? reject(error) : resolve(),
+                  );
+                }),
+            );
           }
           return;
         }
-        const result = request.route === "host.activity" ? await activity() : await controller.invoke(request.route, request.input);
-        send(socket, {
+        const result =
+          request.route === "host.activity"
+            ? await activity()
+            : await controller.invoke(request.route, request.input, request.sessionPath);
+        peer.send({
           type: "response",
           id: request.id,
           ok: true,
           result,
         });
       } catch (error) {
-        send(socket, {
+        peer.send({
           type: "response",
           id: request?.id ?? "",
           ok: false,
           error: {
-            code: "REMOTE_REQUEST_FAILED",
+            code: error instanceof PromptAdmissionRejected ? error.code : "REMOTE_REQUEST_FAILED",
             message: error instanceof Error ? error.message : String(error),
           },
         });
       }
-    });
-    socket.on("close", () => {
-      // A superseded connection must not clear its replacement's broker.
-      if (brokerOwner === socket) {
-        brokerOwner = undefined;
-        controller.projectRuntime.setModelBroker(undefined);
-      }
-      for (const stream of modelStreams.values())
-        stream.fail("Desktop model broker disconnected");
-      modelStreams.clear();
-      // The host lingers on: unplanned disconnects leave running work alive,
-      // and the idle check below reaps it once nothing runs and nobody
-      // reconnects within the linger window.
-    });
+    };
   });
   wss.on("error", (error) => {
     process.stderr.write(`${error.stack ?? error.message}\n`);
   });
-  await new Promise<void>((accept) => wss.once("listening", accept));
-  const address = wss.address() as AddressInfo;
   // A lingering host outlives its desktop connection: an unplanned disconnect
   // leaves running work alive. It exits once nobody is connected and nothing
   // has run for the whole linger window.
-  const lingerMs = Math.max(
-    30_000,
-    Number.parseInt(process.env.PIX_HOST_LINGER_MS ?? "600000", 10) || 600_000,
-  );
+  const lingerMs = Math.max(30_000, Number.parseInt(process.env.PIX_HOST_LINGER_MS ?? "600000", 10) || 600_000);
   const idleCheck = setInterval(() => {
     if (wss.clients.size > 0) {
       lastLive = Date.now();
@@ -324,20 +273,23 @@ async function serve() {
     })();
   }, 30_000);
   idleCheck.unref();
-  const readyLine =
-    `${READY_MARKER}${JSON.stringify({
-      protocol: PIX_REMOTE_PROTOCOL,
-      port: address.port,
-      token,
-      pid: process.pid,
-    })}\n`;
+  const readyLine = `${READY_MARKER}${JSON.stringify({
+    protocol: PIX_REMOTE_PROTOCOL,
+    port,
+    token,
+    pid: process.pid,
+  })}\n`;
   process.stdout.write(readyLine);
   if (readyFile) {
     writeFileSync(readyFile, readyLine, { mode: 0o600 });
     // The launcher only reads this file; removing it here keeps the host in
     // charge of its own artifact even when the launching session dies first.
     const cleanup = setTimeout(() => {
-      try { unlinkSync(readyFile); } catch { /* already gone */ }
+      try {
+        unlinkSync(readyFile);
+      } catch {
+        /* already gone */
+      }
     }, 10_000);
     cleanup.unref();
     sweepStaleReadyFiles(readyFile);
@@ -360,22 +312,22 @@ function sweepStaleReadyFiles(current: string) {
       const file = join(dir, name);
       try {
         if (file !== current && statSync(file).mtimeMs < cutoff) unlinkSync(file);
-      } catch { /* raced with another sweep */ }
+      } catch {
+        /* raced with another sweep */
+      }
     }
-  } catch { /* best-effort housekeeping */ }
+  } catch {
+    /* best-effort housekeeping */
+  }
 }
 
 const command = process.argv[2];
 function report(error: unknown) {
-  process.stderr.write(
-    `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
-  );
+  process.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
 }
 if (command === "version") {
   const piVersion = await piSdkVersion();
-  process.stdout.write(
-    `${JSON.stringify({ version: PIX_HOST_VERSION, protocol: PIX_REMOTE_PROTOCOL, piVersion })}\n`,
-  );
+  process.stdout.write(`${JSON.stringify({ version: PIX_HOST_VERSION, protocol: PIX_REMOTE_PROTOCOL, piVersion })}\n`);
 } else if (command === "serve") {
   // Node aborts the process on unhandled rejections and on stream 'error'
   // events with no listener (e.g. an extension writing to a dead helper

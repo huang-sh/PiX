@@ -15,7 +15,8 @@ function leafMessages(node: MessageTree, prefix = "", out: Record<string, string
 
 /** Named interpolation args a message uses, e.g. "{n} files" -> ["n"]. */
 function placeholders(text: string): string[] {
-  return [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+  // Plural alternatives can repeat the same named argument.
+  return [...new Set(Array.from(text.matchAll(/\{(\w+)\}/g), (match) => match[1]))].sort();
 }
 
 const en = leafMessages(messages.en);

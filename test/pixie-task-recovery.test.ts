@@ -1,0 +1,405 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PixieTasks, taskOutput, taskResult, type PixieTaskHost } from "../src/core/pixie/pixie-tasks.js";
+import { PromptAdmissionRejected, type GraphRequestStatus } from "../src/shared/request-status.js";
+import { projectSession } from "../src/shared/session.js";
+import type { SessionSnapshot } from "../src/shared/types.js";
+
+const source = { id: "source-turn", text: "Verify the change", sessionId: "pixie-conversation" };
+const command = { action: "delegate" as const, nodeId: null, text: "Verify the change", acceptance: "The test passes" };
+
+function fixture(t: TestContext) {
+  const path = mkdtempSync(join(tmpdir(), "pixie-task-recovery-"));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  const file = join(path, "delegations.json");
+  const target = { project: { name: "example", path }, session: join(path, "execution.jsonl") };
+  const snapshot = (requestId?: string): SessionSnapshot => ({
+    session: {
+      id: "session",
+      path: target.session,
+      cwd: path,
+      created: "",
+      modified: "",
+      messageCount: 0,
+      firstMessage: "",
+    },
+    entries: [],
+    projection: projectSession([], null),
+    runtime: { available: true } as SessionSnapshot["runtime"],
+    graph: {
+      id: target.session,
+      revision: 1,
+      runs: requestId ? [{ requestId, branchId: "main", runId: "run", nodeId: null, status: "running" }] : [],
+    },
+  });
+  let live: SessionSnapshot | undefined = snapshot();
+  let status: GraphRequestStatus | null | undefined;
+  let failure: Error | undefined;
+  let submissions = 0;
+  const host: PixieTaskHost = {
+    available: () => true,
+    snapshot: async () => live,
+    requestStatus: () =>
+      status === null
+        ? undefined
+        : async (requestId) => {
+            if (failure) throw failure;
+            if (status) assert.equal(requestId, status.requestId);
+            return status ?? undefined;
+          },
+    control: async (_target, input) => {
+      assert.equal(input.action, "promptAt");
+      submissions++;
+      return snapshot(input.requestId);
+    },
+    read: async (_target, leafId) => ({ text: leafId }),
+  };
+  const open = () => {
+    const journal = new PixieTasks(file);
+    journal.addHost(host);
+    return journal;
+  };
+  return {
+    target,
+    host,
+    snapshot,
+    open,
+    get submissions() {
+      return submissions;
+    },
+    set live(value: SessionSnapshot | undefined) {
+      live = value;
+    },
+    set status(value: GraphRequestStatus | null | undefined) {
+      status = value;
+    },
+    set failure(value: Error | undefined) {
+      failure = value;
+    },
+  };
+}
+
+test("a restarted delegation reconciles and reads its durable transcript without opening the session", async (t) => {
+  const f = fixture(t);
+  const { task } = await f.open().delegate(command, source, f.target);
+  f.live = undefined;
+  f.status = {
+    requestId: task.requestId,
+    status: "settled",
+    branchId: "main",
+    runId: "run",
+    nodeId: "turn:delegated",
+    leafId: "durable-answer",
+  };
+
+  const restarted = f.open();
+  const laterTurn = f.snapshot(task.requestId);
+  laterTurn.graph!.runs[0]!.status = "idle";
+  laterTurn.graph!.runs[0]!.nodeId = "turn:later-input";
+  laterTurn.projection = projectSession(
+    [
+      {
+        type: "message",
+        id: "later-input",
+        parentId: null,
+        timestamp: "2026-11-25",
+        message: { role: "user", content: "Later follow-up" },
+      },
+    ],
+    "later-input",
+  );
+  restarted.observe(f.target.project, laterTurn);
+  assert.equal(restarted.get(task.id).state, "running", "the live branch tip is not evidence of the original outcome");
+  assert.equal(restarted.pending(), undefined);
+  await restarted.reconcile();
+  const restored = restarted.get(task.id);
+  assert.equal(restored.state, "settled");
+  assert.equal(restored.nodeId, "turn:delegated");
+  assert.equal(restored.leafId, "durable-answer");
+  assert.equal(restarted.pending()?.id, task.id);
+  assert.deepEqual((await f.open().read(task.id)).output, { text: "durable-answer" });
+  await assert.rejects(restarted.control({ action: "stop", taskId: task.id }, source), /run has ended/);
+  assert.equal(f.submissions, 1);
+});
+
+test("an authoritative terminal receipt clears unverified live transcript pointers", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  const live = f.snapshot(task.requestId);
+  live.graph!.runs[0]!.nodeId = "turn:live-input";
+  live.graph!.runs[0]!.requestNodeId = "turn:live-input";
+  live.graph!.runs[0]!.requestLeafId = "live-input";
+  live.projection = projectSession(
+    [
+      {
+        type: "message",
+        id: "live-input",
+        parentId: null,
+        timestamp: "2026-11-25",
+        message: { role: "user", content: "Live tip" },
+      },
+    ],
+    "live-input",
+  );
+  journal.observe(f.target.project, live);
+  assert.equal(journal.get(task.id).leafId, "live-input");
+
+  f.live = undefined;
+  f.status = { requestId: task.requestId, status: "interrupted", resultKnown: true, error: "Execution stopped" };
+  const { task: recovered, output } = await journal.read(task.id);
+  assert.equal(recovered.state, "interrupted");
+  assert.equal(recovered.error, "Execution stopped");
+  assert.equal(recovered.nodeId, undefined);
+  assert.equal(recovered.leafId, undefined);
+  assert.equal(output, null);
+});
+
+test("a legacy terminal receipt keeps the task's persisted node and report when it cannot reconstruct them", async (t) => {
+  const f = fixture(t);
+  f.status = null;
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  const live = f.snapshot(task.requestId);
+  live.graph!.runs[0]!.nodeId = "turn:legacy-input";
+  live.projection = projectSession(
+    [
+      {
+        type: "message",
+        id: "legacy-input",
+        parentId: null,
+        timestamp: "2026-11-25",
+        message: { role: "user", content: "Legacy input" },
+      },
+    ],
+    "legacy-input",
+  );
+  journal.observe(f.target.project, live);
+  f.live = undefined;
+  f.status = { requestId: task.requestId, status: "settled" };
+
+  const { task: restored, output } = await f.open().read(task.id);
+  assert.equal(restored.nodeId, "turn:legacy-input");
+  assert.equal(restored.leafId, "legacy-input");
+  assert.deepEqual(output, { text: "legacy-input" });
+});
+
+test("a running task uses request evidence instead of the branch's later tip", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  const live = f.snapshot(task.requestId);
+  live.graph!.runs[0]!.nodeId = "turn:later-input";
+  live.projection = projectSession(
+    [
+      {
+        type: "message",
+        id: "later-input",
+        parentId: null,
+        timestamp: "2026-11-25",
+        message: { role: "user", content: "Later input" },
+      },
+    ],
+    "later-input",
+  );
+  f.live = live;
+  f.status = { requestId: task.requestId, status: "running" };
+  journal.observe(f.target.project, live);
+  assert.equal((await journal.read(task.id)).output, null);
+  assert.equal(journal.rows(source.sessionId)[0]?.destination?.nodeId, undefined);
+
+  live.graph!.runs[0]!.requestNodeId = "turn:delegated";
+  live.graph!.runs[0]!.requestLeafId = "request-only-answer";
+  journal.observe(f.target.project, live);
+  assert.deepEqual((await journal.read(task.id)).output, { text: "request-only-answer" });
+  assert.equal(journal.rows(source.sessionId)[0]?.destination?.nodeId, "turn:delegated");
+});
+
+test("a definite admission rejection persists the error and allows an identical retry", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  const submit = f.host.control;
+  f.host.control = async () => {
+    throw new PromptAdmissionRejected("Wait for the Git branch switch to finish");
+  };
+  f.failure = new Error("Status lookup failed");
+  const { task } = await journal.delegate(command, source, f.target);
+  assert.equal(task.state, "cancelled");
+  assert.equal(task.error, "Wait for the Git branch switch to finish");
+  const restored = f.open().get(task.id);
+  assert.equal(restored.state, task.state);
+  assert.equal(restored.error, task.error);
+  assert.equal(journal.pending(), undefined);
+
+  f.host.control = submit;
+  const retry = await journal.delegate(command, source, f.target);
+  assert.equal(retry.duplicate, undefined);
+  assert.equal(retry.task.state, "running");
+  assert.notEqual(retry.task.id, task.id);
+});
+
+test("a rejected receipt resolves ambiguous admission without retrying automatically", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  f.host.control = async () => {
+    throw new Error("Connection lost during admission");
+  };
+  const { task } = await journal.delegate(command, source, f.target);
+  assert.equal(task.state, "submitting");
+  f.status = { requestId: task.requestId, status: "rejected", error: "The canvas already has a root" };
+  await journal.reconcile();
+  assert.equal(journal.get(task.id).state, "cancelled");
+  assert.equal(journal.get(task.id).error, "The canvas already has a root");
+  assert.equal(journal.pending(), undefined);
+});
+
+test("a successful stop returns the authoritative terminal result promptly", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  f.live = f.snapshot(task.requestId);
+  f.host.control = async (_target, input) => {
+    assert.equal(input.action, "branchAbort");
+    f.status = { requestId: task.requestId, status: "interrupted", resultKnown: true, error: "Execution stopped" };
+    const terminal = f.snapshot(task.requestId);
+    terminal.graph!.runs[0]!.status = "interrupted";
+    return terminal;
+  };
+  const stopped = await journal.control({ action: "stop", taskId: task.id }, source);
+  assert.equal(stopped.task.state, "interrupted");
+  assert.equal(stopped.task.error, "Execution stopped");
+});
+
+test("offline, missing and unknown execution status keep work pending without replay or follow-up", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  f.host.control = async () => {
+    throw new Error("Transport failed after submission");
+  };
+  const { task } = await journal.delegate(command, source, f.target);
+  assert.equal(task.state, "submitting");
+
+  f.live = undefined;
+  f.failure = new Error("Offline");
+  await journal.reconcile();
+  f.failure = undefined;
+  await journal.reconcile();
+  f.status = { requestId: task.requestId, status: "unknown" };
+  await journal.reconcile();
+  assert.deepEqual(journal.get(task.id), task);
+  assert.equal(journal.pending(), undefined);
+  assert.equal((await journal.delegate(command, source, f.target)).duplicate, true);
+
+  f.status = { requestId: task.requestId, status: "cancelled" };
+  await journal.reconcile();
+  assert.equal(journal.get(task.id).state, "cancelled");
+  assert.equal(journal.pending(), undefined);
+});
+
+test("legacy status falls back to snapshots, while a reused run ID cannot receive task controls", async (t) => {
+  const f = fixture(t);
+  f.status = null;
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  f.live = f.snapshot("another-request");
+
+  await assert.rejects(journal.control({ action: "stop", taskId: task.id }, source), /run has ended/);
+  await journal.reconcile();
+  assert.equal(journal.get(task.id).state, "uncertain");
+  assert.equal(f.submissions, 1);
+});
+
+test("an exact terminal event settles a legacy-host task before a later request replaces its run", async (t) => {
+  const f = fixture(t);
+  f.status = null;
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  const live = f.snapshot(task.requestId);
+  live.graph!.runs[0]!.nodeId = "turn:original";
+  const entries = [
+    {
+      type: "message",
+      id: "original",
+      parentId: null,
+      timestamp: "2026-11-25",
+      message: { role: "user", content: "Original input" },
+    },
+    {
+      type: "message",
+      id: "original-answer",
+      parentId: "original",
+      timestamp: "2026-11-25",
+      message: { role: "assistant", content: "Original answer" },
+    },
+  ];
+  live.projection = projectSession(entries, "original-answer");
+  journal.observe(f.target.project, live);
+  const terminal = structuredClone(live);
+  terminal.graph!.runs[0]!.nodeId = "turn:queued";
+  const later = {
+    type: "message",
+    id: "queued",
+    parentId: "original-answer",
+    timestamp: "2026-11-25",
+    message: { role: "user", content: "Queued input" },
+  };
+  terminal.projection = projectSession([...entries, later], later.id);
+  f.live = terminal;
+  assert.deepEqual((await journal.read(task.id)).output, { text: "original-answer" });
+  terminal.graph!.runs[0]!.status = "idle";
+  journal.observe(f.target.project, terminal);
+  assert.equal(journal.get(task.id).state, "settled");
+  assert.equal(journal.get(task.id).nodeId, "turn:original");
+  assert.equal(journal.get(task.id).leafId, "original-answer");
+
+  f.live = f.snapshot("another-request");
+  await journal.reconcile();
+  assert.equal(journal.get(task.id).state, "settled");
+});
+
+test("an interrupted task report excludes answers from earlier turns", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  f.status = { requestId: task.requestId, status: "interrupted", nodeId: "turn:delegated", leafId: "delegated" };
+  await journal.reconcile();
+  const settled = journal.get(task.id);
+  const report = taskResult(
+    settled,
+    taskOutput(
+      f.target.session,
+      "delegated",
+      { replyFor: settled.nodeId },
+      {
+        hasEarlier: false,
+        entries: [
+          {
+            type: "message",
+            id: "previous",
+            parentId: null,
+            timestamp: "",
+            message: { role: "user", content: "Previous request" },
+          },
+          {
+            type: "message",
+            id: "reply",
+            parentId: "previous",
+            timestamp: "",
+            message: { role: "assistant", content: "Previous answer" },
+          },
+          {
+            type: "message",
+            id: "delegated",
+            parentId: "reply",
+            timestamp: "",
+            message: { role: "user", content: "Interrupted request" },
+          },
+        ],
+      },
+    ),
+  );
+  assert.equal(report.report, "");
+});

@@ -1,25 +1,45 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectSession } from "../../src/shared/session";
-import type { ProjectGroup, ProjectInfo, RawSessionEntry, SessionSnapshot, SessionSummary } from "../../src/shared/types";
+import type {
+  ProjectGroup,
+  ProjectInfo,
+  RawSessionEntry,
+  SessionSnapshot,
+  SessionSummary,
+} from "../../src/shared/types";
 import { desktop } from "../../src/renderer/api";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 const first: RawSessionEntry[] = [
-  { type: "message", id: "u1", parentId: null, timestamp: "2026-09-02T10:00:00Z", message: { role: "user", content: "first" } },
-  { type: "message", id: "a1", parentId: "u1", timestamp: "2026-09-02T10:00:01Z", message: { role: "assistant", content: "answer" } },
+  {
+    type: "message",
+    id: "u1",
+    parentId: null,
+    timestamp: "2026-09-02T10:00:00Z",
+    message: { role: "user", content: "first" },
+  },
+  {
+    type: "message",
+    id: "a1",
+    parentId: "u1",
+    timestamp: "2026-09-02T10:00:01Z",
+    message: { role: "assistant", content: "answer" },
+  },
 ];
 const project: ProjectInfo = { name: "PiX", path: "D:/dev/PiX" };
 
 function hydrate(session: ReturnType<typeof useSessionStore>, current: SessionSnapshot) {
-  const projects: ProjectGroup[] = [{
-    id: `local:${project.path}`,
-    project,
-    sessions: [],
-    lastOpened: "2026-09-03T00:00:00Z",
-    connected: true,
-  }];
+  const projects: ProjectGroup[] = [
+    {
+      id: `local:${project.path}`,
+      project,
+      sessions: [],
+      lastOpened: "2026-09-03T00:00:00Z",
+      connected: true,
+    },
+  ];
   session.hydrate(project, [], projects, current);
 }
 
@@ -66,7 +86,7 @@ describe("session stream focus", () => {
 
     expect(invoke.mock.calls.some(([route]) => route === "session.list")).toBe(true);
     expect(session.current?.session.path).toBe("new.jsonl");
-    expect(session.sessions.map(row => row.path)).toEqual(["new.jsonl"]);
+    expect(session.sessions.map((row) => row.path)).toEqual(["new.jsonl"]);
   });
 
   it("opens creation immediately and prevents duplicate requests while awaiting the new file", async () => {
@@ -75,7 +95,9 @@ describe("session stream focus", () => {
     hydrate(session, snapshot(first, "a1"));
     const created = { ...session.current!, session: { ...session.current!.session, path: "new.jsonl" } };
     let finish!: (value: SessionSnapshot) => void;
-    const pending = new Promise<SessionSnapshot>(resolve => { finish = resolve; });
+    const pending = new Promise<SessionSnapshot>((resolve) => {
+      finish = resolve;
+    });
     const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route, input) => {
       if (route === "agent.control" && (input as { action?: string }).action === "newSession") return pending;
       if (route === "session.list") return [created.session];
@@ -85,8 +107,11 @@ describe("session stream focus", () => {
     const creating = session.create();
     expect(session.creating).toBe(true);
     await session.create();
-    expect(invoke.mock.calls.filter(([route, input]) => route === "agent.control"
-      && (input as { action?: string })?.action === "newSession")).toHaveLength(1);
+    expect(
+      invoke.mock.calls.filter(
+        ([route, input]) => route === "agent.control" && (input as { action?: string })?.action === "newSession",
+      ),
+    ).toHaveLength(1);
     finish(created);
     await creating;
     expect(session.creating).toBe(false);
@@ -109,8 +134,8 @@ describe("session stream focus", () => {
 
     expect(session.current).toBe(view);
     expect(session.projects).toHaveLength(2);
-    const rows = session.filteredProjects.find(record => record.id === other.id)?.sessions ?? [];
-    expect(rows.find(item => item.running)?.path).toBe("D:/dev/other/.pi/sessions/bg.jsonl");
+    const rows = session.filteredProjects.find((record) => record.id === other.id)?.sessions ?? [];
+    expect(rows.find((item) => item.running)?.path).toBe("D:/dev/other/.pi/sessions/bg.jsonl");
   });
 
   it("refreshes running markers without losing another session's state", () => {
@@ -123,20 +148,21 @@ describe("session stream focus", () => {
     session.applyProjects(groups([row, { ...background, running: true }]));
 
     const project = () => session.filteredProjects[0]?.sessions;
-    expect(project()?.find(item => item.path === "other.jsonl")?.running).toBe(true);
+    expect(project()?.find((item) => item.path === "other.jsonl")?.running).toBe(true);
     // A snapshot updates its own row without erasing the background run.
     session.applySnapshot(snapshot(first, "a1"));
-    expect(project()?.find(item => item.path === "other.jsonl")?.running).toBe(true);
+    expect(project()?.find((item) => item.path === "other.jsonl")?.running).toBe(true);
     session.applyProjects(groups([row, background]));
-    expect(project()?.find(item => item.path === "other.jsonl")?.running).toBeUndefined();
+    expect(project()?.find((item) => item.path === "other.jsonl")?.running).toBeUndefined();
   });
 
   it("stops a background session through the stop route and refreshes", async () => {
     const session = useSessionStore();
     hydrate(session, snapshot(first, "a1"));
     const row = session.current!.session;
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route: string) =>
-      route === "session.stop" ? { stopped: true } : [row]);
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementation(async (route: string) => (route === "session.stop" ? { stopped: true } : [row]));
 
     await session.stop("other.jsonl");
 
@@ -148,8 +174,12 @@ describe("session stream focus", () => {
     const session = useSessionStore();
     const idle = snapshot(first, "a1");
     idle.runtime.isStreaming = false;
-    const graph = { id: idle.session.path, epoch: "e", revision: 1,
-      runs: [{ branchId: "b", runId: "r", status: "running" }] } as SessionSnapshot["graph"];
+    const graph = {
+      id: idle.session.path,
+      epoch: "e",
+      revision: 1,
+      runs: [{ branchId: "b", runId: "r", status: "running" }],
+    } as SessionSnapshot["graph"];
     hydrate(session, { ...idle, graph });
     expect(session.filteredProjects[0]!.sessions[0]!.running).toBe(true);
     session.applySnapshot({ ...idle, graph: { ...graph!, revision: 2, runs: [] } });
@@ -161,30 +191,43 @@ describe("session stream focus", () => {
     const idle = snapshot(first, "a1");
     idle.runtime.isStreaming = false;
     hydrate(session, idle);
-    const other: ProjectGroup = { ...session.projects[0]!, id: "ssh:host:/project",
+    const other: ProjectGroup = {
+      ...session.projects[0]!,
+      id: "ssh:host:/project",
       project: { name: "remote", path: "/project", remote: { kind: "ssh", host: "host" } },
-      sessions: [{ ...idle.session, running: true }], connected: true };
+      sessions: [{ ...idle.session, running: true }],
+      connected: true,
+    };
     session.applyProjects([...session.projects, other]);
-    expect(session.filteredProjects.find(row => row.id === session.activeProjectId)!.sessions[0]!.running).toBeUndefined();
-    expect(session.filteredProjects.find(row => row.id === other.id)!.sessions[0]!.running).toBe(true);
+    expect(
+      session.filteredProjects.find((row) => row.id === session.activeProjectId)!.sessions[0]!.running,
+    ).toBeUndefined();
+    expect(session.filteredProjects.find((row) => row.id === other.id)!.sessions[0]!.running).toBe(true);
     session.disconnected(other.id);
-    expect(session.filteredProjects.find(row => row.id === other.id)!.sessions[0]!.running).toBeUndefined();
+    expect(session.filteredProjects.find((row) => row.id === other.id)!.sessions[0]!.running).toBeUndefined();
   });
 
   it("applies fresh active-project rows from background project events", () => {
     const session = useSessionStore();
     hydrate(session, snapshot(first, "a1"));
-    session.applyProjects([{ ...session.projects[0]!, sessions: [{ ...session.sessions[0]!, running: false, messageCount: 42 }] }]);
+    session.applyProjects([
+      { ...session.projects[0]!, sessions: [{ ...session.sessions[0]!, running: false, messageCount: 42 }] },
+    ]);
     expect(session.sessions[0]!.messageCount).toBe(42);
     expect(session.filteredProjects[0]!.sessions[0]!.running).toBe(false);
   });
 
-  it.each(["project", "session"])("ignores delayed prompt replies after switching %s", async kind => {
+  it.each(["project", "session"])("ignores delayed prompt replies after switching %s", async (kind) => {
     const session = useSessionStore();
     const before = snapshot(first, "a1");
     hydrate(session, before);
     let finish!: (snapshot: SessionSnapshot) => void;
-    vi.spyOn(desktop, "invoke").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    vi.spyOn(desktop, "invoke").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     const pending = session.prompt("held");
     if (kind === "project") {
       session.hydrate({ ...project, path: "D:/other" }, [], [], before);
@@ -197,14 +240,25 @@ describe("session stream focus", () => {
     expect(session.focusedNode).toBe("keep-focus");
   });
 
-  it.each([["A", "B"], ["B", "A"]])("keeps the latest open when replies arrive %s then %s", async (firstReply, lastReply) => {
-    const session = useSessionStore(); hydrate(session, snapshot(first, "a1"));
+  it.each([
+    ["A", "B"],
+    ["B", "A"],
+  ])("keeps the latest open when replies arrive %s then %s", async (firstReply, lastReply) => {
+    const session = useSessionStore();
+    hydrate(session, snapshot(first, "a1"));
     const release = new Map<string, (value: SessionSnapshot) => void>();
-    const idle = snapshot(first, "a1"); idle.runtime.isStreaming = false;
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation((route, input) => route === "session.open"
-      ? new Promise(resolve => release.set((input as { path: string }).path, resolve)) : Promise.resolve([]));
+    const idle = snapshot(first, "a1");
+    idle.runtime.isStreaming = false;
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementation((route, input) =>
+        route === "session.open"
+          ? new Promise((resolve) => release.set((input as { path: string }).path, resolve))
+          : Promise.resolve([]),
+      );
     invoke.mockClear();
-    const a = session.open("A"), b = session.open("B");
+    const a = session.open("A"),
+      b = session.open("B");
     const pending = { A: a, B: b };
     for (const path of [firstReply, lastReply]) {
       release.get(path)!({ ...idle, session: { ...idle.session, path } });
@@ -217,13 +271,20 @@ describe("session stream focus", () => {
   });
 
   it("invalidates pending opens at the start of a project switch and ignores stale errors", async () => {
-    const session = useSessionStore(); hydrate(session, snapshot(first, "a1"));
+    const session = useSessionStore();
+    hydrate(session, snapshot(first, "a1"));
     const before = session.current;
     let reject!: (error: Error) => void;
-    vi.spyOn(desktop, "invoke").mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
+    vi.spyOn(desktop, "invoke").mockImplementation(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
     const opening = session.open("old");
     const request = ++session.viewRequest;
-    reject(new Error("old open failed")); await opening;
+    reject(new Error("old open failed"));
+    await opening;
     expect(session.current).toBe(before);
     expect(session.loading).toBe(true);
     session.hydrate({ name: "other", path: "/other" }, [], [], undefined, request);
@@ -231,15 +292,22 @@ describe("session stream focus", () => {
   });
 
   it("does not apply an old open reply after hydrating another project", async () => {
-    const session = useSessionStore(); hydrate(session, snapshot(first, "a1"));
+    const session = useSessionStore();
+    hydrate(session, snapshot(first, "a1"));
     let finish!: (value: SessionSnapshot) => void;
-    vi.spyOn(desktop, "invoke").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    vi.spyOn(desktop, "invoke").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
     const opening = session.open("old");
     const other = { ...snapshot(first, "a1"), session: { ...snapshot(first, "a1").session, path: "other" } };
     session.hydrate({ name: "other", path: "/other" }, [], [], other);
-    finish(snapshot(first, "a1")); await opening;
+    finish(snapshot(first, "a1"));
+    await opening;
     expect(session.current?.session.path).toBe("other");
-    expect(session.sessions.map(row => row.path)).toEqual(["other"]);
+    expect(session.sessions.map((row) => row.path)).toEqual(["other"]);
   });
 
   it("clears the current session after deletion, including broadcast-only deletion", async () => {
@@ -318,14 +386,19 @@ describe("session stream focus", () => {
     hydrate(session, current);
     let resolveOld!: (value: any) => void;
     vi.spyOn(desktop, "invoke")
-      .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve;
+          }),
+      )
       .mockResolvedValue([{ name: "new-command", source: "extension" }] as never);
     const oldLoad = session.loadCommands();
     hydrate(session, { ...current, session: { ...current.session, path: "new.jsonl" } });
     await session.loadCommands();
     resolveOld([{ name: "old-command", source: "extension" }]);
     await oldLoad;
-    expect(session.commands.map(command => command.name)).toEqual(["new-command"]);
+    expect(session.commands.map((command) => command.name)).toEqual(["new-command"]);
   });
 
   it("follows the new active node when a continued run starts", () => {
@@ -334,7 +407,13 @@ describe("session stream focus", () => {
     session.focusedNode = "turn:u1";
     const continued = [
       ...first,
-      { type: "message", id: "u2", parentId: "a1", timestamp: "2026-09-02T10:01:00Z", message: { role: "user", content: "second" } },
+      {
+        type: "message",
+        id: "u2",
+        parentId: "a1",
+        timestamp: "2026-09-02T10:01:00Z",
+        message: { role: "user", content: "second" },
+      },
     ] satisfies RawSessionEntry[];
 
     session.applySnapshot(snapshot(continued, "u2"));
@@ -358,7 +437,13 @@ describe("session stream focus", () => {
 
     const continued = [
       ...first,
-      { type: "message", id: "u2", parentId: "a1", timestamp: "2026-09-02T10:01:00Z", message: { role: "user", content: "second" } },
+      {
+        type: "message",
+        id: "u2",
+        parentId: "a1",
+        timestamp: "2026-09-02T10:01:00Z",
+        message: { role: "user", content: "second" },
+      },
     ] satisfies RawSessionEntry[];
     resolve(snapshot(continued, "u2"));
     await running;
@@ -392,12 +477,7 @@ describe("session stream focus", () => {
       return {} as never;
     });
 
-    await session.promptAt(
-      "turn:u1",
-      "second",
-      { provider: "zai", id: "glm-5.3" },
-      "low",
-    );
+    await session.promptAt("turn:u1", "second", { provider: "zai", id: "glm-5.3" }, "low");
 
     expect(inputs).toEqual([
       { action: "navigateTree", entryId: "a1" },
@@ -423,7 +503,13 @@ describe("session stream focus", () => {
 
     const continued = [
       ...first,
-      { type: "message", id: "u2", parentId: "a1", timestamp: "2026-09-02T10:01:00Z", message: { role: "user", content: "second" } },
+      {
+        type: "message",
+        id: "u2",
+        parentId: "a1",
+        timestamp: "2026-09-02T10:01:00Z",
+        message: { role: "user", content: "second" },
+      },
     ] satisfies RawSessionEntry[];
     resolve(snapshot(continued, "u2"));
     await running;

@@ -32,7 +32,8 @@ export const en = {
     wslDistroLabel: "WSL distribution",
     initialDirectory: "Initial directory: {path}",
     detectingHome: "Detecting the initial directory…",
-    wslHomeUnavailable: "Could not determine the home directory of this distribution. Make sure WSL is available and try again.",
+    wslHomeUnavailable:
+      "Could not determine the home directory of this distribution. Make sure WSL is available and try again.",
     noDistros: "No WSL distributions were found.",
     credentialsLocalTitle: "Credentials stay on this computer",
     securitySsh: "PiX reuses OpenSSH config, keys, agent, and known_hosts.",

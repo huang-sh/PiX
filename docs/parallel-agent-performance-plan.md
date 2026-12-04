@@ -39,7 +39,9 @@
 
 用户反馈的是 chat/function 按钮无响应。此前在已完成历史节点间切换的测试没有覆盖这一场景。
 
-本地 SDK session 在 Electron 主进程中运行；它们的上下文独立，但没有进程隔离。GUI renderer 是另一个进程，仍需消费主进程转发的事件。排查发现 PiX 每次 token 更新都 structuredClone 累积正文，并将同一正文通过 message 和 assistantMessageEvent 重复转发；renderer 的诊断日志再 stringify 完整 payload 后截断、向无上限的响应式数组头插入。chat 收起后仍挂载并渲染实时 Markdown，已收起的工具结果也生成全文 DOM。
+当时的压测版本在 Electron 主进程中运行本地 SDK session。各 session 有独立上下文，共享同一进程。当前桌面版的本地分支 session 由独立的 PiX host 进程执行，Electron 主进程将 host 事件转发给 GUI renderer。
+
+排查当时的版本发现，PiX 每次 token 更新都 structuredClone 累积正文，并将同一正文通过 message 和 assistantMessageEvent 重复转发；renderer 的诊断日志再 stringify 完整 payload 后截断、向无上限的响应式数组头插入。chat 收起后仍挂载并渲染实时 Markdown，已收起的工具结果也生成全文 DOM。
 
 这些路径增加克隆、IPC、GC 和 GUI 主线程工作。修改前的 8 session 合成压力场景出现 GUI 自动化超时，Electron 主进程堆约 3.3GB 后 OOM；原始记录在 artifacts/gui-parallel-6d4f6d3e-8507-4b33-b2c2-d843056b9f4b/electron.log。未做逐项消融分析，不能把全部内存增长归因于其中某一行。
 
@@ -60,16 +62,16 @@
 
 135 项前端测试、事件转发/SDK runtime/图运行/广播相关测试、类型检查通过。广播测试使用隔离 PIX_HOME，避免读写用户认证存储。Pi SDK 包和默认工具均未修改。已有运行窗口须重启才能加载新构建。
 
-复现此场景时，在下方 fixture 环境变量基础上设置 PIX_GUI_STREAM_MS=20、PIX_GUI_STREAM_REPEAT=20、PIX_GUI_STREAM_LABEL=1、PIX_GUI_TOOL_ROUNDS=3、PIX_GUI_STREAM_PREFIX_BYTES=524288；另一个终端设置 PIX_GUI_SOAK_MS=60000，再执行 node test/gui-live-panels-check.mjs 对应调试端口。
+复现此场景时，在下方 fixture 环境变量基础上设置 PIX_GUI_STREAM_MS=20、PIX_GUI_STREAM_REPEAT=20、PIX_GUI_STREAM_LABEL=1、PIX_GUI_TOOL_ROUNDS=3、PIX_GUI_STREAM_PREFIX_BYTES=524288；另一个终端设置 PIX_GUI_SOAK_MS=60000，再执行 node test/manual/gui-live-panels-check.mjs 对应调试端口。
 
 ### 2026-09-06 GUI 复测
 
 重新构建，在两次全新隔离 Electron 实例中运行同一 8 session 场景；本次加入原生滚轮翻页、阅读位置恢复、正文与卡片对应、点击取消悬浮预览、画布位置保持、12 次连续点击和 renderer 异常检查。
 
-| 样本 | 中位数 | p95 | 最大值 | 缓存切回 p95 |
-| --- | ---: | ---: | ---: | ---: |
-| 第一轮 | 22.6ms | 112.3ms | 136.8ms | 24.5ms |
-| 修复居中后的新实例 | 18.4ms | 75.7ms | 78ms | 23.3ms |
+| 样本               | 中位数 |     p95 |  最大值 | 缓存切回 p95 |
+| ------------------ | -----: | ------: | ------: | -----------: |
+| 第一轮             | 22.6ms | 112.3ms | 136.8ms |       24.5ms |
+| 修复居中后的新实例 | 18.4ms |  75.7ms |    78ms |       23.3ms |
 
 第一轮超过 100ms 的断言明确失败，集中在首次挂载历史；第二轮通过不能证明冷切换稳定低于 100ms。热切换和上述阅读状态检查通过。第二轮连续点击检查通过，未捕获 renderer 异常。
 
@@ -90,10 +92,10 @@ GUI 另发现离屏节点回到中心偏移约 12px：初始尺寸事件可能�
     $env:PIX_GUI_REPLY_BYTES='2048'
     $env:PIX_GUI_STREAM_MS='100'
     $env:PIX_GUI_DEBUG_PORT='9837'
-    node test/gui-parallel-fixture.mjs
+    node test/manual/gui-parallel-fixture.mjs
 
 另一个终端执行：
 
-    node test/gui-branch-switch-check.mjs 9837
+    node test/manual/gui-branch-switch-check.mjs 9837
 
 仅连接该隔离实例的调试端口。测试使用本地模型，不调用外部模型服务；完成后关闭测试实例。

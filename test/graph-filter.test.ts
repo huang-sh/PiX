@@ -25,7 +25,13 @@ test("task filters retain ancestry and exclude unrelated branches", () => {
 test("native Pi label changes project globally onto their target task, including removal", () => {
   const entries: RawSessionEntry[] = [
     { type: "message", id: "u1", parentId: null, timestamp: "2026-10-25", message: { role: "user", content: "first" } },
-    { type: "message", id: "u2", parentId: "u1", timestamp: "2026-10-25", message: { role: "user", content: "second" } },
+    {
+      type: "message",
+      id: "u2",
+      parentId: "u1",
+      timestamp: "2026-10-25",
+      message: { role: "user", content: "second" },
+    },
     { type: "label", id: "l1", parentId: "u2", timestamp: "2026-10-25", targetId: "u1", label: "登录完成" },
   ];
   assert.equal(projectSession(entries, "l1").nodes[0]!.label, "登录完成");

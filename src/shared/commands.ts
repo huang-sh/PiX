@@ -53,7 +53,12 @@ export function collectAgentCommands(agent: AgentCommandSource): RuntimeCommand[
   for (const command of agent.extensionRunner?.getRegisteredCommands?.() ?? [])
     commands.push({ name: command.invocationName, description: command.description, source: "extension" });
   for (const template of agent.promptTemplates ?? [])
-    commands.push({ name: template.name, description: template.description, source: "prompt", argumentHint: template.argumentHint });
+    commands.push({
+      name: template.name,
+      description: template.description,
+      source: "prompt",
+      argumentHint: template.argumentHint,
+    });
   for (const skill of agent.resourceLoader?.getSkills?.()?.skills ?? [])
     commands.push({ name: `skill:${skill.name}`, description: skill.description, source: "skill" });
   return commands;

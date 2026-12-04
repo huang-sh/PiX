@@ -7,15 +7,16 @@ import { desktop } from "../../src/renderer/api";
 import { createRunCommand } from "../../src/renderer/features/commands/runCommand";
 import { i18n } from "../../src/renderer/i18n";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 afterEach(() => vi.restoreAllMocks());
 
 it("keeps the command injection key stable across module reloads", async () => {
-  const before = (await import("../../src/renderer/features/commands/runCommand")).runCommandKey;
+  const before = (await import("../../src/renderer/composables/useRunCommand")).runCommandKey;
   vi.resetModules();
-  const after = (await import("../../src/renderer/features/commands/runCommand")).runCommandKey;
+  const after = (await import("../../src/renderer/composables/useRunCommand")).runCommandKey;
   expect(after).toBe(before);
 });
 
@@ -24,10 +25,14 @@ it("dispatches every app command and sends dynamic commands to the selected chat
   const session = useSessionStore();
   const layout = useLayoutStore();
   const workspace = useWorkspaceStore();
-  session.current = { session: { path: "session.jsonl", name: "Test" }, projection: {
-    activeNodeId: "turn:user", nodes: [{ id: "turn:user", userEntryId: "user" }],
-    messages: [{ role: "assistant", text: "Answer" }],
-  } } as any;
+  session.current = {
+    session: { path: "session.jsonl", name: "Test" },
+    projection: {
+      activeNodeId: "turn:user",
+      nodes: [{ id: "turn:user", userEntryId: "user" }],
+      messages: [{ role: "assistant", text: "Answer" }],
+    },
+  } as any;
   const control = vi.spyOn(session, "control").mockResolvedValue({ path: "export.html" } as never);
   const prompt = vi.spyOn(session, "promptAt").mockResolvedValue(undefined);
   const effects = ["importSession", "refresh", "create", "loadCommands"] as const;
@@ -37,15 +42,29 @@ it("dispatches every app command and sends dynamic commands to the selected chat
   const copy = vi.spyOn(window.pix!, "copy").mockResolvedValue(undefined);
   const deps = { requestRename: vi.fn().mockResolvedValue(undefined), requestCompact: vi.fn(), closeSettings: vi.fn() };
   let run!: (name: string) => Promise<void>;
-  const wrapper = mount(defineComponent({ setup() {
-    run = createRunCommand(deps).runCommand;
-    return () => null;
-  } }), { global: { plugins: [i18n] } });
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        run = createRunCommand(deps).runCommand;
+        return () => null;
+      },
+    }),
+    { global: { plugins: [i18n] } },
+  );
   for (const { name } of APP_COMMANDS) {
     control.mockClear();
     await run(name);
     expect(prompt, name).not.toHaveBeenCalled();
-    const action = ({ export: "exportHtml", share: "exportHtml", session: "stats", fork: "fork", clone: "clone", reload: "reload" } as Record<string, string>)[name];
+    const action = (
+      {
+        export: "exportHtml",
+        share: "exportHtml",
+        session: "stats",
+        fork: "fork",
+        clone: "clone",
+        reload: "reload",
+      } as Record<string, string>
+    )[name];
     if (action) expect(control, name).toHaveBeenCalledWith(expect.objectContaining({ action }));
     if (["settings", "model", "thinking", "scoped-models", "hotkeys", "trust", "login", "logout"].includes(name))
       expect(layout.screen, name).toBe("settings");
@@ -63,7 +82,7 @@ it("dispatches every app command and sends dynamic commands to the selected chat
   expect(layout.layout.collapsed.chat).toBe(false);
   control.mockRejectedValueOnce(new Error("reload failed"));
   await run("reload");
-  expect(layout.notice).toEqual({ level: "error", message: "reload failed" });
+  expect(useNoticeStore().notice).toEqual({ level: "error", message: "reload failed" });
   workspace.record({ type: "notice", payload: { source: "extension", message: "Full command output\nSecond line" } });
   expect(workspace.utilityOutput).toContain("Full command output\nSecond line");
   wrapper.unmount();

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MainController, type Platform } from "../src/main/controller.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
+import { HostContext } from "../src/core/host-context.js";
 
 // Project-less controllers still construct the settings service against the
 // real home; keep every construction off the developer's profile.
@@ -25,9 +27,10 @@ const platform: Platform = {
   async openExternal() {},
   async openPath() {},
   async openWith() {},
-  async openWithApps() { return []; },
+  async openWithApps() {
+    return [];
+  },
   async openWithApp() {},
-
 
   showItemInFolder() {},
   quit() {},
@@ -36,7 +39,7 @@ const platform: Platform = {
 test("first run boots project-less and refuses project-scoped routes", async () => {
   const home = mkdtempSync(join(tmpdir(), "pix-noproject-"));
   try {
-    const controller = new MainController(null, platform);
+    const controller = new MainController(null, platform, new HostContext(platform));
     controller.settings.appPath = join(home, "settings.json");
     const boot = (await controller.invoke("app.bootstrap", {})) as {
       project: unknown;
@@ -48,19 +51,13 @@ test("first run boots project-less and refuses project-scoped routes", async () 
     assert.deepEqual(boot.projects, []);
     // No project is silently remembered while none is open.
     assert.deepEqual(controller.settings.projectHistory(), []);
-    for (const route of [
-      "session.list",
-      "workspace.tree",
-      "git.status",
-      "shell.run",
-      "terminal.create",
-    ] as const) {
+    for (const route of ["session.list", "workspace.tree", "git.status", "shell.run", "terminal.create"] as const) {
       await assert.rejects(
-        () => controller.invoke(route, route === "shell.run"
-          ? { command: "echo hi" }
-          : route === "terminal.create"
-            ? { cols: 80, rows: 24 }
-            : {}),
+        () =>
+          controller.invoke(
+            route,
+            route === "shell.run" ? { command: "echo hi" } : route === "terminal.create" ? { cols: 80, rows: 24 } : {},
+          ),
         /Open a project first/,
       );
     }
@@ -73,10 +70,11 @@ test("first run boots project-less and refuses project-scoped routes", async () 
     assert.equal(bundle.app.lastProject, undefined);
     // Project-scope writes stay refused.
     await assert.rejects(
-      () => controller.invoke("settings.update", {
-        scope: "project",
-        patch: {},
-      }),
+      () =>
+        controller.invoke("settings.update", {
+          scope: "project",
+          patch: {},
+        }),
       /Open a project first/,
     );
   } finally {
@@ -90,12 +88,16 @@ test("picking a project opens it and records it as the last project", async () =
   try {
     mkdirSync(project, { recursive: true });
     writeFileSync(join(project, "note.md"), "# fixture");
-    const controller = new MainController(null, {
-      ...platform,
-      async pickProject() {
-        return project;
+    const controller = new MainController(
+      null,
+      {
+        ...platform,
+        async pickProject() {
+          return project;
+        },
       },
-    });
+      new HostContext(platform),
+    );
     controller.settings.appPath = join(home, "settings.json");
     controller.sessions = async () => [];
     const boot = (await controller.invoke("app.pickProject", {})) as {
@@ -122,17 +124,21 @@ test("restoring the last project still works on later runs", async () => {
   try {
     mkdirSync(project, { recursive: true });
     writeFileSync(join(project, "note.md"), "# fixture");
-    const opening = new MainController(null, {
-      ...platform,
-      async pickProject() {
-        return project;
+    const opening = new MainController(
+      null,
+      {
+        ...platform,
+        async pickProject() {
+          return project;
+        },
       },
-    });
+      new HostContext(platform),
+    );
     opening.settings.appPath = join(home, "settings.json");
     opening.sessions = async () => [];
     await opening.invoke("app.pickProject", {});
     // A fresh controller (next launch) restores the chosen project.
-    const next = new MainController(null, platform);
+    const next = new MainController(null, platform, new HostContext(platform));
     next.settings.appPath = join(home, "settings.json");
     next.sessions = async () => [];
     const boot = (await next.invoke("app.bootstrap", {})) as {

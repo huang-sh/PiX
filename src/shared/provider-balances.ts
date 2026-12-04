@@ -14,7 +14,15 @@ export interface ProviderBalance {
   amounts: Array<{ currency: string; remaining: number }>;
   updatedAt?: string;
   stale?: boolean;
-  error?: "unsupported" | "credentials" | "authorization" | "rateLimited" | "unavailable" | "invalidResponse" | "timeout" | "originMismatch";
+  error?:
+    | "unsupported"
+    | "credentials"
+    | "authorization"
+    | "rateLimited"
+    | "unavailable"
+    | "invalidResponse"
+    | "timeout"
+    | "originMismatch";
 }
 
 /** Validate saved settings and form input without executing expressions. */
@@ -25,8 +33,12 @@ export function balanceQuery(value: unknown): BalanceQuery {
   const url = new URL(v.url.trim());
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash)
     throw new Error("Balance URL must be HTTP(S) without embedded credentials or a fragment");
-  if (typeof v.path !== "string" || v.path.length > 200 || !/^[\w-]+(?:\.[\w-]+)*$/.test(v.path)
-    || v.path.split(".").some(part => ["__proto__", "prototype", "constructor"].includes(part)))
+  if (
+    typeof v.path !== "string" ||
+    v.path.length > 200 ||
+    !/^[\w-]+(?:\.[\w-]+)*$/.test(v.path) ||
+    v.path.split(".").some((part) => ["__proto__", "prototype", "constructor"].includes(part))
+  )
     throw new Error("Invalid balance field path");
   if (typeof v.currency !== "string" || !/^[A-Z]{3}$/.test(v.currency)) throw new Error("Invalid balance currency");
   const multiplier = v.multiplier ?? 1;

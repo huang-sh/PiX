@@ -1,4 +1,5 @@
 export const SHORTCUTS = [
+  { id: "pixie", defaults: ["Mod+e"] },
   { id: "commands", defaults: ["Mod+k", "Mod+Shift+p"] },
   { id: "terminal", defaults: ["Mod+`"] },
   { id: "navigator", defaults: ["Mod+b"] },
@@ -8,14 +9,28 @@ export const SHORTCUTS = [
   { id: "editLabel", defaults: ["Mod+Shift+l"] },
 ] as const;
 
-export type ShortcutId = typeof SHORTCUTS[number]["id"];
+export type ShortcutId = (typeof SHORTCUTS)[number]["id"];
 export type ShortcutOverrides = Partial<Record<ShortcutId, string[]>>;
 
 export function shortcutBindings(id: ShortcutId, overrides: ShortcutOverrides = {}): readonly string[] {
   return overrides[id] ?? SHORTCUTS.find((item) => item.id === id)!.defaults;
 }
 
-const namedKeys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "Backspace", "Space", "Plus"];
+const namedKeys = [
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Insert",
+  "Delete",
+  "Backspace",
+  "Space",
+  "Plus",
+];
 
 export function validShortcut(binding: string): boolean {
   const parts = binding.split("+");
@@ -27,12 +42,37 @@ export function validShortcut(binding: string): boolean {
   if (!functionKey && !namedKeys.includes(key) && !/^[^\s\p{C}+]$/u.test(key)) return false;
   if (key !== key.toLowerCase() && !namedKeys.includes(key) && !functionKey) return false;
   // Preserve native editing, window close/quit and reload shortcuts, including Shift variants.
-  if (parts.includes("Mod") && !parts.includes("Alt") && ["a", "c", "v", "x", "z", "y", "w", "q", "r", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(key)) return false;
+  if (
+    parts.includes("Mod") &&
+    !parts.includes("Alt") &&
+    [
+      "a",
+      "c",
+      "v",
+      "x",
+      "z",
+      "y",
+      "w",
+      "q",
+      "r",
+      "Backspace",
+      "Delete",
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowUp",
+      "ArrowDown",
+      "Home",
+      "End",
+    ].includes(key)
+  )
+    return false;
   if (binding === "Alt+F4") return false;
   return true;
 }
 
-export function shortcutConflict(overrides: ShortcutOverrides): { binding: string; first: ShortcutId; second: ShortcutId } | undefined {
+export function shortcutConflict(
+  overrides: ShortcutOverrides,
+): { binding: string; first: ShortcutId; second: ShortcutId } | undefined {
   const used = new Map<string, ShortcutId>();
   for (const { id } of SHORTCUTS) {
     for (const binding of shortcutBindings(id, overrides)) {
@@ -46,8 +86,11 @@ export function shortcutConflict(overrides: ShortcutOverrides): { binding: strin
 function validateShortcutShape(value: unknown): asserts value is ShortcutOverrides {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid keyboard shortcuts");
   for (const [id, bindings] of Object.entries(value)) {
-    if (!SHORTCUTS.some((item) => item.id === id) || !Array.isArray(bindings) ||
-      bindings.some((binding) => typeof binding !== "string" || !validShortcut(binding)))
+    if (
+      !SHORTCUTS.some((item) => item.id === id) ||
+      !Array.isArray(bindings) ||
+      bindings.some((binding) => typeof binding !== "string" || !validShortcut(binding))
+    )
       throw new Error("Invalid keyboard shortcuts");
   }
 }
@@ -64,7 +107,7 @@ export function migrateShortcutOverrides(value: unknown): ShortcutOverrides {
   const claimed = new Set(Object.values(value).flat());
   for (const { id, defaults } of SHORTCUTS) {
     if (Object.hasOwn(value, id)) continue;
-    const available = defaults.filter(binding => !claimed.has(binding));
+    const available = defaults.filter((binding) => !claimed.has(binding));
     if (available.length !== defaults.length) restored[id] = available;
   }
   validateShortcutOverrides(restored);
@@ -72,5 +115,10 @@ export function migrateShortcutOverrides(value: unknown): ShortcutOverrides {
 }
 
 export function formatShortcut(binding: string, mac = false): string {
-  return binding.split("+").map((part) => part === "Mod" ? mac ? "Cmd" : "Ctrl" : part === "Plus" ? "+" : part.length === 1 ? part.toUpperCase() : part).join("+");
+  return binding
+    .split("+")
+    .map((part) =>
+      part === "Mod" ? (mac ? "Cmd" : "Ctrl") : part === "Plus" ? "+" : part.length === 1 ? part.toUpperCase() : part,
+    )
+    .join("+");
 }

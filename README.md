@@ -26,6 +26,8 @@ PiX organizes a session as a graph that grows left to right:
 - Several directions can live on the same graph — switch to another branch at any time and keep going, without interference.
 - When a path works out, keep going deeper; dead ends stay on the graph, and you can always come back and try another route.
 - Sessions are real Pi sessions — no new format — so they remain usable outside PiX.
+- Session files default to `~/.pix/agent/sessions/<encoded-project-path>/`, using Pi's project directory naming. Settings → Sessions → Session directory can override this location; leave it empty to use the default. `PIX_HOME` relocates the PiX profile.
+- Existing sessions in a project's `.pi/sessions/` remain listed alongside profile sessions and can be resumed in place. New sessions use the configured directory; no migration is required.
 
 ## Branch anytime
 
@@ -50,7 +52,7 @@ Switching branches never means re-setting up context — context is part of the 
 
 ## Built-in extensions
 
-PiX embeds Pi 1.5, including its MCP, Codemode and tool-search extensions. Existing Pi v3 JSONL sessions keep working. Tool rows show elapsed time while running and saved durations after completion. Tool images and nested call records appear in the branch chat; Pi saves nested call names, arguments, status and duration, but not every nested output.
+PiX embeds Pi 1.6, including its MCP, Codemode and tool-search extensions. Existing Pi v3 JSONL sessions keep working. Tool rows show elapsed time while running and saved durations after completion. Tool images and nested call records appear in the branch chat; Pi saves nested call names, arguments, status and duration, but not every nested output.
 
 Settings → Model groups available models into Chat, Image generation and Classifiers, with counts and type filters. Image and classifier models are used through Codemode; only chat models appear in conversation pickers or support default, cycling and thinking preferences. Saving OpenRouter credentials automatically refreshes the key's available chat models.
 
@@ -58,7 +60,7 @@ Configure MCP in `~/.pix/agent/mcp.json` or a trusted project's `.pi/mcp.json`, 
 
 Connecting an MCP server with the default `codemode` exposure activates Codemode automatically. To enable it yourself, append `, +codemode` to the existing list in Settings → Tools & images → Default tools, then click outside the field to save. This is a project setting: new sessions inherit it, and PiX automatically reloads the current session when it is idle. No manual `/reload` is needed for this settings-page change.
 
-The Codemode tool access setting controls how an active Codemode tool presents other tools; it does not enable Codemode. `on` (Alongside other tools) keeps direct tool calls available; `only` (Only through Codemode) hides those direct calls from the model. See [Pi's MCP configuration](https://github.com/earendil-works/pi/blob/v1.5.0/packages/coding-agent/docs/mcp.md) for server configuration.
+The Codemode tool access setting controls how an active Codemode tool presents other tools; it does not enable Codemode. `on` (Alongside other tools) keeps direct tool calls available; `only` (Only through Codemode) hides those direct calls from the model. See [Pi's MCP configuration](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/mcp.md) for server configuration.
 
 PiX also bundles two extensions with native binaries. They and their runtime dependencies ship with the installer — no separate install needed, and an npm copy you installed through Pi takes precedence.
 
@@ -68,6 +70,8 @@ PiX also bundles two extensions with native binaries. They and their runtime dep
 `pi-web-access` does not ship with the installer: install it with one click on the Settings → Extensions page and keep it current with `pi update`. It gives the agent web search, URL fetching, PDF extraction, and GitHub research; web search services still use your own configuration and credentials.
 
 PiX also loads internal extensions: `file-changes` snapshots files before and after the agent edits or writes them to power the "Changes" panel; `git-branch` records the working Git branch for each user turn.
+
+The inline `conversation-archive` extension notifies an independent process to generate conversation-tree summaries. That process reads persisted sessions, calls Pi's native compaction and writes summaries using its own SDK services; none of that work runs on the agent event loop. It is enabled by default; **Settings → Sessions → Conversation tree summaries** turns it on or off for all open canvas sessions on the execution host. Changes apply immediately without `/reload`. Turning it off cancels summary work while agents keep running, and preserves existing summary files.
 
 ## CLI
 
@@ -115,6 +119,7 @@ Join our WeChat group and include `pix` in your request message:
 Thanks to everyone who has contributed to PiX:
 
 <!-- CONTRIBUTORS:START -->
+
 <a href="https://github.com/huang-sh"><img src="https://avatars.githubusercontent.com/u/24741118?v=4&s=80" width="80" height="80" alt="huang-sh"></a>
 <a href="https://github.com/mugpeng"><img src="https://avatars.githubusercontent.com/u/52995448?v=4&s=80" width="80" height="80" alt="mugpeng"></a>
 <a href="https://github.com/github-actions[bot]"><img src="https://avatars.githubusercontent.com/in/15368?v=4&s=80" width="80" height="80" alt="github-actions[bot]"></a>

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LibraryService } from "../src/main/library.js";
+import { LibraryService } from "../src/core/session/library.js";
 
 function home() {
   const dir = join(tmpdir(), `pix-library-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -37,7 +37,11 @@ test("archiving a session unpins it", () => {
   const library = new LibraryService(home());
   library.setSessionPinned("/p/.pi/sessions/a.jsonl", true);
   library.setSessionArchived("/p/.pi/sessions/a.jsonl", true);
-  assert.deepEqual(library.marks(), { pinned: [], archivedSessions: ["/p/.pi/sessions/a.jsonl"], archivedProjects: [] });
+  assert.deepEqual(library.marks(), {
+    pinned: [],
+    archivedSessions: ["/p/.pi/sessions/a.jsonl"],
+    archivedProjects: [],
+  });
 
   library.setSessionArchived("/p/.pi/sessions/a.jsonl", false);
   assert.deepEqual(library.marks().archivedSessions, []);

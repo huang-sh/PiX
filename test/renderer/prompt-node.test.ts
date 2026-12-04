@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import type { GraphNode, SettingsBundle } from "../../src/shared/types";
 import { i18n } from "../../src/renderer/i18n";
 import DraftNode, { type DraftNodeData } from "../../src/renderer/features/graph/DraftNode.vue";
@@ -9,7 +10,7 @@ import PromptNode, { type PromptNodeData } from "../../src/renderer/features/gra
 
 beforeEach(() => {
   setActivePinia(createPinia());
-  useLayoutStore().settings = { app: { nodeCardFields: ["branch", "context"] } } as SettingsBundle;
+  useSettingsStore().settings = { app: { nodeCardFields: ["branch", "context"] } } as SettingsBundle;
 });
 
 function nodeData(overrides: Partial<PromptNodeData> = {}): PromptNodeData {
@@ -39,12 +40,13 @@ describe("PromptNode information", () => {
   it("uses the global priority, shows complete details, and honors subscription billing", async () => {
     vi.useFakeTimers();
     const layout = useLayoutStore();
-    delete layout.settings!.app.nodeCardFields;
+    delete useSettingsStore().settings!.app.nodeCardFields;
     const data = nodeData();
     data.node.gitBranch = "main";
     data.node.metrics = {
       usage: { input: 1200, output: 300, cacheRead: 800, cacheWrite: 100, cost: 0.0123 },
-      costs: { openai: 0.0123 }, durationMs: 83_000,
+      costs: { openai: 0.0123 },
+      durationMs: 83_000,
     };
     const wrapper = mount(PromptNode, {
       props: { id: "turn:1", data },
@@ -52,41 +54,58 @@ describe("PromptNode information", () => {
       attachTo: document.body,
     });
     try {
-      expect(wrapper.findAll('[data-node-info]').map(item => item.attributes('data-node-info'))).toEqual(["branch", "context", "model", "thinking"]);
-      expect((wrapper.get(".node-footer").element as HTMLElement).style.gridTemplateColumns).toBe("auto minmax(0,1fr) minmax(0,auto) auto");
-      expect(wrapper.get("[data-node-info=\"model\"]").find("svg").exists()).toBe(false);
+      expect(wrapper.findAll("[data-node-info]").map((item) => item.attributes("data-node-info"))).toEqual([
+        "branch",
+        "context",
+        "model",
+        "thinking",
+      ]);
+      expect((wrapper.get(".node-footer").element as HTMLElement).style.gridTemplateColumns).toBe(
+        "auto minmax(0,1fr) minmax(0,auto) auto",
+      );
+      expect(wrapper.get('[data-node-info="model"]').find("svg").exists()).toBe(false);
       expect(wrapper.find(".node-info-more").exists()).toBe(false);
-      layout.settings!.app.nodeCardFields = ["duration", "cost"];
+      useSettingsStore().settings!.app.nodeCardFields = ["duration", "cost"];
       await flushPromises();
       expect(wrapper.get('[data-node-info="duration"]').text()).toBe("1m 23s");
       expect(wrapper.get('[data-node-info="cost"]').text()).toBe("≈$0.0123");
-      await wrapper.get('.node-footer').trigger('mouseenter', { buttons: 0 });
+      await wrapper.get(".node-footer").trigger("mouseenter", { buttons: 0 });
       await vi.advanceTimersByTimeAsync(280);
-      const details = document.querySelector('.node-info-details')!;
+      const details = document.querySelector(".node-info-details")!;
       expect(details.textContent).toContain("Tokens2,400");
       expect(details.textContent).toContain("Input tokens1,200");
       expect(details.textContent).toContain("Cache read tokens800");
       expect(details.textContent).toContain("Context usage41,000 / 128,000 (32%)");
-      expect(document.querySelector('.node-hover-card .agent-markdown')).toBeNull();
+      expect(document.querySelector(".node-hover-card .agent-markdown")).toBeNull();
 
-      layout.settings!.app.nodeCardFields = ["cost", "tokens"];
-      layout.settings!.app.usage = { unbilledProviders: ["OpenAI"] };
+      useSettingsStore().settings!.app.nodeCardFields = ["cost", "tokens"];
+      useSettingsStore().settings!.app.usage = { unbilledProviders: ["OpenAI"] };
       await flushPromises();
-      expect(wrapper.findAll('[data-node-info]').map(item => item.attributes('data-node-info'))).toEqual(["cost", "tokens", "model", "thinking"]);
+      expect(wrapper.findAll("[data-node-info]").map((item) => item.attributes("data-node-info"))).toEqual([
+        "cost",
+        "tokens",
+        "model",
+        "thinking",
+      ]);
       expect(wrapper.get('[data-node-info="cost"]').text()).toBe("$0.0000");
       expect(wrapper.get('[data-node-info="tokens"]').text()).toBe("2.4K");
 
-      await wrapper.setProps({ data: { ...data, node: { ...data.node, metrics: { usage: data.node.metrics.usage, costs: { openai: null } } } } });
-      delete layout.settings!.app.usage;
+      await wrapper.setProps({
+        data: { ...data, node: { ...data.node, metrics: { usage: data.node.metrics.usage, costs: { openai: null } } } },
+      });
+      delete useSettingsStore().settings!.app.usage;
       await flushPromises();
       expect(wrapper.get('[data-node-info="cost"]').text()).toBe("—");
-      layout.settings!.app.nodeCardFields = [];
+      useSettingsStore().settings!.app.nodeCardFields = [];
       await flushPromises();
-      expect(wrapper.findAll('[data-node-info]').map(item => item.attributes('data-node-info'))).toEqual(["model", "thinking"]);
-      await wrapper.get('.node-footer').trigger('focus');
-      expect(document.querySelector('.node-info-details')).not.toBeNull();
-      await wrapper.get('.node-footer').trigger('keydown', { key: 'Escape' });
-      expect(document.querySelector('.node-hover-card')).toBeNull();
+      expect(wrapper.findAll("[data-node-info]").map((item) => item.attributes("data-node-info"))).toEqual([
+        "model",
+        "thinking",
+      ]);
+      await wrapper.get(".node-footer").trigger("focus");
+      expect(document.querySelector(".node-info-details")).not.toBeNull();
+      await wrapper.get(".node-footer").trigger("keydown", { key: "Escape" });
+      expect(document.querySelector(".node-hover-card")).toBeNull();
     } finally {
       wrapper.unmount();
       vi.useRealTimers();
@@ -96,34 +115,56 @@ describe("PromptNode information", () => {
   it("fits information in priority order and updates duration while running", async () => {
     vi.useFakeTimers();
     const observers: Array<() => void> = [];
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(callback: () => void) { observers.push(callback); }
-      observe() {}
-      disconnect() {}
-    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
     const layout = useLayoutStore();
-    layout.settings!.app.nodeCardFields = ["duration", "tokens", "model"];
+    useSettingsStore().settings!.app.nodeCardFields = ["duration", "tokens", "model"];
     const data = nodeData({ running: true });
     const wrapper = mount(PromptNode, {
       props: { id: "turn:1", data },
       global: { plugins: [i18n], stubs: { Handle: true, MarkdownRenderer: true } },
       attachTo: document.body,
     });
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180);
-    const itemWidth = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(70);
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(180);
+    const itemWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(70);
     try {
       await vi.advanceTimersByTimeAsync(1000);
       expect(wrapper.get('[data-node-info="duration"]').text()).toBe("1s");
-      expect(wrapper.findAll('[data-node-info]').filter(item => item.isVisible()).map(item => item.attributes('data-node-info'))).toEqual(["model", "thinking"]);
+      expect(
+        wrapper
+          .findAll("[data-node-info]")
+          .filter((item) => item.isVisible())
+          .map((item) => item.attributes("data-node-info")),
+      ).toEqual(["model", "thinking"]);
       width.mockReturnValue(260);
-      observers.forEach(resize => resize());
+      observers.forEach((resize) => resize());
       await flushPromises();
-      expect(wrapper.findAll('[data-node-info]').filter(item => item.isVisible()).map(item => item.attributes('data-node-info'))).toEqual(["duration", "model", "thinking"]);
+      expect(
+        wrapper
+          .findAll("[data-node-info]")
+          .filter((item) => item.isVisible())
+          .map((item) => item.attributes("data-node-info")),
+      ).toEqual(["duration", "model", "thinking"]);
       width.mockReturnValue(80);
-      observers.forEach(resize => resize());
+      observers.forEach((resize) => resize());
       await flushPromises();
-      expect(wrapper.findAll('[data-node-info]').filter(item => item.isVisible()).map(item => item.attributes('data-node-info'))).toEqual(["model", "thinking"]);
-      await wrapper.setProps({ data: { ...data, running: false, node: { ...data.node, metrics: { durationMs: 2300 } } } });
+      expect(
+        wrapper
+          .findAll("[data-node-info]")
+          .filter((item) => item.isVisible())
+          .map((item) => item.attributes("data-node-info")),
+      ).toEqual(["model", "thinking"]);
+      await wrapper.setProps({
+        data: { ...data, running: false, node: { ...data.node, metrics: { durationMs: 2300 } } },
+      });
       await vi.advanceTimersByTimeAsync(5000);
       expect(wrapper.get('[data-node-info="duration"]').text()).toBe("2s");
     } finally {
@@ -139,7 +180,7 @@ describe("PromptNode information", () => {
 describe("PromptNode branch action", () => {
   it("shows the recorded Git branch and commit, preserves legacy branches and hides missing history", async () => {
     const data = nodeData();
-    useLayoutStore().settings!.app.nodeCardShowCommit = true;
+    useSettingsStore().settings!.app.nodeCardShowCommit = true;
     const branch = "feature/Case-Sensitive-Long-Branch-Name";
     const commit = "0123456789abcdef0123456789abcdef01234567";
     const wrapper = mount(PromptNode, {
@@ -148,12 +189,12 @@ describe("PromptNode branch action", () => {
     });
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(`${branch} · ${commit.slice(0, 7)}`);
     expect(wrapper.get('[data-node-info="branch"]').attributes("title")).toContain(commit);
-    useLayoutStore().settings!.app.nodeCardShowCommit = false;
+    useSettingsStore().settings!.app.nodeCardShowCommit = false;
     await flushPromises();
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(branch);
-    expect(wrapper.find('.node-git-commit').exists()).toBe(false);
+    expect(wrapper.find(".node-git-commit").exists()).toBe(false);
     expect(wrapper.get('[data-node-info="branch"]').attributes("title")).toContain(commit);
-    useLayoutStore().settings!.app.nodeCardShowCommit = true;
+    useSettingsStore().settings!.app.nodeCardShowCommit = true;
     await flushPromises();
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(`${branch} · ${commit.slice(0, 7)}`);
     await wrapper.setProps({ data: { ...data, node: { ...data.node, gitBranch: branch } } });
@@ -193,18 +234,20 @@ describe("PromptNode branch action", () => {
 
     expect(wrapper.get(".prompt-node").classes()).toContain("selected");
     expect(wrapper.get(".prompt-node").classes()).not.toContain("running");
-    await wrapper.setProps({ data: { ...data, active: false, running: true, node: { ...data.node, preview: "Partial response" } } });
+    await wrapper.setProps({
+      data: { ...data, active: false, running: true, node: { ...data.node, preview: "Partial response" } },
+    });
     expect(wrapper.get(".prompt-node").classes()).toContain("running");
     expect(wrapper.get(".prompt-node").classes()).not.toContain("active");
-    expect(wrapper.find('.node-run-state').exists()).toBe(true);
-    expect(wrapper.get('.turn-copy p').text()).toBe('Partial response');
+    expect(wrapper.find(".node-run-state").exists()).toBe(true);
+    expect(wrapper.get(".turn-copy p").text()).toBe("Partial response");
     await wrapper.setProps({ selected: false });
     expect(wrapper.get(".prompt-node").classes()).toContain("running");
     expect(wrapper.get(".prompt-node").classes()).not.toContain("selected");
     await wrapper.setProps({ data: { ...data, running: true, node: { ...data.node, preview: "" } } });
-    expect(wrapper.find('.node-run-state').exists()).toBe(true);
+    expect(wrapper.find(".node-run-state").exists()).toBe(true);
     await wrapper.setProps({ data });
-    expect(wrapper.find('.node-run-state').exists()).toBe(false);
+    expect(wrapper.find(".node-run-state").exists()).toBe(false);
     expect(wrapper.get(".prompt-node").classes()).not.toContain("running");
     await wrapper.setProps({ selected: false });
     expect(wrapper.get(".prompt-node").classes()).not.toContain("selected");
@@ -227,7 +270,9 @@ describe("PromptNode branch action", () => {
     const controls = wrapper.get(".node-branch-controls");
     const up = wrapper.get('[data-direction="up"]');
     const down = wrapper.get('[data-direction="down"]');
-    const box = vi.spyOn(controls.element, "getBoundingClientRect").mockReturnValue({ top: 100, height: 82 } as DOMRect);
+    const box = vi
+      .spyOn(controls.element, "getBoundingClientRect")
+      .mockReturnValue({ top: 100, height: 82 } as DOMRect);
     await controls.trigger("mousemove", { clientY: 105 });
     expect(up.classes()).toContain("is-visible");
     expect(down.classes()).not.toContain("is-visible");
@@ -261,9 +306,16 @@ describe("PromptNode branch action", () => {
     expect(onCompose).toHaveBeenLastCalledWith("up");
     for (const zoom of [0.25, 0.5, 1, 2]) {
       box.mockReturnValue({ top: 100, height: 88 * zoom } as DOMRect);
-      for (const [direction, y] of [["up", 15], ["right", 44], ["down", 73]] as const) {
+      for (const [direction, y] of [
+        ["up", 15],
+        ["right", 44],
+        ["down", 73],
+      ] as const) {
         await controls.trigger("mousemove", { clientY: 100 + y * zoom });
-        expect(wrapper.get(`[data-direction="${direction}"]`).classes(), `direction ${direction} at zoom ${zoom}`).toContain("is-visible");
+        expect(
+          wrapper.get(`[data-direction="${direction}"]`).classes(),
+          `direction ${direction} at zoom ${zoom}`,
+        ).toContain("is-visible");
         expect(wrapper.findAll(".node-branch-arrow.is-visible")).toHaveLength(1);
       }
     }
@@ -285,7 +337,9 @@ describe("PromptNode branch action", () => {
     const up = wrapper.get('[data-direction="up"]');
     const down = wrapper.get('[data-direction="down"]');
     expect(wrapper.find('[data-direction="right"]').exists()).toBe(false);
-    const box = vi.spyOn(controls.element, "getBoundingClientRect").mockReturnValue({ top: 100, height: 90 } as DOMRect);
+    const box = vi
+      .spyOn(controls.element, "getBoundingClientRect")
+      .mockReturnValue({ top: 100, height: 90 } as DOMRect);
     // The three-way split collapses to halves: the middle points down, never right.
     await controls.trigger("mousemove", { clientY: 145 });
     expect(down.classes()).toContain("is-visible");
@@ -307,11 +361,23 @@ describe("PromptNode branch action", () => {
     const data: DraftNodeData = {
       parentId: "turn:1",
       runnable: true,
-      model: { provider: "openai", id: "gpt-5.4", name: "GPT-5.4", reasoning: true, thinkingLevels: ["off", "low", "high"] },
+      model: {
+        provider: "openai",
+        id: "gpt-5.4",
+        name: "GPT-5.4",
+        reasoning: true,
+        thinkingLevels: ["off", "low", "high"],
+      },
       thinkingLevel: "high",
       models: [
         { provider: "openai", id: "gpt-5.4", name: "GPT-5.4", reasoning: true, thinkingLevels: ["off", "low", "high"] },
-        { provider: "openai", id: "gpt-5.4-mini", name: "GPT-5.4 mini", reasoning: true, thinkingLevels: ["off", "low", "high"] },
+        {
+          provider: "openai",
+          id: "gpt-5.4-mini",
+          name: "GPT-5.4 mini",
+          reasoning: true,
+          thinkingLevels: ["off", "low", "high"],
+        },
         { provider: "anthropic", id: "claude-sonnet-4", name: "Claude Sonnet 4", reasoning: true },
       ],
       onModel,
@@ -330,21 +396,24 @@ describe("PromptNode branch action", () => {
     await menu.get(".node-model-select").trigger("click");
     await flushPromises();
 
-    expect([...document.querySelectorAll("[data-model-provider]")].map((item) => item.textContent)).toEqual(["OpenAI", "Anthropic"]);
+    expect([...document.querySelectorAll("[data-model-provider]")].map((item) => item.textContent)).toEqual([
+      "OpenAI",
+      "Anthropic",
+    ]);
     expect(document.querySelectorAll("[data-model-id]")).toHaveLength(0);
     (document.querySelector('[data-model-provider="openai"]') as HTMLElement).click();
     await flushPromises();
-    expect([...document.querySelectorAll("[data-model-id]")].map((item) => item.getAttribute("data-model-id"))).toEqual([
-      "gpt-5.4",
-      "gpt-5.4-mini",
-    ]);
+    expect([...document.querySelectorAll("[data-model-id]")].map((item) => item.getAttribute("data-model-id"))).toEqual(
+      ["gpt-5.4", "gpt-5.4-mini"],
+    );
     (document.querySelector('[data-model-id="gpt-5.4-mini"]') as HTMLElement).click();
     await flushPromises();
     expect(onModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "openai", id: "gpt-5.4-mini" }));
     await menu.get('button[aria-label="Draft thinking level"]').trigger("click");
     await flushPromises();
-    expect([...document.querySelectorAll("[data-thinking-level]")].map((item) => item.getAttribute("data-thinking-level")))
-      .toEqual(["off", "low", "high"]);
+    expect(
+      [...document.querySelectorAll("[data-thinking-level]")].map((item) => item.getAttribute("data-thinking-level")),
+    ).toEqual(["off", "low", "high"]);
     (document.querySelector('[data-thinking-level="low"]') as HTMLElement).click();
     expect(onThinking).toHaveBeenCalledWith("low", true);
     menu.unmount();
@@ -365,16 +434,18 @@ describe("PromptNode hover card", () => {
       attachTo: document.body,
     });
     try {
-      const footer = wrapper.get('.node-footer').element as HTMLElement;
+      const footer = wrapper.get(".node-footer").element as HTMLElement;
       footer.focus();
       await flushPromises();
-      expect(document.querySelector('.node-info-details')).not.toBeNull();
+      expect(document.querySelector(".node-info-details")).not.toBeNull();
       footer.blur();
       await vi.advanceTimersByTimeAsync(499);
-      expect(document.querySelector('.node-info-details')).not.toBeNull();
+      expect(document.querySelector(".node-info-details")).not.toBeNull();
       await vi.advanceTimersByTimeAsync(1);
-      expect(document.querySelector('.node-hover-card')).toBeNull();
-    } finally { wrapper.unmount(); }
+      expect(document.querySelector(".node-hover-card")).toBeNull();
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("keeps footer details open after both footer and node leave events, then closes after leaving the card", async () => {
@@ -385,27 +456,29 @@ describe("PromptNode hover card", () => {
       attachTo: document.body,
     });
     try {
-      const node = wrapper.get('.prompt-node');
-      const footer = wrapper.get('.node-footer');
-      await node.trigger('mouseenter', { buttons: 0 });
-      await footer.trigger('mouseenter', { buttons: 0 });
+      const node = wrapper.get(".prompt-node");
+      const footer = wrapper.get(".node-footer");
+      await node.trigger("mouseenter", { buttons: 0 });
+      await footer.trigger("mouseenter", { buttons: 0 });
       await vi.advanceTimersByTimeAsync(280);
-      const card = document.querySelector('.node-hover-card')!;
-      expect(card.querySelector('.node-info-details')).not.toBeNull();
+      const card = document.querySelector(".node-hover-card")!;
+      expect(card.querySelector(".node-info-details")).not.toBeNull();
 
-      await footer.trigger('mouseleave', { relatedTarget: card });
-      await node.trigger('mouseleave', { relatedTarget: card });
+      await footer.trigger("mouseleave", { relatedTarget: card });
+      await node.trigger("mouseleave", { relatedTarget: card });
       await vi.advanceTimersByTimeAsync(20);
-      card.dispatchEvent(new MouseEvent('mouseenter'));
+      card.dispatchEvent(new MouseEvent("mouseenter"));
       await vi.advanceTimersByTimeAsync(1000);
-      expect(document.querySelector('.node-hover-card')).toBe(card);
+      expect(document.querySelector(".node-hover-card")).toBe(card);
 
-      card.dispatchEvent(new MouseEvent('mouseleave'));
+      card.dispatchEvent(new MouseEvent("mouseleave"));
       await vi.advanceTimersByTimeAsync(499);
-      expect(document.querySelector('.node-hover-card')).toBe(card);
+      expect(document.querySelector(".node-hover-card")).toBe(card);
       await vi.advanceTimersByTimeAsync(1);
-      expect(document.querySelector('.node-hover-card')).toBeNull();
-    } finally { wrapper.unmount(); }
+      expect(document.querySelector(".node-hover-card")).toBeNull();
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("stays closed while a mouse button is held and closes on press outside the card", async () => {

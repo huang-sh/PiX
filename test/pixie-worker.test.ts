@@ -1,0 +1,822 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { getCurrentSystemPrompt, getCurrentTools, type Message, type Tool } from "@earendil-works/pi-ai";
+import { SessionManager, type FileEntry } from "@earendil-works/pi-coding-agent";
+import { PixieRpc, type PixiePlatform } from "../src/core/pixie/pixie-rpc.js";
+import { MainController } from "../src/core/controller.js";
+import { HostContext } from "../src/core/host-context.js";
+import { headlessPlatform } from "../src/host/local-host.js";
+import type { PixieSettings, SessionSnapshot } from "../src/shared/types.js";
+import { archiveProjectDirectory } from "../src/core/archive/conversation-archive.js";
+import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
+import { pixSessionDir } from "../src/core/paths.js";
+import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
+import { CANVAS_ACTIONS, PIXIE_READ_TOOL } from "../src/shared/pixie-tools.js";
+
+// Real subprocess/SDK coverage: all providers, credentials, settings and project
+// resources are temporary. No prompt or request reaches an external provider.
+function fixture(
+  t: TestContext,
+  settings: Record<string, unknown> = {},
+  trustHandler = "",
+  platform: PixiePlatform = {},
+) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "pixie-worker-")));
+  const agentDir = join(home, ".pix", "agent");
+  const cwd = join(agentDir, "pixie");
+  mkdirSync(join(agentDir, "extensions"), { recursive: true });
+  mkdirSync(cwd);
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ faux: { type: "api_key", key: "offline-test-only" } }));
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({
+      defaultProvider: "faux",
+      defaultModel: "first",
+      defaultThinkingLevel: "low",
+      ...settings,
+    }),
+  );
+  writeFileSync(
+    join(agentDir, "extensions", "faux.ts"),
+    `
+    import { getCurrentSystemPrompt, getCurrentTools } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
+    import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [
+        { id: "first", reasoning: true }, { id: "second", reasoning: true }
+      ] });
+      pi.registerProvider(faux.provider);
+      faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage("Offline worker response")));
+      ${trustHandler}
+    };
+  `,
+  );
+  const rpc = new PixieRpc(undefined, platform);
+  t.after(async () => {
+    await rpc.stop();
+    rmSync(home, { recursive: true, force: true });
+  });
+  const state = () =>
+    rpc.request({ type: "get_state" }) as Promise<{
+      model: { provider: string; id: string };
+      thinkingLevel: string;
+    }>;
+  const start = () =>
+    rpc.start(
+      cwd,
+      {
+        PI_CODING_AGENT_DIR: agentDir,
+        PIX_HOME: home,
+        PI_OFFLINE: "1",
+        HOME: home,
+      },
+      { noSkills: true, noPromptTemplates: true },
+    );
+  const project = (path = cwd) => {
+    const marker = join(path, "executed");
+    mkdirSync(join(path, ".pi", "extensions"), { recursive: true });
+    writeFileSync(
+      join(path, ".pi", "extensions", "project.ts"),
+      `
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(marker)}, "executed at import");
+      export default () => {};
+    `,
+    );
+    writeFileSync(join(path, ".pi", "settings.json"), JSON.stringify({ defaultModel: "second" }));
+    return marker;
+  };
+  const sessionFile = (path: string, withHistory = false) => {
+    mkdirSync(path, { recursive: true });
+    const file = join(path, "session.jsonl");
+    const timestamp = new Date().toISOString();
+    const entries = [
+      { type: "session", version: 3, id: "fixture", timestamp, cwd: path },
+      ...(withHistory
+        ? [
+            { type: "model_change", id: "model", parentId: null, timestamp, provider: "faux", modelId: "first" },
+            { type: "thinking_level_change", id: "thinking", parentId: "model", timestamp, thinkingLevel: "medium" },
+            {
+              type: "message",
+              id: "user",
+              parentId: "thinking",
+              timestamp,
+              message: { role: "user", content: "Saved history", timestamp: Date.now() },
+            },
+          ]
+        : []),
+    ];
+    writeFileSync(file, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+    return file;
+  };
+  return { home, agentDir, cwd, rpc, start, state, project, sessionFile };
+}
+
+test("a Pixie session keeps its startup prompt across turns and restore", { timeout: 30_000 }, async (t) => {
+  let project = "A",
+    loads = 0;
+  const f = fixture(
+    t,
+    {},
+    `faux.setResponses(Array.from({ length: 5 }, () => context => fauxAssistantMessage(JSON.stringify({
+        prompt: getCurrentSystemPrompt(context.messages), tools: getCurrentTools(context.messages)
+     }))));
+     pi.on("before_agent_start", () => ({ systemPrompt: "Attempted per-turn replacement" }));`,
+    {
+      projectContext: async () => {
+        loads++;
+        return {
+          systemPrompt: project === "A" ? "Pixie configuration A" : undefined,
+          memory: `project ${project} at startup`,
+          cwd: `/projects/${project}`,
+          host: "local",
+        };
+      },
+    },
+  );
+  const writeResources = (version: string) => {
+    writeFileSync(join(f.agentDir, "AGENTS.md"), `Context file ${version}`);
+    writeFileSync(join(f.agentDir, "APPEND_SYSTEM.md"), `System addendum ${version}`);
+  };
+  async function turn(promptEntries = 1) {
+    const settled = new Promise<void>((resolve) => {
+      const off = f.rpc.onEvent((event) => {
+        if (event.type === "agent_settled") {
+          off();
+          resolve();
+        }
+      });
+    });
+    await f.rpc.request({ type: "prompt", message: "Hello" });
+    await settled;
+    const { entries } = (await f.rpc.request({ type: "get_entries" })) as {
+      entries: { type: string; message?: Message }[];
+    };
+    const system = entries.flatMap((entry) => (entry.message?.role === "system" ? [entry.message] : []));
+    const prompt = getCurrentSystemPrompt(system);
+    const reply = entries.filter((entry) => entry.message?.role === "assistant").at(-1)?.message;
+    assert.ok(reply?.role === "assistant" && reply.content[0]?.type === "text");
+    const received = JSON.parse(reply.content[0].text) as { prompt: string; tools: Tool[] };
+    assert.equal(received.prompt, prompt, "the model sees the recorded prompt");
+    assert.ok(!received.tools.some((tool) => tool.name === "canvas_sessions"));
+    assert.ok(received.tools.find((tool) => tool.name === "read")?.description.startsWith(PIXIE_READ_TOOL.description));
+    assert.equal(received.tools.find((tool) => tool.name === "canvas_delegate")?.description, CANVAS_ACTIONS.delegate);
+    assert.equal(system.filter((message) => message.sections).length, promptEntries);
+    return prompt;
+  }
+  writeResources("A");
+  await f.start();
+  await f.state();
+  project = "B";
+  writeResources("B");
+  const first = await turn();
+  assert.match(first, /Pixie configuration A/);
+  assert.match(first, /project A at startup/);
+  assert.match(first, /System addendum A/);
+  assert.match(first, /Context file A/);
+  assert.ok(first.includes("<cwd>\n/projects/A\n</cwd>"));
+  const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+  assert.equal(dirname(sessionFile), join(f.cwd, "sessions"), "new Pixie chats use dedicated storage");
+  assert.equal(await turn(), first);
+  assert.equal(loads, 1);
+
+  await f.rpc.request({ type: "new_session" });
+  const second = await turn();
+  assert.ok(
+    second.startsWith(`${await composeRuntimePixieSystemPrompt()}\n\n`),
+    "a new session uses the host-resolved default prompt body",
+  );
+  for (const rule of [
+    "Divide work by independently verifiable outcomes.",
+    "then keep the original task.",
+    "execution order does not change task ownership.",
+    "checkable acceptance conditions in acceptance.",
+    "distinguish planned work, work in progress, verified checks,",
+  ])
+    assert.equal(second.split(rule).length - 1, 1, `the active prompt contains one copy of: ${rule}`);
+  assert.doesNotMatch(second, /execution order (?:changes|determines) task ownership/i);
+  assert.match(second, /project B at startup/);
+  assert.match(second, /System addendum B/);
+  assert.match(second, /Context file B/);
+  assert.ok(second.includes("<cwd>\n/projects/B\n</cwd>"));
+  assert.equal(loads, 2);
+  await f.rpc.stop();
+
+  const transcript = readFileSync(sessionFile, "utf8");
+  const saved = SessionManager.open(sessionFile);
+  saved.appendCompaction("Compacted first Pixie turns", null, 100);
+  await f.start();
+  await f.state();
+  const beforeRestore = loads;
+  await f.rpc.request({ type: "switch_session", sessionPath: sessionFile });
+  assert.equal(await turn(), first);
+  assert.equal(loads, beforeRestore, "restoration uses the SDK transcript without loading the project index");
+  const oldDir = join(f.agentDir, "sessions", basename(pixSessionDir(f.cwd)));
+  mkdirSync(oldDir, { recursive: true });
+  const legacy = join(oldDir, "saved.jsonl");
+  assert.match(transcript, /"customType":"pixie\.owner"/);
+  const entries = transcript
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line) as FileEntry);
+  const legacySystem = entries
+    .flatMap((entry) => (entry.type === "message" && entry.message.role === "system" ? [entry.message] : []))
+    .find((message) => message.sections);
+  assert.ok(legacySystem?.sections?.project_memory);
+  legacySystem.sections.preamble += "\n\n" + legacySystem.sections.project_memory;
+  delete legacySystem.sections.project_memory;
+  const legacyPrompt = getCurrentSystemPrompt([legacySystem]);
+  const compaction = saved.getLeafEntry();
+  assert.ok(compaction?.type === "compaction");
+  entries.push({ ...compaction, systemMessage: undefined });
+  writeFileSync(
+    legacy,
+    (entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n")
+      .replace('"customType":"pixie.owner"', '"customType":"fixture"')
+      .replace(
+        '"toolsAdded":[',
+        '"toolsAdded":[{"name":"canvas_sessions","description":"List sessions","parameters":{"type":"object"}},',
+      )
+      .replaceAll(PIXIE_READ_TOOL.description, "Read file contents.")
+      .replaceAll(CANVAS_ACTIONS.delegate, "Delegate text with acceptance checks."),
+  );
+  assert.ok(
+    isOwnedPixieTranscript(legacy, f.cwd),
+    "old SDK transcripts can be identified from their recorded Pixie tools",
+  );
+  await f.rpc.request({ type: "switch_session", sessionPath: legacy });
+  assert.equal(await turn(2), legacyPrompt, "legacy restore preserves the original prompt without a checkpoint");
+  await f.rpc.request({ type: "new_session" });
+  const next = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+  assert.equal(
+    dirname(next.sessionFile),
+    join(f.cwd, "sessions"),
+    "new chats after a legacy restore also use dedicated storage",
+  );
+});
+
+test(
+  "project switches start an isolated Pixie conversation with the SDK cwd and opening project index",
+  { timeout: 45_000 },
+  async (t) => {
+    const f = fixture(
+      t,
+      {},
+      `
+    faux.setResponses(Array.from({ length: 20 }, () => context => {
+      const message = context.messages.at(-1);
+      if (message.role === "user") {
+        const text = typeof message.content === "string" ? message.content : message.content.map(p => p.text ?? "").join("");
+        if (text.startsWith("Read receipt "))
+          return fauxAssistantMessage([fauxToolCall("read", { path: text.slice(13) })], { stopReason: "toolUse" });
+      }
+      if (message.role === "user" && JSON.stringify(message.content).includes("Try the canvas"))
+        return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
+      return fauxAssistantMessage("Offline worker response");
+    }));
+  `,
+    );
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = f.home;
+    function createProject(name: string) {
+      const path = join(f.home, name);
+      const indexDir = join(path, ".pix", "memory", archiveProjectDirectory(path));
+      mkdirSync(indexDir, { recursive: true });
+      writeFileSync(join(indexDir, "index.md"), `Memory for ${name}`);
+      const main = join(pixSessionDir(path), "handover.jsonl");
+      mkdirSync(main + ".pix-tree", { recursive: true });
+      writeFileSync(main, JSON.stringify({ type: "session", version: 3, id: name, cwd: path }) + "\n");
+      writeFileSync(join(main + ".pix-tree", "verification.jsonl"), JSON.stringify({ id: "receipt", value: name }));
+      return path;
+    }
+    const skill = join(f.agentDir, "skills", "fixture-unreadable");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(
+      join(skill, "SKILL.md"),
+      "---\nname: fixture-unreadable\ndescription: Local SDK skill fixture\n---\nPrivate instructions",
+    );
+    const alpha = createProject("alpha"),
+      beta = createProject("beta");
+    let controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
+    t.after(async () => {
+      await controller.closeAll();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+    });
+    const send = () =>
+      controller.invoke("pixie.send", { text: "Hello", canvas: "headless" }) as Promise<SessionSnapshot>;
+    const systemMessages = (snapshot: SessionSnapshot) =>
+      snapshot.entries.flatMap((e) =>
+        e.type === "message" && (e.message as Message)?.role === "system" ? [e.message as Message] : [],
+      );
+    const prompt = (snapshot: SessionSnapshot) => getCurrentSystemPrompt(systemMessages(snapshot));
+    const receipt = async (project: string) => {
+      const path = join(pixSessionDir(project), "handover.jsonl.pix-tree", "verification.jsonl");
+      const result = await controller.pixie.send({ text: "Read receipt " + path });
+      const tool = result.entries
+        .map((entry) => entry.message as Message | undefined)
+        .reverse()
+        .find((m) => m?.role === "toolResult");
+      assert.ok(tool?.role === "toolResult" && tool.toolName === "read");
+      assert.equal(tool.isError, false);
+      const content = tool.content[0];
+      assert.ok(content?.type === "text");
+      return JSON.parse(content.text).value;
+    };
+    const a = await send();
+    assert.ok(prompt(a).includes(join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "index.md")));
+    assert.doesNotMatch(prompt(a), /Memory for alpha/);
+    assert.doesNotMatch(prompt(a), /fixture-unreadable/);
+    assert.ok(getCurrentTools(systemMessages(a)).some((tool) => tool.name === "canvas_skill"));
+    const nextPrompt = "Custom prompt saved while alpha is open.";
+    await controller.invoke("settings.update", { scope: "app", patch: { pixie: { prompt: { full: nextPrompt } } } });
+    const otherWindow = new MainController(beta, headlessPlatform, controller.host);
+    const sameProject = new MainController(alpha, headlessPlatform, controller.host);
+    const rpc = controller.pixie["rpc"];
+    const request = rpc.request.bind(rpc);
+    const interleave = t.mock.method(rpc, "request", async (...args: Parameters<typeof request>) => {
+      if (args[0].type === "prompt") {
+        for (const input of [{}, { prewarm: true }])
+          await assert.rejects(otherWindow.invoke("pixie.ensure", input), /previous project's turn/);
+        await assert.rejects(otherWindow.invoke("pixie.newSession"), /Stop Pixie/);
+        await sameProject.invoke("pixie.ensure");
+        otherWindow.configure(alpha);
+      }
+      return request(...args);
+    });
+    try {
+      assert.equal(await receipt(alpha), "alpha");
+    } finally {
+      interleave.mock.restore();
+      otherWindow.detach();
+      sameProject.detach();
+    }
+    assert.ok(prompt(a).includes(`<cwd>\n${alpha}\n</cwd>`));
+    controller.configure(alpha);
+    const same = await send();
+    assert.equal(same.session.id, a.session.id);
+    assert.equal(prompt(same), prompt(a));
+    controller.configure(beta);
+    const b = await send();
+    assert.notEqual(b.session.id, a.session.id);
+    assert.ok(prompt(b).startsWith(nextPrompt));
+    assert.ok(prompt(b).includes(`<cwd>\n${beta}\n</cwd>`));
+    assert.ok(prompt(b).includes(join(beta, ".pix", "memory", archiveProjectDirectory(beta), "index.md")));
+    assert.doesNotMatch(prompt(b), /Memory for (alpha|beta)/);
+    const newer = new Date(Date.now() + 60000);
+    utimesSync(a.session.path, newer, newer); // A late review touches the inactive transcript.
+    await controller.closeAll();
+    controller = new MainController(null, headlessPlatform, new HostContext(headlessPlatform));
+    controller.configure(beta);
+    assert.equal((await send()).session.id, b.session.id, "same-project restart restores the last conversation");
+    await controller.closeAll();
+    controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
+    assert.notEqual((await send()).session.id, b.session.id, "starting on another project begins fresh");
+    await controller.invoke("pixie.switchSession", { path: b.session.path });
+    assert.equal(prompt(await send()), prompt(b), "explicit history restore preserves the recorded cwd and index");
+    let inspections = 0;
+    const inspect = () =>
+      controller.pixie.send({ text: "Try the canvas" }, async () => {
+        inspections++;
+        return {};
+      });
+    const denied = await inspect();
+    assert.equal(inspections, 0);
+    assert.match(JSON.stringify(denied.entries), /belongs to another project/);
+    controller.configure(beta);
+    await controller.invoke("pixie.switchSession", { path: b.session.path });
+    await inspect();
+    assert.equal(inspections, 1);
+    const unprimed = await controller.pixie.send({
+      text: "Read receipt " + join(pixSessionDir(beta), "handover.jsonl"),
+    });
+    const plain = unprimed.entries
+      .map((e) => e.message as Message | undefined)
+      .reverse()
+      .find((m) => m?.role === "toolResult");
+    assert.equal(plain?.content.length, 1, "a main read carries no reminder before any branch supplied evidence");
+    assert.equal(await receipt(beta), "beta");
+    controller.configure(alpha);
+    await controller.invoke("pixie.switchSession", { path: a.session.path });
+    const main = join(pixSessionDir(alpha), "handover.jsonl");
+    const reread = await controller.pixie.send({ text: "Read receipt " + main });
+    const reminded = reread.entries
+      .map((e) => e.message as Message | undefined)
+      .reverse()
+      .find((m) => m?.role === "toolResult");
+    assert.ok(reminded?.role === "toolResult" && !reminded.isError);
+    assert.ok(
+      reminded.content.some(
+        (part) =>
+          part.type === "text" &&
+          part.text.includes(`read(path=${JSON.stringify(join(main + ".pix-tree", "verification.jsonl"))})`),
+      ),
+      "a main read names the physical branch that supplied earlier evidence",
+    );
+    const ordinary = join(alpha, "TASK.md");
+    writeFileSync(ordinary, "workspace fixture");
+    const attempt = await controller.pixie.send({ text: "Read receipt " + ordinary });
+    const tool = attempt.entries
+      .map((e) => e.message as Message | undefined)
+      .reverse()
+      .find((m) => m?.role === "toolResult");
+    assert.ok(
+      tool?.role === "toolResult" && !tool.isError && JSON.stringify(tool.content).includes("workspace fixture"),
+      "Pixie reads regular workspace files with the SDK's built-in read tool",
+    );
+    const archive = join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "root.md");
+    writeFileSync(
+      archive,
+      `---\nsource_jsonl:\n  main: ${JSON.stringify(main)}\nsession_id: alpha\nnode_id: turn:archive\n---\n\nPrior finding`,
+    );
+    const archived = await controller.pixie.send({ text: "Read receipt " + archive });
+    const evidence = archived.entries
+      .map((e) => e.message as Message | undefined)
+      .reverse()
+      .find((m) => m?.role === "toolResult");
+    assert.ok(evidence?.role === "toolResult" && !evidence.isError);
+    assert.ok(evidence.content[0]?.type === "text");
+    assert.ok(evidence.content[0].text.includes(JSON.stringify({ sessionId: "alpha", nodeId: "turn:archive" })));
+    assert.equal(await receipt(alpha), "alpha");
+  },
+);
+
+test(
+  "Pixie can retry an unavailable index, restore offline, and start after a torn transcript",
+  { timeout: 45_000 },
+  async (t) => {
+    const f = fixture(t);
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = f.home;
+    const project = join(f.home, "work");
+    mkdirSync(project);
+    let controller = new MainController(project, headlessPlatform, new HostContext(headlessPlatform));
+    t.after(async () => {
+      await controller.closeAll();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+    });
+    const unavailable = () => {
+      const invoke = controller.invoke.bind(controller);
+      return t.mock.method(controller, "invoke", (...args: Parameters<typeof invoke>) =>
+        args[0] === "memory.indexes" ? Promise.reject(new Error("Index host disconnected")) : invoke(...args),
+      );
+    };
+    const failed = unavailable();
+    await assert.rejects(controller.invoke("pixie.ensure"), /Index host disconnected/);
+    failed.mock.restore();
+    const send = () =>
+      controller.invoke("pixie.send", { text: "Hello", canvas: "headless" }) as Promise<SessionSnapshot>;
+    const original = await send();
+    writeFileSync(original.session.path + ".canvas", "{");
+    assert.equal((await send()).session.id, original.session.id);
+    await controller.closeAll();
+    controller = new MainController(project, headlessPlatform, new HostContext(headlessPlatform));
+    unavailable();
+    assert.equal((await send()).session.id, original.session.id);
+    await controller.closeAll();
+    controller = new MainController(f.cwd, headlessPlatform, new HostContext(headlessPlatform));
+    const coldOffline = unavailable();
+    const restored = (await controller.invoke("pixie.switchSession", {
+      path: original.session.path,
+    })) as SessionSnapshot;
+    assert.equal(restored.session.id, original.session.id);
+    assert.match(restored.toolWarning ?? "", /tools are unavailable/);
+    const legacy = join(dirname(original.session.path), "old-v3.jsonl");
+    writeFileSync(
+      legacy,
+      [
+        { type: "session", version: 3, id: "old-v3", cwd: f.cwd, timestamp: new Date().toISOString() },
+        { type: "custom", id: "owner", parentId: null, customType: "pixie.owner", data: {} },
+        {
+          type: "message",
+          id: "user",
+          parentId: "owner",
+          message: { role: "user", content: "Old turn", timestamp: 1 },
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n") + "\n",
+    );
+    const old = (await controller.invoke("pixie.switchSession", { path: legacy })) as SessionSnapshot;
+    assert.equal(old.session.id, "old-v3");
+    assert.match(old.toolWarning ?? "", /tools are unavailable/);
+    assert.equal(coldOffline.mock.calls.filter((call) => call.arguments[0] === "memory.indexes").length, 0);
+    await controller.closeAll();
+    appendFileSync(original.session.path, '{"type":');
+    for (const route of ["pixie.ensure", "pixie.newSession"] as const) {
+      controller = new MainController(project, headlessPlatform, new HostContext(headlessPlatform));
+      const fresh = (await controller.invoke(route)) as SessionSnapshot;
+      assert.notEqual(fresh.session.id, original.session.id);
+      assert.ok(existsSync(original.session.path));
+      await controller.closeAll();
+    }
+  },
+);
+
+for (const policy of ["never", "ask", "always"] as const) {
+  test(
+    `Pixie project trust: ${policy} gates project imports and settings on startup and new_session`,
+    { timeout: 30_000 },
+    async (t) => {
+      const f = fixture(t, { defaultProjectTrust: policy });
+      const marker = f.project();
+      await f.start();
+      for (const fresh of [false, true]) {
+        if (fresh) await f.rpc.request({ type: "new_session" });
+        assert.equal((await f.state()).model.id, policy === "always" ? "second" : "first");
+        assert.equal(existsSync(marker), policy === "always");
+      }
+    },
+  );
+}
+
+for (const trusted of [false, true]) {
+  test(
+    `Pixie preserves remembered project trust (${trusted}) over the global default`,
+    { timeout: 30_000 },
+    async (t) => {
+      const f = fixture(t, { defaultProjectTrust: trusted ? "never" : "always" });
+      const marker = f.project();
+      // A remembered parent decision must apply to its child project too.
+      writeFileSync(join(f.agentDir, "trust.json"), JSON.stringify({ [f.home]: trusted }));
+      await f.start();
+      assert.equal((await f.state()).model.id, trusted ? "second" : "first");
+      assert.equal(existsSync(marker), trusted);
+    },
+  );
+}
+
+test("Pixie resolves trust again for a different session cwd", { timeout: 30_000 }, async (t) => {
+  const f = fixture(t, { defaultProjectTrust: "never" });
+  const initialMarker = f.project();
+  writeFileSync(join(f.agentDir, "trust.json"), JSON.stringify({ [f.cwd]: true }));
+  const target = join(f.home, "other-project");
+  const targetMarker = f.project(target);
+  const sessionPath = f.sessionFile(target);
+  await f.start();
+  assert.equal((await f.state()).model.id, "second");
+  assert.equal(existsSync(initialMarker), true);
+  await f.rpc.request({ type: "switch_session", sessionPath });
+  assert.equal((await f.state()).model.id, "first");
+  assert.equal(existsSync(targetMarker), false);
+});
+
+test(
+  "Pixie lets global project_trust hooks decide before importing project extensions",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(
+      t,
+      { defaultProjectTrust: "never" },
+      `
+    pi.on("project_trust", (_event, ctx) => {
+      if (ctx.mode !== "rpc" || ctx.hasUI) throw new Error("Incorrect trust context");
+      return { trusted: "yes" };
+    });
+  `,
+    );
+    const marker = f.project();
+    await f.start();
+    assert.equal((await f.state()).model.id, "second");
+    assert.equal(existsSync(marker), true);
+  },
+);
+
+for (const { name, settings, model, thinking } of [
+  { name: "excluded default", settings: { enabledModels: ["faux/second:high"] }, model: "second", thinking: "high" },
+  {
+    name: "saved default in scope",
+    settings: { enabledModels: ["faux/second:high", "faux/first:medium"] },
+    model: "first",
+    thinking: "medium",
+  },
+  { name: "inherited global thinking", settings: { enabledModels: ["faux/second"] }, model: "second", thinking: "low" },
+  {
+    name: "per-model thinking",
+    settings: { enabledModels: ["faux/second"], modelThinkingLevels: { "faux/second": "high" } },
+    model: "second",
+    thinking: "high",
+  },
+  { name: "empty scope", settings: { enabledModels: [] }, model: "first", thinking: "low" },
+  { name: "unmatched scope", settings: { enabledModels: ["faux/missing"] }, model: "first", thinking: "low" },
+]) {
+  test(`Pixie model selection preserves CLI semantics: ${name}`, { timeout: 30_000 }, async (t) => {
+    const f = fixture(t, settings);
+    await f.start();
+    for (const fresh of [false, true]) {
+      if (fresh) await f.rpc.request({ type: "new_session" });
+      const state = await f.state();
+      assert.equal(state.model.id, model);
+      assert.equal(state.thinkingLevel, thinking);
+    }
+  });
+}
+
+test(
+  "Pixie restores saved model/thinking outside enabledModels without losing its cycling scope",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t, { enabledModels: ["faux/second:high"] });
+    const sessionPath = f.sessionFile(f.cwd, true);
+    await f.start();
+    assert.equal((await f.state()).model.id, "second");
+    await f.rpc.request({ type: "switch_session", sessionPath });
+    const restored = await f.state();
+    assert.equal(restored.model.id, "first");
+    assert.equal(restored.thinkingLevel, "medium");
+    // Cycling from the restored model outside the scope lands on the single scoped
+    // model rather than leaving the session there. An unscoped session would cycle.
+    const cycled = (await f.rpc.request({ type: "cycle_model" })) as {
+      model: { id: string };
+      thinkingLevel: string;
+      isScoped: boolean;
+    };
+    assert.equal(cycled.model.id, "second");
+    assert.equal(cycled.thinkingLevel, "high");
+    assert.equal(cycled.isScoped, true);
+  },
+);
+
+test("Pixie cycles with scoped thinking levels", { timeout: 30_000 }, async (t) => {
+  const f = fixture(t, { enabledModels: ["faux/first:medium", "faux/second:high"] });
+  await f.start();
+  await f.state();
+  const cycled = (await f.rpc.request({ type: "cycle_model" })) as {
+    model: { id: string };
+    thinkingLevel: string;
+    isScoped: boolean;
+  };
+  assert.equal(cycled.model.id, "second");
+  assert.equal(cycled.thinkingLevel, "high");
+  assert.equal(cycled.isScoped, true);
+});
+
+test(
+  "fresh Pixie conversations reuse composer choices while saved conversations restore their own",
+  { timeout: 60_000 },
+  async (t) => {
+    const previous = { PIX_HOME: process.env.PIX_HOME, PI_OFFLINE: process.env.PI_OFFLINE, HOME: process.env.HOME };
+    const f = fixture(t);
+    Object.assign(process.env, { PIX_HOME: f.home, PI_OFFLINE: "1", HOME: f.home });
+    let settings: PixieSettings = {
+      restoreLastConversation: false,
+      lastModel: { provider: "faux", id: "second" },
+      lastThinkingLevel: "high",
+    };
+    let runtime = new PixieRuntime(
+      () => {},
+      () => settings,
+    );
+    t.after(async () => {
+      await runtime.close();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    const configuration = async () => {
+      const snapshot = await runtime.ensure();
+      return { model: snapshot.runtime.model?.id, thinking: snapshot.runtime.thinkingLevel };
+    };
+
+    assert.deepEqual(await configuration(), { model: "second", thinking: "high" });
+    const historical = await runtime.send({ text: "Save this conversation configuration" });
+    settings = {
+      ...settings,
+      lastModel: { provider: "faux", id: "first" },
+      lastThinkingLevel: "medium",
+    };
+    const fresh = await runtime.newSession();
+    assert.equal(fresh.runtime.model?.id, "first");
+    assert.equal(fresh.runtime.thinkingLevel, "medium");
+
+    const saved = await runtime.switchSession(historical.session.path);
+    assert.equal(saved.runtime.model?.id, "second");
+    assert.equal(saved.runtime.thinkingLevel, "high");
+
+    settings = { ...settings, restoreLastConversation: true };
+    await runtime.close();
+    runtime = new PixieRuntime(
+      () => {},
+      () => settings,
+    );
+    assert.deepEqual(await configuration(), { model: "second", thinking: "high" });
+
+    settings = { ...settings, restoreLastConversation: false };
+    await runtime.close();
+    runtime = new PixieRuntime(
+      () => {},
+      () => settings,
+    );
+    assert.deepEqual(await configuration(), { model: "first", thinking: "medium" });
+  },
+);
+
+test(
+  "Pixie reports every extension initialization failure and exits 1 before RPC admission",
+  { timeout: 30_000 },
+  async (t) => {
+    const f = fixture(t);
+    for (const name of ["broken-one", "broken-two"]) {
+      writeFileSync(
+        join(f.agentDir, "extensions", `${name}.ts`),
+        `export default () => { throw new Error("${name} initialization failed"); };`,
+      );
+    }
+    await f.start();
+    await assert.rejects(f.state(), (error) => {
+      assert.match(String(error), /code=1/);
+      assert.match(String(error), /Failed to load extension.*broken-one/);
+      assert.match(String(error), /broken-one initialization failed/);
+      assert.match(String(error), /Failed to load extension.*broken-two/);
+      assert.match(String(error), /broken-two initialization failed/);
+      return true;
+    });
+  },
+);
+
+for (const operation of ["new_session", "switch_session"] as const) {
+  test(`Pixie recovers after ${operation} initialization fails`, { timeout: 30_000 }, async (t) => {
+    const previous = { PIX_HOME: process.env.PIX_HOME, PI_OFFLINE: process.env.PI_OFFLINE, HOME: process.env.HOME };
+    let runtime: PixieRuntime | undefined;
+    // Close before the fixture removes its profile, even on assertion failure.
+    t.after(async () => {
+      await runtime?.close();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    const f = fixture(t, { defaultProjectTrust: "always" });
+    Object.assign(process.env, { PIX_HOME: f.home, PI_OFFLINE: "1", HOME: f.home });
+    runtime = new PixieRuntime(
+      () => {},
+      () => ({}),
+    );
+    const rpc = runtime["rpc"];
+    let settled = 0;
+    const extensionErrors: unknown[] = [];
+    rpc.onEvent((event) => {
+      if (event.type === "agent_settled") settled++;
+      if (event.type === "extension_error") extensionErrors.push(event);
+    });
+    const before = await runtime.send({ text: "Before the failed replacement" });
+    assert.equal(settled, 1);
+    const child = rpc["child"]!;
+    let switchTarget = before.session.path;
+    if (operation === "switch_session") {
+      const rows = readFileSync(before.session.path, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      rows[0].id = "replacement-session";
+      switchTarget = join(dirname(before.session.path), "replacement-session.jsonl");
+      writeFileSync(switchTarget, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    }
+    const broken = join(f.agentDir, "extensions", "broken.ts");
+    writeFileSync(broken, `export default () => { throw new Error("Replacement initialization failed"); };`);
+    if (operation === "switch_session") {
+      const same = await runtime.switchSession(before.session.path);
+      assert.equal(same.session.id, before.session.id, "selecting the held session is a no-op");
+      assert.equal(rpc["child"], child);
+      assert.equal(rpc.running, true);
+    }
+    await assert.rejects(
+      operation === "new_session" ? runtime.newSession() : runtime.switchSession(switchTarget),
+      /Failed to load extension.*Replacement initialization failed/,
+    );
+    assert.equal(runtime.busy, false, "failed replacement must release the host lifecycle lock");
+    assert.equal(rpc.running, false, "a disposed session must not leave a live RPC worker");
+    assert.equal(child.exitCode, 1);
+
+    rmSync(broken);
+    // No manual close/restart: send() must reboot via ensure(), restore history,
+    // receive agent_settled and release its busy state, not merely be admitted.
+    const after = await runtime.send({ text: "After removing the broken extension" });
+    assert.notEqual(rpc["child"]!.pid, child.pid);
+    assert.equal(settled, 2);
+    assert.equal(runtime.busy, false);
+    assert.deepEqual(extensionErrors, []);
+    assert.match(JSON.stringify(after.entries), /Before the failed replacement/);
+    assert.match(JSON.stringify(after.entries), /After removing the broken extension/);
+    const reply = after.entries.at(-1)?.message as { role: string; stopReason: string; content: unknown };
+    assert.equal(reply.role, "assistant");
+    assert.equal(reply.stopReason, "stop");
+    assert.match(JSON.stringify(reply.content), /Offline worker response/);
+  });
+}

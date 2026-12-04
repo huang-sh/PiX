@@ -6,6 +6,8 @@ import BranchContextPanel from "../../src/renderer/features/branch-context/Branc
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import Workbench from "../../src/renderer/features/workbench/Workbench.vue";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
+import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { i18n } from "../../src/renderer/i18n";
 import { desktop } from "../../src/renderer/api";
@@ -45,21 +47,42 @@ const now = new Date().toISOString();
 // turn:u2 and turn:u3 are sibling forks.
 const entries: RawSessionEntry[] = [
   { type: "message", id: "u1", parentId: null, timestamp: now, message: { role: "user", content: "shared prompt" } },
-  { type: "message", id: "a1", parentId: "u1", timestamp: now, message: { role: "assistant", content: "shared reply" } },
+  {
+    type: "message",
+    id: "a1",
+    parentId: "u1",
+    timestamp: now,
+    message: { role: "assistant", content: "shared reply" },
+  },
   { type: "message", id: "u2", parentId: "a1", timestamp: now, message: { role: "user", content: "left prompt" } },
   { type: "message", id: "a2", parentId: "u2", timestamp: now, message: { role: "assistant", content: "left reply" } },
   { type: "message", id: "u3", parentId: "a1", timestamp: now, message: { role: "user", content: "right prompt" } },
   { type: "message", id: "a3", parentId: "u3", timestamp: now, message: { role: "assistant", content: "right reply" } },
 ];
 // The continuation turn a pinned panel on turn:u3 submits.
-const continued: RawSessionEntry[] = [...entries,
+const continued: RawSessionEntry[] = [
+  ...entries,
   { type: "message", id: "u4", parentId: "a3", timestamp: now, message: { role: "user", content: "fourth prompt" } },
-  { type: "message", id: "a4", parentId: "u4", timestamp: now, message: { role: "assistant", content: "fourth reply" } },
+  {
+    type: "message",
+    id: "a4",
+    parentId: "u4",
+    timestamp: now,
+    message: { role: "assistant", content: "fourth reply" },
+  },
 ];
 
 function snapshot(leaf: string, path = "s.jsonl"): SessionSnapshot {
   return {
-    session: { id: "s1", path, cwd: ".", created: now, modified: now, messageCount: entries.length, firstMessage: "shared prompt" },
+    session: {
+      id: "s1",
+      path,
+      cwd: ".",
+      created: now,
+      modified: now,
+      messageCount: entries.length,
+      firstMessage: "shared prompt",
+    },
     entries,
     projection: projectSession(entries, leaf),
     runtime: { available: true, isStreaming: false },
@@ -93,7 +116,7 @@ describe("pinned chat columns", () => {
 
     await layout.openChatColumn("turn:u1");
     expect(layout.chatColumns).toEqual(["turn:u2", "turn:u3"]);
-    expect(layout.notice?.message).toBe(i18n.global.t("branch.panelLimit"));
+    expect(useNoticeStore().notice?.message).toBe(i18n.global.t("branch.panelLimit"));
 
     // Closing the last pin restores the width the slot had before pinning.
     layout.closeChatColumn("turn:u2");
@@ -125,7 +148,9 @@ describe("pinned chat columns", () => {
 
     expect(session.messageWindow(40).messages.map((message) => message.text)).toContain("left reply");
     expect(session.messageWindowFor("turn:u3", 40).messages.map((message) => message.text)).toContain("right reply");
-    expect(session.messageWindowFor("turn:u3", 40).messages.some((message) => message.text === "left reply")).toBe(false);
+    expect(session.messageWindowFor("turn:u3", 40).messages.some((message) => message.text === "left reply")).toBe(
+      false,
+    );
     expect(session.nodeFor("turn:u3")?.title).toContain("right prompt");
   });
 
@@ -178,7 +203,11 @@ describe("pinned chat columns", () => {
 
     const stubs = { MarkdownRenderer: true };
     const primary = mount(BranchContextPanel, { attachTo: document.body, global: { plugins: [pinia, i18n], stubs } });
-    const pinned = mount(BranchContextPanel, { props: { nodeId: "turn:u3" }, attachTo: document.body, global: { plugins: [pinia, i18n], stubs } });
+    const pinned = mount(BranchContextPanel, {
+      props: { nodeId: "turn:u3" },
+      attachTo: document.body,
+      global: { plugins: [pinia, i18n], stubs },
+    });
 
     // Only the column whose bar was clicked expands and takes the focus.
     await primary.get(".composer-collapsed").trigger("click");
@@ -198,11 +227,19 @@ describe("pinned chat columns", () => {
     // Each column's own expansion survives a remount (an advance rebinds the
     // column): an expanded column restores expanded, a collapsed one collapsed.
     pinned.unmount();
-    const rebound = mount(BranchContextPanel, { props: { nodeId: "turn:u3" }, attachTo: document.body, global: { plugins: [pinia, i18n], stubs } });
+    const rebound = mount(BranchContextPanel, {
+      props: { nodeId: "turn:u3" },
+      attachTo: document.body,
+      global: { plugins: [pinia, i18n], stubs },
+    });
     expect(rebound.find("textarea").exists()).toBe(true);
     await rebound.get(".composer-head button").trigger("click");
     rebound.unmount();
-    const recollapsed = mount(BranchContextPanel, { props: { nodeId: "turn:u3" }, attachTo: document.body, global: { plugins: [pinia, i18n], stubs } });
+    const recollapsed = mount(BranchContextPanel, {
+      props: { nodeId: "turn:u3" },
+      attachTo: document.body,
+      global: { plugins: [pinia, i18n], stubs },
+    });
     expect(recollapsed.find("textarea").exists()).toBe(false);
     recollapsed.unmount();
 
@@ -343,9 +380,12 @@ describe("pinned chat columns", () => {
         ...snapshot("a2"),
         entries: continued,
         projection: projectSession(continued, "a4"),
-        graph: { id: "g1", epoch: "e1", revision: 2, runs: [
-          { branchId: "BR", runId: "r1", requestId, nodeId: "turn:u4", status: "running" as const },
-        ] },
+        graph: {
+          id: "g1",
+          epoch: "e1",
+          revision: 2,
+          runs: [{ branchId: "BR", runId: "r1", requestId, nodeId: "turn:u4", status: "running" as const }],
+        },
       } as never;
     });
 
@@ -380,7 +420,9 @@ describe("pinned chat columns", () => {
     const layout = useLayoutStore();
     const ids = new Set(["turn:u2", "turn:u3", "turn:u4"]);
     const run = { branchId: "BR", runId: "r1" };
-    const running = [{ ...run, nodeId: null, status: "running" as const, pending: { text: "x", parentNodeId: "turn:u3" } }];
+    const running = [
+      { ...run, nodeId: null, status: "running" as const, pending: { text: "x", parentNodeId: "turn:u3" } },
+    ];
 
     layout.chatColumns = ["pending:r1"];
     const composer = { open: true, draft: { text: "draft", images: [], busy: false, readingImages: false, error: "" } };
@@ -419,7 +461,10 @@ describe("pinned chat columns", () => {
     const layout = useLayoutStore();
     layout.chatColumns = ["turn:u2", "turn:u3"];
     // The surviving column keeps its own draft and expansion.
-    const composer = { open: false, draft: { text: "keep this draft", images: [], busy: false, readingImages: false, error: "" } };
+    const composer = {
+      open: false,
+      draft: { text: "keep this draft", images: [], busy: false, readingImages: false, error: "" },
+    };
     layout.chatColumnComposers = { "turn:u2": { ...composer, open: true }, "turn:u3": composer };
     layout.advanceChatColumn("turn:u2", "turn:u3");
     expect(layout.chatColumns).toEqual(["turn:u3"]);
@@ -437,11 +482,13 @@ describe("pinned chat columns", () => {
       utility: { open: false, collapsed: false, height: 250, activeTab: "terminal" as const },
       chatPinWidth: { from: 356, to: 960 },
     });
-    layout.hydrate(settings, saved(960));
+    useSettingsStore().applySettings(settings);
+    layout.hydrate(saved(960));
     expect(layout.layout.widths.chat).toBe(356);
     expect(layout.layout.chatPinWidth).toBeUndefined();
     // A user width that drifted from the widened value survives untouched.
-    layout.hydrate(settings, saved(700));
+    useSettingsStore().applySettings(settings);
+    layout.hydrate(saved(700));
     expect(layout.layout.widths.chat).toBe(700);
   });
 
@@ -464,7 +511,10 @@ describe("pinned chat columns", () => {
           SplitterResizeHandle: true,
           GraphPanel: true,
           ToolPanel: true,
-          BranchContextPanel: { props: ["nodeId"], template: '<div class="chat" :data-node="nodeId ?? \'primary\'" />' },
+          BranchContextPanel: {
+            props: ["nodeId"],
+            template: '<div class="chat" :data-node="nodeId ?? \'primary\'" />',
+          },
         },
       },
     });
@@ -474,7 +524,13 @@ describe("pinned chat columns", () => {
     expect(columns().map((column) => column.attributes("data-node"))).toEqual(["primary", "turn:u2", "turn:u3"]);
 
     // A snapshot that dropped a pinned node closes its column.
-    session.applySnapshot({ ...snapshot("a2"), projection: projectSession(entries.filter((entry) => entry.id !== "u3" && entry.id !== "a3"), "a2") } as unknown as SessionSnapshot);
+    session.applySnapshot({
+      ...snapshot("a2"),
+      projection: projectSession(
+        entries.filter((entry) => entry.id !== "u3" && entry.id !== "a3"),
+        "a2",
+      ),
+    } as unknown as SessionSnapshot);
     await nextTick();
     expect(columns().map((column) => column.attributes("data-node"))).toEqual(["primary", "turn:u2"]);
 

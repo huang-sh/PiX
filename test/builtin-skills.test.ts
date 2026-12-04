@@ -1,11 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyBuiltinSkillOverrides, resolveBuiltinSkills, setBuiltinSkillManualOnly } from "../src/main/builtin-skills.js";
-import { parseSkillDocument } from "../src/main/skill-files.js";
+import {
+  applyBuiltinSkillOverrides,
+  resolveBuiltinSkills,
+  setBuiltinSkillManualOnly,
+} from "../src/core/agent/builtin-skills.js";
+import { parseSkillDocument } from "../src/core/agent/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError } from "../src/shared/skills.js";
 
 function skillMarker(root: string, ...segments: string[]): string {
@@ -20,15 +33,7 @@ test("finds the bundled skills in the packaged app layout", () => {
   try {
     // Mirrors electron-builder extraResources "skills" next to the app asar.
     const skillsDir = skillMarker(root, "resources", "skills");
-    assert.deepEqual(
-      resolveBuiltinSkills(join(root, "resources", "app.asar", "out", "main")),
-      [skillsDir],
-    );
-    // Shared runtime code lands in out/main/chunks for multiple entries.
-    assert.deepEqual(
-      resolveBuiltinSkills(join(root, "resources", "app.asar", "out", "main", "chunks")),
-      [skillsDir],
-    );
+    assert.deepEqual(resolveBuiltinSkills(join(root, "resources", "app.asar", "dist", "core")), [skillsDir]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -40,7 +45,7 @@ test("finds the bundled skills in the dev and server layouts beside the app", ()
     const skillsDir = skillMarker(root, "skills");
     for (const moduleDir of [
       join(root, "out", "main"), // dev Electron run
-      join(root, "dist", "main"), // remote server host (server/dist/main)
+      join(root, "dist", "core"), // remote server host (server/dist/core)
     ]) {
       assert.deepEqual(resolveBuiltinSkills(moduleDir), [skillsDir]);
     }
@@ -78,10 +83,7 @@ test("every bundled skill directory is a spec-valid document pi can load", () =>
     // Companion files the body points to (reference.md, install.md, ...) must
     // ship with the skill, or the model follows a dead pointer.
     for (const mention of document.body.matchAll(/[A-Za-z0-9_-]+\.md/g)) {
-      assert.ok(
-        existsSync(join(skillDir, mention[0])),
-        `${name} references missing companion file ${mention[0]}`,
-      );
+      assert.ok(existsSync(join(skillDir, mention[0])), `${name} references missing companion file ${mention[0]}`);
     }
   }
 });
@@ -93,9 +95,21 @@ test("manual-only overrides apply to bundled paths only, by name and file", () =
   try {
     const [bundledRoot] = resolveBuiltinSkills(dirname(fileURLToPath(import.meta.url)));
     assert.ok(bundledRoot);
-    const bundled = { name: "marker", filePath: join(bundledRoot, "zotero-cli", "SKILL.md"), disableModelInvocation: false };
-    const sameNameUser = { name: "marker", filePath: join(home, ".pi", "agent", "skills", "zotero-cli", "SKILL.md"), disableModelInvocation: false };
-    const untouched = { name: "other", filePath: join(bundledRoot, "other", "SKILL.md"), disableModelInvocation: false };
+    const bundled = {
+      name: "marker",
+      filePath: join(bundledRoot, "zotero-cli", "SKILL.md"),
+      disableModelInvocation: false,
+    };
+    const sameNameUser = {
+      name: "marker",
+      filePath: join(home, ".pi", "agent", "skills", "zotero-cli", "SKILL.md"),
+      disableModelInvocation: false,
+    };
+    const untouched = {
+      name: "other",
+      filePath: join(bundledRoot, "other", "SKILL.md"),
+      disableModelInvocation: false,
+    };
     const diagnostics = [{ type: "collision" }];
 
     // An empty override table leaves the list untouched, diagnostics and all.
@@ -103,14 +117,11 @@ test("manual-only overrides apply to bundled paths only, by name and file", () =
     assert.equal(applyBuiltinSkillOverrides(dirname(fileURLToPath(import.meta.url)), before), before);
 
     setBuiltinSkillManualOnly("marker", true);
-    assert.deepEqual(
-      JSON.parse(readFileSync(join(home, ".pix", "skill-overrides.json"), "utf8")),
-      { marker: true },
-    );
-    const after = applyBuiltinSkillOverrides(
-      dirname(fileURLToPath(import.meta.url)),
-      { skills: [bundled, sameNameUser, untouched], diagnostics },
-    );
+    assert.deepEqual(JSON.parse(readFileSync(join(home, ".pix", "skill-overrides.json"), "utf8")), { marker: true });
+    const after = applyBuiltinSkillOverrides(dirname(fileURLToPath(import.meta.url)), {
+      skills: [bundled, sameNameUser, untouched],
+      diagnostics,
+    });
     assert.equal(after.diagnostics, diagnostics);
     const [flipped, userCopy, noEntry] = after.skills;
     assert.ok(flipped && userCopy && noEntry);
@@ -121,10 +132,10 @@ test("manual-only overrides apply to bundled paths only, by name and file", () =
     assert.equal(noEntry.disableModelInvocation, false);
 
     setBuiltinSkillManualOnly("marker", false);
-    const [restored] = applyBuiltinSkillOverrides(
-      dirname(fileURLToPath(import.meta.url)),
-      { skills: [bundled], diagnostics: [] },
-    ).skills;
+    const [restored] = applyBuiltinSkillOverrides(dirname(fileURLToPath(import.meta.url)), {
+      skills: [bundled],
+      diagnostics: [],
+    }).skills;
     assert.ok(restored);
     assert.equal(restored.disableModelInvocation, false);
   } finally {
@@ -204,7 +215,10 @@ test("pi loads the bundled skills and a same-named user skill wins", async () =>
       },
     });
     const { skills, diagnostics } = services.resourceLoader.getSkills();
-    assert.deepEqual(diagnostics.filter((diagnostic) => diagnostic.type === "error"), []);
+    assert.deepEqual(
+      diagnostics.filter((diagnostic) => diagnostic.type === "error"),
+      [],
+    );
     const zotero = skills.find((skill) => skill.name === "zotero-cli");
     assert.ok(zotero, "bundled skill not discovered");
     assert.equal(zotero.filePath, userSkill);
@@ -236,12 +250,13 @@ test("pi loads the bundled skills and a same-named user skill wins", async () =>
   }
 });
 
-
 test("source CLI uses one skills tree when packaged assets also exist", () => {
   const root = mkdtempSync(join(tmpdir(), "pix-cli-skills-"));
   try {
     const original = skillMarker(root, "skills");
     skillMarker(root, "server", "skills");
-    assert.deepEqual(resolveBuiltinSkills(join(root, "server", "dist", "main")), [original]);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+    assert.deepEqual(resolveBuiltinSkills(join(root, "server", "dist", "core")), [original]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

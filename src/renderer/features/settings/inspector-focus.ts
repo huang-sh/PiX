@@ -24,7 +24,9 @@ export function createInspectorFocus(): InspectorFocus {
     trigger?.focus();
   }
   function register(el: Element | ComponentPublicInstance | null) {
-    closeButton = el instanceof HTMLButtonElement ? el : undefined;
+    // The button is a Button component, so the element is its root.
+    const root = el && "$el" in el ? el.$el : el;
+    closeButton = root instanceof HTMLButtonElement ? root : undefined;
   }
   return { open, restore, register };
 }

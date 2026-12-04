@@ -3,11 +3,17 @@ import { afterEach, expect, it, vi } from "vitest";
 import CopyButton from "../../src/renderer/components/CopyButton.vue";
 import { i18n } from "../../src/renderer/i18n";
 
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 it("reports clipboard failure, allows retry, and resets feedback", async () => {
   vi.useFakeTimers();
-  const copy = vi.spyOn(window.pix!, "copy").mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(undefined);
+  const copy = vi
+    .spyOn(window.pix!, "copy")
+    .mockRejectedValueOnce(new Error("unavailable"))
+    .mockResolvedValue(undefined);
   const wrapper = mount(CopyButton, { props: { text: "reply" }, global: { plugins: [i18n] } });
   try {
     await wrapper.get("button").trigger("click");
@@ -19,7 +25,9 @@ it("reports clipboard failure, allows retry, and resets feedback", async () => {
     expect(wrapper.find(".lucide-check").exists()).toBe(true);
     await vi.advanceTimersByTimeAsync(2000);
     expect(wrapper.get("button").attributes("aria-label")).toBe("Copy");
-  } finally { wrapper.unmount(); }
+  } finally {
+    wrapper.unmount();
+  }
 });
 
 it("uses the browser clipboard when the desktop copy API is unavailable", async () => {

@@ -11,12 +11,22 @@ import { projectSession } from "../../src/shared/session";
 import type { SessionSnapshot } from "../../src/shared/types";
 
 vi.mock("../../src/renderer/lib/frame", () => ({
-  nextFrame: async () => {}, whenVisible: async () => {}, whenTransitionsSettle: async () => {},
+  nextFrame: async () => {},
+  whenVisible: async () => {},
+  whenTransitionsSettle: async () => {},
 }));
 
 it("keeps display coordinates synchronized when a snapshot moves an offscreen branch into view", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  const pinia = createPinia(); setActivePinia(pinia);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const pinia = createPinia();
+  setActivePinia(pinia);
   const session = useSessionStore();
   useLayoutStore().panelsSettled = true;
   const snapshot = (extraBranches: boolean): SessionSnapshot => {
@@ -24,19 +34,39 @@ it("keeps display coordinates synchronized when a snapshot moves an offscreen br
     if (extraBranches) for (let i = 0; i < 7; i++) spec.push([`extra${i}`, "root"]);
     spec.push(["b", "root"], ["b1", "b"]);
     const entries = spec.map(([id, parentId], index) => ({
-      type: "message", id, parentId, timestamp: String(index).padStart(2, "0"), message: { role: "user", content: id },
+      type: "message",
+      id,
+      parentId,
+      timestamp: String(index).padStart(2, "0"),
+      message: { role: "user", content: id },
     }));
     return {
-      session: { id: "panel-sync", path: "panel-sync.jsonl", cwd: ".", created: "", modified: "", messageCount: entries.length, firstMessage: "root" },
-      entries, projection: projectSession(entries, "root"),
+      session: {
+        id: "panel-sync",
+        path: "panel-sync.jsonl",
+        cwd: ".",
+        created: "",
+        modified: "",
+        messageCount: entries.length,
+        firstMessage: "root",
+      },
+      entries,
+      projection: projectSession(entries, "root"),
       runtime: { available: true, isStreaming: false },
       graph: { id: "panel-sync.jsonl", epoch: "one", revision: extraBranches ? 1 : 2, runs: [] },
     } as SessionSnapshot;
   };
   session.applySnapshot(snapshot(true));
-  const wrapper = mount(GraphPanel, { global: { plugins: [pinia, i18n], config: {
-    warnHandler(message) { if (!message.startsWith("Extraneous non-")) console.warn(message); },
-  } } });
+  const wrapper = mount(GraphPanel, {
+    global: {
+      plugins: [pinia, i18n],
+      config: {
+        warnHandler(message) {
+          if (!message.startsWith("Extraneous non-")) console.warn(message);
+        },
+      },
+    },
+  });
   try {
     const flow = (wrapper.findComponent(VueFlow).vm as any).$.exposed;
     // Keep a fixed test viewport; centering is independent of node layout.
@@ -50,7 +80,9 @@ it("keeps display coordinates synchronized when a snapshot moves an offscreen br
     expect(wrapper.find('[data-id="turn:b"]').exists()).toBe(false);
     const graph = (wrapper.vm as any).$.setupState;
     await graph.compose("turn:extra0");
-    graph.syncNodeDimensions([{ type: "dimensions", id: "draft:turn:extra0", dimensions: { width: 360, height: 700 } }]);
+    graph.syncNodeDimensions([
+      { type: "dimensions", id: "draft:turn:extra0", dimensions: { width: 360, height: 700 } },
+    ]);
     await flushPromises();
     for (const id of ["turn:b", "turn:b1"]) {
       const node = flow.findNode(id);

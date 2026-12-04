@@ -1,442 +1,125 @@
 <script setup lang="ts">
-import {
-  DialogContent,
-  DialogOverlay,
-  DialogPortal,
-  DialogRoot,
-  DialogTitle,
-} from "reka-ui";
-import { nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { i18n } from "./i18n";
-import { sessionEventDecoder } from "../shared/session-updates";
-import type {
-  DesktopEvent,
-  DirectoryListing,
-  LayoutState,
-  ProjectGroup,
-  ProjectInfo,
-  SessionSnapshot,
-  SessionSummary,
-  SettingsBundle,
-  WslDistribution,
-  RemoteConnectStage,
-} from "../shared/types";
+import type { ProjectGroup, SessionSummary } from "../shared/types";
 import { desktop } from "./api";
 import Button from "./components/ui/Button.vue";
+import Dialog from "./components/ui/Dialog.vue";
 import CommandPalette from "./features/commands/CommandPalette.vue";
-import { createRunCommand, runCommandKey } from "./features/commands/runCommand";
+import { createRunCommand } from "./features/commands/runCommand";
+import { runCommandKey } from "./composables/useRunCommand";
+import { useDesktopEvents } from "./composables/useDesktopEvents";
+import { revealWorkbenchKey } from "./lib/workbench-navigation";
+import PixieSprite from "./features/pixie/PixieSprite.vue";
 import ImagePreview from "./components/ImagePreview.vue";
 import ExtensionDialogHost from "./components/ExtensionDialogHost.vue";
 import SettingsPage from "./features/settings/SettingsPage.vue";
 import { shortcutForEvent, shortcutsBlocked } from "./keyboard-shortcuts";
+import ActivityBar from "./features/workbench/ActivityBar.vue";
 import AppTitlebar from "./features/workbench/AppTitlebar.vue";
 import WelcomeScreen from "./features/workbench/WelcomeScreen.vue";
 import HostRecovery from "./features/workbench/HostRecovery.vue";
-import type { HostConnectionState } from "../shared/host-protocol";
 import WslConnectDialog from "./features/workbench/WslConnectDialog.vue";
 import Workbench from "./features/workbench/Workbench.vue";
 import { useLayoutStore } from "./stores/layout";
-import { handleHistoryKeys, history, historyEnabled, HistoryButton, HistoryPanel, togglePanel } from "./experimental/history";
+import { useNoticeStore } from "./stores/notice";
+import { useSettingsStore } from "./stores/settings";
+import { conversationTitle, usePixieStore } from "./stores/pixie";
+import {
+  handleHistoryKeys,
+  history,
+  historyEnabled,
+  HistoryButton,
+  HistoryPanel,
+  togglePanel,
+} from "./experimental/history";
 import { useSessionStore } from "./stores/session";
 import { useWorkspaceStore } from "./stores/workspace";
 
-interface BootstrapData {
-  project: ProjectInfo | null;
-  sessions: SessionSummary[];
-  projects: ProjectGroup[];
-  settings: SettingsBundle;
-  layout: LayoutState;
-  current?: SessionSnapshot;
-}
+import { useWorkspaceConnection } from "./features/workbench/use-workspace-connection";
 
+const {
+  wslOpen,
+  wslBusy,
+  wslError,
+  remoteStages,
+  remoteDisconnected,
+  remoteReconnecting,
+  remoteDisconnectNotice,
+  wslDistributions,
+  wslNamesLoading,
+  sshHosts,
+  sshLoading,
+  remoteBrowseRoot,
+  remoteDirectories,
+  remoteDirectoryBusy,
+  hostRecovery,
+  hostBusy,
+  bootstrap,
+  restartHost,
+  pickProject,
+  openRemote,
+  probeWslHomes,
+  connectSsh,
+  connectWsl,
+  draftRemoteDirectory,
+  browseRemoteDirectory,
+  openRemoteDirectory,
+  resetRemoteConnection,
+  closeRemoteDialog,
+  disconnectRemote,
+  activateProject,
+  reconnectRemote,
+  connectionEvent,
+  invalidateHostStatus,
+} = useWorkspaceConnection();
 const settingsPage = ref<InstanceType<typeof SettingsPage>>();
-function closeSettings() { settingsPage.value?.close(); }
-
+function closeSettings() {
+  return settingsPage.value?.close() ?? Promise.resolve(false);
+}
 const session = useSessionStore();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
-const { locale, t } = useI18n();
-let unsubscribe: (() => void) | undefined;
-const wslOpen = ref(false);
-const wslBusy = ref(false);
-const wslError = ref("");
-const remoteStages = ref<RemoteConnectStage[]>([]);
-const remoteDisconnected = ref(false);
-const remoteReconnecting = ref(false);
-const remoteDisconnectNotice = ref("");
-// The disconnect message can carry a host stack trace; only its first line fits a notice.
-function remoteLostText(message?: string) {
-  const detail = (message?.split("\n")[0] ?? "").slice(0, 160).trim();
-  return detail ? `${t("remote.connectionLost")} — ${detail}` : t("remote.connectionLost");
+const notice = useNoticeStore();
+const settings = useSettingsStore();
+async function revealWorkbench() {
+  return layout.screen !== "settings" || (await closeSettings());
 }
-let remoteUiAttempt = 0;
-const wslDistributions = ref<WslDistribution[]>([]);
-const wslNamesLoading = ref(false);
-const wslHomeCache = new Map<string, string>();
-let wslHomesProbe: Promise<void> | null = null;
-const sshHosts = ref<string[]>([]);
-const sshLoading = ref(false);
-const remoteBrowseRoot = ref("");
-const remoteDirectories = ref<DirectoryListing["entries"]>([]);
-const remoteDirectoryBusy = ref(false);
+provide(revealWorkbenchKey, revealWorkbench);
+async function activatePixie() {
+  if (layout.screen === "settings") {
+    if (await revealWorkbench()) pixie.show();
+  } else pixie.activate();
+}
+const pixie = usePixieStore();
+const { t } = useI18n();
+let unsubscribe: (() => void) | undefined;
 const renameOpen = ref(false);
-const renamePath = ref("");
 const renameName = ref("");
 const renameInput = ref<HTMLInputElement>();
+// The dialog renames for whichever list asked for it.
+let renameApply: ((name: string) => Promise<void>) | undefined;
 const compactOpen = ref(false);
 const compactInstructions = ref("");
 const compactBusy = ref(false);
 const deleteOpen = ref(false);
-const deleteTarget = ref<{ record: ProjectGroup; path: string; name: string } | null>(null);
-const updateNotice = ref<{ version: string; url: string } | null>(null);
-const hostRecovery = ref<HostConnectionState | null>(null);
-const hostBusy = ref(false);
-let hostStatusRequest = 0;
-
+const deleteTarget = ref<{ path: string; name: string; remove: () => Promise<void> } | null>(null);
 // macOS keeps a small titlebar inset when fullscreen hides the traffic lights
-// and has no right-side window controls (see .platform-darwin in app.css).
+// and has no right-side window controls (see .platform-darwin in styles/shell.css).
 const isDarwin = /Macintosh/i.test(navigator.userAgent);
 
-function applyLanguage(settings: SettingsBundle) {
-  locale.value = settings.app.language === "system"
-    ? navigator.language === "zh-CN" ? "zh-CN" : "en"
-    : settings.app.language;
-}
-
-// Opening or switching a project never auto-opens a session — the user
-// lands in the project's empty state and picks or starts a session. The
-// only auto-open left is the opt-in "open last session on startup".
-async function hydrate(data: BootstrapData, openFirst = false, request = ++session.viewRequest) {
-  if (request !== session.viewRequest) return;
-  workspace.hydrate(data.project, data.settings.app.browserHome);
-  layout.hydrate(data.settings, data.layout);
-  applyLanguage(data.settings);
-  session.hydrate(data.project, data.sessions ?? [], data.projects ?? [], data.current, request);
-  remoteDisconnected.value = Boolean(data.project?.remote &&
-    !data.projects?.find((record) => record.id === session.activeProjectId)?.connected);
-  // A degraded remote bootstrap means the main process is already retrying the
-  // connection; the banner reflects that instead of asking for a manual click.
-  remoteReconnecting.value = remoteDisconnected.value;
-  remoteDisconnectNotice.value = "";
-  if (remoteDisconnected.value) {
-    session.loading = false;
-    return;
-  }
-  // Re-seed active streams after hydrate cleared local state, even if the model
-  // is currently paused and will not send another token for a while.
-  if (data.current) await desktop.invoke("session.snapshot");
-  if (request !== session.viewRequest) return;
-  await workspace.load();
-  if (request !== session.viewRequest) return;
-  if (openFirst && !session.current && session.sessions[0])
-    await session.open(session.sessions[0].path, request);
-  if (request !== session.viewRequest) return;
-  await Promise.all([session.loadCommands(), session.loadModels().catch(() => {})]);
-  if (request === session.viewRequest) session.loading = false;
-}
-
-async function refreshHostRecovery(error?: unknown) {
-  const request = ++hostStatusRequest;
-  const view = session.viewRequest;
-  let state: HostConnectionState;
-  try { state = await desktop.invoke<HostConnectionState>("app.hostStatus"); }
-  catch (error) {
-    if (request !== hostStatusRequest || view !== session.viewRequest) return;
-    throw error;
-  }
-  if (request !== hostStatusRequest || view !== session.viewRequest) return;
-  if (state.connected === false) {
-    if (state.language) locale.value = state.language === "system" ? navigator.language.startsWith("zh") ? "zh-CN" : "en" : state.language;
-    hostRecovery.value = { ...state, error: state.error ?? (error === undefined
-      ? hostRecovery.value?.error : error instanceof Error ? error.message : String(error)) };
-    session.loading = false;
-  } else if (state.connected === true) hostRecovery.value = null;
-  return state;
-}
-
-async function bootstrap() {
-  if (hostBusy.value) return;
-  hostBusy.value = true;
-  hostStatusRequest++;
-  const request = ++session.viewRequest;
-  try {
-    if (hostRecovery.value?.host?.stopping) {
-      const state = await refreshHostRecovery();
-      if (!state || (state.connected === false && state.host?.stopping)) return;
-    }
-    const data = await desktop.invoke<BootstrapData>("app.bootstrap");
-    hostRecovery.value = null;
-    await hydrate(data, data.settings.app.openLastSessionOnStartup, request);
-  } catch (error) {
-    if (request !== session.viewRequest) return;
-    session.loading = false;
-    try {
-      const state = await refreshHostRecovery(error);
-      if (!state || state.connected === false) return;
-    } catch { /* A non-host bootstrap failure still uses the regular notice. */ }
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
-  } finally { hostBusy.value = false; }
-}
-
-async function restartHost(id: string) {
-  if (hostBusy.value) return;
-  hostBusy.value = true;
-  hostStatusRequest++;
-  try {
-    await desktop.invoke("app.hostRestart", { id, force: true });
-  } catch (error) {
-    if (hostRecovery.value) hostRecovery.value.error = error instanceof Error ? error.message : String(error);
-    try {
-      const state = await refreshHostRecovery(error);
-      if (state?.connected) layout.showNotice(error instanceof Error ? error.message : String(error), "error");
-    } catch {}
-    return;
-  } finally { hostBusy.value = false; }
-  await bootstrap();
-}
-
-async function pickProject() {
-  // A cancelled native picker does not navigate away from an in-flight creation.
-  const request = session.viewRequest;
-  const data = await desktop.invoke<BootstrapData | null>("app.pickProject");
-  if (data && request === session.viewRequest) await hydrate(data, false, ++session.viewRequest);
-}
-
-// wsl.exe can stall for its full timeout while the WSL service cold-starts,
-// so neither list may gate the other — each renders as soon as it arrives.
-function openRemote() {
-  wslOpen.value = true;
-  wslBusy.value = false;
-  wslError.value = "";
-  remoteStages.value = [];
-  remoteBrowseRoot.value = "";
-  remoteDirectories.value = [];
-  sshLoading.value = true;
-  wslNamesLoading.value = true;
-  desktop
-    .invoke<string[]>("ssh.list")
-    .then((hosts) => (sshHosts.value = hosts))
-    .catch(() => {})
-    .finally(() => (sshLoading.value = false));
-  desktop
-    .invoke<string[]>("wsl.names")
-    .then((names) => {
-      wslDistributions.value = names.map((name) => ({
-        name,
-        home: wslHomeCache.get(name) ?? "",
-      }));
-    })
-    .catch(() => {})
-    .finally(() => (wslNamesLoading.value = false));
-}
-
-// Per-distro home probing boots the whole WSL VM, so it only runs once the
-// user actually picks the WSL branch, and its result is cached per distro.
-function probeWslHomes() {
-  if (wslDistributions.value.every((item) => wslHomeCache.has(item.name)))
-    return Promise.resolve();
-  wslHomesProbe ??= (async () => {
-    try {
-      const probed = await desktop
-        .invoke<WslDistribution[]>("wsl.list")
-        .catch(() => []);
-      for (const item of probed) wslHomeCache.set(item.name, item.home);
-      wslDistributions.value = wslDistributions.value.map((item) => ({
-        name: item.name,
-        home: wslHomeCache.get(item.name) ?? "",
-      }));
-    } finally {
-      wslHomesProbe = null;
-    }
-  })();
-  return wslHomesProbe;
-}
-
-async function connectSsh(input: { host: string; cwd: string; browse?: boolean }) {
-  const request = ++session.viewRequest;
-  const attempt = ++remoteUiAttempt;
-  remoteStages.value = [];
-  wslBusy.value = true;
-  wslError.value = "";
-  try {
-    const data = await desktop.invoke<BootstrapData | { project: ProjectInfo }>("ssh.connect", input);
-    if (attempt !== remoteUiAttempt) return;
-    if (input.browse && data.project) await browseRemoteDirectory(data.project.path);
-    else {
-      await hydrate(data as BootstrapData, false, request);
-      remoteBrowseRoot.value = "";
-      wslOpen.value = false;
-      layout.showNotice(t("notice.connectedTo", { name: input.host }));
-    }
-  } catch (error) {
-    if (attempt !== remoteUiAttempt) return;
-    remoteBrowseRoot.value = "";
-    remoteDirectories.value = [];
-    wslError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    if (attempt === remoteUiAttempt) wslBusy.value = false;
-  }
-}
-
-async function connectWsl(input: { distro: string; cwd: string; browse?: boolean }) {
-  const request = ++session.viewRequest;
-  const attempt = ++remoteUiAttempt;
-  remoteStages.value = [];
-  wslBusy.value = true;
-  wslError.value = "";
-  try {
-    const data = await desktop.invoke<BootstrapData | { project: ProjectInfo }>("wsl.connect", input);
-    if (attempt !== remoteUiAttempt) return;
-    if (input.browse && data.project) await browseRemoteDirectory(data.project.path);
-    else {
-      await hydrate(data as BootstrapData, false, request);
-      remoteBrowseRoot.value = "";
-      wslOpen.value = false;
-      layout.showNotice(t("notice.connectedTo", { name: input.distro }));
-    }
-  } catch (error) {
-    if (attempt !== remoteUiAttempt) return;
-    remoteBrowseRoot.value = "";
-    remoteDirectories.value = [];
-    wslError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    if (attempt === remoteUiAttempt) wslBusy.value = false;
-  }
-}
-
-async function browseRemoteDirectory(path: string) {
-  const attempt = remoteUiAttempt;
-  remoteDirectoryBusy.value = true;
-  wslError.value = "";
-  try {
-    const listing = await desktop.invoke<DirectoryListing>("remote.directories", { path });
-    if (attempt !== remoteUiAttempt) return;
-    remoteBrowseRoot.value = listing.path;
-    remoteDirectories.value = listing.entries;
-  } catch (error) {
-    if (attempt !== remoteUiAttempt) return;
-    wslError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    if (attempt === remoteUiAttempt) remoteDirectoryBusy.value = false;
-  }
-}
-
-async function openRemoteDirectory(path: string) {
-  const request = ++session.viewRequest;
-  const attempt = remoteUiAttempt;
-  wslBusy.value = true;
-  wslError.value = "";
-  try {
-    const data = await desktop.invoke<BootstrapData>("remote.openProject", { path });
-    // A cancelled dialog can still complete its commit, but a newer project
-    // selection must keep its view.
-    await hydrate(data, false, request);
-    remoteBrowseRoot.value = "";
-    remoteDirectories.value = [];
-    wslOpen.value = false;
-    layout.showNotice(t("notice.opened", { path }));
-  } catch (error) {
-    if (attempt !== remoteUiAttempt) return;
-    wslError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    if (attempt === remoteUiAttempt) wslBusy.value = false;
-  }
-}
-
-async function resetRemoteConnection() {
-  ++remoteUiAttempt;
-  wslBusy.value = true;
-  wslError.value = "";
-  try {
-    await desktop.invoke("remote.cancel");
-    remoteBrowseRoot.value = "";
-    remoteDirectories.value = [];
-    remoteDirectoryBusy.value = false;
-    remoteStages.value = [];
-  } catch (error) {
-    wslError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    wslBusy.value = false;
-  }
-}
-
-async function closeRemoteDialog() {
-  wslOpen.value = false;
-  await resetRemoteConnection();
-}
-
-async function disconnectRemote() {
-  const request = ++session.viewRequest;
-  try {
-    await hydrate(await desktop.invoke<BootstrapData>("remote.disconnect"), false, request);
-    if (request !== session.viewRequest) return;
-    layout.showNotice(t("notice.disconnectedRemote"));
-  } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
-  }
-}
-
-async function activateProject(record: ProjectGroup, request?: number) {
-  // Staying in the connected project does not replace the current view. Let a
-  // pending session.open finish in both the renderer and the main process.
-  if (record.id === session.activeProjectId && record.connected)
-    return request === undefined || request === session.viewRequest;
-  request ??= ++session.viewRequest;
-  if (request !== session.viewRequest) return false;
-  session.loading = true;
-  try {
-    const remote = record.project.remote;
-    const data = remote?.kind === "wsl"
-      ? await desktop.invoke<BootstrapData>("wsl.connect", {
-          distro: remote.distro,
-          cwd: record.project.path,
-        })
-      : remote?.kind === "ssh"
-        ? await desktop.invoke<BootstrapData>("ssh.connect", {
-            host: remote.host,
-            cwd: record.project.path,
-          })
-        : await desktop.invoke<BootstrapData>("app.openProject", { id: record.id });
-    await hydrate(data, false, request);
-    return request === session.viewRequest;
-  } catch (error) {
-    if (request !== session.viewRequest) return false;
-    // A failed remote preparation leaves the old workspace and session intact.
-    if (!record.project.remote) {
-      try { await hydrate(await desktop.invoke<BootstrapData>("app.bootstrap"), false, request); }
-      catch {}
-    }
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
-    return false;
-  } finally {
-    if (request === session.viewRequest) session.loading = false;
-  }
-}
-
-async function reconnectRemote() {
-  const record = session.projects.find((item) => item.id === session.activeProjectId);
-  if (!record || session.loading) return;
-  const path = session.current?.session.path;
-  const creationDraft = session.creating || session.creation?.status === "failed";
-  if (await activateProject(record)) {
-    if (path && !creationDraft) {
-      try { await session.open(path); }
-      catch (error) { layout.showNotice(String(error), "error"); }
-    }
-  }
-}
-
 async function inProject(record: ProjectGroup, action: () => Promise<void>) {
-  const request = record.id === session.activeProjectId && record.connected
-    ? session.viewRequest : ++session.viewRequest;
+  const request =
+    record.id === session.activeProjectId && record.connected ? session.viewRequest : ++session.viewRequest;
   if (!(await activateProject(record, request)) || request !== session.viewRequest) return;
   try {
     await action();
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
+const { onEvent, updateNotice, openDelegation } = useDesktopEvents({ inProject, connectionEvent });
 
 async function createProjectSession(record: ProjectGroup) {
   await inProject(record, () => session.create());
@@ -450,16 +133,35 @@ async function renameProjectSession(record: ProjectGroup, path: string, current:
   await inProject(record, () => requestRename(path, current));
 }
 
+function renameConversation(path: string, current: string) {
+  return requestRename(path, current, (name) => pixie.renameSession(path, name));
+}
+
 async function removeProjectSession(record: ProjectGroup, path: string) {
   const item = record.sessions.find((session) => session.path === path);
-  const name = item?.name || item?.firstMessage || path;
-  // The in-app dialog replaces the native OS prompt; deleting without any
-  // confirmation remains reserved for users who turned the setting off.
-  if (!layout.settings?.app.confirmDestructiveActions) {
-    await inProject(record, () => session.remove(path, true));
+  await confirmRemoval(path, item?.name || item?.firstMessage || path, () =>
+    inProject(record, () => session.remove(path, true)),
+  );
+}
+
+async function removeConversation(row: SessionSummary) {
+  await confirmRemoval(row.path, conversationTitle(row, t("pixie.untitledConversation")), async () => {
+    try {
+      await pixie.deleteSession(row.path);
+    } catch (error) {
+      notice.showNotice(error instanceof Error ? error.message : String(error), "error");
+    }
+  });
+}
+
+/** The in-app dialog replaces the native OS prompt; deleting without any
+ * confirmation remains reserved for users who turned the setting off. */
+async function confirmRemoval(path: string, name: string, remove: () => Promise<void>) {
+  if (!settings.settings?.app.confirmDestructiveActions) {
+    await remove();
     return;
   }
-  deleteTarget.value = { record, path, name };
+  deleteTarget.value = { path, name, remove };
   deleteOpen.value = true;
 }
 
@@ -468,19 +170,19 @@ async function submitDelete() {
   if (!target) return;
   deleteOpen.value = false;
   deleteTarget.value = null;
-  await inProject(target.record, () => session.remove(target.path, true));
+  await target.remove();
 }
 
 async function forgetProject(record: ProjectGroup) {
   try {
     await session.forgetProject(record.id);
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
-async function requestRename(path: string, current: string) {
-  renamePath.value = path;
+async function requestRename(path: string, current: string, apply = (name: string) => session.rename(path, name)) {
+  renameApply = apply;
   renameName.value = current;
   renameOpen.value = true;
   await nextTick();
@@ -492,10 +194,10 @@ async function submitRename() {
   const name = renameName.value.trim();
   if (!name) return;
   try {
-    await session.rename(renamePath.value, name);
+    await renameApply?.(name);
     renameOpen.value = false;
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -505,95 +207,32 @@ async function submitCompact() {
   try {
     await session.control({ action: "compact", instructions: compactInstructions.value.trim() || undefined });
     compactOpen.value = false;
-    layout.showNotice(t("notice.contextCompacted"));
+    notice.showNotice(t("notice.contextCompacted"));
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
-  } finally { compactBusy.value = false; }
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
+  } finally {
+    compactBusy.value = false;
+  }
 }
 
-const { runCommand, openSettings } = createRunCommand({ requestRename, closeSettings,
-  requestCompact: () => { compactInstructions.value = ""; compactOpen.value = true; },
+const { runCommand, openSettings } = createRunCommand({
+  requestRename,
+  closeSettings,
+  requestCompact: () => {
+    compactInstructions.value = "";
+    compactOpen.value = true;
+  },
 });
 provide(runCommandKey, runCommand);
-
-// The runtime flips available some time after the session opens (or reconnects);
-// loadCommands at open-time races that transition and would stick empty.
-watch(
-  () => session.current?.runtime.available,
-  (available, was) => {
-    if (available && !was) void session.loadCommands();
-  },
-);
-
-const decodeSessionEvent = sessionEventDecoder(() => desktop.invoke("session.snapshot"));
-function onEvent(wireEvent: DesktopEvent) {
-  const event = decodeSessionEvent(wireEvent);
-  if (!event) return;
-  if (event.type === "host.connection") {
-    hostStatusRequest++;
-    const { connected, reconnecting } = event.payload as { connected: boolean; reconnecting?: boolean };
-    // Normal transport recovery restores its own view. Rehydrating here would
-    // reset open panels and drafts after an otherwise transparent reconnect.
-    if (!reconnecting && !connected) {
-      void refreshHostRecovery().then(state => {
-        if (state?.connected && state.error) layout.showNotice(state.error, "error");
-      }).catch(error => layout.showNotice(error instanceof Error ? error.message : String(error), "error"));
-    } else if (!reconnecting && hostRecovery.value) void bootstrap();
-    return;
-  }
-  if (event.type === "remote.progress") {
-    if (wslOpen.value && wslBusy.value) {
-      const { stage } = event.payload as { stage: RemoteConnectStage };
-      if (remoteStages.value.at(-1) !== stage) remoteStages.value.push(stage);
-    }
-    return;
-  }
-  if (event.type === "remote.connection") {
-    const payload = event.payload as { projectId: string; connected: boolean; reconnecting?: boolean; message?: string };
-    if (!payload.connected) {
-      session.disconnected(payload.projectId);
-      if (payload.projectId === session.activeProjectId) {
-        remoteDisconnected.value = true;
-        remoteReconnecting.value = Boolean(payload.reconnecting);
-        if (payload.reconnecting) {
-          remoteDisconnectNotice.value = "";
-        } else {
-          remoteDisconnectNotice.value = remoteLostText(payload.message);
-          layout.showNotice(remoteDisconnectNotice.value, "error");
-        }
-      }
-    } else if (payload.projectId === session.activeProjectId && remoteDisconnected.value) {
-      // The main process restored the transport; rehydrate through the pooled
-      // host and reopen the session the workspace was showing.
-      void reconnectRemote();
-    }
-    return;
-  }
-  workspace.record(event);
-  if (event.type === "agent") {
-    session.onAgentEvent(event.payload);
-  } else if (event.type === "notice") {
-    const payload = event.payload as { level?: string; message?: string };
-    if (payload.message) layout.showNotice(payload.message, payload.level);
-  } else if (event.type === "sessions") {
-    const payload = event.payload as { current?: SessionSnapshot; deletedPath?: string; sessions?: SessionSummary[]; projects?: ProjectGroup[] };
-    if (payload.deletedPath && payload.sessions)
-      session.applyDeletion(payload.deletedPath, payload.sessions);
-    else if (payload.current) session.applySnapshot(payload.current);
-    else if (payload.projects) session.applyProjects(payload.projects);
-  } else if (event.type === "update.available") {
-    updateNotice.value = event.payload as { version: string; url: string };
-  }
-}
 
 async function skipUpdate() {
   const version = updateNotice.value?.version;
   updateNotice.value = null;
   if (!version) return;
   try {
-    await layout.updateAppSettings({ updateSkippedVersion: version });
+    await settings.update("app", { updateSkippedVersion: version });
   } catch (error) {
-    layout.showNotice(error instanceof Error ? error.message : String(error), "error");
+    notice.showNotice(error instanceof Error ? error.message : String(error), "error");
   }
 }
 
@@ -607,7 +246,7 @@ function keydown(event: KeyboardEvent) {
   if (hostRecovery.value) return;
   if (shortcutsBlocked(event)) return;
   if (handleHistoryKeys(event)) return;
-  const action = shortcutForEvent(event, layout.settings?.app.keyboardShortcuts);
+  const action = shortcutForEvent(event, settings.settings?.app.keyboardShortcuts);
   // The graph owns label editing and its selected-node / writable-branch guards.
   if (action === "editLabel") return;
   // A disabled experimental module's shortcut must fall through untouched, not
@@ -616,12 +255,27 @@ function keydown(event: KeyboardEvent) {
   if (action) {
     event.preventDefault();
     switch (action) {
-      case "commands": layout.commandOpen = true; break;
-      case "terminal": void layout.openTool("terminal"); break;
-      case "navigator": void layout.toggle("navigator"); break;
-      case "tools": void layout.toggle("content"); break;
-      case "settings": openSettings(); break;
-      case "history": togglePanel(); break;
+      case "pixie":
+        void activatePixie();
+        break;
+      case "commands":
+        layout.commandOpen = true;
+        break;
+      case "terminal":
+        void layout.openTool("terminal");
+        break;
+      case "navigator":
+        if (!pixie.visible) void layout.toggle("navigator");
+        break;
+      case "tools":
+        void layout.toggle("content");
+        break;
+      case "settings":
+        openSettings();
+        break;
+      case "history":
+        togglePanel();
+        break;
     }
   } else if (event.key === "Escape" && layout.screen === "settings") closeSettings();
 }
@@ -631,25 +285,28 @@ onMounted(() => {
   window.addEventListener("keydown", keydown);
   Object.assign(window, {
     __pixTest: {
-      state: () => JSON.parse(JSON.stringify({
-        loading: session.loading,
-        hostRecovery: hostRecovery.value,
-        project: workspace.project,
-        welcome: !workspace.project,
-        sessions: session.sessions,
-        current: session.current,
-        commands: session.commands,
-        focusedNode: session.focusedNode,
-        windowAttempts: [...session.windowAttempts],
-        layout: layout.layout,
-        contentSection: layout.contentSection,
-        contentTabs: layout.contentTabs,
-        chatColumns: layout.chatColumns,
-        remoteBrowseRoot: remoteBrowseRoot.value,
-      })),
+      state: () =>
+        JSON.parse(
+          JSON.stringify({
+            loading: session.loading,
+            hostRecovery: hostRecovery.value,
+            project: workspace.project,
+            welcome: !workspace.project,
+            sessions: session.sessions,
+            current: session.current,
+            commands: session.commands,
+            focusedNode: session.focusedNode,
+            windowAttempts: [...session.windowAttempts],
+            layout: layout.layout,
+            contentSection: layout.contentSection,
+            contentTabs: layout.contentTabs,
+            chatColumns: layout.chatColumns,
+            remoteBrowseRoot: remoteBrowseRoot.value,
+          }),
+        ),
       openSession: session.open,
       renameSession: (path: string) => {
-        const record = session.projects.find(item => item.id === session.activeProjectId);
+        const record = session.projects.find((item) => item.id === session.activeProjectId);
         if (!record) throw new Error("No active project");
         return renameProjectSession(record, path, "");
       },
@@ -667,7 +324,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  hostStatusRequest++;
+  invalidateHostStatus();
   unsubscribe?.();
   window.removeEventListener("keydown", keydown);
 });
@@ -675,38 +332,55 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-frame" :class="{ 'platform-darwin': isDarwin }">
-    <header v-if="hostRecovery" class="app-titlebar"><span class="window-controls-spacer left" /><span class="justify-self-center">PiX</span></header>
-    <AppTitlebar v-else
+    <header v-if="hostRecovery" class="app-titlebar">
+      <span class="window-controls-spacer left" /><span class="app-titlebar-name">PiX</span>
+    </header>
+    <AppTitlebar
+      v-else
       @pick-project="pickProject"
       @connect-remote="openRemote"
       @disconnect-remote="disconnectRemote"
     />
-    <div class="app-content">
-      <HostRecovery v-if="hostRecovery" :state="hostRecovery" :busy="hostBusy" @retry="bootstrap" @restart="restartHost" @logs="desktop.invoke('app.revealLogs')" @quit="desktop.invoke('app.quit')" />
-      <div v-show="!hostRecovery" class="contents">
-        <SettingsPage v-if="layout.screen === 'settings'" ref="settingsPage" />
-        <KeepAlive>
-          <Workbench
-            v-if="layout.hydrated && layout.screen === 'workbench'"
-            @settings="layout.screen = 'settings'"
-            @pick-project="pickProject"
-            @new-session="session.create"
-            @activate-project="activateProject"
-            @create-project-session="createProjectSession"
-            @open-project-session="openProjectSession"
-            @rename="renameProjectSession"
-            @remove-project-session="removeProjectSession"
-            @forget-project="forgetProject"
-          />
-        </KeepAlive>
-        <WelcomeScreen
-          v-if="!layout.hydrated && layout.screen === 'workbench' && !workspace.project"
-          @open-project="pickProject"
+    <div class="app-body">
+      <ActivityBar v-if="!hostRecovery" />
+      <div class="app-content">
+        <HostRecovery
+          v-if="hostRecovery"
+          :state="hostRecovery"
+          :busy="hostBusy"
+          @retry="bootstrap"
+          @restart="restartHost"
+          @logs="desktop.invoke('app.revealLogs')"
+          @quit="desktop.invoke('app.quit')"
         />
+        <div v-show="!hostRecovery" class="app-stage">
+          <SettingsPage v-if="layout.screen === 'settings'" ref="settingsPage" />
+          <KeepAlive>
+            <Workbench
+              v-if="layout.hydrated && layout.screen === 'workbench'"
+              @pick-project="pickProject"
+              @new-session="session.create"
+              @activate-project="activateProject"
+              @create-project-session="createProjectSession"
+              @open-project-session="openProjectSession"
+              @rename="renameProjectSession"
+              @rename-conversation="renameConversation"
+              @remove-project-session="removeProjectSession"
+              @remove-conversation="removeConversation"
+              @forget-project="forgetProject"
+              @open-delegation="openDelegation"
+            />
+          </KeepAlive>
+          <WelcomeScreen
+            v-if="!layout.hydrated && layout.screen === 'workbench' && !workspace.project"
+            @open-project="pickProject"
+          />
+        </div>
       </div>
     </div>
   </div>
   <CommandPalette @run="runCommand" />
+  <PixieSprite />
   <div v-if="updateNotice" class="update-banner" role="status">
     <span>{{ t("update.available", { version: updateNotice.version }) }}</span>
     <Button data-action="update-release" variant="outline" @click="openReleaseNotes">
@@ -725,50 +399,66 @@ onBeforeUnmount(() => {
   </div>
   <ImagePreview />
   <ExtensionDialogHost />
-  <DialogRoot :open="renameOpen" @update:open="renameOpen = $event">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="rename-dialog" data-rename-dialog>
-        <DialogTitle>{{ t("renameDialog.title") }}</DialogTitle>
-        <form @submit.prevent="submitRename">
-          <input ref="renameInput" v-model="renameName" data-session-name :aria-label="t('renameDialog.label')" />
-          <footer>
-            <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{ t("common.cancel") }}</Button>
-            <Button type="submit" :disabled="!renameName.trim()">{{ t("renameDialog.rename") }}</Button>
-          </footer>
-        </form>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
-  <DialogRoot :open="compactOpen" @update:open="compactOpen = $event">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="rename-dialog" data-compact-dialog>
-        <DialogTitle>{{ t("command.compact") }}</DialogTitle>
-        <form @submit.prevent="submitCompact">
-          <input v-model="compactInstructions" :placeholder="t('compactPrompt')" :aria-label="t('compactPrompt')" :disabled="compactBusy" />
-          <footer>
-            <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{ t("common.cancel") }}</Button>
-            <Button type="submit" :disabled="compactBusy">{{ t(compactBusy ? "draft.working" : "command.compact") }}</Button>
-          </footer>
-        </form>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
-  <DialogRoot :open="deleteOpen" @update:open="deleteOpen = $event">
-    <DialogPortal>
-      <DialogOverlay class="dialog-overlay" />
-      <DialogContent class="rename-dialog confirm-dialog" data-delete-dialog>
-        <DialogTitle>{{ t("deleteDialog.title") }}</DialogTitle>
-        <p class="confirm-body">{{ t("deleteDialog.body", { name: deleteTarget?.name ?? "" }) }}</p>
-        <p v-if="deleteTarget" class="confirm-detail">{{ deleteTarget.path }}</p>
-        <footer>
-          <Button data-action="delete-cancel" type="button" variant="ghost" @click="deleteOpen = false">{{ t("common.cancel") }}</Button>
-          <Button data-action="delete-confirm" type="button" variant="danger" @click="submitDelete">{{ t("deleteDialog.delete") }}</Button>
-        </footer>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
+  <Dialog
+    v-if="renameOpen"
+    as="form"
+    size="sm"
+    :title="t('renameDialog.title')"
+    data-rename-dialog
+    close-on-outside
+    @submit.prevent="submitRename"
+    @cancel="renameOpen = false"
+  >
+    <input ref="renameInput" v-model="renameName" data-session-name :aria-label="t('renameDialog.label')" />
+    <template #footer>
+      <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{
+        t("common.cancel")
+      }}</Button>
+      <Button type="submit" :disabled="!renameName.trim()">{{ t("renameDialog.rename") }}</Button>
+    </template>
+  </Dialog>
+  <Dialog
+    v-if="compactOpen"
+    as="form"
+    size="sm"
+    :title="t('command.compact')"
+    data-compact-dialog
+    close-on-outside
+    @submit.prevent="submitCompact"
+    @cancel="compactOpen = false"
+  >
+    <input
+      v-model="compactInstructions"
+      :placeholder="t('compactPrompt')"
+      :aria-label="t('compactPrompt')"
+      :disabled="compactBusy"
+    />
+    <template #footer>
+      <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{
+        t("common.cancel")
+      }}</Button>
+      <Button type="submit" :disabled="compactBusy">{{ t(compactBusy ? "draft.working" : "command.compact") }}</Button>
+    </template>
+  </Dialog>
+  <Dialog
+    v-if="deleteOpen"
+    size="sm"
+    :title="t('deleteDialog.title')"
+    data-delete-dialog
+    close-on-outside
+    @cancel="deleteOpen = false"
+  >
+    <p class="confirm-body">{{ t("deleteDialog.body", { name: deleteTarget?.name ?? "" }) }}</p>
+    <p v-if="deleteTarget" class="confirm-detail">{{ deleteTarget.path }}</p>
+    <template #footer>
+      <Button data-action="delete-cancel" type="button" variant="ghost" @click="deleteOpen = false">{{
+        t("common.cancel")
+      }}</Button>
+      <Button data-action="delete-confirm" type="button" variant="danger" @click="submitDelete">{{
+        t("deleteDialog.delete")
+      }}</Button>
+    </template>
+  </Dialog>
   <WslConnectDialog
     :open="wslOpen"
     :distributions="wslDistributions"
@@ -783,6 +473,7 @@ onBeforeUnmount(() => {
     :stages="remoteStages"
     @close="closeRemoteDialog"
     @back="resetRemoteConnection"
+    @directory-draft="draftRemoteDirectory"
     @browse-directory="browseRemoteDirectory"
     @open-directory="openRemoteDirectory"
     @connect-wsl="connectWsl"
@@ -790,13 +481,13 @@ onBeforeUnmount(() => {
     @probe-wsl="probeWslHomes"
   />
   <button
-    v-if="layout.notice"
+    v-if="notice.notice"
     class="toast"
-    :class="layout.notice.level"
-    :role="layout.notice.level === 'error' ? 'alert' : 'status'"
-    @click="layout.dismissNotice()"
+    :class="notice.notice.level"
+    :role="notice.notice.level === 'error' ? 'alert' : 'status'"
+    @click="notice.dismissNotice()"
   >
-    {{ layout.notice.message }} ×
+    {{ notice.notice.message }} ×
   </button>
   <div v-if="historyEnabled && history.toast" class="toast toast-history" role="status" aria-live="polite">
     {{ history.toast }}
@@ -805,3 +496,106 @@ onBeforeUnmount(() => {
   <HistoryButton v-if="historyEnabled" />
   <div v-if="session.loading" class="loading-bar" />
 </template>
+
+<style scoped>
+.app-titlebar-name {
+  justify-self: center;
+}
+.app-stage {
+  display: contents;
+}
+
+.confirm-body {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-ui);
+  line-height: 1.6;
+}
+.confirm-detail {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+}
+.toast {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 180;
+  max-width: 500px;
+  min-height: 39px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.toast.error {
+  border-color: var(--danger);
+}
+.toast.warning {
+  border-color: var(--warn);
+}
+.toast-history {
+  left: 14px;
+  right: auto;
+}
+.toast {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.update-banner {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 170;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: var(--font-size-ui);
+}
+.loading-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 200;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: loading 1s infinite;
+}
+@keyframes loading {
+  from {
+    transform: translateX(-70%);
+  }
+  to {
+    transform: translateX(70%);
+  }
+}
+.remote-disconnected {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 180;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: var(--font-size-ui);
+}
+</style>

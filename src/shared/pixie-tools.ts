@@ -1,0 +1,440 @@
+import type { NodePromptOverride, PromptImage } from "./types.js";
+import { validatePromptImages } from "./images.js";
+
+export const CANVAS_ACTIONS = {
+  openSession: "Switch to a project session and return its new canvas context.",
+  delegate:
+    "Assign project work asynchronously, including read-only investigation, to an existing target. Use taskId to continue the same work. To continue an earlier session, pass its sessionId and nodeId; a known sessionPath can substitute for sessionId. For a visible canvas target, use context. For an independent deliverable, call canvas_new_session first and then delegate with its returned context, even if another task is running. Use branch=true from a relevant settled node for related work that needs a separate branch.",
+  tasks: "List tracked delegations, or look up the requirements and status of one taskId.",
+  updateTask:
+    "Change the requirements or completion mode of the same tracked task the user is updating. Cancel automatic follow-up with taskState=cancelled.",
+  inspect:
+    "Read the active project, session, nodes and runs. Omit context to inspect the current canvas. Only pass context with a nonzero offset to continue paging the same session.",
+  read: "Read a tracked task's requirements and recent exchanges on its branch. limit counts user prompts and final agent replies (default 10).",
+  newSession: "Open an empty graph session and return its new canvas context.",
+  select: "Select a node and show its conversation (nodeId).",
+  highlight: "Highlight a node without changing the conversation (nodeId).",
+  openPanel: "Open a node's branch in a side-by-side chat column (nodeId).",
+  closePanel: "Close a side-by-side chat column (nodeId).",
+  compose:
+    "Create/open an unsent draft after nodeId; omit nodeId for the first root in an empty session. direction up/down chooses the branch lane. Optional text, images, provider/modelId, thinkingLevel and promptOverride fill the draft. Does not execute it.",
+  draft: "Edit the open draft: text, images, provider/modelId, thinkingLevel or promptOverride. Does not submit.",
+  cancelDraft: "Close the unsent canvas draft.",
+  submit:
+    "Submit the open canvas draft, optionally replacing its text/images/model/thinking/persona. Creates a real task node and starts its agent.",
+  send: "Send text/images after nodeId (omit only for the first root in an empty session), creating and submitting a draft. Sending again from a node that already has children creates another branch. Optional direction, provider/modelId, thinkingLevel, promptOverride.",
+  retry: "Reopen a failed node's original message as a draft; canvas_submit separately (nodeId).",
+  stop: "Stop a running delegation with taskId, or a visible run with context and nodeId. Does not cancel the delegation's automatic follow-up; canvas_update_task does that.",
+  followUp:
+    "Queue additional details for the same running task after the agent's current turn. Address with taskId, or context and nodeId. For an already settled task, use canvas_delegate. Start an independent task in its own Canvas session.",
+  steer:
+    "Redirect the same running task immediately only when the user explicitly asks to change its direction. Address with taskId, or context and nodeId. Queue ordinary additions with canvas_follow_up. Start an independent task in its own Canvas session.",
+  editQueued: "Edit queued message queueId on nodeId's running branch (text).",
+  removeQueued: "Remove queued message queueId on nodeId's running branch.",
+  steerQueued: "Promote queued message queueId to steering on nodeId's running branch.",
+  clearQueue: "Clear queued messages on nodeId's running branch.",
+  label: "Set/clear a node's label (nodeId, text).",
+  delete: "Permanently delete a node using the same running-task protections as the canvas (nodeId).",
+  export: "Export the branch through nodeId into a separate session.",
+  recover: "Reopen the current session after a storage error.",
+  search: "Search node contents and show matching IDs (text; empty text closes search).",
+  filter: "Set the canvas filter (filter).",
+  move: "Move a node to canvas x/y; branch=true moves its descendants too (nodeId).",
+  viewport: "Pan/zoom the canvas using x/y/zoom (zoom 0.25–1.6).",
+  center: "Center a node at a readable zoom (nodeId optional).",
+  tidy: "Restore automatic branch layout and center the selected node.",
+  minimap: "Show/hide the graph minimap (enabled).",
+} as const;
+
+export type CanvasAction = keyof typeof CANVAS_ACTIONS;
+export interface CanvasCommand {
+  action: CanvasAction;
+  sessionName?: string;
+  taskId?: string;
+  sessionId?: string;
+  sessionPath?: string;
+  completion?: "followUp" | "notify";
+  purpose?: string;
+  acceptance?: string;
+  taskState?: "cancelled";
+  context?: string;
+  nodeId?: string | null;
+  text?: string;
+  images?: PromptImage[];
+  direction?: "up" | "down";
+  provider?: string;
+  modelId?: string;
+  thinkingLevel?: string;
+  promptOverride?: NodePromptOverride | null;
+  queueId?: string;
+  filter?: string;
+  x?: number;
+  y?: number;
+  zoom?: number;
+  branch?: boolean;
+  enabled?: boolean;
+  include?: Array<"models" | "personas" | "draft" | "layout" | "queue">;
+  offset?: number;
+  limit?: number;
+}
+
+/** Validate at both ends: a tool schema is not an IPC trust boundary. */
+export function canvasCommand(value: unknown): CanvasCommand {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a canvas command");
+  const v = value as Record<string, unknown>;
+  if (typeof v.action !== "string" || !Object.hasOwn(CANVAS_ACTIONS, v.action))
+    throw new Error("Unknown canvas action");
+  const taskAction = ["tasks", "updateTask"].includes(String(v.action)) || v.taskId !== undefined;
+  const archived = v.action === "delegate" && (v.sessionId !== undefined || v.sessionPath !== undefined);
+  if (v.newSession !== undefined)
+    throw new Error("newSession is not supported; call canvas_new_session first, then delegate with its context");
+  let sessionName: string | undefined;
+  if (v.sessionName !== undefined) {
+    if (v.action !== "newSession") throw new Error("sessionName is only supported by canvas_new_session");
+    if (typeof v.sessionName !== "string" || !v.sessionName.trim())
+      throw new Error("sessionName must be a non-empty string");
+    sessionName = v.sessionName.replace(/[\r\n]+/g, " ").trim();
+  }
+  if (
+    archived &&
+    (!v.nodeId ||
+      v.context !== undefined ||
+      v.taskId !== undefined ||
+      (v.sessionId !== undefined && v.sessionPath !== undefined))
+  )
+    throw new Error("An archived delegation requires either sessionId or sessionPath with nodeId as its only target");
+  if (v.action === "delegate" && !archived && !v.taskId && !v.context)
+    throw new Error(
+      "Choose an existing delegation target: taskId for tracked work, sessionId or sessionPath with nodeId for an archived node, or context from canvas_inspect or canvas_new_session.",
+    );
+  if (v.action !== "inspect" && !archived && !taskAction && (typeof v.context !== "string" || !v.context))
+    throw new Error("Inspect the canvas first and provide its context");
+  for (const key of [
+    "sessionId",
+    "sessionPath",
+    "context",
+    "text",
+    "provider",
+    "modelId",
+    "thinkingLevel",
+    "queueId",
+    "filter",
+    "taskId",
+    "purpose",
+    "acceptance",
+  ])
+    if (v[key] !== undefined && typeof v[key] !== "string") throw new Error(`${key} must be a string`);
+  for (const key of ["sessionId", "sessionPath", "taskId", "purpose", "acceptance"])
+    if (typeof v[key] === "string" && !v[key].trim()) throw new Error(`${key} must not be empty`);
+  if (
+    v.taskId !== undefined &&
+    !["delegate", "tasks", "updateTask", "read", "steer", "followUp", "stop"].includes(String(v.action))
+  )
+    throw new Error("This action does not support taskId");
+  if (v.taskId !== undefined && (v.context !== undefined || (v.nodeId !== undefined && v.action !== "delegate")))
+    throw new Error("Use taskId or context/nodeId, not both (delegate may select a continuation nodeId)");
+  if (v.action === "tasks" && v.taskId !== undefined && (v.offset !== undefined || v.limit !== undefined))
+    throw new Error("offset/limit apply only to task listings, not a single taskId");
+  if (
+    v.include !== undefined &&
+    (v.action !== "inspect" ||
+      !Array.isArray(v.include) ||
+      v.include.some(
+        (item) => typeof item !== "string" || !["models", "personas", "draft", "layout", "queue"].includes(item),
+      ) ||
+      new Set(v.include).size !== v.include.length)
+  )
+    throw new Error("Invalid inspect include sections");
+  if (v.action === "openSession" && !v.sessionPath) throw new Error("sessionPath is required");
+  if (v.sessionId !== undefined && !archived) throw new Error("sessionId is only supported by delegate");
+  if (v.sessionPath !== undefined && v.action !== "openSession" && !archived)
+    throw new Error("sessionPath is only supported by openSession or delegate");
+  if ((v.action === "updateTask" || v.action === "read") && !v.taskId) throw new Error("taskId is required");
+  if (
+    v.completion !== undefined &&
+    (!["delegate", "updateTask"].includes(v.action) || !["notify", "followUp"].includes(String(v.completion)))
+  )
+    throw new Error("Invalid delegation completion mode");
+  if (v.taskState !== undefined && v.taskState !== "cancelled") throw new Error("Invalid taskState");
+  if (v.nodeId !== undefined && v.nodeId !== null && (typeof v.nodeId !== "string" || !v.nodeId))
+    throw new Error("Invalid nodeId");
+  if (v.nodeId === "null")
+    throw new Error('For a root, omit nodeId or pass JSON null without quotes, not the string "null"');
+  for (const key of ["x", "y", "zoom", "offset", "limit"])
+    if (v[key] !== undefined && (typeof v[key] !== "number" || !Number.isFinite(v[key])))
+      throw new Error(`${key} must be finite`);
+  for (const key of ["branch", "enabled"])
+    if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be boolean`);
+  if (v.direction !== undefined && v.direction !== "up" && v.direction !== "down")
+    throw new Error("Invalid branch direction");
+  if (v.offset !== undefined && (!Number.isSafeInteger(v.offset) || (v.offset as number) < 0))
+    throw new Error("Invalid offset");
+  if (v.limit !== undefined && (!Number.isSafeInteger(v.limit) || (v.limit as number) < 1 || (v.limit as number) > 200))
+    throw new Error("limit must be 1–200");
+  if (v.promptOverride !== undefined && v.promptOverride !== null) {
+    const p = v.promptOverride as NodePromptOverride;
+    if (typeof p.name !== "string" || !["append", "replace", "strict"].includes(p.mode))
+      throw new Error("Invalid persona override");
+  }
+  return {
+    ...v,
+    ...(sessionName !== undefined ? { sessionName } : {}),
+    ...(["delegate", "compose", "send"].includes(v.action) && v.nodeId === undefined && !v.taskId
+      ? { nodeId: null }
+      : {}),
+    ...(v.images !== undefined ? { images: validatePromptImages(v.images) } : {}),
+  } as unknown as CanvasCommand;
+}
+
+const CANVAS_FIELDS = {
+  sessionName: {
+    type: "string",
+    minLength: 1,
+    description: "Use the user's requested name or generate a short, task-specific title in their language.",
+  },
+  sessionId: { type: "string", description: "Exact Canvas session ID in the current project. Provide nodeId with it." },
+  sessionPath: { type: "string", description: "Known main session JSONL path, such as the path from project memory." },
+  taskId: {
+    type: "string",
+    description:
+      "Stable ID returned by canvas_delegate. Use it for a follow-up to that delegation, ahead of its original archive or visible canvas target.",
+  },
+  purpose: { type: "string", description: "Optional additional rationale or constraints for the task." },
+  completion: {
+    type: "string",
+    enum: ["followUp", "notify"],
+    description:
+      "Both modes run in the background. Keep the default followUp when Pixie needs to review results, decide whether further verification is needed, or continue after completion. Use notify only if the user asks for the worker report with no further action.",
+  },
+  acceptance: {
+    type: "string",
+    description: "Required deliverables and evidence, such as file and line references for code findings.",
+  },
+  taskState: { const: "cancelled", description: "Cancel automatic follow-up; does not stop the executing agent." },
+  context: {
+    type: "string",
+    description:
+      "Copy the latest canvas context from canvas_inspect, canvas_open_session or canvas_new_session. Use only for operations targeting the visible canvas.",
+  },
+  nodeId: {
+    type: ["string", "null"],
+    description:
+      'Exact graph node ID from the visible canvas or archive node_id. A raw assistant entry_id is not a node ID. Omit for the result of a tracked task or the root of an empty session. JSON null also means root; never use the string "null".',
+  },
+  text: {
+    type: "string",
+    description:
+      "For canvas_delegate: required, self-contained execution instructions. Also used for draft content, steering, queued messages, labels and search.",
+  },
+  images: {
+    type: "array",
+    items: {
+      type: "object",
+      properties: { type: { const: "image" }, mimeType: { type: "string" }, data: { type: "string" } },
+      required: ["type", "mimeType", "data"],
+    },
+  },
+  direction: { type: "string", enum: ["up", "down"] },
+  provider: { type: "string" },
+  modelId: { type: "string" },
+  thinkingLevel: { type: "string" },
+  promptOverride: {
+    anyOf: [
+      { type: "null" },
+      {
+        type: "object",
+        properties: { name: { type: "string" }, mode: { type: "string", enum: ["append", "replace", "strict"] } },
+        required: ["name", "mode"],
+      },
+    ],
+  },
+  queueId: { type: "string" },
+  filter: { type: "string" },
+  x: { type: "number" },
+  y: { type: "number" },
+  zoom: { type: "number", minimum: 0.25, maximum: 1.6 },
+  branch: { type: "boolean" },
+  enabled: { type: "boolean" },
+  include: {
+    type: "array",
+    items: { type: "string", enum: ["models", "personas", "draft", "layout", "queue"] },
+    uniqueItems: true,
+    description: "Optional details; omitted returns only compact nodes and runs.",
+  },
+  offset: { type: "integer", minimum: 0 },
+  limit: { type: "integer", minimum: 1, maximum: 200 },
+} as const;
+
+type CanvasField = keyof typeof CANVAS_FIELDS;
+interface CanvasToolInput {
+  fields: readonly CanvasField[];
+  required?: readonly CanvasField[];
+  target?: "node";
+}
+const promptFields = ["text", "images", "provider", "modelId", "thinkingLevel", "promptOverride"] as const;
+const runFields = ["context", "nodeId", "taskId"] as const;
+
+/** One operation, one model-facing tool, with only that operation's arguments. */
+const CANVAS_TOOL_INPUTS = {
+  openSession: { fields: ["context", "sessionPath"], required: ["context", "sessionPath"] },
+  inspect: { fields: ["context", "offset", "limit", "include"] },
+  newSession: { fields: ["context", "sessionName"], required: ["context"] },
+  delegate: {
+    fields: [
+      "sessionId",
+      "sessionPath",
+      "context",
+      "nodeId",
+      "taskId",
+      "text",
+      "images",
+      "provider",
+      "modelId",
+      "thinkingLevel",
+      "purpose",
+      "acceptance",
+      "completion",
+      "branch",
+    ],
+    required: ["text", "acceptance"],
+  },
+  tasks: { fields: ["taskId", "offset", "limit"] },
+  updateTask: { fields: ["taskId", "purpose", "acceptance", "taskState", "completion"], required: ["taskId"] },
+  read: { fields: ["taskId", "limit"], required: ["taskId"] },
+  select: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  highlight: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  openPanel: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  closePanel: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  compose: { fields: ["context", "nodeId", "direction", ...promptFields], required: ["context"] },
+  draft: { fields: ["context", ...promptFields], required: ["context"] },
+  cancelDraft: { fields: ["context"], required: ["context"] },
+  submit: { fields: ["context", ...promptFields], required: ["context"] },
+  send: { fields: ["context", "nodeId", "direction", ...promptFields], required: ["context"] },
+  retry: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  stop: { fields: runFields, target: "node" },
+  followUp: { fields: [...runFields, "text", "images"], target: "node" },
+  steer: { fields: [...runFields, "text", "images"], target: "node" },
+  editQueued: { fields: ["context", "nodeId", "queueId", "text"], required: ["context", "nodeId", "queueId", "text"] },
+  removeQueued: { fields: ["context", "nodeId", "queueId"], required: ["context", "nodeId", "queueId"] },
+  steerQueued: { fields: ["context", "nodeId", "queueId"], required: ["context", "nodeId", "queueId"] },
+  clearQueue: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  label: { fields: ["context", "nodeId", "text"], required: ["context", "nodeId", "text"] },
+  delete: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  export: { fields: ["context", "nodeId"], required: ["context", "nodeId"] },
+  recover: { fields: ["context"], required: ["context"] },
+  search: { fields: ["context", "text"], required: ["context", "text"] },
+  filter: { fields: ["context", "filter"], required: ["context", "filter"] },
+  move: { fields: ["context", "nodeId", "x", "y", "branch"], required: ["context", "nodeId", "x", "y"] },
+  viewport: { fields: ["context", "x", "y", "zoom"], required: ["context"] },
+  center: { fields: ["context", "nodeId"], required: ["context"] },
+  tidy: { fields: ["context"], required: ["context"] },
+  minimap: { fields: ["context", "enabled"], required: ["context", "enabled"] },
+} as const satisfies Record<CanvasAction, CanvasToolInput>;
+
+export const canvasToolName = (action: CanvasAction) =>
+  `canvas_${action.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)}`;
+
+export const CANVAS_TOOLS = (Object.entries(CANVAS_TOOL_INPUTS) as Array<[CanvasAction, CanvasToolInput]>).map(
+  ([action, input]) => ({
+    action,
+    name: canvasToolName(action),
+    description: CANVAS_ACTIONS[action],
+    parameters: {
+      type: "object",
+      properties: Object.fromEntries(
+        input.fields.map((field) => [
+          field,
+          field === "nodeId" && !["delegate", "compose", "send"].includes(action)
+            ? { type: "string", description: "Exact node ID returned by canvas_inspect." }
+            : CANVAS_FIELDS[field],
+        ]),
+      ),
+      required: input.required ?? [],
+      ...(action === "delegate"
+        ? {
+            oneOf: [
+              { required: ["taskId"] },
+              { required: ["sessionId", "nodeId"] },
+              { required: ["sessionPath", "nodeId"] },
+              { required: ["context"] },
+            ],
+          }
+        : input.target
+          ? { oneOf: [{ required: ["taskId"] }, { required: ["context", "nodeId"] }] }
+          : {}),
+      additionalProperties: false,
+    },
+  }),
+);
+
+/** Auxiliary tools are declared only after Pixie reads the corresponding skill. */
+export const CANVAS_SKILLS = [
+  {
+    name: "canvas-view",
+    description: "Selection, panels, labels, search, filters and canvas layout.",
+    actions: [
+      "select",
+      "highlight",
+      "openPanel",
+      "closePanel",
+      "label",
+      "search",
+      "filter",
+      "move",
+      "viewport",
+      "center",
+      "tidy",
+      "minimap",
+    ],
+  },
+  {
+    name: "canvas-queue",
+    description: "Edit, remove, promote or clear messages already queued on a running branch.",
+    actions: ["editQueued", "removeQueued", "steerQueued", "clearQueue"],
+  },
+  {
+    name: "canvas-editing",
+    description: "Edit drafts, submit untracked work or recover a session.",
+    actions: ["compose", "draft", "cancelDraft", "submit", "send", "retry", "recover"],
+  },
+] as const satisfies ReadonlyArray<{ name: string; description: string; actions: readonly CanvasAction[] }>;
+
+export const CANVAS_CORE_TOOLS = CANVAS_TOOLS.filter(
+  (tool) => !CANVAS_SKILLS.some((skill) => (skill.actions as readonly CanvasAction[]).includes(tool.action)),
+);
+
+export const CANVAS_SKILL_TOOL = {
+  name: "canvas_skill",
+  description: `Enable a skill's tools for this turn. ${CANVAS_SKILLS.map((skill) => `${skill.name}: ${skill.description}`).join(" ")}`,
+  parameters: {
+    type: "object",
+    properties: { name: { type: "string", enum: CANVAS_SKILLS.map((skill) => skill.name) } },
+    required: ["name"],
+    additionalProperties: false,
+  },
+};
+
+export const PIXIE_READ_TOOL = {
+  name: "read",
+  description:
+    "Read a local archive page, session record, or file the user explicitly asks to open. When checking a previous finding, reuse the exact source file that supplied it, including any .pix-tree branch path. Use absolute paths and offset/limit for long records. Delegate project investigation.",
+};
+
+export const PIXIE_DEFAULT_TOOLS = [...CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_READ_TOOL];
+
+/** Bind the operation in code; model arguments cannot change which tool runs. */
+export function canvasToolCommand(action: CanvasAction, value: unknown): CanvasCommand {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected tool arguments");
+  const input: CanvasToolInput = CANVAS_TOOL_INPUTS[action];
+  const args = value as Record<string, unknown>;
+  for (const key of Object.keys(args))
+    if (!input.fields.includes(key as CanvasField))
+      throw new Error(`Unexpected argument for ${canvasToolName(action)}: ${key}`);
+  for (const key of input.required ?? []) if (args[key] === undefined) throw new Error(`${key} is required`);
+  if (input.target && !args.taskId && (!args.context || !args.nodeId))
+    throw new Error("Provide taskId, or context and nodeId");
+  const command = canvasCommand({ ...args, action });
+  // The first page refreshes a stale target. A later page still belongs to the original session.
+  if (action === "inspect" && !command.offset) delete command.context;
+  return command;
+}

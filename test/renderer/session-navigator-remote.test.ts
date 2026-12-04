@@ -59,11 +59,7 @@ describe("session navigator remote projects", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     const session = useSessionStore();
-    session.hydrate(
-      groups[1]!.project,
-      groups[1]!.sessions,
-      JSON.parse(JSON.stringify(groups)),
-    );
+    session.hydrate(groups[1]!.project, groups[1]!.sessions, JSON.parse(JSON.stringify(groups)));
   });
 
   function mountNavigator() {

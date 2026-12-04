@@ -2,7 +2,8 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { reactive } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import PromptComposer, { type ComposerDraft } from "../../src/renderer/components/PromptComposer.vue";
+import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
+import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
 import { i18n } from "../../src/renderer/i18n";
 import type { RuntimeModel } from "../../src/shared/types";
 
@@ -13,7 +14,15 @@ function setup(onSubmit = vi.fn().mockResolvedValue(true)) {
   setActivePinia(createPinia());
   i18n.global.locale.value = "en";
   const wrapper = mount(PromptComposer, {
-    props: { model: vision, models: [vision], runnable: true, thinkingLevel: "off", onModel: vi.fn(), onThinking: vi.fn(), onSubmit },
+    props: {
+      model: vision,
+      models: [vision],
+      runnable: true,
+      thinkingLevel: "off",
+      onModel: vi.fn(),
+      onThinking: vi.fn(),
+      onSubmit,
+    },
     global: { plugins: [i18n] },
   });
   return { wrapper, onSubmit };
@@ -23,15 +32,31 @@ describe("image prompts", () => {
   it("retains text, attachments and an in-flight failure across viewport unmounts", async () => {
     const draftState = reactive<ComposerDraft>({ text: "", images: [], busy: false, readingImages: false, error: "" });
     let reject!: (reason: Error) => void;
-    const onSubmit = vi.fn(() => new Promise<boolean>((_, fail) => { reject = fail; }));
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<boolean>((_, fail) => {
+          reject = fail;
+        }),
+    );
     const { wrapper } = setup(onSubmit);
     await wrapper.setProps({ draftState });
     await wrapper.get("textarea").setValue("keep this draft");
     await wrapper.get("textarea").trigger("paste", { clipboardData: { files: [png()] } });
     await vi.waitFor(() => expect(draftState.images).toHaveLength(1));
     wrapper.unmount();
-    const next = mount(PromptComposer, { props: { draftState, model: vision, models: [vision], runnable: true,
-      thinkingLevel: "off", onModel: vi.fn(), onThinking: vi.fn(), onSubmit }, global: { plugins: [i18n] } });
+    const next = mount(PromptComposer, {
+      props: {
+        draftState,
+        model: vision,
+        models: [vision],
+        runnable: true,
+        thinkingLevel: "off",
+        onModel: vi.fn(),
+        onThinking: vi.fn(),
+        onSubmit,
+      },
+      global: { plugins: [i18n] },
+    });
     expect(next.get<HTMLTextAreaElement>("textarea").element.value).toBe("keep this draft");
     expect(next.findAll(".composer-images img")).toHaveLength(1);
     await next.get(".composer-submit").trigger("click");

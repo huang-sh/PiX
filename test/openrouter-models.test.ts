@@ -5,17 +5,21 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { PiRuntime } from "../src/main/pi-runtime.js";
+import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 import type { BrokerModel, RuntimeModel } from "../src/shared/types.js";
 
-test("OpenRouter login immediately filters by key and regional endpoint, preserves limits/prices and restores the offline catalog", async t => {
+test("OpenRouter login immediately filters by key and regional endpoint, preserves limits/prices and restores the offline catalog", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "pix-openrouter-"));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const authPath = join(root, "auth.json");
   const modelsPath = join(root, "models.json");
-  const configure = (region: string) => writeFileSync(modelsPath, JSON.stringify({
-    providers: { openrouter: { baseUrl: `https://${region}.openrouter.ai/api/v1` } },
-  }));
+  const configure = (region: string) =>
+    writeFileSync(
+      modelsPath,
+      JSON.stringify({
+        providers: { openrouter: { baseUrl: `https://${region}.openrouter.ai/api/v1` } },
+      }),
+    );
   writeFileSync(authPath, JSON.stringify({ openrouter: { type: "api_key", key: "test-key-a" } }));
   configure("us");
   const options = { authPath, modelsPath, catalogBaseUrl: "https://catalog.example" };
@@ -31,22 +35,42 @@ test("OpenRouter login immediately filters by key and regional endpoint, preserv
     assert.equal(key, index === 0 ? "Bearer test-key-a" : "Bearer test-key-b");
     assert.equal(url, `https://${index === 0 ? "us" : "eu"}.openrouter.ai/api/v1/models/user`);
     requests.push(url);
-    return Response.json({ data: [{ id: candidates[index]!.id,
-      top_provider: { context_length: 75000 + index, max_completion_tokens: 4096 + index },
-      pricing: { prompt: "0.000002", completion: "0.000007", input_cache_read: "0.000001" },
-    }] });
+    return Response.json({
+      data: [
+        {
+          id: candidates[index]!.id,
+          top_provider: { context_length: 75000 + index, max_completion_tokens: 4096 + index },
+          pricing: { prompt: "0.000002", completion: "0.000007", input_cache_read: "0.000001" },
+        },
+      ],
+    });
   });
-  const runtime = new PiRuntime(null, null, () => {}, async () => {});
+  const runtime = new PiRuntime(
+    null,
+    null,
+    () => {},
+    async () => {},
+  );
   runtime.agentDir = () => root;
   runtime.modelServices = { modelRuntime };
   for (const index of [0, 1]) {
     configure(index === 0 ? "us" : "eu");
-    await runtime.control({ action: "loginApiKey", provider: "openrouter", apiKey: index === 0 ? "test-key-a" : "test-key-b" });
-    const chat = (await runtime.control({ action: "getModels" }) as RuntimeModel[]).filter(model => model.provider === "openrouter");
-    assert.deepEqual(chat.map(model => model.id), [candidates[index]!.id]);
+    await runtime.control({
+      action: "loginApiKey",
+      provider: "openrouter",
+      apiKey: index === 0 ? "test-key-a" : "test-key-b",
+    });
+    const chat = ((await runtime.control({ action: "getModels" })) as RuntimeModel[]).filter(
+      (model) => model.provider === "openrouter",
+    );
+    assert.deepEqual(
+      chat.map((model) => model.id),
+      [candidates[index]!.id],
+    );
     assert.equal(chat[0]!.contextWindow, 75000 + index);
-    const catalog = (await runtime.control({ action: "getModels", broker: true }) as BrokerModel[])
-      .filter(model => model.provider === "openrouter" && (!model.type || model.type === "chat"));
+    const catalog = ((await runtime.control({ action: "getModels", broker: true })) as BrokerModel[]).filter(
+      (model) => model.provider === "openrouter" && (!model.type || model.type === "chat"),
+    );
     assert.equal(catalog.length, 1);
     const model = catalog[0]!;
     assert.ok(model.type !== "image" && model.type !== "classifier");
@@ -58,7 +82,10 @@ test("OpenRouter login immediately filters by key and regional endpoint, preserv
   }
   assert.equal(requests.length, 2);
   const restored = await ModelRuntime.create(options);
-  assert.deepEqual(restored.getModels("openrouter").map(model => model.id), [candidates[1]!.id]);
+  assert.deepEqual(
+    restored.getModels("openrouter").map((model) => model.id),
+    [candidates[1]!.id],
+  );
   assert.equal(restored.getModels("openrouter")[0]!.maxTokens, 4097);
   assert.equal(restored.getModels("openrouter")[0]!.cost.input, 2);
   assert.equal(requests.length, 2, "reopening restores the personalized catalog without network access");

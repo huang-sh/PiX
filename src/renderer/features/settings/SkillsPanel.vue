@@ -1,80 +1,165 @@
 <script setup lang="ts">
-import { Download, Eye, Lock, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, X } from "@lucide/vue";
+import { Download, Eye, Lock, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import Button from "../../components/ui/Button.vue";
+import ConfirmButton from "../../components/ui/ConfirmButton.vue";
+import EmptyState from "../../components/ui/EmptyState.vue";
+import SearchField from "../../components/ui/SearchField.vue";
+import Switch from "../../components/ui/Switch.vue";
 import SkillEditorForm from "./SkillEditorForm.vue";
 import { useSkillsContext } from "./settings-context";
 
 const { t } = useI18n();
 const {
-  skills, skillQuery, skillScope, skillBusy, skillError, skillActionPath, skillImport, confirmingSkillPath,
-  skillEditor, queriedSkills, skillSections, skillFilters, loadSkills, openCreateSkill, openEditSkill,
-  skillSaved, toggleManualOnly, removeSkill, importSkillFile,
+  skills,
+  skillQuery,
+  skillScope,
+  skillBusy,
+  skillError,
+  skillActionPath,
+  skillImport,
+  skillEditor,
+  queriedSkills,
+  skillSections,
+  skillFilters,
+  loadSkills,
+  openCreateSkill,
+  openEditSkill,
+  skillSaved,
+  toggleManualOnly,
+  removeSkill,
+  importSkillFile,
 } = useSkillsContext();
 </script>
 
 <template>
   <section class="settings-card skill-card" :aria-busy="skillBusy">
-    <div class="skill-toolbar">
-      <div class="skill-segments" role="radiogroup" :aria-label="t('settings.skillFilterLabel')">
-        <button v-for="filter in skillFilters" :key="filter.scope" type="button" role="radio" :aria-checked="skillScope === filter.scope" :class="{ active: skillScope === filter.scope }" :data-skill-filter="filter.scope" @click="skillScope = filter.scope">
-          {{ t(`settings.skillFilters.${filter.scope}`) }}<span class="skill-segment-count">{{ filter.count }}</span>
+    <div class="settings-toolbar">
+      <div class="ui-chips" role="group" :aria-label="t('settings.skillFilterLabel')">
+        <button
+          v-for="filter in skillFilters"
+          :key="filter.scope"
+          type="button"
+          :data-skill-scope="filter.scope"
+          :aria-pressed="skillScope === filter.scope"
+          @click="skillScope = filter.scope"
+        >
+          {{ t(`settings.skillFilters.${filter.scope}`) }}<span class="ui-badge">{{ filter.count }}</span>
         </button>
       </div>
-      <label class="skill-search">
-        <Search :size="13" aria-hidden="true" />
-        <input type="search" v-model="skillQuery" data-skill-search :aria-label="t('settings.searchSkills')" :placeholder="t('settings.searchSkills')" />
-        <button v-if="skillQuery" type="button" class="skill-search-clear" :aria-label="t('common.close')" @click="skillQuery = ''"><X :size="11" /></button>
-      </label>
-      <div class="skill-toolbar-actions">
-        <input ref="skillImport" type="file" accept=".md,text/markdown" hidden @change="importSkillFile" />
-        <Button variant="outline" size="sm" data-skill-import :title="t('settings.skillImportHint')" :disabled="!!skillActionPath" @click="skillImport?.click()"><Download :size="14" />{{ t("settings.importSkill") }}</Button>
-        <Button size="sm" data-skill-new :disabled="!!skillActionPath" @click="openCreateSkill"><Plus :size="14" />{{ t("settings.newSkill") }}</Button>
-        <Button variant="outline" size="icon" :title="t('settings.refreshSkills')" :disabled="skillBusy" @click="loadSkills(true)">
-          <RefreshCw :size="15" :class="{ spin: skillBusy }" />
-        </Button>
-      </div>
+      <SearchField
+        v-model="skillQuery"
+        class="skill-search"
+        data-skill-search
+        :aria-label="t('settings.searchSkills')"
+        :placeholder="t('settings.searchSkills')"
+      />
+      <input ref="skillImport" type="file" accept=".md,text/markdown" hidden @change="importSkillFile" />
+      <Button
+        variant="outline"
+        data-skill-import
+        :title="t('settings.skillImportHint')"
+        :disabled="!!skillActionPath"
+        @click="skillImport?.click()"
+        ><Download :size="15" /><span>{{ t("settings.importSkill") }}</span></Button
+      >
+      <Button data-skill-new :disabled="!!skillActionPath" @click="openCreateSkill"
+        ><Plus :size="15" />{{ t("settings.newSkill") }}</Button
+      >
+      <Button variant="outline" :title="t('settings.refreshSkills')" :disabled="skillBusy" @click="loadSkills(true)"
+        ><RefreshCw :size="15" :class="{ spin: skillBusy }" /><span class="settings-toolbar-label">{{
+          t(skillBusy ? "settings.refreshingSkills" : "settings.refreshSkills")
+        }}</span></Button
+      >
     </div>
     <div class="skill-panel" :class="{ 'is-refreshing': skillBusy && skills.length }">
-      <p v-if="skillError" class="skill-error" role="alert">{{ skillError }}</p>
-      <div v-if="skillBusy && !skills.length" class="skill-skeleton" role="status" :aria-label="t('settings.loadingSkills')">
-        <div v-for="row in 3" :key="row" class="skill-skeleton-row">
-          <span class="skill-skeleton-glyph" />
-          <span class="skill-skeleton-lines"><span class="skill-skeleton-line" /><span class="skill-skeleton-line is-desc" /></span>
-        </div>
-      </div>
-      <div v-else-if="skillQuery && !queriedSkills.length" class="skill-empty">
-        <span class="skill-empty-icon"><Search :size="18" /></span>
-        <strong>{{ t("settings.noMatchingSkills") }}</strong>
-        <span>{{ t("settings.skillNoMatchHint") }}</span>
-        <Button variant="outline" size="sm" @click="skillQuery = ''">{{ t("settings.modelResetFilters") }}</Button>
-      </div>
+      <div v-if="skillError" class="ui-callout is-danger" role="alert">{{ skillError }}</div>
+      <EmptyState v-if="skillBusy && !skills.length" :title="t('settings.loadingSkills')" loading />
+      <EmptyState
+        v-else-if="skillQuery && !queriedSkills.length"
+        :icon="Search"
+        :title="t('settings.noMatchingSkills')"
+        :description="t('settings.skillNoMatchHint')"
+      >
+        <Button variant="outline" @click="skillQuery = ''">{{ t("settings.modelResetFilters") }}</Button>
+      </EmptyState>
       <template v-else>
         <section v-for="section in skillSections" :key="section.scope" class="skill-group">
           <header class="skill-group-header">
-            <span class="skill-group-label">{{ section.label }}</span>
-            <span class="skill-group-count">{{ section.skills.length }}</span>
+            <span class="ui-eyebrow">{{ section.label }}</span>
+            <span class="ui-badge">{{ section.skills.length }}</span>
           </header>
           <div v-if="section.skills.length" class="skill-list" role="list">
-            <article v-for="skill in section.skills" :key="skill.path" class="skill-row" :class="{ 'is-off': skill.disableModelInvocation, 'is-busy': skillActionPath === skill.path }" role="listitem" :data-skill="skill.name" :title="skill.path">
-              <span class="skill-glyph" aria-hidden="true"><Sparkles :size="15" /></span>
-              <div class="skill-copy">
-                <div class="skill-row-title">
-                  <span class="skill-name">{{ skill.name }}</span>
-                  <span class="skill-badge is-level">{{ t(`settings.skillFilters.${skill.scope}`) }}</span>
-                  <span v-if="skill.disableModelInvocation && !skill.editable" class="skill-badge is-manual">{{ t("settings.manualSkill") }}</span>
-                  <span v-if="!skill.editable" class="skill-badge"><Lock :size="10" />{{ t("settings.skillReadOnly") }}</span>
-                  <span v-if="skill.shadowsBuiltin" class="skill-badge" :title="skill.shadowsBuiltin">{{ t("settings.skillShadowsBuiltin") }}</span>
+            <!-- The switch stays visible because it is the state the list is
+                 read for; edit and delete wait for the row to be engaged. -->
+            <article
+              v-for="skill in section.skills"
+              :key="skill.path"
+              class="ui-row"
+              :class="{ 'is-off': skill.disableModelInvocation, 'is-busy': skillActionPath === skill.path }"
+              role="listitem"
+              :data-skill="skill.name"
+              :title="skill.path"
+            >
+              <span class="ui-row-glyph" aria-hidden="true"><Sparkles :size="15" /></span>
+              <div class="ui-row-body">
+                <div class="ui-row-title">
+                  <span class="ui-row-name">{{ skill.name }}</span>
+                  <span class="ui-badge">{{ t(`settings.skillFilters.${skill.scope}`) }}</span>
+                  <span v-if="skill.disableModelInvocation && !skill.editable" class="ui-badge is-accent">{{
+                    t("settings.manualSkill")
+                  }}</span>
+                  <span v-if="!skill.editable" class="ui-badge"
+                    ><Lock :size="10" />{{ t("settings.skillReadOnly") }}</span
+                  >
+                  <span v-if="skill.shadowsBuiltin" class="ui-badge" :title="skill.shadowsBuiltin">{{
+                    t("settings.skillShadowsBuiltin")
+                  }}</span>
                 </div>
-                <p class="skill-description" :title="skill.description">{{ skill.description }}</p>
+                <p class="ui-row-text" :title="skill.description">{{ skill.description }}</p>
               </div>
-              <div class="skill-actions">
-                <button v-if="skill.editable || skill.scope === 'builtin'" type="button" class="skill-switch" role="switch" data-skill-manual :aria-checked="!skill.disableModelInvocation" :aria-label="t('settings.skillAuto')" :title="t(skill.disableModelInvocation ? 'settings.skillManualOnlyHint' : 'settings.skillAutoHint')" :disabled="!!skillActionPath" @click="toggleManualOnly(skill)">
-                  <span class="skill-switch-thumb" />
-                </button>
-                <Button v-if="!skill.editable" class="skill-action" variant="ghost" size="icon" data-skill-view :title="t('settings.viewSkill')" :disabled="!!skillActionPath" @click="openEditSkill(skill)"><Eye :size="15" /></Button>
-                <Button v-if="skill.editable" class="skill-action" variant="ghost" size="icon" :title="t('settings.editSkill')" :disabled="!!skillActionPath" @click="openEditSkill(skill)"><Pencil :size="15" /></Button>
-                <Button v-if="skill.editable" class="skill-action skill-action-delete" :class="confirmingSkillPath === skill.path ? 'is-arming' : undefined" variant="ghost" size="icon" :title="t(confirmingSkillPath === skill.path ? 'settings.skillDeleteConfirm' : 'settings.deleteSkill')" :disabled="!!skillActionPath" @click="removeSkill(skill)"><Trash2 :size="15" /></Button>
+              <div class="ui-row-actions">
+                <Switch
+                  v-if="skill.editable || skill.scope === 'builtin'"
+                  data-skill-manual
+                  :model-value="!skill.disableModelInvocation"
+                  :aria-label="t('settings.skillAuto')"
+                  :title="t(skill.disableModelInvocation ? 'settings.skillManualOnlyHint' : 'settings.skillAutoHint')"
+                  :disabled="!!skillActionPath"
+                  @update:model-value="toggleManualOnly(skill)"
+                />
+                <Button
+                  v-if="!skill.editable"
+                  class="skill-action ui-row-action"
+                  variant="ghost"
+                  size="icon"
+                  data-skill-view
+                  :title="t('settings.viewSkill')"
+                  :disabled="!!skillActionPath"
+                  @click="openEditSkill(skill)"
+                  ><Eye :size="15"
+                /></Button>
+                <Button
+                  v-if="skill.editable"
+                  class="skill-action ui-row-action"
+                  variant="ghost"
+                  size="icon"
+                  :title="t('settings.editSkill')"
+                  :disabled="!!skillActionPath"
+                  @click="openEditSkill(skill)"
+                  ><Pencil :size="15"
+                /></Button>
+                <ConfirmButton
+                  v-if="skill.editable"
+                  class="skill-action-delete ui-row-action"
+                  variant="ghost"
+                  size="icon"
+                  :label="t('settings.deleteSkill')"
+                  :confirm-label="t('settings.confirmDelete')"
+                  :disabled="!!skillActionPath"
+                  @confirm="removeSkill(skill)"
+                  ><Trash2 :size="15"
+                /></ConfirmButton>
               </div>
             </article>
           </div>
@@ -83,5 +168,72 @@ const {
       </template>
     </div>
   </section>
-  <SkillEditorForm v-if="skillEditor" :key="skillEditor.document?.path ?? `new:${skillEditor.scope}`" :skill="skillEditor.document" :scope="skillEditor.scope" :readonly="skillEditor.readonly" @saved="skillSaved" @cancel="skillEditor = undefined" />
+  <SkillEditorForm
+    v-if="skillEditor"
+    :key="skillEditor.document?.path ?? `new:${skillEditor.scope}`"
+    :skill="skillEditor.document"
+    :scope="skillEditor.scope"
+    :readonly="skillEditor.readonly"
+    @saved="skillSaved"
+    @cancel="skillEditor = undefined"
+  />
 </template>
+
+<style scoped>
+.skill-card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.skill-search {
+  max-width: 320px;
+}
+.skill-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+.skill-panel.is-refreshing .skill-list {
+  opacity: 0.6;
+  transition: opacity 140ms ease;
+}
+.skill-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+.skill-group-header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+.skill-group-empty {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--faint);
+  font-size: var(--font-size-small);
+}
+.skill-list {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+.ui-row.is-busy {
+  opacity: 0.6;
+}
+.ui-row.is-off .ui-row-glyph,
+.ui-row.is-off .ui-row-body {
+  opacity: 0.55;
+}
+.skill-action-delete:hover:not(:disabled) {
+  color: var(--danger);
+}
+</style>

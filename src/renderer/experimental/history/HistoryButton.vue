@@ -43,7 +43,10 @@ const badge = computed(() => (depth.value > 99 ? "99+" : depth.value > 0 ? Strin
   background: var(--surface);
   color: var(--muted);
   box-shadow: var(--shadow);
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
   cursor: pointer;
 }
 

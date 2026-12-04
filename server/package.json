@@ -1,19 +1,20 @@
 {
   "name": "@pix/server",
-  "version": "0.0.37",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.5.0",
-    "@earendil-works/pi-coding-agent": "1.5.0",
-    "@earendil-works/pi-tui": "1.5.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
     "@ff-labs/pi-fff": "0.10.6",
     "@injaneity/pi-computer-use": "0.5.1",
     "diff": "8.0.4",
     "node-pty": "^1.2.0-beta.15",
+    "proper-lockfile": "4.1.2",
     "undici": "8.10.2",
     "ws": "8.21.0",
     "yaml": "^2.9.0"
@@ -28,6 +29,7 @@
     "dist",
     "bin",
     "skills",
+    "pixie-skills",
     "LICENSE"
   ],
   "license": "MPL-2.0"

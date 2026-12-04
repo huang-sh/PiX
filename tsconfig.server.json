@@ -5,18 +5,12 @@
     "outDir": "server/dist",
     "sourceMap": false
   },
-  "include": [
-    "src/server/**/*.ts",
-    "src/main/controller.ts",
-    "src/main/model-broker.ts",
-    "src/main/bash-resolution.ts",
-    "src/main/pi-runtime.ts",
-    "src/main/skill-files.ts",
-    "src/main/graph-export-worker.ts",
-    "src/main/services.ts",
-    "src/shared/**/*.ts",
-    "types/**/*.d.ts",
-    "src/host/**/*.ts",
-    "src/cli/**/*.ts"
+  "files": [
+    "src/cli/index.ts",
+    "src/host/index.ts",
+    "src/server/index.ts",
+    "src/core/pixie/pixie-worker.ts",
+    "src/core/graph/graph-export-worker.ts",
+    "src/core/archive/conversation-archive-process.ts"
   ]
 }

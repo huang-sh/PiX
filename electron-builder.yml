@@ -9,6 +9,9 @@ directories:
 files:
   - out/**
   - resources/**
+  # Run the standalone build with the dependencies installed inside app.asar.
+  - from: server/dist
+    to: dist
   # Dev artifacts inside node_modules only: sourcemaps are read by DevTools
   # and type declarations by the TypeScript compiler — nothing in the
   # packaged app resolves either. Scoped to node_modules so the out/
@@ -26,28 +29,34 @@ afterPack: scripts/prune-packaged-files.mjs
 npmRebuild: false
 
 # The SSH/WSL host installer looks for the server build at
-# <resources>/server (see src/main/ssh-host-installer.ts candidate paths).
+# <resources>/server (see src/core/remote/ssh-host-installer.ts candidate paths).
 # The remote side npm-installs its own dependencies, so node_modules is
 # excluded here.
 extraResources:
   - from: server
     to: server
     filter:
-      - "**/*"
-      - "!node_modules/**"
-  # Built-in skills (src/main/builtin-skills.ts resolves <resources>/skills).
+      - dist/**
+      - bin/**
+      - skills/**
+      - pixie-skills/**
+      - package*.json
+      - LICENSE
+  # Built-in skills (src/core/agent/builtin-skills.ts resolves <resources>/skills).
   # Plain markdown outside the asar; the SSH/WSL installer uploads the same
   # tree to remote hosts as a sibling of the server bundle.
   - from: skills
     to: skills
+  - from: pixie-skills
+    to: pixie-skills
 
 win:
-  icon: build/icon.png
+  icon: resources/icon.png
   # The pi-computer-use helper prebuilts for other OSes are dead weight;
   # scripts/ stays because the extension runs its setup script at runtime.
   extraResources:
     # Bundled pi package (computer-use), resolved at runtime by
-    # src/main/builtin-packages.ts from <resources>/pi-builtin. Shipped as
+    # src/core/agent/builtin-packages.ts from <resources>/pi-builtin. Shipped as
     # real files outside the asar because pi's extension loader expects
     # on-disk paths, same as user extensions in ~/.pi. The node_modules-style
     # layout keeps room for additional bundled packages.
@@ -80,7 +89,7 @@ win:
 # Unsigned CI builds: identity null keeps electron-builder from discovering a
 # signing identity (none exists on GitHub runners) and failing the build.
 mac:
-  icon: build/icon.png
+  icon: resources/icon.png
   category: public.app-category.developer-tools
   identity: null
   artifactName: PiX-${version}-${arch}.${ext}
@@ -123,7 +132,7 @@ dmg:
       name: 安装说明 - Install PiX.txt
 
 linux:
-  icon: build/icon.png
+  icon: resources/icon.png
   category: Development
   executableName: pix-desktop
   syncDesktopName: true

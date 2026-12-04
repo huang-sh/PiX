@@ -6,10 +6,12 @@ const props = defineProps<{ running?: boolean; startedAt?: string; durationMs?: 
 const { t } = useI18n();
 const now = ref(Date.now());
 const start = computed(() => Date.parse(props.startedAt ?? ""));
-watchEffect(onCleanup => {
+watchEffect((onCleanup) => {
   if (!props.running || !Number.isFinite(start.value)) return;
   now.value = Date.now();
-  const timer = setInterval(() => { now.value = Date.now(); }, 1000);
+  const timer = setInterval(() => {
+    now.value = Date.now();
+  }, 1000);
   onCleanup(() => clearInterval(timer));
 });
 const duration = computed(() => {
@@ -27,5 +29,10 @@ const label = computed(() => t(props.running ? "branch.toolElapsed" : "branch.to
 </template>
 
 <style scoped>
-.tool-duration { color: var(--faint); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tool-duration {
+  color: var(--faint);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 </style>

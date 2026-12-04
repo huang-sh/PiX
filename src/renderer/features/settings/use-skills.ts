@@ -3,11 +3,13 @@ import { useI18n } from "vue-i18n";
 import { slugifySkillName } from "../../../shared/skills";
 import type { RuntimeSkill, RuntimeSkillDocument } from "../../../shared/types";
 import { useLayoutStore } from "../../stores/layout";
+import { useNoticeStore } from "../../stores/notice";
 import { useSessionStore } from "../../stores/session";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 export function useSkills() {
   const layout = useLayoutStore();
+  const notice = useNoticeStore();
   const session = useSessionStore();
   const workspace = useWorkspaceStore();
   const { t } = useI18n();
@@ -19,39 +21,53 @@ export function useSkills() {
   const skillError = ref("");
   const skillActionPath = ref("");
   const skillImport = ref<HTMLInputElement>();
-  const confirmingSkillPath = ref("");
   const skillEditor = ref<{ document?: RuntimeSkillDocument; scope: "user" | "project"; readonly?: boolean }>();
   const canUseProjectSkills = computed(() => !!workspace.project);
 
   const queriedSkills = computed(() => {
     const query = skillQuery.value.trim().toLowerCase();
-    return skills.value.filter((skill) => !query || `${skill.name} ${skill.description} ${skill.path} ${skill.source}`.toLowerCase().includes(query));
+    return skills.value.filter(
+      (skill) =>
+        !query || `${skill.name} ${skill.description} ${skill.path} ${skill.source}`.toLowerCase().includes(query),
+    );
   });
-  const filteredSkills = computed(() => queriedSkills.value
-    .filter((skill) => skillScope.value === "all" || skill.scope === skillScope.value)
-    .sort((a, b) => a.name.localeCompare(b.name)));
+  const filteredSkills = computed(() =>
+    queriedSkills.value
+      .filter((skill) => skillScope.value === "all" || skill.scope === skillScope.value)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
   const skillSections = computed(() => {
     // Filters and search narrow the rows; they never hide a folder that exists,
     // because the folder header is where a new skill or an import lands. While
     // searching there is nothing to land in, so a folder with no match is noise
     // — and its "no skills here yet" line would be a lie.
     const searching = !!skillQuery.value.trim();
-    const scopes = skillScope.value === "all"
-      ? (["project", "user", "builtin", "temporary"] as const)
-      : ([skillScope.value] as const);
-    return scopes
-      .map((scope) => ({
-        scope,
-        label: t(`settings.skillScopes.${scope}`),
-        skills: filteredSkills.value.filter((skill) => skill.scope === scope),
-      }))
-      // Only the writable folders stay visible while empty: their headers are
-      // where a new skill or an import lands. Built-in and additional-path
-      // folders cannot receive one, so an empty one is noise.
-      .filter((section) => searching || section.scope === "project" || section.scope === "user" || section.skills.length > 0);
+    const scopes =
+      skillScope.value === "all"
+        ? (["project", "user", "builtin", "temporary"] as const)
+        : ([skillScope.value] as const);
+    return (
+      scopes
+        .map((scope) => ({
+          scope,
+          label: t(`settings.skillScopes.${scope}`),
+          skills: filteredSkills.value.filter((skill) => skill.scope === scope),
+        }))
+        // Only the writable folders stay visible while empty: their headers are
+        // where a new skill or an import lands. Built-in and additional-path
+        // folders cannot receive one, so an empty one is noise.
+        .filter(
+          (section) =>
+            searching || section.scope === "project" || section.scope === "user" || section.skills.length > 0,
+        )
+    );
   });
-  const skillFilters = computed(() => (["all", "project", "user", "builtin", "temporary"] as const)
-    .map((scope) => ({ scope, count: queriedSkills.value.filter((skill) => scope === "all" || skill.scope === scope).length })));
+  const skillFilters = computed(() =>
+    (["all", "project", "user", "builtin", "temporary"] as const).map((scope) => ({
+      scope,
+      count: queriedSkills.value.filter((skill) => scope === "all" || skill.scope === scope).length,
+    })),
+  );
 
   async function loadSkills(reload = false) {
     // The skills list feeds two categories: its own page and the agent
@@ -87,7 +103,11 @@ export function useSkills() {
     try {
       const document = await session.control<RuntimeSkillDocument>({ action: "getSkill", path: skill.path });
       // Read-only skills (bundled, packaged) open the same sheet as a viewer.
-      skillEditor.value = { document, scope: skill.scope === "project" ? "project" : "user", readonly: !skill.editable };
+      skillEditor.value = {
+        document,
+        scope: skill.scope === "project" ? "project" : "user",
+        readonly: !skill.editable,
+      };
     } catch (error) {
       // Reload so a stale row (the file moved or the loader changed since the
       // list loaded) disappears instead of failing on every click.
@@ -106,7 +126,7 @@ export function useSkills() {
     // Reveal what was just written instead of leaving it behind a filter.
     if (created && scope && skillScope.value !== "all" && skillScope.value !== scope) skillScope.value = scope;
     await loadSkills();
-    layout.showNotice(t(created ? "settings.skillCreated" : "settings.skillSaved"));
+    notice.showNotice(t(created ? "settings.skillCreated" : "settings.skillSaved"));
   }
 
   // The frontmatter toggle is Pi's own "manual only" flag: the model stops
@@ -116,9 +136,17 @@ export function useSkills() {
     skillActionPath.value = skill.path;
     skillError.value = "";
     try {
-      await session.control({ action: "setSkillManualOnly", path: skill.path, manualOnly: !skill.disableModelInvocation });
+      await session.control({
+        action: "setSkillManualOnly",
+        path: skill.path,
+        manualOnly: !skill.disableModelInvocation,
+      });
       await loadSkills();
-      layout.showNotice(t(skill.disableModelInvocation ? "settings.skillAutoEnabled" : "settings.skillManualEnabled", { name: skill.name }));
+      notice.showNotice(
+        t(skill.disableModelInvocation ? "settings.skillAutoEnabled" : "settings.skillManualEnabled", {
+          name: skill.name,
+        }),
+      );
     } catch (error) {
       // Reload first so the switch snaps back to what the disk actually says.
       const message = error instanceof Error ? error.message : String(error);
@@ -129,24 +157,14 @@ export function useSkills() {
     }
   }
 
-  // First press arms the row, second press deletes; the arm lapses so a stray
-  // click cannot remove a skill later.
   async function removeSkill(skill: RuntimeSkill) {
-    if (confirmingSkillPath.value !== skill.path) {
-      confirmingSkillPath.value = skill.path;
-      window.setTimeout(() => {
-        if (confirmingSkillPath.value === skill.path) confirmingSkillPath.value = "";
-      }, 4000);
-      return;
-    }
-    confirmingSkillPath.value = "";
     if (skillActionPath.value) return;
     skillActionPath.value = skill.path;
     skillError.value = "";
     try {
       await session.control({ action: "deleteSkill", path: skill.path });
       await loadSkills();
-      layout.showNotice(t("settings.skillDeleted", { name: skill.name }));
+      notice.showNotice(t("settings.skillDeleted", { name: skill.name }));
     } catch (error) {
       skillError.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -167,7 +185,7 @@ export function useSkills() {
       await session.control({ action: "importSkill", scope, name, content: await file.text() });
       if (skillScope.value !== "all" && skillScope.value !== scope) skillScope.value = scope;
       await loadSkills();
-      layout.showNotice(t("settings.skillImported", { name }));
+      notice.showNotice(t("settings.skillImported", { name }));
     } catch (error) {
       skillError.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -183,7 +201,6 @@ export function useSkills() {
     skillError,
     skillActionPath,
     skillImport,
-    confirmingSkillPath,
     skillEditor,
     queriedSkills,
     skillSections,

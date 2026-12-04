@@ -1,10 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  brokerEvent,
-  brokerOptions,
-  BrokerModelStream,
-} from "../src/main/model-broker.js";
+import { brokerEvent, brokerOptions, BrokerModelStream } from "../src/core/agent/model-broker.js";
 
 test("model broker drops remote authentication and transport overrides", () => {
   assert.deepEqual(
@@ -41,12 +37,9 @@ test("model broker rebuilds a streamed assistant response", async () => {
 
   const events = [];
   for await (const event of stream) events.push(event);
-  assert.deepEqual(events.map((event) => event.type), [
-    "start",
-    "text_start",
-    "text_delta",
-    "text_end",
-    "done",
-  ]);
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["start", "text_start", "text_delta", "text_end", "done"],
+  );
   assert.equal((await stream.result()).content[0].text, "hello");
 });

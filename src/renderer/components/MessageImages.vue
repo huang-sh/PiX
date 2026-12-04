@@ -11,5 +11,11 @@ defineProps<{ images?: SessionImage[] }>();
 </template>
 
 <style scoped>
-.message-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; min-width: 0; }
+.message-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 0;
+}
 </style>

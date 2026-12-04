@@ -135,10 +135,7 @@ export function track(spec: {
 }
 
 /** Record an irreversible operation: visible in the journal, seals everything below. */
-export function trackEvent(spec: {
-  kind: HistoryKind;
-  label: string;
-}): HistoryEntry {
+export function trackEvent(spec: { kind: HistoryKind; label: string }): HistoryEntry {
   truncateRedo();
   return pushEntry({
     id: nextId++,

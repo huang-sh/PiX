@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnElectron } from "./lib/gui-electron.mjs";
+import { PixieCdp } from "./lib/pixie-cdp.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const artifacts = join(root, "artifacts");
+mkdirSync(artifacts, { recursive: true });
+const home = mkdtempSync(join(artifacts, "gui-pixie-session-task-routing-"));
+const workspace = join(home, "workspace");
+const agent = join(home, ".pix", "agent");
+mkdirSync(workspace);
+mkdirSync(join(agent, "extensions"), { recursive: true });
+writeFileSync(
+  join(home, ".pix", "gui.settings.json"),
+  JSON.stringify({
+    language: "en",
+    closeToTray: false,
+    pixie: { defaultModel: "faux/session-task-routing", restoreLastConversation: true },
+  }),
+);
+writeFileSync(
+  join(agent, "settings.json"),
+  JSON.stringify({
+    defaultProvider: "faux",
+    defaultModel: "session-task-routing",
+    defaultProjectTrust: "always",
+    conversationArchive: { enabled: false },
+  }),
+);
+const releaseTask = join(home, "release-task");
+const releaseUser = join(home, "release-user");
+const reviews = join(home, "reviews.jsonl");
+writeFileSync(
+  join(agent, "extensions", "session-task-routing.js"),
+  `
+import { existsSync, appendFileSync } from 'node:fs';
+import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+export default pi => {
+  const faux = fauxProvider({ models: [{ id: 'session-task-routing', contextWindow: 128000 }] });
+  pi.registerProvider(faux.provider);
+  const text = message => typeof message?.content === 'string' ? message.content : message?.content?.map(part => part.text ?? '').join('') ?? '';
+  const wait = async path => {
+    const start = Date.now();
+    while (!existsSync(path)) {
+      if (Date.now() - start > 120000) throw new Error('release timed out');
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  const respond = async context => {
+    faux.appendResponses([respond]);
+    const index = context.messages.findLastIndex(message => message.role === 'user');
+    const input = text(context.messages[index]);
+    const tool = context.messages.slice(index + 1).findLast(message => message.role === 'toolResult');
+    const state = tool ? JSON.parse(text(tool)) : null;
+    const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
+    if (input === 'SETUP_B') return fauxAssistantMessage('B_READY');
+    if (input === 'A_BUSY') { await wait(${JSON.stringify(releaseUser)}); return fauxAssistantMessage('A_USER_TURN_DONE'); }
+    if (input === 'CONTINUE_A') return fauxAssistantMessage('A_CONTINUED_AFTER_REVIEW');
+    if (input === 'GUI_TASK_WORK') { await wait(${JSON.stringify(releaseTask)}); return fauxAssistantMessage('TASK_RESULT_FOR_A_ONLY'); }
+    if (input.startsWith('Delegated task results for this conversation.')) {
+      appendFileSync(${JSON.stringify(reviews)}, JSON.stringify({ at: Date.now(), input: input.slice(0, 120) }) + '\\n');
+      return fauxAssistantMessage('A_COMPLETION_REVIEW_ONLY');
+    }
+    if (input === 'A_DELEGATE') {
+      if (state?.task) return fauxAssistantMessage('A_DISPATCHED');
+      if (tool?.toolName === 'canvas_new_session') return call('canvas_delegate', {
+        context: state.context,
+        text: 'GUI_TASK_WORK',
+        purpose: 'Complete work for Pixie session A',
+        acceptance: 'Return TASK_RESULT_FOR_A_ONLY',
+        provider: 'faux',
+        modelId: 'session-task-routing'
+      });
+      if (tool?.toolName === 'canvas_inspect') return call('canvas_new_session', {
+        context: state.context,
+        sessionName: 'Session A routed task'
+      });
+      return call('canvas_inspect', {});
+    }
+    return fauxAssistantMessage('UNEXPECTED: ' + input);
+  };
+  faux.setResponses([respond]);
+};
+`,
+);
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(fn, timeout = 30000) {
+  let last;
+  for (const start = Date.now(); Date.now() - start < timeout;) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (error) {
+      last = error;
+    }
+    await delay(120);
+  }
+  throw last ?? new Error("Timed out waiting for GUI condition");
+}
+const port = 11600 + Math.floor(Math.random() * 300);
+const child = spawnElectron(root, {
+  userDataDir: join(home, "electron"),
+  port,
+  cwd: root,
+  env: {
+    ...process.env,
+    PIX_HOME: home,
+    PIX_PROJECT: workspace,
+    PI_CODING_AGENT_DIR: agent,
+    PI_OFFLINE: "1",
+    PIX_HOST_LINGER_MS: "1000",
+    ELECTRON_RENDERER_URL: "",
+    ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
+  },
+});
+let stderr = "";
+child.stderr.on("data", (data) => (stderr += String(data)));
+let cdp;
+const pinia = `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia`;
+const state = () =>
+  cdp.evaluate(`(() => { const x=${pinia}._s.get('pixie'); return {
+    id:x.snapshot?.session.id, path:x.snapshot?.session.path, running:x.running, error:x.error,
+    messages:x.snapshot?.projection.messages.map(m=>m.text),
+    sessions:x.sessions.map(s=>({id:s.id,path:s.path,running:s.running,active:s.active}))
+  }; })()`);
+const row = (id) => `[data-pixie-sessions] [data-conversation=${JSON.stringify(id)}]`;
+const journal = () => JSON.parse(readFileSync(join(agent, "pixie", "delegations.json"), "utf8")).tasks;
+const reviewCount = () =>
+  existsSync(reviews) ? readFileSync(reviews, "utf8").trim().split("\n").filter(Boolean).length : 0;
+const result = { home, build: {}, checks: {} };
+try {
+  cdp = await until(async () => {
+    if (child.exitCode !== null) throw new Error("Electron exited: " + stderr);
+    const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+    const page = pages.find((candidate) => candidate.type === "page");
+    if (!page) return;
+    const connection = new PixieCdp(page.webSocketDebuggerUrl, until, home);
+    await connection.open();
+    return connection;
+  });
+  result.build = await cdp.evaluate(`({href:location.href,userAgent:navigator.userAgent})`);
+  await cdp.click('[data-action="activity-pixie"]:not(:disabled)');
+  await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea:not(:disabled)'))`));
+
+  await cdp.type("SETUP_B");
+  const b = await until(async () => {
+    const x = await state();
+    if (x.error) throw new Error(x.error);
+    return !x.running && x.messages.includes("B_READY") ? x : null;
+  });
+  const bId = b.id;
+  await cdp.click('[data-action="pixie-new-session"]:not(:disabled)');
+  const a = await until(async () => {
+    const x = await state();
+    return x.id && x.id !== bId ? x : null;
+  });
+  const aId = a.id;
+
+  await cdp.type("A_DELEGATE");
+  await until(async () => {
+    const x = await state();
+    return !x.running && x.messages.includes("A_DISPATCHED") && journal()[0]?.state === "running";
+  }, 60000);
+  await cdp.type("A_BUSY");
+  await until(async () => (await state()).running);
+  await cdp.click(row(bId));
+  await until(async () => (await state()).id === bId);
+
+  writeFileSync(releaseTask, "release");
+  await until(() => journal()[0]?.state === "settled" && journal()[0]?.notification === "pending", 60000);
+  await delay(3500);
+  assert.equal(reviewCount(), 0, "A completion review must remain pending while A's user turn runs in the background");
+  assert.equal((await state()).id, bId);
+  assert.ok(!(await state()).messages.includes("A_COMPLETION_REVIEW_ONLY"));
+  result.checks.completionWaitedForBackgroundSourceTurn = true;
+  result.blockedScreenshot = await cdp.shot("pixie-session-task-routing-01-waiting");
+
+  writeFileSync(releaseUser, "release");
+  await until(() => reviewCount() === 1 && journal()[0]?.notification === "delivered", 60000);
+  await delay(2500);
+  assert.equal(reviewCount(), 1, "completion review must be delivered exactly once");
+  assert.equal((await state()).id, bId, "background review must not steal the selected conversation");
+  assert.ok(!(await state()).messages.includes("A_COMPLETION_REVIEW_ONLY"));
+  result.checks.reviewDeliveredOnceWithoutStealingB = true;
+
+  await cdp.click(row(aId));
+  const restored = await until(async () => {
+    const x = await state();
+    return x.id === aId && !x.running && x.messages.includes("A_COMPLETION_REVIEW_ONLY") ? x : null;
+  });
+  assert.ok(restored.messages.includes("A_USER_TURN_DONE"));
+  assert.ok(!restored.messages.includes("B_READY"));
+  result.checks.switchBackRestoredAUserTurnAndCompletion = true;
+
+  await cdp.type("CONTINUE_A");
+  const continued = await until(async () => {
+    const x = await state();
+    return x.id === aId && !x.running && x.messages.includes("A_CONTINUED_AFTER_REVIEW") ? x : null;
+  });
+  assert.ok(continued.messages.includes("A_COMPLETION_REVIEW_ONLY"));
+  assert.equal(reviewCount(), 1);
+  result.checks.heldWorkerContinuedWithoutLosingTranscript = true;
+  result.finalScreenshot = await cdp.shot("pixie-session-task-routing-02-restored");
+  result.fixture = "offline faux provider; real Electron/host/Pixie workers and real Canvas delegation";
+  console.log(JSON.stringify(result, null, 2));
+} finally {
+  try {
+    await cdp?.close();
+  } catch {}
+  if (child.exitCode === null) child.kill("SIGTERM");
+  await Promise.race([new Promise((resolve) => child.once("exit", resolve)), delay(5000)]);
+  if (child.exitCode === null) child.kill("SIGKILL");
+  if (stderr && child.exitCode && child.exitCode !== 0) process.stderr.write(stderr.slice(-8000));
+}

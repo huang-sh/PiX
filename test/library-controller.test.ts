@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MainController, type Platform } from "../src/main/controller.js";
+import { MainController } from "../src/core/controller.js";
+import type { Platform } from "../src/core/platform.js";
+import { HostContext } from "../src/core/host-context.js";
 import type { ProjectGroup, ProjectInfo, SessionSummary } from "../src/shared/types.js";
 
 // Library routes write the profile sidecar and the remembered project history,
@@ -26,9 +28,10 @@ const platform: Platform = {
   async openExternal() {},
   async openPath() {},
   async openWith() {},
-  async openWithApps() { return []; },
+  async openWithApps() {
+    return [];
+  },
   async openWithApp() {},
-
 
   showItemInFolder() {},
   quit() {},
@@ -51,7 +54,7 @@ interface LibraryReply {
 }
 
 test("a remote workspace keeps the session list it already holds when a mark changes", async () => {
-  const controller = new MainController(null, platform);
+  const controller = new MainController(null, platform, new HostContext(platform));
   const remote: ProjectInfo = { name: "proj", path: "/remote/proj", remote: { kind: "ssh", host: "h" } };
   const remoteSession = summary("remote-1", "/remote/proj");
   controller.settings.rememberProject(remote, [remoteSession]);
@@ -72,9 +75,9 @@ test("a remote workspace keeps the session list it already holds when a mark cha
 });
 
 test("a local project still answers with the decorated live list", async () => {
-  const controller = new MainController(null, platform);
-  const local: ProjectInfo = { name: "proj", path: "/local/proj" };
-  const localSession = summary("local-1", "/local/proj");
+  const controller = new MainController(home, platform, new HostContext(platform));
+  const local = controller.project!;
+  const localSession = summary("local-1", local.path);
   controller.settings.rememberProject(local, [localSession]);
   controller.project = local;
   controller.projectRuntime.list = async () => [localSession];

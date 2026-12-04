@@ -2,18 +2,48 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projectSession } from "../../src/shared/session";
-import type { ProjectGroup, ProjectInfo, RawSessionEntry, SessionSnapshot, SettingsBundle } from "../../src/shared/types";
+import type {
+  ProjectGroup,
+  ProjectInfo,
+  RawSessionEntry,
+  SessionSnapshot,
+  SettingsBundle,
+} from "../../src/shared/types";
 import { desktop } from "../../src/renderer/api";
 import BranchContextPanel from "../../src/renderer/features/branch-context/BranchContextPanel.vue";
 import { i18n } from "../../src/renderer/i18n";
-import { useLayoutStore } from "../../src/renderer/stores/layout";
+import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { useSessionStore } from "../../src/renderer/stores/session";
 
 const first: RawSessionEntry[] = [
-  { type: "message", id: "u1", parentId: null, timestamp: "2026-09-02T10:00:00Z", message: { role: "user", content: "first" } },
-  { type: "message", id: "a1", parentId: "u1", timestamp: "2026-09-02T10:00:01Z", message: { role: "assistant", content: "answer" } },
-  { type: "message", id: "u2", parentId: "a1", timestamp: "2026-09-02T10:00:02Z", message: { role: "user", content: "second" } },
-  { type: "message", id: "a2", parentId: "u2", timestamp: "2026-09-02T10:00:03Z", message: { role: "assistant", content: "answer two" } },
+  {
+    type: "message",
+    id: "u1",
+    parentId: null,
+    timestamp: "2026-09-02T10:00:00Z",
+    message: { role: "user", content: "first" },
+  },
+  {
+    type: "message",
+    id: "a1",
+    parentId: "u1",
+    timestamp: "2026-09-02T10:00:01Z",
+    message: { role: "assistant", content: "answer" },
+  },
+  {
+    type: "message",
+    id: "u2",
+    parentId: "a1",
+    timestamp: "2026-09-02T10:00:02Z",
+    message: { role: "user", content: "second" },
+  },
+  {
+    type: "message",
+    id: "a2",
+    parentId: "u2",
+    timestamp: "2026-09-02T10:00:03Z",
+    message: { role: "assistant", content: "answer two" },
+  },
 ];
 const project: ProjectInfo = { name: "PiX", path: "D:/dev/PiX" };
 
@@ -40,13 +70,15 @@ function snapshot(entries: RawSessionEntry[], leafId: string): SessionSnapshot {
 }
 
 function hydrate(session: ReturnType<typeof useSessionStore>, current: SessionSnapshot) {
-  const projects: ProjectGroup[] = [{
-    id: `local:${project.path}`,
-    project,
-    sessions: [],
-    lastOpened: "2026-09-03T00:00:00Z",
-    connected: true,
-  }];
+  const projects: ProjectGroup[] = [
+    {
+      id: `local:${project.path}`,
+      project,
+      sessions: [],
+      lastOpened: "2026-09-03T00:00:00Z",
+      connected: true,
+    },
+  ];
   session.hydrate(project, [], projects, current);
 }
 
@@ -100,7 +132,9 @@ describe("chat panel composer", () => {
       expect(panel.find(".prompt-composer .copy-button").exists()).toBe(false);
       expect(panel.get<HTMLTextAreaElement>("textarea").element.value).toBe(text);
       expect(promptCalls(invoke)).toHaveLength(0);
-    } finally { panel.unmount(); }
+    } finally {
+      panel.unmount();
+    }
   });
 
   it("recalls past prompts with the arrow keys", async () => {
@@ -133,7 +167,9 @@ describe("chat panel composer", () => {
       await editor.trigger("keydown", { key: "ArrowDown" });
       expect(editor.element.value).toBe("second!");
       expect(promptCalls(invoke)).toHaveLength(0);
-    } finally { panel.unmount(); }
+    } finally {
+      panel.unmount();
+    }
   });
 
   it("recalls the newest prompt first even after a window fetch appends older entries to the pool", async () => {
@@ -142,20 +178,33 @@ describe("chat panel composer", () => {
     // order then no longer matches the session log. Recall order must come
     // from the main-served history, not from that pool order.
     const turn = (id: string, parent: string | null, role: string, content: string): RawSessionEntry =>
-      ({ type: "message", id, parentId: parent, timestamp: `2026-09-02T10:00:0${id.at(-1)}Z`,
-        message: { role, content } } as RawSessionEntry);
+      ({
+        type: "message",
+        id,
+        parentId: parent,
+        timestamp: `2026-09-02T10:00:0${id.at(-1)}Z`,
+        message: { role, content },
+      }) as RawSessionEntry;
     const windowed: RawSessionEntry[] = [
-      turn("u1", null, "user", "second"), turn("a1", "u1", "assistant", "answer"),
-      turn("u2", "a1", "user", "third"), turn("a2", "u2", "assistant", "answer two"),
+      turn("u1", null, "user", "second"),
+      turn("a1", "u1", "assistant", "answer"),
+      turn("u2", "a1", "user", "third"),
+      turn("a2", "u2", "assistant", "answer two"),
     ];
-    const fetched: RawSessionEntry[] = [turn("u0", null, "user", "early one"), turn("a0", "u0", "assistant", "answer zero")];
+    const fetched: RawSessionEntry[] = [
+      turn("u0", null, "user", "early one"),
+      turn("a0", "u0", "assistant", "answer zero"),
+    ];
     const invoke = vi.spyOn(desktop, "invoke").mockImplementation((async (route: string) => {
       if (route === "session.prompts") return { prompts: ["third", "second", "early one"] };
       if (route === "session.branchWindow") return { entries: fetched, hasEarlier: false };
       return {} as never;
     }) as never);
     const session = useSessionStore();
-    const current = { ...snapshot(windowed, "a2"), projection: { ...snapshot(windowed, "a2").projection, messagesHasEarlier: true } };
+    const current = {
+      ...snapshot(windowed, "a2"),
+      projection: { ...snapshot(windowed, "a2").projection, messagesHasEarlier: true },
+    };
     hydrate(session, current);
     session.focusedNode = "turn:u2";
     const panel = mount(BranchContextPanel, { global: { plugins: [i18n], attachTo: document.body } });
@@ -171,7 +220,9 @@ describe("chat panel composer", () => {
       expect(editor.element.value).toBe("second");
       await editor.trigger("keydown", { key: "ArrowUp" });
       expect(editor.element.value).toBe("early one");
-    } finally { panel.unmount(); }
+    } finally {
+      panel.unmount();
+    }
   });
 
   it("keeps the editor usable while streaming and aborts from its separate stop control", async () => {
@@ -199,8 +250,9 @@ describe("chat panel composer", () => {
     expect(panel.get(".prompt-composer textarea").attributes("disabled")).toBeUndefined();
 
     await submit().trigger("click");
-    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input))
-      .toContainEqual({ action: "abort" });
+    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toContainEqual({
+      action: "abort",
+    });
     await flushPromises();
     expect(panel.get(".prompt-composer textarea").attributes("disabled")).toBeUndefined();
     expect(submit().attributes("aria-label")).toContain("Enter to send");
@@ -221,8 +273,11 @@ describe("chat panel composer", () => {
     const stop = panel.get<HTMLButtonElement>(".composer-submit");
     expect(stop.attributes("aria-label")).toBe("Stop generating");
     await stop.trigger("click");
-    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input))
-      .toContainEqual({ action: "branchAbort", branchId: "b1", runId: "r1" });
+    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toContainEqual({
+      action: "branchAbort",
+      branchId: "b1",
+      runId: "r1",
+    });
     panel.unmount();
   });
 
@@ -243,8 +298,11 @@ describe("chat panel composer", () => {
     const stop = panel.get(".composer-collapsed-stop");
     expect(stop.attributes("aria-label")).toBe("Stop generating");
     await stop.trigger("click");
-    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input))
-      .toContainEqual({ action: "branchAbort", branchId: "b1", runId: "r1" });
+    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toContainEqual({
+      action: "branchAbort",
+      branchId: "b1",
+      runId: "r1",
+    });
 
     // The expand affordance keeps opening the composer.
     await panel.get(".composer-collapsed").trigger("click");
@@ -267,15 +325,20 @@ describe("chat panel composer", () => {
     await textarea.setValue("adjust while running");
     await textarea.trigger("keydown", { key: "Enter" });
     await flushPromises();
-    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input))
-      .toEqual([{ action: "followUp", text: "adjust while running", graphId: "g1", branchId: "b1", runId: "r1" }]);
+    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toEqual([
+      { action: "followUp", text: "adjust while running", graphId: "g1", branchId: "b1", runId: "r1" },
+    ]);
     expect(textarea.element.value).toBe("");
     expect(panel.find(".composer-delivery").exists()).toBe(false);
     await textarea.setValue("after this task");
     await panel.get(".composer-submit").trigger("click");
     await flushPromises();
     expect(invoke).toHaveBeenLastCalledWith("agent.control", {
-      action: "followUp", text: "after this task", graphId: "g1", branchId: "b1", runId: "r1",
+      action: "followUp",
+      text: "after this task",
+      graphId: "g1",
+      branchId: "b1",
+      runId: "r1",
     });
 
     session.current!.graph!.runs[0]!.status = "idle";
@@ -285,25 +348,44 @@ describe("chat panel composer", () => {
     await textarea.setValue("continue after finishing");
     await textarea.trigger("keydown", { key: "Enter" });
     await vi.waitFor(() => expect(textarea.element.value).toBe(""));
-    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input))
-      .toEqual(expect.arrayContaining([expect.objectContaining({ action: "promptAt", text: "continue after finishing" })]));
+    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ action: "promptAt", text: "continue after finishing" })]),
+    );
     panel.unmount();
   });
 
   it("shows queued messages above the editor and targets Steer and remove at the selected branch", async () => {
     const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue({} as never);
     const { session, panel } = await mountComposer(invoke);
-    session.current!.graph = { id: "g1", revision: 1, runs: [
-      { branchId: "b1", runId: "r1", nodeId: "turn:u1", status: "running", runtime: {
-        ...session.current!.runtime, queuedMessages: [
-          { id: "q1", kind: "followUp", text: "first pending", imageCount: 1 },
-          { id: "q2", kind: "followUp", text: "second pending", imageCount: 0 },
-        ],
-      } },
-      { branchId: "b2", runId: "r2", nodeId: "turn:u2", status: "running", runtime: {
-        ...session.current!.runtime, queuedMessages: [{ id: "other", kind: "followUp", text: "other branch pending", imageCount: 0 }],
-      } },
-    ] };
+    session.current!.graph = {
+      id: "g1",
+      revision: 1,
+      runs: [
+        {
+          branchId: "b1",
+          runId: "r1",
+          nodeId: "turn:u1",
+          status: "running",
+          runtime: {
+            ...session.current!.runtime,
+            queuedMessages: [
+              { id: "q1", kind: "followUp", text: "first pending", imageCount: 1 },
+              { id: "q2", kind: "followUp", text: "second pending", imageCount: 0 },
+            ],
+          },
+        },
+        {
+          branchId: "b2",
+          runId: "r2",
+          nodeId: "turn:u2",
+          status: "running",
+          runtime: {
+            ...session.current!.runtime,
+            queuedMessages: [{ id: "other", kind: "followUp", text: "other branch pending", imageCount: 0 }],
+          },
+        },
+      ],
+    };
     await flushPromises();
     try {
       expect(panel.findAll(".composer-queue li")).toHaveLength(2);
@@ -314,14 +396,26 @@ describe("chat panel composer", () => {
       await panel.get('[data-queued-message="q1"] .composer-queue-steer').trigger("click");
       await flushPromises();
       expect(invoke).toHaveBeenLastCalledWith("agent.control", {
-        action: "updateQueuedMessage", id: "q1", operation: "steer", graphId: "g1", branchId: "b1", runId: "r1",
+        action: "updateQueuedMessage",
+        id: "q1",
+        operation: "steer",
+        graphId: "g1",
+        branchId: "b1",
+        runId: "r1",
       });
       await panel.get('[data-queued-message="q2"] .composer-queue-remove').trigger("click");
       await flushPromises();
       expect(invoke).toHaveBeenLastCalledWith("agent.control", {
-        action: "updateQueuedMessage", id: "q2", operation: "remove", graphId: "g1", branchId: "b1", runId: "r1",
+        action: "updateQueuedMessage",
+        id: "q2",
+        operation: "remove",
+        graphId: "g1",
+        branchId: "b1",
+        runId: "r1",
       });
-    } finally { panel.unmount(); }
+    } finally {
+      panel.unmount();
+    }
   });
 
   it("restores a rejected Follow-up and keeps the stop control available while submitting", async () => {
@@ -330,7 +424,10 @@ describe("chat panel composer", () => {
     session.current!.runtime.isStreaming = true;
     let reject!: (error: Error) => void;
     invoke.mockImplementation(async (_route, input) => {
-      if ((input as { action?: string }).action === "followUp") return new Promise((_resolve, fail) => { reject = fail; });
+      if ((input as { action?: string }).action === "followUp")
+        return new Promise((_resolve, fail) => {
+          reject = fail;
+        });
       return {} as never;
     });
     try {
@@ -343,7 +440,9 @@ describe("chat panel composer", () => {
       await flushPromises();
       expect(panel.get<HTMLTextAreaElement>("textarea").element.value).toBe("keep this question");
       expect(panel.get('[role="alert"]').text()).toContain("This task has finished");
-    } finally { panel.unmount(); }
+    } finally {
+      panel.unmount();
+    }
   });
 
   it("starts collapsed, expands, and submits through the same pipeline as typing in a node", async () => {
@@ -356,8 +455,10 @@ describe("chat panel composer", () => {
     await submit.trigger("click");
     await vi.waitFor(() => expect(panel.get<HTMLTextAreaElement>(".prompt-composer textarea").element.value).toBe(""));
 
-    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input))
-      .toContainEqual({ action: "prompt", text: "continue from chat" });
+    expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toContainEqual({
+      action: "prompt",
+      text: "continue from chat",
+    });
     panel.unmount();
   });
 
@@ -377,7 +478,9 @@ describe("chat panel composer", () => {
     session.current = snapshot([{ ...first[0], message: { role: "user", content: [image] } }], "u1");
     session.focusedNode = "turn:u1";
     await flushPromises();
-    expect(panel.get(".branch-message.user .message-images img").attributes("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(panel.get(".branch-message.user .message-images img").attributes("src")).toBe(
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
     panel.unmount();
   });
 
@@ -418,7 +521,7 @@ describe("chat panel composer", () => {
   });
 
   it("moves sending to Ctrl+Enter when the enterToSend setting is off", async () => {
-    useLayoutStore().settings = { app: { enterToSend: false } } as unknown as SettingsBundle;
+    useSettingsStore().settings = { app: { enterToSend: false } } as unknown as SettingsBundle;
     const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue({} as never);
     const { panel } = await mountComposer(invoke);
     invoke.mockClear();
@@ -438,7 +541,9 @@ describe("chat panel composer", () => {
 
   it("clears the editor as soon as delivery starts", async () => {
     let finishDelivery!: () => void;
-    const delivery = new Promise<void>((resolve) => { finishDelivery = resolve; });
+    const delivery = new Promise<void>((resolve) => {
+      finishDelivery = resolve;
+    });
     const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (_route, input) => {
       if ((input as { action?: string }).action === "prompt") await delivery;
       return {} as never;
@@ -522,7 +627,14 @@ describe("chat panel composer", () => {
     await panel.get(".prompt-composer textarea").setValue("local override");
     await panel.get(".composer-submit").trigger("click");
     await flushPromises();
-    expect(promptAt).toHaveBeenLastCalledWith("turn:u1", "local override", current.runtime.model, "high", undefined, undefined);
+    expect(promptAt).toHaveBeenLastCalledWith(
+      "turn:u1",
+      "local override",
+      current.runtime.model,
+      "high",
+      undefined,
+      undefined,
+    );
 
     session.focusedNode = "turn:u2";
     await flushPromises();
@@ -531,8 +643,9 @@ describe("chat panel composer", () => {
   });
 
   it("model-driven clamps show locally without polluting the sticky level", async () => {
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route =>
-      (route === "settings.update" ? settingsBundle() : {}) as never);
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementation(async (route) => (route === "settings.update" ? settingsBundle() : {}) as never);
     const { session, panel } = await mountComposer(invoke);
     session.setUserThinking("high");
     session.models = [
@@ -553,8 +666,9 @@ describe("chat panel composer", () => {
   });
 
   it("leaves the default alone while only inheriting a model", async () => {
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route =>
-      (route === "settings.update" ? settingsBundle() : {}) as never);
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementation(async (route) => (route === "settings.update" ? settingsBundle() : {}) as never);
     invoke.mockClear();
     const { session, panel } = await mountComposer(invoke);
     // The composer shows the model inherited from the target node; nothing is
@@ -571,8 +685,9 @@ describe("chat panel composer", () => {
   });
 
   it("writes an explicit pick as the profile default new sessions start from", async () => {
-    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async route =>
-      (route === "settings.update" ? settingsBundle() : {}) as never);
+    const invoke = vi
+      .spyOn(desktop, "invoke")
+      .mockImplementation(async (route) => (route === "settings.update" ? settingsBundle() : {}) as never);
     invoke.mockClear();
     const { session, panel } = await mountComposer(invoke);
     session.focusedNode = "turn:u2";
@@ -594,5 +709,4 @@ describe("chat panel composer", () => {
     });
     panel.unmount();
   });
-
 });
