@@ -13,6 +13,7 @@ import {
 } from "../src/core/remote/ssh-host-installer.js";
 import { PIX_HOST_VERSION, PIX_REMOTE_PROTOCOL } from "../src/shared/remote-protocol.js";
 import { piSdkVersion } from "../src/core/agent/pi-sdk.js";
+import { useSshShim } from "./lib/ssh-shim.js";
 
 test("remote installation checks the Pi SDK version as well as host and protocol", async () => {
   const piVersion = await piSdkVersion();
@@ -57,24 +58,21 @@ test("expands SSH home-relative project paths without shell injection", () => {
 test("a failed remote command reports what it printed on either stream", async (t) => {
   const bin = mkdtempSync(join(tmpdir(), "pix ssh shim-"));
   const record = join(bin, "args.json");
+  const script = join(bin, "ssh.cjs");
   // A real ssh mixes its own notices into the same stream. They are kept out
   // by LogLevel=ERROR, which this shim can only record, never by parsing.
   writeFileSync(
-    join(bin, "ssh"),
-    `#!${process.execPath}
+    script,
+    `
 const fs = require('node:fs');
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));
 process.stdout.write('pix-agent-host failed to start\\nreason on stdout');
 process.stderr.write('** WARNING: connection is not using a post-quantum key exchange algorithm. **\\nreason on stderr');
 process.exit(1);
 `,
-    { mode: 0o755 },
   );
-  const previousPath = process.env.PATH;
-  process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
+  useSshShim(t, script);
   t.after(() => {
-    if (previousPath === undefined) delete process.env.PATH;
-    else process.env.PATH = previousPath;
     rmSync(bin, { recursive: true, force: true });
   });
   await assert.rejects(

@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import WebSocket, { WebSocketServer } from "ws";
 import { VERSION as PI_VERSION } from "@earendil-works/pi-coding-agent";
 import type { ClassifierContext } from "@earendil-works/pi-ai";
@@ -42,6 +42,7 @@ import { projectId, type ProjectInfo, type SessionSummary, type ShellResult } fr
 import type { SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
 import { sessionEventEncoder, type SessionUpdate } from "../src/shared/session-updates.js";
+import { useSshShim } from "./lib/ssh-shim.js";
 
 // The controller rewrites the project history in the app settings, so without
 // an isolated home these tests would enroll their temp workspaces in the
@@ -1339,9 +1340,10 @@ for (const tunnel of ["slow", "dead"] as const)
       // dial's 3 s patience for refused connections.
       const bin = mkdtempSync(join(tmpdir(), "pix-ssh-tunnel-"));
       const record = join(bin, "args.json");
+      const script = join(bin, "ssh.cjs");
       writeFileSync(
-        join(bin, "ssh"),
-        `#!${process.execPath}
+        script,
+        `
 const fs = require("node:fs"), net = require("node:net");
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(args));
@@ -1353,15 +1355,11 @@ setTimeout(() => net.createServer(client => {
   client.on("close", () => host.destroy()); host.on("close", () => client.destroy());
 }).listen(Number(forward[1]), "127.0.0.1"), 3500);
 `,
-        { mode: 0o755 },
       );
-      const previousPath = process.env.PATH;
-      process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
+      useSshShim(t, script);
       const clients: RemoteHostClient[] = [];
       t.after(async () => {
         await Promise.all(clients.map((client) => client.abandon().catch(() => {})));
-        if (previousPath === undefined) delete process.env.PATH;
-        else process.env.PATH = previousPath;
         for (const socket of server.clients) socket.terminate();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         rmSync(bin, { recursive: true, force: true });
