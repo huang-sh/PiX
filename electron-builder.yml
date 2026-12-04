@@ -91,7 +91,20 @@ win:
 mac:
   icon: resources/icon.png
   category: public.app-category.developer-tools
-  identity: null
+  # Ad-hoc signature. There is no Developer ID certificate in CI, and shipping
+  # the app completely unsigned makes Gatekeeper report it as "damaged" —
+  # a dead end with no "Open Anyway" escape hatch, because the linker's
+  # placeholder signature advertises sealed resources that do not exist.
+  # An ad-hoc signature is a real bundle signature, so macOS downgrades the
+  # message to "cannot verify the developer" and the user can approve it once
+  # under System Settings › Privacy & Security › Open Anyway.
+  identity: "-"
+  # The hardened runtime is what macOS defaults to; keep it explicit along with
+  # the entitlements that let a Team-ID-less app load its own framework and let
+  # V8 reserve an executable code range. Without them the app dies in dyld.
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   artifactName: PiX-${version}-${arch}.${ext}
   extraResources:
     - from: node_modules/@injaneity/pi-computer-use
