@@ -63,6 +63,7 @@ test(
       }),
     );
     await runtime.create();
+    await runtime.control({ action: "setModel", provider: "faux", modelId: "mcp-test" });
     faux.setResponses([
       (context) => {
         assert.ok(getCurrentTools(context.messages).some((tool) => tool.name === "mcp__fixture__echo"));
@@ -112,6 +113,7 @@ test(
       }),
     );
     await runtime.create();
+    await runtime.control({ action: "setModel", provider: "faux", modelId: "mcp-test" });
     // MCP connects in the background. A command waits for its connections without a model request.
     await runtime.control({ action: "prompt", text: "/mcp" });
     faux.setResponses([
@@ -171,6 +173,7 @@ test("PiX calls a real Streamable HTTP MCP server", { timeout: 30_000 }, async (
     }),
   );
   await runtime.create();
+  await runtime.control({ action: "setModel", provider: "faux", modelId: "mcp-test" });
   faux.setResponses([
     fauxAssistantMessage(fauxToolCall("mcp__fixture__echo", { text: "http reached" }), { stopReason: "toolUse" }),
     (context) => {
