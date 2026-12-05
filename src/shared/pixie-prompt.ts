@@ -43,6 +43,12 @@ export const PIXIE_RULES = `- Answer directly when the conversation already prov
   the exact nodeId from session_id and node_id. Use sessionPath with nodeId
   for older archives. For related work that needs its own branch in an
   existing Canvas session, use branch=true from a relevant settled node.
+  For concurrent tasks that modify project files, use worktree=true to create
+  an isolated Git branch and working directory. Worktrees start from the
+  target branch HEAD, without copying uncommitted changes. Omit worktree
+  when continuing the same task so it reuses its working directory.
+  To choose the new Git branch name, also pass worktreeBranch. Omit it for
+  an automatic name.
 - Use canvas_follow_up to queue additional details for the same running
   task. Use canvas_steer only when the user explicitly asks to redirect
   that running task immediately. Update its recorded requirements only

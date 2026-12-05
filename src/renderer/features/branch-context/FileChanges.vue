@@ -7,7 +7,7 @@ import { useWorkspaceStore } from "../../stores/workspace";
 import { useLayoutStore } from "../../stores/layout";
 import { useNoticeStore } from "../../stores/notice";
 
-const props = defineProps<{ changes: FileChange[]; sessionPath: string }>();
+const props = defineProps<{ changes: FileChange[]; sessionPath: string; entryId: string }>();
 const { t } = useI18n();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
@@ -30,7 +30,7 @@ async function open(change: FileChange, review: boolean) {
   const project = workspace.project;
   try {
     if (review) await workspace.openTurnChange(props.sessionPath, change);
-    else await workspace.openFile(change.path);
+    else await workspace.openFile(change.path, undefined, { session: props.sessionPath, entryId: props.entryId });
     if (workspace.project === project) await layout.openTool(review ? "changes" : "files");
   } catch (error) {
     notice.showNotice(error instanceof Error ? error.message : String(error), "error");

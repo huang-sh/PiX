@@ -117,6 +117,13 @@ test("validates route inputs", () =>
   assert.deepEqual(validateRouteInput("workspace.read", { path: "src/a.ts" }), {
     path: "src/a.ts",
   }));
+test("contextual workspace paths require a source session and entry", () => {
+  const input = { session: "/sessions/one.jsonl", entryId: "branch:answer", path: "src/a.ts" };
+  assert.deepEqual(validateRouteInput("workspace.resolvePath", input), input);
+  for (const field of ["session", "entryId", "path"])
+    for (const value of [undefined, "", " ", 123])
+      assert.throws(() => validateRouteInput("workspace.resolvePath", { ...input, [field]: value }), new RegExp(field));
+});
 test("rejects malformed inputs", () => assert.throws(() => validateRouteInput("session.open", { path: "" })));
 test("Pixie conversation routes name one saved conversation", () => {
   assert.deepEqual(validateRouteInput("pixie.rename", { path: "/s.jsonl", name: "Plans" }), {

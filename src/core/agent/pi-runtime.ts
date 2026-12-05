@@ -8,7 +8,8 @@ import { agentEventForwarder } from "../session/agent-event-forwarder.js";
 import type { ExtensionDialogs } from "./extension-dialogs.js";
 import { debugLog } from "../debug-log.js";
 import { pixFileChangesExtension } from "./extensions/file-changes.js";
-import { pixGitBranchExtension } from "./extensions/git-branch.js";
+import { pixGitBranchExtension, readGitWorktreeContext } from "./extensions/git-branch.js";
+import { latestWorktreeCreationFailure } from "../../shared/worktree-context.js";
 import { composeSystemPrompt, latestPromptOverride, pixPromptOverrideExtension } from "./extensions/prompt-override.js";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
@@ -215,8 +216,8 @@ export class PiRuntime {
    * so a fork never parks its session manager: the single park slot serves
    * the runtime that outlives it.
    */
-  fork(emit: (e: DesktopEvent) => void): PiRuntime {
-    const fork = new PiRuntime(this.cwd, this.dir, emit, this.openExternal, this.dialogs);
+  fork(emit: (e: DesktopEvent) => void, cwd = this.cwd): PiRuntime {
+    const fork = new PiRuntime(cwd, this.dir, emit, this.openExternal, this.dialogs);
     fork.mod = this.mod;
     fork.factory = this.factory.bind(this);
     fork.broker.adopt(this.broker);
@@ -275,12 +276,16 @@ export class PiRuntime {
    */
   async previewSystemPrompt(): Promise<SystemPromptPreview> {
     const session = this.runtime?.session;
-    const preview = (s: typeof session) =>
-      composeSystemPrompt(
-        s.extensionRunner.createCommandContext().getSystemPromptOptions(),
+    const preview = async (s: typeof session) => {
+      const options = s.extensionRunner.createCommandContext().getSystemPromptOptions();
+      return composeSystemPrompt(
+        options,
         this.getPromptCustomization(),
         latestPromptOverride(s.sessionManager.getBranch()),
+        await readGitWorktreeContext(options.cwd),
+        latestWorktreeCreationFailure(s.sessionManager.getBranch(), options.cwd),
       );
+    };
     if (session) return preview(session);
     const pi = await this.pi();
     const cwd = this.cwd ?? homedir();

@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import { createPinia } from "pinia";
 import { reactive } from "vue";
 import { expect, it } from "vitest";
@@ -59,3 +59,61 @@ it.each(["success", "rejected", "error"])(
     }
   },
 );
+
+it("keeps worktree isolation in the draft through failed submission and resets it after success", async () => {
+  const draft = reactive<ComposerDraft>({
+    text: "isolated task",
+    images: [],
+    busy: false,
+    readingImages: false,
+    error: "",
+  });
+  let succeed = false;
+  const wrapper = mount(PromptComposer, {
+    props: {
+      draftState: draft,
+      runnable: true,
+      worktreeAvailable: true,
+      model: null,
+      models: [],
+      thinkingLevel: "off",
+      onModel: () => {},
+      onThinking: () => {},
+      onSubmit: async () => {
+        expect(draft.worktree).toBe(true);
+        expect(draft.worktreeBranch).toBe("feature/search");
+        return succeed;
+      },
+    },
+    attachTo: document.body,
+    global: { plugins: [createPinia(), i18n] },
+  });
+  try {
+    expect(document.querySelector(".composer-worktree-popover")).toBeNull();
+    await wrapper.get(".composer-worktree-trigger").trigger("click");
+    await flushPromises();
+    const body = new DOMWrapper(document.body);
+    expect(body.find(".composer-worktree-branch").exists()).toBe(false);
+    await body.get(".composer-worktree input").setValue(true);
+    await body.get(".composer-worktree-branch").setValue("feature/search");
+    expect(wrapper.get(".composer-worktree-trigger").classes()).toContain("worktree-active");
+    expect(wrapper.get(".composer-worktree-trigger").attributes("title")).toContain("feature/search");
+    await body.get(".composer-worktree-branch").trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(document.querySelector(".composer-worktree-popover")).toBeNull();
+    expect(draft.worktreeBranch).toBe("feature/search");
+    await wrapper.get(".composer-submit").trigger("click");
+    await flushPromises();
+    expect(draft.worktree).toBe(true);
+    expect(draft.worktreeBranch).toBe("feature/search");
+    expect(draft.text).toBe("isolated task");
+    succeed = true;
+    await wrapper.get(".composer-submit").trigger("click");
+    await flushPromises();
+    expect(draft.worktree).toBeUndefined();
+    expect(draft.worktreeBranch).toBeUndefined();
+    expect(wrapper.get(".composer-worktree-trigger").classes()).not.toContain("worktree-active");
+  } finally {
+    wrapper.unmount();
+  }
+});

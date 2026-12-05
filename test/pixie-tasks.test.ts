@@ -2210,3 +2210,37 @@ test("public task results hide journal bookkeeping and reads honor a message lim
   assert.ok(!event.includes(source.text));
   assert.ok(!event.includes(task.key));
 });
+
+test("Pixie forwards worktree isolation and deduplicates its admission independently of shared-directory work", async (t) => {
+  const f = setup(t);
+  const isolated = await f.journal.delegate({ ...command, worktree: true }, source, target);
+  assert.equal((f.calls.at(-1) as { worktree?: boolean }).worktree, true);
+  const count = f.calls.length;
+  const duplicate = await f.journal.delegate({ ...command, worktree: true }, source, target);
+  assert.equal(duplicate.task.id, isolated.task.id);
+  assert.equal(f.calls.length, count);
+  const shared = await f.journal.delegate(command, source, target);
+  assert.notEqual(shared.task.id, isolated.task.id);
+  assert.equal((f.calls.at(-1) as { worktree?: boolean }).worktree, undefined);
+  const named = await f.journal.delegate(
+    { ...command, worktree: true, worktreeBranch: "feature/search" },
+    source,
+    target,
+  );
+  assert.equal((f.calls.at(-1) as { worktreeBranch?: string }).worktreeBranch, "feature/search");
+  const countNamed = f.calls.length;
+  const repeatedNamed = await f.journal.delegate(
+    { ...command, worktree: true, worktreeBranch: "feature/search" },
+    source,
+    target,
+  );
+  assert.equal(repeatedNamed.task.id, named.task.id);
+  assert.equal(f.calls.length, countNamed);
+  assert.notEqual(named.task.id, isolated.task.id);
+  const otherName = await f.journal.delegate(
+    { ...command, worktree: true, worktreeBranch: "feature/other" },
+    source,
+    target,
+  );
+  assert.notEqual(otherName.task.id, named.task.id);
+});

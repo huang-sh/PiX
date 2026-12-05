@@ -8,6 +8,7 @@ import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
+import { validateRouteInput } from "../../src/shared/contracts";
 
 const project = { name: "demo", path: "D:\\dev\\PiX\\test\\workspace" } as ProjectInfo;
 const macProject = { name: "demo", path: "/Users/foo/project" } as ProjectInfo;
@@ -63,7 +64,11 @@ async function clickFirstLink(
 describe("MarkdownRenderer", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    vi.mocked(window.pix!.invoke).mockReset().mockResolvedValue({});
+    vi.mocked(window.pix!.invoke)
+      .mockReset()
+      .mockImplementation(async (route, input) =>
+        route === "workspace.read" ? { path: validateRouteInput(route, input).path, name: "file", content: "" } : {},
+      );
     vi.mocked(window.pix!.copy!).mockReset().mockResolvedValue(undefined);
   });
 
@@ -452,6 +457,61 @@ describe("MarkdownRenderer", () => {
     expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "src/example.ts" });
     wrapper.unmount();
   });
+
+  it("resolves chat links in their source worktree while preserving explicit absolute destinations", async () => {
+    useSettingsStore().settings = settingsWith(true);
+    useWorkspaceStore().project = macProject;
+    const source = { session: "/sessions/one.jsonl", entryId: "branch:answer" };
+    vi.mocked(window.pix!.invoke).mockImplementation(async (route, input) => {
+      if (route === "workspace.resolvePath") {
+        const { path } = validateRouteInput(route, input);
+        return path.startsWith("/") ? path : `/worktree/${path}`;
+      }
+      return route === "workspace.read"
+        ? { path: validateRouteInput(route, input).path, name: "example.ts", content: "worktree" }
+        : {};
+    });
+    const wrapper = await mountWithLink("[relative](./src/example.ts) [absolute](/Users/foo/project/other.ts)");
+    await wrapper.setProps({ source });
+    try {
+      await clickFirstLink(wrapper);
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.resolvePath", { ...source, path: "src/example.ts" });
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "/worktree/src/example.ts" });
+      await wrapper.findAll("a")[1]!.trigger("click");
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.resolvePath", {
+        ...source,
+        path: "/Users/foo/project/other.ts",
+      });
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.read", { path: "/Users/foo/project/other.ts" });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["src/example.ts", "/"])(
+    "does not fall back to the main checkout for an unavailable source of %s",
+    async (href) => {
+      useSettingsStore().settings = settingsWith(true);
+      useWorkspaceStore().project = macProject;
+      vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
+        if (route === "workspace.resolvePath") throw new Error("Unknown source entry");
+        return {};
+      });
+      const wrapper = await mountWithLink(`[file](${href})`);
+      await wrapper.setProps({ source: { session: "/one", entryId: "missing" } });
+      try {
+        await clickFirstLink(wrapper);
+        await flushPromises();
+        expect(window.pix!.invoke).not.toHaveBeenCalledWith("workspace.read", expect.anything());
+        expect(window.pix!.invoke).not.toHaveBeenCalledWith("app.openFileLink", expect.anything());
+        expect(useWorkspaceStore().tabs).toHaveLength(0);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   it("opens file:// links under the project root as workspace files", async () => {
     useSettingsStore().settings = settingsWith(true);

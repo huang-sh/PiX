@@ -7,6 +7,28 @@ import { GIT_BRANCH_CUSTOM_TYPE } from "../../../shared/types.js";
 
 const exec = promisify(execFile);
 
+export interface GitWorktreeContext {
+  branch: string;
+  cwd: string;
+}
+
+export async function readGitWorktreeContext(cwd: string): Promise<GitWorktreeContext | null> {
+  try {
+    const { stdout } = await exec("git", ["rev-parse", "--git-dir", "--git-common-dir"], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 3000,
+    });
+    const [gitDir, commonDir] = stdout.split(/\r?\n/);
+    if (!gitDir || !commonDir || resolve(cwd, gitDir) === resolve(cwd, commonDir)) return null;
+    const head = await readGitHead(cwd);
+    return head ? { branch: head.branch, cwd } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Ask Git to resolve HEAD so all reference storage formats and symbolic refs work. */
 export async function readGitHead(cwd: string): Promise<{ branch: string; commit?: string } | null> {
   const options = { cwd, encoding: "utf8" as const, windowsHide: true, timeout: 3000 };

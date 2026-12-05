@@ -252,9 +252,17 @@ async function submitComposer(text: string, images?: PromptImage[]) {
       composerModelValue.value,
       composerThinkingValue.value,
       images,
-      props.nodeId || composerState.draft.promptOverride !== undefined
+      props.nodeId || composerState.draft.worktree || composerState.draft.promptOverride !== undefined
         ? {
             ...(props.nodeId ? { follow: false, columnId: props.nodeId } : {}),
+            ...(composerState.draft.worktree
+              ? {
+                  worktree: true,
+                  ...(composerState.draft.worktreeBranch?.trim()
+                    ? { worktreeBranch: composerState.draft.worktreeBranch.trim() }
+                    : {}),
+                }
+              : {}),
             ...(composerState.draft.promptOverride !== undefined
               ? { promptOverride: composerState.draft.promptOverride }
               : {}),
@@ -777,6 +785,7 @@ onBeforeUnmount(() => {
         <PromptComposer
           ref="composer"
           :draft-state="composerState.draft"
+          :worktree-available="Boolean(session.current?.graph)"
           :history="promptHistory"
           :runnable="composerRunnable"
           :model="composerModelValue"

@@ -4,7 +4,7 @@ import { validatePromptImages } from "./images.js";
 export const CANVAS_ACTIONS = {
   openSession: "Switch to a project session and return its new canvas context.",
   delegate:
-    "Assign project work asynchronously, including read-only investigation, to an existing target. Use taskId to continue the same work. To continue an earlier session, pass its sessionId and nodeId; a known sessionPath can substitute for sessionId. For a visible canvas target, use context. For an independent deliverable, call canvas_new_session first and then delegate with its returned context, even if another task is running. Use branch=true from a relevant settled node for related work that needs a separate branch.",
+    "Assign project work asynchronously, including read-only investigation, to an existing target. Use taskId to continue the same work. To continue an earlier session, pass its sessionId and nodeId; a known sessionPath can substitute for sessionId. For a visible canvas target, use context. For an independent deliverable, call canvas_new_session first and then delegate with its returned context, even if another task is running. Use branch=true from a relevant settled node for related work that needs a separate conversation branch. Use worktree=true for isolated project files on a new Git branch; this also works for the root of a new session. Worktrees start from HEAD and do not copy uncommitted changes.",
   tasks: "List tracked delegations, or look up the requirements and status of one taskId.",
   updateTask:
     "Change the requirements or completion mode of the same tracked task the user is updating. Cancel automatic follow-up with taskState=cancelled.",
@@ -72,6 +72,8 @@ export interface CanvasCommand {
   y?: number;
   zoom?: number;
   branch?: boolean;
+  worktree?: boolean;
+  worktreeBranch?: string;
   enabled?: boolean;
   include?: Array<"models" | "personas" | "draft" | "layout" | "queue">;
   offset?: number;
@@ -122,9 +124,10 @@ export function canvasCommand(value: unknown): CanvasCommand {
     "taskId",
     "purpose",
     "acceptance",
+    "worktreeBranch",
   ])
     if (v[key] !== undefined && typeof v[key] !== "string") throw new Error(`${key} must be a string`);
-  for (const key of ["sessionId", "sessionPath", "taskId", "purpose", "acceptance"])
+  for (const key of ["sessionId", "sessionPath", "taskId", "purpose", "acceptance", "worktreeBranch"])
     if (typeof v[key] === "string" && !v[key].trim()) throw new Error(`${key} must not be empty`);
   if (
     v.taskId !== undefined &&
@@ -163,8 +166,11 @@ export function canvasCommand(value: unknown): CanvasCommand {
   for (const key of ["x", "y", "zoom", "offset", "limit"])
     if (v[key] !== undefined && (typeof v[key] !== "number" || !Number.isFinite(v[key])))
       throw new Error(`${key} must be finite`);
-  for (const key of ["branch", "enabled"])
+  for (const key of ["branch", "enabled", "worktree"])
     if (v[key] !== undefined && typeof v[key] !== "boolean") throw new Error(`${key} must be boolean`);
+  if (v.worktree !== undefined && !["delegate", "compose", "draft", "submit", "send"].includes(v.action))
+    throw new Error("worktree is only supported for new prompts and delegations");
+  if (v.worktreeBranch !== undefined && v.worktree !== true) throw new Error("worktreeBranch requires worktree=true");
   if (v.direction !== undefined && v.direction !== "up" && v.direction !== "down")
     throw new Error("Invalid branch direction");
   if (v.offset !== undefined && (!Number.isSafeInteger(v.offset) || (v.offset as number) < 0))
@@ -254,6 +260,17 @@ const CANVAS_FIELDS = {
   y: { type: "number" },
   zoom: { type: "number", minimum: 0.25, maximum: 1.6 },
   branch: { type: "boolean" },
+  worktree: {
+    type: "boolean",
+    description:
+      "Create a new Git branch in an isolated worktree for this task. Starts from the target branch HEAD; uncommitted changes are not copied. Continuations reuse their existing worktree when omitted.",
+  },
+  worktreeBranch: {
+    type: "string",
+    minLength: 1,
+    description:
+      "Optional new Git branch name with worktree=true, such as feature/search. Omit for an automatic pix/<UUID> name.",
+  },
   enabled: { type: "boolean" },
   include: {
     type: "array",
@@ -271,7 +288,16 @@ interface CanvasToolInput {
   required?: readonly CanvasField[];
   target?: "node";
 }
-const promptFields = ["text", "images", "provider", "modelId", "thinkingLevel", "promptOverride"] as const;
+const promptFields = [
+  "text",
+  "images",
+  "provider",
+  "modelId",
+  "thinkingLevel",
+  "promptOverride",
+  "worktree",
+  "worktreeBranch",
+] as const;
 const runFields = ["context", "nodeId", "taskId"] as const;
 
 /** One operation, one model-facing tool, with only that operation's arguments. */
@@ -295,6 +321,8 @@ const CANVAS_TOOL_INPUTS = {
       "acceptance",
       "completion",
       "branch",
+      "worktree",
+      "worktreeBranch",
     ],
     required: ["text", "acceptance"],
   },

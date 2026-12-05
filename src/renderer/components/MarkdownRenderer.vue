@@ -9,7 +9,7 @@ import { useI18n } from "vue-i18n";
 import { useLayoutStore } from "../stores/layout";
 import { useNoticeStore } from "../stores/notice";
 import { useSettingsStore } from "../stores/settings";
-import { useWorkspaceStore } from "../stores/workspace";
+import { useWorkspaceStore, type WorkspaceFileSource } from "../stores/workspace";
 import { readCodeTypography } from "../lib/typography";
 
 // Global switch for $...$/$$...$$ math nodes; katex itself is lazy-loaded on
@@ -21,6 +21,7 @@ const props = withDefaults(
     content: string;
     customId: string;
     filePath?: string;
+    source?: WorkspaceFileSource;
     streaming?: boolean;
   }>(),
   {
@@ -41,6 +42,7 @@ const contextLink = shallowRef<{
   href: string;
   url?: string;
   project: ProjectInfo | undefined;
+  source?: WorkspaceFileSource;
   x: number;
   y: number;
 }>();
@@ -82,8 +84,8 @@ function absoluteFilePath(path: string) {
   return path.startsWith("/") || /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(path);
 }
 
-// File previews resolve relative links from the document's directory; chat
-// messages have no document path and keep their project-relative behavior.
+// File previews resolve from the document's directory; chat links resolve on
+// the host from their source entry's working directory.
 function documentHref(href: string | null | undefined) {
   if (!href || !props.filePath || href.startsWith("#") || linkUrl(href) || absoluteFilePath(fileLinkPath(href)))
     return href;
@@ -101,6 +103,7 @@ function onContentContextMenu(event: MouseEvent) {
     href,
     url: url && url.protocol !== "file:" ? url.href : undefined,
     project: workspace.project,
+    source: props.source,
     x: event.clientX,
     y: event.clientY,
   };
@@ -115,7 +118,14 @@ async function openContextLink() {
   try {
     if (link.url) await desktop.invoke("app.openExternal", { url: link.url });
     else {
-      await desktop.invoke("app.openFileLink", { href: link.href });
+      let href = link.href;
+      if (link.source) {
+        const path = resolveWorkspacePath(href, link.project?.path, true);
+        if (!path) return;
+        href = await desktop.invoke("workspace.resolvePath", { ...link.source, path });
+        if (workspace.project !== link.project) return;
+      }
+      await desktop.invoke("app.openFileLink", { href });
     }
   } catch (error) {
     if (link.url || workspace.project === link.project)
@@ -184,7 +194,7 @@ onBeforeUnmount(() => listObserver?.disconnect());
 // keep the OS path). Every other href — relative paths, file: URLs, absolute
 // filesystem paths, #anchors — renders without a target, so its default
 // action would navigate the app window itself; those resolve against the
-// document directory (or project for chat) and open as workspace files,
+// document directory or source task and open as workspace files,
 // regardless of modifiers (anchors scroll within the message).
 // What the built-in viewer cannot show — binary
 // formats — falls through to the system's default
@@ -218,7 +228,7 @@ async function onContentClick(event: MouseEvent) {
     }
   }
   const project = workspace.project;
-  let path = resolveWorkspacePath(href, project?.path);
+  let path = resolveWorkspacePath(href, project?.path, Boolean(props.source));
   // Decode after parsing so a percent-encoded colon stays in the filename.
   const suffix = /:([1-9]\d*)$/.exec(href);
   const line = suffix && Number.isSafeInteger(Number(suffix[1])) ? Number(suffix[1]) : undefined;
@@ -229,8 +239,12 @@ async function onContentClick(event: MouseEvent) {
   // up; only a link with no file behind it reports "not found". Remote
   // workspaces refuse the route and keep the notice.
   const openWithSystem = async () => {
+    if (props.source && !path) return false;
     try {
-      await desktop.invoke("app.openFileLink", { href });
+      const target =
+        props.source && path ? await desktop.invoke("workspace.resolvePath", { ...props.source, path }) : href;
+      if (workspace.project !== project) return false;
+      await desktop.invoke("app.openFileLink", { href: target });
       return true;
     } catch {
       return false;
@@ -241,23 +255,25 @@ async function onContentClick(event: MouseEvent) {
     notice.showNotice(t("links.fileNotFound", { path: href }), "warning");
     return;
   }
-  const linePath = line ? resolveWorkspacePath(href.slice(0, suffix!.index), project?.path) : null;
+  const linePath = line
+    ? resolveWorkspacePath(href.slice(0, suffix!.index), project?.path, Boolean(props.source))
+    : null;
   try {
     if (linePath && project?.path.startsWith("/") && !project.path.startsWith("//")) {
       // POSIX filenames can end in :digits. Preserve existing file links,
       // and only interpret a line suffix if the literal file is missing.
       try {
-        await workspace.openFile(path);
+        await workspace.openFile(path, undefined, props.source);
       } catch (error) {
         if (workspace.project !== project) return;
         // IPC preserves Node's message; errno names inside its path are data.
         if (!(error instanceof Error) || !/^(?:ENOENT|ENOTDIR):\s/.test(error.message)) throw error;
         path = linePath;
-        await workspace.openFile(path, line);
+        await workspace.openFile(path, line, props.source);
       }
     } else {
       path = linePath ?? path;
-      await workspace.openFile(path, linePath ? line : undefined);
+      await workspace.openFile(path, linePath ? line : undefined, props.source);
     }
     if (workspace.project === project) await layout.openTool("files");
   } catch {
@@ -270,7 +286,7 @@ async function onContentClick(event: MouseEvent) {
 // Keep project files relative for existing tabs, while preserving outside
 // absolute paths and parent references for the host to resolve. A single
 // leading-slash filename such as /README.md remains chat's project shorthand.
-function resolveWorkspacePath(href: string, root: string | undefined): string | null {
+function resolveWorkspacePath(href: string, root: string | undefined, contextual = false): string | null {
   if (!root) return null;
   const url = linkUrl(href);
   if (url && url.protocol !== "file:") return null;
@@ -278,6 +294,7 @@ function resolveWorkspacePath(href: string, root: string | undefined): string | 
   const segments = hrefSegments(normalized);
   if (!segments) return null;
   if (absoluteFilePath(normalized)) {
+    if (contextual) return !url && /^\/[^/]+$/.test(normalized) ? segments.join("/") : normalized;
     const sliced = sliceUnderRoot(segments, root);
     if (sliced) return sliced;
     if (!url && /^\/[^/]+$/.test(normalized)) return segments.join("/");

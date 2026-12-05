@@ -191,6 +191,8 @@ export const submissionActions = {
     images?: PromptImage[],
     options?: {
       forceFork?: boolean;
+      worktree?: boolean;
+      worktreeBranch?: string;
       follow?: boolean;
       columnId?: string;
       requestId?: string;
@@ -244,6 +246,8 @@ export const submissionActions = {
           images,
           ...(nodeId === null ? { requireEmptySession: true } : {}),
           ...(options?.forceFork ? { forceFork: true } : {}),
+          ...(options?.worktree ? { worktree: true } : {}),
+          ...(options?.worktree && options.worktreeBranch ? { worktreeBranch: options.worktreeBranch } : {}),
           ...(promptOverride ? { promptOverride } : {}),
         });
         if (

@@ -24,6 +24,8 @@ export function useDraftSubmit() {
     images?: PromptImage[],
     options?: {
       forceFork?: boolean;
+      worktree?: boolean;
+      worktreeBranch?: string;
       follow?: boolean;
       columnId?: string;
       requestId?: string;

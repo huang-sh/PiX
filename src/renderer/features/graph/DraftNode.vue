@@ -47,6 +47,7 @@ const { t } = useI18n();
     <PromptComposer
       class="nodrag"
       :draft-state="data.draftState"
+      worktree-available
       :runnable="data.runnable"
       :editable="data.initializing || Boolean(data.creationError)"
       :model="data.model"

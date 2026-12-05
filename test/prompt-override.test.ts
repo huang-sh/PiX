@@ -15,6 +15,7 @@ import { validateRouteInput } from "../src/shared/contracts.js";
 import { composeSystemPrompt, latestPromptOverride } from "../src/core/agent/extensions/prompt-override.js";
 import { systemPromptBuilder } from "../src/core/agent/sdk-internals.js";
 import { projectSession } from "../src/shared/session.js";
+import { GIT_WORKTREE_FAILURE_CUSTOM_TYPE, latestWorktreeCreationFailure } from "../src/shared/worktree-context.js";
 import {
   PROMPT_OVERRIDE_CUSTOM_TYPE,
   type PromptOverrideInput,
@@ -71,6 +72,78 @@ test("composeSystemPrompt composes each mode and preserves the stock sections", 
   assert.equal(
     (await composeSystemPrompt(options, custom, record({ mode: "append" }))).preamble,
     `${persona}\n\n${custom.preamble}`,
+  );
+});
+
+test("worktree XML remains in every prompt mode and escapes branch names and directories", async () => {
+  const worktree = { branch: "feature/<xml>&\"'", cwd: "/tmp/<work>&\"'" };
+  for (const forceSystemPrompt of [undefined, "A forced system prompt."]) {
+    for (const mode of [null, "append", "replace", "strict"] as const) {
+      const composed = await composeSystemPrompt(
+        { ...options, forceSystemPrompt },
+        { rules: "A custom rule." },
+        mode === null ? null : record({ mode }),
+        worktree,
+      );
+      assert.equal(composed.text.split("<git_worktree>").length, 2);
+      assert.ok(composed.text.includes("<branch>feature/&lt;xml&gt;&amp;&quot;&apos;</branch>"));
+      assert.ok(composed.text.includes("<cwd>/tmp/&lt;work&gt;&amp;&quot;&apos;</cwd>"));
+      assert.ok(!composed.text.includes(worktree.branch));
+      assert.ok(!composed.text.includes(worktree.cwd));
+    }
+  }
+});
+
+test("worktree creation errors reach every model prompt mode as escaped diagnostic XML", async () => {
+  const failure = {
+    branch: "feature/<xml>&\"'",
+    sourceCwd: "/tmp/<source>&\"'",
+    attemptedSourceCwd: "/tmp/<removed>&\"'",
+    targetPath: "/tmp/<target>&\"'",
+    revision: "a".repeat(40),
+    error: 'fatal: </git_worktree_creation_failed> & "quoted"',
+  };
+  for (const forceSystemPrompt of [undefined, "A forced system prompt."]) {
+    for (const mode of [null, "append", "replace", "strict"] as const) {
+      const composed = await composeSystemPrompt(
+        { ...options, forceSystemPrompt },
+        { rules: "A custom rule." },
+        mode === null ? null : record({ mode }),
+        null,
+        failure,
+      );
+      assert.equal(composed.text.split("<git_worktree_creation_failed>").length, 2);
+      assert.equal(composed.text.split("</git_worktree_creation_failed>").length, 2);
+      assert.ok(composed.text.includes("<requested_branch>feature/&lt;xml&gt;&amp;&quot;&apos;</requested_branch>"));
+      assert.ok(composed.text.includes("<source_cwd>/tmp/&lt;source&gt;&amp;&quot;&apos;</source_cwd>"));
+      assert.ok(
+        composed.text.includes("<attempted_source_cwd>/tmp/&lt;removed&gt;&amp;&quot;&apos;</attempted_source_cwd>"),
+      );
+      assert.ok(composed.text.includes("<target_path>/tmp/&lt;target&gt;&amp;&quot;&apos;</target_path>"));
+      assert.ok(composed.text.includes(`<source_revision>${failure.revision}</source_revision>`));
+      assert.ok(composed.text.includes("fatal: &lt;/git_worktree_creation_failed&gt; &amp; &quot;quoted&quot;"));
+      assert.ok(composed.text.includes("absolute paths for file tools"));
+      assert.ok(!composed.text.includes("This branch is already checked out"));
+    }
+  }
+});
+
+test("creation failure context follows its source cwd and ignores malformed imported metadata", () => {
+  const failure = { branch: "feature/task", sourceCwd: "/tmp/source", error: "creation failed" };
+  const entry: RawSessionEntry = {
+    id: "failure",
+    parentId: null,
+    timestamp: "2026-12-05T00:00:00Z",
+    type: "custom",
+    customType: GIT_WORKTREE_FAILURE_CUSTOM_TYPE,
+    data: failure,
+  };
+  assert.deepEqual(latestWorktreeCreationFailure([entry], failure.sourceCwd), failure);
+  assert.equal(latestWorktreeCreationFailure([entry], "/tmp/new-successful-worktree"), null);
+  assert.equal(latestWorktreeCreationFailure([{ ...entry, data: { ...failure, error: 42 } }], failure.sourceCwd), null);
+  assert.equal(
+    latestWorktreeCreationFailure([{ ...entry, data: { ...failure, targetPath: 42 } }], failure.sourceCwd),
+    null,
   );
 });
 
