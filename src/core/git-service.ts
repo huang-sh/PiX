@@ -1,11 +1,18 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { canonicalPath, pixAgentDir } from "./paths.js";
+import { pixAgentDir } from "./paths.js";
 import type { GitStatus } from "../shared/types.js";
 
 const git = promisify(execFile);
+const canonicalGitPath = (path: string) => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+};
 export interface GitWorktreePlan {
   id: string;
   branch: string;
@@ -18,7 +25,7 @@ const worktreePath = (id: string) => {
   const path = resolve(pixAgentDir(), "worktrees", id);
   let ancestor = path;
   while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
-  return resolve(canonicalPath(ancestor), relative(ancestor, path));
+  return resolve(canonicalGitPath(ancestor), relative(ancestor, path));
 };
 const inside = (root: string, path: string) => {
   const rel = relative(root, path);
@@ -113,7 +120,7 @@ export class GitService {
       read("rev-parse", "--show-toplevel"),
     ]);
     const path = worktreePath(id);
-    if (inside(canonicalPath(top), canonicalPath(path)))
+    if (inside(canonicalGitPath(top), canonicalGitPath(path)))
       throw new Error("Worktree storage must be outside the source checkout; move the PiX profile first");
     if (prefix) {
       const type = await read("cat-file", "-t", `${revision}:${prefix.replace(/\/$/, "")}`).catch(() => undefined);
@@ -121,7 +128,7 @@ export class GitService {
         throw new Error("The project directory is not present in HEAD; commit it before creating a worktree");
     }
     if ((await this.branches()).includes(branch)) throw new Error(`A branch named '${branch}' already exists`);
-    return { id, branch, commonDir: canonicalPath(resolve(root, common)), revision, prefix, path };
+    return { id, branch, commonDir: canonicalGitPath(resolve(root, common)), revision, prefix, path };
   }
   async ensureWorktree(plan: GitWorktreePlan): Promise<string> {
     const root = this.root;
@@ -147,13 +154,13 @@ export class GitService {
       (await git("git", ["-c", `safe.directory=${root}`, ...args], options)).stdout.replace(/\r?\n$/, "");
     if ((await read("check-ref-format", "--branch", plan.branch)) !== plan.branch)
       throw new Error("Invalid saved Git branch name");
-    const commonDir = canonicalPath(resolve(root, await read("rev-parse", "--git-common-dir")));
+    const commonDir = canonicalGitPath(resolve(root, await read("rev-parse", "--git-common-dir")));
     if (commonDir !== plan.commonDir) throw new Error("The saved worktree belongs to another repository");
     if ((await read("rev-parse", "--show-prefix")) !== plan.prefix)
       throw new Error("The saved worktree belongs to another project directory");
     if (plan.prefix && (await read("cat-file", "-t", `${plan.revision}:${plan.prefix.replace(/\/$/, "")}`)) !== "tree")
       throw new Error("The project directory is not present in the saved revision");
-    if (inside(canonicalPath(await read("rev-parse", "--show-toplevel")), canonicalPath(plan.path)))
+    if (inside(canonicalGitPath(await read("rev-parse", "--show-toplevel")), canonicalGitPath(plan.path)))
       throw new Error("Worktree storage must be outside the source checkout");
     const command = async (...args: string[]) =>
       (await git("git", ["--git-dir", commonDir, ...args], options)).stdout.replace(/\r?\n$/, "");
@@ -164,7 +171,7 @@ export class GitService {
         .map((record) => record.split("\0"))
         .find(
           (fields) =>
-            fields[0]?.startsWith("worktree ") && canonicalPath(fields[0].slice(9)) === canonicalPath(plan.path),
+            fields[0]?.startsWith("worktree ") && canonicalGitPath(fields[0].slice(9)) === canonicalGitPath(plan.path),
         );
       if (!registered) throw new Error("The saved worktree path is occupied by another directory");
       if (registered.includes("locked initializing"))
@@ -173,7 +180,7 @@ export class GitService {
         );
       const at = async (...args: string[]) =>
         (await git("git", ["-C", plan.path, ...args], options)).stdout.replace(/\r?\n$/, "");
-      const actualCommon = canonicalPath(resolve(plan.path, await at("rev-parse", "--git-common-dir")));
+      const actualCommon = canonicalGitPath(resolve(plan.path, await at("rev-parse", "--git-common-dir")));
       if (actualCommon !== commonDir) throw new Error("The saved worktree belongs to another repository");
       let head = "";
       try {

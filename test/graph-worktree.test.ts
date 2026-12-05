@@ -15,7 +15,6 @@ import {
 import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
 import { GraphFiles } from "../src/core/graph/graph-files.js";
 import { GitService } from "../src/core/git-service.js";
-import { canonicalPath } from "../src/core/paths.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { canvasCommand, canvasToolCommand } from "../src/shared/pixie-tools.js";
 import type { AgentControl, PromptOverrideInput } from "../src/shared/types.js";
@@ -495,7 +494,8 @@ test(
       t.skip("8.3 short names are unavailable on this volume");
       return;
     }
-    assert.equal(canonicalPath(shortCwd), longCwd);
+    const id = randomUUID();
+    assert.deepEqual(await new GitService(shortCwd).planWorktree(id), await new GitService(longCwd).planWorktree(id));
     const profile = process.env.PIX_HOME;
     process.env.PIX_HOME = shortCwd;
     try {
