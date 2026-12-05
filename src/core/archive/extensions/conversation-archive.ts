@@ -16,8 +16,8 @@ export function pixConversationArchiveExtension(host: {
     name: "conversation-archive",
     factory: (pi) => {
       let background: BackgroundArchive | undefined;
-      pi.on("session_start", (_event, context) => {
-        background?.dispose();
+      pi.on("session_start", async (_event, context) => {
+        if (background) await background.dispose();
         background = host.start(context.sessionManager.getSessionFile());
         background?.schedule();
       });
@@ -26,15 +26,15 @@ export function pixConversationArchiveExtension(host: {
       pi.on("session_compact", () => host.changed());
       pi.on("session_info_changed", () => host.changed());
       pi.on("model_select", () => host.changed());
-      pi.on("session_shutdown", () => {
-        background?.dispose();
+      pi.on("session_shutdown", async () => {
+        await background?.dispose();
         background = undefined;
       });
     },
   };
 }
 
-/** One background job per graph. Hooks only enqueue; they never await model work. */
+/** One background job per graph. Turn hooks enqueue; shutdown drains cancelled work. */
 export class BackgroundArchive {
   disposed = false;
   dirty = false;
@@ -110,8 +110,9 @@ export class BackgroundArchive {
     this.abort?.abort();
   }
 
-  dispose() {
+  async dispose() {
     this.disposed = true;
     this.cancel();
+    await this.work?.catch(() => {});
   }
 }

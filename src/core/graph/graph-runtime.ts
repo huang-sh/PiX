@@ -1645,16 +1645,15 @@ export class GraphRuntime {
     });
   }
   close(): Promise<void> {
-    this.archive?.dispose();
-    this.archive = undefined;
+    void this.archive?.dispose();
     this.stopping = true;
     for (const preparation of this.preparations.values()) preparation.abort(new Error("Session operation cancelled"));
     return this.exclusive(() => this.closeInternal());
   }
   private async closeInternal() {
-    this.archive?.dispose();
-    this.archive = undefined;
     this.stopping = true;
+    await this.archive?.dispose();
+    this.archive = undefined;
     await Promise.allSettled(
       [...this.workers.values()].map(async (worker) => {
         await worker.pi.close();

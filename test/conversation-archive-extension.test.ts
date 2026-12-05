@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BackgroundArchive } from "../src/core/archive/extensions/conversation-archive.js";
@@ -136,10 +137,12 @@ test(
   },
 );
 
-test("closing a session never waits for an abort-ignoring summary request", { timeout: 10000 }, async (t) => {
-  // Exercise the runtime close path separately from SDK unload.
+test("closing a session drains cancelled summary file work before returning", { timeout: 10000 }, async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "pix-summary-close-"));
+  const path = join(home, "summary");
+  const lockfile = createRequire(import.meta.url)("proper-lockfile");
   const runtime = new GraphRuntime(
-    tmpdir(),
+    home,
     null,
     () => {},
     async () => {},
@@ -149,23 +152,50 @@ test("closing a session never waits for an abort-ignoring summary request", { ti
     release = resolve;
   });
   let signal: AbortSignal | undefined;
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
   const background = ((runtime as any).archive = new BackgroundArchive({
     canRun: () => true,
     generate: async (current: AbortSignal) => {
       signal = current;
-      await held;
-      throw new DOMException("Aborted", "AbortError");
+      const unlock = await lockfile.lock(path, { realpath: false });
+      entered();
+      try {
+        await new Promise<void>((resolve) => current.addEventListener("abort", () => resolve(), { once: true }));
+        current.throwIfAborted();
+        throw new Error("Expected cancellation");
+      } finally {
+        await held;
+        await unlock();
+        writeFileSync(path, "cleanup complete");
+      }
     },
     onError: () => assert.fail("cancel is not an error notice"),
   }));
-  t.after(() => release());
+  t.after(async () => {
+    release();
+    await runtime.close();
+    rmSync(home, { recursive: true, force: true });
+  });
   const work = background.run();
-  await Promise.resolve();
-  await runtime.close();
+  const cancelled = assert.rejects(work, { name: "AbortError" });
+  await started;
+  assert.equal(existsSync(`${path}.lock`), true);
+  let closed = false;
+  const closing = runtime.close().then(() => {
+    closed = true;
+  });
   assert.equal(background.disposed, true);
   assert.equal(signal?.aborted, true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(closed, false, "close must wait for the cancelled job to release its files");
   release();
-  await assert.rejects(work, /Aborted/);
+  await closing;
+  await cancelled;
+  assert.equal(existsSync(`${path}.lock`), false);
+  assert.equal(readFileSync(path, "utf8"), "cleanup complete");
 });
 
 test("rapid disable/enable retains a follow-up while cancelled work is still cleaning up", async () => {
@@ -212,6 +242,6 @@ test("rapid disable/enable retains a follow-up while cancelled work is still cle
     assert.deepEqual(errors, []);
   } finally {
     release();
-    background.dispose();
+    await background.dispose();
   }
 });

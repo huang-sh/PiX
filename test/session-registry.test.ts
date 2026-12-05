@@ -466,11 +466,16 @@ async function startGatedRun(controller: MainController, faux: ReturnType<typeof
   const path = controller.current!.session.path;
   const entry = controller.registry.entry(path)!;
   let release!: () => void;
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   faux.setResponses([
     async (_context: unknown, options?: { signal?: AbortSignal }) => {
       await Promise.race([
         new Promise<void>((r) => {
           release = r;
+          started();
         }),
         new Promise<void>((r) => options?.signal?.addEventListener("abort", () => r(), { once: true })),
       ]);
@@ -480,6 +485,7 @@ async function startGatedRun(controller: MainController, faux: ReturnType<typeof
   ]);
   // A prompt invoke settles only when the whole turn does; keep it pending.
   const pending = controller.invoke("agent.control", { action: "prompt", text: "hello" }).catch(() => {});
+  await ready;
   await until(() => entry.runtime!.snapshot().graph!.runs.some((run) => run.status === "running"));
   return {
     path,

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,7 +14,7 @@ import { pixAgentDir } from "../src/core/paths.js";
 const fixture = resolve("test/fixtures/mcp-server.mjs");
 
 async function workspace(t: test.TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "pix-mcp-session-"));
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pix-mcp-session-")));
   const previousHome = process.env.PIX_HOME;
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PIX_HOME = home;
@@ -74,11 +74,9 @@ test(
         const result = [...context.messages].reverse().find((message) => message.role === "toolResult");
         assert.ok(result && result.role === "toolResult");
         assert.equal(result.isError, false);
-        assert.ok(
-          result.content.some(
-            (block) => block.type === "text" && block.text.includes("stdio reached") && block.text.includes(project),
-          ),
-        );
+        const block = result.content.find((block) => block.type === "text");
+        assert.ok(block && block.type === "text");
+        assert.deepEqual(JSON.parse(block.text), { text: "stdio reached", cwd: project });
         return fauxAssistantMessage(fauxToolCall("mcp__fixture__fail", {}), { stopReason: "toolUse" });
       },
       (context) => {
