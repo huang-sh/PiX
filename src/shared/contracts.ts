@@ -1,3 +1,4 @@
+import type { McpConfigBundle, McpConnectionTest, McpScope } from "./mcp.js";
 import type { BootstrapData, DeployedWorkspace } from "./desktop-routes.js";
 import type { HostConnectionState } from "./host-protocol.js";
 import type { ProjectMemoryIndex } from "./pixie-prompt.js";
@@ -686,6 +687,25 @@ export const desktopRoutes = {
     path: str(v.path, "path"),
     ...(v.projectId === undefined ? {} : { projectId: str(v.projectId, "projectId") }),
   })),
+  "mcp.get": remoteRoute<undefined, McpConfigBundle>()("forward", "app", empty),
+  "mcp.save": remoteRoute<{ scope: McpScope; text: string; revision: string | null }, McpConfigBundle>()(
+    "forward",
+    "app",
+    (v) => {
+      const text = str(v.text, "text");
+      if (new TextEncoder().encode(text).length > 256 * 1024) throw new Error("MCP config exceeds 256 KiB");
+      return {
+        scope: oneOf(v.scope, ["global", "project"], "Invalid MCP config scope"),
+        text,
+        revision: v.revision === null ? null : str(v.revision, "revision"),
+      };
+    },
+  ),
+  "mcp.test": remoteRoute<{ name: string }, McpConnectionTest>()("forward", "app", (v) => ({
+    name: str(v.name, "name"),
+  })),
+  "mcp.login": remoteRoute<{ name: string }, { ok: true }>()("forward", "app", (v) => ({ name: str(v.name, "name") })),
+  "mcp.logout": remoteRoute<{ name: string }, { ok: true }>()("forward", "app", (v) => ({ name: str(v.name, "name") })),
   "settings.get": remoteRoute<undefined, SettingsBundle>()("forward", "app", empty),
   "settings.reset": remoteRoute<{ scope: SettingsScope }, SettingsBundle>()("forward", "app", (v) => ({
     scope: settingsScope(v.scope),

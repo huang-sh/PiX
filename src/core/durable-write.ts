@@ -11,9 +11,9 @@ const renameRetryDelays = [10, 20, 50, 100, 200, 400];
 const retryCell = new Int32Array(new SharedArrayBuffer(4));
 
 /** Same-directory replacement; never truncate the sole good copy. */
-export function durableWrite(file: string, text: string) {
+export function durableWrite(file: string, text: string, mode?: number) {
   const temp = `${file}.${randomUUID()}.tmp`;
-  const fd = openSync(temp, "wx");
+  const fd = openSync(temp, "wx", mode);
   try {
     writeFileSync(fd, text);
     fsyncSync(fd);

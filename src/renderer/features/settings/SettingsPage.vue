@@ -14,6 +14,7 @@ import {
   Palette,
   Puzzle,
   RefreshCw,
+  Plug,
   SlidersHorizontal,
   Sparkles,
   Terminal,
@@ -30,6 +31,7 @@ import ExtensionInspector from "./ExtensionInspector.vue";
 import ModelInspector from "./ModelInspector.vue";
 import ModelsPanel from "./ModelsPanel.vue";
 import PixiePanel from "./PixiePanel.vue";
+import McpPanel from "./McpPanel.vue";
 import RemotePanel from "./RemotePanel.vue";
 import SettingsRowsPanel from "./SettingsRowsPanel.vue";
 import SkillsPanel from "./SkillsPanel.vue";
@@ -144,6 +146,7 @@ const categoryMap = computed<Record<string, CategoryEntry>>(() => ({
   usage: ["usage", t("settings.categories.usage"), ChartColumn],
   agent: ["agent", t("settings.categories.agent"), Bot],
   tools: ["tools", t("settings.categories.tools"), Wrench],
+  mcp: ["mcp", t("settings.categories.mcp"), Plug],
   skills: ["skills", t("settings.categories.skills"), Sparkles],
   pixie: ["pixie", t("settings.categories.pixie"), Wand2],
   extensions: ["extensions", t("settings.categories.extensions"), Puzzle],
@@ -155,7 +158,7 @@ const categoryMap = computed<Record<string, CategoryEntry>>(() => ({
 
 const categoryGroups = computed(() => [
   { id: "application", items: ["general", "appearance", "shortcuts"].map((id) => categoryMap.value[id]!) },
-  { id: "workflow", items: ["models", "agent", "tools", "skills", "pixie"].map((id) => categoryMap.value[id]!) },
+  { id: "workflow", items: ["models", "agent", "tools", "mcp", "skills", "pixie"].map((id) => categoryMap.value[id]!) },
   { id: "workspace", items: ["sessions", "usage", "extensions"].map((id) => categoryMap.value[id]!) },
   { id: "system", items: ["shell", "remote", "experimental", "about"].map((id) => categoryMap.value[id]!) },
 ]);
@@ -355,6 +358,7 @@ watch(
         v-show="layout.settingsCategory === 'shortcuts'"
       />
       <ModelsPanel v-if="layout.settingsCategory === 'models'" />
+      <McpPanel v-else-if="layout.settingsCategory === 'mcp'" />
       <SkillsPanel v-else-if="layout.settingsCategory === 'skills'" />
       <PixiePanel v-else-if="layout.settingsCategory === 'pixie'" :highlighted-path="highlightedPath" />
       <UsageSettingsPanel v-else-if="layout.settingsCategory === 'usage'" :highlighted-path="highlightedPath" />

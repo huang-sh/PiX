@@ -1,3 +1,5 @@
+import { McpSettings } from "../agent/mcp-settings.js";
+import { loginMcpServer, logoutMcpServer, testMcpConnection } from "../agent/sdk-internals.js";
 import type { RouteHandlers } from "../../shared/contracts.js";
 import { projectId, type SettingsBundle } from "../../shared/types.js";
 import type { UsageFilters, UsageRange } from "../../shared/usage.js";
@@ -11,6 +13,8 @@ export function createSettingsRoutes(
   view: Pick<
     MainController,
     | "current"
+    | "dialogs"
+    | "platform"
     | "files"
     | "host"
     | "library"
@@ -87,7 +91,53 @@ export function createSettingsRoutes(
     // The client applies the reply to its current view, which may have moved during the write.
     return view.project === project ? bundle : (view.remotePool?.viewedSettings() ?? view.settings.bundle());
   };
+  const mcpSettings = () => new McpSettings(view.project?.path ?? null);
   return {
+    "mcp.get": () => mcpSettings().get(),
+    "mcp.save": (v) => mcpSettings().save(v),
+    "mcp.test": async (v) => {
+      const options = await mcpSettings().connectionOptions(v.name);
+      return testMcpConnection({
+        ...options,
+        providerToken: async (provider) => (await (await view.projectRuntime.modelRuntime()).getAuth(provider))?.auth,
+      });
+    },
+    "mcp.login": async (v) => {
+      const options = await mcpSettings().connectionOptions(v.name);
+      if (options.entry.config.enabled === false) throw new Error("Enable the MCP server before signing in");
+      const owner = {};
+      let authorizationUrl = "";
+      const signal = AbortSignal.timeout(120_000);
+      try {
+        await loginMcpServer({
+          ...options,
+          signal,
+          showAuthorizationUrl: (url) => {
+            authorizationUrl = url.href;
+            void view.platform.openExternal(url.href).catch((error) => debugLog("mcp: open sign-in URL", error));
+          },
+          promptForRedirectUrl: (callbackSignal) =>
+            view.dialogs.request(
+              owner,
+              {
+                kind: "oauth",
+                source: v.name,
+                title: `Sign in to MCP server "${v.name}"`,
+                message: authorizationUrl,
+                placeholder: "http://127.0.0.1:.../callback?code=...",
+              },
+              { signal: AbortSignal.any([signal, callbackSignal]) },
+            ),
+        });
+        return { ok: true };
+      } finally {
+        view.dialogs.cancel(owner);
+      }
+    },
+    "mcp.logout": async (v) => {
+      await logoutMcpServer(await mcpSettings().connectionOptions(v.name));
+      return { ok: true };
+    },
     "usage.balances": async (v) => {
       const queries = view.settings.bundle().app.usage?.balanceQueries ?? {};
       const runtime = await view.projectRuntime.modelRuntime();
