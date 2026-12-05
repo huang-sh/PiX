@@ -86,12 +86,17 @@ win:
       arch:
         - x64
 
-# Unsigned CI builds: identity null keeps electron-builder from discovering a
-# signing identity (none exists on GitHub runners) and failing the build.
 mac:
   icon: resources/icon.png
   category: public.app-category.developer-tools
-  identity: null
+  # Seal CI builds with an ad-hoc signature without a Developer ID certificate.
+  # The app remains unnotarized and requires user approval in macOS settings.
+  identity: "-"
+  # electron-builder enables the hardened runtime by default.
+  # Apply the same entitlements to the app and its helpers.
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   artifactName: PiX-${version}-${arch}.${ext}
   extraResources:
     - from: node_modules/@injaneity/pi-computer-use

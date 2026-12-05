@@ -112,7 +112,7 @@ jobs:
         # The release job creates one draft with installers from all platforms.
         run: npx electron-builder ${{ matrix.targets }} --publish never
         env:
-          # No signing identity exists on runners; keep unsigned builds explicit.
+          # Disable certificate discovery; macOS uses the explicit ad-hoc identity.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
       - name: Upload installers
