@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getSystemMessageText } from "@earendil-works/pi-ai";
 import {
   fauxAssistantMessage,
@@ -15,6 +15,7 @@ import {
 import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
 import { GraphFiles } from "../src/core/graph/graph-files.js";
 import { GitService } from "../src/core/git-service.js";
+import { canonicalPath } from "../src/core/paths.js";
 import { validateRouteInput } from "../src/shared/contracts.js";
 import { canvasCommand, canvasToolCommand } from "../src/shared/pixie-tools.js";
 import type { AgentControl, PromptOverrideInput } from "../src/shared/types.js";
@@ -27,6 +28,7 @@ async function fixture(t: test.TestContext, repository = true) {
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true }).trim();
   if (repository) {
     git("init", "--initial-branch=main");
+    git("config", "core.autocrlf", "false");
     writeFileSync(join(cwd, "tracked.txt"), "committed\n");
     git("add", "tracked.txt");
     git(
@@ -200,7 +202,7 @@ test("non-Git worktree failures start the model with the original request and fa
   assert.equal(calls, 1);
   assert.match(prompt, /<git_worktree_creation_failed>/);
   assert.match(prompt, /not a git repository/i);
-  assert.ok(prompt.includes(`<source_cwd>${cwd}</source_cwd>`));
+  assert.ok(prompt.includes(`<source_cwd>${cwd.replaceAll("\\", "/")}</source_cwd>`));
   assert.equal(runtime.snapshot().projection.nodes.find((node) => node.title === input.text)?.title, input.text);
   const ordinary = await send("ordinary task", null);
   assert.ok(!ordinary.systemPrompt.includes("<git_worktree>"));
@@ -478,6 +480,32 @@ test("worktree creation rejects a nested profile and an uncommitted project subd
   assert.equal((git("worktree", "list", "--porcelain").match(/^worktree /gm) ?? []).length, 1);
 });
 
+test(
+  "Windows short paths retain canonical identity and cannot bypass worktree profile isolation",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const { cwd, git } = await fixture(t);
+    const shortCwd = execFileSync("cmd.exe", ["/d", "/c", "for %I in (.) do @echo %~fsI"], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+    const longCwd = resolve(git("rev-parse", "--show-toplevel"));
+    if (shortCwd.toLowerCase() === longCwd.toLowerCase()) {
+      t.skip("8.3 short names are unavailable on this volume");
+      return;
+    }
+    assert.equal(canonicalPath(shortCwd), longCwd);
+    const profile = process.env.PIX_HOME;
+    process.env.PIX_HOME = shortCwd;
+    try {
+      await assert.rejects(new GitService(longCwd).planWorktree(randomUUID()), /outside the source checkout/);
+    } finally {
+      process.env.PIX_HOME = profile;
+    }
+  },
+);
+
 test("worktree creation resumes registered detached and unborn checkouts and remains idempotent", async (t) => {
   const { cwd, git } = await fixture(t);
   const service = new GitService(cwd);
@@ -632,7 +660,7 @@ test("worktree initialization does not launch from an interrupted native checkou
 
 test("profile isolation preserves significant whitespace in Git paths", async (t) => {
   const { home, git } = await fixture(t);
-  const spaced = join(home, "project ");
+  const spaced = join(home, process.platform === "win32" ? " project" : "project ");
   git("init", "--initial-branch=main", spaced);
   writeFileSync(join(spaced, "file.txt"), "fixture\n");
   git("-C", spaced, "add", ".");
@@ -708,7 +736,7 @@ test("failed checkout context persists across reopen and is omitted in a later s
   const failure = lines.find((entry) => entry.customType === GIT_WORKTREE_FAILURE_CUSTOM_TYPE)?.data;
   assert.equal(failure.sourceCwd, cwd);
   assert.equal(failure.error, "checkout could not finish");
-  assert.ok(prompt.includes(`<target_path>${failure.targetPath}</target_path>`));
+  assert.ok(prompt.includes(`<target_path>${failure.targetPath.replaceAll("\\", "/")}</target_path>`));
   assert.ok(prompt.includes(`<source_revision>${failure.revision}</source_revision>`));
   await runtime.close();
   await runtime.open(session);
@@ -808,7 +836,7 @@ test("the model can repair failed setup with real Git and absolute writes withou
     GitService.prototype.ensureWorktree = ensure;
   }
   assert.equal(attempts, 1);
-  assert.equal(source, cwd);
+  assert.equal(source, cwd.replaceAll("\\", "/"));
   assert.match(prompt, /<git_worktree_creation_failed>/);
   assert.equal(readFileSync(join(target, "recovered.txt"), "utf8"), "model recovery completed");
   assert.equal(readFileSync(join(intended, "keep.txt"), "utf8"), "preserve incomplete checkout");
@@ -852,8 +880,8 @@ test("missing historical worktree sources hand off from the existing main direct
     await idle();
     assert.equal(modelCalls, 1);
     assert.match(prompt, /<git_worktree_creation_failed>/);
-    assert.ok(prompt.includes(`<source_cwd>${cwd}</source_cwd>`));
-    assert.ok(prompt.includes(`<attempted_source_cwd>${first.cwd}</attempted_source_cwd>`));
+    assert.ok(prompt.includes(`<source_cwd>${cwd.replaceAll("\\", "/")}</source_cwd>`));
+    assert.ok(prompt.includes(`<attempted_source_cwd>${first.cwd.replaceAll("\\", "/")}</attempted_source_cwd>`));
     const node = runtime.snapshot().projection.nodes.find((node) => node.title === text)!;
     const branch = new GraphFiles(runtime.snapshot().session.path).path(node.branchId!);
     const entries = readFileSync(branch, "utf8")

@@ -42,7 +42,7 @@ export const pixieReviewSessionDirs = () => pixieSessionDirs(pixieReviewWorkspac
  */
 export const canonicalPath = (p: string) => {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return resolve(p);
   }

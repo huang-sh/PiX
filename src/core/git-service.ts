@@ -162,7 +162,10 @@ export class GitService {
       const registered = (await command("worktree", "list", "--porcelain", "-z"))
         .split("\0\0")
         .map((record) => record.split("\0"))
-        .find((fields) => fields[0] === `worktree ${plan.path}`);
+        .find(
+          (fields) =>
+            fields[0]?.startsWith("worktree ") && canonicalPath(fields[0].slice(9)) === canonicalPath(plan.path),
+        );
       if (!registered) throw new Error("The saved worktree path is occupied by another directory");
       if (registered.includes("locked initializing"))
         throw new Error(

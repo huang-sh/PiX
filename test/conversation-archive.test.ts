@@ -1134,7 +1134,7 @@ test("completed replies schedule summaries while unanswered continuations only u
     role: "assistant",
     content: [{ type: "text", text: "A now passed" }],
   };
-  const child = (f.runtime as any).child({ id: "branch", runId: "run" }) as PiRuntime;
+  const child = (f.runtime as any).child({ id: "branch", runId: "run", header: f.data.header }) as PiRuntime;
   child.emit({
     type: "agent",
     payload: { type: "entry_appended", entry: { type: "context_edit" }, branchId: "branch" },
