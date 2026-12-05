@@ -262,6 +262,7 @@ test("backend access stays inside the modules that own a domain, a UI lifecycle 
       "/features/navigator/SessionNavigator.vue",
       "/features/pixie/PixieSessionPanel.vue",
       "/features/settings/AboutPage.vue",
+      "/features/settings/McpPanel.vue",
       "/features/settings/PixiePanel.vue",
       "/features/settings/ProviderBalances.vue",
       "/features/settings/RemotePanel.vue",

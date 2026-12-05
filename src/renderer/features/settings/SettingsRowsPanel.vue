@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { useLayoutStore } from "../../stores/layout";
+import { useI18n } from "vue-i18n";
 import { useSettingsStore } from "../../stores/settings";
 import SettingRow from "./SettingRow.vue";
-import { useI18n } from "vue-i18n";
 import { useSettingsDraftContext } from "./settings-context";
 import NodeCardSettings from "./NodeCardSettings.vue";
 import AgentSettingsPanel from "./AgentSettingsPanel.vue";
 
+const { t } = useI18n();
 const layout = useLayoutStore();
 const settings = useSettingsStore();
-const { t } = useI18n();
 const { rows } = useSettingsDraftContext();
 </script>
 
@@ -36,7 +36,6 @@ const { rows } = useSettingsDraftContext();
   </div>
   <AgentSettingsPanel v-else-if="layout.settingsCategory === 'agent'" />
   <section v-else class="settings-card">
-    <p v-if="layout.settingsCategory === 'tools'" class="settings-hint">{{ t("settings.mcpHint") }}</p>
     <SettingRow
       v-for="row in rows"
       :key="`${row.scope}:${row.path}`"

@@ -2,9 +2,43 @@ import { acceptDomainUpdate } from "./registry";
 
 export const en = {
   settings: {
+    mcp: {
+      description:
+        "Connect external MCP servers to give agents tools and resources. Configuration and credentials stay on the session host.",
+      scope: "Configuration scope",
+      config: "MCP configuration JSON",
+      refresh: "Reload from disk",
+      save: "Save configuration",
+      discard: "Discard edits",
+      loading: "Loading MCP configuration…",
+      applyHint:
+        "Changes apply to new sessions. Run /reload in an existing session, then /mcp to check its connections.",
+      saved: "Configuration saved. Start a new session or run /reload to apply it.",
+      example: "Configuration example",
+      exampleHint:
+        "Replace the example URL with your server. Add, remove or disable entries under mcpServers. Set enabled to false to disable a server. Project entries override global entries with the same name.",
+      servers: "Configured servers",
+      empty: "No servers configured. Add a stdio command or an HTTP URL in the editor above.",
+      testHint:
+        "Connection tests use the saved configuration and close when finished. They do not show a running session's connection state.",
+      test: "Test connection",
+      testing: "Testing…",
+      signIn: "Sign in",
+      signOut: "Sign out",
+      disabled: "Disabled",
+      tools: "Available tools",
+      toolCount: "{n} tools",
+      signedIn: "Signed in. Running sessions use the credentials on their next connection or /mcp reconnect.",
+      signedOut:
+        "Stored credentials removed. Run /mcp logout in running sessions to close their authenticated connections.",
+      results: {
+        connected: "Connection succeeded",
+        "needs-auth": "Sign-in required",
+        failed: "Connection failed",
+        disabled: "Server is disabled",
+      },
+    },
     preferences: "Preferences",
-    mcpHint:
-      "MCP: edit ~/.pix/agent/mcp.json or the trusted project's .pi/mcp.json on the session host. Use /reload, then /mcp to check status, sign in or reconnect.",
     back: "Back to workbench",
     resizeNav: "Resize settings sidebar",
     saving: "Saving…",
@@ -23,6 +57,7 @@ export const en = {
       sessions: "Conversation summaries, session directory, and auto-compaction.",
       agent: "System prompts, personas, message queue, and retry policy.",
       tools: "Default tools, Codemode access, images, and skill commands.",
+      mcp: "External tools, MCP server configuration, and sign-in.",
       shell: "Shell binary, command prefix, external editor, and proxy.",
       remote: "Credential deployment and connected remote workspaces.",
       experimental: "Preview capabilities that may change in future releases.",
@@ -351,6 +386,7 @@ export const en = {
       usage: "Usage",
       agent: "Agent",
       tools: "Tools & images",
+      mcp: "MCP servers",
       skills: "Skills",
       pixie: "Pixie",
       extensions: "Extensions",
@@ -645,8 +681,33 @@ export const en = {
 
 export const zhCN: typeof en = {
   settings: {
-    mcpHint:
-      "MCP：在会话所在主机编辑 ~/.pix/agent/mcp.json 或已信任项目的 .pi/mcp.json。运行 /reload 后，用 /mcp 查看状态、登录或重连。",
+    mcp: {
+      description: "接入外部 MCP 服务，让 Agent 使用其工具和资源。配置和凭据保留在会话所在主机。",
+      scope: "配置范围",
+      config: "MCP 配置 JSON",
+      refresh: "从磁盘重新加载",
+      save: "保存配置",
+      discard: "放弃修改",
+      loading: "正在加载 MCP 配置…",
+      applyHint: "修改对新会话生效。已有会话请执行 /reload，再用 /mcp 查看连接。",
+      saved: "配置已保存。新建会话或执行 /reload 后生效。",
+      example: "配置示例",
+      exampleHint:
+        "将示例地址替换为实际服务地址。在 mcpServers 中添加、移除或禁用服务。设置 enabled 为 false 可禁用服务。同名项目配置覆盖全局配置。",
+      servers: "已配置服务",
+      empty: "尚未配置服务。请在上方编辑器中添加 stdio 命令或 HTTP 地址。",
+      testHint: "连接测试使用已保存的配置，结束后关闭连接。测试结果不代表运行中会话的连接状态。",
+      test: "测试连接",
+      testing: "正在测试…",
+      signIn: "登录",
+      signOut: "退出登录",
+      disabled: "已禁用",
+      tools: "可用工具",
+      toolCount: "{n} 个工具",
+      signedIn: "已登录。运行中的会话将在下次连接或执行 /mcp reconnect 时使用新凭据。",
+      signedOut: "已移除保存的凭据。请在运行中的会话执行 /mcp logout，关闭其已认证连接。",
+      results: { connected: "连接成功", "needs-auth": "需要登录", failed: "连接失败", disabled: "服务已禁用" },
+    },
     preferences: "偏好设置",
     back: "返回工作台",
     resizeNav: "调整设置侧栏宽度",
@@ -661,6 +722,7 @@ export const zhCN: typeof en = {
       system: "系统与高级",
     },
     categoryDescriptions: {
+      mcp: "外部工具、MCP 服务配置与登录。",
       general: "界面语言、启动恢复、交互行为与电源策略。",
       appearance: "主题配色、界面密度、画布点阵与节点卡片信息。",
       sessions: "会话摘要、存储目录与上下文自动压缩。",
@@ -980,6 +1042,7 @@ export const zhCN: typeof en = {
       usage: "用量",
       agent: "Agent",
       tools: "工具与图片",
+      mcp: "MCP 服务",
       skills: "技能",
       pixie: "精灵",
       extensions: "扩展",

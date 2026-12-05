@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import type { McpConnectionTest } from "../../shared/mcp.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Tool } from "@earendil-works/pi-ai";
 import type {
@@ -6,6 +8,9 @@ import type {
   ContextEditEntry,
   DefaultProjectTrust,
   LoadExtensionsResult,
+  LoadedMcpConfig,
+  McpServerConfig,
+  McpServerEntry,
   ProjectTrustContext,
   ProjectTrustStore,
   SessionEntry,
@@ -165,4 +170,120 @@ export function systemPromptBuilder(): Promise<{
   buildSystemPrompt(input: BuildSystemPromptOptions): string;
 }> {
   return internal("./core/system-prompt.js");
+}
+
+/** Native MCP parsing and validation, shared with the session extension. */
+export async function mcpConfigSdk(): Promise<{
+  loadMcpConfig(options: { agentDir: string; cwd: string; projectTrusted: boolean }): LoadedMcpConfig;
+  validateMcpServerConfig(name: string, raw: unknown): McpServerConfig | string;
+}> {
+  const [config, servers] = await Promise.all([
+    internal("./extensions/mcp/config.js"),
+    internal("./core/mcp-servers.js"),
+  ]);
+  return { loadMcpConfig: config.loadMcpConfig, validateMcpServerConfig: servers.validateMcpServerConfig };
+}
+
+interface McpConnectionOptions {
+  agentDir: string;
+  cwd: string;
+  entry: McpServerEntry;
+  providerToken?: (provider: string) => Promise<string | undefined>;
+}
+
+async function mcpConnection(options: McpConnectionOptions) {
+  const [runtime, storage] = await Promise.all([
+    internal("./extensions/mcp/runtime.js"),
+    internal("./core/auth-storage.js"),
+  ]);
+  const credentials = new runtime.McpOAuthCredentialStore(
+    new storage.FileAuthStorageBackend(join(options.agentDir, "mcp-auth.json")),
+    options.agentDir,
+  );
+  const connection = new runtime.McpServerConnection({
+    ...options,
+    credentials,
+    createTransport: runtime.createDefaultTransport,
+    onTools: () => {},
+  });
+  return { runtime, credentials, connection };
+}
+
+/** A disposable connection test; live sessions keep their own connections. */
+export async function testMcpConnection(options: McpConnectionOptions): Promise<McpConnectionTest> {
+  if (options.entry.config.enabled === false) return { kind: "disabled" };
+  const { connection } = await mcpConnection(options);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    void connection.close();
+  }, 15_000);
+  try {
+    await connection.getClient();
+    return {
+      kind: "connected",
+      tools: connection.tools.map((tool: { name: string; description?: string }) => ({
+        name: tool.name,
+        description: tool.description ?? "",
+      })),
+      resources: connection.hasResources,
+    };
+  } catch (error) {
+    return {
+      kind: connection.state === "needs-auth" ? "needs-auth" : "failed",
+      message: timedOut
+        ? "MCP connection test timed out after 15 seconds"
+        : (connection.error ?? (error instanceof Error ? error.message : String(error))),
+    };
+  } finally {
+    clearTimeout(timer);
+    await connection.close();
+  }
+}
+
+/** OAuth uses the same private credential store as the session's MCP extension. */
+export async function loginMcpServer(
+  options: McpConnectionOptions & {
+    signal: AbortSignal;
+    showAuthorizationUrl(url: URL): void;
+    promptForRedirectUrl(signal: AbortSignal): Promise<string | undefined>;
+  },
+): Promise<void> {
+  const { runtime, credentials, connection } = await mcpConnection(options);
+  try {
+    if (!connection.oauthUrl) throw new Error("This MCP server does not use OAuth");
+    // The server may advertise its authorization metadata only in its 401 challenge.
+    const stop = () => void connection.close();
+    const timer = setTimeout(stop, 15_000);
+    options.signal.addEventListener("abort", stop, { once: true });
+    try {
+      await connection.getClient().catch(() => {});
+    } finally {
+      clearTimeout(timer);
+      options.signal.removeEventListener("abort", stop);
+    }
+    await runtime.signInMcpServer({
+      serverUrl: connection.oauthUrl,
+      store: credentials.forServer(options.entry.name, connection.oauthUrl),
+      settings: connection.oauthSettings(),
+      challenge: connection.challenge,
+      signal: options.signal,
+      prompt: {
+        showAuthorizationUrl: options.showAuthorizationUrl,
+        promptForRedirectUrl: options.promptForRedirectUrl,
+      },
+    });
+  } finally {
+    await connection.close();
+  }
+}
+
+export async function logoutMcpServer(options: McpConnectionOptions): Promise<void> {
+  const { credentials, connection } = await mcpConnection(options);
+  try {
+    if (!connection.oauthUrl) throw new Error("This MCP server does not use OAuth");
+    credentials.remove(options.entry.name, connection.oauthUrl);
+  } finally {
+    await connection.close();
+  }
 }

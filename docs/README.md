@@ -13,6 +13,7 @@ in Chinese.
 | [conversation-archive.md](conversation-archive.md) | The summary archive: its process, layout, scheduling and usage ledger                                                   |
 | [builtin-skills.md](builtin-skills.md)             | How bundled skills ship, resolve and stay read-only                                                                     |
 | [provider-balances.md](provider-balances.md)       | Provider balance queries, caching and the Usage tab                                                                     |
+| [mcp.md](mcp.md)                                   | Configure MCP servers, test connections, sign in, and use tools in local or remote sessions                             |
 | [cli.md](cli.md) 中文                              | The `pix` CLI, the shared host and command registration                                                                 |
 | [parallel-sessions.md](parallel-sessions.md) 中文  | Branches that keep running in parallel, their queues and export                                                         |
 | [file-changes.md](file-changes.md)                 | Per-turn file change cards                                                                                              |
