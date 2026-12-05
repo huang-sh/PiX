@@ -4,7 +4,7 @@ import type { DesktopRoute } from "./types.js";
 
 // Installers compare protocol and product version so outdated hosts are upgraded.
 export const PIX_REMOTE_PROTOCOL = 25;
-export const PIX_HOST_VERSION = "0.1.0";
+export const PIX_HOST_VERSION = "0.1.1";
 
 const hostRoutes = ["host.activity", "host.shutdown"] as const;
 export type ProjectRoute = RemoteDesktopRoute | (typeof hostRoutes)[number];
