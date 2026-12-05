@@ -96,7 +96,15 @@ it("submits new sibling branches through promptAt and returns their real node ID
     });
     return current;
   });
-  await execute({ action: "compose", nodeId: "turn:root", direction: "up", text: "first branch" });
+  await execute({
+    action: "compose",
+    nodeId: "turn:root",
+    direction: "up",
+    text: "first branch",
+    worktree: true,
+    worktreeBranch: "feature/search",
+  });
+  expect((await inspect()).draft).toMatchObject({ worktree: true, worktreeBranch: "feature/search" });
   const first = await execute({ action: "submit" });
   expect(first.result).toEqual({ submitted: true, nodeId: "turn:new1" });
   const second = await execute({
@@ -112,6 +120,8 @@ it("submits new sibling branches through promptAt and returns their real node ID
     .mock.calls.filter(([route, input]: any) => route === "agent.control" && input.action === "promptAt");
   expect(calls.map(([, input]: any) => input.nodeId)).toEqual(["turn:root", "turn:root"]);
   expect((calls[0]![1] as any).requestId).not.toBe((calls[1]![1] as any).requestId);
+  expect(calls[0]![1]).toMatchObject({ worktree: true, worktreeBranch: "feature/search" });
+  expect(calls[1]![1]).not.toHaveProperty("worktreeBranch");
   expect((calls[1]![1] as any).images).toEqual([{ type: "image", mimeType: "image/png", data: "aGVsbG8=" }]);
 });
 

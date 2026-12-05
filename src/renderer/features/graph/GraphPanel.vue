@@ -1277,9 +1277,15 @@ async function submitDraft(text: string, images?: PromptImage[]) {
     draftModel.value,
     draftThinking.value ?? inheritThinking(draftParent.value),
     images,
-    requestId || targetDraft.promptOverride !== undefined
+    requestId || targetDraft.worktree || targetDraft.promptOverride !== undefined
       ? {
           ...(requestId ? { requestId, ...(order ? { forceFork: true } : {}) } : {}),
+          ...(targetDraft.worktree
+            ? {
+                worktree: true,
+                ...(targetDraft.worktreeBranch?.trim() ? { worktreeBranch: targetDraft.worktreeBranch.trim() } : {}),
+              }
+            : {}),
           ...(targetDraft.promptOverride !== undefined ? { promptOverride: targetDraft.promptOverride } : {}),
         }
       : undefined,

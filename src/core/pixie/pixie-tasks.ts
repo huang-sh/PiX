@@ -134,6 +134,8 @@ function delegationKey(command: CanvasCommand, sourceId: string, project: string
         command.modelId,
         command.thinkingLevel,
         command.branch ?? false,
+        ...(command.worktree ? ["worktree"] : []),
+        ...(command.worktreeBranch ? ["worktreeBranch", command.worktreeBranch] : []),
         ...(command.completion === "notify" ? ["notify"] : []),
       ]),
     )
@@ -514,6 +516,8 @@ export class PixieTasks {
           modelId: command.modelId,
           thinkingLevel: command.thinkingLevel,
           forceFork: command.branch,
+          ...(command.worktree ? { worktree: true } : {}),
+          ...(command.worktreeBranch ? { worktreeBranch: command.worktreeBranch } : {}),
         });
       } catch (failure) {
         const pending = this.tasks.get(id);

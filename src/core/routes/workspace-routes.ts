@@ -36,6 +36,12 @@ export function createWorkspaceRoutes(
     "workspace.read": async (v) => {
       return view.workspace.read(v.path);
     },
+    "workspace.resolvePath": async (v) => {
+      const runtime = view.activeEntry()?.runtime;
+      if (!runtime) throw new Error("No Pi session open");
+      if (runtime.snapshot().session.path !== v.session) throw new Error("Session changed; reopen the file link");
+      return runtime.resolveEntryPath(v.entryId, v.path);
+    },
     "workspace.write": async (v) => {
       return view.workspace.write(v.path, v.content);
     },

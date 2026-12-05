@@ -44,7 +44,40 @@ For independent work, Pixie creates an empty Canvas session with
 Separate deliverables get separate Canvas sessions even if another task in the
 same Pixie conversation is still running. Continuations use `taskId` or
 `sessionId`/`sessionPath` with `nodeId` for archived work. Related work that
-needs its own branch starts from a settled node with `branch: true`.
+needs its own branch starts from a settled node with `branch: true`. Use
+`worktree: true` with `canvas_delegate` to give a task its own Git branch and
+working directory. The Canvas draft and chat composer expose the same option
+in the **Branch** menu beside the attachment button. Enable **New Git worktree**
+and enter a **Git branch name**, or leave
+the name empty for automatic naming. Pixie accepts the same name through
+`worktreeBranch`, for example `worktree: true, worktreeBranch: "feature/search"`.
+Each worktree starts from its source branch's HEAD;
+uncommitted changes stay in the source directory. New worktree directories live
+under the PiX profile in `.pix/agent/worktrees/<branch-id>`, outside the source checkout,
+and use the supplied Git branch name or `pix/<branch-id>`. Continuations and ordinary forks
+reuse their branch's working directory; requesting another worktree creates
+another isolated directory. Task completion and Canvas deletion retain these
+files. Use Git's worktree commands to inspect or remove them when finished.
+Existing worktrees keep their recorded directory. Opening a task's changed file or
+relative file link uses the working directory of its source session entry.
+The project file tree and Git picker address the project checkout.
+Worktree creation records its intended directory, branch, and source commit before
+changing Git state. Duplicate admissions of the same request keep that creation identity.
+If automatic worktree creation fails, PiX starts the task in its source directory
+and supplies a `<git_worktree_creation_failed>` system-prompt section with the
+requested branch, known target path and commit, and Git error. The model inspects
+the current state and handles setup before changing project files. Its tools keep
+their source working directory, so it uses absolute file paths and an explicit
+directory in shell commands after creating or finding the intended worktree.
+If the source directory is missing, PiX chooses an available project directory
+and records the original path as `attempted_source_cwd`.
+The failure metadata persists with the conversation and appears in prompt previews.
+Task agents receive a `<git_worktree>` system-prompt section with their current
+Git branch and working directory. It refreshes for each new prompt, including
+after reopening a session or renaming the branch.
+Exporting a branch as a standalone session exports its conversation. Continuing
+that exported session uses the current project's directory. Continue the original
+task or session to keep working in its worktree.
 `canvas_follow_up` queues details for the same running task. Pixie uses
 `canvas_steer` when the user explicitly asks to redirect that task immediately.
 

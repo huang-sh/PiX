@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CornerDownRight,
   FileText,
+  GitBranch,
   ListEnd,
   Paperclip,
   Pencil,
@@ -24,6 +25,10 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  PopoverContent,
+  PopoverPortal,
+  PopoverRoot,
+  PopoverTrigger,
 } from "reka-ui";
 import { getActivePinia } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
@@ -61,6 +66,7 @@ import SlashMenu from "./SlashMenu.vue";
 const props = defineProps<{
   draftState?: ComposerDraft;
   runnable: boolean;
+  worktreeAvailable?: boolean;
   editable?: boolean;
   model: RuntimeModel | null;
   thinkingLevel: string;
@@ -106,6 +112,12 @@ const runCommand = useRunCommand();
 const ime = createImeGuard();
 const local = reactive<ComposerDraft>({ text: "", images: [], busy: false, readingImages: false, error: "" });
 const state = computed(() => props.draftState ?? local);
+const worktreeOpen = ref(false);
+const worktreeTitle = computed(() =>
+  state.value.worktree
+    ? `${t("draft.worktree")}: ${state.value.worktreeBranch?.trim() || t("draft.worktreeBranchAutomatic")}`
+    : t("draft.worktreeOptions"),
+);
 const queueEdit = computed({
   get: () => state.value.queueEdit,
   set: (value) => {
@@ -135,6 +147,7 @@ const busy = computed({
   },
 });
 const editor = ref<HTMLTextAreaElement>();
+const composer = ref<HTMLDivElement>();
 const imagePicker = ref<HTMLInputElement>();
 const images = computed({
   get: () => state.value.images,
@@ -256,6 +269,9 @@ async function submit() {
     if (delivered) {
       target.error = "";
       delete target.promptOverride;
+      delete target.worktree;
+      delete target.worktreeBranch;
+      if (state.value === target) worktreeOpen.value = false;
     } else {
       target.text = text;
       target.images = attachments;
@@ -651,7 +667,7 @@ defineExpose({ focus: focusEditor });
         </button>
       </div>
     </form>
-    <div class="prompt-composer">
+    <div ref="composer" class="prompt-composer">
       <slot name="header" />
       <input
         ref="imagePicker"
@@ -744,6 +760,50 @@ defineExpose({ focus: focusEditor });
         >
           <Paperclip :size="16" />
         </button>
+        <PopoverRoot v-if="worktreeAvailable && !running" v-model:open="worktreeOpen">
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="node-footer-select composer-worktree-trigger nodrag nowheel"
+              :class="{ 'worktree-active': state.worktree }"
+              :disabled="!runnable || busy"
+              :title="worktreeTitle"
+              :aria-label="t('draft.worktreeOptions')"
+            >
+              <GitBranch :size="13" />
+              <span>{{ t("draft.branch") }}</span>
+            </button>
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverContent
+              as-child
+              :reference="composer"
+              side="bottom"
+              align="start"
+              :side-offset="8"
+              :collision-padding="12"
+              :aria-label="t('draft.worktreeOptions')"
+            >
+              <div class="menu-content composer-worktree-popover nodrag nowheel">
+                <p class="composer-worktree-title">{{ t("draft.worktreeOptions") }}</p>
+                <label class="composer-worktree">
+                  <input v-model="state.worktree" type="checkbox" :disabled="!runnable || busy" />
+                  <span>{{ t("draft.worktree") }}</span>
+                </label>
+                <label v-if="state.worktree" class="composer-worktree-name">
+                  <span>{{ t("draft.worktreeBranch") }}</span>
+                  <input
+                    v-model="state.worktreeBranch"
+                    class="composer-worktree-branch"
+                    type="text"
+                    :disabled="!runnable || busy"
+                    :placeholder="t('draft.worktreeBranchPlaceholder')"
+                  />
+                </label>
+              </div>
+            </PopoverContent>
+          </PopoverPortal>
+        </PopoverRoot>
         <div class="composer-settings">
           <DropdownMenuRoot :modal="false">
             <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing || !modelOptions.length">
@@ -915,6 +975,65 @@ defineExpose({ focus: focusEditor });
 </template>
 
 <style scoped>
+.composer-worktree-trigger {
+  flex: none;
+  gap: 4px;
+  color: var(--muted);
+}
+.composer-worktree-trigger > svg {
+  margin: 0;
+}
+.composer-worktree-trigger.worktree-active {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.composer-worktree-trigger.worktree-active > span {
+  color: inherit;
+}
+.composer-worktree-popover {
+  width: min(292px, calc(100vw - 24px));
+  max-width: var(--reka-popover-content-available-width);
+  max-height: var(--reka-popover-content-available-height);
+  padding: 12px;
+}
+.composer-worktree-title {
+  margin: 0 0 10px;
+  color: var(--text);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+.composer-worktree {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+.composer-worktree input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.composer-worktree-name {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+.composer-worktree-branch {
+  min-width: 0;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
 .prompt-composer textarea {
   width: 100%;
   min-height: 92px;
@@ -1051,8 +1170,14 @@ defineExpose({ focus: focusEditor });
   align-items: center;
   gap: 2px;
   min-width: 0;
+  flex: 1;
+  justify-content: flex-end;
   height: 26px;
   margin-left: auto;
+}
+.composer-settings .node-persona-select {
+  flex: 0 1 auto;
+  min-width: 28px;
 }
 .composer-queue {
   max-height: 160px;

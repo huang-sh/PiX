@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { withoutToolLabels } from "../../../shared/session";
+import { userEntryOf, withoutToolLabels } from "../../../shared/session";
 import { Brain, ChevronRight, LoaderCircle, Terminal } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { BranchMessage } from "../../../shared/types";
@@ -122,7 +122,11 @@ const { t } = useI18n();
               </div>
             </details>
             <div v-else-if="message.text || message.images?.length" class="process-item assistant">
-              <MarkdownRenderer :content="message.text" :custom-id="message.entryId" />
+              <MarkdownRenderer
+                :content="message.text"
+                :custom-id="message.entryId"
+                :source="sessionPath ? { session: sessionPath, entryId: message.entryId } : undefined"
+              />
               <MessageImages :images="message.images" />
               <div class="message-actions">
                 <ContextStatus :status="message.contextStatus" />
@@ -154,7 +158,11 @@ const { t } = useI18n();
         class="branch-message assistant"
         :class="turn.running || turn.terminal.isError ? 'progress-response' : 'final-response'"
       >
-        <MarkdownRenderer :content="turn.terminal.text" :custom-id="turn.terminal.entryId" />
+        <MarkdownRenderer
+          :content="turn.terminal.text"
+          :custom-id="turn.terminal.entryId"
+          :source="sessionPath ? { session: sessionPath, entryId: turn.terminal.entryId } : undefined"
+        />
         <MessageImages :images="turn.terminal.images" />
         <div class="message-actions">
           <ContextStatus :status="turn.terminal.contextStatus" />
@@ -166,6 +174,7 @@ const { t } = useI18n();
         v-if="!turn.running && turn.fileChanges?.length && sessionPath"
         :changes="turn.fileChanges"
         :session-path="sessionPath"
+        :entry-id="turn.user?.entryId ?? userEntryOf(turn.id)"
       />
       <CompactionBubble
         v-for="(compaction, index) in turn.trailingCompactions"

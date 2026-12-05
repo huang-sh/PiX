@@ -30,6 +30,7 @@ import { debugLog } from "../debug-log.js";
 import { projectSession, promptDisplayTextMap, turnNodeId, userEntryOf, windowEntries } from "../../shared/session.js";
 import type { GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
+import type { GitWorktreePlan } from "../git-service.js";
 import {
   encodeSession,
   parseStrict,
@@ -49,6 +50,7 @@ export interface GraphRequestReceipt {
   kind?: "steer" | "followUp";
   branchId?: string;
   runId?: string;
+  worktreePlan?: GitWorktreePlan;
   result?: Pick<GraphRequestStatus, "nodeId" | "leafId" | "error">;
 }
 type LiveRequest = Pick<GraphRequestStatus, "nodeId" | "leafId"> & { status: "queued" | "running" | "idle" };

@@ -1,7 +1,10 @@
 import { refreshesSessionSnapshot } from "../session/agent-event-forwarder.js";
 import { randomUUID } from "node:crypto";
+import { GitService, type GitWorktreePlan } from "../git-service.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { GIT_WORKTREE_FAILURE_CUSTOM_TYPE, type GitWorktreeCreationFailure } from "../../shared/worktree-context.js";
 import { Worker as ExportWorker } from "node:worker_threads";
 import { sessionModifiedAt } from "./graph-files.js";
 import { PiRuntime, type QueuedInput, type QueuedInputState, takeParkedSession } from "../agent/pi-runtime.js";
@@ -42,7 +45,7 @@ import type {
 } from "../../shared/types.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../../shared/types.js";
 
-type PromptAt = Extract<AgentControl, { action: "promptAt" }> & { timestamp?: string };
+type PromptAt = Extract<AgentControl, { action: "promptAt" }> & { timestamp?: string; worktreePlan?: GitWorktreePlan };
 // Internal correlation only; the public agent.control validator intentionally
 // does not accept requestId on direct prompt actions.
 type CorrelatedPrompt = Extract<AgentControl, { action: "prompt" }> & { requestId: string };
@@ -427,35 +430,38 @@ export class GraphRuntime {
     });
   }
   private child(record: BranchRecord) {
-    const child = this.main.fork((event) => {
-      if (this.stopping) return;
-      // A worker finishing initialization updates its branch inside this graph;
-      // its private session file must never become the client's current view.
-      if (event.type === "sessions") {
-        const worker = this.workers.get(record.id);
-        if (worker?.pi.runtime) {
-          worker.snapshot = worker.pi.snapshot();
-          this.notify();
-        }
-        return;
-      }
-      try {
-        this.publish(event);
-      } catch (e) {
-        debugLog("graph-runtime: worker event emit", e);
-      }
-      if (event.type === "agent" && refreshesSessionSnapshot(event.payload.type)) {
-        const worker = this.workers.get(record.id);
-        if (worker?.pi.runtime) {
-          try {
+    const child = this.main.fork(
+      (event) => {
+        if (this.stopping) return;
+        // A worker finishing initialization updates its branch inside this graph;
+        // its private session file must never become the client's current view.
+        if (event.type === "sessions") {
+          const worker = this.workers.get(record.id);
+          if (worker?.pi.runtime) {
             worker.snapshot = worker.pi.snapshot();
             this.notify();
-          } catch (e) {
-            debugLog("graph-runtime: worker snapshot refresh", e);
+          }
+          return;
+        }
+        try {
+          this.publish(event);
+        } catch (e) {
+          debugLog("graph-runtime: worker event emit", e);
+        }
+        if (event.type === "agent" && refreshesSessionSnapshot(event.payload.type)) {
+          const worker = this.workers.get(record.id);
+          if (worker?.pi.runtime) {
+            try {
+              worker.snapshot = worker.pi.snapshot();
+              this.notify();
+            } catch (e) {
+              debugLog("graph-runtime: worker snapshot refresh", e);
+            }
           }
         }
-      }
-    });
+      },
+      typeof record.header.cwd === "string" ? record.header.cwd : this.main.cwd,
+    );
     child.onQueuedInput = (message, state) => this.saveQueuedInput(record.id, message, state);
     child.eventScope = { graphId: this.graph!.main, branchId: record.id, runId: record.runId };
     return child;
@@ -514,6 +520,13 @@ export class GraphRuntime {
   }
   entryById(id: string): RawSessionEntry | undefined {
     return (this.graph ? this.snapshotCache.entriesById.get(id) : undefined) ?? this.main.entryById(id);
+  }
+  resolveEntryPath(entryId: string, path: string): string {
+    if (!this.entryById(entryId)) throw new Error("The source session entry is unavailable");
+    const owner = this.graph?.records.get(entryId.slice(0, entryId.indexOf(":")));
+    const cwd = typeof owner?.header.cwd === "string" ? owner.header.cwd : this.main.cwd;
+    if (!cwd) throw new Error("The source working directory is unavailable");
+    return resolve(cwd, path);
   }
   private requestEvidence(pi: PiRuntime, projection: SessionProjection, requestId: string, record?: BranchRecord) {
     const canonical = (id: string) => (record ? this.graph!.canonical(record, id) : id);
@@ -1039,7 +1052,17 @@ export class GraphRuntime {
     if (this.writeFailure) throw new Error(this.writeFailure);
     const graph = this.graph;
     const duplicate = [...graph.records.values()].find((r) => r.requestId === input.requestId);
-    if (duplicate) return this.snapshot();
+    if (duplicate) {
+      if (!input.worktree) return this.snapshot();
+      this.hydrate(duplicate);
+      if (!this.workers.has(duplicate.id))
+        this.workers.set(duplicate.id, {
+          pi: this.child(duplicate),
+          snapshot: this.fileSnapshot(duplicate, graph.readBranch(duplicate)),
+        });
+      delete duplicate.error;
+      return this.launchBranch(duplicate, input, undefined, this.state().thinkingLevel);
+    }
     const rejectAdmission = (error: string): never => {
       this.persist(() => graph.saveRequest({ requestId: input.requestId, state: "rejected", result: { error } }));
       throw new PromptAdmissionRejected(error);
@@ -1061,6 +1084,7 @@ export class GraphRuntime {
     const root = this.main.snapshot();
     const onMain =
       !input.forceFork &&
+      !input.worktree &&
       !this.mainWork &&
       !root.runtime.isStreaming &&
       (input.nodeId === root.projection.activeNodeId ||
@@ -1138,6 +1162,7 @@ export class GraphRuntime {
     const parentEntries = this.fullEntriesOf(parentId, parent);
     if (
       !input.forceFork &&
+      !input.worktree &&
       parentRecord &&
       !parentRecord.error &&
       !this.workers.get(parentId)?.work &&
@@ -1159,6 +1184,55 @@ export class GraphRuntime {
       : null;
     if (node && !localLeaf) rejectAdmission("Branch point was not found in source session");
     const pi = await this.main.pi();
+    const branchId = input.worktreePlan?.id ?? randomUUID();
+    let cwd = typeof parentRecord?.header.cwd === "string" ? parentRecord.header.cwd : this.main.cwd;
+    let worktreeFailure: GitWorktreeCreationFailure | undefined;
+    if (input.worktree) {
+      const git = new GitService(cwd);
+      let plan = input.worktreePlan;
+      const attemptedSourceCwd = cwd ?? homedir();
+      const failure = (error: unknown): GitWorktreeCreationFailure => {
+        const available = (path: string) => {
+          try {
+            return statSync(path).isDirectory();
+          } catch {
+            return false;
+          }
+        };
+        const sourceCwd = available(attemptedSourceCwd)
+          ? attemptedSourceCwd
+          : this.main.cwd && available(this.main.cwd)
+            ? this.main.cwd
+            : homedir();
+        return {
+          branch: plan?.branch ?? input.worktreeBranch ?? `pix/${branchId}`,
+          sourceCwd,
+          ...(sourceCwd !== attemptedSourceCwd ? { attemptedSourceCwd } : {}),
+          ...(plan ? { targetPath: plan.path, revision: plan.revision } : {}),
+          error: error instanceof Error ? error.message : String(error),
+        };
+      };
+      if (!plan) {
+        try {
+          plan = await git.planWorktree(branchId, input.worktreeBranch);
+        } catch (error) {
+          worktreeFailure = failure(error);
+          cwd = worktreeFailure.sourceCwd;
+        }
+        if (plan) {
+          input = { ...input, worktreePlan: plan };
+          this.persist(() => graph.saveRequest({ ...input, state: "queued" }));
+        }
+      }
+      if (plan) {
+        try {
+          cwd = await git.ensureWorktree(plan);
+        } catch (error) {
+          worktreeFailure = failure(error);
+          cwd = worktreeFailure.sourceCwd;
+        }
+      }
+    }
     const sourceData: SessionData =
       parentId === "main"
         ? this.data(this.main)
@@ -1167,13 +1241,13 @@ export class GraphRuntime {
               type: "session",
               version: 3,
               id: parent.session.id,
-              cwd: this.main.cwd,
+              cwd,
               timestamp: parent.session.created,
             },
             entries: parentEntries,
           };
     const manager = pi.SessionManager.inMemory(
-      this.main.cwd,
+      cwd,
       undefined,
       structuredClone([sourceData.header, ...sourceData.entries]),
     );
@@ -1190,7 +1264,7 @@ export class GraphRuntime {
     const localNode =
       node && parentRecord ? { rawEntryIds: node.rawEntryIds.map((id) => localIdOf(parentRecord, id)) } : node;
     const data: SessionData = {
-      header: { ...manager.getHeader(), parentSession: parent.session.path },
+      header: { ...manager.getHeader(), cwd, parentSession: parent.session.path },
       entries: trimInterturnOverrides(copied, localNode),
     };
     const inherited: Record<string, string> = {};
@@ -1199,8 +1273,13 @@ export class GraphRuntime {
       if (!sourceIds.has(entry.id)) throw new Error("Copied history has no source identity");
       inherited[entry.id] = parentRecord ? graph.canonical(parentRecord, entry.id) : entry.id;
     }
+    if (worktreeFailure) {
+      const failed = pi.SessionManager.inMemory(cwd, undefined, structuredClone([data.header, ...data.entries]));
+      failed.appendCustomEntry(GIT_WORKTREE_FAILURE_CUSTOM_TYPE, worktreeFailure);
+      data.entries = failed.getEntries();
+    }
     const record: BranchRecord = {
-      id: randomUUID(),
+      id: branchId,
       parentId,
       forkEntryId: node?.leafEntryId ?? "",
       requestId: input.requestId,

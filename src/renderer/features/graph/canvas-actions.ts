@@ -108,6 +108,8 @@ export function createCanvasActions(view: CanvasView) {
       model: draft.model ? { provider: draft.model.provider, id: draft.model.id } : draft.model,
       thinkingLevel: draft.thinkingLevel,
       promptOverride: draft.state.promptOverride,
+      worktree: draft.state.worktree ?? false,
+      worktreeBranch: draft.state.worktreeBranch,
     };
   }
   function inspect(command: CanvasCommand) {
@@ -220,6 +222,8 @@ export function createCanvasActions(view: CanvasView) {
         throw new Error("Choose an existing persona from inspect");
       draft.state.promptOverride = command.promptOverride;
     }
+    if (command.worktree !== undefined) draft.state.worktree = command.worktree;
+    if (command.worktreeBranch !== undefined) draft.state.worktreeBranch = command.worktreeBranch;
     if (command.text !== undefined) draft.state.text = command.text;
     if (command.images !== undefined) draft.state.images = command.images;
     view.rebuild();

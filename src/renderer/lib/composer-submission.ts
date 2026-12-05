@@ -6,6 +6,8 @@ export interface ComposerDraft {
   text: string;
   images: PromptImage[];
   files?: PromptFile[];
+  worktree?: boolean;
+  worktreeBranch?: string;
   busy: boolean;
   readingImages: boolean;
   error: string;

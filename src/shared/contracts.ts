@@ -352,10 +352,13 @@ const controlInputs = {
     const requestId = str(v.requestId, "requestId")!;
     if (!/^[a-zA-Z0-9-]{1,100}$/.test(requestId)) throw new Error("Invalid request ID");
     const images = v.images === undefined ? undefined : validatePromptImages(v.images);
+    if (v.worktreeBranch !== undefined && v.worktree !== true) throw new Error("worktreeBranch requires worktree=true");
     return {
       requestId,
       nodeId: v.nodeId === null ? null : str(v.nodeId, "nodeId"),
       ...(v.forceFork !== undefined ? { forceFork: booleanField(v.forceFork, "forceFork") } : {}),
+      ...(v.worktree !== undefined ? { worktree: booleanField(v.worktree, "worktree") } : {}),
+      ...(v.worktreeBranch !== undefined ? { worktreeBranch: str(v.worktreeBranch, "worktreeBranch") } : {}),
       ...(v.requireEmptySession !== undefined
         ? { requireEmptySession: booleanField(v.requireEmptySession, "requireEmptySession") }
         : {}),
@@ -806,6 +809,11 @@ export const desktopRoutes = {
   "workspace.directories": remoteRoute<{ path: string }, DirectoryListing>()("forward", "app", pathInput),
   "workspace.open": remoteRoute<{ path: string }, { path: string }>()("forward", "app", pathInput),
   "workspace.read": remoteRoute<{ path: string }, FileDocument>()("forward", "project", pathInput),
+  "workspace.resolvePath": remoteRoute<{ session: string; entryId: string; path: string }, string>()(
+    "forward",
+    "project",
+    (v) => ({ session: str(v.session, "session"), entryId: str(v.entryId, "entryId"), path: str(v.path, "path") }),
+  ),
   "workspace.tree": remoteRoute<{ path?: string } | undefined, FileNode[]>()("forward", "project", (v) => ({
     path: str(v.path, "path", true) ?? "",
   })),

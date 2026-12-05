@@ -2,6 +2,9 @@ import { defineStore } from "pinia";
 import type { DesktopEvent, FileDocument, FileNode, GitStatus, ProjectInfo, SessionSnapshot } from "../../shared/types";
 import { desktop } from "../api";
 import type { FileChange } from "../../shared/file-changes";
+import type { ValidatedInput } from "../../shared/contracts";
+
+export type WorkspaceFileSource = Pick<ValidatedInput<"workspace.resolvePath">, "session" | "entryId">;
 
 export interface WorkspaceTab {
   id: string;
@@ -169,18 +172,28 @@ export const useWorkspaceStore = defineStore("workspace", {
         this.gitSwitching = false;
       }
     },
-    async openFile(path: string, line?: number) {
+    async openFile(path: string, line?: number, source?: WorkspaceFileSource) {
+      const project = this.project;
+      if (source) {
+        path = await desktop.invoke("workspace.resolvePath", { ...source, path });
+        if (this.project !== project) return;
+      }
       const old = this.tabs.find((tab) => tab.kind === "file" && tab.path === path);
       if (old) {
         old.line = line;
         this.activeTab = old.id;
         return;
       }
-      const project = this.project;
       const document = await desktop.invoke("workspace.read", { path });
       if (this.project !== project) return;
+      const existing = this.tabs.find((tab) => tab.kind === "file" && tab.document?.path === document.path);
+      if (existing) {
+        existing.line = line;
+        this.activeTab = existing.id;
+        return;
+      }
       const tab: WorkspaceTab = {
-        id: `file:${path}`,
+        id: `file:${document.path}`,
         kind: "file",
         title: document.name,
         path,
