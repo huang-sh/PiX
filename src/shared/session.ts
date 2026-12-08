@@ -380,6 +380,12 @@ export const turnNodeId = (userEntry: string) => `turn:${userEntry}`;
 /** The entry a node id names; an id that is not a turn's passes through. */
 export const userEntryOf = (nodeId: string) => nodeId.replace(/^turn:/, "");
 export function projectSession(entries: RawSessionEntry[], leafId: string | null): SessionProjection {
+  return sessionProjectionCursor(entries, leafId).projection;
+}
+
+/** Full rebuild and append share the node and message builders. Published arrays
+ * are never mutated: a consumer can keep an earlier snapshot across appends. */
+export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: string | null) {
   const byId = new Map(entries.map((e) => [e.id, e]));
   const entryOrder = new Map(entries.map((entry, index) => [entry.id, index]));
   const promptDisplays = promptDisplayState(entries);
@@ -520,7 +526,7 @@ export function projectSession(entries: RawSessionEntry[], leafId: string | null
     ownedEntries.set(targetId, group);
   }
   const users = entries.filter((e) => e.type === "message" && role(e) === "user");
-  const nodes: GraphNode[] = users.map((e) => {
+  const nodeFor = (e: RawSessionEntry): GraphNode => {
     const owned = ownedEntries.get(e.id) ?? [];
     const leafEntryId = owned.at(-1)?.id ?? e.id;
     const finalAssistantReply = owned.filter((x) => x.type === "message" && role(x) === "assistant").at(-1);
@@ -555,7 +561,8 @@ export function projectSession(entries: RawSessionEntry[], leafId: string | null
       metrics: turnMetrics(owned, e),
       fileChanges: turnFileChanges(owned),
     };
-  });
+  };
+  const nodes = users.map(nodeFor);
   const edges: GraphEdge[] = nodes
     .filter((n) => n.parentId)
     .map((n) => ({
@@ -571,10 +578,11 @@ export function projectSession(entries: RawSessionEntry[], leafId: string | null
     if (t && activeBranchNodeIds.at(-1) !== t) activeBranchNodeIds.push(t);
   }
   const messages: BranchMessage[] = [];
-  for (const id of activeBranchEntryIds) {
-    const e = byId.get(id);
-    if (!e) continue;
+  const resultCalls = new Set<string>();
+  const projectMessage = (e: RawSessionEntry, messages: BranchMessage[]) => {
+    const id = e.id;
     const r = role(e);
+    if (r === "toolResult" || r === "tool") resultCalls.add(String(msg(e)?.toolCallId ?? ""));
     const o = owners.get(id);
     const turnId = o ? turnNodeId(o) : (nodes[0]?.id ?? turnNodeId(e.id));
     const durationMs = msg(e)?.durationMs;
@@ -624,7 +632,8 @@ export function projectSession(entries: RawSessionEntry[], leafId: string | null
             }
           : {}),
       });
-  }
+  };
+  for (const id of activeBranchEntryIds) projectMessage(byId.get(id)!, messages);
   // Context edits are branch-local and last-write-wins. Compaction drops the
   // older prefix (including its edits); paged history may start after that boundary.
   // Badge-only divergences from the SDK projection, tracked in #22: an off-branch
@@ -645,7 +654,7 @@ export function projectSession(entries: RawSessionEntry[], leafId: string | null
     const status = kept.has(message.entryId) ? edits.get(message.entryId) : "excluded";
     if (status) message.contextStatus = status;
   }
-  return {
+  let projection: SessionProjection = {
     nodes,
     edges,
     activeBranchNodeIds,
@@ -654,6 +663,73 @@ export function projectSession(entries: RawSessionEntry[], leafId: string | null
     leafId,
     activeNodeId: activeBranchNodeIds.at(-1) ?? nodes.at(-1)?.id ?? null,
     ...(overrideOf(leafId) !== undefined ? { activePromptOverride: overrideOf(leafId)! } : {}),
+  };
+  let closedHistory: boolean | undefined = byId.size === entries.length ? undefined : false;
+  return {
+    get projection() {
+      return projection;
+    },
+    byId,
+    append(entry: RawSessionEntry) {
+      // A branch move or a retroactive record needs the full ownership pass.
+      const priorOwner = entry.parentId && owners.get(entry.parentId);
+      const user = role(entry) === "user";
+      if (
+        !priorOwner ||
+        priorOwner !== projection.nodes.at(-1)?.userEntryId ||
+        priorOwner !== context(entry.parentId).owner ||
+        projection.activeNodeId !== turnNodeId(priorOwner) ||
+        entry.parentId !== projection.leafId ||
+        byId.has(entry.id) ||
+        entry.type !== "message" ||
+        (user && (nodes.length < 2 || promptDisplays.markerIds.size))
+      )
+        return false;
+      closedHistory ??= [...byId.values()].every(
+        (e) =>
+          (!e.parentId || byId.has(e.parentId)) &&
+          (e.type !== "context_edit" || byId.has(String(e.targetId))) &&
+          (e.type !== "compaction" || byId.has(String(e.firstKeptEntryId))),
+      );
+      if (!closedHistory) return false;
+      const content = msg(entry)?.content;
+      if (Array.isArray(content)) {
+        const calls = content.map(rec).filter((call) => call?.type === "toolCall" && typeof call.id === "string");
+        // A later call can supply (or replace) the input of an earlier tool result.
+        if (calls.some((call) => resultCalls.has(String(call?.id)))) return false;
+        for (const call of calls) if (call) toolInputs.set(String(call.id), toolInput(call.arguments));
+      }
+      byId.set(entry.id, entry);
+      const owner = user ? entry.id : priorOwner;
+      owners.set(entry.id, owner);
+      if (user) ownedEntries.set(owner, [entry]);
+      else ownedEntries.get(owner)!.push(entry);
+      const node = nodeFor(byId.get(owner)!);
+      const tail: BranchMessage[] = [];
+      projectMessage(entry, tail);
+      const nextNodes = projection.nodes.slice();
+      if (user) nextNodes.push(node);
+      else nextNodes[nextNodes.length - 1] = node;
+      projection = {
+        ...projection,
+        nodes: nextNodes,
+        ...(user
+          ? {
+              edges: projection.edges.concat({
+                id: `${node.parentId}->${node.id}`,
+                source: node.parentId!,
+                target: node.id,
+              }),
+              activeNodeId: node.id,
+              activeBranchNodeIds: projection.activeBranchNodeIds.concat(node.id),
+            }
+          : {}),
+        activeBranchEntryIds: projection.activeBranchEntryIds.concat(entry.id),
+        messages: projection.messages.concat(tail),
+        leafId: entry.id,
+      };
+      return true;
+    },
   };
 }
 export function entryAnchorForNode(p: SessionProjection, nodeId: string) {
@@ -682,13 +758,13 @@ const wireEntries = new WeakMap<RawSessionEntry, { entry: RawSessionEntry; bytes
 /** The wire copy of one entry, with its serialized size: snapshots recount the
  * window on every notify, and re-stringifying a megabyte tool result each
  * time would dominate them. */
-function wireEntry(entry: RawSessionEntry): { entry: RawSessionEntry; bytes: number } {
-  const cached = wireEntries.get(entry);
+function wireEntry(entry: RawSessionEntry, cache: typeof wireEntries): { entry: RawSessionEntry; bytes: number } {
+  const cached = cache.get(entry);
   if (cached) return cached;
   const details = (entry.message as { details?: unknown } | undefined)?.details;
   if (!details || typeof details !== "object" || Array.isArray(details)) {
     const whole = { entry, bytes: JSON.stringify(entry).length };
-    wireEntries.set(entry, whole);
+    cache.set(entry, whole);
     return whole;
   }
   let changed = false;
@@ -714,12 +790,12 @@ function wireEntry(entry: RawSessionEntry): { entry: RawSessionEntry; bytes: num
   }
   if (!changed) {
     const whole = { entry, bytes: JSON.stringify(entry).length };
-    wireEntries.set(entry, whole);
+    cache.set(entry, whole);
     return whole;
   }
   const copy = { ...entry, message: { ...(entry.message as object), details: trimmed } } as RawSessionEntry;
   const whole = { entry: copy, bytes: JSON.stringify(copy).length };
-  wireEntries.set(entry, whole);
+  cache.set(entry, whole);
   return whole;
 }
 
@@ -739,8 +815,9 @@ export function windowEntries(
   leafId: string | null,
   limit: number,
   byteLimit = Number.POSITIVE_INFINITY,
+  index = sessionEntryIndex(entries),
+  cache = wireEntries,
 ): { entries: RawSessionEntry[]; hasEarlier: boolean } {
-  const index = sessionEntryIndex(entries);
   const path: RawSessionEntry[] = [];
   const seen = new Set<string>();
   let entry = leafId ? index.get(leafId) : entries.at(-1);
@@ -751,7 +828,7 @@ export function windowEntries(
     promptPrefix = false;
   while (entry && !seen.has(entry.id)) {
     seen.add(entry.id);
-    const shipped = wireEntry(entry);
+    const shipped = wireEntry(entry, cache);
     path.push(shipped.entry);
     bytes += shipped.bytes;
     // Pre-prompt compactions and image display markers belong with the
@@ -826,23 +903,29 @@ export function parseSessionJsonl(raw: string) {
     entries: all.filter((x) => x.type !== "session") as RawSessionEntry[],
   };
 }
+export function sessionMessageSummary(entries: RawSessionEntry[]) {
+  const name = [...entries].reverse().find((e) => e.type === "session_info")?.name;
+  const first = entries.find((e) => e.type === "message" && role(e) === "user");
+  const promptTexts = promptDisplayTextMap(entries);
+  return {
+    name: typeof name === "string" && name.trim() ? name.trim() : undefined,
+    messageCount: entries.filter((e) => e.type === "message").length,
+    firstMessage: clip(first ? sessionEntryDisplayText(first, promptTexts) : "", 120) || "(no user message)",
+  };
+}
 export function summarizeSession(
   path: string,
   header: Record<string, unknown> | null,
   entries: RawSessionEntry[],
   modified: string,
+  summary = sessionMessageSummary(entries),
 ): SessionSummary {
-  const name = [...entries].reverse().find((e) => e.type === "session_info")?.name;
-  const first = entries.find((e) => e.type === "message" && role(e) === "user");
-  const promptTexts = promptDisplayTextMap(entries);
   return {
     id: String(header?.id ?? path),
     path,
-    name: typeof name === "string" && name.trim() ? name.trim() : undefined,
+    ...summary,
     cwd: String(header?.cwd ?? ""),
     created: String(header?.timestamp ?? entries[0]?.timestamp ?? modified),
     modified,
-    messageCount: entries.filter((e) => e.type === "message").length,
-    firstMessage: clip(first ? sessionEntryDisplayText(first, promptTexts) : "", 120) || "(no user message)",
   };
 }

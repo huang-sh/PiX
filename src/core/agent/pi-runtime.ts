@@ -1,3 +1,4 @@
+import { SnapshotHistory } from "./snapshot-history.js";
 import { isCatalogControl, runCatalogControl, type CatalogAction } from "./catalog-control.js";
 import { scanSessionUsage } from "../usage/session-usage.js";
 import type { UsageRange, UsageProjectRef, UsageFilters, UsageOverview } from "../../shared/usage.js";
@@ -49,10 +50,8 @@ import {
 import type { PromptCustomization, SystemPromptPreview } from "../../shared/types.js";
 import {
   needsPromptDisplayBoundary,
-  projectSession,
   promptRecall,
   summarizeSession,
-  SNAPSHOT_TURN_LIMIT,
   SNAPSHOT_WINDOW_BYTES,
   searchGraphNodeIds,
   windowEntries,
@@ -167,16 +166,7 @@ export class PiRuntime {
   private stopStartupDialogs?: () => void;
   private controlEpoch = 0;
   private closeTask?: Promise<void>;
-  private projectionCache?: {
-    manager: any;
-    count: number;
-    leaf: string | null;
-    projection: SessionSnapshot["projection"];
-    /** The wire form of `projection`: its messages cut to the entry window.
-     * Cached with it so idle snapshots keep one stable projection identity. */
-    wire: SessionSnapshot["projection"];
-    entries: RawSessionEntry[];
-  };
+  private projectionCache?: { manager: object; history: SnapshotHistory };
   /** Standalone defaults; controller-owned sessions and graph workers share
    * their owner's accessor so background runs always see current settings. */
   promptCustomization: PromptCustomization | undefined;
@@ -893,26 +883,10 @@ export class PiRuntime {
     if (
       !this.projectionCache ||
       this.projectionCache.manager !== m ||
-      this.projectionCache.count !== entries.length ||
-      this.projectionCache.leaf !== leaf
-    ) {
-      const projection = projectSession(entries, leaf);
-      const window = windowEntries(entries, leaf, SNAPSHOT_TURN_LIMIT, SNAPSHOT_WINDOW_BYTES);
-      // Messages ride the same turn boundary as the entry window; the ids the
-      // window kept decide which of the projection's messages cross the wire.
-      const windowIds = new Set(window.entries.map((entry) => entry.id));
-      const messages = projection.messages.filter((message) => windowIds.has(message.entryId));
-      this.projectionCache = {
-        manager: m,
-        count: entries.length,
-        leaf,
-        projection,
-        wire: { ...projection, messages, ...(window.hasEarlier ? { messagesHasEarlier: true } : {}) },
-        // Compaction records ride along regardless of depth: they are small and
-        // the branch context panel resolves their summaries from the entries.
-        entries: [...window.entries, ...entries.filter((e) => e.type === "compaction" && !windowIds.has(e.id))],
-      };
-    }
+      !this.projectionCache.history.update(entries, leaf)
+    )
+      this.projectionCache = { manager: m, history: new SnapshotHistory(entries, leaf) };
+    const history = this.projectionCache.history;
     return {
       session: {
         ...summarizeSession(
@@ -920,6 +894,7 @@ export class PiRuntime {
           m.getHeader?.() ?? null,
           entries,
           sessionModifiedAt(s.sessionFile ?? "", String(entries.at(-1)?.timestamp ?? new Date().toISOString())),
+          history.summary,
         ),
         id: s.sessionId,
         name: m.getSessionName?.(),
@@ -927,8 +902,8 @@ export class PiRuntime {
       },
       // Snapshots carry a bounded window; older history arrives through
       // session.branchWindow so large sessions stop crossing the wire whole.
-      entries: this.projectionCache.entries,
-      projection: this.projectionCache.wire,
+      entries: history.entries,
+      projection: history.wire,
       runtime: this.state(),
     };
   }
