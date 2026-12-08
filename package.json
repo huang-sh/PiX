@@ -64,6 +64,9 @@
     "lint": "eslint src scripts test bin \"*.config.{ts,mjs}\"",
     "format": "prettier --write . && prettier --write .",
     "format:check": "prettier --check .",
+    "perf:corpus": "npm run build:test && node out-test/test/perf-corpus.js",
+    "perf:append": "npm run build:test && node test/manual/perf-append-baseline.mjs",
+    "perf:list": "npm run build:test && node test/manual/perf-session-list-baseline.mjs",
     "build:test": "node scripts/build-test-runtime.mjs",
     "test:node": "npm run build:test && node --test \"out-test/test/*.test.js\" test/gui-test-process.test.mjs test/gui-cdp.test.mjs"
   },
