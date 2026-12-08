@@ -6,6 +6,31 @@ import { archiveProjectDirectories } from "../archive/conversation-archive.js";
 import { matchesSessionCwd } from "../paths.js";
 import type { SessionFiles } from "../session/session-files.js";
 import type { ProjectMemoryIndex } from "../../shared/pixie-prompt.js";
+import { isPathInside } from "../agent/skill-files.js";
+
+export async function archiveReadPath(path: string): Promise<string> {
+  const marker = "/.pix/memory/";
+  const at = path.replaceAll("\\", "/").indexOf(marker);
+  if (at < 0 || !/%[\da-f]{2}/i.test(path)) return path;
+  const file = async (candidate: string) => {
+    try {
+      return (await stat(candidate)).isFile();
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR", "ENAMETOOLONG"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      return false;
+    }
+  };
+  if (await file(path)) return path;
+  const root = path.slice(0, at + marker.length);
+  let decoded: string;
+  try {
+    decoded = root + decodeURIComponent(path.slice(root.length));
+  } catch {
+    return path;
+  }
+  if (!isPathInside(root, decoded) || !(await file(decoded))) return path;
+  return isPathInside(await realpath(root), await realpath(decoded)) ? decoded : path;
+}
 
 /** Read the concrete delegation address written by the archive generator. */
 export function archiveDelegationTarget(path: string, text: string) {

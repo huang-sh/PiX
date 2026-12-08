@@ -2,6 +2,7 @@ import type { McpConfigBundle, McpConnectionTest, McpScope } from "./mcp.js";
 import type { BootstrapData, DeployedWorkspace } from "./desktop-routes.js";
 import type { HostConnectionState } from "./host-protocol.js";
 import type { ProjectMemoryIndex } from "./pixie-prompt.js";
+import { pixieReadInput, type PixieReadInput, type PixieReadResult } from "./pixie-tools.js";
 import type { ProviderBalance } from "./provider-balances.js";
 import type { UsageFilters, UsageRange, UsageOverview } from "./usage.js";
 import type {
@@ -558,6 +559,7 @@ export const desktopRoutes = {
     pinned: v.pinned === true,
   })),
   "memory.indexes": remoteRoute<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
+  "memory.read": remoteRoute<PixieReadInput, PixieReadResult>()("forward", "localProject", pixieReadInput),
   "pixie.clearHistory": route<undefined, SessionSnapshot | { cancelled: true }>()("desktop", "app", empty),
   "pixie.delete": route<{ path: string; confirmed?: boolean }, { snapshot?: SessionSnapshot } | { cancelled: true }>()(
     "desktop",

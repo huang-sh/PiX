@@ -160,6 +160,13 @@ test(
     const inherited = await send("inherited isolated directory", continued.node.id, { forceFork: true });
     assertWorktreePrompt(inherited);
     assert.equal(inherited.cwd, first.cwd);
+    assert.notEqual(inherited.node.branchId, first.node.branchId, "forking starts another logical agent");
+    const repaired = await send("repair on original developer", continued.node.id);
+    assert.equal(repaired.node.branchId, first.node.branchId, "verification does not take over development");
+    assert.equal(repaired.cwd, first.cwd);
+    const rechecked = await send("verify repaired result", repaired.node.id, { forceFork: true });
+    assert.notEqual(rechecked.node.branchId, inherited.node.branchId, "reverification uses a new agent");
+    assert.notEqual(rechecked.node.branchId, first.node.branchId);
     const sessionPath = runtime.snapshot().session.path;
     await runtime.open(sessionPath);
     const reopened = await send("continued after reopen", second.node.id);

@@ -14,8 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { getCurrentSystemPrompt, getCurrentTools, type Message, type Tool } from "@earendil-works/pi-ai";
-import { SessionManager, type FileEntry } from "@earendil-works/pi-coding-agent";
-import { PixieRpc, type PixiePlatform } from "../src/core/pixie/pixie-rpc.js";
+import { SessionManager, createReadTool, type FileEntry } from "@earendil-works/pi-coding-agent";
+import { PixieRpc, type PixiePlatform, type PixieWorkerOptions, type RpcLine } from "../src/core/pixie/pixie-rpc.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
@@ -25,7 +25,13 @@ import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js
 import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
-import { CANVAS_ACTIONS, PIXIE_READ_TOOL } from "../src/shared/pixie-tools.js";
+import { readProjectFile } from "../src/core/agent/pi-sdk.js";
+import {
+  CANVAS_ACTIONS,
+  PIXIE_READ_TOOL,
+  type PixieReadInput,
+  type PixieReadResult,
+} from "../src/shared/pixie-tools.js";
 
 // Real subprocess/SDK coverage: all providers, credentials, settings and project
 // resources are temporary. No prompt or request reaches an external provider.
@@ -75,7 +81,7 @@ function fixture(
       model: { provider: string; id: string };
       thinkingLevel: string;
     }>;
-  const start = () =>
+  const start = (options: PixieWorkerOptions = { noSkills: true, noPromptTemplates: true }) =>
     rpc.start(
       cwd,
       {
@@ -84,7 +90,7 @@ function fixture(
         PI_OFFLINE: "1",
         HOME: home,
       },
-      { noSkills: true, noPromptTemplates: true },
+      options,
     );
   const project = (path = cwd) => {
     const marker = join(path, "executed");
@@ -139,6 +145,457 @@ test("concurrent Pixie stops wait for the worker and its pipes to close", async 
   assert.equal(closed, true);
   await stopping;
 });
+
+for (const host of ["ssh:offline", "wsl:Ubuntu"]) {
+  test(
+    `ordinary skills and companion files stay local for ${host}, including completion after restart`,
+    { timeout: 45_000 },
+    async (t) => {
+      const remoteReads: PixieReadInput[] = [];
+      const f = fixture(
+        t,
+        {},
+        `
+      faux.setResponses(Array.from({ length: 40 }, () => context => {
+        const last = context.messages.at(-1);
+        const text = typeof last.content === "string" ? last.content : last.content.map(part => part.text ?? "").join("");
+        if (text.includes("Delegated task results for this conversation.")) {
+          if (!getCurrentTools(context.messages).some(tool => tool.name === "read"))
+            throw new Error("Completion cannot read skill instructions");
+          return fauxAssistantMessage(fauxToolCall("read", { path: process.env.PI_CODING_AGENT_DIR + "/skills/custom-guide/verification.md" }), { stopReason: "toolUse" });
+        }
+        if (last.role === "user")
+          return fauxAssistantMessage(fauxToolCall("read", JSON.parse(text)), { stopReason: "toolUse" });
+        return fauxAssistantMessage("Read complete.");
+      }));
+    `,
+        {
+          projectContext: async () => ({ cwd: "/remote/project", host, memory: "No index" }),
+          readFile: async (input) => {
+            remoteReads.push(input);
+            return { content: [{ type: "text", text: "REMOTE-CONTENT" }], details: {} };
+          },
+        },
+      );
+      const guide = join(f.agentDir, "skills", "custom-guide");
+      const override = join(f.agentDir, "skills", "poteto-mode");
+      for (const path of [guide, override]) mkdirSync(path, { recursive: true });
+      writeFileSync(
+        join(guide, "SKILL.md"),
+        "---\nname: custom-guide\ndescription: Project instructions.\n---\nLocal guide\n",
+      );
+      writeFileSync(join(guide, "verification.md"), "Local verification instructions\n");
+      writeFileSync(
+        join(override, "SKILL.md"),
+        "---\nname: poteto-mode\ndescription: User override.\n---\nUser poteto-mode override\n",
+      );
+      const settle = () =>
+        new Promise<void>((resolve) => {
+          const off = f.rpc.onEvent((event) => {
+            if (event.type === "agent_settled") {
+              off();
+              resolve();
+            }
+          });
+        });
+      const read = async (path: string) => {
+        const settled = settle();
+        await f.rpc.request({ type: "prompt", message: JSON.stringify({ path }) });
+        await settled;
+      };
+      const options = { noPromptTemplates: true };
+      await f.start(options);
+      await read("~/.pix/agent/skills/custom-guide/SKILL.md");
+      await read(join(override, "SKILL.md"));
+      const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+      const initial = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+      const prompt = getCurrentSystemPrompt(
+        initial.entries.flatMap((entry) =>
+          entry.type === "message" && entry.message.role === "system" ? [entry.message] : [],
+        ),
+      );
+      assert.ok(prompt.includes(join(guide, "SKILL.md")));
+      assert.ok(prompt.includes(join(override, "SKILL.md")), "user skill overrides the built-in through the SDK");
+      const entry = prompt.split("<skill>").find((entry) => entry.includes("<name>poteto-mode</name>"));
+      assert.ok(prompt.includes("<available_skills>"));
+      assert.ok(entry?.includes("<description>User override.</description>"));
+      assert.ok(
+        entry?.includes(`<location>${join(override, "SKILL.md")}</location>`),
+        "the SDK's skill catalog supplies the effective override location",
+      );
+      await f.rpc.stop();
+      await f.start(options);
+      await f.rpc.request({ type: "switch_session", sessionPath: sessionFile });
+      const settled = settle();
+      await f.rpc.request({
+        type: "pixie.task.event",
+        events: ["task:1"],
+        content: JSON.stringify([{ task: { id: "task", state: "settled" }, report: "Development completed" }]),
+      });
+      await settled;
+      await read("/remote/project/report.md");
+      const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+      const results = entries.flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "read"
+          ? [entry.message]
+          : [],
+      );
+      assert.equal(results.length, 4);
+      assert.ok(
+        results.every((result) => !result.isError),
+        JSON.stringify(results),
+      );
+      const contents = results.map((result) =>
+        result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+      );
+      assert.match(contents[0]!, /Local guide/);
+      assert.match(contents[1]!, /User poteto-mode override/);
+      assert.match(contents[2]!, /Local verification instructions/);
+      assert.equal(contents[3], "REMOTE-CONTENT");
+      assert.deepEqual(remoteReads, [{ path: "/remote/project/report.md" }]);
+      await f.rpc.stop();
+      await f.start();
+      await f.rpc.request({ type: "new_session" });
+      await read(join(guide, "SKILL.md"));
+      assert.equal(remoteReads.length, 2, "noSkills removes local skill routing as well as discovery");
+      const disabled = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+      const disabledPrompt = getCurrentSystemPrompt(
+        disabled.entries.flatMap((entry) =>
+          entry.type === "message" && entry.message.role === "system" ? [entry.message] : [],
+        ),
+      );
+      assert.ok(!disabledPrompt.includes(join(guide, "SKILL.md")));
+      assert.ok(!disabledPrompt.includes(join(override, "SKILL.md")));
+    },
+  );
+}
+
+test(
+  "legacy conversations discover skills and recover their matching remote host without a custom entry field",
+  { timeout: 30_000 },
+  async (t) => {
+    const remoteReads: PixieReadInput[] = [];
+    let projectCwd = "/remote/project";
+    const f = fixture(
+      t,
+      {},
+      `
+    faux.setResponses(Array.from({length: 20}, () => context => {
+      const last = context.messages.at(-1);
+      const text = typeof last.content === "string" ? last.content : last.content.map(p => p.text ?? "").join("");
+      if (text.includes("Delegated task results for this conversation.")) {
+        const skill = getCurrentSystemPrompt(context.messages).split("<skill>").find(s => s.includes("<name>poteto-mode</name>"));
+        const path = skill?.split("<location>")[1]?.split("</location>")[0];
+        if (!path) throw new Error("Restored conversation cannot locate poteto-mode through the SDK catalog");
+        return fauxAssistantMessage(fauxToolCall("read", {path}), {stopReason:"toolUse"});
+      }
+      if (last.role === "user") return fauxAssistantMessage(fauxToolCall("read", JSON.parse(text)), {stopReason:"toolUse"});
+      return fauxAssistantMessage("Read complete.");
+    }));`,
+      {
+        projectContext: async () => ({ cwd: projectCwd, host: "ssh:legacy", memory: "Original project index" }),
+        readFile: async (input) => {
+          remoteReads.push(input);
+          return { content: [{ type: "text", text: "REMOTE-LEGACY-RECORD" }], details: {} };
+        },
+      },
+    );
+    const turn = async (message: RpcLine) => {
+      const settled = new Promise<void>((resolve) => {
+        const off = f.rpc.onEvent((event) => {
+          if (event.type === "agent_settled") {
+            off();
+            resolve();
+          }
+        });
+      });
+      await f.rpc.request(message);
+      await settled;
+    };
+    await f.start({ noPromptTemplates: true });
+    await turn({ type: "prompt", message: JSON.stringify({ path: "/remote/project/first.md" }) });
+    const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+    await f.rpc.stop();
+    const rows = readFileSync(sessionFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as FileEntry);
+    let downgraded = false;
+    for (const row of rows)
+      if (row.type === "message" && row.message.role === "system" && row.message.sections) {
+        delete row.message.sections.skills;
+        delete row.message.sections.project_host;
+        downgraded = true;
+      }
+    assert.ok(downgraded, "fixture must contain a recorded SDK system prompt");
+    writeFileSync(sessionFile, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+    await f.start({ noPromptTemplates: true });
+    await f.rpc.request({ type: "switch_session", sessionPath: sessionFile });
+    await turn({
+      type: "pixie.task.event",
+      events: ["legacy:1"],
+      content: JSON.stringify([{ task: { id: "legacy" }, report: "Code work completed" }]),
+    });
+    await turn({ type: "prompt", message: JSON.stringify({ path: "/remote/project/restored.md" }) });
+    assert.deepEqual(
+      remoteReads.map((read) => read.path),
+      ["/remote/project/first.md", "/remote/project/restored.md"],
+    );
+    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    const results = entries.flatMap((e) =>
+      e.type === "message" && e.message.role === "toolResult" ? [e.message] : [],
+    );
+    assert.equal(results.length, 3);
+    assert.ok(
+      results.every((result) => !result.isError),
+      JSON.stringify(results),
+    );
+    assert.match(JSON.stringify(results[1]!.content), /# Poteto mode/);
+    await f.rpc.stop();
+    projectCwd = "/other/project";
+    await f.start({ noPromptTemplates: true });
+    await f.rpc.request({ type: "switch_session", sessionPath: sessionFile });
+    await turn({ type: "prompt", message: JSON.stringify({ path: "/remote/project/private.md" }) });
+    assert.equal(remoteReads.length, 2, "a mismatched project must not receive the restored conversation's reads");
+    const blocked = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    const failure = blocked.entries
+      .flatMap((e) => (e.type === "message" && e.message.role === "toolResult" ? [e.message] : []))
+      .at(-1);
+    assert.ok(failure?.isError);
+    assert.match(JSON.stringify(failure.content), /original project/);
+  },
+);
+
+test(
+  "local Pixie reads URL-encoded memory links using the same archive handling as project hosts",
+  { timeout: 20_000 },
+  async (t) => {
+    const f = fixture(
+      t,
+      {},
+      `faux.setResponses(Array.from({length: 4}, () => context => {
+    const last = context.messages.at(-1);
+    if (last.role !== "user") return fauxAssistantMessage("Read complete.");
+    const path = typeof last.content === "string" ? last.content : last.content.map(p => p.text ?? "").join("");
+    return fauxAssistantMessage(fauxToolCall("read", {path}), {stopReason:"toolUse"});
+  }));`,
+    );
+    const memory = join(f.home, "project", ".pix", "memory");
+    mkdirSync(join(memory, "中文 空格"), { recursive: true });
+    writeFileSync(join(memory, "中文 空格", "index.md"), "REAL-LOCAL-ARCHIVE");
+    await f.start();
+    const settled = new Promise<void>((resolve) => {
+      const off = f.rpc.onEvent((event) => {
+        if (event.type === "agent_settled") {
+          off();
+          resolve();
+        }
+      });
+    });
+    await f.rpc.request({ type: "prompt", message: join(memory, encodeURIComponent("中文 空格"), "index.md") });
+    await settled;
+    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    const result = entries
+      .flatMap((e) => (e.type === "message" && e.message.role === "toolResult" ? [e.message] : []))
+      .at(-1);
+    assert.ok(result && !result.isError, JSON.stringify(result));
+    assert.match(JSON.stringify(result.content), /REAL-LOCAL-ARCHIVE/);
+  },
+);
+
+for (const host of ["local", "ssh:jsonl", "wsl:Ubuntu"]) {
+  test(
+    `read_jsonl reads original messages on ${host} through the native tool and owning host`,
+    { timeout: 20_000 },
+    async (t) => {
+      const remoteReads: PixieReadInput[] = [];
+      const f = fixture(
+        t,
+        {},
+        `faux.setResponses(Array.from({length: 4}, () => context => {
+      const last = context.messages.at(-1);
+      if (last.role !== "user") return fauxAssistantMessage("Read complete.");
+      const path = typeof last.content === "string" ? last.content : last.content.map(p => p.text ?? "").join("");
+      return fauxAssistantMessage(fauxToolCall("read_jsonl", {path,entryId:"answer"}), {stopReason:"toolUse"});
+    }));`,
+        {
+          projectContext: async () => ({ host, cwd: "/project", memory: "available" }),
+          readFile: async (input) => {
+            remoteReads.push(input);
+            return readProjectFile(f.cwd, input);
+          },
+        },
+      );
+      const path = join(f.home, "original.jsonl");
+      writeFileSync(
+        path,
+        [
+          { type: "session", id: "s", version: 3 },
+          {
+            type: "message",
+            id: "answer",
+            parentId: null,
+            timestamp: new Date().toISOString(),
+            message: {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "OMITTED-THINKING".repeat(5000) },
+                { type: "text", text: "EXACT-ORIGINAL-QUOTE" },
+              ],
+            },
+          },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join("\n") + "\n",
+      );
+      await f.start();
+      const settled = new Promise<void>((resolve) => {
+        const off = f.rpc.onEvent((event) => {
+          if (event.type === "agent_settled") {
+            off();
+            resolve();
+          }
+        });
+      });
+      await f.rpc.request({ type: "prompt", message: path });
+      await settled;
+      const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+      const result = entries
+        .flatMap((e) => (e.type === "message" && e.message.role === "toolResult" ? [e.message] : []))
+        .at(-1);
+      assert.ok(result && !result.isError, JSON.stringify(result));
+      assert.equal(result.toolName, "read_jsonl");
+      assert.ok(result.content[0]?.type === "text");
+      assert.equal(JSON.parse(result.content[0].text).lookup.status, "found");
+      assert.match(JSON.stringify(result.content), /EXACT-ORIGINAL-QUOTE/);
+      assert.doesNotMatch(JSON.stringify(result.content), /OMITTED-THINKING/);
+      assert.deepEqual(remoteReads, host === "local" ? [] : [{ path, entryId: "answer", format: "jsonl" }]);
+    },
+  );
+}
+
+for (const host of ["ssh:archive", "wsl:Ubuntu"]) {
+  test(
+    `the real Pi subprocess reads ${host} archives over IPC and preserves routing on restore`,
+    { timeout: 45_000 },
+    async (t) => {
+      let contextAvailable = true,
+        connected = true,
+        loads = 0;
+      const requests: PixieReadInput[] = [];
+      const contents = new Map<string, string>();
+      let slowStarted!: () => void, releaseSlow!: (result: PixieReadResult) => void;
+      const slow = new Promise<void>((resolve) => {
+        slowStarted = resolve;
+      });
+      let remoteReader: ReturnType<typeof createReadTool>;
+      const f = fixture(
+        t,
+        {},
+        `
+      faux.setResponses(Array.from({length: 40}, () => context => {
+        const message = context.messages.at(-1);
+        if (message.role === "user") {
+          const text = typeof message.content === "string" ? message.content : message.content.map(p => p.text ?? "").join("");
+          return fauxAssistantMessage([fauxToolCall("read", JSON.parse(text))], {stopReason: "toolUse"});
+        }
+        return fauxAssistantMessage("Read complete");
+      }));
+    `,
+        {
+          projectContext: async () => {
+            if (!contextAvailable) throw new Error("Startup context must not be fetched on restore");
+            loads++;
+            return { cwd: "/remote/project", host, memory: "Remote archive index paths" };
+          },
+          readFile: async (input) => {
+            if (!connected) throw new Error("Remote archive host disconnected");
+            requests.push(input);
+            if (input.path.endsWith("/slow.md")) {
+              slowStarted();
+              return new Promise<PixieReadResult>((resolve) => {
+                releaseSlow = resolve;
+              });
+            }
+            return remoteReader.execute("remote-read", input);
+          },
+        },
+      );
+      const index = join(f.home, "index.md");
+      const summary = join(f.home, ".pix", "memory", "summary.md");
+      const source = join(f.home, "source.jsonl.pix-tree", "branch.jsonl");
+      writeFileSync(index, "LOCAL-DECOY");
+      contents.set(index, "REMOTE-INDEX");
+      contents.set(summary, "---\nsession_id: remote-session\nnode_id: turn:receipt\n---\nREMOTE-SUMMARY");
+      contents.set(source, '{"id":"header"}\n{"id":"receipt","value":"REMOTE-RECEIPT"}\n');
+      remoteReader = createReadTool("/remote/project", {
+        operations: {
+          access: async (path) => {
+            if (!contents.has(path)) throw new Error("Remote file missing");
+          },
+          readFile: async (path) => Buffer.from(contents.get(path)!),
+        },
+      });
+      const read = async (input: PixieReadInput) => {
+        const settled = new Promise<void>((resolve) => {
+          const off = f.rpc.onEvent((event) => {
+            if (event.type === "agent_settled") {
+              off();
+              resolve();
+            }
+          });
+        });
+        await f.rpc.request({ type: "prompt", message: JSON.stringify(input) });
+        await settled;
+        const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: { message?: Message }[] };
+        const result = entries
+          .map((entry) => entry.message)
+          .reverse()
+          .find((message) => message?.role === "toolResult");
+        assert.ok(result?.role === "toolResult");
+        return result;
+      };
+      await f.start();
+      const first = await read({ path: index });
+      assert.equal(first.isError, false);
+      assert.match(JSON.stringify(first.content), /REMOTE-INDEX/);
+      assert.doesNotMatch(JSON.stringify(first.content), /LOCAL-DECOY/);
+      const page = await read({ path: summary });
+      assert.match(JSON.stringify(page.content), /REMOTE-SUMMARY/);
+      assert.match(JSON.stringify(page.content), /Recorded Canvas address/);
+      const receipt = await read({ path: source, offset: 2, limit: 1 });
+      assert.match(JSON.stringify(receipt.content), /REMOTE-RECEIPT/);
+      assert.doesNotMatch(JSON.stringify(receipt.content), /header/);
+      assert.deepEqual(requests.at(-1), { path: source, offset: 2, limit: 1 });
+      contents.set(index, "LATEST-REMOTE-INDEX");
+      const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+      await f.rpc.stop();
+      contextAvailable = false;
+      await f.rpc.start(
+        f.cwd,
+        { PI_CODING_AGENT_DIR: f.agentDir, PIX_HOME: f.home, PI_OFFLINE: "1", HOME: f.home },
+        { sessionPath: sessionFile, noSkills: true, noPromptTemplates: true },
+      );
+      const restored = await read({ path: index });
+      assert.match(JSON.stringify(restored.content), /LATEST-REMOTE-INDEX/);
+      assert.equal(loads, 1);
+      connected = false;
+      const disconnected = await read({ path: index });
+      assert.equal(disconnected.isError, true);
+      assert.match(JSON.stringify(disconnected.content), /Remote archive host disconnected/);
+      assert.doesNotMatch(JSON.stringify(disconnected.content), /LOCAL-DECOY/);
+      connected = true;
+      const pending = read({ path: join(f.home, "slow.md") });
+      await slow;
+      await f.rpc.request({ type: "abort" });
+      await pending;
+      releaseSlow({ content: [{ type: "text", text: "LATE-CANCELLED-RESULT" }], details: undefined });
+      const recovered = await read({ path: index });
+      assert.match(JSON.stringify(recovered.content), /LATEST-REMOTE-INDEX/);
+      assert.doesNotMatch(JSON.stringify(recovered.content), /LATE-CANCELLED-RESULT/);
+    },
+  );
+}
 
 test("a Pixie session keeps its startup prompt across turns and restore", { timeout: 30_000 }, async (t) => {
   let project = "A",
@@ -215,14 +672,14 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     "a new session uses the host-resolved default prompt body",
   );
   for (const rule of [
-    "Divide work by independently verifiable outcomes.",
-    "then keep the original task.",
-    "execution order does not change task ownership.",
-    "checkable acceptance conditions in acceptance.",
+    "Before handling any coding-related task, first use read",
     "distinguish planned work, work in progress, verified checks,",
   ])
     assert.equal(second.split(rule).length - 1, 1, `the active prompt contains one copy of: ${rule}`);
-  assert.doesNotMatch(second, /execution order (?:changes|determines) task ownership/i);
+  assert.doesNotMatch(
+    second,
+    /Divide work by independently verifiable outcomes|Fixes continue the development branch|Delegate requests to\s+investigate/,
+  );
   assert.match(second, /project B at startup/);
   assert.match(second, /System addendum B/);
   assert.match(second, /Context file B/);
@@ -357,7 +814,8 @@ test(
       prompt(a).includes(JSON.stringify(join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "index.md"))),
     );
     assert.doesNotMatch(prompt(a), /Memory for alpha/);
-    assert.doesNotMatch(prompt(a), /fixture-unreadable/);
+    assert.ok(prompt(a).includes(join(skill, "SKILL.md")), "the skill catalog exposes the SDK's discovered locations");
+    assert.doesNotMatch(prompt(a), /Private instructions/, "skill bodies remain lazy");
     assert.ok(getCurrentTools(systemMessages(a)).some((tool) => tool.name === "canvas_skill"));
     const nextPrompt = "Custom prompt saved while alpha is open.";
     await controller.invoke("settings.update", { scope: "app", patch: { pixie: { prompt: { full: nextPrompt } } } });

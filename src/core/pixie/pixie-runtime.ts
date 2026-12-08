@@ -12,7 +12,7 @@ import {
   type PixieTaskTarget,
 } from "./pixie-tasks.js";
 import { basename, join, resolve } from "node:path";
-import type { CanvasCommand } from "../../shared/pixie-tools.js";
+import type { CanvasCommand, PixieReadInput, PixieReadResult } from "../../shared/pixie-tools.js";
 import type {
   DesktopEvent,
   ImageReference,
@@ -181,6 +181,7 @@ interface ProjectSelection {
   cwd?: string;
   host: string;
   memory: () => Promise<string>;
+  readFile?: (input: PixieReadInput) => Promise<PixieReadResult>;
   prepareArchive?: PrepareArchive;
 }
 interface ConversationTurn {
@@ -197,6 +198,7 @@ interface ConversationTurn {
 export interface PixieProjectAccess {
   /** The project archive, as prompt context. */
   memory: () => Promise<string>;
+  readFile?: (input: PixieReadInput) => Promise<PixieReadResult>;
   prepareArchive?: PrepareArchive;
   /** The view selecting; one that moves on while a turn runs has its change held. */
   view?: object;
@@ -286,12 +288,14 @@ export class PixieRuntime {
       return {
         tasks: tasks
           .slice(offset, offset + limit)
-          .map(({ id, purpose, state, revision, parentTaskId, target, notification }) => ({
+          .map(({ id, purpose, state, revision, parentTaskId, branchId, nodeId, target, notification }) => ({
             id,
             purpose,
             state,
             revision,
             parentTaskId,
+            branchId,
+            nodeId,
             target,
             notification,
           })),
@@ -669,6 +673,14 @@ export class PixieRuntime {
         const systemPrompt = await this.promptPreview();
         return { systemPrompt, cwd: project?.cwd, host: project?.host, memory: await project?.memory() };
       },
+      readFile: async (input) => {
+        const turn = this.turn(rpc);
+        this.checkTurnProject(turn);
+        if (!turn.project?.readFile) throw new Error("Project file reader is unavailable");
+        const result = await turn.project.readFile(input);
+        this.checkTurnProject(turn);
+        return result;
+      },
     });
     this.turn(rpc);
     rpc.onEvent((event) => this.onWireEvent(rpc, event));
@@ -786,7 +798,7 @@ export class PixieRuntime {
 
   /** Points Pixie at the project a view shows; a view that moves on while a turn runs has its change held until it ends. */
   selectProject(project: ProjectInfo | null, access: PixieProjectAccess) {
-    const { memory, view, prepareArchive, switched = false, viewChange = false } = access;
+    const { memory, readFile, view, prepareArchive, switched = false, viewChange = false } = access;
     const id = project ? projectId(project) : "";
     if (viewChange && this.busy && this.project?.view !== view) {
       this.pendingView =
@@ -800,6 +812,7 @@ export class PixieRuntime {
       if (viewChange && this.busy) return;
       this.project.view = view;
       this.project.memory = memory;
+      this.project.readFile = readFile;
       this.project.prepareArchive = prepareArchive;
       return;
     }
@@ -812,7 +825,7 @@ export class PixieRuntime {
       : project
         ? "local"
         : "none";
-    this.project = { view, id, cwd: project?.path, host, memory, prepareArchive };
+    this.project = { view, id, cwd: project?.path, host, memory, readFile, prepareArchive };
     if (viewChange && this.rpc.running && !this.busy)
       void this.ensure().catch((error) => {
         this.emit({ type: "pixie", payload: { type: "notice", payload: { level: "error", message: String(error) } } });

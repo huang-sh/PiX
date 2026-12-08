@@ -18,6 +18,17 @@ test("CLI exports, imports and local auth refresh preserve their inputs", () => 
   assert.throws(() => validateRouteInput("session.import", { path: 12 }));
 });
 
+test("memory reads validate paths and preserve SDK pagination", () => {
+  assert.deepEqual(validateRouteInput("memory.read", { path: "/remote/index.md", offset: 2001, limit: 100 }), {
+    path: "/remote/index.md",
+    offset: 2001,
+    limit: 100,
+  });
+  assert.throws(() => validateRouteInput("memory.read", { path: "" }), /path/);
+  assert.throws(() => validateRouteInput("memory.read", { path: "/remote/index.md", offset: "2" }), /offset/);
+  assert.throws(() => validateRouteInput("memory.read", { path: "/remote/index.md", limit: Infinity }), /limit/);
+});
+
 test("layout save validates the persisted workbench shape", () => {
   const layout = {
     version: 1,

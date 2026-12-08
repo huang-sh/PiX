@@ -23,6 +23,7 @@ test("remote host exposes project operations and host lifecycle RPCs", () => {
     "session.prepare",
     "session.stop",
     "memory.indexes",
+    "memory.read",
     "ui.pending",
     "ui.respond",
     "settings.update",

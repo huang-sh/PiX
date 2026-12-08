@@ -223,7 +223,12 @@ export function needsPromptDisplayBoundary(entries: RawSessionEntry[], leafId: s
   return false;
 }
 export function sessionEntryDisplayText(e: RawSessionEntry, prompts: Map<string, string>) {
-  return role(e) === "user" ? (prompts.get(e.id) ?? text(e)) : text(e);
+  if (role(e) !== "user") return text(e);
+  const display = prompts.get(e.id);
+  if (display !== undefined) return display;
+  const content = text(e);
+  const skill = content.match(/^<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n([\s\S]+))?$/);
+  return skill ? `/skill:${skill[1]}${skill[4]?.trim() ? ` ${skill[4].trim()}` : ""}` : content;
 }
 function tool(e: RawSessionEntry) {
   const n = msg(e)?.toolName ?? e.toolName;

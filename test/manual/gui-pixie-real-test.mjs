@@ -2,24 +2,29 @@ import { spawnElectron } from "../lib/gui-electron.mjs";
 // Opt-in live-model GUI test: no scripted responses or provider replacements.
 import { PixieCdp } from "../lib/pixie-cdp.mjs";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, dirname, delimiter, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { graphToolEvidence } from "../lib/graph-tool-evidence.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const provider = process.env.PIX_REAL_PROVIDER,
   model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to opt in to external model calls");
 const source = process.env.PIX_REAL_AGENT_DIR ?? join(homedir(), ".pix", "agent");
+const existingProject = process.env.PIX_REAL_PROJECT ? resolve(process.env.PIX_REAL_PROJECT) : undefined;
+const projectWorkflow = process.argv.includes("--project-workflow");
+if (projectWorkflow && !existingProject) throw new Error("--project-workflow requires PIX_REAL_PROJECT");
+if (existingProject && !existsSync(existingProject)) throw new Error("PIX_REAL_PROJECT must already exist");
 const home = mkdtempSync(join(tmpdir(), "pixie-real-"));
 chmodSync(home, 0o700);
 const artifacts = join(root, "artifacts", "pixie-real-" + Date.now());
 mkdirSync(artifacts, { recursive: true });
-const workspace = join(home, "workspace"),
+const workspace = existingProject ?? join(home, "workspace"),
   agent = join(home, ".pix", "agent");
-mkdirSync(workspace);
+if (!existingProject) mkdirSync(workspace);
 mkdirSync(agent, { recursive: true, mode: 0o700 });
 const authFile = join(agent, "auth.json"),
   modelFile = join(agent, "models.json");
@@ -39,14 +44,15 @@ if (existsSync(join(source, "models.json"))) {
 }
 const interleaved = process.argv.includes("--archive-followup-interleaved");
 const sessionIdMode = process.argv.includes("--archive-session-id");
-const archiveMode = sessionIdMode || interleaved || process.argv.includes("--archive-followup");
+const archiveMode =
+  Boolean(existingProject) || sessionIdMode || interleaved || process.argv.includes("--archive-followup");
 const settings = JSON.parse(readFileSync(join(source, "settings.json"), "utf8"));
 writeFileSync(
   join(agent, "settings.json"),
   JSON.stringify({
     defaultProvider: provider,
     defaultModel: model,
-    ...(!archiveMode ? { conversationArchive: { enabled: false } } : {}),
+    ...(!archiveMode || existingProject ? { conversationArchive: { enabled: false } } : {}),
     defaultThinkingLevel: "off",
     defaultProjectTrust: "always",
     retry: { enabled: false },
@@ -61,7 +67,8 @@ writeFileSync(
     pixie: { defaultModel: provider + "/" + model, restoreLastConversation: true },
   }),
 );
-const archiveScenario = archiveMode ? await import("../lib/archive-followup-scenario.mjs") : undefined;
+const archiveScenario =
+  archiveMode && !existingProject ? await import("../lib/archive-followup-scenario.mjs") : undefined;
 const fixture = archiveScenario?.prepareArchiveFollowup(workspace, provider, model, sessionIdMode);
 const input = {
   nonce: randomUUID(),
@@ -461,6 +468,265 @@ async function testOrderWorkflow() {
   result.rendererExceptions = cdp.errors;
   assert.deepEqual(cdp.errors, []);
 }
+
+async function testExistingProjectWorkflow() {
+  const sourceHashes = () => {
+    const paths = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
+      cwd: workspace,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter(Boolean);
+    return Object.fromEntries(
+      [...new Set(paths)].sort().map((path) => [
+        path,
+        existsSync(join(workspace, path))
+          ? createHash("sha256")
+              .update(readFileSync(join(workspace, path)))
+              .digest("hex")
+          : null,
+      ]),
+    );
+  };
+  const before = sourceHashes();
+  result.mode = "existing-project-workflow";
+  result.project = workspace;
+  try {
+    await ask(
+      `请在当前真实项目进行一项后台只读验收，不修改源码、不提交、不创建 Git 分支或 worktree。协调者和全部执行 agent 均使用 ${provider}/${model}，不要改用其他模型。
+核查 pstack 迁移后的两个行为：poteto-mode 通过 Pi SDK 原生 skills XML 发现；memory 的 URL 编码链接和旧会话的 skills/项目 host 恢复正确。
+请派出一个执行 agent，在当前项目先运行 pwd，读取相关真实源码，并实际执行 node --test out-test/test/pstack-bundle.test.js out-test/test/controller-read-routes.test.js。
+执行完成后，在同一 Canvas 会话创建独立验证分支，由另一个 agent 先运行 pwd、独立检查相关源码，并实际执行 node --test --test-name-pattern='legacy conversations|URL-encoded memory|startup prompt across turns and restore' out-test/test/pixie-worker.test.js。
+使用当前 out-test 编译产物，不修改测试或伪造结果。每个 agent 只执行自己指定的测试命令一次，不重复跑完整 worker 测试；报告保留关键输出与统计即可。源码可用 read 或 bash 中的只读命令读取，检索优先使用 rg。可读取项目内 AGENTS.md、skills、src 和 test，不读取项目外文件或凭据。遵循正常 skill 和工作流；首轮异步派出即可。全部完成后再给出验收结论、工作目录、实际模型、分支关系和实际命令输出，不能只依据执行者口述。`,
+    );
+    progress("project-workflow-dispatched");
+    await cdp.shot("workflow-dispatched");
+    await until(async () => {
+      const observed = await state();
+      save("pixie-transcript.json", observed.snapshot);
+      save("tasks.json", journal());
+      if (observed.error) throw new Error(observed.error);
+      const tasks = journal();
+      return (
+        !observed.running &&
+        tasks.length >= 2 &&
+        tasks.every((t) => t.state === "settled" && t.notification === "delivered")
+      );
+    }, 600000);
+    const completed = await state();
+    const tasks = journal();
+    assertFirstAttemptSuccess(completed.snapshot);
+    const original = tasks[0];
+    const verifier = tasks.find((task) => task.parentTaskId === original.id && task.branchId !== original.branchId);
+    assert.ok(verifier, "verification must be a new branch of the development task");
+    assert.equal(verifier.target.session, original.target.session);
+    result.checks.independentVerificationInSameSession = true;
+    if (!(await cdp.evaluate(`document.querySelector('[data-pixie-tasks]')?.checkVisibility()`)))
+      await cdp.click('[data-action="pixie-tasks"]');
+    const latest = tasks.findLast((task) => task.target.session === original.target.session);
+    await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
+    await until(async () => {
+      const observed = await state();
+      return observed.current === latest.target.session && observed.nodes?.length >= 2;
+    });
+    const graph = await cdp.evaluate(`JSON.parse(JSON.stringify(${pinia}._s.get('session').current))`);
+    save("graph.json", graph);
+    const evidence = graphToolEvidence(graph);
+    save("execution-evidence.json", evidence);
+    const system = completed.snapshot.entries.findLast(
+      (entry) => entry.message?.role === "system" && entry.message.sections?.skills,
+    )?.message;
+    const catalog = system?.sections?.skills ?? "";
+    const potetoEntry = catalog.match(/<skill>\s*<name>poteto-mode<\/name>[\s\S]*?<\/skill>/)?.[0];
+    const runtimeContext = {
+      cwd: system?.sections?.cwd,
+      host: system?.sections?.project_host,
+      potetoEntry,
+      catalogCount: (catalog.match(/<available_skills>/g) ?? []).length,
+      customWorkflowFields: /coding_workflow|pixie_workflow/.test(JSON.stringify(system)),
+    };
+    save("runtime-context.json", runtimeContext);
+    assert.equal(runtimeContext.cwd, `<cwd>\n${workspace}\n</cwd>`);
+    assert.equal(runtimeContext.catalogCount, 1);
+    assert.ok(potetoEntry?.includes(`<location>${join(root, "skills/poteto-mode/SKILL.md")}</location>`));
+    assert.equal(runtimeContext.customWorkflowFields, false);
+    result.checks.standardSkillsXmlInActualSession = true;
+    result.warnings = [...completed.snapshot.entries, ...evidence.entries]
+      .filter((entry) => entry.message?.role === "toolResult" && entry.message.isError)
+      .map((entry) => ({ branchId: entry.branchId, ...entry.message }));
+    result.status = result.warnings.length ? "passed_with_warnings" : "passed";
+    const coordinator = completed.snapshot.entries.filter((entry) => entry.message?.role === "assistant");
+    const execution = evidence.entries.filter((entry) => entry.message?.role === "assistant");
+    const actualModels = [
+      ...new Set([...coordinator, ...execution].map((entry) => `${entry.message.provider}/${entry.message.model}`)),
+    ];
+    assert.deepEqual(actualModels, [`${provider}/${model}`], "all actual model messages must use the requested model");
+    assert.ok(
+      execution.some((entry) => entry.message.usage?.totalTokens > 0),
+      "agents used real inference",
+    );
+    result.actualModels = actualModels;
+    result.checks.realModelForCoordinatorAndAgents = true;
+    const readCalls = coordinator.flatMap((entry) =>
+      (entry.message.content ?? []).filter((part) => part.type === "toolCall" && part.name === "read"),
+    );
+    assert.ok(
+      readCalls.some(
+        (call) =>
+          call.arguments.path.endsWith("/poteto-mode/SKILL.md") &&
+          completed.snapshot.entries.some((entry) => entry.message?.toolCallId === call.id && !entry.message.isError),
+      ),
+      "coordinator actually loaded the entry",
+    );
+    result.checks.entryReadFromRealSkill = true;
+    const successfulResult = (call, text) =>
+      evidence.entries.some(
+        (entry) =>
+          entry.message?.role === "toolResult" &&
+          entry.message.toolCallId === call.id &&
+          !entry.message.isError &&
+          JSON.stringify(entry.message.content).includes(text),
+      );
+    for (const task of [original, verifier]) {
+      const calls = evidence.calls.filter((call) => call.branchId === task.branchId);
+      assert.ok(
+        calls.some(
+          (call) =>
+            call.name === "bash" && /\bpwd\b/.test(call.arguments.command ?? "") && successfulResult(call, workspace),
+        ),
+        "each agent ran pwd in the real project",
+      );
+      assert.ok(
+        calls.some((call) => {
+          if (call.name === "read" && /(?:src|test)\//.test(call.arguments.path ?? ""))
+            return evidence.entries.some((entry) => entry.message?.toolCallId === call.id && !entry.message.isError);
+          return (
+            call.name === "bash" &&
+            /(?:src|test)\//.test(call.arguments.command ?? "") &&
+            ["archiveReadPath", "resourceLoader", "matchesSessionCwd", "available_skills"].some((text) =>
+              successfulResult(call, text),
+            )
+          );
+        }),
+        "each agent read actual project files through a successful tool result",
+      );
+      const expectedTest = task.id === original.id ? "pstack-bundle.test.js" : "pixie-worker.test.js";
+      assert.ok(
+        calls.some(
+          (call) =>
+            call.name === "bash" &&
+            (call.arguments.command ?? "").includes(expectedTest) &&
+            successfulResult(call, "# fail 0"),
+        ),
+        "each agent actually ran its acceptance tests successfully",
+      );
+    }
+    result.checks.realProjectDirectoryAndSourceReads = true;
+    result.checks.actualAcceptanceCommandsPassed = true;
+    result.checks.noRendererExceptions = cdp.errors.length === 0;
+    assert.ok(result.checks.noRendererExceptions);
+    result.tasks = tasks;
+    result.finalReply = completed.snapshot.projection.messages.findLast(
+      (message) => message.role === "assistant",
+    )?.text;
+    await cdp.shot("workflow-completed");
+    await cdp.click('[data-action="activity-canvas"]');
+    await delay(300);
+    await cdp.shot("workflow-graph");
+  } finally {
+    const after = sourceHashes();
+    save("source-hashes.json", { before, after });
+    result.checks.projectSourcesUnchanged = JSON.stringify(before) === JSON.stringify(after);
+    assert.ok(result.checks.projectSourcesUnchanged, "the real project's source files must remain unchanged");
+  }
+}
+
+async function testExistingProjectMemory() {
+  const caseFile = process.env.PIX_REAL_MEMORY_CASES;
+  if (!caseFile)
+    throw new Error("Set PIX_REAL_MEMORY_CASES to the local evaluation cases; answers are not sent to the model");
+  const cases = JSON.parse(readFileSync(caseFile, "utf8"));
+  const paths = [...new Set(cases.flatMap((item) => item.preserve ?? []))];
+  const digest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+  const original = new Map(paths.map((path) => [path, digest(path)]));
+  const archivePath = (path) => {
+    try {
+      return decodeURIComponent(path);
+    } catch {
+      return path;
+    }
+  };
+  result.mode = "existing-project-memory";
+  result.project = workspace;
+  result.turns = [];
+  result.checks.usesExistingProjectAndArchives = true;
+  try {
+    for (const [index, item] of cases.entries()) {
+      if (item.newConversation) {
+        const previous = (await state()).snapshot?.session.path;
+        await cdp.click('[data-action="pixie-new-session"]');
+        await until(async () => {
+          const x = await state();
+          return !x.running && x.snapshot?.session.path && x.snapshot.session.path !== previous;
+        });
+      }
+      const before = new Set((await state()).snapshot?.entries.map((e) => e.id) ?? []);
+      const observed = await ask(item.prompt);
+      const fresh = observed.snapshot.entries.filter((e) => !before.has(e.id));
+      const calls = fresh.flatMap((e) =>
+        e.message?.role === "assistant" ? (e.message.content ?? []).filter((c) => c.type === "toolCall") : [],
+      );
+      const reply = observed.snapshot.projection.messages.findLast((m) => m.role === "assistant")?.text ?? "";
+      const normalized = reply.replace(/[*`]/g, "");
+      const successfulReads = calls.filter(
+        (call) =>
+          ["read", "read_jsonl"].includes(call.name) &&
+          fresh.some((e) => e.message?.role === "toolResult" && e.message.toolCallId === call.id && !e.message.isError),
+      );
+      const readPaths = new Set(successfulReads.map((call) => archivePath(call.arguments.path)));
+      const readErrors = fresh
+        .filter((e) => e.message?.role === "toolResult" && e.message.isError)
+        .map((e) => e.message);
+      const checks = {
+        realInference: fresh.some((e) => e.message?.role === "assistant" && e.message.usage?.totalTokens > 0),
+        expectedAnswer: (item.expected ?? []).every((text) => normalized.includes(text)),
+        expectedMeaning: (item.anyOf ?? []).every((options) => options.some((text) => normalized.includes(text))),
+        requiredReads: (item.reads ?? []).every((path) => readPaths.has(path)),
+        relevantArchiveRead: (item.readAnyOf ?? []).every((options) => options.some((path) => readPaths.has(path))),
+        sourceEvidence: (item.sources ?? []).every(({ path, entryId }) => {
+          const ids = calls
+            .filter((c) => ["read", "read_jsonl"].includes(c.name) && archivePath(c.arguments.path) === path)
+            .map((c) => c.id);
+          return fresh.some(
+            (e) =>
+              e.message?.role === "toolResult" &&
+              !e.message.isError &&
+              ids.includes(e.message.toolCallId) &&
+              JSON.stringify(e.message.content).includes(entryId),
+          );
+        }),
+        onlyReads: calls.every((c) => ["read", "read_jsonl"].includes(c.name)),
+      };
+      result.turns.push({ name: item.name, prompt: item.prompt, reply, checks, calls, readErrors });
+      save(`memory-turn-${index + 1}.json`, observed.snapshot);
+      await cdp.shot(`memory-turn-${index + 1}`);
+      console.log(JSON.stringify({ memoryCase: item.name, checks }));
+      assert.ok(Object.values(checks).every(Boolean), "Memory case failed: " + item.name);
+    }
+  } finally {
+    result.checks.existingArchiveAndSourcesUnchanged = paths.every((path) => original.get(path) === digest(path));
+    save(
+      "preserved-files.json",
+      [...original].map(([path, before]) => ({ path, before, after: digest(path) })),
+    );
+  }
+  result.checks.noDelegatedExecution = journal().length === 0;
+  result.checks.noRendererExceptions = cdp.errors.length === 0;
+  result.checks.realMemoryCasesPass = result.turns.every((turn) => Object.values(turn.checks).every(Boolean));
+  result.warnings = result.turns.flatMap((turn) => turn.readErrors);
+  result.status = result.warnings.length ? "passed_with_warnings" : "passed";
+  assert.ok(Object.values(result.checks).every(Boolean), "Existing project memory checks failed");
+}
 try {
   progress("launch");
   cdp = await until(async () => {
@@ -474,7 +740,11 @@ try {
   });
   await cdp.click('[data-action="activity-pixie"]:not(:disabled)');
   await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea:not(:disabled)'))`));
-  if (sessionIdMode) {
+  if (existingProject && projectWorkflow) {
+    await testExistingProjectWorkflow();
+  } else if (existingProject) {
+    await testExistingProjectMemory();
+  } else if (sessionIdMode) {
     await archiveScenario.testSessionIdFollowup({ fixture, ask, journal, until, state, save, cdp });
     result.checks.sessionIdAndTaskIdFollowup = true;
   } else if (archiveMode) {
@@ -492,11 +762,13 @@ try {
   } catch {}
   console.error(String(error));
 } finally {
+  result.rendererExceptions = cdp?.errors ?? [];
   if (!archiveMode) writeFileSync(join(workspace, "input.json"), JSON.stringify(input));
   save("tasks.json", journal());
   save("report.json", result);
-  for (const file of ["TASK.md", "input.json", "result.json", "verification.json", "verify.mjs"])
-    if (existsSync(join(workspace, file))) writeFileSync(join(artifacts, file), readFileSync(join(workspace, file)));
+  if (!existingProject)
+    for (const file of ["TASK.md", "input.json", "result.json", "verification.json", "verify.mjs"])
+      if (existsSync(join(workspace, file))) writeFileSync(join(artifacts, file), readFileSync(join(workspace, file)));
   await cdp?.close();
   child.kill();
   await delay(2000);

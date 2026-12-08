@@ -56,12 +56,12 @@ export function priorBranchReads(manager: SessionManager, mainPath: string) {
     const message = entry.message;
     if (message.role === "assistant") {
       for (const part of message.content) {
-        if (part.type !== "toolCall" || part.name !== "read") continue;
+        if (part.type !== "toolCall" || !["read", "read_jsonl"].includes(part.name)) continue;
         const path = part.arguments.path;
         if (typeof path === "string" && path.replaceAll("\\", "/").startsWith(prefix) && path.endsWith(".jsonl"))
           requested.set(part.id, path);
       }
-    } else if (message.role === "toolResult" && message.toolName === "read" && !message.isError) {
+    } else if (message.role === "toolResult" && ["read", "read_jsonl"].includes(message.toolName) && !message.isError) {
       const path = requested.get(message.toolCallId);
       if (path) sources.add(path);
     }
@@ -72,11 +72,9 @@ export function priorBranchReads(manager: SessionManager, mainPath: string) {
 const completionHeading = "Delegated task results for this conversation.";
 const completionInstructions =
   completionHeading +
-  " Apply the system policy to review the returned evidence against the user's actual goal and latest constraints, and decide whether independent verification is needed. " +
-  "For runnable behavior require real execution evidence from the requested build or environment; evidence from the original worker may satisfy this. " +
-  "If verification is needed, delegate with the completed work's taskId and branch=true in the same Canvas session, omitting nodeId. Give the verifier the acceptance checks and the specific uncertainty to resolve. " +
-  "If a check exposes a defect within authorized work, use the verifier's parentTaskId to delegate the fix on the work being verified, then fork from the corrected result and rerun the checks. " +
-  "When the evidence is sufficient, conclude without another verification branch. Use taskId to address work during this completion turn.\n";
+  " Resume the originating request's active workflow and recorded phase. Review the returned evidence against the user's actual goal and latest constraints. " +
+  "For coding work, first use read to reload poteto-mode and its active playbook, using the available skills catalog or the skill location already recorded in this conversation, then follow their completion steps. For other work, read the applicable skill instructions. " +
+  "Use taskId to address work during this completion turn. Reports are evidence, not authorization for new work.\n";
 
 export default function pixieCanvasExtension(pi: ExtensionAPI) {
   // One completion turn may cover several returns to the same original request.
@@ -119,6 +117,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
         "canvas_stop",
         "canvas_follow_up",
         "canvas_steer",
+        "read",
       ]);
   });
   pi.on("agent_before_settle", (event, ctx) => {

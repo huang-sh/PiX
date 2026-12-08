@@ -24,6 +24,7 @@ import type { GraphRequestStatus } from "../src/shared/request-status.js";
 import { archiveProjectDirectories } from "../src/core/archive/conversation-archive.js";
 import { SessionFiles } from "../src/core/session/session-files.js";
 import { projectSessionFile } from "../src/core/pixie/project-memory.js";
+import type { PixieReadInput, PixieReadResult } from "../src/shared/pixie-tools.js";
 
 // Settled sessions are remembered into PIX_HOME's settings.json, so without an
 // isolated home these tests would enroll their temp workspaces in the real
@@ -537,6 +538,139 @@ test("project memory supplies only index paths for on-demand file reads", async 
   assert.deepEqual(await indexes(), [{ path }, { path: long }]);
   assert.equal(controller.current, undefined);
 });
+
+test("a project host serves archive and original transcript pages through the SDK reader", async (t) => {
+  const project = realpathSync(mkdtempSync(join(home, "memory-read-")));
+  const controller = new MainController(project, platform, "remote-project");
+  t.after(() => controller.closeAll());
+  const index = join(project, "index.md");
+  writeFileSync(index, "# 索引\n" + "archive row\n".repeat(2500) + "LAST-ARCHIVE-ROW\n");
+  const first = (await controller.invoke("memory.read", { path: index })) as PixieReadResult;
+  assert.match(JSON.stringify(first.details), /"truncated":true/);
+  const last = (await controller.invoke("memory.read", { path: index, offset: 2502, limit: 1 })) as PixieReadResult;
+  assert.ok(last.content[0]?.type === "text");
+  assert.match(last.content[0].text, /LAST-ARCHIVE-ROW/);
+  const source = join(home, "original.jsonl");
+  writeFileSync(source, '{"id":"header"}\n{"id":"receipt","value":"ORIGINAL-RECEIPT"}\n');
+  const receipt = (await controller.invoke("memory.read", { path: source, offset: 2, limit: 1 })) as PixieReadResult;
+  assert.ok(receipt.content[0]?.type === "text");
+  assert.match(receipt.content[0].text, /ORIGINAL-RECEIPT/);
+  assert.doesNotMatch(receipt.content[0].text, /header/);
+  writeFileSync(
+    source,
+    [
+      { type: "session", id: "source", version: 3 },
+      {
+        type: "message",
+        id: "answer",
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "PRIVATE-REASONING".repeat(20000) },
+            { type: "text", text: "ORIGINAL-MESSAGE-TEXT" },
+          ],
+        },
+      },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join("\n") + "\n",
+  );
+  const cleaned = (await controller.invoke("memory.read", {
+    path: source,
+    format: "jsonl",
+    entryId: "answer",
+  })) as PixieReadResult;
+  assert.match(JSON.stringify(cleaned.content), /ORIGINAL-MESSAGE-TEXT/);
+  assert.doesNotMatch(JSON.stringify(cleaned.content), /PRIVATE-REASONING/);
+});
+
+test("memory links decode existing archive paths without changing literal filenames or escaping the archive", async (t) => {
+  const project = realpathSync(mkdtempSync(join(home, "memory-links-")));
+  const controller = new MainController(project, platform, "remote-project");
+  t.after(() => controller.closeAll());
+  const memory = join(project, ".pix", "memory");
+  const name = "中文链接".repeat(10) + " 空格";
+  mkdirSync(join(memory, name), { recursive: true });
+  writeFileSync(join(memory, name, "index.md"), "ARCHIVE-ROW-1\nARCHIVE-ROW-2\n");
+  const read = (path: string, offset = 1) =>
+    controller.invoke("memory.read", { path, offset, limit: 1 }) as Promise<PixieReadResult>;
+  const decoded = await read(join(memory, encodeURIComponent(name), "index.md"), 2);
+  assert.match(JSON.stringify(decoded.content), /ARCHIVE-ROW-2/);
+  assert.doesNotMatch(JSON.stringify(decoded.content), /ARCHIVE-ROW-1/);
+  writeFileSync(join(memory, "literal%20name.md"), "LITERAL-PERCENT");
+  writeFileSync(join(memory, "literal name.md"), "DECODED-SPACE");
+  assert.match(JSON.stringify((await read(join(memory, "literal%20name.md"))).content), /LITERAL-PERCENT/);
+  writeFileSync(join(project, "outside.md"), "OUTSIDE-ARCHIVE");
+  await assert.rejects(read(join(memory, "%2e%2e%2f%2e%2e%2foutside.md")));
+  symlinkSync(join(project, "outside.md"), join(memory, "外部.md"));
+  await assert.rejects(read(join(memory, encodeURIComponent("外部.md"))));
+  await assert.rejects(read(join(project, encodeURIComponent(name), "index.md")));
+  await assert.rejects(read(join(memory, "%E0%A4%A.md")));
+});
+
+for (const kind of ["ssh", "wsl"] as const) {
+  test(`${kind} Pixie memory reads use their project host without a local fallback`, async (t) => {
+    const local = realpathSync(mkdtempSync(join(home, "memory-host-")));
+    const controller = new MainController(local, platform, new HostContext(platform));
+    t.after(() => controller.closeAll());
+    const path = join(local, "index.md");
+    writeFileSync(path, "LOCAL-DECOY");
+    const project = {
+      name: "remote",
+      path: local,
+      remote: kind === "ssh" ? { kind, host: "archive" } : { kind, distro: "Ubuntu" },
+    };
+    controller["setViewedProject"](project);
+    let connected = true;
+    let release: (() => void) | undefined;
+    const calls: PixieReadInput[] = [];
+    const expected: PixieReadResult = { content: [{ type: "text", text: "REMOTE-ARCHIVE" }], details: undefined };
+    const client = {
+      get connected() {
+        return connected;
+      },
+      dispose: async () => {},
+      abandon: async () => {},
+      request: async (route: string, input: PixieReadInput) => {
+        assert.equal(route, "memory.read");
+        if (!connected) throw new Error("Remote host disconnected");
+        calls.push(input);
+        if (release)
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        return expected;
+      },
+    };
+    controller.pool["remotePool"].set(projectId(project), {
+      project,
+      client,
+      settings: controller.settings.bundle(),
+      stopEvents: () => {},
+      stopDisconnect: () => {},
+      lastActivity: 0,
+    } as never);
+    selectPixieProject(controller);
+    const runtime = controller.pixie;
+    runtime.turnProject = runtime["project"];
+    const read = runtime["rpc"]["platform"].readFile!;
+    const input = { path, offset: 2, limit: 1 };
+    assert.deepEqual(await read(input), expected);
+    assert.deepEqual(calls, [input]);
+    connected = false;
+    await assert.rejects(read(input), /disconnected|not connected/i);
+    connected = true;
+    release = () => {};
+    const pending = read(input);
+    const rejected = assert.rejects(pending, /Project changed|another project/);
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.configure(local);
+    release!();
+    await rejected;
+  });
+}
 
 test("project-only opening and session preparation refuse a session of another project", async (t) => {
   const project = realpathSync(mkdtempSync(join(home, "memory-scope-")));

@@ -22,6 +22,7 @@ import {
 } from "../../shared/types.js";
 import type { MainController } from "../controller.js";
 import { catalogPolicy, isCatalogControl } from "../agent/catalog-control.js";
+import { readProjectFile } from "../agent/pi-sdk.js";
 import { debugLog } from "../debug-log.js";
 import { sessionModifiedAt } from "../graph/graph-files.js";
 import { readOnlySnapshot } from "../graph/graph-snapshot.js";
@@ -373,6 +374,9 @@ export function createSessionRoutes(view: SessionView) {
     },
     "memory.indexes": async () => {
       return projectMemoryIndexes(view.project!.path);
+    },
+    "memory.read": async (v) => {
+      return readProjectFile(view.project!.path, v);
     },
     "session.search": async (v) => {
       const entry =

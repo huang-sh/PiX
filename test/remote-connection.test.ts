@@ -43,6 +43,7 @@ import type { SessionSnapshot } from "../src/shared/types.js";
 import { projectSession } from "../src/shared/session.js";
 import { sessionEventEncoder, type SessionUpdate } from "../src/shared/session-updates.js";
 import { useSshShim } from "./lib/ssh-shim.js";
+import type { PixieReadResult } from "../src/shared/pixie-tools.js";
 
 // The controller rewrites the project history in the app settings, so without
 // an isolated home these tests would enroll their temp workspaces in the
@@ -2794,6 +2795,54 @@ for (const kind of ["ssh", "wsl"] as const) {
         1,
         "sessions created through the alias remain visible",
       );
+
+      const index = join(project, "archive-index.md");
+      writeFileSync(index, "# Remote index\n" + "archive row\n".repeat(2500) + "REMOTE-LAST-ROW\n");
+      const firstPage = (await controller.invoke("memory.read", { path: index })) as PixieReadResult;
+      assert.match(JSON.stringify(firstPage.details), /"truncated":true/);
+      const lastPage = (await controller.invoke("memory.read", {
+        path: index,
+        offset: 2502,
+        limit: 1,
+      })) as PixieReadResult;
+      assert.match(JSON.stringify(lastPage.content), /REMOTE-LAST-ROW/);
+      const branch = join(root, "原始 分支.jsonl");
+      writeFileSync(branch, '{"id":"header"}\n{"id":"receipt","value":"REMOTE-SOURCE-RECEIPT"}\n');
+      const receipt = (await controller.invoke("memory.read", {
+        path: branch,
+        offset: 2,
+        limit: 1,
+      })) as PixieReadResult;
+      assert.match(JSON.stringify(receipt.content), /REMOTE-SOURCE-RECEIPT/);
+      assert.doesNotMatch(JSON.stringify(receipt.content), /header/);
+      writeFileSync(
+        branch,
+        [
+          { type: "session", id: "remote", version: 3 },
+          {
+            type: "message",
+            id: "remote-answer",
+            parentId: null,
+            timestamp: new Date().toISOString(),
+            message: {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "REMOTE-PRIVATE-REASONING".repeat(5000) },
+                { type: "text", text: "REMOTE-ORIGINAL-MESSAGE" },
+              ],
+            },
+          },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join("\n") + "\n",
+      );
+      const cleaned = (await controller.invoke("memory.read", {
+        path: branch,
+        format: "jsonl",
+        entryId: "remote-answer",
+      })) as PixieReadResult;
+      assert.match(JSON.stringify(cleaned.content), /REMOTE-ORIGINAL-MESSAGE/);
+      assert.doesNotMatch(JSON.stringify(cleaned.content), /REMOTE-PRIVATE-REASONING/);
 
       await open(canonical);
       assert.equal(clients.length, 1, "the real path matches the first slot before spawning");

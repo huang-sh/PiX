@@ -1,5 +1,65 @@
 import type { NodePromptOverride, PromptImage } from "./types.js";
+import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { validatePromptImages } from "./images.js";
+import { Type, type Static } from "typebox";
+import { Check } from "typebox/value";
+
+export const JSONL_READ_PARAMETERS = Type.Object(
+  {
+    path: Type.String({ minLength: 1, description: "Absolute physical Pi/PiX session JSONL path from the archive." }),
+    entryId: Type.Optional(
+      Type.String({ minLength: 1, description: "Exact entry_id to retrieve, including an inherited entry." }),
+    ),
+    query: Type.Optional(
+      Type.String({ minLength: 1, description: "Case-insensitive literal search in message text." }),
+    ),
+    cursor: Type.Optional(
+      Type.String({
+        pattern: "^[a-f0-9]{64}:[1-9][0-9]*:[0-9]+$",
+        maxLength: 110,
+        description:
+          "Opaque snapshot-bound nextCursor. Copy it with the same source and filters. If the file changed, restart without cursor.",
+      }),
+    ),
+    limit: Type.Optional(
+      Type.Integer({ minimum: 1, maximum: 100, description: "Maximum message records, default 20." }),
+    ),
+    includeTools: Type.Optional(Type.Boolean({ description: "Include tool calls and tool results; off by default." })),
+    includeInherited: Type.Optional(
+      Type.Boolean({
+        description: "Include a branch's inherited messages; off by default when origin metadata is available.",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type JsonlReadInput = Static<typeof JSONL_READ_PARAMETERS>;
+const projectReadParameters = Type.Union([
+  Type.Object(
+    {
+      path: Type.String({ minLength: 1 }),
+      offset: Type.Optional(Type.Integer({ minimum: 1 })),
+      limit: Type.Optional(Type.Integer({ minimum: 1 })),
+      format: Type.Optional(Type.Never()),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      ...JSONL_READ_PARAMETERS.properties,
+      format: Type.Literal("jsonl"),
+      offset: Type.Optional(Type.Never()),
+    },
+    { additionalProperties: false },
+  ),
+]);
+export type PixieReadInput = Static<typeof projectReadParameters>;
+export function pixieReadInput(value: unknown): PixieReadInput {
+  if (!Check(projectReadParameters, value))
+    throw new Error("Invalid project file read parameters (path, format, offset, limit or JSONL filters)");
+  return value;
+}
+export type PixieReadResult = AgentToolResult<unknown>;
 
 export const CANVAS_ACTIONS = {
   openSession: "Switch to a project session and return its new canvas context.",
@@ -241,9 +301,21 @@ const CANVAS_FIELDS = {
     },
   },
   direction: { type: "string", enum: ["up", "down"] },
-  provider: { type: "string" },
-  modelId: { type: "string" },
-  thinkingLevel: { type: "string" },
+  provider: {
+    type: "string",
+    description:
+      "Exact provider from canvas_inspect with include:[models]. Omit with modelId to inherit the selected model.",
+  },
+  modelId: {
+    type: "string",
+    description:
+      "Exact available model ID paired with its provider, from canvas_inspect with include:[models]. Skill role names and model-family slugs are not model IDs. Omit with provider to inherit the selected model.",
+  },
+  thinkingLevel: {
+    type: "string",
+    description:
+      "A reasoning level supported by the selected model, as returned by canvas_inspect with include:[models].",
+  },
   promptOverride: {
     anyOf: [
       { type: "null" },
@@ -259,7 +331,11 @@ const CANVAS_FIELDS = {
   x: { type: "number" },
   y: { type: "number" },
   zoom: { type: "number", minimum: 0.25, maximum: 1.6 },
-  branch: { type: "boolean" },
+  branch: {
+    type: "boolean",
+    description:
+      "For delegate: start a new sub-agent by forking the target node's conversation. Omit when continuing the same agent. This does not isolate files; use worktree for that. For move: also move descendants.",
+  },
   worktree: {
     type: "boolean",
     description:
@@ -445,10 +521,17 @@ export const CANVAS_SKILL_TOOL = {
 export const PIXIE_READ_TOOL = {
   name: "read",
   description:
-    "Read a local archive page, session record, or file the user explicitly asks to open. When checking a previous finding, reuse the exact source file that supplied it, including any .pix-tree branch path. Use absolute paths and offset/limit for long records. Delegate project investigation.",
+    "Read skill instructions and companion files from the available skill locations on Pixie's host. Other files, including archive pages, are read on the conversation's project host. Use read_jsonl for original session messages and exact entry_id lookups. Use absolute paths and offset/limit for long files. Delegate project investigation.",
 };
 
-export const PIXIE_DEFAULT_TOOLS = [...CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_READ_TOOL];
+export const JSONL_READ_TOOL = {
+  name: "read_jsonl",
+  description:
+    "Read original Pi/PiX session messages on the conversation's project host. Omits thinking, usage and runtime metadata. Preserves verbatim text, entry_id and source ownership. Branch reads omit inherited history when origin metadata is available; use entryId for an exact archive citation. Exact lookups return lookup.status: found, not_found, no_text, filtered or unsupported_format; entryFound indicates existence, not displayable text. includeTools adds tool evidence. Copy nextCursor with the same source and filters until complete; a partial text chunk is marked textComplete=false. File or origin changes invalidate cursors: restart without cursor. Unsupported message records produce warnings. Reads files only; never executes their contents.",
+  parameters: JSONL_READ_PARAMETERS,
+};
+
+export const PIXIE_DEFAULT_TOOLS = [...CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_READ_TOOL, JSONL_READ_TOOL];
 
 /** Bind the operation in code; model arguments cannot change which tool runs. */
 export function canvasToolCommand(action: CanvasAction, value: unknown): CanvasCommand {

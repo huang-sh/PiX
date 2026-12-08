@@ -17,7 +17,10 @@ import { detectWindowsBash, memoizeOnce, withDefaultPowershellTool, withDetected
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { debugLog } from "../debug-log.js";
 import { appendOutputStyle, isOutputStyleFile, type OutputStyleSkill } from "./output-style.js";
-import { piSettingsSchema, sessionHtmlExporter } from "./sdk-internals.js";
+import { piSettingsSchema, sessionHtmlExporter, toolPathUtils } from "./sdk-internals.js";
+import type { PixieReadInput, PixieReadResult } from "../../shared/pixie-tools.js";
+import { archiveReadPath } from "../pixie/project-memory.js";
+import { readSessionJsonl } from "../session/read-jsonl.js";
 
 // Re-exported for the session runtime so the SDK boundary stays in this adapter.
 export type { CreateAgentSessionServicesOptions, InlineExtension, SessionManager };
@@ -28,6 +31,19 @@ const detectBash = memoizeOnce(detectWindowsBash);
 export async function piSdkVersion(): Promise<string> {
   const { VERSION } = await import("@earendil-works/pi-coding-agent");
   return VERSION;
+}
+
+/** Read a project-host file with the SDK's paging and file-format handling. */
+export async function readProjectFile(
+  cwd: string,
+  input: PixieReadInput,
+  signal?: AbortSignal,
+): Promise<PixieReadResult> {
+  const { createReadTool } = await import("@earendil-works/pi-coding-agent");
+  const { resolveToCwd } = await toolPathUtils();
+  const path = await archiveReadPath(resolveToCwd(input.path, cwd));
+  if (input.format === "jsonl") return readSessionJsonl(path, input, signal);
+  return createReadTool(cwd).execute("pixie-memory-read", { ...input, path });
 }
 
 /** The SDK module. Built-in MCP config, credentials and logs use Pi's process-wide profile. */

@@ -80,10 +80,12 @@ test("every bundled skill directory is a spec-valid document pi can load", () =>
     assert.equal(skillNameError(document.name), undefined);
     assert.equal(skillDescriptionError(document.description), undefined);
     assert.equal(skillBodyError(document.body), undefined);
-    // Companion files the body points to (reference.md, install.md, ...) must
-    // ship with the skill, or the model follows a dead pointer.
-    for (const mention of document.body.matchAll(/[A-Za-z0-9_-]+\.md/g)) {
-      assert.ok(existsSync(join(skillDir, mention[0])), `${name} references missing companion file ${mention[0]}`);
+    // Check actual relative links, including subdirectories. Example user paths
+    // and external documentation are not bundled companion files.
+    for (const mention of document.body.matchAll(/\[[^\]]*\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)) {
+      const path = mention[1]!;
+      if (/^(?:[a-z]+:|\/)/i.test(path)) continue;
+      assert.ok(existsSync(join(skillDir, path)), `${name} references missing companion file ${path}`);
     }
   }
 });

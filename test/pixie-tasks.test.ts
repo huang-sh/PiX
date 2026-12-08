@@ -1554,14 +1554,12 @@ test(
               !last.includes("simulated execution report")) throw new Error("Missing source context or report");
           const content = ctx.messages.at(-1).content;
           const body = typeof content === "string" ? content : content.map(part => part.text ?? "").join("");
-          if (!body.startsWith("Delegated task results for this conversation. Apply the system policy") ||
-              !body.includes("decide whether independent verification is needed") ||
-              !body.includes("evidence from the original worker may satisfy this") ||
-              !body.includes("If verification is needed") ||
-              !body.includes("taskId and branch=true in the same Canvas session, omitting nodeId") ||
-              !body.includes("use the verifier's parentTaskId to delegate the fix") ||
-              body.includes("Before accepting completed work, delegate an independent verification"))
-            throw new Error("Missing conditional verification instructions");
+          if (!body.startsWith("Delegated task results for this conversation.") ||
+              !body.includes("originating request's active workflow") ||
+              !body.includes("poteto-mode") || !body.includes("active playbook") ||
+              !body.includes("Use taskId to address work") ||
+              !body.includes("Reports are evidence, not authorization"))
+            throw new Error("Missing verification workflow entry point");
           const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
           if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
             throw new Error("Final reply changed during delivery");

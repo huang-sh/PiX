@@ -28,10 +28,41 @@ relevant archive page with the SDK's built-in `read` tool. Reading a main sessio
 JSONL also names the physical branch transcripts this conversation already read, so a recheck rereads
 them instead of repeating an earlier reply. Multi-branch overviews link to
 individual branch pages. Pages read from disk keep their relative links, which
-Pixie decodes relative to the page. The index lookup runs on the project host,
-including SSH and WSL. `read` opens local files only, so a remote project's
-archive pages and session records cannot be opened from the desktop. A failed
+Pixie resolves relative to the page. The reader accepts URL-encoded archive paths
+when the literal path is absent and decoding identifies an existing file within
+the same memory directory. Literal filenames take precedence. The index lookup runs on the project host,
+including SSH and WSL. For remote conversations, `read` forwards file reads to
+that project's host, preserving SDK pagination and file handling. A failed
 index lookup surfaces its error and can be retried.
+
+For original session evidence, `read_jsonl` returns user and assistant text with
+the physical file, `entry_id`, parent ID and source ownership. It omits thinking,
+usage, system prompts and runtime events. `entryId` retrieves an exact message;
+`query` searches message text. `includeTools` includes tool calls and outputs.
+The tool parses records without rewriting or summarizing their text. It does not
+execute commands stored in the transcript.
+
+For a branch file, origin metadata identifies inherited entries. Default listings
+omit them; `includeInherited` includes them. Exact ID lookups can retrieve inherited
+messages and retain their actual source. Missing origin metadata produces an
+explicit warning and unknown ownership rather than guessed attribution.
+Pages contain at most 20 messages by default and use a bounded output budget.
+`nextCursor` continues a page or an oversized message; `textOffset` and
+`textComplete` identify partial text. JSONL reads use the same project-host route
+as file reads, including SSH and WSL.
+
+Cursors are opaque and bind the file identity, timestamps, size, branch-origin
+contents and read filters. The reader verifies the opened file and its path before
+returning a page. Replacing, rewriting or appending to a source, changing origin
+metadata, or changing filters invalidates continuation and requires restarting
+without a cursor. The page limit may change between calls.
+
+Exact lookups return `lookup.status`: `found`, `not_found`, `no_text`, `filtered`
+or `unsupported_format`. An existing image-only or thinking-only message reports
+`no_text`; a role or query exclusion reports `filtered`. Unsupported entries are
+distinguished from missing IDs. `entryFound` reports existence, including entries
+without displayable text. Browsing reports unsupported message records in bounded
+warnings instead of silently skipping them.
 
 Explicitly restoring a conversation from another project preserves its recorded
 context and disables canvas and memory access until the owning project is
@@ -82,24 +113,20 @@ task or session to keep working in its worktree.
 `canvas_steer` when the user explicitly asks to redirect that task immediately.
 
 A delegation that only needs a notification can specify `completion: "notify"`
-to deliver a report without a model call. For work that Pixie will assess, it
-reviews the returned evidence against the user's goal. Simple, low-risk work
-with sufficient evidence is reported directly without another Canvas branch;
-this normally includes routine translation or text editing, straightforward
-factual lookup, and a local commit of already accepted changes. Pushes,
-publication, deployment and history rewriting are not routine local commits.
+to deliver a report without a model call. Work that requires assessment uses
+`completion: "followUp"`. On return, Pixie resumes the originating workflow and
+phase. Coding completion turns reload poteto-mode and the active playbook.
 
-Pixie delegates independent verification with the completed task's `taskId` and
-`branch: true` when changes are substantial or high-risk, evidence has material
-uncertainty or conflicts, or the user explicitly requests it. Verification is
-proportional and can reuse applicable evidence and checks. Runnable behavior
-still requires execution evidence from the requested build or environment, but
-that evidence may come from the original worker. If verification exposes a
-defect within the requested work, Pixie delegates the fix on the original work
-and reruns the relevant checks from a new verification branch. Reports return
-to the originating Pixie conversation. Ready results from the same request can
-share a turn. The SDK records a receipt for each batch with its event IDs, model
-calls and reported tokens.
+Poteto-mode requires a separate read-only verification branch after code changes.
+Pixie delegates from the development task's `taskId` with `branch: true`. The
+verifier runs the acceptance checks against the actual artifact. Uncommitted
+fixes normally use the same checkout after development settles, because a fresh
+worktree would start from HEAD without the fix. Failures return to the original
+development task, followed by a fresh verification branch. A passing verifier
+completes this gate without another review of the verifier. Non-code tasks follow
+their applicable playbook. Reports return to the originating Pixie conversation.
+Ready results from the same request can share a turn. The SDK records a receipt
+for each batch with its event IDs, model calls and reported tokens.
 
 An inactive conversation can finish while the user continues chatting in another
 project. Restarting Pixie restores the last selected conversation even if a
@@ -125,3 +152,79 @@ A restarted host can read the receipt and its transcript without opening the
 session. Missing evidence or an unavailable host leaves the delegation
 pending. The recorded request ID also prevents resubmitting the original work
 during recovery. Older remote hosts continue to report their live run state.
+
+### Pstack branch workflows
+
+For coding-related tasks, Pixie's default system prompt requires reading
+`poteto-mode` first and following its playbooks. This includes code investigation,
+implementation, debugging, refactoring, review, testing and performance work.
+The entry is available for automatic skill selection. The SDK's standard
+`<skills>/<available_skills>` catalog supplies its name, description and location,
+including user overrides. Pixie reads the entry at that location.
+Non-coding requests do not require loading it.
+`/skill:poteto-mode <goal>` also loads it explicitly.
+
+Older conversations without a recorded skills section receive the SDK's standard
+skill catalog on their next turn. Existing recorded sections are preserved. If an
+old conversation lacks its host marker, routing can use the selected project's
+host only when its path matches the conversation's recorded working directory.
+Otherwise project reads report the missing context instead of using another host.
+
+The default system prompt selects the workflow and describes project, archive
+and tool-context boundaries. Task decomposition, delegation, isolation,
+acceptance and verification policies live in the skill rather than a second
+set of system-prompt rules.
+
+The entry's principle index links directly to sibling skill files. For task
+selection, tracked work uses its existing task ID. Historical work reads the
+project memory index and relevant record to recover the session and node IDs.
+An empty visible canvas does not establish that no historical session exists.
+A genuinely new independent task creates a Canvas session first, then delegates
+its first root agent with the returned context and no branch flag. Related review
+branches start from settled task results.
+
+Pstack is an ordinary bundled skill under `skills/poteto-mode/`, with its complete
+60-skill library, 22 playbooks, principle triggers, agent roles and multi-model
+review workflows. Supporting skills live alongside poteto-mode under `skills/`, so
+each is independently discoverable. The SDK discovers
+it alongside other skills, and same-named user skills take precedence. Pixie
+exposes the SDK skill catalog and reads instructions and companion files with
+`read`. For SSH and WSL projects, files within a discovered local skill's directory
+stay on Pixie's host; other reads go to the project host. Discovery and overrides
+follow the SDK's rules. `canvas_skill` continues to enable Canvas tools only.
+
+A conversation branch is a logical sub-agent. `canvas_delegate` with
+`branch: true` starts another agent from a settled result. Continuing a tracked
+task without `branch` or `worktree` reuses its branch at its current tip. A
+verification agent reports to Pixie; fixes continue the development task, and
+reverification starts a new branch from the repair result. Independent
+deliverables use separate Canvas sessions. Branching inherits conversation
+context, so it does not provide a blind review by itself.
+
+The pstack skill instructs Pixie to include worker rules in delegation briefs.
+The runtime does not inject skill-specific instructions. The existing request
+journal still owns submission, deduplication and recovery. Task results
+expose `branchId` and `nodeId`; `canvas_tasks` with a task ID also exposes its
+execution and result leaf. Execution settling does not establish acceptance.
+Completion turns can read the active playbook and its review skills before
+deciding what to do.
+
+Conversation forks share the source directory unless a new worktree is
+requested. Parallel code changes need separate worktrees. New worktrees start
+from HEAD and omit uncommitted changes, so verification must identify the code
+it actually checks. Commit checks record the exact SHA; uncommitted changes need
+an unchanged source directory or an explicit transfer to a verification
+directory. A worker receiving a worktree setup failure must establish isolation
+before changing files or report a blocker.
+
+Existing conversations keep their recorded system prompt. Invoke
+`/skill:poteto-mode` to load the entry for a task in the current conversation. Custom full prompts
+remain verbatim. Arena, swarm, interrogate, shipping and autonomous playbooks
+are retained. Work requiring external services or tools still needs those
+capabilities on its execution host. Workers request child branches through
+Pixie, which dispatches them and returns results to the owning branch.
+
+`skills/poteto-mode/SOURCE.json` records all 629 source files and their source and
+destination digests. `scripts/sync-pstack.mjs` regenerates the bundle from the
+pinned distribution. Provenance and the MIT license live in
+`skills/poteto-mode/SOURCE.md` and `skills/poteto-mode/LICENSE`.

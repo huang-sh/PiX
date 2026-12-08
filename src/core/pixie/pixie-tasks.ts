@@ -889,6 +889,7 @@ export function taskSummary(task: PixieTask) {
     parentTaskId: task.parentTaskId,
     completion: task.completion ?? "followUp",
     nodeId: task.nodeId,
+    branchId: task.branchId,
     error: task.error,
     notification: task.notification,
   };
@@ -900,6 +901,8 @@ export function taskDetails(task: PixieTask) {
     purpose: task.purpose,
     acceptance: task.acceptance,
     instruction: task.instruction,
+    runId: task.runId,
+    leafId: task.leafId,
     source: { text: task.source.text },
   };
 }
@@ -917,6 +920,8 @@ export function taskResult(task: PixieTask, output: unknown) {
       state: task.state,
       revision: task.revision,
       error: task.error,
+      branchId: task.branchId,
+      nodeId: task.nodeId,
     },
   };
 }

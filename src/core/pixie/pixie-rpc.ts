@@ -2,7 +2,13 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { debugLog } from "../debug-log.js";
 import { fileURLToPath } from "node:url";
 import { PendingRequests } from "../pending-requests.js";
-import { canvasCommand, type CanvasCommand } from "../../shared/pixie-tools.js";
+import {
+  canvasCommand,
+  type CanvasCommand,
+  type PixieReadInput,
+  type PixieReadResult,
+} from "../../shared/pixie-tools.js";
+import { validateRouteInput } from "../../shared/contracts.js";
 
 export interface PixieWorkerOptions {
   sessionPath?: string;
@@ -21,6 +27,7 @@ export interface PixieProjectContext {
 
 export interface PixiePlatform {
   projectContext?(): Promise<PixieProjectContext | undefined>;
+  readFile?(input: PixieReadInput): Promise<PixieReadResult>;
   readProxy?(): string | undefined;
   resolveProxy?(url: string): Promise<string>;
   openExternal?(url: string): Promise<void>;
@@ -77,7 +84,14 @@ export class PixieRpc {
     this.child = child;
     this.closed = new Promise((resolve) => child.once("close", () => resolve()));
     child.on("message", (value: unknown) => {
-      const message = value as { type?: string; id?: string; command?: unknown; method?: string; url?: string } | null;
+      const message = value as {
+        type?: string;
+        id?: string;
+        command?: unknown;
+        method?: string;
+        url?: string;
+        input?: unknown;
+      } | null;
       if (message?.type === "pixie.host.request" && typeof message.id === "string") {
         void (async () => {
           let reply: { result?: unknown; error?: string };
@@ -85,7 +99,10 @@ export class PixieRpc {
             let result: unknown;
             if (message.method === "projectContext") result = await this.platform.projectContext?.();
             else if (message.method === "readProxy") result = this.platform.readProxy?.();
-            else {
+            else if (message.method === "readFile") {
+              if (!this.platform.readFile) throw new Error("Project file reader is unavailable");
+              result = await this.platform.readFile(validateRouteInput("memory.read", message.input));
+            } else {
               const url = new URL(message.url ?? "");
               if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid network URL");
               if (message.method === "resolveProxy")

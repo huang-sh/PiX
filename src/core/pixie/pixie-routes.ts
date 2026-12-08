@@ -4,6 +4,7 @@ import { projectId } from "../../shared/types.js";
 import type { RouteHandlers } from "../../shared/contracts.js";
 import type { GraphRequestStatus } from "../../shared/request-status.js";
 import { pixieProjectMemory, type ProjectMemoryIndex } from "../../shared/pixie-prompt.js";
+import type { PixieReadResult } from "../../shared/pixie-tools.js";
 import type { MainController } from "../controller.js";
 import { debugLog } from "../debug-log.js";
 import { durableWrite } from "../durable-write.js";
@@ -130,6 +131,13 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
         throw new Error("Project changed");
       const indexes = project ? ((await view.invoke("memory.indexes")) as ProjectMemoryIndex[]) : [];
       return pixieProjectMemory(indexes, Boolean(project?.remote));
+    },
+    readFile: async (input) => {
+      const owner = project && projectId(project);
+      if (!owner || !view.project || projectId(view.project) !== owner) throw new Error("Project changed");
+      const result = (await view.invoke("memory.read", input)) as PixieReadResult;
+      if (!view.project || projectId(view.project) !== owner) throw new Error("Project changed");
+      return result;
     },
     view,
     switched,

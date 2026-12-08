@@ -25,7 +25,7 @@ writeFileSync(join(agent, "auth.json"), JSON.stringify({ faux: { type: "api_key"
 writeFileSync(
   join(agent, "extensions", "pixie-e2e.js"),
   `
-import { getCurrentTools } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
+import { getCurrentTools, getCurrentSystemPrompt } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai"))};
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
 export default pi => {
   const faux = fauxProvider({ models: [{ id: "pixie-e2e", contextWindow: 128000 }] });
@@ -39,7 +39,20 @@ export default pi => {
     const last = roles.lastIndexOf("toolResult") > roles.lastIndexOf("user")
       ? context.messages[roles.lastIndexOf("toolResult")] : undefined;
     if (last?.isError) return fauxAssistantMessage("Canvas tool failed: " + JSON.stringify(last));
-    const state = last ? JSON.parse(last.content.find(part => part.type === "text").text) : undefined;
+    const loaded = last?.toolName === "read" ? last.content.find(part => part.type === "text").text : "";
+    const state = last && last.toolName !== "read" ? JSON.parse(last.content.find(part => part.type === "text").text) : undefined;
+    const invocation = context.messages.filter(message => message.role === "user")
+      .map(message => typeof message.content === "string" ? message.content : message.content.map(part => part.text ?? "").join(""))
+      .find(text => text.startsWith('<skill name="poteto-mode"'));
+    const catalogEntry = getCurrentSystemPrompt(context.messages).split("<skill>")
+      .find(entry => entry.includes("<name>poteto-mode</name>"));
+    const location = invocation?.split('location="')[1]?.split('"')[0] ??
+      catalogEntry?.split("<location>")[1]?.split("</location>")[0];
+    const skill = location?.slice(0, -"SKILL.md".length);
+    const readSkill = name => fauxAssistantMessage([fauxToolCall("read", { path: skill + name })], { stopReason: "toolUse" });
+    const workerRules = context.messages.filter(message => message.role === "toolResult" && message.toolName === "read")
+      .flatMap(message => message.content.filter(part => part.type === "text").map(part => part.text))
+      .find(text => text.startsWith("You are working for the operator."));
     if (input === 'PIXIE-E2E-ERROR') return fauxAssistantMessage([], { stopReason: 'error', errorMessage: 'Model connection timed out' });
     if (input === 'PIXIE-E2E-ABORT') return fauxAssistantMessage([], { stopReason: 'aborted', errorMessage: 'Model reply aborted' });
     if (input.startsWith('PIXIE-E2E-CONTINUE ')) {
@@ -51,19 +64,29 @@ export default pi => {
     if (input.includes('Graph continuation')) return fauxAssistantMessage('Continuation complete.');
     if (json.includes("Delegated task results")) {
       const tools = getCurrentTools(context.messages).map(tool => tool.name);
-      if (!tools.includes("canvas_delegate") || tools.includes("canvas_inspect") || tools.includes("read"))
+      if (!tools.includes("canvas_delegate") || !tools.includes("read") || tools.includes("canvas_inspect"))
         throw new Error("Unexpected completion tools: " + tools.join(", "));
       if (state?.task) return fauxAssistantMessage("Follow-up verification assigned.");
+      if (last?.toolName !== "read") return readSkill("../swarm/SKILL.md");
+      if (!loaded.includes("name: swarm")) throw new Error("Wrong completion skill file");
       const data = JSON.parse((typeof user.content === "string" ? user.content : user.content.map(p => p.text ?? "").join("")).split("\\n").at(-1))[0];
       if (!data.report.includes("Task done.")) throw new Error("Missing execution report");
-      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId: data.task.id, text: "Graph verification", purpose: "Verify result",
-        acceptance: "Return verification report", completion: "notify" })], { stopReason: "toolUse" });
+      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId: data.task.id, text: workerRules + "\\n\\nGraph verification", purpose: "Verify result",
+        acceptance: "Return verification report", branch: true, completion: "notify" })], { stopReason: "toolUse" });
     }
     if (json.includes("Graph verification")) return fauxAssistantMessage("Verification complete.");
     if (json.includes("PIXIE-E2E-DELEGATE")) {
       if (state?.task) return fauxAssistantMessage("Delegated; tracking.");
+      if (!last) {
+        if (!location) throw new Error("Coding task has no poteto-mode entry location");
+        if (!getCurrentSystemPrompt(context.messages).includes("Before handling any coding-related task")) throw new Error("Coding workflow policy is missing");
+        if (!getCurrentSystemPrompt(context.messages).includes("<name>poteto-mode</name>")) throw new Error("poteto-mode is missing from automatic skill selection");
+        return readSkill("SKILL.md");
+      }
+      if (loaded.includes("name: poteto-mode")) return readSkill("playbooks/feature.md");
+      if (loaded.startsWith("### Feature")) return readSkill("worker.md");
       if (last?.toolName === "canvas_new_session")
-        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: "Graph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: workerRules + "\\n\\nGraph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
       if (last?.toolName === "canvas_inspect")
         return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context, sessionName: "Graph work item" })], { stopReason: "toolUse" });
       return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
@@ -124,8 +147,15 @@ const until = async (check, timeout = 60_000, what = "the Pixie delegation cycle
 let observer;
 try {
   // 1. A terminal turn explicitly requests work and independent acceptance.
-  const dispatch = await cli("bin/pixie.mjs", ["PIXIE-E2E-DELEGATE please, then independently verify the result"]);
-  if (dispatch.code !== 0) throw new Error(`pixie one-shot failed: ${dispatch.stderr}`);
+  const dispatch = await cli("bin/pixie.mjs", [
+    "/skill:poteto-mode PIXIE-E2E-DELEGATE please, then independently verify the result",
+  ]);
+  if (dispatch.code !== 0) {
+    const log = join(home, ".pix", "run", "host.log");
+    throw new Error(
+      `pixie one-shot failed: ${dispatch.stderr}\n${existsSync(log) ? readFileSync(log, "utf8") : "No host log"}`,
+    );
+  }
   if (!/Delegated/.test(dispatch.stdout)) throw new Error(`no dispatch reply: ${JSON.stringify(dispatch)}`);
   const task = await until(() => {
     const found = readJournal().find((task) => task.purpose === "Complete the item");
@@ -143,10 +173,23 @@ try {
   const child = await until(() =>
     readJournal().find((entry) => entry.parentTaskId === task.id && entry.notification === "delivered"),
   );
+  assert.notEqual(child.branchId, task.branchId, "verification starts a new sub-agent branch");
+  assert.ok(
+    readFileSync(task.target.session, "utf8").includes("You are working for the operator."),
+    "skill supplies worker rules in the brief",
+  );
   const transcript = readFileSync(task.source.sessionFile, "utf8")
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
+  const workflows = transcript.flatMap((entry) =>
+    entry.message?.role === "toolResult" && entry.message.toolName === "read" ? [entry.message.content[0].text] : [],
+  );
+  assert.equal(workflows.length, 4);
+  assert.ok(workflows[0].includes("name: poteto-mode"));
+  assert.ok(workflows[1].startsWith("### Feature"));
+  assert.ok(workflows[2].startsWith("You are working for the operator."));
+  assert.ok(workflows[3].includes("name: swarm"));
   if (
     child.completion !== "notify" ||
     !transcript.some((e) => e.customType === "pixie.task-notice" && e.content.includes("Verification complete."))
@@ -214,6 +257,7 @@ try {
     ),
   );
   if (continuation.target.session !== task.target.session) throw new Error("Continuation changed its target session");
+  assert.equal(continuation.branchId, task.branchId, "cold continuation returns to the developer agent");
 
   // A second attached surface receives settled history without sending or
   // fetching a snapshot itself, including error and interrupted turns.
@@ -269,7 +313,7 @@ try {
     throw new Error(`Missing JSON Pixie result: ${jsonReply.stdout}`);
 
   console.log(
-    "cli pixie e2e passed: headless dispatch, source-chat follow-up, full task IDs, session switch, cold taskId continuation, model failures, JSON results, cross-client settled history",
+    "cli pixie e2e passed: pstack workflows, worker contract, independent verification branch, cold developer continuation, headless dispatch, source-chat follow-up, full task IDs, session switch, model failures, JSON results, cross-client settled history",
   );
 } finally {
   await observer?.close();

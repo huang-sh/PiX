@@ -7,13 +7,20 @@ import type {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { pixieProjectMemory } from "../../shared/pixie-prompt.js";
-import { PIXIE_READ_TOOL } from "../../shared/pixie-tools.js";
-import { canonicalPath, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "../paths.js";
-import { projectTrustPolicy, settingsDiagnostics } from "../agent/sdk-internals.js";
+import {
+  JSONL_READ_TOOL,
+  PIXIE_READ_TOOL,
+  type PixieReadInput,
+  type PixieReadResult,
+} from "../../shared/pixie-tools.js";
+import { canonicalPath, matchesSessionCwd, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "../paths.js";
+import { projectTrustPolicy, settingsDiagnostics, toolPathUtils } from "../agent/sdk-internals.js";
 import type { PixieProjectContext, PixieWorkerOptions } from "./pixie-rpc.js";
 import { sessionServicesOptions } from "../agent/pi-sdk.js";
-import { archiveDelegationTarget } from "./project-memory.js";
+import { isPathInside } from "../agent/skill-files.js";
+import { archiveDelegationTarget, archiveReadPath } from "./project-memory.js";
 import { composeRuntimePixieSystemPrompt } from "./pixie-system-prompt.js";
+import { readSessionJsonl } from "../session/read-jsonl.js";
 
 /** Hide legacy events and any one-shot task input left by a crashed worker. */
 function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
@@ -46,6 +53,7 @@ export async function runPixieSdk(
   options: PixieWorkerOptions,
   openExternal: (url: string) => Promise<void>,
   projectContext: () => Promise<PixieProjectContext | undefined>,
+  readProjectFile: (input: PixieReadInput, signal?: AbortSignal) => Promise<PixieReadResult>,
 ): Promise<never> {
   const pi = await import("@earendil-works/pi-coding-agent");
   const { default: pixieExtension, priorBranchReads } = await import("./pixie-extension.js");
@@ -55,6 +63,7 @@ export async function runPixieSdk(
   // default-trusted settings.
   const { resolveProjectTrusted } = await projectTrustPolicy();
   const { collectSettingsDiagnostics } = await settingsDiagnostics();
+  const { resolveToCwd } = await toolPathUtils();
   const trustStore = new pi.ProjectTrustStore(agentDir);
   const projectTrustByCwd = new Map<string, boolean>();
   const historyDir = pixieHistoryDir(cwd);
@@ -122,6 +131,13 @@ export async function runPixieSdk(
       ? (legacy ?? getCurrentSystemMessage(sessionManager.buildSessionContext().messages))?.sections
       : undefined;
     const startup = resuming ? undefined : await projectContext();
+    const restoredProject = saved && !saved.project_host ? await projectContext() : undefined;
+    const recordedCwd = saved?.cwd?.slice("<cwd>\n".length, -"\n</cwd>".length);
+    const projectHost =
+      saved?.project_host?.slice("<project_host>\n".length, -"\n</project_host>".length) ??
+      startup?.host ??
+      (matchesSessionCwd(recordedCwd ?? null, restoredProject?.cwd) ? restoredProject?.host : undefined);
+    const remoteProject = /^(ssh|wsl):/.test(projectHost ?? "");
     resources.extensionFactories!.push({
       name: "pixie",
       factory: (api) => {
@@ -133,8 +149,22 @@ export async function runPixieSdk(
           description: PIXIE_READ_TOOL.description,
           promptSnippet: PIXIE_READ_TOOL.description,
           async execute(...args: Parameters<typeof reader.execute>) {
-            const result = await reader.execute(...args);
-            const path = args[1].path;
+            let path = args[1].path;
+            const localSkill = resourceLoader
+              .getSkills()
+              .skills.some((skill) =>
+                isPathInside(canonicalPath(skill.baseDir), canonicalPath(resolveToCwd(path, cwd))),
+              );
+            if (!localSkill && restoredProject?.host && !projectHost)
+              throw new Error("The restored conversation's project host is unavailable; reopen its original project");
+            let result: Awaited<ReturnType<typeof reader.execute>>;
+            if (remoteProject && !localSkill) {
+              result = (await readProjectFile(args[1], args[2])) as Awaited<ReturnType<typeof reader.execute>>;
+            } else {
+              path = await archiveReadPath(resolveToCwd(path, cwd));
+              args[1] = { ...args[1], path };
+              result = await reader.execute(...args);
+            }
             const first = result.content[0];
             const target = first?.type === "text" ? archiveDelegationTarget(path, first.text) : undefined;
             if (target) {
@@ -170,6 +200,18 @@ export async function runPixieSdk(
               : result;
           },
         });
+        api.registerTool({
+          ...JSONL_READ_TOOL,
+          label: "Read session messages",
+          promptSnippet: JSONL_READ_TOOL.description,
+          async execute(_id, input, signal) {
+            if (restoredProject?.host && !projectHost)
+              throw new Error("The restored conversation's project host is unavailable; reopen its original project");
+            if (remoteProject) return readProjectFile({ ...input, format: "jsonl" }, signal);
+            const path = await archiveReadPath(resolveToCwd(input.path, cwd));
+            return readSessionJsonl(path, input, signal);
+          },
+        });
         api.on("before_agent_start", (event) => {
           Object.assign(event.systemPromptOptions, startupPrompt, { sections: { ...startupPrompt.sections } });
         });
@@ -200,7 +242,7 @@ export async function runPixieSdk(
       contextFiles: saved ? [] : resourceLoader.getAgentsFiles().agentsFiles,
       cwd: saved?.cwd?.slice("<cwd>\n".length, -"\n</cwd>".length) ?? startup?.cwd ?? cwd,
       sections,
-      skills: [],
+      skills: saved?.skills ? [] : resourceLoader.getSkills().skills,
     };
     const extensions = resourceLoader.getExtensions();
     diagnostics.push(
