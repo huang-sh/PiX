@@ -54,7 +54,6 @@ import {
   summarizeSession,
   SNAPSHOT_WINDOW_BYTES,
   searchGraphNodeIds,
-  windowEntries,
 } from "../../shared/session.js";
 import type { RunTiming } from "../../shared/run-timing.js";
 
@@ -90,8 +89,8 @@ export function takeParkedSession(path: string, dir: string | null): SessionMana
     ? parked.manager
     : undefined;
 }
-// Branches share the services factory, but each live session owns its input queue.
-const inputQueueOwners = new WeakMap<object, PiRuntime>();
+// Branches share the services factory; extension callbacks belong to the manager's runtime.
+const sessionOwners = new WeakMap<object, PiRuntime>();
 export type QueuedInput = QueuedMessage & { images?: PromptImage[]; nodeId?: string | null };
 export type QueuedInputState = "queued" | "prepared" | "settled" | "cancelled" | "interrupted";
 
@@ -166,7 +165,7 @@ export class PiRuntime {
   private stopStartupDialogs?: () => void;
   private controlEpoch = 0;
   private closeTask?: Promise<void>;
-  private projectionCache?: { manager: object; history: SnapshotHistory };
+  private projectionCache?: { manager: WeakRef<object>; generation?: WeakRef<object>; history: SnapshotHistory };
   /** Standalone defaults; controller-owned sessions and graph workers share
    * their owner's accessor so background runs always see current settings. */
   promptCustomization: PromptCustomization | undefined;
@@ -411,13 +410,16 @@ export class PiRuntime {
       pixGitBranchExtension,
       pixPromptOverrideExtension(() => this.getPromptCustomization()),
       {
-        name: "pix-input-queue",
+        name: "pix-runtime",
         factory: (extension) => {
+          extension.events.on("pix:invalidate-projection", (manager) => {
+            if (manager && typeof manager === "object") sessionOwners.get(manager)?.invalidateProjection();
+          });
           extension.on("turn_end", (_event, context) =>
-            inputQueueOwners.get(context.sessionManager)?.deliverQueuedMessages("steer"),
+            sessionOwners.get(context.sessionManager)?.deliverQueuedMessages("steer"),
           );
           extension.on("agent_before_settle", async (_event, context) => {
-            const owner = inputQueueOwners.get(context.sessionManager);
+            const owner = sessionOwners.get(context.sessionManager);
             await owner?.deliverQueuedMessages("steer");
             await owner?.deliverQueuedMessages("followUp");
             // Follow-up input handlers may await while the user adds or
@@ -527,7 +529,7 @@ export class PiRuntime {
   }
   bind() {
     this.unsubscribe?.();
-    inputQueueOwners.set(this.runtime.session.sessionManager, this);
+    sessionOwners.set(this.runtime.session.sessionManager, this);
     const forwarder = agentEventForwarder((payload) => {
       if (!this.closing) this.emit({ type: "agent", payload });
     });
@@ -825,7 +827,7 @@ export class PiRuntime {
     this.deliveredInputs.clear();
     for (const message of cancelled.values()) this.onQueuedInput?.(message, "cancelled");
   }
-  state(): RuntimeState {
+  state(summary?: Pick<SessionSummary, "name">): RuntimeState {
     const s = this.runtime?.session;
     if (!s)
       return {
@@ -864,7 +866,9 @@ export class PiRuntime {
       isRetrying: Boolean(s.isRetrying),
       sessionId: s.sessionId,
       sessionFile: s.sessionFile,
-      sessionName: s.sessionName,
+      // The SDK getter scans the transcript for the last session_info. A snapshot
+      // already has that name; standalone state queries still read the live SDK.
+      sessionName: summary ? summary.name : s.sessionName,
       autoCompactionEnabled: Boolean(s.autoCompactionEnabled),
       autoRetryEnabled: Boolean(s.autoRetryEnabled),
       steeringMode: s.steeringMode ?? "one-at-a-time",
@@ -874,19 +878,53 @@ export class PiRuntime {
       queuedMessages: this.queueSnapshot(),
     };
   }
+  /** Opt in to importing an intentional historical edit made through an SDK alias. */
+  invalidateProjection() {
+    this.projectionCache = undefined;
+  }
+
+  private projectionHistory(m: any): SnapshotHistory {
+    const readAll = (): RawSessionEntry[] => m.getEntries();
+    const list = m.getEntryCount ? undefined : readAll();
+    const count = list?.length ?? m.getEntryCount();
+    const leaf: string | null = m.getLeafId();
+    // SDK setSessionFile replaces the parsed header even when count, ids and leaf
+    // are identical. Legacy entry-list adapters use the first record as the token.
+    const generation = list ? list[0] : m.getHeader();
+    const cache = this.projectionCache;
+    if (
+      !cache ||
+      cache.manager.deref() !== m ||
+      cache.generation?.deref() !== generation ||
+      count < cache.history.all.length
+    ) {
+      const history = new SnapshotHistory(list ?? readAll(), leaf);
+      this.projectionCache = {
+        manager: new WeakRef(m),
+        generation: generation ? new WeakRef(generation) : undefined,
+        history,
+      };
+      return history;
+    }
+    const history = cache.history;
+    const admitted = history.all.length;
+    if (count === admitted) {
+      if (leaf !== history.wire.leafId) history.update([], leaf);
+    } else {
+      // The new record need not be the selected leaf (append followed by navigation).
+      const tip =
+        count === admitted + 1 && leaf && !history.has(leaf) ? (list?.at(-1) ?? m.getLeafEntry?.()) : undefined;
+      history.update(tip && tip.id === leaf ? [tip] : (list ?? readAll()).slice(admitted), leaf);
+    }
+    return history;
+  }
+
   snapshot(): SessionSnapshot {
     const s = this.runtime?.session;
     if (!s) throw new Error("No Pi session open");
     const m = s.sessionManager,
-      entries = m.getEntries() as RawSessionEntry[],
-      leaf = m.getLeafId();
-    if (
-      !this.projectionCache ||
-      this.projectionCache.manager !== m ||
-      !this.projectionCache.history.update(entries, leaf)
-    )
-      this.projectionCache = { manager: m, history: new SnapshotHistory(entries, leaf) };
-    const history = this.projectionCache.history;
+      history = this.projectionHistory(m),
+      entries = history.all;
     return {
       session: {
         ...summarizeSession(
@@ -897,14 +935,13 @@ export class PiRuntime {
           history.summary,
         ),
         id: s.sessionId,
-        name: m.getSessionName?.(),
         cwd: m.getCwd(),
       },
       // Snapshots carry a bounded window; older history arrives through
       // session.branchWindow so large sessions stop crossing the wire whole.
       entries: history.entries,
       projection: history.wire,
-      runtime: this.state(),
+      runtime: this.state(history.summary),
     };
   }
   /** A turn-complete window of one branch's history, fetched on demand. */
@@ -912,12 +949,7 @@ export class PiRuntime {
     const s = this.runtime?.session;
     if (!s) throw new Error("No Pi session open");
     return {
-      ...windowEntries(
-        s.sessionManager.getEntries() as RawSessionEntry[],
-        leafId ?? s.sessionManager.getLeafId(),
-        limit,
-        byteLimit,
-      ),
+      ...this.projectionHistory(s.sessionManager).page(leafId ?? s.sessionManager.getLeafId(), limit, byteLimit),
       session: String(s.sessionFile ?? ""),
     };
   }
@@ -925,7 +957,7 @@ export class PiRuntime {
   entryById(id: string): RawSessionEntry | undefined {
     return this.runtime?.session.sessionManager.getEntry?.(id) as RawSessionEntry | undefined;
   }
-  /** The full in-memory history; read-side routes that must see beyond the wire window. */
+  /** Live manager values, not admitted projection copies: branch integrity checks and child forks require these. */
   fullEntries(): RawSessionEntry[] {
     return this.runtime ? (this.runtime.session.sessionManager.getEntries() as RawSessionEntry[]) : [];
   }
@@ -935,13 +967,15 @@ export class PiRuntime {
     const snapshot = this.snapshot();
     return searchGraphNodeIds(
       snapshot.projection,
-      s ? (s.sessionManager.getEntries() as RawSessionEntry[]) : snapshot.entries,
+      s ? this.projectionHistory(s.sessionManager).all : snapshot.entries,
       query,
     );
   }
   /** Composer recall over the full in-memory history, not just the window. */
   promptRecall(): string[] {
-    return promptRecall(this.runtime ? this.fullEntries() : this.snapshot().entries);
+    return promptRecall(
+      this.runtime ? this.projectionHistory(this.runtime.session.sessionManager).all : this.snapshot().entries,
+    );
   }
   async validate(path: string) {
     const pi = await this.pi();
@@ -1296,6 +1330,7 @@ export class PiRuntime {
       await Promise.allSettled([this.extensionStartup, ...this.pendingControls]);
       await runtime.dispose();
       if (this.runtime === runtime) {
+        this.invalidateProjection();
         this.runtime = undefined;
         if (this.parkSessionManagers) parkSessionManager(runtime.session.sessionManager);
       }
@@ -1321,6 +1356,7 @@ export class PiRuntime {
       .catch((error) => debugLog("pi-runtime: dispose", error));
     this.extensionStartup = Promise.resolve();
     this.extensionSession = undefined;
+    this.invalidateProjection();
     this.runtime = undefined;
   }
 }

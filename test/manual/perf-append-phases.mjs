@@ -1,29 +1,27 @@
-// Diagnostic run of the unchanged A1 workload. Time the prefix validation
-// inside each actual cache update; preserve its result and the normal clock.
+// Diagnostic A1 run. Instrument only post-load admissions, not the reported clock run.
 import { SnapshotHistory } from "../../out-test/src/core/agent/snapshot-history.js";
 const groups = new Map();
 const update = SnapshotHistory.prototype.update;
-SnapshotHistory.prototype.update = function (entries, leaf) {
+SnapshotHistory.prototype.update = function (additions, leaf) {
   const turns = this.projection.nodes.length;
-  const prefix = this.prefix;
-  const check = prefix.matches;
-  prefix.matches = function (entries) {
+  const own = this.ownEntry;
+  this.ownEntry = function (entry) {
     const start = performance.now();
-    const result = check.call(this, entries);
-    const ms = performance.now() - start;
-    if (!result) throw Error("unexpected invalidation");
+    const copy = own.call(this, entry);
     if (!groups.has(turns)) groups.set(turns, []);
-    groups.get(turns).push(ms);
-    return result;
+    groups.get(turns).push(performance.now() - start);
+    return copy;
   };
   try {
-    return update.call(this, entries, leaf);
+    return update.call(this, additions, leaf);
   } finally {
-    prefix.matches = check;
+    this.ownEntry = own;
   }
 };
 await import("./perf-append-baseline.mjs");
-for (const [turns, checks] of groups) {
-  const median = checks.toSorted((a, b) => a - b)[Math.floor(checks.length / 2)];
-  console.log(`prefix check ms: turns=${turns} n=${checks.length} median=${median.toFixed(6)}`);
+for (const [turns, values] of groups) {
+  const samples = values.slice(3).sort((a, b) => a - b);
+  console.log(
+    `copy + freeze ms: turns=${turns} runs=${samples.length} median=${samples[Math.floor(samples.length / 2)].toFixed(6)}`,
+  );
 }

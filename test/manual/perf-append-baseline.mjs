@@ -1,13 +1,13 @@
 // Baseline A: the cost of one appended entry against total history length.
 //
-// `PiRuntime.snapshot()` re-projects the whole in-memory session whenever
-// `entries.length` changes, so appending one entry is the unit that a turn
-// pays. This measures the real snapshot path (projection + window + wire) and,
+// The clock starts just after insertion and stops at the projected wire object.
+// This measures the real snapshot path (projection + window + wire) and,
 // as a second row, `projectSession` alone so a later unit can tell which half
 // it improved.
 //
 // Run after `npm run build:test`: node test/manual/perf-append-baseline.mjs
 // (or `npm run perf:append`). The corpus is written by `npm run perf:corpus`.
+import assert from "node:assert/strict";
 import { cpus, platform, release } from "node:os";
 import { performance } from "node:perf_hooks";
 import { projectSession } from "../../out-test/src/shared/session.js";
@@ -56,17 +56,22 @@ console.log("corpus: synthetic, fixed seed, 3 entries per turn, ~2 KB tool resul
 const rows = [];
 for (const turns of TURN_SIZES) {
   const corpus = sessionCorpus(turns);
-  const stub = stubSessionRuntime(corpus.entries, corpus.header, corpus.cwd);
-  for (let run = 0; run < WARMUP; run++) stub.append(appendedEntry(stub.leaf, -1 - run));
+  const stub = stubSessionRuntime(corpus.entries, corpus.header, String(corpus.header.cwd));
   stub.snapshot();
+  for (let run = 0; run < WARMUP; run++) {
+    stub.append(appendedEntry(stub.leaf, -1 - run));
+    stub.snapshot();
+  }
   const snapshots = [];
   const projections = [];
   for (let run = 0; run < RUNS; run++) {
     stub.append(appendedEntry(stub.leaf, run));
     const ref = stub.entries;
     let startedAt = performance.now();
-    stub.snapshot();
+    const snapshot = stub.snapshot();
     snapshots.push(performance.now() - startedAt);
+    assert.equal(snapshot.projection.messages.at(-1).entryId, stub.leaf);
+    assert.equal(snapshot.projection.nodes.length, turns);
     startedAt = performance.now();
     projectSession(ref, stub.leaf);
     projections.push(performance.now() - startedAt);
@@ -76,7 +81,7 @@ for (const turns of TURN_SIZES) {
 
 console.log("per-run samples (ms)");
 for (const row of rows)
-  console.log(`  ${row.turns} turns: snapshot [${row.snapshots.map((value) => value.toFixed(3)).join(" ")}]`);
+  console.log(`  ${row.turns} turns: snapshot [${row.snapshots.map((value) => value.toFixed(6)).join(" ")}]`);
 console.log("");
 
 const header = ["turns", "entries", "snapshot med", "p95", "min", "max", "spread", "us/turn", "projectSession med"]
@@ -91,10 +96,10 @@ for (const row of rows) {
     [
       String(row.turns).padEnd(8),
       String(row.entries).padEnd(8),
-      `${snapshot.median.toFixed(2)} ms`.padStart(18),
-      `${snapshot.p95.toFixed(2)} ms`.padStart(18),
-      `${snapshot.min.toFixed(2)} ms`.padStart(18),
-      `${snapshot.max.toFixed(2)} ms`.padStart(18),
+      `${snapshot.median.toFixed(6)} ms`.padStart(18),
+      `${snapshot.p95.toFixed(6)} ms`.padStart(18),
+      `${snapshot.min.toFixed(6)} ms`.padStart(18),
+      `${snapshot.max.toFixed(6)} ms`.padStart(18),
       `${(((snapshot.max - snapshot.min) / snapshot.median) * 100).toFixed(0)}%`.padStart(18),
       round((snapshot.median * 1000) / row.turns, 1)
         .toString()

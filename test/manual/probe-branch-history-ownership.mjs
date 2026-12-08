@@ -3,6 +3,7 @@ import { SessionManager, createEditToolDefinition } from "@earendil-works/pi-cod
 import { GraphRuntime } from "../../out-test/src/core/graph/graph-runtime.js";
 import { GraphFiles } from "../../out-test/src/core/graph/graph-files.js";
 import { PiRuntime } from "../../out-test/src/core/agent/pi-runtime.js";
+import { projectSession } from "../../out-test/src/shared/session.js";
 const dir = process.cwd();
 const branch = (id) => ({
   role: "assistant",
@@ -74,6 +75,10 @@ function probe(detached) {
   assert.equal(typeof baseline[1].message.content[0].arguments.edits, "string");
   m.appendMessage({ role: "user", content: "next", timestamp: 3 });
   worker.snapshot = pi.snapshot();
+  // Projection and integrity intentionally use different readers for the same worker.
+  const admitted = [...structuredClone(baseline), structuredClone(m.getLeafEntry())];
+  assert.deepStrictEqual(worker.snapshot.entries, admitted);
+  assert.deepStrictEqual(worker.snapshot.projection, projectSession(admitted, m.getLeafId()));
   const status = run();
   console.log(
     `${detached ? "owned prefix + actual append" : "current PiX / live manager"}: status=${status.status}, error=${JSON.stringify(status.error ?? null)}`,

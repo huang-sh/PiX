@@ -664,7 +664,15 @@ export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: stri
     activeNodeId: activeBranchNodeIds.at(-1) ?? nodes.at(-1)?.id ?? null,
     ...(overrideOf(leafId) !== undefined ? { activePromptOverride: overrideOf(leafId)! } : {}),
   };
-  let closedHistory: boolean | undefined = byId.size === entries.length ? undefined : false;
+  // Check the prefix once at construction; accepted appends below cannot introduce a dangling reference.
+  const closedHistory =
+    byId.size === entries.length &&
+    entries.every(
+      (e) =>
+        (!e.parentId || byId.has(e.parentId)) &&
+        (e.type !== "context_edit" || byId.has(String(e.targetId))) &&
+        (e.type !== "compaction" || byId.has(String(e.firstKeptEntryId))),
+    );
   return {
     get projection() {
       return projection;
@@ -685,12 +693,6 @@ export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: stri
         (user && (nodes.length < 2 || promptDisplays.markerIds.size))
       )
         return false;
-      closedHistory ??= [...byId.values()].every(
-        (e) =>
-          (!e.parentId || byId.has(e.parentId)) &&
-          (e.type !== "context_edit" || byId.has(String(e.targetId))) &&
-          (e.type !== "compaction" || byId.has(String(e.firstKeptEntryId))),
-      );
       if (!closedHistory) return false;
       const content = msg(entry)?.content;
       if (Array.isArray(content)) {
