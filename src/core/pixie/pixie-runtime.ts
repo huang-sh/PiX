@@ -26,9 +26,11 @@ import type {
   SessionSummary,
 } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
+import { resolvePixieSkillPolicy } from "../../shared/pixie-settings.js";
 import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
 import { clipText, parseSessionJsonl, projectSession, summarizeSession, turnNodeId } from "../../shared/session.js";
 import { composeRuntimePixieSystemPrompt } from "./pixie-system-prompt.js";
+import { pixieOutputStyles } from "./pixie-sdk.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
 import {
@@ -670,8 +672,10 @@ export class PixieRuntime {
       ...this.platform,
       projectContext: async () => {
         const project = this.turn(rpc).project ?? this.project;
-        const systemPrompt = await this.promptPreview();
-        return { systemPrompt, cwd: project?.cwd, host: project?.host, memory: await project?.memory() };
+        const settings = this.settings();
+        const skills = resolvePixieSkillPolicy(settings);
+        const systemPrompt = await composeRuntimePixieSystemPrompt(settings.prompt, skills.enabled);
+        return { systemPrompt, cwd: project?.cwd, host: project?.host, memory: await project?.memory(), skills };
       },
       readFile: async (input) => {
         const turn = this.turn(rpc);
@@ -883,14 +887,26 @@ export class PixieRuntime {
   }
 
   private async startAgent(sessionPath?: string, rpc = this.rpc): Promise<void> {
-    await rpc.start(pixieWorkspace(), { PI_CODING_AGENT_DIR: pixAgentDir() }, { sessionPath });
+    await rpc.start(
+      pixieWorkspace(),
+      { PI_CODING_AGENT_DIR: pixAgentDir() },
+      {
+        sessionPath,
+        skills: resolvePixieSkillPolicy(this.settings()),
+      },
+    );
+  }
+
+  outputStyles() {
+    return pixieOutputStyles();
   }
 
   /**
    * Preview the configured role for a new session. The worker adds its startup context.
    */
   promptPreview(customization?: PixiePromptCustomization): Promise<string> {
-    return composeRuntimePixieSystemPrompt(customization ?? this.settings().prompt);
+    const settings = this.settings();
+    return composeRuntimePixieSystemPrompt(customization ?? settings.prompt, resolvePixieSkillPolicy(settings).enabled);
   }
 
   private async boot(fresh = false): Promise<SessionSnapshot> {

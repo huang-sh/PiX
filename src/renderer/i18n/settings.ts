@@ -534,6 +534,14 @@ export const en = {
         "Off starts every launch from a fresh conversation. Past conversations stay on disk until cleared.",
       pixieDefaultModel: "Default model for new conversations",
       pixieDefaultModelDesc: "Applies to new Pixie conversations only; Pi's profile default stays untouched.",
+      pixieSkills: "Load general skills",
+      pixieSkillsDesc:
+        "Opt in to the standard available-skills catalog for new Pixie conversations. Canvas coordination skills remain available either way; existing conversations keep their recorded prompt.",
+      pixieOutputStyle: "Content style",
+      pixieOutputStyleDesc:
+        "Uses a callable output-style skill for new Pixie conversations only. This is independent of PiX agent content style.",
+      pixieOutputStyleDisabledDesc:
+        "Turn on general skills to use the saved content style. The selection is retained while skills are off and applies only to new conversations.",
       pixieSystemPrompt: "System prompt",
       pixieSystemPromptDesc:
         "Customize the identity, rules and documentation guidance for new Pixie chats, or supply your own base prompt.",
@@ -1185,6 +1193,13 @@ export const zhCN: typeof en = {
       pixieRestoreDesc: "关闭后每次启动都从新对话开始；过往对话保留在磁盘上，直到被清除。",
       pixieDefaultModel: "新对话默认模型",
       pixieDefaultModelDesc: "仅作用于精灵的新对话；不影响 Pi 配置的默认模型。",
+      pixieSkills: "加载通用技能",
+      pixieSkillsDesc:
+        "选择后，Pixie 的新对话会加载标准 available-skills 目录。无论是否开启，Canvas 协调技能始终可用；已有对话保留其已记录的提示词。",
+      pixieOutputStyle: "内容风格",
+      pixieOutputStyleDesc: "为 Pixie 的新对话使用可调用的 output-style 技能；此设置与 PiX Agent 的内容风格相互独立。",
+      pixieOutputStyleDisabledDesc:
+        "开启通用技能后才会使用已保存的内容风格。关闭期间保留当前选择，且设置仅作用于新对话。",
       pixieSystemPrompt: "系统提示词",
       pixieSystemPromptDesc: "定制身份、规则和文档指引，或替换基础提示词。保存后对新建的 Pixie 聊天生效。",
       pixieWorkspace: "工作区",

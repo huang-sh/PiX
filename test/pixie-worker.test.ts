@@ -24,6 +24,7 @@ import { archiveProjectDirectory } from "../src/core/archive/conversation-archiv
 import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import { pixieOutputStyles } from "../src/core/pixie/pixie-sdk.js";
 import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
 import { readProjectFile } from "../src/core/agent/pi-sdk.js";
 import {
@@ -203,7 +204,7 @@ for (const host of ["ssh:offline", "wsl:Ubuntu"]) {
         await f.rpc.request({ type: "prompt", message: JSON.stringify({ path }) });
         await settled;
       };
-      const options = { noPromptTemplates: true };
+      const options = { noPromptTemplates: true, skills: { enabled: true } };
       await f.start(options);
       await read("~/.pix/agent/skills/custom-guide/SKILL.md");
       await read(join(override, "SKILL.md"));
@@ -224,7 +225,7 @@ for (const host of ["ssh:offline", "wsl:Ubuntu"]) {
         "the SDK's skill catalog supplies the effective override location",
       );
       await f.rpc.stop();
-      await f.start(options);
+      await f.start({ noPromptTemplates: true, skills: { enabled: false } });
       await f.rpc.request({ type: "switch_session", sessionPath: sessionFile });
       const settled = settle();
       await f.rpc.request({
@@ -270,8 +271,109 @@ for (const host of ["ssh:offline", "wsl:Ubuntu"]) {
   );
 }
 
+test("Pixie's output-style catalog uses its own loader and callable collision winners", async (t) => {
+  const previous = { PIX_HOME: process.env.PIX_HOME, HOME: process.env.HOME };
+  const f = fixture(t);
+  Object.assign(process.env, { PIX_HOME: f.home, HOME: f.home });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const writeSkill = (name: string, extra: string) => {
+    const dir = join(f.agentDir, "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${name} user winner\n${extra}\n---\nbody\n`);
+  };
+  writeSkill("eli5", "");
+  writeSkill("callable-style", "output-style: true");
+  writeSkill("manual-style", "output-style: true\ndisable-model-invocation: true");
+
+  const styles = await pixieOutputStyles();
+  assert.ok(styles.some((style) => style.name === "callable-style"));
+  assert.ok(!styles.some((style) => style.name === "manual-style"));
+  assert.ok(!styles.some((style) => style.name === "eli5"));
+  assert.equal(new Set(styles.map((style) => style.name)).size, styles.length);
+});
+
+test("Pixie skill policy owns output style and can remove the general catalog", { timeout: 45_000 }, async (t) => {
+  let livePolicy = { enabled: true, outputStyle: "pixie-style" };
+  const f = fixture(t, { outputStyle: "global-style" }, undefined, {
+    projectContext: async () => ({ skills: livePolicy }),
+  });
+  const skillRoot = join(f.agentDir, "skills");
+  for (const [name, frontmatter, body] of [
+    ["pixie-style", "output-style: true", "PIXIE_STYLE_BODY_MARKER"],
+    ["global-style", "output-style: true", "GLOBAL_STYLE_BODY_MARKER"],
+    ["manual-style", "output-style: true\ndisable-model-invocation: true", "MANUAL_STYLE_BODY_MARKER"],
+  ] as const) {
+    const dir = join(skillRoot, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      `---\nname: ${name}\ndescription: ${name} description\n${frontmatter}\n---\n${body}\n`,
+    );
+  }
+  const turn = async () => {
+    const settled = new Promise<void>((resolve) => {
+      const off = f.rpc.onEvent((event) => {
+        if (event.type === "agent_settled") {
+          off();
+          resolve();
+        }
+      });
+    });
+    await f.rpc.request({ type: "prompt", message: "Inspect policy" });
+    await settled;
+    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    const messages = entries.flatMap((entry) =>
+      entry.type === "message" && entry.message.role === "system" ? [entry.message] : [],
+    );
+    return {
+      prompt: getCurrentSystemPrompt(messages),
+      tools: getCurrentTools(messages).map((tool) => tool.name),
+      sessionFile: ((await f.rpc.request({ type: "get_state" })) as { sessionFile: string }).sessionFile,
+    };
+  };
+
+  await f.start({
+    noPromptTemplates: true,
+    skills: { enabled: true, outputStyle: "pixie-style" },
+  });
+  const enabled = await turn();
+  assert.equal(enabled.prompt.split("<available_skills>").length - 1, 1);
+  assert.match(enabled.prompt, /<name>pixie-style<\/name>/);
+  assert.match(enabled.prompt, /Use the pixie-style skill listed in available_skills/);
+  assert.match(enabled.prompt, /<format_rules>/);
+  assert.doesNotMatch(enabled.prompt, /GLOBAL_STYLE_BODY_MARKER|PIXIE_STYLE_BODY_MARKER|MANUAL_STYLE_BODY_MARKER/);
+  assert.doesNotMatch(enabled.prompt, /Use the global-style skill/);
+  assert.ok(enabled.tools.includes("canvas_skill"));
+
+  livePolicy = { enabled: false, outputStyle: "pixie-style" };
+  await f.rpc.request({ type: "new_session" });
+  const disabled = await turn();
+  assert.doesNotMatch(disabled.prompt, /<available_skills>|<content_style>|poteto-mode|PIXIE_STYLE_BODY_MARKER/);
+  assert.match(disabled.prompt, /<format_rules>/);
+  assert.ok(disabled.tools.includes("canvas_skill"));
+
+  await f.rpc.request({ type: "switch_session", sessionPath: enabled.sessionFile });
+  const restored = await turn();
+  assert.match(restored.prompt, /<available_skills>/);
+  assert.match(restored.prompt, /Use the pixie-style skill listed in available_skills/);
+  assert.doesNotMatch(restored.prompt, /Use the global-style skill/);
+
+  for (const outputStyle of ["missing-style", "manual-style"]) {
+    livePolicy = { enabled: true, outputStyle };
+    await f.rpc.request({ type: "new_session" });
+    const unresolved = await turn();
+    assert.doesNotMatch(unresolved.prompt, /<content_style>/);
+    assert.match(unresolved.prompt, /<format_rules>/);
+  }
+});
+
 test(
-  "legacy conversations discover skills and recover their matching remote host without a custom entry field",
+  "legacy conversations infer disabled skills and recover their matching remote host without a custom entry field",
   { timeout: 30_000 },
   async (t) => {
     const remoteReads: PixieReadInput[] = [];
@@ -284,10 +386,9 @@ test(
       const last = context.messages.at(-1);
       const text = typeof last.content === "string" ? last.content : last.content.map(p => p.text ?? "").join("");
       if (text.includes("Delegated task results for this conversation.")) {
-        const skill = getCurrentSystemPrompt(context.messages).split("<skill>").find(s => s.includes("<name>poteto-mode</name>"));
-        const path = skill?.split("<location>")[1]?.split("</location>")[0];
-        if (!path) throw new Error("Restored conversation cannot locate poteto-mode through the SDK catalog");
-        return fauxAssistantMessage(fauxToolCall("read", {path}), {stopReason:"toolUse"});
+        if (getCurrentSystemPrompt(context.messages).includes("<available_skills>"))
+          throw new Error("A legacy prompt without a saved skills section must remain opted out");
+        return fauxAssistantMessage("Completion recorded without a general skill catalog.");
       }
       if (last.role === "user") return fauxAssistantMessage(fauxToolCall("read", JSON.parse(text)), {stopReason:"toolUse"});
       return fauxAssistantMessage("Read complete.");
@@ -312,7 +413,7 @@ test(
       await f.rpc.request(message);
       await settled;
     };
-    await f.start({ noPromptTemplates: true });
+    await f.start({ noPromptTemplates: true, skills: { enabled: true } });
     await turn({ type: "prompt", message: JSON.stringify({ path: "/remote/project/first.md" }) });
     const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
     await f.rpc.stop();
@@ -345,12 +446,11 @@ test(
     const results = entries.flatMap((e) =>
       e.type === "message" && e.message.role === "toolResult" ? [e.message] : [],
     );
-    assert.equal(results.length, 3);
+    assert.equal(results.length, 2);
     assert.ok(
       results.every((result) => !result.isError),
       JSON.stringify(results),
     );
-    assert.match(JSON.stringify(results[1]!.content), /# Poteto mode/);
     await f.rpc.stop();
     projectCwd = "/other/project";
     await f.start({ noPromptTemplates: true });
@@ -650,7 +750,7 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     return prompt;
   }
   writeResources("A");
-  await f.start();
+  await f.start({ skills: { enabled: true } });
   await f.state();
   project = "B";
   writeResources("B");
@@ -668,7 +768,7 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
   await f.rpc.request({ type: "new_session" });
   const second = await turn();
   assert.ok(
-    second.startsWith(`${await composeRuntimePixieSystemPrompt()}\n\n`),
+    second.startsWith(`${await composeRuntimePixieSystemPrompt(undefined, true)}\n\n`),
     "a new session uses the host-resolved default prompt body",
   );
   for (const rule of [
@@ -789,6 +889,10 @@ test(
     const alpha = createProject("alpha"),
       beta = createProject("beta");
     controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
+    await controller.invoke("settings.update", {
+      scope: "app",
+      patch: { pixie: { skills: { enabled: true } } },
+    });
     const send = () =>
       controller.invoke("pixie.send", { text: "Hello", canvas: "headless" }) as Promise<SessionSnapshot>;
     const systemMessages = (snapshot: SessionSnapshot) =>
@@ -817,6 +921,13 @@ test(
     assert.ok(prompt(a).includes(join(skill, "SKILL.md")), "the skill catalog exposes the SDK's discovered locations");
     assert.doesNotMatch(prompt(a), /Private instructions/, "skill bodies remain lazy");
     assert.ok(getCurrentTools(systemMessages(a)).some((tool) => tool.name === "canvas_skill"));
+    await controller.invoke("settings.update", {
+      scope: "app",
+      patch: { pixie: { skills: { enabled: false } } },
+    });
+    await controller.invoke("pixie.reload");
+    const reloaded = await send();
+    assert.equal(prompt(reloaded), prompt(a), "reload preserves the recorded skills policy and prompt");
     const nextPrompt = "Custom prompt saved while alpha is open.";
     await controller.invoke("settings.update", { scope: "app", patch: { pixie: { prompt: { full: nextPrompt } } } });
     const otherWindow = new MainController(beta, headlessPlatform, controller.host);

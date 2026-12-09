@@ -92,6 +92,69 @@ describe("SettingsPage auto-save", () => {
       expect(() => structuredClone(payload), `${route} payload`).not.toThrow();
   });
 
+  it("saves Pixie's opt-in skills and independent output style without reloading the current conversation", async () => {
+    const stored: SettingsBundle = structuredClone(settings);
+    stored.app.pixie = { skills: { enabled: false, outputStyle: "missing-style" } };
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route === "pixie.outputStyles")
+        return {
+          styles: [
+            { name: "eli5", description: "Simple words" },
+            { name: "i-have-adhd", description: "Focused steps" },
+          ],
+        };
+      if (route === "agent.control") return [];
+      if (route === "settings.update") {
+        const patch = (payload as UpdatePayload).patch?.pixie as
+          { skills?: { enabled?: boolean; outputStyle?: string } } | undefined;
+        if (patch?.skills)
+          stored.app.pixie = {
+            ...stored.app.pixie,
+            skills: { ...stored.app.pixie?.skills, ...patch.skills },
+          };
+      }
+      return structuredClone(stored);
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const layout = useLayoutStore();
+    useSettingsStore().applySettings(stored);
+    layout.hydrate();
+    layout.settingsCategory = "pixie";
+    const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
+    try {
+      await flushPromises();
+      const enabled = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] input');
+      const style = wrapper.get<HTMLSelectElement>('[data-setting-path="pixie.skills.outputStyle"] select');
+      expect(enabled.element.checked).toBe(false);
+      expect(style.element.disabled).toBe(true);
+      expect([...style.element.options].map((option) => option.value)).toEqual([
+        "",
+        "missing-style",
+        "eli5",
+        "i-have-adhd",
+      ]);
+
+      await enabled.setValue(true);
+      await flushPromises();
+      expect(style.element.disabled).toBe(false);
+      await style.setValue("eli5");
+      await flushPromises();
+
+      expect(stored.app.pixie?.skills).toEqual({ enabled: true, outputStyle: "eli5" });
+      expect(updateCalls()).toEqual(
+        expect.arrayContaining([
+          { scope: "app", patch: { pixie: { skills: { enabled: true } } } },
+          { scope: "app", patch: { pixie: { skills: { outputStyle: "eli5" } } } },
+        ]),
+      );
+      expect(reloadCalls()).toHaveLength(0);
+      expect(vi.mocked(desktop.invoke).mock.calls.some(([route]) => route === "pixie.reload")).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("toggles built-in conversation summaries without scheduling an agent reload", async () => {
     const stored: SettingsBundle = structuredClone(settings);
     vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {

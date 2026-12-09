@@ -249,6 +249,15 @@ function normalizeAppSettings(raw: Record<string, unknown>): Record<string, unkn
       (typeof pixie.lastThinkingLevel !== "string" || !pixie.lastThinkingLevel.trim())
     )
       delete pixie.lastThinkingLevel;
+    const savedSkills = asRecord(pixie.skills);
+    if (savedSkills) {
+      const skills: Record<string, unknown> = {};
+      if (typeof savedSkills.enabled === "boolean") skills.enabled = savedSkills.enabled;
+      if (typeof savedSkills.outputStyle === "string" && savedSkills.outputStyle.trim())
+        skills.outputStyle = savedSkills.outputStyle.trim();
+      if (Object.keys(skills).length) pixie.skills = skills;
+      else delete pixie.skills;
+    } else delete pixie.skills;
     const saved = asRecord(pixie.prompt);
     if (saved) {
       const prompt: Record<string, string> = {};

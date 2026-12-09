@@ -16,7 +16,12 @@ import type {
 import { detectWindowsBash, memoizeOnce, withDefaultPowershellTool, withDetectedBashShell } from "./bash-resolution.js";
 import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
 import { debugLog } from "../debug-log.js";
-import { appendOutputStyle, isOutputStyleFile, type OutputStyleSkill } from "./output-style.js";
+import {
+  appendOutputStyle,
+  isOutputStyleFile,
+  type OutputStyleSettings,
+  type OutputStyleSkill,
+} from "./output-style.js";
 import { piSettingsSchema, sessionHtmlExporter, toolPathUtils } from "./sdk-internals.js";
 import type { PixieReadInput, PixieReadResult } from "../../shared/pixie-tools.js";
 import { archiveReadPath } from "../pixie/project-memory.js";
@@ -113,6 +118,11 @@ export async function openCliExport(cwd: string, path: string) {
   }) as Promise<import("@earendil-works/pi-coding-agent").CreateAgentSessionResult>;
 }
 
+export interface SessionResourcePolicy {
+  skillsEnabled?: boolean;
+  outputStyleSettings?: OutputStyleSettings;
+}
+
 /** Shared SDK services for canvas sessions and the isolated Pixie worker. */
 export function sessionServicesOptions(
   pi: any,
@@ -120,6 +130,7 @@ export function sessionServicesOptions(
   agentDir: string,
   openExternal: (url: string) => Promise<void>,
   projectTrusted = true,
+  resourcePolicy?: SessionResourcePolicy,
 ): CreateAgentSessionServicesOptions {
   // Pi's bash tool otherwise only finds Git Bash under Program Files or
   // directly on PATH; derive it from git.exe so custom install roots
@@ -135,6 +146,7 @@ export function sessionServicesOptions(
   // this holder already holds the opted-in list when the output style
   // injection reads it. Fresh per services instance, so session and
   // session-less services never share stale skills.
+  const skillsEnabled = resourcePolicy?.skillsEnabled !== false;
   const outputStyleSkills: OutputStyleSkill[] = [];
   return {
     cwd,
@@ -155,16 +167,20 @@ export function sessionServicesOptions(
         { name: "tool-search", builtin: true, factory: pi.createToolSearchExtension() },
       ] as InlineExtension[],
       additionalExtensionPaths: [],
+      noSkills: !skillsEnabled,
       // Built-in skills load as plain markdown via the same layout
       // resolution (extraResources skills/ beside the app or server);
       // pi ranks them below user skills, so same-named user copies win.
-      additionalSkillPaths: resolveBuiltinSkills(moduleDir),
+      additionalSkillPaths: skillsEnabled ? resolveBuiltinSkills(moduleDir) : [],
       // The manual-only overrides for those read-only files are applied
       // here. Re-read on every invocation: reload() and new loaders call
       // this closure again, so a toggled built-in takes effect without
-      // recreating services.
+      // recreating services. Disabled means an empty final catalog too:
+      // package, temporary and extension-provided skills must not leak in.
       skillsOverride: (base) => {
-        const resolved = applyBuiltinSkillOverrides(moduleDir, base);
+        const resolved = skillsEnabled
+          ? applyBuiltinSkillOverrides(moduleDir, base)
+          : { skills: [], diagnostics: base.diagnostics };
         outputStyleSkills.length = 0;
         outputStyleSkills.push(...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))));
         return resolved;
@@ -172,7 +188,8 @@ export function sessionServicesOptions(
       // File links are an app convention shared by every output style.
       // Reload re-runs both closures, so a saved style switch takes effect
       // like the other pi settings.
-      appendSystemPromptOverride: (base: string[]) => appendOutputStyle(base, outputStyleSkills, settingsManager),
+      appendSystemPromptOverride: (base: string[]) =>
+        appendOutputStyle(base, outputStyleSkills, resourcePolicy?.outputStyleSettings ?? settingsManager),
     },
   };
 }

@@ -16,11 +16,35 @@ import {
 import { canonicalPath, matchesSessionCwd, pixAgentDir, pixieHistoryDir, pixieWorkspace } from "../paths.js";
 import { projectTrustPolicy, settingsDiagnostics, toolPathUtils } from "../agent/sdk-internals.js";
 import type { PixieProjectContext, PixieWorkerOptions } from "./pixie-rpc.js";
-import { sessionServicesOptions } from "../agent/pi-sdk.js";
+import { loadPiSdk, sessionServicesOptions } from "../agent/pi-sdk.js";
+import { isOutputStyleFile, type OutputStyleSettings } from "../agent/output-style.js";
 import { isPathInside } from "../agent/skill-files.js";
 import { archiveDelegationTarget, archiveReadPath } from "./project-memory.js";
 import { composeRuntimePixieSystemPrompt } from "./pixie-system-prompt.js";
 import { readSessionJsonl } from "../session/read-jsonl.js";
+
+const fixedOutputStyleSettings = (outputStyle?: string): OutputStyleSettings => ({
+  getProjectSettings: () => ({}),
+  getGlobalSettings: () => (outputStyle ? { outputStyle } : {}),
+});
+
+/** The output styles visible to Pixie's own private-workspace loader, not the active Canvas project. */
+export async function pixieOutputStyles(): Promise<Array<{ name: string; description: string }>> {
+  const pi = await loadPiSdk(pixAgentDir());
+  const services = await pi.createAgentSessionServices(
+    sessionServicesOptions(pi, pixieWorkspace(), pixAgentDir(), async () => {}, true, {
+      skillsEnabled: true,
+      outputStyleSettings: fixedOutputStyleSettings(),
+    }),
+  );
+  return services.resourceLoader
+    .getSkills()
+    .skills.filter(
+      (skill: { filePath: string; disableModelInvocation: boolean }) =>
+        !skill.disableModelInvocation && isOutputStyleFile(String(skill.filePath)),
+    )
+    .map((skill: { name: string; description: string }) => ({ name: skill.name, description: skill.description }));
+}
 
 /** Hide legacy events and any one-shot task input left by a crashed worker. */
 function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
@@ -81,6 +105,18 @@ export async function runPixieSdk(
     const resuming = Boolean(file && existsSync(file));
     if (sessionManager.getEntryCount() === 0 && file && !resuming) sessionManager.appendCustomEntry("pixie.owner", {});
     const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
+    const startup = resuming ? undefined : await projectContext();
+    const branch = resuming ? sessionManager.getBranch() : [];
+    const compaction = pi.getLatestCompactionEntry(branch);
+    const legacy =
+      compaction && !compaction.systemMessage
+        ? getCurrentSystemMessage(branch.flatMap(pi.sessionEntryToContextMessages))
+        : undefined;
+    const saved = resuming
+      ? (legacy ?? getCurrentSystemMessage(sessionManager.buildSessionContext().messages))?.sections
+      : undefined;
+    const configuredPolicy = startup?.skills ?? options.skills ?? { enabled: options.noSkills === false };
+    const skillPolicy = resuming ? { enabled: Boolean(saved?.skills) } : configuredPolicy;
     const cachedTrust = projectTrustByCwd.get(cwd);
     const needsTrust = cachedTrust === undefined && pi.hasTrustRequiringProjectResources(cwd);
     const config = sessionServicesOptions(
@@ -89,6 +125,10 @@ export async function runPixieSdk(
       agentDir,
       openExternal,
       needsTrust ? false : (cachedTrust ?? trustStore.get(cwd) ?? true),
+      {
+        skillsEnabled: skillPolicy.enabled,
+        outputStyleSettings: fixedOutputStyleSettings(skillPolicy.outputStyle),
+      },
     );
     if (needsTrust) {
       const context: ProjectTrustContext = projectTrustContext ?? {
@@ -119,18 +159,6 @@ export async function runPixieSdk(
     }
     const resources = config.resourceLoaderOptions!;
     resources.additionalExtensionPaths!.push(...(options.extensions ?? []));
-    // Use the SDK's projection so restored and compacted sessions replay the same prompt.
-    const branch = resuming ? sessionManager.getBranch() : [];
-    const compaction = pi.getLatestCompactionEntry(branch);
-    // Recover the original section order when a legacy compaction has no SDK checkpoint.
-    const legacy =
-      compaction && !compaction.systemMessage
-        ? getCurrentSystemMessage(branch.flatMap(pi.sessionEntryToContextMessages))
-        : undefined;
-    const saved = resuming
-      ? (legacy ?? getCurrentSystemMessage(sessionManager.buildSessionContext().messages))?.sections
-      : undefined;
-    const startup = resuming ? undefined : await projectContext();
     const restoredProject = saved && !saved.project_host ? await projectContext() : undefined;
     const recordedCwd = saved?.cwd?.slice("<cwd>\n".length, -"\n</cwd>".length);
     const projectHost =
@@ -218,9 +246,10 @@ export async function runPixieSdk(
       },
     });
     resources.systemPrompt = startup?.systemPrompt ?? options.systemPrompt;
-    const fallbackSystemPrompt = saved?.preamble ? "" : await composeRuntimePixieSystemPrompt();
+    const fallbackSystemPrompt = saved?.preamble
+      ? ""
+      : await composeRuntimePixieSystemPrompt(undefined, skillPolicy.enabled);
     resources.systemPromptOverride = (base) => saved?.preamble ?? (base || fallbackSystemPrompt);
-    resources.noSkills = options.noSkills;
     resources.noPromptTemplates = options.noPromptTemplates;
     const services = await pi.createAgentSessionServices(config);
     const { settingsManager, modelRuntime, resourceLoader } = services;
@@ -233,7 +262,7 @@ export async function runPixieSdk(
       }
     } else {
       if (startup?.host) sections.project_host = startup.host;
-      sections.project_memory = startup?.memory || pixieProjectMemory([]);
+      sections.project_memory = startup?.memory || pixieProjectMemory([], false, skillPolicy.enabled);
     }
     const startupPrompt = {
       customPrompt: resourceLoader.getSystemPrompt(),

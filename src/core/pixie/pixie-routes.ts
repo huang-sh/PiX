@@ -4,6 +4,7 @@ import { projectId } from "../../shared/types.js";
 import type { RouteHandlers } from "../../shared/contracts.js";
 import type { GraphRequestStatus } from "../../shared/request-status.js";
 import { pixieProjectMemory, type ProjectMemoryIndex } from "../../shared/pixie-prompt.js";
+import { resolvePixieSkillPolicy } from "../../shared/pixie-settings.js";
 import type { PixieReadResult } from "../../shared/pixie-tools.js";
 import type { MainController } from "../controller.js";
 import { debugLog } from "../debug-log.js";
@@ -130,7 +131,11 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
       if (project && (!view.project || projectId(view.project) !== projectId(project)))
         throw new Error("Project changed");
       const indexes = project ? ((await view.invoke("memory.indexes")) as ProjectMemoryIndex[]) : [];
-      return pixieProjectMemory(indexes, Boolean(project?.remote));
+      return pixieProjectMemory(
+        indexes,
+        Boolean(project?.remote),
+        resolvePixieSkillPolicy(view.settings.bundle().app.pixie).enabled,
+      );
     },
     readFile: async (input) => {
       const owner = project && projectId(project);
@@ -217,6 +222,7 @@ export function createPixieRoutes(view: PixieView) {
     "pixie.previewPrompt": async (v) => {
       return { text: await view.pixie.promptPreview(v) };
     },
+    "pixie.outputStyles": async () => ({ styles: await view.pixie.outputStyles() }),
     "pixie.reveal": async (v) => {
       view.platform.showItemInFolder(v.path ? view.pixie.conversationPath(v.path) : pixieWorkspace());
       return;

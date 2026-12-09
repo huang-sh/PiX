@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ChevronRight, FolderOpen, Pencil, RefreshCw, RotateCcw, Trash2 } from "@lucide/vue";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { PIXIE_DOCS, PIXIE_IDENTITY, PIXIE_RULES } from "../../../shared/pixie-prompt";
+import { pixiePromptDefaults } from "../../../shared/pixie-prompt";
 import type { PixiePromptCustomization } from "../../../shared/types";
 import { desktop } from "../../api";
 import Button from "../../components/ui/Button.vue";
@@ -29,7 +29,6 @@ const clearing = ref(false);
 const draft = ref<PixiePromptCustomization>({});
 const promptSaving = ref(false);
 type PromptSection = keyof PixiePromptCustomization;
-const defaults = { identity: PIXIE_IDENTITY, rules: PIXIE_RULES, docs: PIXIE_DOCS, full: "" };
 const labels = {
   identity: "pixiePromptIdentity",
   rules: "pixiePromptRules",
@@ -39,10 +38,14 @@ const labels = {
 const editing = ref<PromptSection | null>(null);
 const root = ref<HTMLElement>();
 let editBackup: PixiePromptCustomization = {};
+const skillsEnabled = computed(() => settings.settings?.app.pixie?.skills?.enabled === true);
+const defaults = computed(() => ({ ...pixiePromptDefaults(skillsEnabled.value), full: "" }));
+const seededDefault = ref<PromptSection | null>(null);
 const sections = computed<PromptSection[]>(() => (fullMode.value ? ["full"] : ["identity", "rules", "docs"]));
-const contentOf = (name: PromptSection) => draft.value[name]?.trim() || defaults[name];
+const contentOf = (name: PromptSection) => draft.value[name]?.trim() || defaults.value[name];
 async function startEdit(name: PromptSection, backup = { ...draft.value }) {
   editBackup = backup;
+  seededDefault.value = !draft.value[name]?.trim() && name !== "full" ? name : null;
   editing.value = name;
   draft.value[name] = contentOf(name);
   await nextTick();
@@ -50,7 +53,11 @@ async function startEdit(name: PromptSection, backup = { ...draft.value }) {
 }
 function cancelEdit() {
   draft.value = { ...editBackup };
+  seededDefault.value = null;
   editing.value = null;
+}
+function markPromptEdited(name: PromptSection) {
+  if (seededDefault.value === name) seededDefault.value = null;
 }
 // The saved prompt as last adopted. Settings refreshes replace the whole
 // bundle on every unrelated write (toggling a row, another window), so the
@@ -69,6 +76,7 @@ watch(
       return;
     adopted = saved;
     draft.value = { ...saved };
+    seededDefault.value = null;
     editing.value = null;
   },
   { immediate: true },
@@ -85,12 +93,42 @@ const fullMode = computed({
   },
 });
 const personas = computed(() => settings.settings?.app.personas ?? []);
+const outputStyles = ref<Array<{ name: string; description: string }>>([]);
+const outputStylesLoading = ref(false);
+const outputStylesError = ref("");
+const savedOutputStyle = computed(() => settings.settings?.app.pixie?.skills?.outputStyle?.trim() ?? "");
+const outputStyleOptions = computed(() => [
+  "",
+  ...new Set([
+    ...(savedOutputStyle.value ? [savedOutputStyle.value] : []),
+    ...outputStyles.value.map((style) => style.name),
+  ]),
+]);
+
+async function loadOutputStyles() {
+  outputStylesLoading.value = true;
+  outputStylesError.value = "";
+  try {
+    const result = await desktop.invoke("pixie.outputStyles");
+    outputStyles.value = Array.isArray(result?.styles) ? result.styles : [];
+  } catch (error) {
+    outputStylesError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    outputStylesLoading.value = false;
+  }
+}
+onMounted(loadOutputStyles);
+watch(skillsEnabled, () => {
+  const name = seededDefault.value;
+  if (name === "identity" || name === "rules") draft.value[name] = defaults.value[name];
+});
 
 function seedIdentity(event: Event) {
   const select = event.target as HTMLSelectElement;
   const persona = personas.value.find((item) => item.name === select.value);
   if (persona) {
     if (editing.value !== "identity") void startEdit("identity");
+    seededDefault.value = null;
     draft.value.identity = persona.text;
   }
   select.value = "";
@@ -124,8 +162,28 @@ const rows = computed<Row[]>(() => [
     fallback: "default",
     description: "settings.rows.pixieDefaultModelDesc",
   },
+  {
+    path: "pixie.skills.enabled",
+    label: "settings.rows.pixieSkills",
+    scope: "app",
+    type: "check",
+    fallback: false,
+    description: "settings.rows.pixieSkillsDesc",
+  },
+  {
+    path: "pixie.skills.outputStyle",
+    label: "settings.rows.pixieOutputStyle",
+    scope: "app",
+    type: "select",
+    options: outputStyleOptions.value,
+    fallback: "",
+    description: skillsEnabled.value
+      ? "settings.rows.pixieOutputStyleDesc"
+      : "settings.rows.pixieOutputStyleDisabledDesc",
+  },
 ]);
 const modelRow = computed(() => rows.value.find((row) => row.path === "pixie.defaultModel"));
+const outputStyleRow = computed(() => rows.value.find((row) => row.path === "pixie.skills.outputStyle"));
 // The raw "default" entry reads as a model id until the catalog loads; keep
 // the picker disabled for that window instead of showing a broken list.
 const modelOptionsReady = computed(() => (modelRow.value?.options?.length ?? 0) > 1);
@@ -145,17 +203,20 @@ async function savePrompt() {
     const prompt: Record<string, string | null> = full
       ? { full, identity: null, rules: null, docs: null }
       : {
-          identity: identity && identity !== PIXIE_IDENTITY.trim() ? identity : null,
+          identity: identity && identity !== defaults.value.identity.trim() ? identity : null,
           rules:
-            draft.value.rules?.trim() && draft.value.rules.trim() !== PIXIE_RULES.trim()
+            draft.value.rules?.trim() && draft.value.rules.trim() !== defaults.value.rules.trim()
               ? draft.value.rules.trim()
               : null,
           docs:
-            draft.value.docs?.trim() && draft.value.docs.trim() !== PIXIE_DOCS.trim() ? draft.value.docs.trim() : null,
+            draft.value.docs?.trim() && draft.value.docs.trim() !== defaults.value.docs.trim()
+              ? draft.value.docs.trim()
+              : null,
           full: null,
         };
     await settings.update("app", { pixie: { prompt } });
     draft.value = { ...settings.settings?.app.pixie?.prompt };
+    seededDefault.value = null;
     editing.value = null;
     notice.showNotice(t("settings.pixiePromptSaved"));
   } catch (error) {
@@ -167,6 +228,7 @@ async function savePrompt() {
 
 function resetPrompt(name?: PromptSection) {
   if (promptSaving.value) return;
+  seededDefault.value = null;
   if (name) delete draft.value[name];
   else draft.value = {};
   void savePrompt();
@@ -232,7 +294,16 @@ async function clearHistory() {
 <template>
   <section class="pixie-settings" data-pixie-settings>
     <div class="settings-card pixie-basics">
-      <SettingRow v-for="row in rows" :key="row.path" :row="row" :disabled="row === modelRow && !modelOptionsReady" />
+      <SettingRow
+        v-for="row in rows"
+        :key="row.path"
+        :row="row"
+        :disabled="
+          (row === modelRow && !modelOptionsReady) ||
+          (row === outputStyleRow && (!skillsEnabled || outputStylesLoading))
+        "
+      />
+      <p v-if="outputStylesError" class="prompt-note" role="status">{{ outputStylesError }}</p>
     </div>
     <section class="settings-card">
       <div
@@ -320,6 +391,7 @@ async function clearHistory() {
                 :data-pixie-prompt-rules="name === 'rules' ? '' : undefined"
                 :data-pixie-prompt-docs="name === 'docs' ? '' : undefined"
                 :data-pixie-prompt-full="name === 'full' ? '' : undefined"
+                @input="markPromptEdited(name)"
               />
             </label>
             <footer>

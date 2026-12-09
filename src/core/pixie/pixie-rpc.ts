@@ -9,12 +9,15 @@ import {
   type PixieReadResult,
 } from "../../shared/pixie-tools.js";
 import { validateRouteInput } from "../../shared/contracts.js";
+import type { ResolvedPixieSkillPolicy } from "../../shared/types.js";
 
 export interface PixieWorkerOptions {
   sessionPath?: string;
   systemPrompt?: string;
   extensions?: string[];
+  /** Legacy test/CLI override; app-owned settings use skills. */
   noSkills?: boolean;
+  skills?: ResolvedPixieSkillPolicy;
   noPromptTemplates?: boolean;
 }
 
@@ -23,6 +26,8 @@ export interface PixieProjectContext {
   host?: string;
   memory?: string;
   systemPrompt?: string;
+  /** Current app preference for a newly-created conversation in the live worker. */
+  skills?: ResolvedPixieSkillPolicy;
 }
 
 export interface PixiePlatform {

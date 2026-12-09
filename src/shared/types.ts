@@ -529,6 +529,18 @@ export interface PixiePromptCustomization {
   /** When set, used verbatim as the entire system prompt — nothing else is added. */
   full?: string;
 }
+export interface PixieSkillSettings {
+  /** Only literal true exposes the general SDK skill catalog to new Pixie conversations. */
+  enabled?: boolean;
+  /** The Pixie-owned output-style skill name; retained but inactive while skills are disabled. */
+  outputStyle?: string;
+}
+
+export interface ResolvedPixieSkillPolicy {
+  enabled: boolean;
+  outputStyle?: string;
+}
+
 /** Pixie (the app-level assistant) preferences, stored in app settings. */
 export interface PixieSettings {
   /** False hides the floating Pixie sprite from the window. */
@@ -541,6 +553,8 @@ export interface PixieSettings {
   lastModel?: { provider: string; id: string };
   /** Last explicit Pixie composer thinking choice; fresh conversations reuse it. */
   lastThinkingLevel?: string;
+  /** General skill loading and output style for new Pixie conversations. */
+  skills?: PixieSkillSettings;
   /** Fully customizable prompt, like the agent prompt customization. */
   prompt?: PixiePromptCustomization;
 }

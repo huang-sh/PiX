@@ -18,6 +18,7 @@ const cwd = join(home, "workspace");
 const agent = join(home, ".pix", "agent");
 mkdirSync(cwd, { recursive: true });
 mkdirSync(join(agent, "extensions"), { recursive: true });
+writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({ pixie: { skills: { enabled: true } } }));
 writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "pixie-e2e" }));
 writeFileSync(join(agent, "auth.json"), JSON.stringify({ faux: { type: "api_key", key: "offline-test-only" } }), {
   mode: 0o600,

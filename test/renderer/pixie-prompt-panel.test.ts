@@ -8,6 +8,7 @@ import { applyDiff } from "../../src/renderer/lib/settings-diff";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { useSettingsStore } from "../../src/renderer/stores/settings";
 import type { SettingsBundle } from "../../src/shared/types";
+import { composePixieSystemPrompt, PIXIE_DOCS, pixiePromptDefaults } from "../../src/shared/pixie-prompt";
 
 enableAutoUnmount(afterEach);
 afterEach(() => vi.restoreAllMocks());
@@ -32,7 +33,10 @@ async function openPixieSettings(stored: SettingsBundle) {
       return structuredClone(stored);
     }
     if (route === "pixie.reload") return [];
-    if (route === "pixie.previewPrompt") return { text: `PREVIEW ${JSON.stringify(input)}` };
+    if (route === "pixie.previewPrompt")
+      return {
+        text: composePixieSystemPrompt(input, PIXIE_DOCS, stored.app.pixie?.skills?.enabled === true),
+      };
     return [];
   });
   const layout = useLayoutStore();
@@ -82,7 +86,112 @@ it("saves the customized prompt for new sessions without reloading the active se
     docs: "Notes.",
     full: undefined,
   });
-  expect(wrapper.get("[data-pixie-prompt-preview]").text()).toContain("PREVIEW");
+  expect(wrapper.get("[data-pixie-prompt-preview]").text()).toContain("Notes.");
+});
+
+it("uses disabled built-ins for display, unchanged edits, saves, and the resulting new prompt", async () => {
+  i18n.global.locale.value = "en";
+  const stored = {
+    app: { language: "en", theme: "light", density: "comfortable" },
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
+  } as unknown as SettingsBundle;
+  const { wrapper, invoke } = await openPixieSettings(stored);
+  const defaults = pixiePromptDefaults(false);
+
+  expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe(defaults.identity);
+  expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe(defaults.rules);
+  expect(defaults.identity).not.toContain("Use applicable skills");
+  expect(defaults.rules).not.toContain("poteto-mode");
+
+  for (const name of ["identity", "rules"] as const) {
+    await wrapper.get(`[data-pixie-edit="${name}"]`).trigger("click");
+    expect(wrapper.get(`[data-pixie-prompt-${name}]`).element.value).toBe(defaults[name]);
+    await wrapper.get("form.prompt-editor").trigger("submit");
+    await flushPromises();
+  }
+
+  expect(stored.app.pixie?.prompt).toBeUndefined();
+  expect(invoke).not.toHaveBeenCalledWith("pixie.reload");
+  const actual = composePixieSystemPrompt(stored.app.pixie?.prompt, PIXIE_DOCS, false);
+  expect(actual).not.toContain("Use applicable skills");
+  expect(actual).not.toContain("poteto-mode");
+});
+
+it("tracks the current policy when a built-in edit is open and saves enabled defaults as defaults", async () => {
+  i18n.global.locale.value = "en";
+  const stored = {
+    app: { language: "en", theme: "light", density: "comfortable" },
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
+  } as unknown as SettingsBundle;
+  const { wrapper } = await openPixieSettings(stored);
+  const toggle = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] input');
+
+  await toggle.setValue(true);
+  await flushPromises();
+  const enabled = pixiePromptDefaults(true);
+  expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe(enabled.identity);
+  expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe(enabled.rules);
+
+  await wrapper.get('[data-pixie-edit="identity"]').trigger("click");
+  expect(wrapper.get("[data-pixie-prompt-identity]").element.value).toBe(enabled.identity);
+  await toggle.setValue(false);
+  await flushPromises();
+  expect(wrapper.get("[data-pixie-prompt-identity]").element.value).toBe(pixiePromptDefaults(false).identity);
+  await wrapper.get("form.prompt-editor").trigger("submit");
+  await flushPromises();
+  expect(stored.app.pixie?.prompt).toBeUndefined();
+
+  await toggle.setValue(true);
+  await flushPromises();
+  await wrapper.get('[data-pixie-edit="rules"]').trigger("click");
+  expect(wrapper.get("[data-pixie-prompt-rules]").element.value).toBe(enabled.rules);
+  await wrapper.get("form.prompt-editor").trigger("submit");
+  await flushPromises();
+  expect(stored.app.pixie?.prompt).toBeUndefined();
+  expect(composePixieSystemPrompt(stored.app.pixie?.prompt, PIXIE_DOCS, true)).toContain("poteto-mode");
+});
+
+it("preserves custom identity and rules across policy changes and resets to the active defaults", async () => {
+  i18n.global.locale.value = "en";
+  const stored = {
+    app: {
+      language: "en",
+      theme: "light",
+      density: "comfortable",
+      pixie: { skills: { enabled: false }, prompt: { identity: "Custom identity.", rules: "Custom rules." } },
+    },
+    piGlobal: {},
+    piProject: {},
+    effective: {},
+    paths: {},
+  } as unknown as SettingsBundle;
+  const { wrapper } = await openPixieSettings(stored);
+  const toggle = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] input');
+
+  await toggle.setValue(true);
+  await flushPromises();
+  expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe("Custom identity.");
+  expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe("Custom rules.");
+
+  await wrapper.get('[data-pixie-reset="identity"]').trigger("click");
+  await flushPromises();
+  expect(stored.app.pixie?.prompt).toEqual({ rules: "Custom rules." });
+  expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe(pixiePromptDefaults(true).identity);
+
+  await toggle.setValue(false);
+  await flushPromises();
+  expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe(pixiePromptDefaults(false).identity);
+  expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe("Custom rules.");
+  await wrapper.get('[data-pixie-reset="rules"]').trigger("click");
+  await flushPromises();
+  expect(stored.app.pixie?.prompt).toBeUndefined();
+  expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe(pixiePromptDefaults(false).rules);
 });
 
 it("keeps unsaved prompt edits when an unrelated settings row saves", async () => {

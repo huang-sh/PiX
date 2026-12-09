@@ -184,6 +184,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
     cwd: path,
     host: "ssh:third",
     memory: "Archive on third",
+    skills: { enabled: false },
   });
 });
 

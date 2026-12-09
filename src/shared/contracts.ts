@@ -570,6 +570,11 @@ export const desktopRoutes = {
     prewarm: v.prewarm === true,
   })),
   "pixie.newSession": route<undefined, SessionSnapshot>()("host", "app", empty),
+  "pixie.outputStyles": route<undefined, { styles: Array<{ name: string; description: string }> }>()(
+    "desktop",
+    "app",
+    empty,
+  ),
   "pixie.previewPrompt": route<PixiePromptCustomization | undefined, { text: string }>()("desktop", "app", (v) => ({
     identity: str(v.identity, "identity", true),
     rules: str(v.rules, "rules", true),
