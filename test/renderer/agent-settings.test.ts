@@ -127,7 +127,18 @@ it.each(["no session", "idle", "streaming"])(
           if (route === "settings.get") return structuredClone(stored);
           if (route === "agent.control") {
             if (input.action === "getSkills")
-              return [{ name: "sample-style", outputStyle: true, disableModelInvocation: false }];
+              return [
+                {
+                  path: "/skills/sample-style/SKILL.md",
+                  name: "sample-style",
+                  description: "Sample output style.",
+                  source: "local",
+                  scope: "user",
+                  disableModelInvocation: false,
+                  editable: true,
+                  outputStyle: true,
+                },
+              ];
             if (input.action === "reload") {
               runtimeStyle = stored.piGlobal.outputStyle;
               return {};
