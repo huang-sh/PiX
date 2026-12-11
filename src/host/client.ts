@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { uptime } from "node:os";
 import { fileURLToPath } from "node:url";
 import type WebSocket from "ws";
+import { debugLog } from "../core/debug-log.js";
 import { pixHome } from "../core/paths.js";
 import { isNewerVersion } from "../core/update-check.js";
 import { PeerRejected, WebSocketPeer } from "../core/websocket-peer.js";
@@ -120,13 +121,26 @@ export function localHostEntry() {
  * answers, has been reused by another service: no host is there, so its
  * address may be replaced. A 401 is a live host refusing this caller.
  */
-function unreachable(error: unknown) {
+function unreachable(address: HostAddress, error: unknown) {
   const code = (error as NodeJS.ErrnoException).code;
   const stale =
     error instanceof PeerRejected
       ? error.status === 200 || error.status === 404
       : code === "ECONNREFUSED" || code === "ECONNRESET";
+  // A reset may be a host restarting; a refusal or a foreign service proves
+  // nothing serves this address, so recovery must stop calling a dead host live.
+  if (stale && code !== "ECONNRESET") forgetAddress(address, error);
   return stale ? new StaleHostAddress(error instanceof Error ? error.message : String(error), { cause: error }) : error;
+}
+
+/** Drops an address nothing answers, unless a host already replaced it. */
+function forgetAddress(address: HostAddress, error: unknown) {
+  try {
+    const current = JSON.parse(readFileSync(addressFile(), "utf8")) as HostAddress;
+    if (current.pid !== address.pid || current.port !== address.port || current.token !== address.token) return;
+    rmSync(addressFile(), { force: true });
+    debugLog("host: forgot unreachable address", error);
+  } catch {}
 }
 
 /** What a client brings when it attaches to the local host. */
@@ -204,7 +218,7 @@ export class HostClient {
       return new HostClient(socket, address, platform);
     } catch (error) {
       signal?.throwIfAborted();
-      throw unreachable(error);
+      throw unreachable(address, error);
     }
   }
   static async stopOutdated(address: HostAddress, signal?: AbortSignal) {
