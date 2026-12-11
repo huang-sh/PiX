@@ -651,6 +651,7 @@ function turnCards(value: SessionProjection, placed: Placement, busy: boolean): 
     position: { x: node.x, y: node.y },
     data: stablePrompt({
       node: value.nodes[index]!,
+      sessionPath: session.current?.session.path,
       active: active.has(node.id),
       current: value.activeNodeId === node.id,
       runnable: Boolean(session.current?.runtime.available && !busy && node.forkable !== false),

@@ -57,6 +57,7 @@ interface NodeContent {
 
 export interface PromptNodeData {
   node: GraphNode;
+  sessionPath?: string;
   active: boolean;
   current: boolean;
   runnable: boolean;
@@ -87,6 +88,11 @@ export interface PromptNodeData {
 }
 
 const props = defineProps<{ id: string; data: PromptNodeData; selected?: boolean }>();
+const fileSource = computed(() =>
+  props.data.sessionPath && props.data.node.userEntryId
+    ? { session: props.data.sessionPath, entryId: props.data.node.userEntryId }
+    : undefined,
+);
 const { t } = useI18n();
 const settings = useSettingsStore();
 const showCommit = computed(() => settings.settings?.app.nodeCardShowCommit === true);
@@ -732,6 +738,8 @@ function relative(value: string) {
             v-if="previewContent.user || !previewContent.images?.length"
             :content="previewContent.user || t('common.empty')"
             :custom-id="`${id}:hover:user`"
+            :source="fileSource"
+            require-source
           />
           <MessageImages :images="previewContent.images" />
         </section>
@@ -740,6 +748,8 @@ function relative(value: string) {
           <MarkdownRenderer
             :content="previewContent.assistant || t('graph.noAssistantResponse')"
             :custom-id="`${id}:hover:assistant`"
+            :source="fileSource"
+            require-source
           />
         </section>
       </template>

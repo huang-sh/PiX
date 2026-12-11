@@ -98,6 +98,57 @@ describe("tool panel file previews", () => {
     expect(wrapper.find('[data-action="toggle-markdown-edit"]').exists()).toBe(false);
   });
 
+  it.each(["cache/blob", "cache/blob.png", "cache/blob.pdf"])(
+    "preserves the selected alias format after saving to %s",
+    async (path) => {
+      const { wrapper, workspace } = await mountWithFile(fileDocument({ path, name: "notes.md", content: "# Before" }));
+      vi.mocked(window.pix!.invoke).mockResolvedValueOnce(
+        fileDocument({
+          path,
+          name: "blob",
+          language: path.endsWith(".png") ? "image" : path.endsWith(".pdf") ? "pdf" : "text",
+          content: path === "cache/blob" ? "# After" : "",
+          readonly: path !== "cache/blob",
+          dataUrl: path === "cache/blob" ? undefined : "data:image/png;base64,AFTER",
+        }),
+      );
+      try {
+        await workspace.saveFile(workspace.active!, "# After");
+        await flushPromises();
+        expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.write", { path, content: "# After" });
+        expect(wrapper.get("[data-markdown-preview]").text()).toContain("After");
+        expect(workspace.active?.document?.name).toBe("notes.md");
+        expect(workspace.active?.document?.readonly).toBe(false);
+        expect(workspace.active?.savedContent).toBe("# After");
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it.each(["changes", "browser"] as const)("keeps file-preview context in the %s workspace", async (section) => {
+    const { wrapper, workspace } = await mountWithFile(
+      fileDocument({
+        path: "docs/report.md",
+        content: "Inline: `images/chart.png`\n\n[image](images/chart.png)",
+      }),
+    );
+    const open = vi.spyOn(workspace, "openFile").mockResolvedValue(true);
+    try {
+      useLayoutStore().contentSection = section;
+      await flushPromises();
+      expect(wrapper.find("[data-project-file]").exists()).toBe(false);
+      await wrapper.get("[data-markdown-preview] code").trigger("click", { button: 0 });
+      expect(open).not.toHaveBeenCalled();
+      await wrapper.get("[data-markdown-preview] a").trigger("click", { button: 0 });
+      await flushPromises();
+      expect(open).toHaveBeenCalledExactlyOnceWith("docs/images/chart.png", undefined, undefined);
+    } finally {
+      open.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
   it("reveals linked lines in existing files, including repeated clicks and clamped lines", async () => {
     const { wrapper, workspace } = await mountWithFile(
       fileDocument({ path: "notes.md", content: "# Title\n\nTarget line\nLast line" }),
