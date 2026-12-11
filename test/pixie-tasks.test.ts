@@ -99,9 +99,15 @@ function saveSourceConversation() {
   );
 }
 
-function setup(t: TestContext) {
+function setup(t: TestContext, beforeCleanup?: () => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "pixie-tasks-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    try {
+      await beforeCleanup?.();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   const file = join(dir, "delegations.json");
   const journal = new PixieTasks(file);
   let current = snapshot();
@@ -948,12 +954,20 @@ for (const recovery of [
   });
 
 test("a review in flight refuses chat turns", async (t) => {
-  const f = setup(t);
+  let runtime: PixieRuntime | undefined;
+  const previous = process.env.PIX_HOME;
+  const f = setup(t, async () => {
+    try {
+      await runtime?.close();
+    } finally {
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+    }
+  });
   const { task } = await f.journal.delegate(command, source, target);
   f.journal.observe(project, snapshot(task.requestId, "idle"));
-  const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = join(f.file, "..", "home");
-  const runtime = new PixieRuntime(
+  runtime = new PixieRuntime(
     () => {},
     () => ({}),
   );
@@ -971,11 +985,6 @@ test("a review in flight refuses chat turns", async (t) => {
         };
       }),
   );
-  t.after(async () => {
-    await runtime.close();
-    if (previous === undefined) delete process.env.PIX_HOME;
-    else process.env.PIX_HOME = previous;
-  });
   const review = runtime["checkTasks"]();
   for (let i = 0; i < 200 && !finish; i++) await new Promise((resolve) => setTimeout(resolve, 5));
   const completionWorker = runtime["followUp"]?.rpc;
@@ -1034,14 +1043,22 @@ test("an unadopted completion worker is retired after delivering once", async (t
 });
 
 test("a failed cold completion initialization releases switching and removes its worker", async (t) => {
-  const f = setup(t);
+  let runtime: PixieRuntime | undefined;
+  const previous = process.env.PIX_HOME;
+  const f = setup(t, async () => {
+    try {
+      await runtime?.close();
+    } finally {
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+    }
+  });
   const { task } = await f.journal.delegate(command, source, target);
   f.journal.observe(project, snapshot(task.requestId, "idle"));
-  const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = join(f.file, "..", "home-init-failure");
   saveSourceConversation();
   const sourcePath = join(pixieWorkspace(), "sessions", "source.jsonl");
-  const runtime = new PixieRuntime(
+  runtime = new PixieRuntime(
     () => {},
     () => ({}),
   );
@@ -1061,11 +1078,6 @@ test("a failed cold completion initialization releases switching and removes its
       return;
     }
     return startAgent(path, rpc);
-  });
-  t.after(async () => {
-    await runtime.close();
-    if (previous === undefined) delete process.env.PIX_HOME;
-    else process.env.PIX_HOME = previous;
   });
 
   const delivery = runtime["checkTasks"]();
@@ -1303,6 +1315,7 @@ test(
     assert.ok(serialized.includes("Earlier question 1"), "the user's own history stays in context");
     // A hello on the polluted conversation stays a plain hello: the faux reply
     // echoes the instruction count of the request it actually answered.
+    await runtimes[0]!["rpc"].request({ type: "set_model", provider: "faux", modelId: "pixie-test" });
     const hello = await runtimes[0]!.send({ text: "hello" });
     assert.match(
       hello.projection.messages.filter((message) => message.role === "assistant").at(-1)!.text,
@@ -1616,8 +1629,12 @@ test("run replacement and lost admission are uncertain, never replayed as new wo
 test("a journal write failure prevents execution but identical delegation retries recover", async (t) => {
   const f = setup(t);
   mkdirSync(f.file);
-  await assert.rejects(f.journal.delegate(command, source, target), /EISDIR/);
-  await assert.rejects(f.journal.delegate(command, source, target), /EISDIR/);
+  await assert.rejects(f.journal.delegate(command, source, target), {
+    code: process.platform === "win32" ? "EPERM" : "EISDIR",
+  });
+  await assert.rejects(f.journal.delegate(command, source, target), {
+    code: process.platform === "win32" ? "EPERM" : "EISDIR",
+  });
   assert.equal(f.calls.length, 0);
   assert.deepEqual(f.journal.list(), []);
 
@@ -1640,7 +1657,9 @@ test("a post-admission journal failure does not resubmit work or block other del
     mkdirSync(f.file);
     return result;
   };
-  await assert.rejects(f.journal.delegate(command, source, target), /EISDIR/);
+  await assert.rejects(f.journal.delegate(command, source, target), {
+    code: process.platform === "win32" ? "EPERM" : "EISDIR",
+  });
   assert.equal(f.calls.length, 1);
   rmSync(f.file, { recursive: true });
   renameSync(backup, f.file);
@@ -1660,7 +1679,7 @@ test("a journal write failure before task control allows the identical control t
   const backup = f.file + ".backup";
   renameSync(f.file, backup);
   mkdirSync(f.file);
-  await assert.rejects(f.journal.control(input, source), /EISDIR/);
+  await assert.rejects(f.journal.control(input, source), { code: process.platform === "win32" ? "EPERM" : "EISDIR" });
   assert.equal(f.calls.length, 1);
   rmSync(f.file, { recursive: true });
   renameSync(backup, f.file);

@@ -316,26 +316,30 @@ async function exists(path: string) {
     return false;
   }
 }
+// Windows filesystem handles can briefly block archive file and directory moves.
+async function renameArchivePath(from: string, to: string, signal?: AbortSignal) {
+  const retries = [10, 20, 50, 100, 200, 400];
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      if (
+        attempt === retries.length ||
+        !["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")
+      )
+        throw error;
+      await delay(retries[attempt], undefined, { signal });
+    }
+  }
+}
 async function atomicWrite(path: string, text: string) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     // Derived summaries are rebuildable; fsync on each file would contend with agent persistence.
     await writeFile(temporary, text, { flag: "wx" });
-    // Windows indexers can briefly hold the destination; retry without blocking IPC.
-    const retries = [10, 20, 50, 100, 200, 400];
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await rename(temporary, path);
-        break;
-      } catch (error) {
-        if (
-          attempt === retries.length ||
-          !["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")
-        )
-          throw error;
-        await delay(retries[attempt]);
-      }
-    }
+    await renameArchivePath(temporary, path);
   } finally {
     await rm(temporary, { force: true });
   }
@@ -669,13 +673,13 @@ export async function archiveConversationTree(options: {
           cacheDir = sessionDir;
           if (await exists(backup)) {
             const restored = !(await exists(sessionDir));
-            if (restored) await rename(backup, sessionDir);
+            if (restored) await renameArchivePath(backup, sessionDir);
             try {
               // A crash can leave the installed directory and old project index
               // disagreeing. Repair navigation before any model request can fail.
               await writeProjectIndex(projectDir, projectPath);
             } catch (error) {
-              if (restored) await rename(sessionDir, backup);
+              if (restored) await renameArchivePath(sessionDir, backup);
               throw error;
             }
             if (!restored) await rm(backup, { recursive: true, force: true });
@@ -1046,13 +1050,13 @@ export async function archiveConversationTree(options: {
           : (await readJson(join(cacheDir, "meta.json")))?.sessionId === sessionId
             ? cacheDir
             : sessionDir;
-        if (await exists(previousDir)) await rename(previousDir, backup);
+        if (await exists(previousDir)) await renameArchivePath(previousDir, backup);
         let staged = false;
         const quarantined: Array<[string, string]> = [];
         try {
-          options.signal?.throwIfAborted();
-          await rename(stage, sessionDir);
+          await renameArchivePath(stage, sessionDir, options.signal);
           staged = true;
+          options.signal?.throwIfAborted();
           // A suffixed copy left behind when a name conflict resolved mid-run stays
           // visible to the index; quarantine it like any duplicate instead of listing it.
           for (const entry of await readdir(projectDir, { withFileTypes: true })) {
@@ -1063,15 +1067,15 @@ export async function archiveConversationTree(options: {
             const suffix = Buffer.byteLength(entry.name) <= 220 ? entry.name : segment(entry.name);
             let name = `.duplicate-${suffix}`;
             for (let n = 2; await exists(join(projectDir, name)); n++) name = `.duplicate-${n}-${suffix}`;
-            await rename(join(projectDir, entry.name), join(projectDir, name));
+            await renameArchivePath(join(projectDir, entry.name), join(projectDir, name));
             quarantined.push([join(projectDir, entry.name), join(projectDir, name)]);
           }
           await writeProjectIndex(projectDir, projectPath);
           installed = true;
         } catch (error) {
           if (staged) await rm(sessionDir, { recursive: true, force: true });
-          for (const [original, quarantine] of quarantined.reverse()) await rename(quarantine, original);
-          if (await exists(backup)) await rename(backup, previousDir);
+          for (const [original, quarantine] of quarantined.reverse()) await renameArchivePath(quarantine, original);
+          if (await exists(backup)) await renameArchivePath(backup, previousDir);
           throw error;
         }
       },

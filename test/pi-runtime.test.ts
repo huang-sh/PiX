@@ -884,11 +884,21 @@ test("toggling a bundled skill's manual-only writes the override table, not the 
       () => undefined,
       async () => undefined,
     );
-    runtime.runtime = { session: { resourceLoader: { reload: async () => void reloads++ } } };
     const [builtinRoot] = resolveBuiltinSkills(dirname(fileURLToPath(import.meta.url)));
     assert.ok(builtinRoot, "bundled skills tree not found beside the test output");
     const skillPath = join(builtinRoot, "zotero-cli", "SKILL.md");
     assert.ok(existsSync(skillPath), "repo zotero-cli skill missing");
+    runtime.runtime = {
+      session: {
+        resourceLoader: {
+          getSkills: () => ({
+            skills: [{ name: "zotero-cli", filePath: skillPath, sourceInfo: { source: "path" } }],
+            diagnostics: [],
+          }),
+          reload: async () => void reloads++,
+        },
+      },
+    };
     const original = readFileSync(skillPath, "utf8");
 
     const result = await runtime.control({ action: "setSkillManualOnly", path: skillPath, manualOnly: true });
@@ -904,6 +914,7 @@ test("toggling a bundled skill's manual-only writes the override table, not the 
     // A path outside every writable or bundled root still fails closed.
     await assert.rejects(
       runtime.control({ action: "setSkillManualOnly", path: join(home, "elsewhere", "x.md"), manualOnly: true }),
+      /outside the user and project skill folders/,
     );
   } finally {
     if (previous === undefined) delete process.env.PIX_HOME;
@@ -1252,8 +1263,10 @@ test("factory loads bundled packages as additional extension paths", async () =>
     "the user-installed package is not loaded twice; other bundled packages remain available",
   );
   assert.deepEqual(
-    servicesOptions.resourceLoaderOptions.extensionFactories.slice(0, 3).map((entry: any) => entry.name),
-    ["codemode", "mcp", "tool-search"],
+    servicesOptions.resourceLoaderOptions.extensionFactories
+      .filter((entry: any) => entry.builtin)
+      .map((entry: any) => entry.name),
+    ["skill-management", "codemode", "mcp", "tool-search"],
   );
   assert.equal(
     typeof servicesOptions.resourceLoaderOptions.extensionFactories.find((entry: any) => entry.name === "file-changes")

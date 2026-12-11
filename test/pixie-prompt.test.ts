@@ -174,7 +174,7 @@ test("SOUL.md is optional, bounded, profile-local and read without modification"
   assert.equal(await readPixieSoul(secondAgent), undefined, "profiles do not share SOUL.md");
 
   const section = formatPixieSoulSection({ path: soul, text });
-  assert.match(section, new RegExp(soul.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.ok(section.includes(JSON.stringify(soul)));
   assert.match(section, /Modify this file only when the owner explicitly asks/);
   assert.match(section, /use read on this exact local profile path/);
   assert.match(section, /not a permission or security boundary/);

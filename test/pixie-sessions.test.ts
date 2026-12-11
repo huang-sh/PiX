@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { pixAgentDir, pixieWorkspace } from "../src/core/paths.js";
 import { MAX_PIXIE_SOUL_BYTES, pixieSoulPath } from "../src/core/pixie/pixie-soul.js";
-import type { DesktopEvent, SessionSnapshot } from "../src/shared/types.js";
+import type { DesktopEvent, PixieSettings, SessionSnapshot } from "../src/shared/types.js";
 
 const line = (value: unknown) => JSON.stringify(value) + "\n";
 const sessionFile = (id: string, text: string) =>
@@ -21,7 +21,11 @@ const sessionFile = (id: string, text: string) =>
   });
 
 /** A runtime whose subprocess is mocked out: no boot, no monitor, scripted RPC. */
-function fixture(t: TestContext, files: Array<{ name: string; id: string; text: string; modified: Date }>) {
+function fixture(
+  t: TestContext,
+  files: Array<{ name: string; id: string; text: string; modified: Date }>,
+  settings: () => PixieSettings = () => ({}),
+) {
   const previous = process.env.PIX_HOME;
   const home = mkdtempSync(join(tmpdir(), "pix-pixie-sessions-"));
   process.env.PIX_HOME = home;
@@ -35,10 +39,7 @@ function fixture(t: TestContext, files: Array<{ name: string; id: string; text: 
     paths.set(file.id, path);
   }
   const events: DesktopEvent[] = [];
-  const runtime = new PixieRuntime(
-    (event) => events.push(event),
-    () => ({}),
-  );
+  const runtime = new PixieRuntime((event) => events.push(event), settings);
   t.after(async () => {
     await runtime.close();
     if (previous === undefined) delete process.env.PIX_HOME;
@@ -157,7 +158,8 @@ test("returning to the restored conversation's project keeps the same chat and r
 });
 
 test("a busy Pixie defers host changes and opens only the final project's session", async (t) => {
-  const { runtime, events } = fixture(t, []);
+  let currentSettings: PixieSettings = { skills: { enabled: true } };
+  const { runtime, events } = fixture(t, [], () => currentSettings);
   const path = "/srv/project";
   const select = (host: string) =>
     runtime.selectProject(
@@ -173,6 +175,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
   });
   runtime["sending"] = true;
   select("second");
+  currentSettings = { skills: { enabled: false, outputStyle: "brief" } };
   select("third");
   await assert.rejects(runtime.ensure(), /previous project's turn/);
   assert.deepEqual(requests, []);
@@ -187,7 +190,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
     host: "ssh:third",
     memory: "Archive on third",
     soul: { kind: "missing", path: pixieSoulPath(pixAgentDir()) },
-    skills: { enabled: false },
+    skills: { enabled: false, outputStyle: "brief" },
   });
 });
 
