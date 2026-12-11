@@ -97,6 +97,7 @@ function fixture(
         PIX_HOME: home,
         PI_OFFLINE: "1",
         HOME: home,
+        ...(process.platform === "win32" ? { USERPROFILE: home } : {}),
       },
       options,
     );
@@ -618,7 +619,7 @@ for (const host of ["ssh:archive", "wsl:Ubuntu"]) {
           readFile: async (input) => {
             if (!connected) throw new Error("Remote archive host disconnected");
             requests.push(input);
-            if (input.path.endsWith("/slow.md")) {
+            if (basename(input.path) === "slow.md") {
               slowStarted();
               return new Promise<PixieReadResult>((resolve) => {
                 releaseSlow = resolve;
@@ -1083,7 +1084,7 @@ test(
     );
     assert.doesNotMatch(prompt(a), /Memory for alpha/);
     assert.match(prompt(a), /<soul>[\s\S]+Keep the profile voice across local and remote projects\.[\s\S]+<\/soul>/);
-    assert.match(prompt(a), new RegExp(soulPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.ok(prompt(a).includes(JSON.stringify(soulPath)));
     const previewSoul = /<soul>[\s\S]*?<\/soul>/.exec(await controller.pixie.promptPreview())?.[0];
     assert.ok(
       previewSoul && prompt(a).includes(previewSoul),
