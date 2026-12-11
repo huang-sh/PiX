@@ -95,7 +95,32 @@ jobs:
         run: npm run fixtures
 
       - name: Test
+        if: runner.os != 'Windows'
         run: npm test
+
+      # Windows: one step per phase. GitHub's implicit success() gate skips the
+      # later steps when one fails, and each step runs a single command, so its exit
+      # code is the step result. The node step bounds each test file at five minutes
+      # so a hung test fails instead of stalling the job.
+      - name: Test build (windows)
+        if: runner.os == 'Windows'
+        run: npm run build:test
+
+      - name: Test node (windows)
+        if: runner.os == 'Windows'
+        run: node --test --test-timeout=300000 "out-test/test/*.test.js" test/gui-test-process.test.mjs test/gui-cdp.test.mjs
+
+      - name: Test renderer (windows)
+        if: runner.os == 'Windows'
+        run: npm run test:renderer
+
+      - name: Test terminal (windows)
+        if: runner.os == 'Windows'
+        run: npm run test:terminal
+
+      - name: Test installation (windows)
+        if: runner.os == 'Windows'
+        run: npm run test:installation
 
       - name: Test bundled FFF native search
         run: npm run test:fff
