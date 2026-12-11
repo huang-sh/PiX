@@ -808,6 +808,18 @@ for (const work of [{ terminals: 1 }, { remoteConnections: 1 }])
     });
   });
 
+test("a startup lock is reclaimed once its dead holder's deadline passes or its PID is gone", async () => {
+  await profile(async (file) => {
+    const lock = join(file, "..", "starting");
+    // A live process that never held the lock stands in for a recycled PID.
+    mkdirSync(lock);
+    writeFileSync(join(lock, "pid"), String(process.ppid));
+    writeFileSync(join(lock, "expires"), String(Date.now() - 1));
+    assert.equal(await withStoppedLocalHost(undefined, false, async () => "installed"), "installed");
+    assert.equal(existsSync(lock), false);
+  });
+});
+
 test("native installer reservations outlive the helper and only their own receipt releases them", async () => {
   await profile(async (file) => {
     const host = await serveLocalHost();
@@ -1533,6 +1545,20 @@ test("a port reused by an HTTP service does not keep the old host address alive"
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("a refused address is forgotten so recovery reports no host instead of a live one", async () => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  await profile(async (file) => {
+    writeFileSync(file, JSON.stringify(address(port)));
+    const state = await localHostStatus();
+    assert.equal(state.host, undefined, "nothing answers there, so no host may be advertised");
+    assert.equal(existsSync(file), false);
+  });
 });
 
 test("a port that resets the handshake cannot keep a stale host address alive", { timeout: 20000 }, async () => {
