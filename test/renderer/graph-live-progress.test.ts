@@ -82,7 +82,14 @@ it("keeps the selected model and submission time visible while a new run compact
       requestId,
       nodeId: null,
       status: "running",
-      pending: { text: "remote question", parentNodeId: null, timestamp, model, thinkingLevel: "high" },
+      pending: {
+        text: "remote question",
+        label: "architect · Foundational Thinking",
+        parentNodeId: null,
+        timestamp,
+        model,
+        thinkingLevel: "high",
+      },
       runtime: { ...current.runtime, model, thinkingLevel: "high", isCompacting: true },
     },
   ];
@@ -101,6 +108,7 @@ it("keeps the selected model and submission time visible while a new run compact
       global: { plugins: [pinia, i18n], stubs: { VueFlow: true, Handle: true } },
     });
     chat = mount(BranchContextPanel, { global: { plugins: [pinia, i18n], stubs: { VueFlow: true, Handle: true } } });
+    expect(card.get(".node-label").text()).toContain("architect · Foundational Thinking");
     expect(card.get(".node-model-value").text()).toContain("New model");
     expect(card.get(".node-thinking-value").text()).toContain("high");
     expect(card.get("time").text()).not.toContain("NaN");

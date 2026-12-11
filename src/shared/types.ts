@@ -178,7 +178,7 @@ export interface NodeFooterState {
   thinkingLevel: string;
 }
 export interface GraphNode {
-  /** User bookmark stored as a native Pi label on this turn's user entry. */
+  /** Initial delegation tag or user bookmark, overridden by native Pi label changes. */
   label?: string;
   /** Git branch at turn start, recorded as the pix.git-branch entry the user message hangs off. */
   gitBranch?: string;
@@ -380,6 +380,7 @@ export interface SessionSnapshot {
       requestLeafId?: string;
       pending?: {
         text: string;
+        label?: string;
         parentNodeId: string | null;
         images?: PromptImage[];
         timestamp?: string;

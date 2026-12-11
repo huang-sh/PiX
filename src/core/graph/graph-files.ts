@@ -46,6 +46,7 @@ export interface GraphRequestReceipt {
   state: "queued" | "prepared" | "settled" | "interrupted" | "cancelled" | "rejected";
   nodeId?: string | null;
   text?: string;
+  label?: string;
   images?: PromptImage[];
   kind?: "steer" | "followUp";
   branchId?: string;
@@ -61,6 +62,7 @@ export interface BranchRecord {
   requestId: string;
   request: {
     text: string;
+    label?: string;
     nodeId?: string | null;
     images?: PromptImage[];
     provider?: string;

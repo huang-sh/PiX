@@ -21,6 +21,8 @@ selection and completion steps below belong to the coordinator.
 
 ### Apply pstack on Canvas
 
+For each \`canvas_delegate\`, set \`label\` to the workflow or principles actually used, or a short custom task label. Keep original rule names, such as \`architect\`, \`Fix Root Causes\`, or \`Prove It Works\`. Join multiple names with \` · \`, within 200 characters. Do not copy the full rule catalog or claim unused rules. If the work changes, update the settled node with \`canvas_label\`.
+
 For a run coordinated by Pixie, use these mappings when following any pstack
 skill or playbook. Pixie runs the orchestration steps and operates the PiX
 Canvas through its tools. Reading a skill does not make a delegated worker the coordinator.
@@ -97,20 +99,20 @@ not assume that a skill or role file grants Task, Canvas or other absent tools.
 The first root delegation uses the context returned by canvas_new_session:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"context":"<new session context>","text":"Goal: execute the assigned task and return evidence. This root has no prior worker instructions; read <skill directory>/worker.md once before executing. Use the task-specific skills named in this brief when needed.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"context":"<new session context>","label":"<actual workflow or custom label>","text":"Goal: execute the assigned task and return evidence. This root has no prior worker instructions; read <skill directory>/worker.md once before executing. Use the task-specific skills named in this brief when needed.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
 \`\`\`
 
 Independent verification forks a settled development task:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"taskId":"<development taskId>","branch":true,"worktree":false,"text":"Goal: independently verify the assigned artifact. Reuse the worker instructions inherited from development. Follow the read-only brief, inspect the actual artifact and run the acceptance checks.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"taskId":"<development taskId>","label":"Prove It Works","branch":true,"worktree":false,"text":"Goal: independently verify the assigned artifact. Reuse the worker instructions inherited from development. Follow the read-only brief, inspect the actual artifact and run the acceptance checks.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
 \`\`\`
 
 - Continue the same work with its latest taskId, omitting branch and worktree.
   Queue details for a running agent with canvas_follow_up. Use canvas_steer only
   when the user explicitly asks to redirect the running task. Trials, competing
   candidates and independent reviewers get fresh branches.
-- canvas_delegate accepts text, acceptance, taskId or context, branch, worktree,
+- canvas_delegate accepts text, acceptance, label, taskId or context, branch, worktree,
   provider, modelId, thinkingLevel and completion. Use the actual tool schema.
   Agent types such as poteto-agent, generalPurpose and comment-sicko select the
   role instructions to put in text, not extra API parameters. Read

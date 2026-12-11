@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateRouteInput } from "../src/shared/contracts.js";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 import { pixieProjectMemory } from "../src/shared/pixie-prompt.js";
 import { PixieRpc } from "../src/core/pixie/pixie-rpc.js";
@@ -77,6 +78,19 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
   );
   assert.throws(() => canvasToolCommand("inspect", { action: "delete" }), /Unexpected argument/);
   assert.throws(() => validate("minimap", { context: "c", enabled: true, text: "unused" }), /text/);
+});
+
+test("delegation labels accept actual rule names and custom text with the node label limits", () => {
+  const base = { context: "ctx", text: "Inspect the change", acceptance: "Report evidence" };
+  for (const label of ["architect · Foundational Thinking", "自定义：兼容性检查", "x".repeat(200), ""]) {
+    assert.equal(canvasToolCommand("delegate", { ...base, label: `  ${label}  ` }).label, label);
+  }
+  const input = { action: "promptAt", requestId: "task-1", nodeId: null, text: "Inspect", label: "architect" };
+  assert.deepEqual(validateRouteInput("agent.control", input), input);
+  for (const label of [42, [], "a\nb", "a\u0000b", "x".repeat(201)]) {
+    assert.throws(() => validateRouteInput("agent.control", { ...input, label }), /label/);
+    assert.throws(() => canvasToolCommand("delegate", { ...base, label }), /label/);
+  }
 });
 
 test("the dedicated session creator is exposed by default and delegate has no creation parameters", () => {

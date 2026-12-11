@@ -852,6 +852,7 @@ function addPendingRunCards(
       userEntryId: id,
       parentId,
       title: clipText(run.pending.text, 58),
+      ...(run.pending.label ? { label: run.pending.label } : {}),
       preview: "",
       imageCount: run.pending.images?.length,
       timestamp: run.pending.timestamp ?? submitted?.message.timestamp ?? "",

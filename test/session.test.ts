@@ -6,6 +6,7 @@ import {
   summarizeSession,
   sessionEntryDisplayText,
 } from "../src/shared/session.js";
+import { PROMPT_DISPLAY_CUSTOM_TYPE } from "../src/shared/types.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
 
 const messages = (rows: Array<[string, string, string]>) =>
@@ -52,4 +53,32 @@ test("never matches assistant entries carrying the sent text", () => {
 test("accepts the set shape the assistant store keeps alongside the array shape", () => {
   assert.equal(deliversPendingTurn(messages([["u9", "user", "go"]]), "go", new Set(["u1"])), true);
   assert.equal(deliversPendingTurn(messages([["u9", "user", "go"]]), "go", new Set(["u9"])), false);
+});
+
+test("delegation labels belong only to their turn and native edits can replace or clear them", () => {
+  const entry = (id: string, parentId: string | null, type: string, extra: object): RawSessionEntry => ({
+    id,
+    parentId,
+    type,
+    timestamp: "2026-12-11T00:00:00.000Z",
+    ...extra,
+  });
+  const entries = [
+    entry("marker", null, "custom", {
+      customType: PROMPT_DISPLAY_CUSTOM_TYPE,
+      data: { requestId: "task", label: "architect · Foundational Thinking" },
+    }),
+    entry("u1", "marker", "message", { message: { role: "user", content: "Design" } }),
+    entry("a1", "u1", "message", { message: { role: "assistant", content: "Done" } }),
+    entry("u2", "a1", "message", { message: { role: "user", content: "Continue" } }),
+  ];
+  let nodes = projectSession(entries, "u2").nodes;
+  assert.equal(nodes[0]?.label, "architect · Foundational Thinking");
+  assert.equal(nodes[1]?.label, undefined);
+  entries.push(entry("edit", "u2", "label", { targetId: "u1", label: "自定义" }));
+  assert.equal(projectSession(entries, "edit").nodes[0]?.label, "自定义");
+  entries.push(entry("clear", "edit", "label", { targetId: "u1" }));
+  nodes = projectSession(entries, "clear").nodes;
+  assert.equal(nodes[0]?.label, undefined);
+  assert.equal(nodes[1]?.label, undefined);
 });

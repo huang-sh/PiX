@@ -1,3 +1,4 @@
+import { validateNodeLabel } from "./node-label.js";
 import { MANAGE_SKILLS_TOOL } from "./skills.js";
 import type { NodePromptOverride, PromptImage } from "./types.js";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
@@ -65,7 +66,7 @@ export type PixieReadResult = AgentToolResult<unknown>;
 export const CANVAS_ACTIONS = {
   openSession: "Switch to a project session and return its new canvas context.",
   delegate:
-    "Assign project work asynchronously, including read-only investigation, to an existing target. Use taskId to continue tracked work. Across Pixie conversations, project_memory can supply an earlier sessionId and nodeId; a known sessionPath can substitute for sessionId. For a nonempty visible canvas, provide both context and the relevant settled nodeId: context alone does not choose a parent. Omit nodeId only for an empty root or a taskId continuation. Use branch=true from a relevant settled node for related work needing a separate agent. Use worktree=true for isolated files in either an existing tree or a new root; isolation and changed task details do not require a new session. When the active skill's context assessment calls for a separate root, call canvas_new_session first, then delegate with its returned context. Worktrees start from HEAD and do not copy uncommitted changes.",
+    "Assign project work asynchronously, including read-only investigation, to an existing target. Set label to the workflow or principles actually used, or a custom task label. Use taskId to continue tracked work. Across Pixie conversations, project_memory can supply an earlier sessionId and nodeId; a known sessionPath can substitute for sessionId. For a nonempty visible canvas, provide both context and the relevant settled nodeId: context alone does not choose a parent. Omit nodeId only for an empty root or a taskId continuation. Use branch=true from a relevant settled node for related work needing a separate agent. Use worktree=true for isolated files in either an existing tree or a new root; isolation and changed task details do not require a new session. When the active skill's context assessment calls for a separate root, call canvas_new_session first, then delegate with its returned context. Worktrees start from HEAD and do not copy uncommitted changes.",
   tasks: "List tracked delegations, or look up the requirements and status of one taskId.",
   updateTask:
     "Change the requirements or completion mode of the same tracked task the user is updating. Cancel automatic follow-up with taskState=cancelled.",
@@ -118,6 +119,7 @@ export interface CanvasCommand {
   completion?: "followUp" | "notify";
   purpose?: string;
   acceptance?: string;
+  label?: string;
   taskState?: "cancelled";
   context?: string;
   nodeId?: string | null;
@@ -152,6 +154,7 @@ export function canvasCommand(value: unknown): CanvasCommand {
   const archived = v.action === "delegate" && (v.sessionId !== undefined || v.sessionPath !== undefined);
   if (v.newSession !== undefined)
     throw new Error("newSession is not supported; call canvas_new_session first, then delegate with its context");
+  if (v.label !== undefined && v.action !== "delegate") throw new Error("label is only supported by delegate");
   let sessionName: string | undefined;
   if (v.sessionName !== undefined) {
     if (v.action !== "newSession") throw new Error("sessionName is only supported by canvas_new_session");
@@ -247,6 +250,7 @@ export function canvasCommand(value: unknown): CanvasCommand {
   return {
     ...v,
     ...(sessionName !== undefined ? { sessionName } : {}),
+    ...(v.label !== undefined ? { label: validateNodeLabel(v.label) } : {}),
     ...(["delegate", "compose", "send"].includes(v.action) && v.nodeId === undefined && !v.taskId
       ? { nodeId: null }
       : {}),
@@ -255,6 +259,12 @@ export function canvasCommand(value: unknown): CanvasCommand {
 }
 
 const CANVAS_FIELDS = {
+  label: {
+    type: "string",
+    maxLength: 200,
+    description:
+      "Node tag label: name the workflow or principles actually used, or a custom task label. Use exact rule names, for example architect or Prove It Works. Separate multiple names with ·. Do not list unused rules. Single line, at most 200 characters.",
+  },
   sessionName: {
     type: "string",
     minLength: 1,
@@ -397,6 +407,7 @@ const CANVAS_TOOL_INPUTS = {
       "thinkingLevel",
       "purpose",
       "acceptance",
+      "label",
       "completion",
       "branch",
       "worktree",

@@ -382,7 +382,7 @@
       "source": "skills/poteto-mode/SKILL.md",
       "original": "9bc98a59e5c963fd03e969c0e6efcf1a29039286d131930ff4d2c605df1aa042",
       "mode": 420,
-      "sha256": "e884b9d1983712da0efca725401cfce8126e746efe5085963537d9a8afe14370"
+      "sha256": "d3f332f61a8368b0dcccbbf20ba785eb74c47bb7e94dc5b221246eebbd94c034"
     },
     {
       "path": "poteto-mode/playbooks/authoring-a-skill.md",

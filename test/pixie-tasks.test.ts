@@ -157,6 +157,20 @@ function recordDelivery(events: string[]) {
   );
 }
 
+test("delegation labels reach the graph request, survive journal reload, and distinguish retries", async (t) => {
+  const f = setup(t);
+  const labeled = { ...command, label: "architect · Foundational Thinking" };
+  const { task } = await f.journal.delegate(labeled, source, target);
+  assert.equal((f.calls[0] as { label: string }).label, labeled.label);
+  assert.equal(taskSummary(task).label, labeled.label);
+  assert.equal((await f.journal.delegate(labeled, source, target)).duplicate, true);
+  assert.equal(f.calls.length, 1);
+  assert.equal(new PixieTasks(f.file).get(task.id).label, labeled.label);
+  const changed = await f.journal.delegate({ ...command, label: "Custom review" }, source, target);
+  assert.notEqual(changed.task.id, task.id);
+  assert.equal(f.calls.length, 2);
+});
+
 test("delegation prepares a writable target while status reconciliation remains read-only", async (t) => {
   const f = setup(t);
   let opens = 0;

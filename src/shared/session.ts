@@ -137,7 +137,8 @@ function promptDisplayState(entries: RawSessionEntry[]) {
     if (entry.type !== "custom" || entry.customType !== PROMPT_DISPLAY_CUSTOM_TYPE) continue;
     markerIds.add(entry.id);
     const data = rec(entry.data);
-    if (typeof data?.text !== "string" && typeof data?.requestId !== "string") continue;
+    if (typeof data?.text !== "string" && typeof data?.requestId !== "string" && typeof data?.label !== "string")
+      continue;
     const displayText = typeof data.text === "string" ? data.text : undefined;
     markerTexts.set(entry.id, displayText);
     // Target-linked records remain readable for sessions written by the earlier post-run format.
@@ -391,6 +392,10 @@ export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: stri
   const promptDisplays = promptDisplayState(entries);
   const promptTexts = promptDisplays.texts;
   const labels = new Map<string, string>();
+  for (const [markerId, targetId] of promptDisplays.owners) {
+    const label = rec(byId.get(markerId)?.data)?.label;
+    if (typeof label === "string" && label.trim()) labels.set(targetId, label.trim());
+  }
   for (const entry of entries)
     if (entry.type === "label" && typeof entry.targetId === "string") {
       if (typeof entry.label === "string" && entry.label.trim()) labels.set(entry.targetId, entry.label.trim());

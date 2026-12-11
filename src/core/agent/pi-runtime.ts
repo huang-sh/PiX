@@ -1000,12 +1000,13 @@ export class PiRuntime {
       if (prompt && --this.pendingPrompts === 0) this.promptEpoch = undefined;
     });
   }
-  private preparePromptDisplay(text: string, hasImages: boolean, requestId?: string) {
+  private preparePromptDisplay(text: string, hasImages: boolean, requestId?: string, label?: string) {
     const manager = this.runtime.session.sessionManager;
-    if (hasImages || requestId) {
+    if (hasImages || requestId || label) {
       manager.appendCustomEntry(PROMPT_DISPLAY_CUSTOM_TYPE, {
         ...(hasImages ? { text } : {}),
         ...(requestId ? { requestId } : {}),
+        ...(label ? { label } : {}),
       });
       return;
     }
@@ -1217,8 +1218,9 @@ export class PiRuntime {
         source: "interactive",
         ...(input.images?.length ? { images: input.images } : {}),
         preflightResult: (result: "handled" | "queued" | "started") => {
-          const requestId = (input as typeof input & { requestId?: string }).requestId;
-          if (result === "started") this.preparePromptDisplay(input.text, Boolean(input.images?.length), requestId);
+          const { requestId, label } = input as typeof input & { requestId?: string; label?: string };
+          if (result === "started")
+            this.preparePromptDisplay(input.text, Boolean(input.images?.length), requestId, label);
         },
       });
       // Inputs can arrive while another extension awaits its final settle

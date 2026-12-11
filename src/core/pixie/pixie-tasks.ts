@@ -95,6 +95,7 @@ export interface PixieTask extends Omit<PixieTaskRow, "destination"> {
   target: PixieTaskTarget;
   completion?: "notify" | "followUp";
   acceptance: string;
+  label?: string;
   instruction: string;
   parentNodeId: string | null;
   requestId: string;
@@ -137,6 +138,7 @@ function delegationKey(command: CanvasCommand, sourceId: string, project: string
         ...(command.worktree ? ["worktree"] : []),
         ...(command.worktreeBranch ? ["worktreeBranch", command.worktreeBranch] : []),
         ...(command.completion === "notify" ? ["notify"] : []),
+        ...(command.label ? ["label", command.label] : []),
       ]),
     )
     .digest("hex");
@@ -473,6 +475,7 @@ export class PixieTasks {
       parentTaskId,
       purpose: command.purpose ?? command.text,
       acceptance: command.acceptance,
+      ...(command.label ? { label: command.label } : {}),
       ...(command.completion === "notify" ? { completion: command.completion } : {}),
       instruction: command.text,
       parentNodeId: command.nodeId,
@@ -498,6 +501,7 @@ export class PixieTasks {
         next = await host.control(target, {
           action: "promptAt",
           requestId: task.requestId,
+          ...(command.label ? { label: command.label } : {}),
           nodeId: command.nodeId,
           ...(command.nodeId === null ? { requireEmptySession: true } : {}),
           text: instructions.join("\n\n"),
@@ -876,6 +880,7 @@ export function taskSummary(task: PixieTask) {
     revision: task.revision,
     parentTaskId: task.parentTaskId,
     completion: task.completion ?? "followUp",
+    ...(task.label ? { label: task.label } : {}),
     nodeId: task.nodeId,
     branchId: task.branchId,
     error: task.error,

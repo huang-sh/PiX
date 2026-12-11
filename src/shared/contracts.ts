@@ -1,3 +1,4 @@
+import { validateNodeLabel } from "./node-label.js";
 import type { McpConfigBundle, McpConnectionTest, McpScope } from "./mcp.js";
 import type { BootstrapData, DeployedWorkspace } from "./desktop-routes.js";
 import type { HostConnectionState } from "./host-protocol.js";
@@ -356,6 +357,7 @@ const controlInputs = {
     if (v.worktreeBranch !== undefined && v.worktree !== true) throw new Error("worktreeBranch requires worktree=true");
     return {
       requestId,
+      ...(v.label !== undefined ? { label: validateNodeLabel(v.label) } : {}),
       nodeId: v.nodeId === null ? null : str(v.nodeId, "nodeId"),
       ...(v.forceFork !== undefined ? { forceFork: booleanField(v.forceFork, "forceFork") } : {}),
       ...(v.worktree !== undefined ? { worktree: booleanField(v.worktree, "worktree") } : {}),
@@ -417,7 +419,7 @@ const controlInputs = {
   }),
   setLabel: (v) => ({
     entryId: str(v.entryId, "entryId"),
-    ...(v.label !== undefined ? { label: str(v.label, "label", true)! } : {}),
+    ...(v.label !== undefined ? { label: validateNodeLabel(v.label) } : {}),
   }),
   setModel: (v) => ({
     provider: str(v.provider, "provider"),

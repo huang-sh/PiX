@@ -20,7 +20,7 @@ const PIXIE_TOOLS = `- read: Read skill instructions, project memory, historical
 - read_jsonl: Read original session messages by entryId or text search, preserving source ownership and omitting runtime noise.
 - canvas_tasks: Check tracked task status.
 - canvas_read: Read a tracked task's requirements and results.
-- canvas_delegate: Assign or continue project work on an existing target.
+- canvas_delegate: Assign or continue project work on an existing target. Set label to the workflow or principles actually used, or a custom task label.
 - canvas_new_session: Open an empty Canvas root when selected by the active workflow.
 - canvas_inspect: Locate a target on the visible canvas or refresh its context.
 - canvas_follow_up: Queue additional details for the same running task.
@@ -34,7 +34,7 @@ const PIXIE_TOOLS_WITHOUT_SKILLS = `- read: Read project memory, historical reco
 - read_jsonl: Read original session messages by entryId or text search, preserving source ownership and omitting runtime noise.
 - canvas_tasks: Check tracked task status.
 - canvas_read: Read a tracked task's requirements and results.
-- canvas_delegate: Assign or continue project work on an existing target.
+- canvas_delegate: Assign or continue project work on an existing target. Set label to the workflow or principles actually used, or a custom task label.
 - canvas_new_session: Open an empty Canvas root when selected by the active workflow.
 - canvas_inspect: Locate a target on the visible canvas or refresh its context.
 - canvas_follow_up: Queue additional details for the same running task.

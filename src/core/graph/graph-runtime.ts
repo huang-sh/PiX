@@ -1,3 +1,4 @@
+import { validateNodeLabel } from "../../shared/node-label.js";
 import { refreshesSessionSnapshot } from "../session/agent-event-forwarder.js";
 import { randomUUID } from "node:crypto";
 import { GitService, type GitWorktreePlan } from "../git-service.js";
@@ -48,7 +49,7 @@ import { PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../../s
 type PromptAt = Extract<AgentControl, { action: "promptAt" }> & { timestamp?: string; worktreePlan?: GitWorktreePlan };
 // Internal correlation only; the public agent.control validator intentionally
 // does not accept requestId on direct prompt actions.
-type CorrelatedPrompt = Extract<AgentControl, { action: "prompt" }> & { requestId: string };
+type CorrelatedPrompt = Extract<AgentControl, { action: "prompt" }> & { requestId: string; label?: string };
 type Worker = {
   pi: PiRuntime;
   work?: Promise<void>;
@@ -65,6 +66,7 @@ function pendingPrompt(request: BranchRecord["request"], parentNodeId: string | 
       : runtime.model;
   return {
     text: request.text,
+    ...(request.label ? { label: request.label } : {}),
     parentNodeId,
     images: request.images,
     timestamp: request.timestamp,
@@ -860,9 +862,7 @@ export class GraphRuntime {
     if (!graph || !this.main.runtime) throw new Error("Open a writable graph first");
     const node = this.snapshot().projection.nodes.find((node) => node.rawEntryIds.includes(input.entryId));
     if (!node) throw new Error("Label target was not found in this graph");
-    const label = input.label?.trim() || undefined;
-    if (label && (label.length > 200 || /[\r\n\x00-\x1f\x7f]/.test(label)))
-      throw new Error("Use a single-line label of at most 200 characters");
+    const label = input.label === undefined ? undefined : validateNodeLabel(input.label) || undefined;
     const branchId = node.branchId ?? "main";
     const worker = this.workers.get(branchId);
     if (branchId === "main" ? this.mainWork || this.state().isStreaming : worker?.work)
@@ -1119,6 +1119,7 @@ export class GraphRuntime {
         images: input.images,
         submittedAt: input.timestamp,
         requestId: input.requestId,
+        label: input.label,
       } as CorrelatedPrompt);
       const settled = work
         .then(
@@ -1384,6 +1385,7 @@ export class GraphRuntime {
         images: record.request.images,
         submittedAt: record.request.timestamp,
         requestId: record.requestId,
+        label: record.request.label,
       } as CorrelatedPrompt);
       await worker.pi.waitForWrites();
       const manager = worker.pi.runtime.session.sessionManager;

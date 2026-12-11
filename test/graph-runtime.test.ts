@@ -1135,12 +1135,17 @@ test(
       await runtime.control({
         action: "promptAt",
         requestId: "interrupted",
+        label: "Fix Root Causes",
         nodeId: null,
         text: "first",
         provider: "faux",
         modelId: "test",
       });
       await until(() => started);
+      assert.equal(
+        runtime.snapshot().projection.nodes.find((node) => node.title === "first")?.label,
+        "Fix Root Causes",
+      );
       const running = runtime.snapshot().graph!.runs.find((run) => run.status === "running")!;
       await runtime.control({ action: "branchAbort", branchId: running.branchId, runId: running.runId });
       assert.equal(runtime.snapshot().graph!.runs.find((run) => run.branchId === "main")?.status, "idle");
@@ -1174,6 +1179,7 @@ test(
       await runtime.control({
         action: "promptAt",
         requestId: "branch-interrupted",
+        label: "自定义审查",
         nodeId: null,
         text: "branch first",
         provider: "faux",
@@ -1192,9 +1198,11 @@ test(
       await runtime.control({ action: "branchAbort", branchId: branch.branchId, runId: branch.runId });
       assert.equal(runtime.snapshot().graph!.runs.find((run) => run.branchId === branch.branchId)?.status, "idle");
       const branchNode = runtime.snapshot().projection.nodes.find((node) => node.title === "branch first")!;
+      assert.equal(branchNode.label, "自定义审查");
       await runtime.control({
         action: "promptAt",
         requestId: "branch-followup",
+        label: "Prove It Works",
         nodeId: branchNode.id,
         text: "branch second",
         provider: "faux",
@@ -1230,15 +1238,25 @@ test(
       await assert.rejects(label(main.userEntryId, "bad\nlabel"), /single-line/);
       await runtime.close();
       await runtime.open(path);
+      assert.equal(runtime.snapshot().projection.nodes.find((node) => node.id === main.id)?.label, "Main bookmark");
       assert.equal(
         runtime.snapshot().projection.nodes.find((node) => node.id === branchNode.id)?.label,
         "分支测试通过",
+      );
+      assert.equal(
+        runtime.snapshot().projection.nodes.find((node) => node.title === "branch second")?.label,
+        "Prove It Works",
       );
       const exportPath = join(cwd, "chosen export.jsonl");
       const exported = (await runtime.control({ action: "exportJsonl", outputPath: exportPath })) as { path: string };
       assert.equal(exported.path, exportPath);
       await assert.rejects(runtime.control({ action: "exportJsonl", outputPath: exportPath }), /already exists/);
       const data = parseStrict(readFileSync(exported.path, "utf8"));
+      assert.ok(
+        projectSession(data.entries, data.entries.at(-1)?.id ?? null).nodes.some(
+          (node) => node.label === "Prove It Works",
+        ),
+      );
       assert.ok(
         data.entries.some(
           (entry) =>

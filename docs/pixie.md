@@ -249,6 +249,8 @@ exposes the SDK skill catalog and reads instructions and companion files with
 stay on Pixie's host; other reads go to the project host. Discovery and overrides
 follow the SDK's rules. `canvas_skill` continues to enable Canvas tools only.
 
+Each Canvas node supports a tag label. `canvas_delegate` accepts an optional `label` with the workflow or principles actually used, or custom text. For example, use `architect · Foundational Thinking` or `登录兼容性检查`. Labels are single-line text of at most 200 characters; rule names are not restricted to a fixed catalog. The label appears while the delegation is running and stays with its node after reopening or exporting the conversation. Use the node's existing label editor or `canvas_label` to change or clear it after the branch settles. Labels describe the assigned workflow, not proof that a rule was followed.
+
 A conversation branch is a logical sub-agent. `canvas_delegate` with
 `branch: true` starts another agent from a settled result. Continuing a tracked
 task without `branch` or `worktree` reuses its branch at its current tip. A
