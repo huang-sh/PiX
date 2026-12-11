@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Recall
 
-For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
+For Pixie-orchestrated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 **Before you start or resume work, you rebuild the user's recent working context and hand back a tight capsule of where things stand now and what to do next.**
 

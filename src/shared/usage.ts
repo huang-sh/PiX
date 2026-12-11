@@ -91,7 +91,7 @@ export interface UsageSessionInput {
   firstMessage: string;
   records: UsageRecord[];
   project?: UsageProjectRef;
-  /** "pixie" marks the coordinator agent's own sessions; everything else —
+  /** "pixie" marks the orchestration agent's own sessions; everything else —
    *  graph sessions, branches, workers — is canvas execution usage. */
   agent?: "pixie";
 }

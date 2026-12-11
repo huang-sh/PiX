@@ -2,7 +2,7 @@
 
 Settings → Usage separates session token/cost statistics and provider balances
 into tabs, sharing the Agent settings page's tab style. The statistics tab
-splits Pixie's own sessions (found through the coordinator workspace's session
+splits Pixie's own sessions (found through the orchestrator workspace's session
 directories, even when a shared custom sessionDir sweeps them into a project's
 scan) from canvas execution usage; both rows always sum to the totals, and a
 Pixie session never attributes to the project whose scan found it. Switching tabs retains

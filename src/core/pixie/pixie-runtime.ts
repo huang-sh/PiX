@@ -1395,7 +1395,7 @@ export class PixieRuntime {
         for (const [session, worker] of this.sessionWorkers)
           if (worker === this.rpc) this.sessionWorkers.delete(session);
         // Old assistant headers can name a workspace that was renamed. Resume them
-        // with the current coordinator cwd, including when another chat is already open.
+        // with the current orchestrator cwd, including when another chat is already open.
         if (this.rpc.running && matchesSessionCwd(legacyPixieWorkspace(), header.cwd)) await this.rpc.stop();
         if (this.rpc.running) await this.rpc.request({ type: "switch_session", sessionPath: target });
         else {

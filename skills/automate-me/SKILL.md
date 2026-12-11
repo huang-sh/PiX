@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Automate me
 
-For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
+For Pixie-orchestrated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 A guided flow for turning the user's working conventions into a skill agents will follow. The output is one `-mode` skill tailored to them (e.g. `jay-mode`, `priya-mode`).
 

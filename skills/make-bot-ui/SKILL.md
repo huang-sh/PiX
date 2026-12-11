@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 # How to make a bot UI
 
-For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
+For Pixie-orchestrated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 Build a page the user clicks. A server on this computer POSTs JSON to a webhook routine. The bot wakes with that JSON. Keep the sender key on the server. Do not put the sender key in the browser, in chat, or in this skill.
 

@@ -24,7 +24,7 @@ function* records(fd: number) {
 }
 
 /** A directory and cwd can both be shared. Require a Pixie entry or a legacy
- * coordinator tool declaration, and give canvas metadata precedence. */
+ * orchestrator tool declaration, and give canvas metadata precedence. */
 export function isOwnedPixieTranscript(path: string, workspace: string, sessionId?: string): boolean {
   let fd: number | undefined;
   try {

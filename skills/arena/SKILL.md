@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Read the model-resolution rules in [poteto-mode](../poteto-mode/SKILL.md#run-delegates) before assigning roles. Role slugs below are preferences, not Canvas API identifiers. Resolve them to available provider/modelId pairs and supported thinkingLevel values; inherit-parent and auto omit both provider and modelId. Preserve panel seats and cross-vendor constraints, and report unavailable diversity.
 
-For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
+For Pixie-orchestrated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 Keep a phase checklist in the originating conversation with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything.
 

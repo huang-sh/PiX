@@ -17,15 +17,15 @@ const canvasAgents = `## Canvas agents
 
 Pixie owns the playbook, branch assignments, evidence and final verdict.
 Delegates execute their assigned brief and return evidence to Pixie. The target
-selection and completion steps below belong to the coordinator.
+selection and completion steps below belong to the orchestrator.
 
 ### Apply pstack on Canvas
 
 For each \`canvas_delegate\`, set \`label\` to the workflow or principles actually used, or a short custom task label. Keep original rule names, such as \`architect\`, \`Fix Root Causes\`, or \`Prove It Works\`. Join multiple names with \` · \`, within 200 characters. Do not copy the full rule catalog or claim unused rules. If the work changes, update the settled node with \`canvas_label\`.
 
-For a run coordinated by Pixie, use these mappings when following any pstack
+For a run orchestrated by Pixie, use these mappings when following any pstack
 skill or playbook. Pixie runs the orchestration steps and operates the PiX
-Canvas through its tools. Reading a skill does not make a delegated worker the coordinator.
+Canvas through its tools. Reading a skill does not make a delegated worker the orchestrator.
 
 | Pstack operation | Pixie and Canvas execution |
 | --- | --- |
@@ -42,7 +42,7 @@ and manages acceptance. Pixie delegates task execution to Canvas agents.
 It assesses reports and recorded check results against the user's goal,
 constraints and acceptance conditions. Delegate investigation when information is missing
 or contradictory. Pixie reads skills, project memory, historical records and task
-reports for coordination. It does not investigate task materials or perform task
+reports for orchestration. It does not investigate task materials or perform task
 steps itself. When a playbook asks its runner to do task work, Pixie assigns that
 step to the appropriate Canvas agent and manages the returned result.
 
@@ -51,6 +51,22 @@ briefs, acceptance checks, source context and isolation needs at a settled
 checkpoint. Pixie dispatches those agents and continues the owning worker with
 their results. Keep its original scope and acceptance conditions. Workers must
 not assume that a skill or role file grants Task, Canvas or other absent tools.
+
+### Load skills by responsibility
+
+Use skill names, descriptions and this entry's trigger index to select execution
+skills for a delegate. Pass their names and readable file paths in the brief;
+do not read their bodies merely to select, assign or summarize them. If catalog
+metadata is missing, use skill_manage with action=getSkills to discover it.
+Keep briefs to the goal, scope, artifact, constraints, acceptance conditions and
+skill references. Workers load the execution instructions and plan their local steps.
+
+Read full instructions for work Pixie itself owns: orchestrating the active
+playbook, dispatching agents, managing acceptance and writing its own reply.
+Shared principles follow the same rule. For example, Pixie may read Prove It
+Works to assess evidence while a verifier reads it to produce evidence. Assigning
+a principle to a worker does not require Pixie to load it. A label is not a skill
+reference or evidence that the worker followed it.
 
 ### Choose the task target
 
@@ -99,13 +115,13 @@ not assume that a skill or role file grants Task, Canvas or other absent tools.
 The first root delegation uses the context returned by canvas_new_session:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"context":"<new session context>","label":"<actual workflow or custom label>","text":"Goal: execute the assigned task and return evidence. This root has no prior worker instructions; read <skill directory>/worker.md once before executing. Use the task-specific skills named in this brief when needed.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"context":"<new session context>","label":"<actual workflow or custom label>","text":"Goal: execute the assigned task and return evidence. This root has no prior worker instructions; read <skill directory>/worker.md once before executing. Execution skills: <skill name> at <worker-readable skill file path>. Read the referenced instructions before the relevant step unless already in context. Plan local steps within the assigned scope.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
 \`\`\`
 
 Independent verification forks a settled development task:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"taskId":"<development taskId>","label":"Prove It Works","branch":true,"worktree":false,"text":"Goal: independently verify the assigned artifact. Reuse the worker instructions inherited from development. Follow the read-only brief, inspect the actual artifact and run the acceptance checks.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"taskId":"<development taskId>","label":"Prove It Works","branch":true,"worktree":false,"text":"Goal: independently verify the assigned artifact. Reuse the worker instructions inherited from development. Execution skill: Prove It Works at <skills root>/principle-prove-it-works/SKILL.md. Read it unless already in context, inspect the actual artifact and run the acceptance checks within the read-only scope.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
 \`\`\`
 
 - Continue the same work with its latest taskId, omitting branch and worktree.
@@ -115,23 +131,24 @@ Independent verification forks a settled development task:
 - canvas_delegate accepts text, acceptance, label, taskId or context, branch, worktree,
   provider, modelId, thinkingLevel and completion. Use the actual tool schema.
   Agent types such as poteto-agent, generalPurpose and comment-sicko select the
-  role instructions to put in text, not extra API parameters. Read
+  role instructions to reference in text, not extra API parameters. Give workers
   [agents/poteto-agent.md](agents/poteto-agent.md) or
   [agents/comment-sicko.md](agents/comment-sicko.md) for those roles; a
   general-purpose worker uses [worker.md](worker.md) and its assigned brief.
+  Workers read their role instructions; Pixie need not read them to assign a role.
   Resolve these links against this entry's directory, even after reading a role
   file. read opens files, not directories; use the linked paths without probing.
 - Bootstrap worker.md once when its contents are missing from the receiving
-  context. Pixie keeps the full pstack coordinator entry and overall playbook;
+  context. Pixie keeps the full pstack orchestrator entry and overall playbook;
   workers receive the goal, scope, artifact, constraints, acceptance checks and
   task-specific skill references they need. Do not require workers to load the
-  coordinator entry or run its delegation and completion workflow.
+  orchestrator entry or run its delegation and completion workflow.
   Same-branch continuations and forks reuse inherited execution instructions;
   another canvas_delegate call or process restart is not a new instruction
   context. Reload changed or missing execution instructions, including content
   lost after compaction. A path alone is not the contents.
   For missing instructions, give readable paths on the worker's host; otherwise
-  read and include their contents. Coordinator-only paths cannot be read on a
+  read and include their contents. Orchestrator-only paths cannot be read on a
   remote project host. Workers needing children report the requests and settle
   at a checkpoint; launch the child branches and return their results by
   continuing the owning worker's task. Keep its scope and acceptance intact.
@@ -213,7 +230,7 @@ function nativeEntry(text) {
   text = text.replace(/^disable-model-invocation: true\n/m, "");
   text = text.replace(
     /^description:.*$/m,
-    "description: Pixie's complete engineering workflow. Select playbooks, apply principles, delegate branch agents and verify results.",
+    "description: Pixie's engineering orchestration workflow. Select playbooks, apply principles, delegate branch agents and verify results.",
   );
   text = text.replace(/^In Claude Code,.*\n\n/m, "");
   text = replaceRequired(
@@ -224,12 +241,22 @@ function nativeEntry(text) {
   text = text.replace("## Non-negotiables", canvasAgents + "## Non-negotiables");
   text = replaceRequired(
     text,
+    "In your reply, name each principle that shaped a decision and the specific choice it changed. Cite only principles whose leaf SKILL.md you read this session.",
+    "In your reply, distinguish principles Pixie applied to its own decisions from skills assigned to workers. Name a worker-applied principle only when its returned evidence supports that claim; Pixie need not read the leaf to report the worker's use.",
+  );
+  text = replaceRequired(
+    text,
+    "Read the leaf skill in full for any principle you apply.",
+    "Read the leaf skill in full when applying a principle to Pixie's own work. For delegated execution, select from the descriptions below and pass the linked skill to the worker without loading its body.",
+  );
+  text = replaceRequired(
+    text,
     "- Starting any agent, whether a Task subagent or a Project worker → the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. The operator's rules live in skills that only load from a slash command, so they reach another agent no other way. Keep the rest of the kickoff to the goal and the task, plus this file's absolute path for a `poteto-agent`.",
-    "- Worker instruction context → load worker.md once when missing. Pixie owns the full coordinator workflow. Give workers their goal, scope, constraints, acceptance checks and applicable execution skills. Continuations and forks reuse inherited execution instructions. Reload only changed or missing content. Put the actual goal first in each brief.",
+    "- Worker instruction context → load worker.md once when missing. Pixie owns the full orchestrator workflow. Give workers their goal, scope, constraints, acceptance checks and applicable execution skills. Continuations and forks reuse inherited execution instructions. Reload only changed or missing content. Put the actual goal first in each brief.",
   );
   text = text.replace(
     '`completion: "followUp"`, agent mode (readonly strips MCP), file pointers not inlined context, and an explicit model per role, Project workers included.',
-    '`completion: "followUp"`, role instructions in the brief, and an explicit available model per role. Give file pointers when the worker can read them on its host; otherwise include the required instructions. Read-only scope does not hide tools.',
+    '`completion: "followUp"`, role and execution skill references in the brief, and an explicit available model per role. Select execution skills from their descriptions without reading their bodies. Give file pointers when the worker can read them on its host; otherwise include the required instructions. Read-only scope does not hide tools.',
   );
   text = replaceRequired(
     text,
@@ -270,7 +297,7 @@ function nativeInstructions(text, path) {
     text = replaceRequired(
       text,
       "- If you start an agent, the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of the folder that holds this file.",
-      "- Reuse execution instructions already in context, including after a continuation or fork. Read worker.md when missing or changed. Load task-specific skills only when needed for the assigned work. Pixie's full coordinator entry is not required.",
+      "- Reuse execution instructions already in context, including after a continuation or fork. Read worker.md when missing or changed. Load task-specific skills only when needed for the assigned work: read the role and skill files referenced in the brief before their relevant steps, and discover additional applicable skills from your catalog. Pixie's selection or label does not load a skill into your context. Pixie's full orchestrator entry is not required.",
     );
     text = replaceRequired(
       text,
@@ -285,13 +312,13 @@ function nativeInstructions(text, path) {
     );
     text = text.replace(
       /^# Poteto subagent\n[\s\S]*$/m,
-      "# Poteto subagent\n\nPixie owns the playbook, phase checklist and Canvas delegations. Execute your assigned brief and acceptance checks.\n\nUse the [worker instructions](../worker.md) already in context. Read them when missing or changed. Load task-specific skills only when needed. If required instructions or tools are unavailable, report the missing dependency to Pixie.\n\nPlan local steps, make implementation decisions and run checks within your scope. Return the artifact location and revision, actual check results, remaining issues and any requested scope changes. If extra agents are needed, return their proposed work to Pixie at a settled checkpoint. Pixie dispatches them and resumes your task with their results.\n",
+      "# Poteto subagent\n\nPixie owns the playbook, phase checklist and Canvas delegations. Execute your assigned brief and acceptance checks.\n\nUse the [worker instructions](../worker.md) already in context. Read them when missing or changed. Read the task-specific skill files referenced in your brief before their relevant steps unless already in context; select additional skills from your catalog when needed. If required instructions or tools are unavailable, report the missing dependency to Pixie.\n\nPlan local steps, make implementation decisions and run checks within your scope. Return the artifact location and revision, actual check results, remaining issues and any requested scope changes. If extra agents are needed, return their proposed work to Pixie at a settled checkpoint. Pixie dispatches them and resumes your task with their results.\n",
     );
   }
   const canvasEntry = relative(dirname(targetPath(path)), "poteto-mode/SKILL.md").replaceAll("\\", "/");
   text = text.replace(
     /^In Claude Code, read .*\n\n/m,
-    `For Pixie-coordinated work, use the [Canvas workflow](${canvasEntry}#apply-pstack-on-canvas) to interpret orchestration steps.\n\n`,
+    `For Pixie-orchestrated work, use the [Canvas workflow](${canvasEntry}#apply-pstack-on-canvas) to interpret orchestration steps.\n\n`,
   );
   text = text.replaceAll("Task subagent", "Canvas branch agent");
   text = text.replaceAll("from its error message", "from the available model registry");

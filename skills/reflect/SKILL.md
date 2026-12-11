@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Reflect
 
-For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
+For Pixie-orchestrated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 Mine this conversation for durable learnings and route each to an edit on an existing skill.
 

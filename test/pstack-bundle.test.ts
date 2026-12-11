@@ -73,7 +73,7 @@ test("orchestration skills route Pixie and Canvas workers through the same Canva
   const entry = readFileSync(join(root, "SKILL.md"), "utf8");
   assert.match(entry, /### Apply pstack on Canvas/);
   assert.match(entry, /Pixie runs the orchestration steps/);
-  assert.match(entry, /Reading a skill does not make a delegated worker the coordinator/);
+  assert.match(entry, /Reading a skill does not make a delegated worker the orchestrator/);
   assert.match(entry, /Pixie delegates task execution to Canvas agents/);
   assert.match(entry, /Delegate investigation when information is missing/);
   assert.doesNotMatch(entry, /source-level review itself|read project context to plan/);
@@ -91,7 +91,7 @@ test("orchestration skills route Pixie and Canvas workers through the same Canva
   assert.match(role, /Pixie owns the playbook, phase checklist and Canvas delegations/);
 });
 
-test("Canvas workers bootstrap execution instructions without loading the coordinator workflow", () => {
+test("Canvas workers bootstrap execution instructions without loading the orchestrator workflow", () => {
   const entry = readFileSync(join(root, "SKILL.md"), "utf8");
   const worker = readFileSync(join(root, "worker.md"), "utf8");
   const role = readFileSync(join(root, "agents/poteto-agent.md"), "utf8");
@@ -101,6 +101,7 @@ test("Canvas workers bootstrap execution instructions without loading the coordi
   assert.doesNotMatch(rootBrief, /SKILL\.md|entry instructions/);
   assert.doesNotMatch(entry, /Bootstrap worker\.md and this entry|load worker\.md and this entry in full/);
   assert.match(worker, /Load task-specific skills only when needed/);
+  assert.match(worker, /read the role and skill files referenced in the brief before their relevant steps/);
   assert.doesNotMatch(worker, /SKILL\.md#apply-pstack-on-canvas/);
   assert.match(role, /\[worker instructions\]\(\.\.\/worker\.md\)/);
   assert.doesNotMatch(role, /full agent style|inline Principles index|full poteto-mode entry/);
@@ -111,6 +112,8 @@ test("documented delegation examples validate against the actual Canvas schema",
   const examples = [...entry.matchAll(/^```json\n([\s\S]*?)\n```/gm)].map((match) => JSON.parse(match[1]!));
   assert.ok(examples.some((example) => example.arguments.context));
   assert.ok(examples.some((example) => example.arguments.taskId && example.arguments.branch));
+  const verification = examples.find((example) => example.arguments.taskId && example.arguments.branch);
+  assert.match(verification.arguments.text, /principle-prove-it-works\/SKILL\.md/);
   for (const example of examples) {
     const tool = CANVAS_TOOLS.find((tool) => tool.name === example.name);
     assert.ok(tool, example.name);

@@ -176,7 +176,7 @@ export async function runPixieSdk(
         pixieExtension(api);
         api.registerTool(pi.createWriteToolDefinition(cwd));
         api.registerTool(pi.createEditToolDefinition(cwd));
-        // Keep SDK file handling while describing when the coordinator should read or delegate.
+        // Keep SDK file handling while describing when the orchestrator should read or delegate.
         const reader = pi.createReadToolDefinition(cwd);
         api.registerTool({
           ...reader,

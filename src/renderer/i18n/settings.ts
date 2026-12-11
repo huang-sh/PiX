@@ -84,7 +84,7 @@ export const en = {
     pixiePromptIdentity: "Identity & role",
     pixiePromptSeedPersona: "Fill the identity from a persona…",
     pixiePromptRules: "Rules",
-    pixiePromptRulesPlaceholder: "Replace the coordination rules; empty uses the built-in rules",
+    pixiePromptRulesPlaceholder: "Replace the orchestration rules; empty uses the built-in rules",
     pixiePromptDocs: "Docs",
     pixiePromptDocsPlaceholder: "Replace the documentation guidance; empty uses the built-in guidance",
     pixiePromptPreview: "Preview",
@@ -540,7 +540,7 @@ export const en = {
       pixieDefaultModelDesc: "Applies to new Pixie conversations only; Pi's profile default stays untouched.",
       pixieSkills: "Load general skills",
       pixieSkillsDesc:
-        "Opt in to the standard available-skills catalog for new Pixie conversations. Canvas coordination skills remain available either way; existing conversations keep their recorded prompt.",
+        "Opt in to the standard available-skills catalog for new Pixie conversations. Canvas orchestration skills remain available either way; existing conversations keep their recorded prompt.",
       pixieOutputStyle: "Content style",
       pixieOutputStyleDesc:
         "Uses a callable output-style skill for new Pixie conversations only. This is independent of PiX agent content style.",
@@ -765,7 +765,7 @@ export const zhCN: typeof en = {
     pixiePromptIdentity: "身份与职责",
     pixiePromptSeedPersona: "从 persona 填入身份…",
     pixiePromptRules: "规则",
-    pixiePromptRulesPlaceholder: "替换协调代理的规则分节；留空使用内置规则",
+    pixiePromptRulesPlaceholder: "替换编排代理的规则分节；留空使用内置规则",
     pixiePromptDocs: "文档",
     pixiePromptDocsPlaceholder: "替换文档指引分节；留空使用内置指引",
     pixiePromptPreview: "预览",

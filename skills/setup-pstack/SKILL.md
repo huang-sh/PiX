@@ -7,7 +7,7 @@ description: Configure which models pstack uses per role and at what reasoning b
 
 Read the model-resolution rules in [poteto-mode](../poteto-mode/SKILL.md#run-delegates) before assigning roles. Role slugs below are preferences, not Canvas API identifiers. Resolve them to available provider/modelId pairs and supported thinkingLevel values; inherit-parent and auto omit both provider and modelId. Preserve panel seats and cross-vendor constraints, and report unavailable diversity.
 
-For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
+For Pixie-orchestrated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 Write `~/.pix/agent/skills/pstack-models/SKILL.md`, a model configuration skill read before assigning role models that sets pstack's model per role.
 

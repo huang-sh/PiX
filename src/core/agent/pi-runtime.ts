@@ -400,7 +400,7 @@ export class PiRuntime {
    */
   private sessionServicesOptions(pi: any, cwd: string): CreateAgentSessionServicesOptions {
     const options = sessionServicesOptions(pi, cwd, this.agentDir(), this.openExternal);
-    // Execution packages belong to canvas agents; Pixie exposes coordination tools.
+    // Execution packages belong to canvas agents; Pixie exposes orchestration tools.
     options.resourceLoaderOptions!.additionalExtensionPaths = resolveBuiltinPackages(
       coreDir(),
       options.settingsManager,

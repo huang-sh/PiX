@@ -113,7 +113,7 @@ export async function reloadPixie(host: HostContext) {
 
 /**
  * Pixie's own session directories, appended to every usage scan: the
- * coordinator's usage is counted as its own agent category in both scopes,
+ * orchestrator's usage is counted as its own agent category in both scopes,
  * separate from the canvas execution sessions of any project.
  */
 export function pixieUsageScans(host: HostContext): Array<{ dir: string }> {

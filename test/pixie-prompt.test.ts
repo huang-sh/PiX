@@ -76,6 +76,7 @@ test("a prompt reload requested during a turn is applied once the turn finishes"
 test("the skills-enabled prompt includes SDK-style tool, rules and docs tags and uses archive IDs", () => {
   const text = composePixieSystemPrompt(undefined, PIXIE_DOCS, true);
   assert.ok(text.startsWith(PIXIE_IDENTITY));
+  assert.match(text, /You are Pixie, the orchestration agent for PiX/);
   assert.match(text, /Assess their reports and recorded check results/);
   assert.match(text, /Canvas agents perform task execution/);
   assert.match(text, /Do not execute task steps yourself/);
@@ -123,6 +124,7 @@ test("the skills-enabled prompt selects poteto-mode without embedding a second d
 test("the explicit opt-out prompt keeps Canvas skills without general-skill claims", () => {
   const text = composePixieSystemPrompt(undefined, PIXIE_DOCS, false);
   assert.ok(text.startsWith(PIXIE_IDENTITY_WITHOUT_SKILLS));
+  assert.match(text, /You are Pixie, the orchestration agent for PiX/);
   assert.match(text, /canvas_skill: Enable additional Canvas tools/);
   assert.match(text, /read: Read project memory, historical records and task reports/);
   assert.doesNotMatch(
@@ -209,7 +211,7 @@ test("SOUL.md accepts the exact size limit and rejects unsafe inputs without tru
   );
 });
 
-test("custom identity, rules and docs replace the coordination defaults", () => {
+test("custom identity, rules and docs replace the orchestration defaults", () => {
   const text = composePixieSystemPrompt({
     identity: "You are Nova.",
     rules: "Always answer in verse.",

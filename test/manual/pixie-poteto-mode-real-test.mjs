@@ -210,6 +210,24 @@ try {
     principleReads.every((c) =>
       allRows.some((e) => e.message?.role === "toolResult" && e.message.toolCallId === c.id && !e.message.isError),
     );
+  const verificationSkill = /\/principle-prove-it-works\/SKILL\.md$/;
+  report.checks.delegatesReferenceVerificationSkill = toolCalls.some(
+    (call) => call.name === "canvas_delegate" && /principle-prove-it-works\/SKILL\.md/.test(call.arguments.text ?? ""),
+  );
+  report.checks.workerLoadsVerificationSkill = workers.some((worker) =>
+    calls(worker.entries).some(
+      (call) =>
+        call.name === "read" &&
+        verificationSkill.test(call.arguments.path ?? "") &&
+        worker.entries.some(
+          (entry) =>
+            entry.message?.role === "toolResult" && entry.message.toolCallId === call.id && !entry.message.isError,
+        ),
+    ),
+  );
+  report.checks.pixieDoesNotLoadWorkerRoles = !toolCalls.some(
+    (call) => call.name === "read" && /poteto-mode\/(?:worker\.md|agents\/[^/]+\.md)$/.test(call.arguments.path ?? ""),
+  );
   report.checks.firstCodingToolReadsMode =
     toolCalls[0]?.name === "read" && /poteto-mode\/SKILL\.md$/.test(toolCalls[0]?.arguments.path ?? "");
   report.checks.readsBugFixPlaybook = toolCalls.some(

@@ -249,7 +249,7 @@ export async function pixieInteractive(client: HostClient, options: PixieOptions
   const render = () => {
     const md = getMarkdownTheme();
     header.setText(
-      `${md.heading(md.bold("Pixie"))}  ${md.quote("Coordination agent · shared with the desktop")}\n${md.quote(cwd)}${visibleSession?.toolWarning ? "\n" + md.quote(visibleSession.toolWarning) : ""}`,
+      `${md.heading(md.bold("Pixie"))}  ${md.quote("Orchestration agent · shared with the desktop")}\n${md.quote(cwd)}${visibleSession?.toolWarning ? "\n" + md.quote(visibleSession.toolWarning) : ""}`,
     );
     footer.setText(
       md.quote(

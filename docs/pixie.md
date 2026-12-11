@@ -217,17 +217,27 @@ set of system-prompt rules.
 Pixie runs pstack's orchestration steps through the Canvas tools. The bundled
 entry's **Apply pstack on Canvas** section maps Task creation, continuation,
 checklists, result collection, isolation and role selection to PiX. Other skills
-link to this shared mapping. Pixie plans and coordinates work, assigns and tracks
+link to this shared mapping. Pixie plans and orchestrates work, assigns and tracks
 agents, manages acceptance and reports progress. Canvas agents execute the task
 steps, including investigation, analysis, creation and verification.
 Pixie reads skills, project memory, historical records and task reports for
-coordination. It assesses reports and recorded check results against the goal,
+orchestration. It assesses reports and recorded check results against the goal,
 constraints and acceptance conditions. When more information or checks are needed,
 Pixie delegates that work instead of investigating task materials itself.
 A worker keeps its assigned scope. If a step needs child agents, the worker
 returns their briefs and acceptance checks at a settled checkpoint. Pixie
 dispatches them and resumes the owning worker with their results. Loading a skill
-does not add tools or transfer coordination ownership.
+does not add tools or transfer orchestration ownership.
+
+Pixie selects execution skills from their names, descriptions and the active
+entry's trigger index, then passes worker-readable skill references with the goal,
+scope, constraints and acceptance conditions. It does not read execution skill
+bodies merely to delegate or rewrite their methods into a brief. Canvas agents
+read the referenced role and skill files before the relevant steps, reusing
+instructions already in their context. Pixie reads full instructions for its own
+orchestration, acceptance and reply work. Shared principles follow responsibility:
+both roles may read the same principle when each applies it to its own work.
+Missing catalog metadata can be discovered with `skill_manage` → `getSkills`.
 
 The entry's principle index links directly to sibling skill files. For task
 selection, tracked work uses its existing task ID. Related work in a new Pixie
@@ -261,10 +271,10 @@ context, so it does not provide a blind review by itself.
 
 The pstack skill instructs Pixie to load missing worker rules once. Continuations
 and forks reuse inherited rules; briefs supply the current goal and constraints.
-The full coordinator entry and overall playbook stay with Pixie. Canvas agents
+The full orchestrator entry and overall playbook stay with Pixie. Canvas agents
 receive execution instructions, their assigned artifact and acceptance checks,
 and references to task-specific skills. They plan local execution and return
-evidence. They do not bootstrap the full coordinator workflow or dispatch agents.
+evidence. They do not bootstrap the full orchestrator workflow or dispatch agents.
 Requests for more agents, scope changes or acceptance changes return to Pixie.
 The runtime does not inject skill-specific instructions. The existing request
 journal still owns submission, deduplication and recovery. Task results

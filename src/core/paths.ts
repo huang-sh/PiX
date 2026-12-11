@@ -13,7 +13,7 @@ export const coreDir = () => dirname(fileURLToPath(import.meta.url));
 export const pixHome = () => process.env.PIX_HOME ?? homedir();
 /** PiX owns ~/.pix/agent the way the pi CLI owns ~/.pi/agent. */
 export const pixAgentDir = () => join(pixHome(), ".pix", "agent");
-/** Pixie's own workspace: the coordinator agent runs here, never in a project. */
+/** Pixie's own workspace: the orchestration agent runs here, never in a project. */
 export const pixieWorkspace = () => join(pixAgentDir(), "pixie");
 /** Historical review storage is still recognized when clearing old profiles. */
 export const pixieReviewWorkspace = () => join(pixieWorkspace(), "reviews");
