@@ -37,8 +37,13 @@ function fixture() {
       .replaceAll("/usr/", `${stage}/usr/`)
       .replaceAll("/etc/apparmor.d", `${stage}/etc/apparmor.d`)
       .replaceAll("/run/pix-install-guard.json", `"${receipt}"`);
-  const run = (name, env = {}) =>
-    spawnSync("/bin/bash", ["-c", script(name)], {
+  const run = (name, env = {}) => {
+    // Linux rejects one argv element over MAX_ARG_STRLEN (128 KiB) before bash
+    // starts, and before-install.sh is larger, so execute the script as a file.
+    const file = join(root, "run", name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, script(name));
+    return spawnSync("/bin/bash", [file], {
       encoding: "utf8",
       timeout: 10_000,
       env: {
@@ -50,6 +55,7 @@ function fixture() {
         ...env,
       },
     });
+  };
   return {
     root,
     stage,
