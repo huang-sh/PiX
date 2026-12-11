@@ -467,6 +467,30 @@ export type AgentControl = {
   [A in keyof typeof controlInputs]: ReturnType<(typeof controlInputs)[A]> & { action: A };
 }[keyof typeof controlInputs];
 
+export type SkillControl = Extract<
+  AgentControl,
+  {
+    action:
+      "getSkills" | "getSkill" | "createSkill" | "importSkill" | "updateSkill" | "deleteSkill" | "setSkillManualOnly";
+  }
+>;
+
+export function skillControlInput(value: unknown): SkillControl {
+  const input = controlInput(obj(value));
+  switch (input.action) {
+    case "getSkills":
+    case "getSkill":
+    case "createSkill":
+    case "importSkill":
+    case "updateSkill":
+    case "deleteSkill":
+    case "setSkillManualOnly":
+      return input;
+    default:
+      throw new Error("Expected a skill management action");
+  }
+}
+
 function controlInput(v: Payload): AgentControl {
   const action = str(v.action, "action")!;
   // The same string selects the validator and names the action.
@@ -570,6 +594,7 @@ export const desktopRoutes = {
     prewarm: v.prewarm === true,
   })),
   "pixie.newSession": route<undefined, SessionSnapshot>()("host", "app", empty),
+  "pixie.skills": route<SkillControl, unknown>()("desktop", "app", skillControlInput),
   "pixie.outputStyles": route<undefined, { styles: Array<{ name: string; description: string }> }>()(
     "desktop",
     "app",

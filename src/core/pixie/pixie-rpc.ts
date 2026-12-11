@@ -10,6 +10,7 @@ import {
 } from "../../shared/pixie-tools.js";
 import { validateRouteInput } from "../../shared/contracts.js";
 import type { ResolvedPixieSkillPolicy } from "../../shared/types.js";
+import type { PixieSoulState } from "./pixie-soul.js";
 
 export interface PixieWorkerOptions {
   sessionPath?: string;
@@ -25,6 +26,7 @@ export interface PixieProjectContext {
   cwd?: string;
   host?: string;
   memory?: string;
+  soul?: PixieSoulState;
   systemPrompt?: string;
   /** Current app preference for a newly-created conversation in the live worker. */
   skills?: ResolvedPixieSkillPolicy;

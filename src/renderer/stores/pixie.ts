@@ -10,6 +10,7 @@ import type {
 } from "../../shared/types";
 import { reduceAgentActivity } from "../../shared/agent-stream";
 import { deliversPendingTurn } from "../../shared/session";
+import type { SkillControl } from "../../shared/contracts";
 import { desktop } from "../api";
 import type { ComposerDraft } from "../lib/composer-submission";
 import { useLayoutStore } from "./layout";
@@ -77,6 +78,9 @@ export const usePixieStore = defineStore("pixie", {
     },
   },
   actions: {
+    manageSkills(input: SkillControl): Promise<unknown> {
+      return desktop.invoke("pixie.skills", input);
+    },
     show() {
       useLayoutStore().setMode("pixie");
       panel?.focus();

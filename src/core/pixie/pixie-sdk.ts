@@ -20,6 +20,7 @@ import { loadPiSdk, sessionServicesOptions } from "../agent/pi-sdk.js";
 import { isOutputStyleFile, type OutputStyleSettings } from "../agent/output-style.js";
 import { isPathInside } from "../agent/skill-files.js";
 import { archiveDelegationTarget, archiveReadPath } from "./project-memory.js";
+import { formatPixieSoulOnboardingSection, formatPixieSoulSection, pixieSoulPath } from "./pixie-soul.js";
 import { composeRuntimePixieSystemPrompt } from "./pixie-system-prompt.js";
 import { readSessionJsonl } from "../session/read-jsonl.js";
 
@@ -33,6 +34,7 @@ export async function pixieOutputStyles(): Promise<Array<{ name: string; descrip
   const pi = await loadPiSdk(pixAgentDir());
   const services = await pi.createAgentSessionServices(
     sessionServicesOptions(pi, pixieWorkspace(), pixAgentDir(), async () => {}, true, {
+      skillOwner: "pixie",
       skillsEnabled: true,
       outputStyleSettings: fixedOutputStyleSettings(),
     }),
@@ -91,6 +93,7 @@ export async function runPixieSdk(
   const trustStore = new pi.ProjectTrustStore(agentDir);
   const projectTrustByCwd = new Map<string, boolean>();
   const historyDir = pixieHistoryDir(cwd);
+  const soulPath = canonicalPath(pixieSoulPath(agentDir));
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({
     cwd,
     sessionManager,
@@ -115,7 +118,7 @@ export async function runPixieSdk(
     const saved = resuming
       ? (legacy ?? getCurrentSystemMessage(sessionManager.buildSessionContext().messages))?.sections
       : undefined;
-    const configuredPolicy = startup?.skills ?? options.skills ?? { enabled: options.noSkills === false };
+    const configuredPolicy = startup?.skills ?? options.skills ?? { enabled: options.noSkills !== true };
     const skillPolicy = resuming ? { enabled: Boolean(saved?.skills) } : configuredPolicy;
     const cachedTrust = projectTrustByCwd.get(cwd);
     const needsTrust = cachedTrust === undefined && pi.hasTrustRequiringProjectResources(cwd);
@@ -126,6 +129,7 @@ export async function runPixieSdk(
       openExternal,
       needsTrust ? false : (cachedTrust ?? trustStore.get(cwd) ?? true),
       {
+        skillOwner: "pixie",
         skillsEnabled: skillPolicy.enabled,
         outputStyleSettings: fixedOutputStyleSettings(skillPolicy.outputStyle),
       },
@@ -170,6 +174,8 @@ export async function runPixieSdk(
       name: "pixie",
       factory: (api) => {
         pixieExtension(api);
+        api.registerTool(pi.createWriteToolDefinition(cwd));
+        api.registerTool(pi.createEditToolDefinition(cwd));
         // Keep SDK file handling while describing when the coordinator should read or delegate.
         const reader = pi.createReadToolDefinition(cwd);
         api.registerTool({
@@ -178,18 +184,18 @@ export async function runPixieSdk(
           promptSnippet: PIXIE_READ_TOOL.description,
           async execute(...args: Parameters<typeof reader.execute>) {
             let path = args[1].path;
+            const resolvedPath = canonicalPath(resolveToCwd(path, cwd));
             const localSkill = resourceLoader
               .getSkills()
-              .skills.some((skill) =>
-                isPathInside(canonicalPath(skill.baseDir), canonicalPath(resolveToCwd(path, cwd))),
-              );
-            if (!localSkill && restoredProject?.host && !projectHost)
+              .skills.some((skill) => isPathInside(canonicalPath(skill.baseDir), resolvedPath));
+            const localSoul = resolvedPath === soulPath;
+            if (!localSkill && !localSoul && restoredProject?.host && !projectHost)
               throw new Error("The restored conversation's project host is unavailable; reopen its original project");
             let result: Awaited<ReturnType<typeof reader.execute>>;
-            if (remoteProject && !localSkill) {
+            if (remoteProject && !localSkill && !localSoul) {
               result = (await readProjectFile(args[1], args[2])) as Awaited<ReturnType<typeof reader.execute>>;
             } else {
-              path = await archiveReadPath(resolveToCwd(path, cwd));
+              path = localSoul ? resolvedPath : await archiveReadPath(resolvedPath);
               args[1] = { ...args[1], path };
               result = await reader.execute(...args);
             }
@@ -263,6 +269,8 @@ export async function runPixieSdk(
     } else {
       if (startup?.host) sections.project_host = startup.host;
       sections.project_memory = startup?.memory || pixieProjectMemory([], false, skillPolicy.enabled);
+      if (startup?.soul?.kind === "ready") sections.soul = formatPixieSoulSection(startup.soul.snapshot);
+      if (startup?.soul?.kind === "missing") sections.soul_onboarding = formatPixieSoulOnboardingSection(startup.soul);
     }
     const startupPrompt = {
       customPrompt: resourceLoader.getSystemPrompt(),

@@ -180,7 +180,7 @@ export function createCanvasActions(view: CanvasView) {
         session.pendingPrompt)
     )
       throw new Error(
-        "This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.",
+        "This session already has a root or a running prompt. Select a relevant settled nodeId to continue or fork. A new session is appropriate only when its work needs a separate root.",
       );
     if (!session.current.graph && (session.current.runtime.isStreaming || session.pendingPrompt))
       throw new Error("The current session is still running");

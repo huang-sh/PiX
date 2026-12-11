@@ -92,7 +92,7 @@ it("saves the customized prompt for new sessions without reloading the active se
 it("uses disabled built-ins for display, unchanged edits, saves, and the resulting new prompt", async () => {
   i18n.global.locale.value = "en";
   const stored = {
-    app: { language: "en", theme: "light", density: "comfortable" },
+    app: { language: "en", theme: "light", density: "comfortable", pixie: { skills: { enabled: false } } },
     piGlobal: {},
     piProject: {},
     effective: {},

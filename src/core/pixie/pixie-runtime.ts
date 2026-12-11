@@ -30,6 +30,7 @@ import { resolvePixieSkillPolicy } from "../../shared/pixie-settings.js";
 import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
 import { clipText, parseSessionJsonl, projectSession, summarizeSession, turnNodeId } from "../../shared/session.js";
 import { composeRuntimePixieSystemPrompt } from "./pixie-system-prompt.js";
+import { formatPixieSoulOnboardingSection, formatPixieSoulSection, readPixieSoulState } from "./pixie-soul.js";
 import { pixieOutputStyles } from "./pixie-sdk.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
@@ -231,11 +232,13 @@ export class PixieRuntime {
   private followUp?: {
     tasks: PixieTask[];
     path: string;
-    foreground: boolean;
     rpc?: PixieRpc;
     provider?: string;
+    barrier: Promise<void>;
+    releaseBarrier: () => void;
+    created: boolean;
+    adopted: boolean;
   };
-  private background?: PixieRpc;
 
   get tasks(): PixieTasks {
     return (this.taskJournal ??= new PixieTasks(this.taskFile, (conversationId) => {
@@ -453,6 +456,7 @@ export class PixieRuntime {
       };
       let deliveryRpc: PixieRpc | undefined;
       let deliveryTurn: ConversationTurn | undefined;
+      let activeFollowUp: typeof this.followUp;
       try {
         const saved = first.source.sessionFile;
         const path =
@@ -461,9 +465,7 @@ export class PixieRuntime {
             : this.listSessionFiles().find((row) => row.id === first.source.sessionId)?.path;
         if (!path) throw new Error("The originating Pixie conversation is unavailable");
         deliveryRpc = await this.workerHolding(path);
-        // A headless review with no live source worker retains the old global
-        // admission lock only when there is no independent foreground worker.
-        deliveryTurn = deliveryRpc ? this.turn(deliveryRpc) : !this.rpc.running ? this.turn() : undefined;
+        deliveryTurn = deliveryRpc && first.completion !== "notify" ? this.turn(deliveryRpc) : undefined;
         // Recheck after asynchronous reconciliation and worker lookup. A send
         // admitted in that interval keeps the completion pending.
         if (this.sourceBusy(first.source) || deliveryTurn?.sending || deliveryTurn?.timing) return;
@@ -480,8 +482,40 @@ export class PixieRuntime {
         for (const task of batch)
           if (delivered.has(taskEventId(task))) this.tasks.delivery(task.id, task.revision, "delivered");
         if (!tasks.length) return;
-        const foreground = deliveryRpc === this.rpc;
-        this.followUp = { tasks, path, foreground, rpc: deliveryRpc };
+        const reserve = (selected: PixieTask[], rpc?: PixieRpc) => {
+          let releaseBarrier!: () => void;
+          const barrier = new Promise<void>((resolve) => {
+            releaseBarrier = resolve;
+          });
+          activeFollowUp = this.followUp = {
+            tasks: selected,
+            path,
+            rpc,
+            barrier,
+            releaseBarrier,
+            created: false,
+            adopted: false,
+          };
+          if (rpc) releaseBarrier();
+          return activeFollowUp;
+        };
+        if (first.completion !== "notify") {
+          const followUp = reserve(tasks, deliveryRpc);
+          if (!deliveryRpc) {
+            deliveryRpc = this.createRpc(false);
+            deliveryTurn = this.turn(deliveryRpc);
+            deliveryTurn.sending = true;
+            followUp.rpc = deliveryRpc;
+            followUp.created = true;
+            await this.startAgent(path, deliveryRpc);
+            this.sessionWorkers.set(canonicalPath(path), deliveryRpc);
+            followUp.releaseBarrier();
+          }
+          this.emit({
+            type: "pixie",
+            payload: { type: "sessionsChanged", payload: { conversationId: first.source.sessionId } },
+          });
+        }
         const reports = await Promise.all(
           tasks.map(async (requested) => ({ requested, ...(await this.tasks.read(requested.id, "report")) })),
         );
@@ -493,10 +527,25 @@ export class PixieRuntime {
         );
         const current = deliverable.map(({ task }) => task);
         if (!current.length) return;
-        this.followUp.tasks = current;
         const events = current.map(taskEventId);
         const results = deliverable.map(({ task, output }) => taskResult(task, output));
         if (first.completion === "notify") {
+          if (this.lifecycle || this.starting) return;
+          deliveryRpc = await this.workerHolding(path);
+          deliveryTurn = deliveryRpc ? this.turn(deliveryRpc) : undefined;
+          if (
+            this.closed ||
+            this.followUpsPaused ||
+            this.lifecycle ||
+            this.starting ||
+            this.sourceBusy(first.source) ||
+            deliveryTurn?.sending ||
+            deliveryTurn?.timing ||
+            !current.every(stillDelivering)
+          )
+            return;
+          if (deliveryTurn) deliveryTurn.sending = true;
+          const notification = reserve(current, deliveryRpc);
           const content = results
             .map(
               (r) =>
@@ -508,8 +557,10 @@ export class PixieRuntime {
             const origin = await openPixieTaskDestination(path, first.source.sessionId);
             if (!current.every(stillDelivering)) return;
             origin.appendCustomMessageEntry("pixie.task-notice", content, true, { events });
+            notification.releaseBarrier();
           }
         } else {
+          this.followUp!.tasks = current;
           await this.runFollowUp(JSON.stringify(results), events);
         }
         const recorded = transcript();
@@ -517,8 +568,9 @@ export class PixieRuntime {
           if (!recorded.has(taskEventId(task))) throw new Error("The source conversation did not record task delivery");
           if (stillDelivering(task)) this.tasks.delivery(task.id, task.revision, "delivered");
         }
-        if (this.followUp.provider) this.tasks.unblockAll(this.followUp.provider);
-        if (foreground && deliveryRpc)
+        if (activeFollowUp?.provider) this.tasks.unblockAll(activeFollowUp.provider);
+        if (deliveryTurn) deliveryTurn.sending = false;
+        if (deliveryRpc === this.rpc)
           this.emit({ type: "pixie", payload: { type: "snapshot", payload: await this.snapshot(deliveryRpc) } });
         else
           this.emit({
@@ -548,11 +600,21 @@ export class PixieRuntime {
             });
         }
       } finally {
-        await this.background?.stop();
-        this.background = undefined;
-        this.followUp = undefined;
+        activeFollowUp?.releaseBarrier();
+        if (activeFollowUp?.created && !activeFollowUp.adopted && activeFollowUp.rpc) {
+          await activeFollowUp.rpc.stop();
+          this.turns.delete(activeFollowUp.rpc);
+          for (const [session, worker] of this.sessionWorkers)
+            if (worker === activeFollowUp.rpc) this.sessionWorkers.delete(session);
+        }
+        if (this.followUp === activeFollowUp) this.followUp = undefined;
         for (const task of batch) if (stillDelivering(task)) this.tasks.delivery(task.id, task.revision, "pending");
         if (deliveryTurn) deliveryTurn.sending = false;
+        if (!this.closed)
+          this.emit({
+            type: "pixie",
+            payload: { type: "sessionsChanged", payload: { conversationId: first.source.sessionId } },
+          });
         if (!this.closed && !this.busy) this.pendingView?.();
         await this.flushReload();
       }
@@ -563,17 +625,10 @@ export class PixieRuntime {
     }
   }
 
-  /** Continue the original SDK transcript. An inactive chat gets a temporary worker without changing the user's selection. */
   private async runFollowUp(content: string, events: string[]) {
     const turn = this.followUp!;
-    const rpc =
-      turn.rpc ??
-      (this.background = new PixieRpc((command) => this.canvasCommand(command, turn), {
-        readProxy: this.platform.readProxy,
-        resolveProxy: this.platform.resolveProxy,
-        openExternal: this.platform.openExternal,
-      }));
-    if (!turn.rpc) await this.startAgent(turn.path, rpc);
+    const rpc = turn.rpc;
+    if (!rpc) throw new Error("Pixie task follow-up has no conversation worker");
     if (this.closed || this.followUpsPaused) throw new Error("Pixie task follow-up was stopped");
     let state = (await rpc.request({ type: "get_state" })) as RpcState;
     if (state.sessionId !== turn.tasks[0]!.source.sessionId)
@@ -590,7 +645,7 @@ export class PixieRuntime {
       offEvent = rpc.onEvent((event) => {
         if (event.type === "agent_settled") resolve();
         if (event.type === "extension_error" && event.event === "send_message") reject(new Error(String(event.error)));
-        if (!turn.rpc && event.type === "extension_ui_request")
+        if (rpc !== this.rpc && event.type === "extension_ui_request")
           rpc.write({ type: "extension_ui_response", id: event.id, cancelled: true });
       });
     });
@@ -666,16 +721,27 @@ export class PixieRuntime {
     return this.turn().idleWaiters;
   }
 
-  private createRpc(): PixieRpc {
+  private createRpc(inheritProject = true): PixieRpc {
     let rpc!: PixieRpc;
     rpc = new PixieRpc((command) => this.canvasCommand(command, undefined, rpc), {
       ...this.platform,
       projectContext: async () => {
-        const project = this.turn(rpc).project ?? this.project;
+        const project = this.turn(rpc).project ?? (inheritProject ? this.project : undefined);
         const settings = this.settings();
         const skills = resolvePixieSkillPolicy(settings);
-        const systemPrompt = await composeRuntimePixieSystemPrompt(settings.prompt, skills.enabled);
-        return { systemPrompt, cwd: project?.cwd, host: project?.host, memory: await project?.memory(), skills };
+        const [systemPrompt, memory, soul] = await Promise.all([
+          composeRuntimePixieSystemPrompt(settings.prompt, skills.enabled),
+          project?.memory(),
+          readPixieSoulState(pixAgentDir()),
+        ]);
+        return {
+          systemPrompt,
+          cwd: project?.cwd,
+          host: project?.host,
+          memory,
+          soul,
+          skills,
+        };
       },
       readFile: async (input) => {
         const turn = this.turn(rpc);
@@ -904,9 +970,16 @@ export class PixieRuntime {
   /**
    * Preview the configured role for a new session. The worker adds its startup context.
    */
-  promptPreview(customization?: PixiePromptCustomization): Promise<string> {
+  async promptPreview(customization?: PixiePromptCustomization): Promise<string> {
     const settings = this.settings();
-    return composeRuntimePixieSystemPrompt(customization ?? settings.prompt, resolvePixieSkillPolicy(settings).enabled);
+    const [prompt, soul] = await Promise.all([
+      composeRuntimePixieSystemPrompt(customization ?? settings.prompt, resolvePixieSkillPolicy(settings).enabled),
+      readPixieSoulState(pixAgentDir()),
+    ]);
+    if (soul.kind === "ready") return `${prompt}\n\n<soul>\n${formatPixieSoulSection(soul.snapshot)}\n</soul>`;
+    if (soul.kind === "missing")
+      return `${prompt}\n\n<soul_onboarding>\n${formatPixieSoulOnboardingSection(soul)}\n</soul_onboarding>`;
+    return prompt;
   }
 
   private async boot(fresh = false): Promise<SessionSnapshot> {
@@ -1298,8 +1371,12 @@ export class PixieRuntime {
     // A failed implicit boot may still be winding down when history is opened.
     if (this.starting) await this.starting.catch(() => {});
     const { target, header } = this.savedConversation(path);
-    if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
-      throw new Error("Pixie is finishing a task in that conversation");
+    const pending =
+      this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path) ? this.followUp : undefined;
+    if (pending) {
+      await pending.barrier;
+      if (this.followUp === pending && pending.rpc?.running) pending.adopted = true;
+    }
     select?.();
     const changed = this.projectChanged;
     const foregroundBusy = this.busy;
@@ -1519,6 +1596,5 @@ export class PixieRuntime {
       for (const waiter of turn.idleWaiters) waiter.reject(new Error("Pixie was stopped"));
       turn.idleWaiters.clear();
     }
-    await this.background?.stop();
   }
 }

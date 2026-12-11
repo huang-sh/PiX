@@ -171,6 +171,34 @@ try {
   save("coding-transcript.json", transcript);
   save("tasks.json", tasks);
   save("worker-transcripts.json", workers);
+  const workerRules = readFileSync(join(root, "skills/poteto-mode/worker.md"), "utf8");
+  const developer = workers.find((worker) => worker.taskId === tasks.find((task) => !task.parentTaskId)?.id);
+  const developerRows = developer?.entries ?? [];
+  const workerReads = calls(developerRows).filter(
+    (call) => call.name === "read" && /poteto-mode\/worker\.md$/.test(call.arguments.path ?? ""),
+  );
+  const successfulWorkerReads = workerReads.filter((call) =>
+    developerRows.some(
+      (entry) => entry.message?.role === "toolResult" && entry.message.toolCallId === call.id && !entry.message.isError,
+    ),
+  );
+  report.workerInstructionEvidence = {
+    taskId: developer?.taskId,
+    successfulReadIds: successfulWorkerReads.map((call) => call.id),
+    inline: developerRows.some(
+      (entry) =>
+        entry.message?.role === "user" &&
+        JSON.stringify(entry.message.content).includes(JSON.stringify(workerRules).slice(1, -1)),
+    ),
+    coordinatorEntryReads: workers.flatMap((worker) =>
+      calls(worker.entries)
+        .filter((call) => call.name === "read" && /poteto-mode\/SKILL\.md$/.test(call.arguments.path ?? ""))
+        .map((call) => ({ taskId: worker.taskId, path: call.arguments.path })),
+    ),
+  };
+  report.checks.developerReceivesExecutionInstructions =
+    successfulWorkerReads.length > 0 || report.workerInstructionEvidence.inline;
+  report.checks.workersDoNotLoadCoordinatorEntry = report.workerInstructionEvidence.coordinatorEntryReads.length === 0;
   report.toolCalls = toolCalls;
   const allRows = [...transcript, ...workers.flatMap((worker) => worker.entries)];
   const principleReads = calls(allRows).filter(
@@ -220,9 +248,17 @@ try {
   const newSession = toolCalls.findIndex((c) => c.name === "canvas_new_session");
   report.checks.createsSessionBeforeFirstDelegate = newSession >= 0 && firstDelegate > newSession;
   const completion = transcript.findIndex((e) => e.customType === "pixie.task-result");
-  report.checks.completionReloadsMode = calls(transcript.slice(completion + 1)).some(
-    (c) => c.name === "read" && /poteto-mode\/SKILL\.md$/.test(c.arguments.path ?? ""),
-  );
+  report.checks.completionRestoresWorkflow = transcript
+    .slice(completion)
+    .some(
+      (entry) =>
+        entry.customType === "pixie.task-result" &&
+        String(entry.content).includes("Recover its phase checklist") &&
+        String(entry.content).includes("Reuse applicable instructions already present"),
+    );
+  report.completionCoordinatorEntryReads = calls(transcript.slice(completion + 1))
+    .filter((call) => call.name === "read" && /poteto-mode\/SKILL\.md$/.test(call.arguments.path ?? ""))
+    .map((call) => call.arguments);
   report.checks.testsUnchanged = readFileSync(join(workspace, "sum-even.test.mjs"), "utf8") === testSource;
   try {
     report.verification = execFileSync(process.execPath, ["--test", "sum-even.test.mjs"], {

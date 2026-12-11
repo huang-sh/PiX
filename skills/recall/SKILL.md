@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Recall
 
-In Claude Code, read [the Claude Code adapter](../poteto-mode/docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
+For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 **Before you start or resume work, you rebuild the user's recent working context and hand back a tight capsule of where things stand now and what to do next.**
 

@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Poteto help
 
-In Claude Code, read [the Claude Code adapter](../poteto-mode/docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
+For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 Answer the user's question about pstack, hand them a prompt they can send, and link the file the answer came from. For a help question, don't start the work. The user asked how, and a pstack run spends real tokens, so let them send the prompt.
 

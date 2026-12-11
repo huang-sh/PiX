@@ -1073,7 +1073,7 @@ export class GraphRuntime {
       (snapshot.projection.nodes.length || snapshot.graph?.runs.some((run) => run.status === "running"))
     )
       rejectAdmission(
-        "This session already has a root or a running prompt. Specify an existing nodeId, or create a new session with canvas_new_session.",
+        "This session already has a root or a running prompt. Select a relevant settled nodeId to continue or fork. A new session is appropriate only when its work needs a separate root.",
       );
     const node = input.nodeId ? snapshot.projection.nodes.find((n) => n.id === input.nodeId) : undefined;
     if (input.nodeId && (!node || !node.forkable)) rejectAdmission("Choose a node that is not running to branch from");

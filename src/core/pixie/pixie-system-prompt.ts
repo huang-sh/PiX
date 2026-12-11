@@ -5,7 +5,7 @@ import { piPackagePaths } from "../agent/sdk-internals.js";
 /** Build Pixie's default docs with paths resolved by the SDK on this execution host. */
 export async function composeRuntimePixieSystemPrompt(
   customization?: PixiePromptCustomization,
-  skillsEnabled = false,
+  skillsEnabled = true,
 ): Promise<string> {
   if (customization?.full?.trim() || customization?.docs?.trim())
     return composePixieSystemPrompt(customization, PIXIE_DOCS, skillsEnabled);

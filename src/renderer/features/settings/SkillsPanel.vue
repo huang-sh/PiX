@@ -11,6 +11,7 @@ import { useSkillsContext } from "./settings-context";
 
 const { t } = useI18n();
 const {
+  skillOwner,
   skills,
   skillQuery,
   skillScope,
@@ -34,6 +35,20 @@ const {
 
 <template>
   <section class="settings-card skill-card" :aria-busy="skillBusy">
+    <div class="ui-chips" role="group" :aria-label="t('settings.skillOwner')">
+      <button
+        v-for="owner in ['canvas', 'pixie'] as const"
+        :key="owner"
+        type="button"
+        :data-skill-owner="owner"
+        :aria-pressed="skillOwner === owner"
+        :disabled="skillBusy || !!skillActionPath"
+        @click="skillOwner = owner"
+      >
+        {{ t(`settings.skillOwners.${owner}`) }}
+      </button>
+    </div>
+    <p class="ui-row-text">{{ t("settings.skillOwnerHint") }}</p>
     <div class="settings-toolbar">
       <div class="ui-chips" role="group" :aria-label="t('settings.skillFilterLabel')">
         <button
@@ -120,7 +135,6 @@ const {
               </div>
               <div class="ui-row-actions">
                 <Switch
-                  v-if="skill.editable || skill.scope === 'builtin'"
                   data-skill-manual
                   :model-value="!skill.disableModelInvocation"
                   :aria-label="t('settings.skillAuto')"
@@ -173,6 +187,7 @@ const {
     :key="skillEditor.document?.path ?? `new:${skillEditor.scope}`"
     :skill="skillEditor.document"
     :scope="skillEditor.scope"
+    :owner="skillOwner"
     :readonly="skillEditor.readonly"
     @saved="skillSaved"
     @cancel="skillEditor = undefined"

@@ -31,7 +31,8 @@ writeFileSync(
   }),
 );
 const releaseTask = join(home, "release-task");
-const releaseUser = join(home, "release-user");
+const releaseReview = join(home, "release-review");
+const reviewStarted = join(home, "review-started");
 const reviews = join(home, "reviews.jsonl");
 writeFileSync(
   join(agent, "extensions", "session-task-routing.js"),
@@ -57,10 +58,11 @@ export default pi => {
     const state = tool ? JSON.parse(text(tool)) : null;
     const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
     if (input === 'SETUP_B') return fauxAssistantMessage('B_READY');
-    if (input === 'A_BUSY') { await wait(${JSON.stringify(releaseUser)}); return fauxAssistantMessage('A_USER_TURN_DONE'); }
     if (input === 'CONTINUE_A') return fauxAssistantMessage('A_CONTINUED_AFTER_REVIEW');
     if (input === 'GUI_TASK_WORK') { await wait(${JSON.stringify(releaseTask)}); return fauxAssistantMessage('TASK_RESULT_FOR_A_ONLY'); }
     if (input.startsWith('Delegated task results for this conversation.')) {
+      appendFileSync(${JSON.stringify(reviewStarted)}, 'started\\n');
+      await wait(${JSON.stringify(releaseReview)});
       appendFileSync(${JSON.stringify(reviews)}, JSON.stringify({ at: Date.now(), input: input.slice(0, 120) }) + '\\n');
       return fauxAssistantMessage('A_COMPLETION_REVIEW_ONLY');
     }
@@ -165,36 +167,58 @@ try {
     const x = await state();
     return !x.running && x.messages.includes("A_DISPATCHED") && journal()[0]?.state === "running";
   }, 60000);
-  await cdp.type("A_BUSY");
-  await until(async () => (await state()).running);
   await cdp.click(row(bId));
   await until(async () => (await state()).id === bId);
 
   writeFileSync(releaseTask, "release");
-  await until(() => journal()[0]?.state === "settled" && journal()[0]?.notification === "pending", 60000);
-  await delay(3500);
-  assert.equal(reviewCount(), 0, "A completion review must remain pending while A's user turn runs in the background");
-  assert.equal((await state()).id, bId);
-  assert.ok(!(await state()).messages.includes("A_COMPLETION_REVIEW_ONLY"));
-  result.checks.completionWaitedForBackgroundSourceTurn = true;
-  result.blockedScreenshot = await cdp.shot("pixie-session-task-routing-01-waiting");
-
-  writeFileSync(releaseUser, "release");
-  await until(() => reviewCount() === 1 && journal()[0]?.notification === "delivered", 60000);
-  await delay(2500);
-  assert.equal(reviewCount(), 1, "completion review must be delivered exactly once");
-  assert.equal((await state()).id, bId, "background review must not steal the selected conversation");
-  assert.ok(!(await state()).messages.includes("A_COMPLETION_REVIEW_ONLY"));
-  result.checks.reviewDeliveredOnceWithoutStealingB = true;
+  await until(() => existsSync(reviewStarted), 60000);
+  await until(async () => {
+    const x = await state();
+    const source = x.sessions.find((session) => session.id === aId);
+    return x.id === bId && source?.running && journal()[0]?.notification === "delivering" ? x : null;
+  }, 60000);
+  assert.equal(reviewCount(), 0);
 
   await cdp.click(row(aId));
+  const adopted = await until(async () => {
+    const x = await state();
+    return x.id === aId && x.running && !x.error ? x : null;
+  });
+  assert.ok(adopted.messages.includes("A_DISPATCHED"));
+  assert.ok(!adopted.messages.includes("B_READY"));
+  result.checks.runningCompletionCanBeAdopted = true;
+  result.blockedScreenshot = await cdp.shot("pixie-session-task-routing-01-adopted");
+
+  await cdp.click(row(bId));
+  await until(async () => {
+    const x = await state();
+    return x.id === bId && !x.running && !x.messages.includes("A_COMPLETION_REVIEW_ONLY") ? x : null;
+  });
+  await cdp.click(row(aId));
+  await until(async () => {
+    const x = await state();
+    return x.id === aId && x.running && !x.error ? x : null;
+  });
+  result.checks.completionWorkerSurvivesSwitchOutAndBack = true;
+
+  writeFileSync(releaseReview, "release");
   const restored = await until(async () => {
     const x = await state();
     return x.id === aId && !x.running && x.messages.includes("A_COMPLETION_REVIEW_ONLY") ? x : null;
-  });
-  assert.ok(restored.messages.includes("A_USER_TURN_DONE"));
+  }, 60000);
+  await until(() => journal()[0]?.notification === "delivered", 60000);
+  assert.equal(reviewCount(), 1, "completion review must be delivered exactly once");
   assert.ok(!restored.messages.includes("B_READY"));
-  result.checks.switchBackRestoredAUserTurnAndCompletion = true;
+  result.checks.reviewDeliveredOnceToAdoptedConversation = true;
+
+  await cdp.click(row(bId));
+  const isolatedB = await until(async () => {
+    const x = await state();
+    return x.id === bId && !x.running ? x : null;
+  });
+  assert.ok(!isolatedB.messages.includes("A_COMPLETION_REVIEW_ONLY"));
+  await cdp.click(row(aId));
+  await until(async () => (await state()).id === aId);
 
   await cdp.type("CONTINUE_A");
   const continued = await until(async () => {

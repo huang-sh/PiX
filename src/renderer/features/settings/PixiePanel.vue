@@ -38,7 +38,7 @@ const labels = {
 const editing = ref<PromptSection | null>(null);
 const root = ref<HTMLElement>();
 let editBackup: PixiePromptCustomization = {};
-const skillsEnabled = computed(() => settings.settings?.app.pixie?.skills?.enabled === true);
+const skillsEnabled = computed(() => settings.settings?.app.pixie?.skills?.enabled !== false);
 const defaults = computed(() => ({ ...pixiePromptDefaults(skillsEnabled.value), full: "" }));
 const seededDefault = ref<PromptSection | null>(null);
 const sections = computed<PromptSection[]>(() => (fullMode.value ? ["full"] : ["identity", "rules", "docs"]));
@@ -167,7 +167,7 @@ const rows = computed<Row[]>(() => [
     label: "settings.rows.pixieSkills",
     scope: "app",
     type: "check",
-    fallback: false,
+    fallback: true,
     description: "settings.rows.pixieSkillsDesc",
   },
   {

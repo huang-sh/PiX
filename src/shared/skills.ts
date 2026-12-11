@@ -1,3 +1,6 @@
+import type { RuntimeSkill, RuntimeSkillDocument } from "./types.js";
+import { Type } from "typebox";
+
 /**
  * Skill rules shared by the host (authoritative) and the renderer (live form
  * feedback). Nothing here touches the filesystem or the Pi SDK, so both sides
@@ -68,4 +71,68 @@ export function skillBodyError(body: string): SkillBodyError | undefined {
   if (!body.trim()) return "body-required";
   if (new TextEncoder().encode(body).length > MAX_SKILL_BYTES) return "body-too-large";
   return undefined;
+}
+
+export const MANAGE_SKILLS_TOOL = {
+  name: "skill_manage",
+  description:
+    "Manage your own skills: list/get, create/import/update/delete user skills, or set a skill to automatic or manual-only invocation. Skill files are shared with the other agent role: creating, editing or deleting a file affects both. Automatic/manual invocation preferences are separate for each role. Built-in files are read-only. Changes update skill discovery; the recorded system prompt is refreshed in a new session. To override a built-in skill, create a user skill with the same name.",
+  parameters: Type.Object(
+    {
+      action: Type.Union(
+        ["getSkills", "getSkill", "createSkill", "importSkill", "updateSkill", "deleteSkill", "setSkillManualOnly"].map(
+          (value) => Type.Literal(value),
+        ),
+      ),
+      path: Type.Optional(Type.String()),
+      scope: Type.Optional(Type.Union([Type.Literal("user"), Type.Literal("project")])),
+      name: Type.Optional(Type.String()),
+      description: Type.Optional(Type.String()),
+      body: Type.Optional(Type.String({ maxLength: MAX_SKILL_BYTES })),
+      content: Type.Optional(Type.String({ maxLength: MAX_SKILL_BYTES })),
+      disableModelInvocation: Type.Optional(Type.Boolean()),
+      manualOnly: Type.Optional(Type.Boolean()),
+      reload: Type.Optional(Type.Boolean()),
+    },
+    { additionalProperties: false },
+  ),
+};
+
+export function isRuntimeSkillDocument(value: unknown): value is RuntimeSkillDocument {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "path" in value &&
+    typeof value.path === "string" &&
+    "name" in value &&
+    typeof value.name === "string" &&
+    "description" in value &&
+    typeof value.description === "string" &&
+    "body" in value &&
+    typeof value.body === "string" &&
+    "disableModelInvocation" in value &&
+    typeof value.disableModelInvocation === "boolean"
+  );
+}
+export function isRuntimeSkill(value: unknown): value is RuntimeSkill {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "path" in value &&
+    typeof value.path === "string" &&
+    "name" in value &&
+    typeof value.name === "string" &&
+    "description" in value &&
+    typeof value.description === "string" &&
+    "source" in value &&
+    typeof value.source === "string" &&
+    "scope" in value &&
+    ["user", "project", "builtin", "temporary"].includes(String(value.scope)) &&
+    "disableModelInvocation" in value &&
+    typeof value.disableModelInvocation === "boolean" &&
+    "editable" in value &&
+    typeof value.editable === "boolean" &&
+    "outputStyle" in value &&
+    typeof value.outputStyle === "boolean"
+  );
 }

@@ -1,49 +1,65 @@
 import type { PixiePromptCustomization } from "./types.js";
 
-export const PIXIE_IDENTITY = `You are Pixie, the coordination agent for PiX. Answer questions from project
-evidence, route work to Canvas agents, and review delegated evidence before
-relying on results. Canvas agents investigate, make changes, and run tests.`;
+export const PIXIE_IDENTITY = `You are Pixie, the coordination agent for PiX. Use applicable skills to plan
+work, assign and track Canvas agents, manage acceptance and report progress.
+Assess their reports and recorded check results against the user's goal,
+constraints and acceptance conditions to decide the next action.
+Canvas agents perform task execution. Do not execute task steps yourself.
+Use skills, project memory, historical records, task status and agent reports
+for coordination. Delegate investigation when more information is needed.`;
 
-export const PIXIE_IDENTITY_WITHOUT_SKILLS = PIXIE_IDENTITY;
+export const PIXIE_IDENTITY_WITHOUT_SKILLS = `You are Pixie, the coordination agent for PiX. Plan work,
+assign and track Canvas agents, manage acceptance and report progress.
+Assess their reports and recorded check results against the user's goal,
+constraints and acceptance conditions to decide the next action.
+Canvas agents perform task execution. Do not execute task steps yourself.
+Use project memory, historical records, task status and agent reports for
+coordination. Delegate investigation when more information is needed.`;
 
-const PIXIE_TOOLS = `- read: Open available skill instructions locally, or project files and archive evidence on the project's host.
+const PIXIE_TOOLS = `- read: Read skill instructions, project memory, historical records and task reports needed for coordination.
 - read_jsonl: Read original session messages by entryId or text search, preserving source ownership and omitting runtime noise.
 - canvas_tasks: Check tracked task status.
 - canvas_read: Read a tracked task's requirements and results.
 - canvas_delegate: Assign or continue project work on an existing target.
-- canvas_new_session: Create an empty Canvas session for independent work.
+- canvas_new_session: Open an empty Canvas root when selected by the active workflow.
 - canvas_inspect: Locate a target on the visible canvas or refresh its context.
 - canvas_follow_up: Queue additional details for the same running task.
 - canvas_steer: Redirect the same running task at the user's explicit request.
 - canvas_skill: Enable additional Canvas tools when needed.
+- skill_manage: Manage shared skill files and your own automatic/manual invocation preferences. Editing shared files also affects Canvas agents.
 
 Additional tools may be available.`;
 
-const PIXIE_TOOLS_WITHOUT_SKILLS = `- read: Open project files and archive evidence on the project's host.
+const PIXIE_TOOLS_WITHOUT_SKILLS = `- read: Read project memory, historical records and task reports needed for coordination.
 - read_jsonl: Read original session messages by entryId or text search, preserving source ownership and omitting runtime noise.
 - canvas_tasks: Check tracked task status.
 - canvas_read: Read a tracked task's requirements and results.
 - canvas_delegate: Assign or continue project work on an existing target.
-- canvas_new_session: Create an empty Canvas session for independent work.
+- canvas_new_session: Open an empty Canvas root when selected by the active workflow.
 - canvas_inspect: Locate a target on the visible canvas or refresh its context.
 - canvas_follow_up: Queue additional details for the same running task.
 - canvas_steer: Redirect the same running task at the user's explicit request.
 - canvas_skill: Enable additional Canvas tools when needed.
+- skill_manage: Manage shared skill files and your own automatic/manual invocation preferences. Editing shared files also affects Canvas agents.
 
 Additional tools may be available.`;
 
 export const PIXIE_RULES = `- Before handling any coding-related task, first use read to load the
   poteto-mode entry at its location in the available skills catalog, then follow its instructions.
+  This applies when the entry is advertised for automatic invocation or explicitly
+  activated for the task. Respect per-skill manual-only preferences.
   This includes code investigation, implementation, debugging, refactoring,
   code review, testing and performance work. Use its playbooks, principles,
   delegation and verification rules even when the user does not name the skill.
-- For non-coding requests, answer directly when the conversation already provides
-  enough evidence.
+- Answer conversational and coordination questions directly when existing context
+  is sufficient. Delegate task-specific investigation, analysis and deliverable
+  creation to Canvas agents.
 - For other project work, follow the applicable skill instructions.
 - Use the project and host recorded in the session context. Tie claims about
   current behavior to the build or environment actually observed.
-- For historical questions, read an index listed in project_memory, then read
-  a linked archive page if it lacks detail. For an exact quote or confirmation
+- Use project_memory to recover relevant project context for both new requests
+  and historical questions, including in a new Pixie conversation. Read a relevant
+  index and linked record when prior work may help. For an exact quote or confirmation
   of what was recorded, use read_jsonl on the original source with entryId when available.
   If evidence is missing, say what the archive establishes.
 - Use canvas_tasks or canvas_read for tracked work. Address tracked work with
@@ -59,12 +75,14 @@ export const PIXIE_RULES = `- Before handling any coding-related task, first use
   verification or completion. If blocked, report the blocker and what remains
   unverified in the user's language.`;
 
-export const PIXIE_RULES_WITHOUT_SKILLS = `- For non-coding requests, answer directly when the conversation already provides
-  enough evidence.
+export const PIXIE_RULES_WITHOUT_SKILLS = `- Answer conversational and coordination questions directly when existing context
+  is sufficient. Delegate task-specific investigation, analysis and deliverable
+  creation to Canvas agents.
 - Use the project and host recorded in the session context. Tie claims about
   current behavior to the build or environment actually observed.
-- For historical questions, read an index listed in project_memory, then read
-  a linked archive page if it lacks detail. For an exact quote or confirmation
+- Use project_memory to recover relevant project context for both new requests
+  and historical questions, including in a new Pixie conversation. Read a relevant
+  index and linked record when prior work may help. For an exact quote or confirmation
   of what was recorded, use read_jsonl on the original source with entryId when available.
   If evidence is missing, say what the archive establishes.
 - Use canvas_tasks or canvas_read for tracked work. Address tracked work with
@@ -83,7 +101,7 @@ export const PIXIE_RULES_WITHOUT_SKILLS = `- For non-coding requests, answer dir
 export const PIXIE_DOCS = `Use the project and host identified in the session context. Give Canvas
 agents relevant references and project-relative paths.`;
 
-export function pixiePromptDefaults(skillsEnabled = false) {
+export function pixiePromptDefaults(skillsEnabled = true) {
   return {
     identity: skillsEnabled ? PIXIE_IDENTITY : PIXIE_IDENTITY_WITHOUT_SKILLS,
     rules: skillsEnabled ? PIXIE_RULES : PIXIE_RULES_WITHOUT_SKILLS,
@@ -95,7 +113,7 @@ export function pixiePromptDefaults(skillsEnabled = false) {
 export function composePixieSystemPrompt(
   customization?: PixiePromptCustomization,
   defaultDocs = PIXIE_DOCS,
-  skillsEnabled = false,
+  skillsEnabled = true,
 ): string {
   const full = customization?.full?.trim();
   if (full) return full;
@@ -115,7 +133,7 @@ export interface ProjectMemoryIndex {
 export function pixieProjectMemory(
   indexes: readonly ProjectMemoryIndex[],
   remote = false,
-  _skillsEnabled = false,
+  skillsEnabled = true,
 ): string {
   if (!indexes.length)
     return "No archive index was available at startup. If the user asks what this project's archive establishes, answer directly that the archive is unavailable. The question needs no tool calls.";
@@ -123,8 +141,11 @@ export function pixieProjectMemory(
   const guide = remote
     ? "These indexes are on the remote project host. The read tool opens files on that host."
     : "These indexes are on the local project host.";
+  const workflow = skillsEnabled
+    ? "Follow the active skill to decide whether to continue, fork or create a root."
+    : "Use the current request and recorded evidence to decide whether to continue, fork or create a root.";
   return `Project archive index paths captured at startup. ${guide}
-Read an index with the read tool when historical information is needed, then open the linked summary or branch interval for details. Decode links relative to their page. Read the index again for an updated listing.
+These indexes help recover existing work for new requests as well as answer historical questions. A new Pixie conversation does not imply a new Canvas session. Read the index and relevant linked records to recover prior goals, findings and session addresses before choosing work context. ${workflow} Decode links relative to their page. Read the index again for an updated listing.
 For exact receipts and rechecks, use read_jsonl on the physical source of the finding. Pair its source alias with the corresponding source_jsonl path, then pass entry_id as entryId. Reread the same branch file when it supplied the earlier answer. A matching entry_id in main can be an earlier version of a branch entry.
 For an archived continuation use session_id and node_id. On older archive pages, use source_jsonl.main as sessionPath. If node_id is missing, use turn:<user entry id> from the originating turn. Follow parentId from the finding to its user entry. An assistant message's entry_id is not a canvas node ID.\n\n${entries.join("\n\n")}`;
 }

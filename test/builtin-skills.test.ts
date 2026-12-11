@@ -13,11 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  applyBuiltinSkillOverrides,
-  resolveBuiltinSkills,
-  setBuiltinSkillManualOnly,
-} from "../src/core/agent/builtin-skills.js";
+import { resolveBuiltinSkills } from "../src/core/agent/builtin-skills.js";
+import { applySkillOverrides, setSkillInvocation } from "../src/core/agent/skill-preferences.js";
 import { parseSkillDocument } from "../src/core/agent/skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError } from "../src/shared/skills.js";
 
@@ -90,7 +87,7 @@ test("every bundled skill directory is a spec-valid document pi can load", () =>
   }
 });
 
-test("manual-only overrides apply to bundled paths only, by name and file", () => {
+test("manual-only overrides apply to bundled paths only, by name and file", async () => {
   const home = mkdtempSync(join(tmpdir(), "pix-skill-overrides-"));
   const previous = process.env.PIX_HOME;
   process.env.PIX_HOME = home;
@@ -116,11 +113,11 @@ test("manual-only overrides apply to bundled paths only, by name and file", () =
 
     // An empty override table leaves the list untouched, diagnostics and all.
     const before = { skills: [bundled, sameNameUser, untouched], diagnostics };
-    assert.equal(applyBuiltinSkillOverrides(dirname(fileURLToPath(import.meta.url)), before), before);
+    assert.equal(applySkillOverrides(dirname(fileURLToPath(import.meta.url)), before), before);
 
-    setBuiltinSkillManualOnly("marker", true);
+    await setSkillInvocation("marker", true);
     assert.deepEqual(JSON.parse(readFileSync(join(home, ".pix", "skill-overrides.json"), "utf8")), { marker: true });
-    const after = applyBuiltinSkillOverrides(dirname(fileURLToPath(import.meta.url)), {
+    const after = applySkillOverrides(dirname(fileURLToPath(import.meta.url)), {
       skills: [bundled, sameNameUser, untouched],
       diagnostics,
     });
@@ -133,8 +130,8 @@ test("manual-only overrides apply to bundled paths only, by name and file", () =
     // No table entry for this name: untouched.
     assert.equal(noEntry.disableModelInvocation, false);
 
-    setBuiltinSkillManualOnly("marker", false);
-    const [restored] = applyBuiltinSkillOverrides(dirname(fileURLToPath(import.meta.url)), {
+    await setSkillInvocation("marker", false);
+    const [restored] = applySkillOverrides(dirname(fileURLToPath(import.meta.url)), {
       skills: [bundled],
       diagnostics: [],
     }).skills;
@@ -159,7 +156,7 @@ test("a manual-only override keeps the bundled skill loadable but out of the pro
   process.env.HOME = root;
   process.env.PIX_HOME = root;
   try {
-    setBuiltinSkillManualOnly("zotero-cli", true);
+    await setSkillInvocation("zotero-cli", true);
     const agentDir = join(root, "agent");
     mkdirSync(agentDir, { recursive: true });
     const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -171,7 +168,7 @@ test("a manual-only override keeps the bundled skill loadable but out of the pro
       settingsManager: pi.SettingsManager.create(root, agentDir),
       resourceLoaderOptions: {
         additionalSkillPaths: resolveBuiltinSkills(moduleDir),
-        skillsOverride: (base) => applyBuiltinSkillOverrides(moduleDir, base),
+        skillsOverride: (base) => applySkillOverrides(moduleDir, base),
       },
     });
     const { skills } = services.resourceLoader.getSkills();

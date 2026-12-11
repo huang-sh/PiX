@@ -1,3 +1,4 @@
+import { MANAGE_SKILLS_TOOL } from "./skills.js";
 import type { NodePromptOverride, PromptImage } from "./types.js";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { validatePromptImages } from "./images.js";
@@ -64,14 +65,15 @@ export type PixieReadResult = AgentToolResult<unknown>;
 export const CANVAS_ACTIONS = {
   openSession: "Switch to a project session and return its new canvas context.",
   delegate:
-    "Assign project work asynchronously, including read-only investigation, to an existing target. Use taskId to continue the same work. To continue an earlier session, pass its sessionId and nodeId; a known sessionPath can substitute for sessionId. For a visible canvas target, use context. For an independent deliverable, call canvas_new_session first and then delegate with its returned context, even if another task is running. Use branch=true from a relevant settled node for related work that needs a separate conversation branch. Use worktree=true for isolated project files on a new Git branch; this also works for the root of a new session. Worktrees start from HEAD and do not copy uncommitted changes.",
+    "Assign project work asynchronously, including read-only investigation, to an existing target. Use taskId to continue tracked work. Across Pixie conversations, project_memory can supply an earlier sessionId and nodeId; a known sessionPath can substitute for sessionId. For a nonempty visible canvas, provide both context and the relevant settled nodeId: context alone does not choose a parent. Omit nodeId only for an empty root or a taskId continuation. Use branch=true from a relevant settled node for related work needing a separate agent. Use worktree=true for isolated files in either an existing tree or a new root; isolation and changed task details do not require a new session. When the active skill's context assessment calls for a separate root, call canvas_new_session first, then delegate with its returned context. Worktrees start from HEAD and do not copy uncommitted changes.",
   tasks: "List tracked delegations, or look up the requirements and status of one taskId.",
   updateTask:
     "Change the requirements or completion mode of the same tracked task the user is updating. Cancel automatic follow-up with taskState=cancelled.",
   inspect:
-    "Read the active project, session, nodes and runs. Omit context to inspect the current canvas. Only pass context with a nonzero offset to continue paging the same session.",
+    "Read the visible project, session, nodes and runs. This does not search historical sessions or project_memory. Omit context to inspect the current canvas. Only pass context with a nonzero offset to continue paging the same session.",
   read: "Read a tracked task's requirements and recent exchanges on its branch. limit counts user prompts and final agent replies (default 10).",
-  newSession: "Open an empty graph session and return its new canvas context.",
+  newSession:
+    "Open a new empty root after assessing whether existing session context is useful. Returns its canvas context; it does not search project_memory or select a historical session.",
   select: "Select a node and show its conversation (nodeId).",
   highlight: "Highlight a node without changing the conversation (nodeId).",
   openPanel: "Open a node's branch in a side-by-side chat column (nodeId).",
@@ -531,7 +533,13 @@ export const JSONL_READ_TOOL = {
   parameters: JSONL_READ_PARAMETERS,
 };
 
-export const PIXIE_DEFAULT_TOOLS = [...CANVAS_CORE_TOOLS, CANVAS_SKILL_TOOL, PIXIE_READ_TOOL, JSONL_READ_TOOL];
+export const PIXIE_DEFAULT_TOOLS = [
+  ...CANVAS_CORE_TOOLS,
+  CANVAS_SKILL_TOOL,
+  PIXIE_READ_TOOL,
+  JSONL_READ_TOOL,
+  MANAGE_SKILLS_TOOL,
+];
 
 /** Bind the operation in code; model arguments cannot change which tool runs. */
 export function canvasToolCommand(action: CanvasAction, value: unknown): CanvasCommand {

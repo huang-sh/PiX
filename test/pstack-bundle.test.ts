@@ -60,12 +60,50 @@ test("executable instructions use host capabilities rather than Cursor-only tool
   )) {
     const text = readFileSync(join(skills, file.path), "utf8");
     assert.doesNotMatch(text, /subagent_type\s*:|\btodolist\b|agent-transcripts\/|~\/\.cursor\/projects/, file.path);
+    assert.doesNotMatch(text, /In Claude Code, read|Task subagent|every Task spawn/, file.path);
     assert.doesNotMatch(
       text,
       /omit (?:Task )?`model`|Use the `AskQuestion` tool|Use Cursor's built-in `create-skill`/,
       file.path,
     );
   }
+});
+
+test("orchestration skills route Pixie and Canvas workers through the same Canvas workflow", () => {
+  const entry = readFileSync(join(root, "SKILL.md"), "utf8");
+  assert.match(entry, /### Apply pstack on Canvas/);
+  assert.match(entry, /Pixie runs the orchestration steps/);
+  assert.match(entry, /Reading a skill does not make a delegated worker the coordinator/);
+  assert.match(entry, /Pixie delegates task execution to Canvas agents/);
+  assert.match(entry, /Delegate investigation when information is missing/);
+  assert.doesNotMatch(entry, /source-level review itself|read project context to plan/);
+  assert.doesNotMatch(entry, /Review the diff and write your own summary/);
+  for (const name of ["how", "arena", "swarm", "interrogate", "no-comments", "figure-it-out"]) {
+    const file = join(skills, name, "SKILL.md");
+    const text = readFileSync(file, "utf8");
+    const link = text.match(/\[Canvas workflow\]\(([^)]+)#apply-pstack-on-canvas\)/);
+    assert.ok(link, `${name} must route orchestration through the Canvas adapter`);
+    assert.equal(resolve(dirname(file), link[1]!), join(root, "SKILL.md"));
+  }
+  const worker = readFileSync(join(root, "worker.md"), "utf8");
+  assert.match(worker, /Pixie owns the overall workflow/);
+  const role = readFileSync(join(root, "agents/poteto-agent.md"), "utf8");
+  assert.match(role, /Pixie owns the playbook, phase checklist and Canvas delegations/);
+});
+
+test("Canvas workers bootstrap execution instructions without loading the coordinator workflow", () => {
+  const entry = readFileSync(join(root, "SKILL.md"), "utf8");
+  const worker = readFileSync(join(root, "worker.md"), "utf8");
+  const role = readFileSync(join(root, "agents/poteto-agent.md"), "utf8");
+  const examples = [...entry.matchAll(/^```json\n([\s\S]*?)\n```/gm)].map((match) => JSON.parse(match[1]!));
+  const rootBrief = examples.find((example) => example.arguments.context).arguments.text;
+  assert.match(rootBrief, /worker\.md/);
+  assert.doesNotMatch(rootBrief, /SKILL\.md|entry instructions/);
+  assert.doesNotMatch(entry, /Bootstrap worker\.md and this entry|load worker\.md and this entry in full/);
+  assert.match(worker, /Load task-specific skills only when needed/);
+  assert.doesNotMatch(worker, /SKILL\.md#apply-pstack-on-canvas/);
+  assert.match(role, /\[worker instructions\]\(\.\.\/worker\.md\)/);
+  assert.doesNotMatch(role, /full agent style|inline Principles index|full poteto-mode entry/);
 });
 
 test("documented delegation examples validate against the actual Canvas schema", () => {

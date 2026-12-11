@@ -14,7 +14,7 @@ import type {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { detectWindowsBash, memoizeOnce, withDefaultPowershellTool, withDetectedBashShell } from "./bash-resolution.js";
-import { applyBuiltinSkillOverrides, resolveBuiltinSkills } from "./builtin-skills.js";
+import { resolveBuiltinSkills } from "./builtin-skills.js";
 import { debugLog } from "../debug-log.js";
 import {
   appendOutputStyle,
@@ -26,6 +26,10 @@ import { piSettingsSchema, sessionHtmlExporter, toolPathUtils } from "./sdk-inte
 import type { PixieReadInput, PixieReadResult } from "../../shared/pixie-tools.js";
 import { archiveReadPath } from "../pixie/project-memory.js";
 import { readSessionJsonl } from "../session/read-jsonl.js";
+import { applySkillOverrides } from "./skill-preferences.js";
+import { SkillControls } from "./skill-controls.js";
+import { MANAGE_SKILLS_TOOL } from "../../shared/skills.js";
+import { skillControlInput } from "../../shared/contracts.js";
 
 // Re-exported for the session runtime so the SDK boundary stays in this adapter.
 export type { CreateAgentSessionServicesOptions, InlineExtension, SessionManager };
@@ -120,6 +124,7 @@ export async function openCliExport(cwd: string, path: string) {
 
 export interface SessionResourcePolicy {
   skillsEnabled?: boolean;
+  skillOwner?: "canvas" | "pixie";
   outputStyleSettings?: OutputStyleSettings;
 }
 
@@ -147,6 +152,7 @@ export function sessionServicesOptions(
   // injection reads it. Fresh per services instance, so session and
   // session-less services never share stale skills.
   const skillsEnabled = resourcePolicy?.skillsEnabled !== false;
+  const owner = resourcePolicy?.skillOwner ?? "canvas";
   const outputStyleSkills: OutputStyleSkill[] = [];
   return {
     cwd,
@@ -154,6 +160,22 @@ export function sessionServicesOptions(
     settingsManager,
     resourceLoaderOptions: {
       extensionFactories: [
+        {
+          name: "skill-management",
+          builtin: true,
+          factory: (api) => {
+            api.registerTool({
+              ...MANAGE_SKILLS_TOOL,
+              label: "Manage own skills",
+              executionMode: "sequential",
+              async execute(_id, input, _signal, _onUpdate, ctx) {
+                const controls = await createSkillControls(owner, cwd, ctx.isProjectTrusted(), agentDir);
+                const result = await controls.run(skillControlInput(input));
+                return { content: [{ type: "text", text: JSON.stringify(result) }], details: {} };
+              },
+            });
+          },
+        },
         { name: "codemode", builtin: true, factory: pi.createCodemodeExtension() },
         {
           name: "mcp",
@@ -179,7 +201,7 @@ export function sessionServicesOptions(
       // package, temporary and extension-provided skills must not leak in.
       skillsOverride: (base) => {
         const resolved = skillsEnabled
-          ? applyBuiltinSkillOverrides(moduleDir, base)
+          ? applySkillOverrides(moduleDir, base, owner)
           : { skills: [], diagnostics: base.diagnostics };
         outputStyleSkills.length = 0;
         outputStyleSkills.push(...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))));
@@ -216,4 +238,25 @@ export function storedApiKeys(agentDir: string): Record<string, string> {
 export async function exportSessionHtml(manager: SessionManager, outputPath: string): Promise<string> {
   const { exportSessionToHtml } = await sessionHtmlExporter();
   return exportSessionToHtml(manager, undefined, { outputPath });
+}
+
+export async function createSkillControls(
+  owner: "canvas" | "pixie",
+  cwd: string,
+  projectTrusted = true,
+  agentDir = pixAgentDir(),
+) {
+  const pi = await loadPiSdk(agentDir);
+  const services = await pi.createAgentSessionServices(
+    sessionServicesOptions(pi, cwd, agentDir, async () => {}, projectTrusted, { skillOwner: owner }),
+  );
+  return new SkillControls({
+    owner,
+    pi: async () => pi,
+    agentDir: () => agentDir,
+    cwd: () => (owner === "pixie" ? null : cwd),
+    session: () => undefined,
+    modelServices: () => services,
+    ensureModelServices: async () => {},
+  });
 }

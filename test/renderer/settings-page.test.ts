@@ -92,6 +92,75 @@ describe("SettingsPage auto-save", () => {
       expect(() => structuredClone(payload), `${route} payload`).not.toThrow();
   });
 
+  it("shares skill files while keeping Pixie and Canvas invocation preferences separate", async () => {
+    const manual = { canvas: false, pixie: false };
+    const changes: Array<{ owner: string; action: string }> = [];
+    const skill: RuntimeSkill = {
+      name: "shared-guide",
+      description: "Shared instructions",
+      path: "/home/me/.pix/agent/skills/shared-guide/SKILL.md",
+      source: "local",
+      scope: "user",
+      disableModelInvocation: false,
+      outputStyle: false,
+      editable: true,
+    };
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route !== "agent.control" && route !== "pixie.skills") return settings;
+      const input = payload as { action: string; manualOnly?: boolean; body?: string };
+      const owner = route === "pixie.skills" ? "pixie" : "canvas";
+      changes.push({ owner, action: input.action });
+      if (input.action === "getSkills") return [{ ...skill, disableModelInvocation: manual[owner] }];
+      if (input.action === "setSkillManualOnly") {
+        manual[owner] = input.manualOnly === true;
+        return { ok: true };
+      }
+      if (input.action === "getSkill")
+        return {
+          path: skill.path,
+          name: skill.name,
+          description: skill.description,
+          body: "Shared body",
+          disableModelInvocation: manual[owner],
+        };
+      if (input.action === "updateSkill") return { path: skill.path };
+      return [];
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const layout = useLayoutStore();
+    useSettingsStore().applySettings(settings);
+    layout.hydrate();
+    layout.settingsCategory = "skills";
+    const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
+    try {
+      await flushPromises();
+      await wrapper.get('[data-skill-owner="pixie"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-skill="shared-guide"] [data-skill-manual]').setValue(false);
+      await flushPromises();
+      expect(manual).toEqual({ canvas: false, pixie: true });
+      await wrapper.get('[data-skill="shared-guide"] .skill-action').trigger("click");
+      await flushPromises();
+      await dom("[data-skill-body]").setValue("Updated shared body");
+      await dom("form[data-skill-form]").trigger("submit");
+      await flushPromises();
+      expect(changes).toContainEqual({ owner: "pixie", action: "updateSkill" });
+      await wrapper.get('[data-skill-owner="canvas"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get<HTMLInputElement>('[data-skill="shared-guide"] [data-skill-manual]').element.checked).toBe(
+        true,
+      );
+      await wrapper.get('[data-skill-owner="pixie"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get<HTMLInputElement>('[data-skill="shared-guide"] [data-skill-manual]').element.checked).toBe(
+        false,
+      );
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("saves Pixie's opt-in skills and independent output style without reloading the current conversation", async () => {
     const stored: SettingsBundle = structuredClone(settings);
     stored.app.pixie = { skills: { enabled: false, outputStyle: "missing-style" } };
@@ -1803,6 +1872,7 @@ describe("SettingsPage auto-save", () => {
         source: "local",
         scope: "user",
         disableModelInvocation: false,
+        outputStyle: false,
         editable: true,
       },
       {
@@ -1812,6 +1882,7 @@ describe("SettingsPage auto-save", () => {
         source: "local",
         scope: "project",
         disableModelInvocation: true,
+        outputStyle: false,
         editable: true,
       },
     ];
@@ -1851,6 +1922,7 @@ describe("SettingsPage auto-save", () => {
         source: "local",
         scope: "user",
         disableModelInvocation: false,
+        outputStyle: false,
         editable: true,
         shadowsBuiltin: "/app/resources/skills/docx/SKILL.md",
       },
@@ -1861,6 +1933,7 @@ describe("SettingsPage auto-save", () => {
         source: "cli",
         scope: "temporary",
         disableModelInvocation: false,
+        outputStyle: false,
         editable: false,
       },
       {
@@ -1870,6 +1943,7 @@ describe("SettingsPage auto-save", () => {
         source: "local",
         scope: "builtin",
         disableModelInvocation: false,
+        outputStyle: false,
         editable: false,
       },
     ];
@@ -1905,7 +1979,7 @@ describe("SettingsPage auto-save", () => {
     // an edit or delete; a packaged (temporary) one has no manual switch.
     const bundled = wrapper.get('[data-skill="bundled"]');
     expect(bundled.find(".skill-action-delete").exists()).toBe(false);
-    expect(bundled.find("[data-skill-manual]").exists()).toBe(false);
+    expect(bundled.find("[data-skill-manual]").exists()).toBe(true);
     expect(bundled.text()).toContain("Read-only");
     // A row shadowing a same-named bundled skill says so, path on hover.
     expect(wrapper.get('[data-skill="docx"]').text()).toContain("Shadows built-in");

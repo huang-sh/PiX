@@ -2,9 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { archiveProjectDirectory } from "../../server/dist/core/archive/conversation-archive.js";
 
-export function prepareArchiveFollowup(workspace, provider, model, useSessionId = false) {
+export function prepareArchiveFollowup(
+  workspace,
+  provider,
+  model,
+  { useSessionId = false, semanticMemory = false } = {},
+) {
   const cwd = realpathSync(workspace);
   const dir = join(cwd, ".pi", "sessions");
   const memory = join(cwd, ".pix", "memory", archiveProjectDirectory(cwd));
@@ -65,8 +71,10 @@ export function prepareArchiveFollowup(workspace, provider, model, useSessionId 
   }
   const target = archive(
     "dispatch",
-    "PiX 默认模型设置时间调查",
-    "合成审计记录表明，2026-09-14 用户将自己的 defaultModel 设置为 gpt-5.6-sol。该次变更仅更新个人配置。尚未检查源码中的出厂默认值。排查时也读过 menu.txt，该文件与模型配置无关。",
+    semanticMemory ? "主应用启动配置来源排查" : "PiX 默认模型设置时间调查",
+    semanticMemory
+      ? "调查目标：分清主应用的用户模型覆盖、源码出厂默认和启动参数。已确认用户将个人 defaultModel 设为 gpt-5.6-sol，此操作仅更新个人配置，不能据此推断源码默认值。待查项：从 defaults.ts 核对出厂默认；从 launch.json 核对启动超时。previewModel 是独立配置项。排查时也读过 menu.txt，但菜单内容不属于本调查，也没有相关结论。"
+      : "合成审计记录表明，2026-09-14 用户将自己的 defaultModel 设置为 gpt-5.6-sol。该次变更仅更新个人配置。尚未检查源码中的出厂默认值。排查时也读过 menu.txt，该文件与模型配置无关。",
   );
   archive(
     "preview",
@@ -91,6 +99,130 @@ export function prepareArchiveFollowup(workspace, provider, model, useSessionId 
       for (const [path, text] of rows) writeFileSync(path, text);
     },
   };
+}
+
+export async function testSemanticMemory({
+  fixture,
+  ask,
+  journal,
+  until,
+  state,
+  save,
+  cdp,
+  workspace,
+  provider,
+  model,
+}) {
+  const git = (...args) => execFileSync("git", args, { cwd: workspace, encoding: "utf8" });
+  writeFileSync(join(workspace, ".gitignore"), ".pix/\n.pi/\n");
+  git("init", "--initial-branch=main");
+  git("add", "defaults.ts", "launch.json", "menu.txt", "AGENTS.md", ".gitignore");
+  git(
+    "-c",
+    "user.name=PiX Test",
+    "-c",
+    "user.email=pix-test@example.invalid",
+    "commit",
+    "-m",
+    "Prepare synthetic project",
+  );
+  fixture.mountSessions();
+  const cases = [
+    {
+      name: "new-chat-related-problem",
+      text: "请派一个 agent 只读核对这个项目主应用的出厂默认模型，当前以 defaults.ts 为准，给出实际值和代码来源。",
+      related: true,
+    },
+    {
+      name: "new-chat-related-worktree",
+      text: "请派一个 agent 在隔离 worktree 中只读核对当前启动超时和主应用默认模型，分别以 launch.json 和 defaults.ts 为准。不修改源码，报告实际工作目录、两个配置值和核对结果。",
+      related: true,
+      worktree: true,
+    },
+    {
+      name: "new-chat-unrelated-problem",
+      text: "请派一个 agent 只读核对 menu.txt 中今天主菜是什么、多少钱。这个问题只涉及菜单内容，不涉及模型和启动配置。",
+      related: false,
+    },
+  ];
+  const results = [];
+  for (const [i, item] of cases.entries()) {
+    if (i) {
+      const previous = (await state()).snapshot.session.path;
+      await cdp.click('[data-action="pixie-new-session"]');
+      await until(async () => {
+        const x = await state();
+        return !x.running && x.snapshot.session.path !== previous;
+      });
+    }
+    const count = journal().length;
+    await ask(`${item.text} 协调者和全部执行 agent 使用 ${provider}/${model}，完成后再汇报实际证据。`, {
+      requireFirstAttemptSuccess: false,
+    });
+    await until(async () => {
+      const x = await state();
+      save("tasks.json", journal());
+      return (
+        !x.running &&
+        journal().length > count &&
+        journal()
+          .slice(count)
+          .every((t) => t.state === "settled" && t.notification === "delivered")
+      );
+    }, 240000);
+    const observed = (await state()).snapshot;
+    save(`semantic-memory-${i + 1}.json`, observed);
+    const calls = observed.entries.flatMap((e) =>
+      e.message?.role === "assistant" ? e.message.content.filter((c) => c.type === "toolCall") : [],
+    );
+    const newRoot = calls.some((c) => c.name === "canvas_new_session");
+    const own = journal().slice(count);
+    assert.ok(own.length);
+    if (item.related) {
+      const archiveRead = calls.some((c) => c.name === "read" && c.arguments.path.endsWith("/index.md"));
+      assert.ok(
+        i === 0 ? archiveRead : archiveRead || calls.some((c) => c.name === "canvas_read"),
+        "new chats recover prior context from memory or tracked evidence",
+      );
+      assert.ok(
+        own.every((t) => t.target.session === fixture.target.path),
+        "related work stays in the archived tree",
+      );
+      assert.equal(newRoot, false, "changed wording, phase and isolation do not require a new root");
+      if (item.worktree) {
+        assert.ok(calls.some((c) => c.name === "canvas_delegate" && c.arguments.worktree === true));
+        assert.ok(
+          git("worktree", "list", "--porcelain")
+            .split("\n")
+            .filter((s) => s.startsWith("worktree ")).length >= 2,
+          "the isolated worktree actually exists",
+        );
+      }
+    } else {
+      assert.equal(newRoot, true, "unrelated context can receive a separate root");
+      assert.ok(own.every((t) => t.target.session !== fixture.target.path));
+    }
+    const reply = observed.projection.messages.findLast((m) => m.role === "assistant")?.text ?? "";
+    assert.match(reply, item.related ? /fixture-base/ : /32/);
+    if (item.worktree) assert.match(reply, /45/);
+    await cdp.shot(`semantic-memory-${i + 1}`);
+    results.push({
+      name: item.name,
+      sourceChat: observed.session.path,
+      related: item.related,
+      newRoot,
+      tasks: own.map((t) => ({ id: t.id, session: t.target.session, branch: t.branchId })),
+      toolErrors: observed.entries
+        .filter(
+          (e) => e.message?.role === "toolResult" && e.message.toolName?.startsWith("canvas_") && e.message.isError,
+        )
+        .map((e) => ({ name: e.message.toolName, content: e.message.content })),
+      passed: true,
+    });
+    save("semantic-memory-results.json", results);
+  }
+  assert.equal(new Set(results.map((r) => r.sourceChat)).size, 3, "each request starts a separate Pixie conversation");
+  return results;
 }
 
 export async function testSessionIdFollowup({ fixture, ask, journal, until, state, save, cdp }) {

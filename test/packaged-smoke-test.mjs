@@ -111,6 +111,13 @@ try {
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
   await retry(async () => {
+    // Opening a fixture session can prompt for optional computer-use permissions.
+    // This smoke exercises the window, PTY, skills and search without those grants.
+    await cdp.evaluate(`(() => {
+      const dialog = document.querySelector('[data-extension-dialog]');
+      if (dialog?.textContent.includes('pi-computer-use needs macOS permissions'))
+        dialog.querySelector('.ui-dialog-close')?.click();
+    })()`);
     const ready = await cdp.evaluate(
       "window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))",
     );

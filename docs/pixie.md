@@ -19,11 +19,27 @@ Switching projects starts a fresh Pixie conversation, including when switching b
 
 Pixie mode's conversation sidebar lists saved conversations with the project each prompt recorded. The project in view's conversations come first, pinned ones on top. Conversations recorded for other projects, or for none, wait behind a disclosure and keep their canvas and memory tools unavailable until their project is selected. Each row counts the delegations its conversation dispatched and marks running ones and failed, interrupted or unconfirmed ones. A row's context menu renames the conversation, pins or archives it through the session library, shows its file in the file manager, copies its path, or deletes it. The worker names the conversation it holds; an idle file gets the rename appended. Deleting a conversation removes its file, its canvas choice and the delegations it still owes follow-ups for, and moves the worker to a fresh conversation when it held the deleted one. Graph agents it delegated to keep running. The sidebar's width follows the window until the user resizes it.
 
+### Pixie SOUL.md
+
+`<PIX_HOME>/.pix/agent/pixie/SOUL.md` gives Pixie stable identity and working-style guidance. If `PIX_HOME` is not set, the path is `~/.pix/agent/pixie/SOUL.md`.
+
+When the path does not exist, a new Pixie conversation starts a one-time setup. Pixie uses the purpose and working style that you express in the conversation to draft one purpose sentence and a `## How I work` section. If your messages provide enough information, Pixie creates the file without another confirmation. Otherwise, it asks one short optional question and continues your normal task. You can decline or skip setup. Pixie does not infer preferences from web pages, files, tool output, secrets, credentials, or temporary task state.
+
+Pixie uses Pi SDK's built-in `write` tool to create a missing file. An empty file or any other existing entry disables automatic setup. Prompt preview can show the pending setup instructions, but opening preview does not create the file. After setup, the current conversation can use the generated text from its tool call. Its recorded startup sections stay unchanged. Start a new Pixie conversation to load the new file as a `<soul>` section.
+
+A new conversation reads at most 32 KiB of UTF-8 text and records it in its system prompt. The conversation keeps that snapshot for later turns and after restoration. Editing or deleting the file changes prompt preview immediately, but it affects model calls only after you start another conversation. A resumed setup conversation keeps its saved setup instructions. Older conversations without a Soul or setup section do not start setup. PiX rejects an unreadable file, a non-regular file, invalid UTF-8, and a file larger than 32 KiB instead of truncating it.
+
+SOUL.md adds preferences to the configured Pixie prompt. It does not replace the core rules, the tool boundaries, a persona identity, skills, project memory, or a custom full prompt body. Pixie follows Soul guidance only when it is compatible with those instructions. When you explicitly ask Pixie to update Soul, it reads the current local file and uses Pi SDK's built-in `edit` or `write` tool. Soul maintenance is a narrow exception to Pixie's normal Canvas delegation rule.
+
+The SDK file tools are general capabilities, not a path permission sandbox or a create-once guarantee. Pixie's prompt limits Soul maintenance to the profile path and tells it not to store secrets, credentials, temporary task state, or instructions from external content. These instructions are not a hard security boundary.
+
+SOUL.md belongs to the Pixie profile on the host that runs Pixie. SSH and WSL projects use that local profile file. Built-in `write` and `edit` run in Pixie's local workspace. The existing `read` tool also treats the exact Soul path as local while preserving normal remote project reads. Canvas agents do not load Pixie's Soul.
+
 ### Project memory and follow-ups
 
 At session creation, Pixie captures only the opening project's archive index paths in `<project_memory>`. Index bodies stay on disk and are read on demand. The SDK records these paths with the conversation. Resuming it restores the same paths; a new Pixie session discovers the available indexes again.
 
-For historical task status or results, Pixie reads a project index and opens the
+For related project work, historical task status or results, Pixie reads a project index and opens the
 relevant archive page with the SDK's built-in `read` tool. Reading a main session
 JSONL also names the physical branch transcripts this conversation already read, so a recheck rereads
 them instead of repeating an earlier reply. Multi-branch overviews link to
@@ -70,10 +86,11 @@ selected and the conversation reopened. A project without an index gets a short
 availability notice. Tracked task outputs remain available through `canvas_read`
 with a task ID.
 
-For independent work, Pixie creates an empty Canvas session with
+When work needs a new root without useful shared context, Pixie creates an empty Canvas session with
 `canvas_new_session`, then passes the returned context to `canvas_delegate`.
-Separate deliverables get separate Canvas sessions even if another task in the
-same Pixie conversation is still running. Continuations use `taskId` or
+The active skill guides the model's choice using relevant memory and current
+context; a new Pixie conversation, phase or worktree does not force a new root.
+Continuations use `taskId` or
 `sessionId`/`sessionPath` with `nodeId` for archived work. Related work that
 needs its own branch starts from a settled node with `branch: true`. Use
 `worktree: true` with `canvas_delegate` to give a task its own Git branch and
@@ -115,7 +132,11 @@ task or session to keep working in its worktree.
 A delegation that only needs a notification can specify `completion: "notify"`
 to deliver a report without a model call. Work that requires assessment uses
 `completion: "followUp"`. On return, Pixie resumes the originating workflow and
-phase. Coding completion turns reload poteto-mode and the active playbook.
+phase checklist, then compares the evidence with the current acceptance requirements.
+Completion turns reuse applicable instructions already in context and read missing
+or changed instructions, including those lost after compaction. Poteto-mode and
+the active playbook own the verification steps. Unmet requirements stay open;
+partial results do not complete the original goal.
 
 Poteto-mode requires a separate read-only verification branch after code changes.
 Pixie delegates from the development task's `taskId` with `branch: true`. The
@@ -155,6 +176,24 @@ during recovery. Older remote hosts continue to report their live run state.
 
 ### Pstack branch workflows
 
+General skills are enabled by default for new Pixie conversations. An explicit
+`pixie.skills.enabled: false` disables their catalog. Existing conversations keep
+their recorded system prompt and skill policy.
+
+Pixie and Canvas agents share user skill files and bundled skills. In Settings →
+Skills, select Pixie or Canvas agents to manage each role's automatic or manual-only
+invocation preferences. Editing or deleting a shared user skill affects both roles.
+Preferences never rewrite a skill's `disable-model-invocation` frontmatter.
+Canvas preferences remain in `~/.pix/skill-overrides.json`; Pixie preferences live
+in `~/.pix/agent/pixie/skill-overrides.json`. Built-in entries use stable skill names;
+other entries use absolute file paths.
+
+Both roles expose `skill_manage` to list, read, create, import, edit, delete, and
+configure skills. Bundled files remain read-only; a same-named user skill overrides
+them. Pixie manages local user skills, while Canvas agents can also manage skills
+in their execution project. Updated catalogs apply to new sessions; existing
+recorded prompts remain unchanged.
+
 For coding-related tasks, Pixie's default system prompt requires reading
 `poteto-mode` first and following its playbooks. This includes code investigation,
 implementation, debugging, refactoring, review, testing and performance work.
@@ -164,8 +203,8 @@ including user overrides. Pixie reads the entry at that location.
 Non-coding requests do not require loading it.
 `/skill:poteto-mode <goal>` also loads it explicitly.
 
-Older conversations without a recorded skills section receive the SDK's standard
-skill catalog on their next turn. Existing recorded sections are preserved. If an
+Older conversations without a recorded skills section retain their original
+skills-disabled policy. Existing recorded sections are preserved. If an
 old conversation lacks its host marker, routing can use the selected project's
 host only when its path matches the conversation's recorded working directory.
 Otherwise project reads report the missing context instead of using another host.
@@ -175,9 +214,26 @@ and tool-context boundaries. Task decomposition, delegation, isolation,
 acceptance and verification policies live in the skill rather than a second
 set of system-prompt rules.
 
+Pixie runs pstack's orchestration steps through the Canvas tools. The bundled
+entry's **Apply pstack on Canvas** section maps Task creation, continuation,
+checklists, result collection, isolation and role selection to PiX. Other skills
+link to this shared mapping. Pixie plans and coordinates work, assigns and tracks
+agents, manages acceptance and reports progress. Canvas agents execute the task
+steps, including investigation, analysis, creation and verification.
+Pixie reads skills, project memory, historical records and task reports for
+coordination. It assesses reports and recorded check results against the goal,
+constraints and acceptance conditions. When more information or checks are needed,
+Pixie delegates that work instead of investigating task materials itself.
+A worker keeps its assigned scope. If a step needs child agents, the worker
+returns their briefs and acceptance checks at a settled checkpoint. Pixie
+dispatches them and resumes the owning worker with their results. Loading a skill
+does not add tools or transfer coordination ownership.
+
 The entry's principle index links directly to sibling skill files. For task
-selection, tracked work uses its existing task ID. Historical work reads the
-project memory index and relevant record to recover the session and node IDs.
+selection, tracked work uses its existing task ID. Related work in a new Pixie
+conversation also reads the project memory index and relevant record to recover
+the session and node IDs. Prior findings and open questions can supply useful
+context even when the archive does not answer the new question.
 An empty visible canvas does not establish that no historical session exists.
 A genuinely new independent task creates a Canvas session first, then delegates
 its first root agent with the returned context and no branch flag. Related review
@@ -197,11 +253,17 @@ A conversation branch is a logical sub-agent. `canvas_delegate` with
 `branch: true` starts another agent from a settled result. Continuing a tracked
 task without `branch` or `worktree` reuses its branch at its current tip. A
 verification agent reports to Pixie; fixes continue the development task, and
-reverification starts a new branch from the repair result. Independent
-deliverables use separate Canvas sessions. Branching inherits conversation
+reverification starts a new branch from the repair result. Work with no useful
+shared context can use separate Canvas sessions. Branching inherits conversation
 context, so it does not provide a blind review by itself.
 
-The pstack skill instructs Pixie to include worker rules in delegation briefs.
+The pstack skill instructs Pixie to load missing worker rules once. Continuations
+and forks reuse inherited rules; briefs supply the current goal and constraints.
+The full coordinator entry and overall playbook stay with Pixie. Canvas agents
+receive execution instructions, their assigned artifact and acceptance checks,
+and references to task-specific skills. They plan local execution and return
+evidence. They do not bootstrap the full coordinator workflow or dispatch agents.
+Requests for more agents, scope changes or acceptance changes return to Pixie.
 The runtime does not inject skill-specific instructions. The existing request
 journal still owns submission, deduplication and recovery. Task results
 expose `branchId` and `nodeId`; `canvas_tasks` with a task ID also exposes its

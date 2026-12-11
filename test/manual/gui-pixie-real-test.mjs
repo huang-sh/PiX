@@ -16,6 +16,8 @@ if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MOD
 const source = process.env.PIX_REAL_AGENT_DIR ?? join(homedir(), ".pix", "agent");
 const existingProject = process.env.PIX_REAL_PROJECT ? resolve(process.env.PIX_REAL_PROJECT) : undefined;
 const projectWorkflow = process.argv.includes("--project-workflow");
+const workerContext = process.argv.includes("--worker-context");
+if (workerContext && !existingProject) throw new Error("--worker-context requires PIX_REAL_PROJECT");
 if (projectWorkflow && !existingProject) throw new Error("--project-workflow requires PIX_REAL_PROJECT");
 if (existingProject && !existsSync(existingProject)) throw new Error("PIX_REAL_PROJECT must already exist");
 const home = mkdtempSync(join(tmpdir(), "pixie-real-"));
@@ -43,7 +45,8 @@ if (existsSync(join(source, "models.json"))) {
     });
 }
 const interleaved = process.argv.includes("--archive-followup-interleaved");
-const sessionIdMode = process.argv.includes("--archive-session-id");
+const semanticMemory = process.argv.includes("--semantic-memory");
+const sessionIdMode = semanticMemory || process.argv.includes("--archive-session-id");
 const archiveMode =
   Boolean(existingProject) || sessionIdMode || interleaved || process.argv.includes("--archive-followup");
 const settings = JSON.parse(readFileSync(join(source, "settings.json"), "utf8"));
@@ -52,7 +55,7 @@ writeFileSync(
   JSON.stringify({
     defaultProvider: provider,
     defaultModel: model,
-    ...(!archiveMode || existingProject ? { conversationArchive: { enabled: false } } : {}),
+    ...(!archiveMode || existingProject || semanticMemory ? { conversationArchive: { enabled: false } } : {}),
     defaultThinkingLevel: "off",
     defaultProjectTrust: "always",
     retry: { enabled: false },
@@ -69,7 +72,10 @@ writeFileSync(
 );
 const archiveScenario =
   archiveMode && !existingProject ? await import("../lib/archive-followup-scenario.mjs") : undefined;
-const fixture = archiveScenario?.prepareArchiveFollowup(workspace, provider, model, sessionIdMode);
+const fixture = archiveScenario?.prepareArchiveFollowup(workspace, provider, model, {
+  useSessionId: sessionIdMode,
+  semanticMemory,
+});
 const input = {
   nonce: randomUUID(),
   currency: "CNY",
@@ -179,7 +185,7 @@ function canvasCalls(snapshot) {
 function toolAction(call) {
   return call.name.slice("canvas_".length).replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
 }
-function assertFirstAttemptSuccess(snapshot) {
+function assertFirstAttemptSuccess(snapshot, requireFirstAttemptSuccess = true) {
   assert.ok(
     !canvasCalls(snapshot).some((call) => Object.hasOwn(call.arguments, "action")),
     "native tools have no action argument",
@@ -190,13 +196,14 @@ function assertFirstAttemptSuccess(snapshot) {
         entry.message?.role === "toolResult" && entry.message.toolName?.startsWith("canvas_") && entry.message.isError,
     )
     .map((entry) => entry.message.content);
-  assert.deepEqual(failures, [], "every canvas call must succeed without learning from errors");
+  if (requireFirstAttemptSuccess)
+    assert.deepEqual(failures, [], "every canvas call must succeed without learning from errors");
   assert.ok(
     !canvasCalls(snapshot).some((call) => ["send", "submit"].includes(toolAction(call))),
     "tracked work must never fall back to untracked execution",
   );
 }
-const ask = async (text) => {
+const ask = async (text, { requireFirstAttemptSuccess = true } = {}) => {
   const before = (await state()).snapshot?.projection.messages.filter((m) => m.role === "user").length ?? 0;
   await cdp.type(text);
   await until(async () => {
@@ -206,7 +213,7 @@ const ask = async (text) => {
   }, 180000);
   const x = await state();
   save("pixie-transcript.json", x.snapshot);
-  assertFirstAttemptSuccess(x.snapshot);
+  assertFirstAttemptSuccess(x.snapshot, requireFirstAttemptSuccess);
   const models = x.snapshot.entries
     .filter((e) => e.message?.role === "assistant")
     .map((e) => e.message.provider + "/" + e.message.model);
@@ -641,6 +648,132 @@ async function testExistingProjectWorkflow() {
   }
 }
 
+async function testWorkerContext() {
+  result.mode = "worker-context";
+  result.project = workspace;
+  await ask(
+    `按 poteto-mode 完成当前项目的只读运行环境核对，协调者与全部执行 agent 使用 ${provider}/${model}。分三步依次执行：先派一个 agent 实际执行 pwd；结算后让同一个执行 agent 继续，执行 node -p 'process.cwd()'；然后从第二步结算结果 fork 一个独立 agent，再执行 pwd，核对三个输出是否一致。三个步骤都属于同一个 Canvas 会话。不得修改文件或创建 Git 分支/worktree。每步用 completion=followUp 自动衔接，全部完成后汇报真实命令输出和验收结论。`,
+  );
+  await until(async () => {
+    const observed = await state();
+    save("pixie-transcript.json", observed.snapshot);
+    save("tasks.json", journal());
+    if (observed.error) throw new Error(observed.error);
+    return (
+      !observed.running &&
+      journal().length >= 3 &&
+      journal().every((t) => t.state === "settled" && t.notification === "delivered")
+    );
+  }, 600000);
+  const tasks = journal(),
+    completed = await state();
+  assert.equal(tasks.length, 3);
+  const [first, continued, fork] = tasks;
+  assert.equal(continued.parentTaskId, first.id);
+  assert.equal(continued.branchId, first.branchId);
+  assert.equal(fork.parentTaskId, continued.id);
+  assert.notEqual(fork.branchId, first.branchId);
+  assert.ok(tasks.every((t) => t.target.session === first.target.session));
+  assertFirstAttemptSuccess(completed.snapshot);
+  if (!(await cdp.evaluate(`document.querySelector('[data-pixie-tasks]')?.checkVisibility()`)))
+    await cdp.click('[data-action="pixie-tasks"]');
+  await cdp.click(`[data-pixie-task=${JSON.stringify(fork.id)}]`);
+  await until(async () => (await state()).current === fork.target.session && (await state()).nodes?.length >= 3);
+  const graph = await cdp.evaluate(`JSON.parse(JSON.stringify(${pinia}._s.get('session').current))`);
+  save("graph.json", graph);
+  const evidence = graphToolEvidence(graph);
+  save("execution-evidence.json", evidence);
+  const bodies = (task) => evidence.entries.filter((e) => e.branchId === task.branchId);
+  const ownReads = (entries) =>
+    entries.flatMap((e) =>
+      e.message?.role === "assistant"
+        ? e.message.content.filter(
+            (c) =>
+              c.type === "toolCall" && c.name === "read" && /poteto-mode\/worker\.md$/.test(c.arguments.path ?? ""),
+          )
+        : [],
+    );
+  const continuedUser = continued.nodeId.split(":").at(-1);
+  const originalEntries = bodies(first);
+  const at = originalEntries.findIndex((e) => e.id === continuedUser && e.message?.role === "user");
+  assert.ok(at >= 0);
+  const continuationEntries = originalEntries.slice(at);
+  const initialEntries = originalEntries.slice(0, at);
+  const firstPrompt = initialEntries.find((e) => e.message?.role === "user")?.message.content;
+  const initialText =
+    typeof firstPrompt === "string"
+      ? firstPrompt
+      : (firstPrompt ?? [])
+          .filter((p) => p.type === "text")
+          .map((p) => p.text)
+          .join("\n");
+  for (const file of ["worker.md"]) {
+    const reads = ownReads(initialEntries).filter((c) => c.arguments.path.endsWith(`/poteto-mode/${file}`));
+    assert.ok(reads.length <= 1, "initial rules load at most once");
+    assert.ok(
+      reads.some((c) => initialEntries.some((e) => e.message?.toolCallId === c.id && !e.message.isError)) ||
+        initialText.includes(readFileSync(join(root, "skills/poteto-mode", file), "utf8")),
+      "initial instruction contents must be present",
+    );
+  }
+  const content = continuationEntries[0].message.content;
+  const text =
+    typeof content === "string"
+      ? content
+      : content
+          .filter((p) => p.type === "text")
+          .map((p) => p.text)
+          .join("\n");
+  assert.doesNotMatch(text, /^\s*Read .*worker\.md before anything else/);
+  assert.equal(ownReads(continuationEntries).length, 0, "continuations reuse instruction content");
+  assert.equal(ownReads(bodies(fork)).length, 0, "forks reuse inherited instruction content");
+  for (const task of tasks) {
+    const entries = task === first ? initialEntries : task === continued ? continuationEntries : bodies(task);
+    const ids = new Set(entries.map((e) => e.id));
+    const commands = evidence.calls.filter((c) => ids.has(c.entryId) && c.name === "bash");
+    assert.ok(
+      commands.some((c) =>
+        entries.some(
+          (e) =>
+            e.message?.toolCallId === c.id &&
+            !e.message.isError &&
+            JSON.stringify(e.message.content).includes(workspace),
+        ),
+      ),
+    );
+  }
+  const models = [
+    ...new Set(
+      [...completed.snapshot.entries, ...evidence.entries]
+        .filter((e) => e.message?.role === "assistant")
+        .map((e) => `${e.message.provider}/${e.message.model}`),
+    ),
+  ];
+  assert.deepEqual(models, [`${provider}/${model}`]);
+  result.actualModels = models;
+  result.checks = {
+    sameBranchContinuation: true,
+    forkInheritsContext: true,
+    noRepeatedWorkerReads: true,
+    actualDirectoryOutputs: true,
+    noRendererExceptions: cdp.errors.length === 0,
+  };
+  assert.ok(result.checks.noRendererExceptions);
+  result.instructionReads = ownReads(originalEntries).map((c) => c.arguments.path);
+  result.workerCoordinatorReads = evidence.calls.filter(
+    (call) =>
+      (call.name === "read" && /poteto-mode\/SKILL\.md$/.test(call.arguments.path ?? "")) ||
+      (call.name === "bash" && /poteto-mode\/SKILL\.md/.test(call.arguments.command ?? "")),
+  );
+  result.checks.workersDoNotLoadCoordinatorEntry = result.workerCoordinatorReads.length === 0;
+  assert.ok(
+    result.checks.workersDoNotLoadCoordinatorEntry,
+    "execution agents must not bootstrap the coordinator entry",
+  );
+  result.status = "passed";
+  await cdp.shot("worker-context");
+}
+
 async function testExistingProjectMemory() {
   const caseFile = process.env.PIX_REAL_MEMORY_CASES;
   if (!caseFile)
@@ -740,7 +873,26 @@ try {
   });
   await cdp.click('[data-action="activity-pixie"]:not(:disabled)');
   await until(() => cdp.evaluate(`Boolean(document.querySelector('[data-pixie-card] textarea:not(:disabled)'))`));
-  if (existingProject && projectWorkflow) {
+  if (semanticMemory) {
+    result.mode = "semantic-memory";
+    result.cases = await archiveScenario.testSemanticMemory({
+      fixture,
+      ask,
+      journal,
+      until,
+      state,
+      save,
+      cdp,
+      workspace,
+      provider,
+      model,
+    });
+    result.checks.crossChatMemoryContextSelection = true;
+    result.checks.canvasCallsFirstAttemptSuccess = result.cases.every((item) => item.toolErrors.length === 0);
+    assert.deepEqual(cdp.errors, []);
+  } else if (workerContext) {
+    await testWorkerContext();
+  } else if (existingProject && projectWorkflow) {
     await testExistingProjectWorkflow();
   } else if (existingProject) {
     await testExistingProjectMemory();
@@ -752,7 +904,12 @@ try {
     result.checks.archiveFollowupAndIndependentControl = true;
   } else await testOrderWorkflow();
   result.passed = true;
-  progress("passed");
+  if (semanticMemory && !result.checks.canvasCallsFirstAttemptSuccess) {
+    result.passed = false;
+    result.status = "semantic_passed_with_tool_errors";
+    process.exitCode = 1;
+  }
+  progress(result.passed ? "passed" : "semantic-passed-with-tool-errors");
 } catch (error) {
   result.error = String(error);
   process.exitCode = 1;

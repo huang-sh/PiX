@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CreateAgentSessionServicesOptions } from "../src/core/agent/pi-sdk.js";
+import { applySkillOverrides } from "../src/core/agent/skill-preferences.js";
+import { coreDir } from "../src/core/paths.js";
 import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 import {
   assertEditableSkillPath,
@@ -22,11 +25,16 @@ import { validateRouteInput } from "../src/shared/contracts.js";
 import type { RuntimeSkill, RuntimeSkillDocument } from "../src/shared/types.js";
 
 function stubServices(agentDir: string) {
-  return (pi: any, cwd: string) => ({
+  return (pi: any, cwd: string): CreateAgentSessionServicesOptions => ({
     cwd,
     agentDir,
     settingsManager: pi.SettingsManager.inMemory({}),
-    resourceLoaderOptions: { noExtensions: true, additionalExtensionPaths: [], extensionFactories: [] },
+    resourceLoaderOptions: {
+      noExtensions: true,
+      additionalExtensionPaths: [],
+      extensionFactories: [],
+      skillsOverride: (base) => applySkillOverrides(coreDir(), base),
+    },
   });
 }
 

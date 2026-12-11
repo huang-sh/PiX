@@ -12,6 +12,7 @@ import { durableWrite } from "../durable-write.js";
 import type { HostContext } from "../host-context.js";
 import { canonicalPath, pixieSessionDirs, pixieWorkspace } from "../paths.js";
 import { confirmDeletion } from "../route-confirmation.js";
+import { createSkillControls } from "../agent/pi-sdk.js";
 import { taskOutput } from "./pixie-tasks.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
 
@@ -222,6 +223,7 @@ export function createPixieRoutes(view: PixieView) {
     "pixie.previewPrompt": async (v) => {
       return { text: await view.pixie.promptPreview(v) };
     },
+    "pixie.skills": async (input) => (await createSkillControls("pixie", pixieWorkspace())).run(input),
     "pixie.outputStyles": async () => ({ styles: await view.pixie.outputStyles() }),
     "pixie.reveal": async (v) => {
       view.platform.showItemInFolder(v.path ? view.pixie.conversationPath(v.path) : pixieWorkspace());

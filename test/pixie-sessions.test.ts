@@ -4,7 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
-import { pixieWorkspace } from "../src/core/paths.js";
+import { pixAgentDir, pixieWorkspace } from "../src/core/paths.js";
+import { MAX_PIXIE_SOUL_BYTES, pixieSoulPath } from "../src/core/pixie/pixie-soul.js";
 import type { DesktopEvent, SessionSnapshot } from "../src/shared/types.js";
 
 const line = (value: unknown) => JSON.stringify(value) + "\n";
@@ -46,7 +47,7 @@ function fixture(t: TestContext, files: Array<{ name: string; id: string; text: 
   });
   t.mock.method(runtime as any, "startMonitoring", () => {});
   t.mock.method(runtime as any, "startAgent", async () => {});
-  return { runtime, events, paths, dir };
+  return { runtime, events, paths, dir, home };
 }
 
 test("sessions lists conversations newest first and marks the live one", async (t) => {
@@ -179,13 +180,42 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
   await runtime["checkTasks"]();
   assert.equal(requests.filter((type) => type === "new_session").length, 1);
   assert.equal(events.filter((event) => event.type === "pixie").length, 1);
+  const preview = await runtime.promptPreview();
   assert.deepEqual(await runtime["rpc"]["platform"].projectContext?.(), {
-    systemPrompt: await runtime.promptPreview(),
+    systemPrompt: preview.slice(0, preview.indexOf("\n\n<soul_onboarding>")),
     cwd: path,
     host: "ssh:third",
     memory: "Archive on third",
+    soul: { kind: "missing", path: pixieSoulPath(pixAgentDir()) },
     skills: { enabled: false },
   });
+});
+
+test("a remote project uses the local Pixie profile SOUL.md", async (t) => {
+  const { runtime } = fixture(t, []);
+  const soulPath = pixieSoulPath(pixAgentDir());
+  mkdirSync(pixieWorkspace(), { recursive: true });
+  writeFileSync(soulPath, "Use the local Pixie profile.");
+  const projectPath = "/srv/project";
+  runtime.selectProject(
+    { name: "project", path: projectPath, remote: { kind: "ssh", host: "build-host" } },
+    { memory: async () => "Remote archive" },
+  );
+
+  const context = await runtime["rpc"]["platform"].projectContext?.();
+  assert.equal(context?.cwd, projectPath);
+  assert.equal(context?.host, "ssh:build-host");
+  assert.equal(context?.memory, "Remote archive");
+  assert.deepEqual(context?.soul, {
+    kind: "ready",
+    snapshot: { path: soulPath, text: "Use the local Pixie profile." },
+  });
+  assert.match(await runtime.promptPreview(), /Use the local Pixie profile/);
+  assert.ok(soulPath.startsWith(pixieWorkspace()));
+  assert.ok(!soulPath.startsWith(projectPath), "remote project paths do not own Pixie's SOUL.md");
+
+  writeFileSync(soulPath, "x".repeat(MAX_PIXIE_SOUL_BYTES + 1));
+  await assert.rejects(() => runtime["rpc"]["platform"].projectContext!(), /SOUL file exceeds the 32768-byte limit/);
 });
 
 test("another window's project change waits for the active turn and rejects a stale follow-up", async (t) => {
@@ -320,6 +350,47 @@ const recorded = (id: string, cwd: string, host: string) =>
     },
   });
 
+test("stop targets only the selected worker while close stops every held worker", async (t) => {
+  const { runtime } = fixture(t, []);
+  const a = runtime["rpc"];
+  const b = runtime["createRpc"]();
+  for (const rpc of [a, b]) Object.defineProperty(rpc, "running", { get: () => true });
+  const requests = new Map([
+    [a, [] as string[]],
+    [b, [] as string[]],
+  ]);
+  const stopped = new Set<typeof a>();
+  for (const rpc of [a, b]) {
+    t.mock.method(rpc, "request", async ({ type }: { type: string }) => {
+      requests.get(rpc)!.push(type);
+      return {};
+    });
+    t.mock.method(rpc, "write", () => {});
+    t.mock.method(rpc, "stop", async () => {
+      stopped.add(rpc);
+    });
+  }
+  runtime["sessionWorkers"].set("/a", a);
+  runtime["sessionWorkers"].set("/b", b);
+  runtime["followUp"] = {
+    tasks: [],
+    path: "/a",
+    rpc: a,
+    barrier: Promise.resolve(),
+    releaseBarrier: () => {},
+    created: true,
+    adopted: true,
+  };
+
+  await runtime.stop();
+  assert.deepEqual(requests.get(a), ["abort"]);
+  assert.deepEqual(requests.get(b), []);
+  assert.equal(stopped.size, 0);
+
+  await runtime.close();
+  assert.deepEqual(stopped, new Set([a, b]));
+});
+
 test("sessions name each conversation's recorded project and flag the ones from elsewhere", async (t) => {
   const modified = {
     remote: new Date("2026-01-01T00:00:00Z"),
@@ -403,7 +474,14 @@ test("renameSession names the conversation the worker holds through it, and an i
   runtime["lifecycle"] = true;
   await assert.rejects(runtime.renameSession(paths.get("idle")!, "Name"), /changing conversations/);
   runtime["lifecycle"] = false;
-  runtime["followUp"] = { tasks: [], path: paths.get("idle")!, foreground: false };
+  runtime["followUp"] = {
+    tasks: [],
+    path: paths.get("idle")!,
+    barrier: Promise.resolve(),
+    releaseBarrier: () => {},
+    created: false,
+    adopted: false,
+  };
   await assert.rejects(runtime.renameSession(paths.get("idle")!, "Name"), /finishing a task in that conversation/);
   runtime["followUp"] = undefined;
 });
@@ -432,7 +510,14 @@ test("deleteSession drops one conversation with its follow-ups, moving a worker 
   runtime["turnTiming"] = { promptAt: Date.now() };
   await assert.rejects(runtime.deleteSession(paths.get("idle")!), /Stop Pixie/);
   runtime["turnTiming"] = undefined;
-  runtime["followUp"] = { tasks: [], path: paths.get("idle")!, foreground: false };
+  runtime["followUp"] = {
+    tasks: [],
+    path: paths.get("idle")!,
+    barrier: Promise.resolve(),
+    releaseBarrier: () => {},
+    created: false,
+    adopted: false,
+  };
   await assert.rejects(runtime.deleteSession(paths.get("idle")!), /finishing a task in that conversation/);
   runtime["followUp"] = undefined;
   await assert.rejects(runtime.deleteSession(join(tmpdir(), "elsewhere.jsonl")), /Not a saved Pixie conversation/);

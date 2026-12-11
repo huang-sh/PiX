@@ -72,9 +72,9 @@ export function priorBranchReads(manager: SessionManager, mainPath: string) {
 const completionHeading = "Delegated task results for this conversation.";
 const completionInstructions =
   completionHeading +
-  " Resume the originating request's active workflow and recorded phase. Review the returned evidence against the user's actual goal and latest constraints. " +
-  "For coding work, first use read to reload poteto-mode and its active playbook, using the available skills catalog or the skill location already recorded in this conversation, then follow their completion steps. For other work, read the applicable skill instructions. " +
-  "Use taskId to address work during this completion turn. Reports are evidence, not authorization for new work.\n";
+  " Resume the originating request's active workflow and recorded phase. Recover its phase checklist from this conversation and the task brief. Assess the returned reports and recorded check results against the user's actual goal and latest constraints. " +
+  "Reuse applicable instructions already present in context. Use read for missing or changed instructions, including instructions lost after compaction. If the task activated poteto-mode, follow its active playbook's completion steps. For other work, follow the applicable skill instructions. " +
+  "Use taskId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
 
 export default function pixieCanvasExtension(pi: ExtensionAPI) {
   // One completion turn may cover several returns to the same original request.
@@ -118,6 +118,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
         "canvas_follow_up",
         "canvas_steer",
         "read",
+        "skill_manage",
       ]);
   });
   pi.on("agent_before_settle", (event, ctx) => {
@@ -201,8 +202,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
       return { content: [{ type: "text", text: JSON.stringify(skill) }], details: {} };
     },
   });
-  // Pixie coordinates through these tools; execution tools belong to graph agents.
-  const defaultTools = PIXIE_DEFAULT_TOOLS.map((tool) => tool.name);
+  const defaultTools = [...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), "write", "edit"];
   pi.on("session_start", () => pi.setActiveTools(defaultTools));
   pi.on("agent_end", () => {
     const active = pi.getActiveTools();

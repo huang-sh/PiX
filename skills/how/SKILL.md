@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # How
 
-In Claude Code, read [the Claude Code adapter](../poteto-mode/docs/harness/claude-code.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.
+For Pixie-coordinated work, use the [Canvas workflow](../poteto-mode/SKILL.md#apply-pstack-on-canvas) to interpret orchestration steps.
 
 Explore the codebase to answer "how does X work?" questions.
 
@@ -14,7 +14,7 @@ If the scope is ambiguous, state your interpretation and explore. The user can r
 
 ## 1. Explain
 
-Spawn one Task subagent with the general-purpose role in the brief and a read-only scope in the brief that explores and explains in one pass. Give it the user's question and this brief:
+Spawn one Canvas branch agent with the general-purpose role in the brief and a read-only scope in the brief that explores and explains in one pass. Give it the user's question and this brief:
 
 > You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase.
 

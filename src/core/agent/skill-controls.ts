@@ -15,7 +15,8 @@ import {
   skillRoots,
 } from "./skill-files.js";
 import { skillBodyError, skillDescriptionError, skillNameError, slugifySkillName } from "../../shared/skills.js";
-import { isBundledSkillPath, setBuiltinSkillManualOnly } from "./builtin-skills.js";
+import { isBundledSkillPath } from "./builtin-skills.js";
+import { setSkillInvocation } from "./skill-preferences.js";
 import { isOutputStyleFile } from "./output-style.js";
 import type { AgentControl, RuntimeSkill, RuntimeSkillDocument } from "../../shared/types.js";
 
@@ -48,6 +49,7 @@ interface SkillsLoader {
  * test pins its import there), reached through the any-typed pi().
  */
 export interface SkillControlsHost {
+  owner?: "canvas" | "pixie";
   pi(): Promise<any>;
   /** PiX's agent directory the skill roots hang off. */
   agentDir(): string;
@@ -123,8 +125,8 @@ export class SkillControls {
     // can be opened in the read-only viewer, packaged skills included.
     // Writes (and paths the loader never listed) stay behind the
     // editable-roots assertion in skillTarget. The listed entry also
-    // supplies the effective invocation flag, which for a bundled skill
-    // is the override table's value rather than the file's frontmatter.
+    // supplies the effective invocation flag, which includes this role's
+    // invocation preferences rather than just the shared file's frontmatter.
     const s = this.host.session();
     if (!s) await this.host.ensureModelServices();
     const loader = (s?.resourceLoader ?? this.host.modelServices()?.resourceLoader) as SkillsLoader;
@@ -165,12 +167,12 @@ export class SkillControls {
         name: name.trim(),
         description: description.trim(),
         body,
-        disableModelInvocation,
+        disableModelInvocation: false,
         extra: {},
       }),
       "utf8",
     );
-    await this.reloadSkills();
+    await this.setSkillManualOnly(target, disableModelInvocation);
     return { path: target };
   }
 
@@ -217,11 +219,10 @@ export class SkillControls {
         name: name.trim(),
         description: description.trim(),
         body,
-        disableModelInvocation,
       }),
       "utf8",
     );
-    await this.reloadSkills();
+    await this.setSkillManualOnly(file, disableModelInvocation);
     return { path: file };
   }
 
@@ -238,39 +239,27 @@ export class SkillControls {
   }
 
   private async setSkillManualOnly(path: string, manualOnly: boolean) {
-    // A bundled skill's file is read-only (replaced on upgrade, possibly
-    // unwritable), so its manual-only preference goes to the override
-    // table that skillsOverride applies at load time. Only paths inside
-    // the bundled roots take this branch; everything else still has to
-    // be an editable skill file.
-    const moduleDir = coreDir();
     const requested = resolve(path);
-    if (isBundledSkillPath(moduleDir, requested)) {
-      const document = parseSkillDocument(await readFile(requested, "utf8"));
-      const fallback =
-        basename(requested).toLowerCase() === "skill.md"
-          ? basename(dirname(requested))
-          : basename(requested).replace(/\.md$/i, "");
-      setBuiltinSkillManualOnly(document.name || fallback, manualOnly);
-      await this.reloadSkills();
-      return { ok: true };
-    }
-    const { file } = await this.skillTarget(path);
-    const document = parseSkillDocument(await readFile(file, "utf8"));
-    await writeFile(
-      file,
-      serializeSkillDocument({
-        ...document,
-        disableModelInvocation: manualOnly,
-      }),
-      "utf8",
-    );
+    const skills = await this.getSkills();
+    const listed = skills.find((skill) => resolve(skill.path) === requested);
+    if (!listed && !isBundledSkillPath(coreDir(), requested)) await this.skillTarget(requested);
+    const document = parseSkillDocument(await readFile(requested, "utf8"));
+    const fallback =
+      basename(requested).toLowerCase() === "skill.md"
+        ? basename(dirname(requested))
+        : basename(requested).replace(/\.md$/i, "");
+    const key = isBundledSkillPath(coreDir(), requested) ? document.name || fallback : requested;
+    await setSkillInvocation(key, manualOnly, this.host.owner);
     await this.reloadSkills();
     return { ok: true };
   }
 
   /** Skill roots PiX may create or rewrite for the active project. */
   private async skillFileRoots() {
+    if (this.host.owner === "pixie") {
+      const user = join(this.host.agentDir(), "skills");
+      return { user, project: user, editable: [user] };
+    }
     const pi = await this.host.pi();
     return skillRoots(this.host.agentDir(), this.host.cwd() ?? homedir(), pi.CONFIG_DIR_NAME, homedir());
   }

@@ -14,7 +14,13 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { getCurrentSystemPrompt, getCurrentTools, type Message, type Tool } from "@earendil-works/pi-ai";
-import { SessionManager, createReadTool, type FileEntry } from "@earendil-works/pi-coding-agent";
+import {
+  SessionManager,
+  createEditToolDefinition,
+  createReadTool,
+  createWriteToolDefinition,
+  type FileEntry,
+} from "@earendil-works/pi-coding-agent";
 import { PixieRpc, type PixiePlatform, type PixieWorkerOptions, type RpcLine } from "../src/core/pixie/pixie-rpc.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
@@ -26,6 +32,7 @@ import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { pixieOutputStyles } from "../src/core/pixie/pixie-sdk.js";
 import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
+import { pixieSoulPath, readPixieSoulState } from "../src/core/pixie/pixie-soul.js";
 import { readProjectFile } from "../src/core/agent/pi-sdk.js";
 import {
   CANVAS_ACTIONS,
@@ -697,13 +704,144 @@ for (const host of ["ssh:archive", "wsl:Ubuntu"]) {
   );
 }
 
-test("a Pixie session keeps its startup prompt across turns and restore", { timeout: 30_000 }, async (t) => {
+test(
+  "Pixie uses SDK write and edit for local Soul while preserving startup snapshots",
+  { timeout: 30_000 },
+  async (t) => {
+    let agentDir = "";
+    const remoteReads: PixieReadInput[] = [];
+    const soulText = "协调项目工作。\n\n## How I work\n- 使用简洁的中文进度报告。";
+    const editedSoulText = "协调项目工作。\n\n## How I work\n- 使用详细的中文进度报告。";
+    const f = fixture(
+      t,
+      {},
+      `
+      faux.setResponses(Array.from({ length: 20 }, () => context => {
+        const prompt = getCurrentSystemPrompt(context.messages);
+        const tools = getCurrentTools(context.messages);
+        const userIndex = context.messages.findLastIndex(message => message.role === "user");
+        const user = context.messages[userIndex];
+        const userText = typeof user?.content === "string" ? user.content : user?.content?.map(part => part.text ?? "").join("") ?? "";
+        const toolCalls = context.messages.slice(userIndex + 1).flatMap(message =>
+          message.role === "assistant" ? message.content.filter(part => part.type === "toolCall").map(part => part.name) : []
+        );
+        const initialized = context.messages.some(message =>
+          message.role === "assistant" && message.content.some(part => part.type === "toolCall" && part.name === "write")
+        );
+        for (const name of ["write", "edit"]) if (!tools.some(tool => tool.name === name)) throw new Error("missing SDK " + name);
+        if (!initialized && prompt.includes("<soul_onboarding>") && user?.role === "user")
+          return fauxAssistantMessage(fauxToolCall("write", { path: process.env.PI_CODING_AGENT_DIR + "/pixie/SOUL.md", content: ${JSON.stringify(soulText)} }), { stopReason: "toolUse" });
+        if (userText.includes("更新 Soul") && !toolCalls.includes("read"))
+          return fauxAssistantMessage(fauxToolCall("read", { path: process.env.PI_CODING_AGENT_DIR + "/pixie/SOUL.md" }), { stopReason: "toolUse" });
+        if (userText.includes("更新 Soul") && !toolCalls.includes("edit"))
+          return fauxAssistantMessage(fauxToolCall("edit", { path: process.env.PI_CODING_AGENT_DIR + "/pixie/SOUL.md", edits: [{ oldText: "- 使用简洁的中文进度报告。", newText: "- 使用详细的中文进度报告。" }] }), { stopReason: "toolUse" });
+        return fauxAssistantMessage(JSON.stringify({
+          prompt,
+          tools: tools.map(tool => tool.name),
+          toolDefs: tools.filter(tool => ["write", "edit"].includes(tool.name)),
+        }));
+      }));
+    `,
+      {
+        projectContext: async () => ({
+          cwd: "/remote/project",
+          host: "ssh:offline",
+          soul: await readPixieSoulState(agentDir),
+        }),
+        readFile: async (input) => {
+          remoteReads.push(input);
+          return { content: [{ type: "text", text: "REMOTE-CONTENT" }], details: {} };
+        },
+      },
+    );
+    agentDir = f.agentDir;
+    const soul = pixieSoulPath(agentDir);
+    const settle = () =>
+      new Promise<void>((resolve) => {
+        const off = f.rpc.onEvent((event) => {
+          if (event.type === "agent_settled") {
+            off();
+            resolve();
+          }
+        });
+      });
+    const send = async (message = "请帮我协调项目，并使用简洁中文汇报。") => {
+      const settled = settle();
+      await f.rpc.request({ type: "prompt", message });
+      await settled;
+      const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+      const text = entries
+        .flatMap((entry) =>
+          entry.type === "message" && entry.message.role === "assistant"
+            ? entry.message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+            : [],
+        )
+        .at(-1);
+      assert.ok(text);
+      return JSON.parse(text) as { prompt: string; tools: string[]; toolDefs: Tool[] };
+    };
+
+    await f.start();
+    const first = await send();
+    assert.equal(readFileSync(soul, "utf8"), soulText);
+    assert.match(first.prompt, /<soul_onboarding>[\s\S]+built-in write tool[\s\S]+<\/soul_onboarding>/);
+    assert.doesNotMatch(first.prompt, /<soul>/);
+    for (const name of ["write", "edit"]) assert.ok(first.tools.includes(name));
+    const writeDefinition = createWriteToolDefinition(f.cwd);
+    const editDefinition = createEditToolDefinition(f.cwd);
+    assert.deepEqual(first.toolDefs.find((tool) => tool.name === "write")?.parameters, writeDefinition.parameters);
+    assert.equal(first.toolDefs.find((tool) => tool.name === "write")?.description, writeDefinition.description);
+    assert.deepEqual(first.toolDefs.find((tool) => tool.name === "edit")?.parameters, editDefinition.parameters);
+    assert.equal(first.toolDefs.find((tool) => tool.name === "edit")?.description, editDefinition.description);
+
+    const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+    const transcript = readFileSync(sessionFile, "utf8");
+    assert.match(transcript, /"name":"write"/);
+    assert.match(transcript, /Successfully wrote to/);
+
+    await f.rpc.stop();
+    await f.start();
+    await f.rpc.request({ type: "switch_session", sessionPath: sessionFile });
+    const resumed = await send();
+    assert.match(resumed.prompt, /<soul_onboarding>/, "resume keeps the recorded setup marker");
+    assert.doesNotMatch(resumed.prompt, /<soul>/);
+    for (const name of ["write", "edit"]) assert.ok(resumed.tools.includes(name));
+
+    await f.rpc.request({ type: "new_session" });
+    const next = await send();
+    assert.match(next.prompt, /<soul>[\s\S]+协调项目工作。[\s\S]+<\/soul>/);
+    assert.doesNotMatch(next.prompt, /<soul_onboarding>/);
+    for (const name of ["write", "edit"]) assert.ok(next.tools.includes(name));
+
+    const edited = await send("请明确更新 Soul，把进度报告改为详细。");
+    assert.equal(readFileSync(soul, "utf8"), editedSoulText);
+    for (const name of ["write", "edit"]) assert.ok(edited.tools.includes(name));
+    const { entries: editedEntries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    const toolNames = editedEntries.flatMap((entry) =>
+      entry.type === "message" && entry.message.role === "toolResult" ? [entry.message.toolName] : [],
+    );
+    assert.ok(toolNames.includes("read"));
+    assert.ok(toolNames.includes("edit"));
+    assert.equal(remoteReads.length, 0, "the exact local Soul path does not route to the remote project reader");
+
+    writeFileSync(soul, " \n");
+    await f.rpc.request({ type: "new_session" });
+    const blank = await send();
+    assert.doesNotMatch(blank.prompt, /<soul(?:_onboarding)?>/);
+    for (const name of ["write", "edit"]) assert.ok(blank.tools.includes(name));
+    assert.equal(readFileSync(soul, "utf8"), " \n");
+    assert.ok(soul.startsWith(f.agentDir), "the remote project uses Pixie's local profile tools");
+  },
+);
+
+test("a Pixie session keeps prompt and Soul across turns and restore", { timeout: 30_000 }, async (t) => {
   let project = "A",
+    soulText: string | undefined = "Soul A",
     loads = 0;
   const f = fixture(
     t,
     {},
-    `faux.setResponses(Array.from({ length: 5 }, () => context => fauxAssistantMessage(JSON.stringify({
+    `faux.setResponses(Array.from({ length: 7 }, () => context => fauxAssistantMessage(JSON.stringify({
         prompt: getCurrentSystemPrompt(context.messages), tools: getCurrentTools(context.messages)
      }))));
      pi.on("before_agent_start", () => ({ systemPrompt: "Attempted per-turn replacement" }));`,
@@ -713,12 +851,16 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
         return {
           systemPrompt: project === "A" ? "Pixie configuration A" : undefined,
           memory: `project ${project} at startup`,
+          soul: soulText
+            ? { kind: "ready", snapshot: { path: `/profiles/pixie/SOUL.md`, text: soulText } }
+            : { kind: "missing", path: `/profiles/pixie/SOUL.md` },
           cwd: `/projects/${project}`,
           host: "local",
         };
       },
     },
   );
+  let lastTools: Tool[] = [];
   const writeResources = (version: string) => {
     writeFileSync(join(f.agentDir, "AGENTS.md"), `Context file ${version}`);
     writeFileSync(join(f.agentDir, "APPEND_SYSTEM.md"), `System addendum ${version}`);
@@ -742,6 +884,7 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     const reply = entries.filter((entry) => entry.message?.role === "assistant").at(-1)?.message;
     assert.ok(reply?.role === "assistant" && reply.content[0]?.type === "text");
     const received = JSON.parse(reply.content[0].text) as { prompt: string; tools: Tool[] };
+    lastTools = received.tools;
     assert.equal(received.prompt, prompt, "the model sees the recorded prompt");
     assert.ok(!received.tools.some((tool) => tool.name === "canvas_sessions"));
     assert.ok(received.tools.find((tool) => tool.name === "read")?.description.startsWith(PIXIE_READ_TOOL.description));
@@ -753,10 +896,15 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
   await f.start({ skills: { enabled: true } });
   await f.state();
   project = "B";
+  soulText = "Soul B";
   writeResources("B");
   const first = await turn();
   assert.match(first, /Pixie configuration A/);
   assert.match(first, /project A at startup/);
+  assert.match(first, /<soul>[\s\S]+\/profiles\/pixie\/SOUL\.md[\s\S]+Soul A[\s\S]+<\/soul>/);
+  assert.doesNotMatch(first, /Soul B/);
+  assert.ok(lastTools.some((tool) => tool.name === "write"));
+  assert.ok(lastTools.some((tool) => tool.name === "edit"));
   assert.match(first, /System addendum A/);
   assert.match(first, /Context file A/);
   assert.ok(first.includes("<cwd>\n/projects/A\n</cwd>"));
@@ -781,6 +929,8 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     /Divide work by independently verifiable outcomes|Fixes continue the development branch|Delegate requests to\s+investigate/,
   );
   assert.match(second, /project B at startup/);
+  assert.match(second, /<soul>[\s\S]+Soul B[\s\S]+<\/soul>/);
+  assert.doesNotMatch(second, /Soul A/);
   assert.match(second, /System addendum B/);
   assert.match(second, /Context file B/);
   assert.ok(second.includes("<cwd>\n/projects/B\n</cwd>"));
@@ -810,6 +960,7 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
   assert.ok(legacySystem?.sections?.project_memory);
   legacySystem.sections.preamble += "\n\n" + legacySystem.sections.project_memory;
   delete legacySystem.sections.project_memory;
+  delete legacySystem.sections.soul;
   const legacyPrompt = getCurrentSystemPrompt([legacySystem]);
   const compaction = saved.getLeafEntry();
   assert.ok(compaction?.type === "compaction");
@@ -830,7 +981,13 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     "old SDK transcripts can be identified from their recorded Pixie tools",
   );
   await f.rpc.request({ type: "switch_session", sessionPath: legacy });
-  assert.equal(await turn(2), legacyPrompt, "legacy restore preserves the original prompt without a checkpoint");
+  soulText = undefined;
+  const restoredLegacy = await turn(2);
+  assert.equal(restoredLegacy, legacyPrompt, "legacy restore preserves the original prompt without a checkpoint");
+  assert.doesNotMatch(restoredLegacy, /<soul>/, "legacy conversations do not gain a Soul section");
+  assert.doesNotMatch(restoredLegacy, /<soul_onboarding>/, "legacy conversations do not start setup");
+  assert.ok(lastTools.some((tool) => tool.name === "write"));
+  assert.ok(lastTools.some((tool) => tool.name === "edit"));
   await f.rpc.request({ type: "new_session" });
   const next = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
   assert.equal(
@@ -838,6 +995,11 @@ test("a Pixie session keeps its startup prompt across turns and restore", { time
     join(f.cwd, "sessions"),
     "new chats after a legacy restore also use dedicated storage",
   );
+  const missingSoul = await turn();
+  assert.doesNotMatch(missingSoul, /<soul>/, "a missing file does not create a Soul snapshot");
+  assert.match(missingSoul, /<soul_onboarding>/, "a new conversation starts setup after Soul is deleted");
+  assert.ok(lastTools.some((tool) => tool.name === "write"));
+  assert.ok(lastTools.some((tool) => tool.name === "edit"));
 });
 
 test(
@@ -869,6 +1031,8 @@ test(
   `,
     );
     process.env.PIX_HOME = f.home;
+    const soulPath = join(f.agentDir, "pixie", "SOUL.md");
+    writeFileSync(soulPath, "Keep the profile voice across local and remote projects.");
     function createProject(name: string) {
       const path = join(f.home, name);
       const indexDir = join(path, ".pix", "memory", archiveProjectDirectory(path));
@@ -918,6 +1082,13 @@ test(
       prompt(a).includes(JSON.stringify(join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "index.md"))),
     );
     assert.doesNotMatch(prompt(a), /Memory for alpha/);
+    assert.match(prompt(a), /<soul>[\s\S]+Keep the profile voice across local and remote projects\.[\s\S]+<\/soul>/);
+    assert.match(prompt(a), new RegExp(soulPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    const previewSoul = /<soul>[\s\S]*?<\/soul>/.exec(await controller.pixie.promptPreview())?.[0];
+    assert.ok(
+      previewSoul && prompt(a).includes(previewSoul),
+      "preview and the fresh worker use the same Soul snapshot",
+    );
     assert.ok(prompt(a).includes(join(skill, "SKILL.md")), "the skill catalog exposes the SDK's discovered locations");
     assert.doesNotMatch(prompt(a), /Private instructions/, "skill bodies remain lazy");
     assert.ok(getCurrentTools(systemMessages(a)).some((tool) => tool.name === "canvas_skill"));
@@ -960,6 +1131,7 @@ test(
     const b = await send();
     assert.notEqual(b.session.id, a.session.id);
     assert.ok(prompt(b).startsWith(nextPrompt));
+    assert.match(prompt(b), /<soul>[\s\S]+Keep the profile voice across local and remote projects\.[\s\S]+<\/soul>/);
     assert.ok(prompt(b).includes(`<cwd>\n${beta.replaceAll("\\", "/")}\n</cwd>`));
     assert.ok(
       prompt(b).includes(JSON.stringify(join(beta, ".pix", "memory", archiveProjectDirectory(beta), "index.md"))),

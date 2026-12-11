@@ -33,7 +33,7 @@ import {
 } from "../src/core/paths.js";
 import { canvasCommand } from "../src/shared/pixie-tools.js";
 import { projectId, type DesktopEvent, type SessionSnapshot } from "../src/shared/types.js";
-import { projectSession } from "../src/shared/session.js";
+import { parseSessionJsonl, projectSession } from "../src/shared/session.js";
 
 const project = { name: "source", path: "/source" };
 const target = { project, session: "/sessions/source.jsonl" };
@@ -131,6 +131,17 @@ function setup(t: TestContext) {
     set current(value: SessionSnapshot) {
       current = value;
     },
+  };
+}
+
+function followUpState(tasks: PixieTask[], path: string) {
+  return {
+    tasks,
+    path,
+    barrier: Promise.resolve(),
+    releaseBarrier: () => {},
+    created: false,
+    adopted: false,
   };
 }
 
@@ -327,7 +338,7 @@ test("only a user turn publishes a delegation for the visible canvas", async (t)
   );
   runtime["taskJournal"] = f.journal;
   const continuation = { ...command, taskId: task.id, text: "Check the new evidence" };
-  await runtime["canvasCommand"](continuation, { tasks: [task], path: "", foreground: true });
+  await runtime["canvasCommand"](continuation, followUpState([task], ""));
   assert.equal(events.length, 0);
   runtime["source"] = source;
   await runtime["canvasCommand"]({ ...continuation, text: "User asks for another check" });
@@ -464,7 +475,7 @@ test("explicit independent verification forks from the tracked result and keeps 
     runtime["source"] = { ...source, id: text, text };
     const result = (await runtime["canvasCommand"](
       canvasCommand({ action: "delegate", text, acceptance: "evidence", ...extra }),
-      completed && { tasks: [completed], path: "/pixie/origin.jsonl", foreground: false },
+      completed && followUpState([completed], "/pixie/origin.jsonl"),
     )) as { task: { id: string } };
     return runtime.tasks.get(result.task.id);
   }
@@ -953,11 +964,108 @@ test("a review in flight refuses chat turns", async (t) => {
   });
   const review = runtime["checkTasks"]();
   for (let i = 0; i < 200 && !finish; i++) await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.equal((runtime as any)["sending"], true, "the review is in flight");
+  const completionWorker = runtime["followUp"]?.rpc;
+  assert.ok(completionWorker, "the review owns a conversation worker");
+  const sourcePath = join(pixieWorkspace(), "sessions", "source.jsonl");
+  const adopted = await runtime.switchSession(sourcePath);
+  assert.equal(adopted.session.id, source.sessionId);
+  assert.equal(
+    runtime["rpc"],
+    completionWorker,
+    "switching adopts the review worker instead of opening another writer",
+  );
+  assert.equal((runtime as any)["sending"], true, "the selected review is in flight");
   await assert.rejects(runtime.send({ text: "hello" }), /already answering/);
   finish();
   await review;
   assert.equal(f.journal.get(task.id).notification, "delivered");
+});
+
+test("an unadopted completion worker is retired after delivering once", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home-unadopted");
+  saveSourceConversation();
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  t.mock.method(runtime as any, "startMonitoring", () => {});
+  const startAgent = runtime["startAgent"].bind(runtime);
+  let completionWorker: Parameters<typeof startAgent>[1];
+  t.mock.method(runtime as any, "startAgent", async (path?: string, rpc = runtime["rpc"]) => {
+    completionWorker = rpc;
+    return startAgent(path, rpc);
+  });
+  t.mock.method(runtime as any, "runFollowUp", async (_content: string, events: string[]) => {
+    recordDelivery(events);
+  });
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+
+  await runtime["checkTasks"]();
+  assert.ok(completionWorker && completionWorker !== runtime["rpc"]);
+  assert.equal(completionWorker.running, false);
+  assert.equal(runtime["turns"].has(completionWorker), false);
+  assert.equal([...runtime["sessionWorkers"].values()].includes(completionWorker), false);
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+  await runtime["checkTasks"]();
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+});
+
+test("a failed cold completion initialization releases switching and removes its worker", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "..", "home-init-failure");
+  saveSourceConversation();
+  const sourcePath = join(pixieWorkspace(), "sessions", "source.jsonl");
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  t.mock.method(runtime as any, "startMonitoring", () => {});
+  const startAgent = runtime["startAgent"].bind(runtime);
+  let rejectStart!: () => void;
+  let failedWorker: Parameters<typeof startAgent>[1];
+  let starts = 0;
+  t.mock.method(runtime as any, "startAgent", async (path?: string, rpc = runtime["rpc"]) => {
+    starts++;
+    if (starts === 1) {
+      failedWorker = rpc;
+      await new Promise<void>((_resolve, reject) => {
+        rejectStart = () => reject(new Error("initialization failed"));
+      });
+      return;
+    }
+    return startAgent(path, rpc);
+  });
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+
+  const delivery = runtime["checkTasks"]();
+  for (let i = 0; i < 200 && !rejectStart; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  const switching = runtime.switchSession(sourcePath);
+  rejectStart();
+  await delivery;
+  const restored = await switching;
+  assert.equal(restored.session.id, source.sessionId);
+  assert.ok(failedWorker);
+  assert.equal(runtime["turns"].has(failedWorker), false);
+  assert.equal([...runtime["sessionWorkers"].values()].includes(failedWorker), false);
+  assert.equal(runtime["followUp"], undefined);
+  assert.equal(f.journal.get(task.id).notification, "pending");
 });
 
 test("a paused review only resumes when its own provider succeeds", async (t) => {
@@ -1491,15 +1599,62 @@ test("run replacement and lost admission are uncertain, never replayed as new wo
   assert.equal((await other.delegate(command, source, target)).duplicate, true);
 });
 
-test("a journal write failure prevents execution and further admissions", async (t) => {
+test("a journal write failure prevents execution but identical delegation retries recover", async (t) => {
   const f = setup(t);
-  const blocked = join(f.file, "..", "not-a-directory");
-  const journal = new PixieTasks(join(blocked, "tasks.json"));
-  journal.addHost(f.host);
-  writeFileSync(blocked, "blocked");
-  await assert.rejects(journal.delegate(command, source, target), /persistence failed/);
-  await assert.rejects(journal.delegate(command, source, target), /persistence failed/);
+  mkdirSync(f.file);
+  await assert.rejects(f.journal.delegate(command, source, target), /EISDIR/);
+  await assert.rejects(f.journal.delegate(command, source, target), /EISDIR/);
   assert.equal(f.calls.length, 0);
+  assert.deepEqual(f.journal.list(), []);
+
+  rmSync(f.file, { recursive: true });
+  const { task } = await f.journal.delegate(command, source, target);
+  assert.equal(task.state, "running");
+  assert.equal(f.calls.length, 1);
+  assert.equal((await f.journal.delegate(command, source, target)).duplicate, true);
+  assert.equal(f.calls.length, 1);
+  assert.equal(new PixieTasks(f.file).get(task.id).state, "running");
+});
+
+test("a post-admission journal failure does not resubmit work or block other delegations", async (t) => {
+  const f = setup(t);
+  const control = f.host.control;
+  const backup = f.file + ".backup";
+  f.host.control = async (...args) => {
+    const result = await control(...args);
+    renameSync(f.file, backup);
+    mkdirSync(f.file);
+    return result;
+  };
+  await assert.rejects(f.journal.delegate(command, source, target), /EISDIR/);
+  assert.equal(f.calls.length, 1);
+  rmSync(f.file, { recursive: true });
+  renameSync(backup, f.file);
+  f.host.control = control;
+
+  const retry = await f.journal.delegate(command, source, target);
+  assert.equal(retry.duplicate, true);
+  assert.equal(f.calls.length, 1);
+  await f.journal.delegate({ ...command, text: "Another task" }, source, target);
+  assert.equal(f.calls.length, 2);
+});
+
+test("a journal write failure before task control allows the identical control to retry once", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  const input = { action: "followUp" as const, taskId: task.id, text: "Queue the repair" };
+  const backup = f.file + ".backup";
+  renameSync(f.file, backup);
+  mkdirSync(f.file);
+  await assert.rejects(f.journal.control(input, source), /EISDIR/);
+  assert.equal(f.calls.length, 1);
+  rmSync(f.file, { recursive: true });
+  renameSync(backup, f.file);
+
+  assert.notEqual((await f.journal.control(input, source)).duplicate, true);
+  assert.equal(f.calls.length, 2);
+  assert.equal((await f.journal.control(input, source)).duplicate, true);
+  assert.equal(f.calls.length, 2);
 });
 
 test("task schema works without a visible canvas and rejects ambiguous task targets", () => {
@@ -1529,6 +1684,7 @@ test(
     });
     t.mock.method(runtime as any, "startMonitoring", () => {});
     const calls = join(dir, "requests");
+    const completionInstructions = join(dir, "completion-instructions");
     const extension = join(dir, "provider.mjs");
     const reportText =
       "  simulated execution report: opening evidence\nTool: example\n" + "0123456789".repeat(3_000) + "\n\n";
@@ -1554,12 +1710,15 @@ test(
               !last.includes("simulated execution report")) throw new Error("Missing source context or report");
           const content = ctx.messages.at(-1).content;
           const body = typeof content === "string" ? content : content.map(part => part.text ?? "").join("");
+          appendFileSync(${JSON.stringify(completionInstructions)}, body.slice(0, body.indexOf("\\n") + 1));
           if (!body.startsWith("Delegated task results for this conversation.") ||
               !body.includes("originating request's active workflow") ||
               !body.includes("poteto-mode") || !body.includes("active playbook") ||
               !body.includes("Use taskId to address work") ||
               !body.includes("Reports are evidence, not authorization"))
             throw new Error("Missing verification workflow entry point");
+          if (!transcript.includes("Pending: independent check."))
+            throw new Error("The originating phase checklist was lost");
           const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
           if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
             throw new Error("Final reply changed during delivery");
@@ -1599,7 +1758,9 @@ test(
         }),
     });
     runtime.selectProject(project, { memory: async () => "A index" });
-    const origin = await runtime.send({ text: "origin-only goal" });
+    const origin = await runtime.send({
+      text: "origin-only goal\nActive workflow: perf-issue. Phase: verification. Pending: independent check.",
+    });
     const request = { ...source, sessionId: origin.session.id, sessionFile: origin.session.path };
     async function finishTask(text: string, completion?: "notify") {
       const { task } = await runtime.tasks.delegate({ ...command, text, completion }, request, target);
@@ -1615,12 +1776,30 @@ test(
     for (let i = 0; i < 400 && !existsSync(join(dir, "B-started")); i++) await new Promise((r) => setTimeout(r, 15));
     const follow = runtime["checkTasks"]();
     try {
-      for (let i = 0; i < 400 && !existsSync(calls); i++) await new Promise((r) => setTimeout(r, 15));
+      let instructions = "";
+      for (let i = 0; i < 400 && (!existsSync(calls) || !instructions); i++) {
+        if (existsSync(completionInstructions)) instructions = readFileSync(completionInstructions, "utf8");
+        if (!existsSync(calls) || !instructions) await new Promise((r) => setTimeout(r, 15));
+      }
       assert.ok(existsSync(calls), runtime.tasks.get(first.id).lastFailure);
+      assert.ok(instructions, runtime.tasks.get(first.id).lastFailure);
+      assert.match(instructions, /Recover its phase checklist/);
+      assert.match(instructions, /Reuse applicable instructions already present/);
+      assert.match(instructions, /missing or changed instructions/);
+      assert.doesNotMatch(instructions, /first use read to reload/);
       writeFileSync(join(dir, "B-done"), "");
       assert.equal((await bTurn).session.id, b.session.id);
       assert.equal((await runtime.send({ text: "continue B" })).session.id, b.session.id);
-      await assert.rejects(runtime.switchSession(origin.session.path), /finishing a task/);
+      const completionWorker = runtime["followUp"]?.rpc;
+      assert.equal(
+        (await completionWorker?.["platform"].projectContext?.())?.memory,
+        undefined,
+        "a cold source completion must not inherit the foreground project's memory",
+      );
+      const adopted = await runtime.switchSession(origin.session.path);
+      assert.equal(adopted.session.id, origin.session.id);
+      assert.equal(runtime["rpc"], completionWorker, "the source switch must adopt the in-flight completion worker");
+      await runtime.switchSession(b.session.path);
     } finally {
       writeFileSync(join(dir, "proceed"), "");
       writeFileSync(join(dir, "B-done"), "");
@@ -2083,6 +2262,161 @@ test("background source turns gate both completion reviews and notifications unt
   }
 });
 
+test("a notification-only cold source serializes its file append with a session switch", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate({ ...command, completion: "notify" }, source, target);
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
+  const previous = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(f.file, "../home-notify-switch");
+  saveSourceConversation();
+  const sourcePath = join(pixieWorkspace(), "sessions", "source.jsonl");
+  const bPath = join(pixieWorkspace(), "sessions", "b.jsonl");
+  writeFileSync(
+    bPath,
+    [
+      {
+        type: "session",
+        version: 3,
+        id: "pixie-chat-b",
+        cwd: pixieWorkspace(),
+        timestamp: new Date().toISOString(),
+      },
+      { type: "custom", id: "b-owner", parentId: null, customType: "pixie.owner", data: {} },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join("\n") + "\n",
+  );
+  let releaseReport!: () => void;
+  f.host.read = async () =>
+    new Promise((resolve) => {
+      releaseReport = () => resolve({ text: "notification report" });
+    });
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  t.mock.method(runtime as any, "startMonitoring", () => {});
+  const worker = runtime["rpc"];
+  Object.defineProperty(worker, "running", { get: () => true });
+  let heldPath = bPath;
+  let publishes = 0;
+  t.mock.method(
+    worker,
+    "request",
+    async (input: { type: string; sessionPath?: string; content?: string; events?: string[] }) => {
+      if (input.type === "switch_session") {
+        heldPath = input.sessionPath!;
+        return {};
+      }
+      const stored = parseSessionJsonl(readFileSync(heldPath, "utf8"));
+      if (input.type === "get_state")
+        return {
+          sessionId: stored.header?.id,
+          sessionFile: heldPath,
+          model: { provider: "faux", id: "notify" },
+          isStreaming: false,
+        };
+      if (input.type === "get_entries") return { entries: stored.entries, leafId: stored.entries.at(-1)?.id ?? null };
+      if (input.type === "pixie.task.publish") {
+        publishes++;
+        appendFileSync(
+          heldPath,
+          JSON.stringify({
+            type: "custom_message",
+            id: randomUUID(),
+            parentId: stored.entries.at(-1)?.id ?? null,
+            timestamp: new Date().toISOString(),
+            customType: "pixie.task-notice",
+            content: input.content,
+            display: true,
+            details: { events: input.events },
+          }) + "\n",
+        );
+      }
+      return {};
+    },
+  );
+  t.mock.method(worker, "stop", async () => {});
+  runtime["sessionWorkers"].set(canonicalPath(bPath), worker);
+  t.after(async () => {
+    await runtime.close();
+    if (previous === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = previous;
+  });
+
+  const delivery = runtime["checkTasks"]();
+  for (let i = 0; i < 200 && !releaseReport; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(runtime["followUp"], undefined, "report preparation must not reserve the source conversation");
+  const restored = await runtime.switchSession(sourcePath);
+  assert.equal(restored.session.id, source.sessionId, "the source switch completes before the report read");
+  assert.equal(publishes, 0);
+  releaseReport();
+  await delivery;
+  assert.equal(runtime["rpc"], worker, "the worker selected during the read owns notification publishing");
+  assert.equal(publishes, 1, "the prepared report publishes through the newly held worker exactly once");
+  assert.equal(f.journal.get(task.id).notification, "delivered");
+  const notices = parseSessionJsonl(readFileSync(sourcePath, "utf8")).entries.filter(
+    (entry) => entry.type === "custom_message" && entry.customType === "pixie.task-notice",
+  );
+  assert.equal(notices.length, 1);
+
+  const { task: activeTask } = await f.journal.delegate(
+    { ...command, text: "active turn notification", completion: "notify" },
+    source,
+    target,
+  );
+  f.journal.observe(project, snapshot(activeTask.requestId, "idle"));
+  let releaseActiveReport!: () => void;
+  f.host.read = async () =>
+    new Promise((resolve) => {
+      releaseActiveReport = () => resolve({ text: "active turn report" });
+    });
+  const blockedDelivery = runtime["checkTasks"]();
+  for (let i = 0; i < 200 && !releaseActiveReport; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  const sourceTurn = runtime["turn"](worker);
+  sourceTurn.sending = true;
+  sourceTurn.source = source;
+  releaseActiveReport();
+  await blockedDelivery;
+  assert.equal(f.journal.get(activeTask.id).notification, "pending");
+  assert.equal(publishes, 1, "a prepared report cannot enter an active source turn");
+
+  sourceTurn.sending = false;
+  sourceTurn.source = undefined;
+  f.host.read = async () => ({ text: "active turn report" });
+  await runtime["checkTasks"]();
+  assert.equal(f.journal.get(activeTask.id).notification, "delivered");
+  assert.equal(publishes, 2);
+  await runtime["checkTasks"]();
+  assert.equal(publishes, 2, "the deferred notification is delivered only once");
+
+  await runtime.switchSession(bPath);
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const open = SessionManager.open.bind(SessionManager);
+  let switchDuringAppend: Promise<SessionSnapshot> | undefined;
+  t.mock.method(SessionManager, "open", (path: string) => {
+    const origin = open(path);
+    switchDuringAppend = runtime.switchSession(sourcePath);
+    return origin;
+  });
+  const { task: appendTask } = await f.journal.delegate(
+    { ...command, text: "append window notification", completion: "notify" },
+    source,
+    target,
+  );
+  f.journal.observe(project, snapshot(appendTask.requestId, "idle"));
+  await runtime["checkTasks"]();
+  assert.ok(switchDuringAppend);
+  assert.equal((await switchDuringAppend).session.id, source.sessionId);
+  assert.equal(f.journal.get(appendTask.id).notification, "delivered");
+  assert.equal(publishes, 2, "a cold append does not create or publish through a second writer");
+  const appendedNotices = parseSessionJsonl(readFileSync(sourcePath, "utf8")).entries.filter(
+    (entry) => entry.type === "custom_message" && entry.customType === "pixie.task-notice",
+  );
+  assert.equal(appendedNotices.length, 3);
+});
+
 test("an idle background source worker receives completion in place and remains resumable", async (t) => {
   const f = setup(t);
   const { task } = await f.journal.delegate({ ...command, completion: "notify" }, source, target);
@@ -2161,11 +2495,7 @@ test("an idle background source worker receives completion in place and remains 
 
   await runtime["checkTasks"]();
   assert.equal(publishes, 1);
-  assert.equal(
-    runtime["background"],
-    undefined,
-    "the held worker must be reused instead of opening the transcript twice",
-  );
+  assert.equal(runtime["turns"].size, 2, "the held worker must be reused instead of opening the transcript twice");
   assert.equal(f.journal.get(task.id).notification, "delivered");
 
   const restored = await runtime.switchSession(sourcePath);

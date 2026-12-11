@@ -8,13 +8,20 @@ import {
   skillDisplayNameError,
   slugifySkillName,
 } from "../../../shared/skills";
+import { usePixieStore } from "../../stores/pixie";
+import type { SkillControl } from "../../../shared/contracts";
 import type { RuntimeSkillDocument } from "../../../shared/types";
 import { useSessionStore } from "../../stores/session";
 import Button from "../../components/ui/Button.vue";
 import Dialog from "../../components/ui/Dialog.vue";
 import Switch from "../../components/ui/Switch.vue";
 
-const props = defineProps<{ skill?: RuntimeSkillDocument; scope: "user" | "project"; readonly?: boolean }>();
+const props = defineProps<{
+  skill?: RuntimeSkillDocument;
+  scope: "user" | "project";
+  readonly?: boolean;
+  owner?: "canvas" | "pixie";
+}>();
 const emit = defineEmits<{ saved: [path: string]; cancel: [] }>();
 const { t } = useI18n();
 const session = useSessionStore();
@@ -93,24 +100,28 @@ async function save() {
   // author typed something more readable; the field's hint shows the result.
   const name = slugifySkillName(draft.name);
   try {
-    const result = props.skill
-      ? await session.control<{ path: string }>({
+    const input: SkillControl = props.skill
+      ? {
           action: "updateSkill",
           path: props.skill.path,
           name,
           description: draft.description.trim(),
           body: draft.body,
           disableModelInvocation: draft.disableModelInvocation,
-        })
-      : await session.control<{ path: string }>({
+        }
+      : {
           action: "createSkill",
           scope: props.scope,
           name,
           description: draft.description.trim(),
           body: draft.body,
           disableModelInvocation: draft.disableModelInvocation,
-        });
-    emit("saved", result?.path ?? "");
+        };
+    const result =
+      props.owner === "pixie" ? await usePixieStore().manageSkills(input) : await session.control<unknown>(input);
+    if (!result || typeof result !== "object" || !("path" in result) || typeof result.path !== "string")
+      throw new Error("Skill save returned no path");
+    emit("saved", result.path);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {

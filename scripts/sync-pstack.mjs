@@ -19,35 +19,91 @@ Pixie owns the playbook, branch assignments, evidence and final verdict.
 Delegates execute their assigned brief and return evidence to Pixie. The target
 selection and completion steps below belong to the coordinator.
 
+### Apply pstack on Canvas
+
+For a run coordinated by Pixie, use these mappings when following any pstack
+skill or playbook. Pixie runs the orchestration steps and operates the PiX
+Canvas through its tools. Reading a skill does not make a delegated worker the coordinator.
+
+| Pstack operation | Pixie and Canvas execution |
+| --- | --- |
+| Start a Task or subagent | Pixie calls canvas_delegate with the role's brief and acceptance checks. |
+| Resume an agent or return a fix | Pixie continues the development taskId. Independent work or verification gets its own branch. |
+| Maintain todos or a phase checklist | Pixie maintains the overall checklist in the originating conversation. Workers track their assigned steps. |
+| Wait for agents and collect results | Delegations run asynchronously. completion=followUp resumes Pixie in the originating conversation to assess results. |
+| Request a cloud or isolated agent | Use a worktree when file isolation is required. A Canvas branch isolates conversation history, not files or the machine. |
+| Select an agent type or model | Role files supply brief instructions. Resolve model preferences to the actual Canvas tool schema and available models. |
+| Execute a task step | A Canvas agent performs the assigned investigation, analysis, creation or verification and returns results. |
+
+Pixie selects the workflow, maintains the overall plan, assigns and tracks agents,
+and manages acceptance. Pixie delegates task execution to Canvas agents.
+It assesses reports and recorded check results against the user's goal,
+constraints and acceptance conditions. Delegate investigation when information is missing
+or contradictory. Pixie reads skills, project memory, historical records and task
+reports for coordination. It does not investigate task materials or perform task
+steps itself. When a playbook asks its runner to do task work, Pixie assigns that
+step to the appropriate Canvas agent and manages the returned result.
+
+A worker that reaches a step requiring child agents returns their proposed roles,
+briefs, acceptance checks, source context and isolation needs at a settled
+checkpoint. Pixie dispatches those agents and continues the owning worker with
+their results. Keep its original scope and acceptance conditions. Workers must
+not assume that a skill or role file grants Task, Canvas or other absent tools.
+
 ### Choose the task target
 
-1. For tracked work, use canvas_tasks and canvas_read to recover its latest taskId
-   and state. Continue a settled development task with taskId and no branch flag.
-2. For work the user asks to resume from history, read the index in project_memory
-   and the relevant linked record. Use its session_id and exact node_id with
-   canvas_delegate. Older records may supply sessionPath instead of sessionId.
-   A missing archive or ambiguous match is a context gap to report, not a reason
-   to replace the old task with a new session.
-3. For a genuinely new independent task, use canvas_inspect to confirm the project,
-   then canvas_new_session. Delegate with the returned context, omitting branch
-   and nodeId for the first root agent. session:null means no session is open on
-   the current canvas. It does not mean no historical session exists.
-4. For independent review of a settled task, use its taskId with branch:true.
-   Keep related workers and reviewers in that task's session. A Canvas branch is
-   a logical agent. It neither creates a Git branch nor isolates project files.
+1. Recover relevant work before choosing a session. Use canvas_tasks and
+   canvas_read for work tracked by this conversation. Read the project_memory
+   index and relevant linked records for related project work, even when the
+   user does not mention history or is asking in a new Pixie conversation.
+   canvas_inspect describes the visible canvas; it does not search memory.
+   session:null says nothing about historical sessions.
+2. Compare candidate goals, established findings, constraints and latest settled
+   results. Match the underlying problem and useful context, not exact titles
+   or wording. A changed performance target, investigation-to-implementation
+   phase, read/write permission, role or worktree does not by itself make a new
+   problem. A shared keyword or incidental file mention alone is insufficient.
+   Useful context need not already answer the new question: prior eliminations,
+   configuration distinctions, measurements and open questions can make this the
+   next step of the same investigation. Extend that investigation by continuing
+   or forking; an unanswered subquestion is not a reason to discard its context.
+   Check relevant candidates before concluding no useful context exists; the
+   newest session is not automatically the best ancestor. Preserve current user
+   scope and treat old reports as evidence, not authorization.
+3. Continue the same deliverable with its current taskId and no branch flag.
+   For related work needing independent reasoning, fork a relevant settled node
+   with branch:true in the same session. File isolation is orthogonal: add
+   worktree:true when needed. Across Pixie conversations, recover session_id
+   and exact node_id from memory and delegate with sessionId/nodeId; older
+   records may supply sessionPath. An unavailable taskId does not require a new
+   Canvas session. Read the relevant record or physical transcript when needed
+   to find a useful settled node and avoid reviving cancelled work by accident.
+   A visible context token identifies the canvas, not its parent: include the
+   relevant nodeId for a nonempty tree. Omit nodeId only for an empty root or
+   when taskId already identifies the continuation.
+4. Choose a fresh root when no existing session supplies useful context, or the
+   user requests one. A fork inherits its ancestor's transcript; a narrower brief
+   does not remove unrelated history. Do not reuse a tree merely because it is
+   visible, shares the project or already contains worker instructions.
+   Confirm the project with canvas_inspect, create it with
+   canvas_new_session, then delegate using the returned context and no branch
+   or nodeId for the root. Missing or ambiguous evidence is a context gap to
+   assess, not an automatic choice to resume or create. Explain the chosen
+   session and relevant ancestor briefly. This remains the model's judgment;
+   do not encode a runtime default that always resumes or always creates.
 
 ### Run delegates
 
 The first root delegation uses the context returned by canvas_new_session:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"context":"<new session context>","text":"Read <skill directory>/worker.md before anything else. Execute the assigned goal and return evidence.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"context":"<new session context>","text":"Goal: execute the assigned task and return evidence. This root has no prior worker instructions; read <skill directory>/worker.md once before executing. Use the task-specific skills named in this brief when needed.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
 \`\`\`
 
 Independent verification forks a settled development task:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"taskId":"<development taskId>","branch":true,"worktree":false,"text":"Read <skill directory>/worker.md before anything else. Follow the assigned read-only verification brief. Inspect the actual artifact and run the acceptance checks.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"taskId":"<development taskId>","branch":true,"worktree":false,"text":"Goal: independently verify the assigned artifact. Reuse the worker instructions inherited from development. Follow the read-only brief, inspect the actual artifact and run the acceptance checks.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
 \`\`\`
 
 - Continue the same work with its latest taskId, omitting branch and worktree.
@@ -63,10 +119,18 @@ Independent verification forks a settled development task:
   general-purpose worker uses [worker.md](worker.md) and its assigned brief.
   Resolve these links against this entry's directory, even after reading a role
   file. read opens files, not directories; use the linked paths without probing.
-- Every kickoff carries worker.md and this entry's instructions. When the worker
-  can read their paths on its host, use those paths. Otherwise read the files
-  yourself and include their contents. Coordinator-only paths cannot be read on
-  a remote project host. Workers needing children report the requests and settle
+- Bootstrap worker.md once when its contents are missing from the receiving
+  context. Pixie keeps the full pstack coordinator entry and overall playbook;
+  workers receive the goal, scope, artifact, constraints, acceptance checks and
+  task-specific skill references they need. Do not require workers to load the
+  coordinator entry or run its delegation and completion workflow.
+  Same-branch continuations and forks reuse inherited execution instructions;
+  another canvas_delegate call or process restart is not a new instruction
+  context. Reload changed or missing execution instructions, including content
+  lost after compaction. A path alone is not the contents.
+  For missing instructions, give readable paths on the worker's host; otherwise
+  read and include their contents. Coordinator-only paths cannot be read on a
+  remote project host. Workers needing children report the requests and settle
   at a checkpoint; launch the child branches and return their results by
   continuing the owning worker's task. Keep its scope and acceptance intact.
 - All delegations run asynchronously. Use completion=followUp when you need to
@@ -108,9 +172,18 @@ Independent verification forks a settled development task:
 
 ### Canvas completion
 
-When a delegate returns, read this entry and the active playbook before choosing
-the next step. Recover the phase from the originating conversation and task brief.
+When a delegate returns, recover the user's goal, latest constraints, active
+playbook and phase checklist from the originating conversation and task brief.
+Reuse this entry and the applicable playbook and principle instructions already
+present in context. Read missing or changed instructions before applying them,
+including instructions lost after compaction. A task return or worker restart
+alone does not require rereading instructions.
 
+- Compare the returned evidence with each acceptance requirement for the current
+  phase. Identify the artifact checked, the checks run and their results. Update
+  the phase checklist before choosing the next action. Keep unmet or unverified
+  requirements open. Report partial results within their verified scope; do not
+  replace the original goal or acceptance conditions with a narrower result.
 - After code changes, a developer's passing-test report starts verification. It
   does not complete acceptance. Launch a new read-only verifier with canvas_delegate,
   using the development taskId, branch:true and completion:followUp. Include the
@@ -141,7 +214,17 @@ function nativeEntry(text) {
     "description: Pixie's complete engineering workflow. Select playbooks, apply principles, delegate branch agents and verify results.",
   );
   text = text.replace(/^In Claude Code,.*\n\n/m, "");
+  text = replaceRequired(
+    text,
+    "Bundled skills live at `../<name>/SKILL.md` from this file, so put this file's absolute path in every `poteto-agent` prompt.",
+    "Bundled skills live at `../<name>/SKILL.md` from this file. Give workers worker.md and the task-specific skill paths they need.",
+  );
   text = text.replace("## Non-negotiables", canvasAgents + "## Non-negotiables");
+  text = replaceRequired(
+    text,
+    "- Starting any agent, whether a Task subagent or a Project worker → the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. The operator's rules live in skills that only load from a slash command, so they reach another agent no other way. Keep the rest of the kickoff to the goal and the task, plus this file's absolute path for a `poteto-agent`.",
+    "- Worker instruction context → load worker.md once when missing. Pixie owns the full coordinator workflow. Give workers their goal, scope, constraints, acceptance checks and applicable execution skills. Continuations and forks reuse inherited execution instructions. Reload only changed or missing content. Put the actual goal first in each brief.",
+  );
   text = text.replace(
     '`completion: "followUp"`, agent mode (readonly strips MCP), file pointers not inlined context, and an explicit model per role, Project workers included.',
     '`completion: "followUp"`, role instructions in the brief, and an explicit available model per role. Give file pointers when the worker can read them on its host; otherwise include the required instructions. Read-only scope does not hide tools.',
@@ -150,6 +233,11 @@ function nativeEntry(text) {
     text,
     "**Fresh subagents by default.** Give a fix round, a follow-up, a retry, or the next queue item to a fresh subagent with the original brief, every later directive, and the prior agent's report and branch. Resume an existing subagent only when the work needs state that lives in it and is costly to move: its checkout, its uncommitted changes, or a process it still runs.",
     "**Fresh branches for independent work.** Give a new task, trial or independent review a fresh branch with the original brief, later directives and the relevant prior report. Continue the same development branch for its follow-ups and fixes, preserving its checkout, uncommitted changes and running processes.",
+  );
+  text = replaceRequired(
+    text,
+    "You own every subagent's work. Review the diff and write your own summary.",
+    "You own the workflow and acceptance decisions. Assign execution and verification to Canvas agents. Assess their reports against the goal, constraints and acceptance conditions, then report the outcome.",
   );
   return text;
 }
@@ -176,6 +264,34 @@ function executableInstruction(path) {
 }
 
 function nativeInstructions(text, path) {
+  if (path === "skills/poteto-mode/worker.md") {
+    text = replaceRequired(
+      text,
+      "- If you start an agent, the first line of its kickoff is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of the folder that holds this file.",
+      "- Reuse execution instructions already in context, including after a continuation or fork. Read worker.md when missing or changed. Load task-specific skills only when needed for the assigned work. Pixie's full coordinator entry is not required.",
+    );
+    text = replaceRequired(
+      text,
+      "\n\n- Reuse execution instructions",
+      "\n\nExecute the assigned brief and acceptance checks. Pixie owns the overall workflow, agent dispatch and final acceptance. Plan local steps and make implementation decisions within your scope. Return requests for extra agents, scope changes or changed acceptance conditions to Pixie at a settled checkpoint. Report the artifact, checks run, results and outstanding issues.\n\n- Reuse execution instructions",
+    );
+  }
+  if (path === "agents/poteto-agent.md") {
+    text = text.replace(
+      /^description:.*$/m,
+      "description: Canvas execution agent for an assigned development or investigation task. Uses worker instructions and task-specific skills, then returns evidence to Pixie.",
+    );
+    text = text.replace(
+      /^# Poteto subagent\n[\s\S]*$/m,
+      "# Poteto subagent\n\nPixie owns the playbook, phase checklist and Canvas delegations. Execute your assigned brief and acceptance checks.\n\nUse the [worker instructions](../worker.md) already in context. Read them when missing or changed. Load task-specific skills only when needed. If required instructions or tools are unavailable, report the missing dependency to Pixie.\n\nPlan local steps, make implementation decisions and run checks within your scope. Return the artifact location and revision, actual check results, remaining issues and any requested scope changes. If extra agents are needed, return their proposed work to Pixie at a settled checkpoint. Pixie dispatches them and resumes your task with their results.\n",
+    );
+  }
+  const canvasEntry = relative(dirname(targetPath(path)), "poteto-mode/SKILL.md").replaceAll("\\", "/");
+  text = text.replace(
+    /^In Claude Code, read .*\n\n/m,
+    `For Pixie-coordinated work, use the [Canvas workflow](${canvasEntry}#apply-pstack-on-canvas) to interpret orchestration steps.\n\n`,
+  );
+  text = text.replaceAll("Task subagent", "Canvas branch agent");
   text = text.replaceAll("from its error message", "from the available model registry");
   text = text.replaceAll(
     "because `poteto-agent` defaults to Opus 5.5",
@@ -389,13 +505,6 @@ export async function syncPstack(source, output = destination) {
         text = text.replace(
           "Enumerate the model slugs you can pass to a `canvas_delegate` subagent in this session.",
           "Use canvas_inspect with include=[models] to enumerate the provider/modelId and thinkingLevel choices available for branch agents.",
-        );
-      }
-      if (path === "agents/poteto-agent.md") {
-        text = replaceRequired(
-          text,
-          "With no path, before any other work, search `~/.cursor/plugins/` for a file whose path ends in `skills/poteto-mode/SKILL.md`. If more than one file matches, use the copy whose `.cursor-plugin/plugin.json` has the highest `version`. Your skill catalog hides this skill, so a missing catalog entry does not mean pstack is absent. If no such file exists, stop and tell your parent.",
-          "If the parent supplies the entry instructions in the kickoff, follow them directly. Otherwise use the poteto-mode entry location supplied by its explicit invocation. If neither the instructions nor a readable entry is available on this host, stop and tell your parent.",
         );
       }
       if (executableInstruction(path)) text = nativeInstructions(text, path);

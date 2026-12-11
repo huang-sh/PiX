@@ -1,6 +1,8 @@
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { slugifySkillName } from "../../../shared/skills";
+import { isRuntimeSkill, isRuntimeSkillDocument, slugifySkillName } from "../../../shared/skills";
+import { usePixieStore } from "../../stores/pixie";
+import type { SkillControl } from "../../../shared/contracts";
 import type { RuntimeSkill, RuntimeSkillDocument } from "../../../shared/types";
 import { useLayoutStore } from "../../stores/layout";
 import { useNoticeStore } from "../../stores/notice";
@@ -14,6 +16,10 @@ export function useSkills() {
   const workspace = useWorkspaceStore();
   const { t } = useI18n();
 
+  const skillOwner = ref<"canvas" | "pixie">("canvas");
+  async function control(input: SkillControl): Promise<unknown> {
+    return skillOwner.value === "pixie" ? await usePixieStore().manageSkills(input) : session.control<unknown>(input);
+  }
   const skills = ref<RuntimeSkill[]>([]);
   const skillQuery = ref("");
   const skillScope = ref<"all" | RuntimeSkill["scope"]>("all");
@@ -22,7 +28,7 @@ export function useSkills() {
   const skillActionPath = ref("");
   const skillImport = ref<HTMLInputElement>();
   const skillEditor = ref<{ document?: RuntimeSkillDocument; scope: "user" | "project"; readonly?: boolean }>();
-  const canUseProjectSkills = computed(() => !!workspace.project);
+  const canUseProjectSkills = computed(() => skillOwner.value === "canvas" && !!workspace.project);
 
   const queriedSkills = computed(() => {
     const query = skillQuery.value.trim().toLowerCase();
@@ -44,7 +50,7 @@ export function useSkills() {
     const searching = !!skillQuery.value.trim();
     const scopes =
       skillScope.value === "all"
-        ? (["project", "user", "builtin", "temporary"] as const)
+        ? ([...(skillOwner.value === "canvas" ? ["project" as const] : []), "user", "builtin", "temporary"] as const)
         : ([skillScope.value] as const);
     return (
       scopes
@@ -63,7 +69,9 @@ export function useSkills() {
     );
   });
   const skillFilters = computed(() =>
-    (["all", "project", "user", "builtin", "temporary"] as const).map((scope) => ({
+    (
+      ["all", ...(skillOwner.value === "canvas" ? ["project" as const] : []), "user", "builtin", "temporary"] as const
+    ).map((scope) => ({
       scope,
       count: queriedSkills.value.filter((skill) => scope === "all" || skill.scope === scope).length,
     })),
@@ -74,14 +82,18 @@ export function useSkills() {
     // page's output-style select, which lists skills by name.
     const category = layout.settingsCategory;
     if ((category !== "skills" && category !== "agent") || skillBusy.value) return;
+    const owner = skillOwner.value;
     skillBusy.value = true;
     skillError.value = "";
     try {
-      skills.value = await session.control<RuntimeSkill[]>({ action: "getSkills", reload });
+      const result = await control({ action: "getSkills", reload });
+      if (!Array.isArray(result) || !result.every(isRuntimeSkill)) throw new Error("Invalid skills response");
+      if (owner === skillOwner.value) skills.value = result;
     } catch (error) {
       skillError.value = error instanceof Error ? error.message : String(error);
     } finally {
       skillBusy.value = false;
+      if (owner !== skillOwner.value) void loadSkills(reload);
     }
   }
 
@@ -101,7 +113,8 @@ export function useSkills() {
     skillActionPath.value = skill.path;
     skillError.value = "";
     try {
-      const document = await session.control<RuntimeSkillDocument>({ action: "getSkill", path: skill.path });
+      const document = await control({ action: "getSkill", path: skill.path });
+      if (!isRuntimeSkillDocument(document)) throw new Error("Invalid skill document response");
       // Read-only skills (bundled, packaged) open the same sheet as a viewer.
       skillEditor.value = {
         document,
@@ -129,14 +142,13 @@ export function useSkills() {
     notice.showNotice(t(created ? "settings.skillCreated" : "settings.skillSaved"));
   }
 
-  // The frontmatter toggle is Pi's own "manual only" flag: the model stops
-  // auto-loading the skill while /skill:name keeps working.
+  // Invocation preferences change this role's catalog without rewriting the shared skill.
   async function toggleManualOnly(skill: RuntimeSkill) {
     if (skillActionPath.value) return;
     skillActionPath.value = skill.path;
     skillError.value = "";
     try {
-      await session.control({
+      await control({
         action: "setSkillManualOnly",
         path: skill.path,
         manualOnly: !skill.disableModelInvocation,
@@ -162,7 +174,7 @@ export function useSkills() {
     skillActionPath.value = skill.path;
     skillError.value = "";
     try {
-      await session.control({ action: "deleteSkill", path: skill.path });
+      await control({ action: "deleteSkill", path: skill.path });
       await loadSkills();
       notice.showNotice(t("settings.skillDeleted", { name: skill.name }));
     } catch (error) {
@@ -182,7 +194,7 @@ export function useSkills() {
     try {
       const name = slugifySkillName(file.name.replace(/\.md$/i, "")) || "imported-skill";
       const scope = skillWriteScope();
-      await session.control({ action: "importSkill", scope, name, content: await file.text() });
+      await control({ action: "importSkill", scope, name, content: await file.text() });
       if (skillScope.value !== "all" && skillScope.value !== scope) skillScope.value = scope;
       await loadSkills();
       notice.showNotice(t("settings.skillImported", { name }));
@@ -193,7 +205,15 @@ export function useSkills() {
     }
   }
 
+  watch(skillOwner, async () => {
+    skillEditor.value = undefined;
+    skillScope.value = "all";
+    skills.value = [];
+    await loadSkills();
+  });
+
   return {
+    skillOwner,
     skills,
     skillQuery,
     skillScope,

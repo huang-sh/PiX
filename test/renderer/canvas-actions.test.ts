@@ -249,8 +249,8 @@ it("keeps mutation receipts small and loads catalogs only on request", async () 
 it("rejects additional roots through compose and send without submitting work", async () => {
   const { execute } = await setup();
   for (const action of ["compose", "send"] as const) {
-    await expect(execute({ action, text: "another root" })).rejects.toThrow("canvas_new_session");
-    await expect(execute({ action, nodeId: null, text: "another root" })).rejects.toThrow("canvas_new_session");
+    await expect(execute({ action, text: "another root" })).rejects.toThrow("already has a root");
+    await expect(execute({ action, nodeId: null, text: "another root" })).rejects.toThrow("already has a root");
   }
   expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "promptAt" }));
 });

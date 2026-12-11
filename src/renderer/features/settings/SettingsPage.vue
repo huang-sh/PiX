@@ -63,7 +63,7 @@ const inspectorFocus = createInspectorFocus();
 const skillCtx = useSkills();
 const outputStyleSkills = computed(() =>
   skillCtx.skills.value
-    .filter((skill) => skill.outputStyle && !skill.disableModelInvocation)
+    .filter((skill) => skillCtx.skillOwner.value === "canvas" && skill.outputStyle && !skill.disableModelInvocation)
     .map((skill) => skill.name),
 );
 const draftCtx = useSettingsDraft(outputStyleSkills);
@@ -240,7 +240,9 @@ watch(
     modelCtx.editingProvider.value = "";
     skillCtx.skillEditor.value = undefined;
     void modelCtx.loadRuntime();
-    void skillCtx.loadSkills();
+    if (layout.settingsCategory === "agent" && skillCtx.skillOwner.value !== "canvas")
+      skillCtx.skillOwner.value = "canvas";
+    else void skillCtx.loadSkills();
     void extensionCtx.loadExtensions();
   },
   { immediate: true },

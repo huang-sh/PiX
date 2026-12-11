@@ -188,7 +188,6 @@ export class PixieTasks {
   private hosts = new Set<PixieTaskHost>();
   private admissions = new Set<string>();
   private polling?: Promise<void>;
-  private persistenceError?: Error;
 
   /** Set when the saved journal could not be read and was quarantined instead. */
   readonly loadError?: Error;
@@ -296,26 +295,20 @@ export class PixieTasks {
       throw new Error("The delegated project's session is unavailable; reopen or reconnect it to resume tracking");
     return host;
   }
-  private save(canvases = this.canvases) {
-    if (this.persistenceError) throw this.persistenceError;
-    try {
-      mkdirSync(dirname(this.file), { recursive: true });
-      durableWrite(
-        this.file,
-        JSON.stringify({
-          version: 1,
-          tasks: [...this.tasks.values()],
-          receipts: [...this.receipts],
-          ...(canvases.size ? { canvases: [...canvases] } : {}),
-        }) + "\n",
-      );
-    } catch (error) {
-      // Never admit work or acknowledge an event using memory that failed to persist.
-      this.persistenceError = new Error(
-        `Pixie task persistence failed; restart after resolving the storage error: ${String(error)}`,
-      );
-      throw this.persistenceError;
-    }
+  private save({ tasks = this.tasks, receipts = this.receipts, canvases = this.canvases } = {}) {
+    mkdirSync(dirname(this.file), { recursive: true });
+    durableWrite(
+      this.file,
+      JSON.stringify({
+        version: 1,
+        tasks: [...tasks.values()],
+        receipts: [...receipts],
+        ...(canvases.size ? { canvases: [...canvases] } : {}),
+      }) + "\n",
+    );
+    this.tasks = tasks;
+    this.receipts = receipts;
+    this.canvases = canvases;
   }
   list() {
     return structuredClone([...this.tasks.values()]);
@@ -367,8 +360,7 @@ export class PixieTasks {
     if (this.ownsCanvas(conversation, destination.projectId, destination.sessionPath)) return;
     const canvases = new Map(this.canvases);
     canvases.set(conversation, [destination, ...(canvases.get(conversation) ?? [])]);
-    this.save(canvases);
-    this.canvases = canvases;
+    this.save({ canvases });
   }
 
   destination(id: string, conversation: string): DelegationDestination | undefined {
@@ -424,13 +416,11 @@ export class PixieTasks {
     for (const [id, task] of this.tasks) if (task.source.sessionId === conversation) this.tasks.delete(id);
     const canvases = new Map(this.canvases);
     canvases.delete(conversation);
-    this.save(canvases);
-    this.canvases = canvases;
+    this.save({ canvases });
     this.onChanged?.(conversation);
   }
 
   async delegate(command: CanvasCommand, source: PixieTaskSource, target: PixieTaskTarget, parentTaskId?: string) {
-    if (this.persistenceError) throw this.persistenceError;
     if (!command.text?.trim() || !command.acceptance?.trim())
       throw new Error("Delegation requires text and acceptance checks");
     if (command.nodeId === undefined) throw new Error("Specify the parent nodeId (null for a root)");
@@ -458,7 +448,7 @@ export class PixieTasks {
       (snapshot.projection.nodes.length || snapshot.graph.runs.some((run) => run.status === "running"))
     )
       throw new Error(
-        "This session already has a root or a running prompt. For independent work, call canvas_new_session first; for a continuation, specify its parent nodeId.",
+        "This session already has a root or a running prompt. Context alone does not select a parent: provide a relevant settled nodeId to continue or fork, or use a tracked taskId. Choose a new root only when prior context is not useful or the user requests one.",
       );
     if (command.nodeId !== null) {
       const parent = snapshot.projection.nodes.find((node) => node.id === command.nodeId);
@@ -493,8 +483,8 @@ export class PixieTasks {
       createdAt: now,
       updatedAt: now,
     };
-    this.tasks.set(id, task);
-    this.save(); // Persist intent before admission: an ambiguous failure must never blindly resubmit.
+    // Persist intent before admission: an ambiguous failure must never blindly resubmit.
+    this.save({ tasks: new Map(this.tasks).set(id, task) });
     this.admissions.add(id);
     try {
       this.onChanged?.(source.sessionId);
@@ -813,7 +803,6 @@ export class PixieTasks {
     return { task, ancestors: this.ancestors(id), output };
   }
   async control(command: CanvasCommand, source: PixieTaskSource) {
-    if (this.persistenceError) throw this.persistenceError;
     const task = this.get(command.taskId!);
     if (task.state === "cancelled" && command.action !== "stop") throw new Error("This delegation was cancelled");
     const key = createHash("sha256")
@@ -846,8 +835,7 @@ export class PixieTasks {
         throw new Error("The delegated run is unavailable; reconnect its execution host to control it");
       throw new Error("The delegated run has ended; delegate a continuation instead");
     }
-    this.receipts.set(key, "started");
-    this.save();
+    this.save({ receipts: new Map(this.receipts).set(key, "started") });
     const input: AgentControl =
       command.action === "stop"
         ? { action: "branchAbort", branchId: run.branchId, runId: run.runId }
