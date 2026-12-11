@@ -3,8 +3,17 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -807,6 +816,68 @@ for (const work of [{ terminals: 1 }, { remoteConnections: 1 }])
       }
     });
   });
+
+for (const installer of [false, true])
+  test(`a startup lock from before reboot cannot be kept alive by a reused PID (installer=${installer})`, async () => {
+    await profile(async (file) => {
+      const lock = join(file, "../starting");
+      mkdirSync(lock);
+      writeFileSync(join(lock, "pid"), String(process.pid));
+      if (installer) writeFileSync(join(lock, "installer"), "12345678-1234-1234-1234-123456789abc");
+      const previousBoot = new Date(Date.now() - (uptime() + 60) * 1000);
+      utimesSync(lock, previousBoot, previousBoot);
+      assert.equal(localHostInstallInProgress(), false);
+      const client = await connectLocalHost(null, { signal: AbortSignal.timeout(3000) });
+      try {
+        assert.equal(client.connected, true);
+        assert.equal(existsSync(lock), false);
+      } finally {
+        await client.close();
+      }
+    });
+  });
+
+test("a live startup owner from this boot keeps its lock even after the startup timeout", async () => {
+  await profile(async (file) => {
+    const lock = join(file, "../starting");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "pid"), String(process.pid));
+    writeFileSync(join(lock, "installer"), "12345678-1234-1234-1234-123456789abc");
+    const earlier = new Date(Date.now() - Math.min(60, uptime() / 2) * 1000);
+    utimesSync(lock, earlier, earlier);
+    assert.equal(localHostInstallInProgress(), true);
+    await assert.rejects(connectLocalHost(null, { signal: AbortSignal.timeout(100) }), { name: "TimeoutError" });
+    assert.equal(existsSync(lock), true);
+    assert.equal(existsSync(file), false);
+  });
+});
+
+test("a forward clock correction cannot invalidate a live installer's startup lock", async (t) => {
+  await profile(async (file) => {
+    const lock = join(file, "../starting");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "pid"), String(process.pid));
+    writeFileSync(join(lock, "installer"), "12345678-1234-1234-1234-123456789abc");
+    const corrected = Date.now() + (uptime() + 60) * 1000;
+    t.mock.method(Date, "now", () => corrected);
+    assert.equal(localHostInstallInProgress(), true);
+    await assert.rejects(connectLocalHost(null, { signal: AbortSignal.timeout(100) }), { name: "TimeoutError" });
+    assert.equal(existsSync(lock), true);
+    assert.equal(existsSync(file), false);
+  });
+});
+
+test("an unpublished startup PID keeps its grace period", async () => {
+  await profile(async (file) => {
+    const lock = join(file, "../starting");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "pid"), "");
+    await assert.rejects(connectLocalHost(null, { signal: AbortSignal.timeout(100) }), { name: "TimeoutError" });
+    assert.equal(existsSync(lock), true);
+    assert.equal(readFileSync(join(lock, "pid"), "utf8"), "");
+    assert.equal(existsSync(file), false);
+  });
+});
 
 test("native installer reservations outlive the helper and only their own receipt releases them", async () => {
   await profile(async (file) => {

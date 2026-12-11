@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chownSync,
   existsSync,
@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { uptime } from "node:os";
 import { fileURLToPath } from "node:url";
 import type WebSocket from "ws";
 import { pixHome } from "../core/paths.js";
@@ -37,11 +38,53 @@ class StaleHostAddress extends Error {}
 class OutdatedHost extends Error {}
 class StoppingHost extends Error {}
 function alive(pid: number) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/** PID existence alone cannot identify an owner after a system restart. */
+function startupOwnerAlive(lock: string, pid: number) {
+  if (!alive(pid)) return false;
+  const original = statSync(lock);
+  try {
+    if (Date.now() - original.mtimeMs <= (uptime() + 2) * 1000) return true;
+    // A clock correction also moves the inferred boot time. Confirm PID reuse
+    // against the OS process creation time before removing a live owner's lock.
+    const windows = process.platform === "win32";
+    const output = execFileSync(
+      windows ? "powershell.exe" : "ps",
+      windows
+        ? [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
+          ]
+        : ["-p", String(pid), "-o", "lstart="],
+      {
+        encoding: "utf8",
+        timeout: 1500,
+        windowsHide: true,
+        env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    const started = Date.parse(output.trim() + (windows ? "" : " UTC"));
+    if (!Number.isFinite(started) || started <= original.mtimeMs + 1000) return true;
+    const current = statSync(lock);
+    return (
+      current.dev !== original.dev ||
+      current.ino !== original.ino ||
+      current.mtimeMs !== original.mtimeMs ||
+      Number(readFileSync(join(lock, "pid"), "utf8")) !== pid
+    );
+  } catch {
+    return true;
   }
 }
 function readAddress(): HostAddress | undefined {
@@ -480,7 +523,7 @@ export function localHostInstallInProgress() {
   try {
     const pid = Number(readFileSync(join(lock, "pid"), "utf8"));
     const token = readFileSync(join(lock, "installer"), "utf8");
-    return pid > 0 && Number.isInteger(pid) && /^[\da-f-]{36}$/i.test(token) && alive(pid) && !readAddress();
+    return /^[\da-f-]{36}$/i.test(token) && startupOwnerAlive(lock, pid) && !readAddress();
   } catch {
     return false;
   }
@@ -562,7 +605,8 @@ async function withStartupLock<T>(
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
         const pid = Number(readFileSync(join(lock, "pid"), "utf8"));
-        if (!alive(pid)) rmSync(lock, { recursive: true, force: true });
+        if (!Number.isInteger(pid) || pid <= 0) throw new Error("PiX startup owner is not yet published");
+        if (!startupOwnerAlive(lock, pid)) rmSync(lock, { recursive: true, force: true });
       } catch {
         try {
           if (Date.now() - statSync(lock).mtimeMs > 35_000) rmSync(lock, { recursive: true, force: true });
