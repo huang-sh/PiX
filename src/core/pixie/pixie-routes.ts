@@ -57,18 +57,19 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
       view.pool
         .slot(projectId(target.project))!
         .client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session),
-    prepare: async (target) => {
+    prepare: async (target, nodeId) => {
       const client = view.pool.slot(projectId(target.project))?.client;
       if (!client?.connected) throw new Error("Remote task host is disconnected");
+      const input = nodeId ? { nodeId } : undefined;
       const current = await client.request<SessionSnapshot | undefined>(
         "session.snapshot",
-        undefined,
+        input,
         undefined,
         target.session,
       );
       if (current?.runtime.available && current.graph) return current;
       const { path } = await client.request<{ path: string }>("session.prepare", { path: target.session });
-      return client.request<SessionSnapshot>("session.snapshot", undefined, undefined, path);
+      return client.request<SessionSnapshot>("session.snapshot", input, undefined, path);
     },
     requestStatus: (target) => {
       const client = view.pool.slot(projectId(target.project))?.client;

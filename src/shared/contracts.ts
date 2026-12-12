@@ -725,7 +725,11 @@ export const desktopRoutes = {
     session: str(v.session, "session"),
     query: str(v.query, "query"),
   })),
-  "session.snapshot": remoteRoute<undefined, SessionSnapshot | undefined>()("forward", "app", empty),
+  "session.snapshot": remoteRoute<{ nodeId?: string } | undefined, SessionSnapshot | undefined>()(
+    "forward",
+    "app",
+    (v) => ({ ...(v.nodeId === undefined ? {} : { nodeId: str(v.nodeId, "nodeId") }) }),
+  ),
   "session.stop": remoteRoute<{ path: string; projectId?: string }, { stopped: boolean }>()("host", "app", (v) => ({
     path: str(v.path, "path"),
     ...(v.projectId === undefined ? {} : { projectId: str(v.projectId, "projectId") }),

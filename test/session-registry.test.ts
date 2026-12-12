@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -459,7 +459,7 @@ function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
   };
 }
 
-test("Pixie delegates to a cold branch on the first attempt", async (t) => {
+function coldBranchSession(t: TestContext) {
   const ws = workspace();
   const host = new HostContext(platform);
   const controller = new MainController(ws, platform, host);
@@ -473,7 +473,7 @@ test("Pixie delegates to a cold branch on the first attempt", async (t) => {
   host.createSessionRuntime = (entry) => {
     const runtime = create(entry);
     runtime["lazyBranchBytes"] = 0;
-    runtime.setConversationArchiveEnabled(false);
+    runtime.getConversationArchiveEnabled = () => false;
     return runtime;
   };
   const graph = new GraphFiles(join(controller.files.dir!, "cold.jsonl"));
@@ -513,9 +513,29 @@ test("Pixie delegates to a cold branch on the first attempt", async (t) => {
   } finally {
     graph.release();
   }
-  const session = graph.main;
+  return { controller, session: graph.main, faux };
+}
+
+test("a targeted snapshot publishes the requested branch once and leaves its sibling lazy", async (t) => {
+  const { controller, session } = coldBranchSession(t);
+  await controller.invoke("session.open", { path: session });
+  const revisions: number[] = [];
+  controller.onEvent((event) => {
+    if (event.type === "sessions" && event.payload.current?.graph) revisions.push(event.payload.current.graph.revision);
+  });
+  const nodeId = "turn:target:question";
+  const result = (await controller.invoke("session.snapshot", { nodeId }, session)) as SessionSnapshot;
+  assert.deepEqual(
+    result.projection.nodes.map((node) => node.id),
+    ["turn:root", nodeId],
+  );
+  assert.deepEqual(revisions, [result.graph!.revision]);
+});
+
+test("Pixie delegates to a cold branch on the first attempt", async (t) => {
+  const { controller, session, faux } = coldBranchSession(t);
   await controller.invoke("session.prepare", { path: session });
-  const runtime = host.registry.entry(session)!.runtime!;
+  const runtime = controller.host.registry.entry(session)!.runtime!;
   assert.deepEqual(
     runtime.snapshot().projection.nodes.map((n) => n.id),
     ["turn:root"],

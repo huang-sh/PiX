@@ -92,7 +92,7 @@ test("a connected remote project serves delegation, control and reads over the p
       if (route === "session.snapshot") {
         if (cold) return;
         const request = parseRoute("session.snapshot", input);
-        if ("nodeId" in request.input && request.input.nodeId === "turn:history:u") {
+        if (request.input.nodeId === "turn:history:u") {
           const entries = current.entries.map((e) => ({
             ...e,
             id: "history:" + e.id,
@@ -160,7 +160,7 @@ test("a connected remote project serves delegation, control and reads over the p
     target,
   );
   assert.equal(task.state, "running", "admission observed the remote run");
-  assert.deepEqual(requests[0], { route: "session.snapshot", input: undefined, session: target.session });
+  assert.deepEqual(requests[0], { route: "session.snapshot", input: { nodeId: "turn:u" }, session: target.session });
   const prompt = requests.at(-1)!;
   assert.equal(prompt.route, "agent.control");
   assert.equal(prompt.session, target.session);

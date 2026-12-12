@@ -74,12 +74,12 @@ export class HostContext {
     pixie.registerTaskHost({
       available: (target) => !target.project.remote,
       snapshot: async (target) => this.taskRuntime(target.project, target.session)?.snapshot(),
-      prepare: async (target) => {
+      prepare: async (target, nodeId) => {
         const entry = this.registry.entry(target.session);
         if (entry && projectId(entry.project) === projectId(target.project))
-          return this.registry.openBackground(target.project, entry.dir ?? dirname(entry.path), entry.path);
+          return this.registry.openBackground(target.project, entry.dir ?? dirname(entry.path), entry.path, nodeId);
         const path = await this.taskSessionPath(target.project, target.session);
-        return this.registry.openBackground(target.project, dirname(path), path);
+        return this.registry.openBackground(target.project, dirname(path), path, nodeId);
       },
       requestStatus: (target) => (requestId) => this.taskRequestStatus(target.project, target.session, requestId),
       control: async (target, input) => {

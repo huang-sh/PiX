@@ -224,10 +224,10 @@ export class GraphRuntime {
       [...this.workers.values()].some((worker) => worker.work),
     );
   }
-  private notify() {
+  private notify(current?: SessionSnapshot) {
     if (!this.main.runtime && !this.lastMain && !this.deletionRecovery) return;
     try {
-      this.emit({ type: "sessions", payload: { current: this.snapshot() } });
+      this.emit({ type: "sessions", payload: { current: current ?? this.snapshot() } });
     } catch (e) {
       debugLog("graph-runtime: notify emit", e);
     }
@@ -369,7 +369,8 @@ export class GraphRuntime {
   }
   /** Reads an idle branch transcript once, on demand. Running branches get
    * their snapshot from their own event stream; a failed read never retries. */
-  private hydrate(record: BranchRecord, silent = false) {
+  private hydrate(record: BranchRecord | undefined, silent = false) {
+    if (!record) return false;
     const worker = this.workers.get(record.id),
       graph = this.graph;
     if (
@@ -381,7 +382,7 @@ export class GraphRuntime {
       !graph ||
       graph.records.get(record.id) !== record
     )
-      return;
+      return false;
     try {
       worker.snapshot = this.fileSnapshot(record, graph.readBranch(record));
     } catch (error) {
@@ -389,6 +390,7 @@ export class GraphRuntime {
       record.error = String(error);
     }
     if (!silent) this.notify();
+    return true;
   }
   /** Fills in lazy branch transcripts one at a time, yielding between reads. */
   private async hydrateBranches(graph: GraphFiles) {
@@ -502,6 +504,10 @@ export class GraphRuntime {
     const cached = this.graph ? this.snapshotCache.fullHistory() : [];
     return cached.length ? cached : this.main.fullEntries();
   }
+  private entryOwner(entryId: string) {
+    const separator = entryId.indexOf(":");
+    return separator > 0 ? this.graph?.records.get(entryId.slice(0, separator)) : undefined;
+  }
   branchWindow(leafId: string | null, limit: number, byteLimit = SNAPSHOT_WINDOW_BYTES) {
     // Branch transcripts arrive lazily; the merged canonical entries carry both
     // the live branch's turns and the ones forked into their own files.
@@ -511,11 +517,7 @@ export class GraphRuntime {
     // including an ancestor of an already-visible child branch.
     while (!page.hasEarlier && !this.stopping) {
       const missing = page.entries.length ? page.entries[0]!.parentId : leafId;
-      if (!missing || this.snapshotCache.entriesById.has(missing)) break;
-      const record = this.graph.records.get(missing.slice(0, missing.indexOf(":")));
-      const worker = record && this.workers.get(record.id);
-      if (!record || !worker || worker.snapshot || worker.work || worker.loadFailed) break;
-      this.hydrate(record);
+      if (!missing || this.snapshotCache.entriesById.has(missing) || !this.hydrate(this.entryOwner(missing))) break;
       page = windowEntries(this.historyEntries(), leafId, limit, byteLimit);
     }
     return { ...page, session: this.graph.main, epoch: this.epoch };
@@ -525,7 +527,7 @@ export class GraphRuntime {
   }
   resolveEntryPath(entryId: string, path: string): string {
     if (!this.entryById(entryId)) throw new Error("The source session entry is unavailable");
-    const owner = this.graph?.records.get(entryId.slice(0, entryId.indexOf(":")));
+    const owner = this.entryOwner(entryId);
     const cwd = typeof owner?.header.cwd === "string" ? owner.header.cwd : this.main.cwd;
     if (!cwd) throw new Error("The source working directory is unavailable");
     return resolve(cwd, path);
@@ -601,7 +603,7 @@ export class GraphRuntime {
   promptRecall(): string[] {
     return promptRecall(this.historyEntries());
   }
-  snapshot(): SessionSnapshot {
+  snapshot(nodeId?: string | null): SessionSnapshot {
     if (this.deletionRecovery) {
       const snapshot = this.deletionRecovery.snapshot;
       return { ...snapshot, graph: { ...snapshot.graph!, revision: ++this.revision } };
@@ -609,6 +611,7 @@ export class GraphRuntime {
     const main = this.main.runtime ? this.main.snapshot() : this.lastMain;
     if (!main || !this.graph) return main ?? this.main.snapshot();
     this.lastMain = main;
+    const branchChanged = nodeId && this.hydrate(this.entryOwner(userEntryOf(nodeId)), true);
     this.snapshotCache.update(this.graph, main, this.workers, (id) => this.fullEntriesOf(id, main));
     const entries = this.snapshotCache.entriesById;
     const runs: NonNullable<SessionSnapshot["graph"]>["runs"] = [];
@@ -710,7 +713,7 @@ export class GraphRuntime {
           }),
         }
       : projection;
-    return {
+    const current = {
       ...main,
       runtime: this.writeFailure ? { ...main.runtime, available: false } : main.runtime,
       entries: values,
@@ -725,6 +728,8 @@ export class GraphRuntime {
         recoveredInputs: [...this.graph.recoveredInputs],
       },
     };
+    if (branchChanged) this.notify(current);
+    return current;
   }
   control(input: AgentControl): Promise<unknown> {
     if (input.action === "abortConversationArchive") {
@@ -1067,7 +1072,7 @@ export class GraphRuntime {
       this.persist(() => graph.saveRequest({ requestId: input.requestId, state: "rejected", result: { error } }));
       throw new PromptAdmissionRejected(error);
     };
-    const snapshot = this.snapshot();
+    const snapshot = this.snapshot(input.nodeId);
     if (
       input.requireEmptySession &&
       (snapshot.projection.nodes.length || snapshot.graph?.runs.some((run) => run.status === "running"))
@@ -1150,11 +1155,6 @@ export class GraphRuntime {
       return this.snapshot();
     }
     const parentId = node?.branchId ?? "main";
-    // Forking through an unhydrated branch loads its transcript first.
-    if (parentId !== "main") {
-      const source = graph.records.get(parentId);
-      if (source) this.hydrate(source);
-    }
     const parent = parentId === "main" ? root : this.workers.get(parentId)?.snapshot;
     if (!parent) return rejectAdmission("Branch source is unavailable");
     const parentRecord = graph.records.get(parentId);
