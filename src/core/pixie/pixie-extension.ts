@@ -1,4 +1,4 @@
-import type { ExtensionAPI, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, SessionEntry, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { coreDir } from "../paths.js";
 import {
@@ -76,12 +76,23 @@ const completionInstructions =
   "Reuse applicable instructions already present in context. Use read for missing or changed instructions, including instructions lost after compaction. If the task activated poteto-mode, follow its active playbook's completion steps. For other work, follow the applicable skill instructions. " +
   "Use taskId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
 
+function historyHandoff(turn: SessionEntry[]): "saved" | "failed" | "skipped" {
+  let attempted = false;
+  for (const entry of turn) {
+    if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "write") continue;
+    attempted = true;
+    // During completion the only permitted write creates a private checkpoint.
+    if (!entry.message.isError) return "saved";
+  }
+  return attempted ? "failed" : "skipped";
+}
+
 export default function pixieCanvasExtension(pi: ExtensionAPI, history = false) {
   // One completion turn may cover several returns to the same original request.
   let activeEvents: string[] | undefined;
   const instructions = history
     ? completionInstructions.trimEnd() +
-      " On this turn write is restricted to one new history/<topic-outcome>.md beside MEMORY.md for a verified, reusable branch outcome. Start with '# [verified] ' and the topic and result in up to 96 characters. Include rejected paths, caveats, exact sessionId or sessionPath and nodeId. The index is automatic. Skip ongoing or routine work and respect read-only requests.\n"
+      " For a substantial, verified branch outcome worth reusing, you must use write to save one new history/<topic-outcome>.md beside MEMORY.md before answering, even for a short reply. Start with '# [verified] ' and the topic and result in up to 96 characters. Include rejected paths, caveats, the exact sessionId or sessionPath and nodeId. PiX updates the index automatically. Never write the index yourself. Skip ongoing or routine work and honor read-only or no-memory requests. Only say you saved the handoff if write succeeded.\n"
     : completionInstructions;
   const onHostMessage = (value: unknown) => {
     const event = value as { type?: string; id?: string; content?: string; events?: string[] } | null;
@@ -132,9 +143,8 @@ export default function pixieCanvasExtension(pi: ExtensionAPI, history = false) 
       .reverse()
       .find((e) => e.type === "custom_message" && e.customType === "pixie.task-result");
     if (!input) return;
-    const replies = branch
-      .slice(branch.indexOf(input) + 1)
-      .flatMap((e) => (e.type === "message" && e.message.role === "assistant" ? [e.message] : []));
+    const turn = branch.slice(branch.indexOf(input) + 1);
+    const replies = turn.flatMap((e) => (e.type === "message" && e.message.role === "assistant" ? [e.message] : []));
     const completed =
       event.outcome === "completed" &&
       replies.length > 0 &&
@@ -161,6 +171,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI, history = false) 
         customType: "pixie.task-delivered",
         data: {
           events: activeEvents,
+          ...(history ? { handoff: historyHandoff(turn) } : {}),
           calls: replies.length,
           tokens: replies.reduce((sum, reply) => sum + reply.usage.totalTokens, 0),
         },

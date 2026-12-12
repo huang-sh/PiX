@@ -1622,6 +1622,7 @@ test(
       }
       if(text.includes("Delegated task results for this conversation.")){
         const { path } = JSON.parse(text.split("\\n").at(-1));
+        if (!path) return fauxAssistantMessage("Routine update.");
         const writes=[fauxToolCall("write", {path,content:"# [verified] Cookie fallback works\\nChecked turn:branch:ab12"})];
         if(path.endsWith("cookie-fallback.md")) writes.push(fauxToolCall("write",{path:path.replace("cookie-fallback.md","extra.md"),content:"duplicate"}));
         return fauxAssistantMessage(writes, { stopReason:"toolUse" });
@@ -1660,7 +1661,7 @@ test(
     await f.start();
     await run({ type: "prompt", message: "Hello" });
     const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
-    const completion = (path: string, id: string) =>
+    const completion = (path: string | undefined, id: string) =>
       run({ type: "pixie.task.event", events: [id], content: JSON.stringify({ path }) });
     await completion(join(project, "hijack.md"), "task:1");
     assert.equal(existsSync(join(project, "hijack.md")), false);
@@ -1670,9 +1671,23 @@ test(
     await completion(path, "task:2");
     assert.equal(readFileSync(path, "utf8"), "# [verified] Cookie fallback works\nChecked turn:branch:ab12");
     assert.equal(existsSync(join(history, "extra.md")), false);
+    await completion(undefined, "task:3");
     await run({ type: "prompt", message: "read " + join(history, "index.md") });
     await run({ type: "prompt", message: "read " + path });
     const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    const receipts = entries.flatMap((entry) =>
+      entry.type === "custom" && entry.customType === "pixie.task-delivered"
+        ? [entry.data as { events: string[]; handoff: string }]
+        : [],
+    );
+    assert.deepEqual(
+      receipts.map(({ events, handoff }) => [events, handoff]),
+      [
+        [["task:1"], "failed"],
+        [["task:2"], "saved"],
+        [["task:3"], "skipped"],
+      ],
+    );
     const results = entries.flatMap((entry) =>
       entry.type === "message" && entry.message.role === "toolResult" ? [entry.message] : [],
     );
