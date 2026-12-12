@@ -1722,3 +1722,94 @@ test(
     assert.equal(readFileSync(brief, "utf8"), "Current decision");
   },
 );
+
+test(
+  "private history navigation is scoped to successful index reads in a single question",
+  { timeout: 45000 },
+  async (t) => {
+    let project: string, workspace: string;
+    const f = fixture(
+      t,
+      {},
+      `
+      let step = 0;
+      faux.setResponses(
+        Array.from({ length: 8 }, () => (context) => {
+          const prompt = getCurrentSystemPrompt(context.messages);
+          const index = JSON.parse(prompt.match(/("[^"]*history[^"]*index.md")/)[1]);
+          const recent = context.messages.slice(-2);
+          const text = JSON.stringify(recent);
+          const hint = text.includes("Private history navigation.");
+          const read = (offset, limit) =>
+            fauxAssistantMessage(fauxToolCall("read", { path: index, offset, limit }), { stopReason: "toolUse" });
+          switch (step++) {
+            case 0:
+            case 4:
+              if (hint || text.includes("LOT-9") || prompt.includes("LOT-9")) throw new Error("Leaked navigation");
+              return read(1, 12);
+            case 1:
+              if (
+                !hint ||
+                !text.includes("offset 25") ||
+                text.includes("25, 26") ||
+                text.includes("offset 26") ||
+                text.includes("LOT-9")
+              )
+                throw new Error("Missing targeted hint");
+              return read(25, 1);
+            case 2:
+              if (!text.includes("LOT-9") || text.includes("offset 25") || !text.includes("offset 26"))
+                throw new Error("Repeated hint");
+              return read(13, 12);
+            case 3:
+              return fauxAssistantMessage(
+                hint && text.includes("Stop paging this index") ? "Budget reached" : "No budget",
+              );
+            case 5:
+              return fauxAssistantMessage(hint && text.includes("No further strong") ? "No match" : "Stale lookup");
+          }
+          return fauxAssistantMessage("Unexpected call");
+        }),
+      );
+    `,
+      {
+        projectContext: async () => ({
+          cwd: project,
+          host: "local",
+          memory: pixieProjectMemory([], false, false, await readPixieNotes(project, workspace)),
+        }),
+      },
+    );
+    workspace = f.cwd;
+    project = join(f.home, "example");
+    mkdirSync(project);
+    const history = join(pixieNotesDirectory(project, workspace), "history");
+    mkdirSync(history, { recursive: true });
+    writeFileSync(
+      join(history, "index.md"),
+      "export.md [verified] 开启导出\n".repeat(24) +
+        "stock.md [verified] 仓库货架盘点 LOT-9\nestimate.md [tentative] 仓库货架盘点 LOT-0\n",
+    );
+    await f.start();
+    for (const message of ["仓库货架盘点批次？", "海运码头报关清单？"]) {
+      const settled = new Promise<void>((resolve) => {
+        const off = f.rpc.onEvent((event) => {
+          if (event.type === "agent_settled") {
+            off();
+            resolve();
+          }
+        });
+      });
+      await f.rpc.request({ type: "prompt", message });
+      await settled;
+    }
+    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    assert.doesNotMatch(JSON.stringify(entries), /Private history navigation|pixie\.history-navigation/);
+    const replies = entries.flatMap((e) =>
+      e.type === "message" && e.message.role === "assistant"
+        ? e.message.content.flatMap((p) => (p.type === "text" ? [p.text] : []))
+        : [],
+    );
+    assert.deepEqual(replies, ["Budget reached", "No match"]);
+  },
+);

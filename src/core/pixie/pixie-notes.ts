@@ -15,7 +15,12 @@ import {
 import { lstat, open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { MAX_PIXIE_NOTES_BYTES, type PixieNotes } from "../../shared/pixie-prompt.js";
+import {
+  HISTORY_LOOKUP_READS,
+  HISTORY_PAGE_LINES,
+  MAX_PIXIE_NOTES_BYTES,
+  type PixieNotes,
+} from "../../shared/pixie-prompt.js";
 import { durableWrite } from "../durable-write.js";
 import { canonicalPath, pixieWorkspace } from "../paths.js";
 
@@ -37,6 +42,7 @@ function historyFilename(name: string) {
 
 const MAX_CHECKPOINT_BYTES = 4096;
 const MAX_HEADER_BYTES = 768;
+const MAX_NAVIGATION_BYTES = 2 * 1024 * 1024;
 
 type HistoryHeader = { kind: "verified"; claim: string; supersedes?: string } | { kind: "tentative"; claim: string };
 
@@ -148,6 +154,47 @@ function updatedIndex(history: string, previous: string | undefined, name: strin
     rows.push(name + suffix + "\n");
   }
   return superseded.concat(pending, verified).reverse().join("");
+}
+
+/** Return line numbers only. The agent still has to open and check each candidate. */
+export function pixieHistoryOffsets(directory: string, question: string): number[] | undefined {
+  const history = join(directory, "history");
+  const path = join(history, "index.md");
+  const projects = dirname(directory);
+  try {
+    for (const parent of [dirname(projects), projects, directory, history])
+      if (!lstatSync(parent).isDirectory()) return;
+    const file = lstatSync(path);
+    if (!file.isFile() || file.size > MAX_NAVIGATION_BYTES) return;
+    const text = readPrefix(path, file);
+    if (!text || text.length !== file.size) return;
+    const lines = text.toString("utf8").trimEnd().split("\n");
+    if (lines.length <= HISTORY_PAGE_LINES) return;
+    const words = new Set<string>();
+    const segments = new Intl.Segmenter("zh", { granularity: "word" });
+    for (const { segment, isWordLike } of segments.segment(question.normalize("NFKC").toLowerCase())) {
+      if (isWordLike && segment.length > 1) words.add(segment);
+      if (words.size === 32) break;
+    }
+    if (!words.size) return;
+    const candidates: { offset: number; score: number; verified: boolean }[] = [];
+    for (const [i, line] of lines.entries()) {
+      if (line.includes(" [superseded]")) continue;
+      const title = line
+        .replace(/\.md(?: \[(?:verified|tentative)\])?/u, " ")
+        .normalize("NFKC")
+        .toLowerCase();
+      let score = 0;
+      // A single short word like 凭证 rarely identifies the subject of a longer question.
+      for (const word of words) if (title.includes(word)) score += word.length >= 4 ? 2 : 1;
+      if (score >= (words.size > 2 ? 2 : 1))
+        candidates.push({ offset: i + 1, score, verified: line.includes(" [verified]") });
+    }
+    candidates.sort((a, b) => b.score - a.score || Number(b.verified) - Number(a.verified));
+    return candidates.slice(0, HISTORY_LOOKUP_READS).map((c) => c.offset);
+  } catch {
+    return;
+  }
 }
 
 /** A returning Canvas task can only create a new private checkpoint. Never follow a report's paths. */

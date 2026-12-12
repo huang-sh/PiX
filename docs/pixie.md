@@ -62,7 +62,10 @@ short checkpoint. It records the goal, discarded paths, verified outcome,
 remaining uncertainty and the exact session and node address. This can happen
 during an existing completion turn or after reconstructing older work. Routine
 lookups, interim reports, read-only requests and opt-outs should skip this step.
-A notification alone never starts a model to write notes. During an automatic
+A notification alone never starts a model to write notes. For a local project
+with private notes enabled, the completion receipt tracks delivery separately
+from the handoff. A successful write records `saved`, only failed attempts
+record `failed`, and no attempt records `skipped`. During an automatic
 completion, file writing is limited to new private checkpoint files in this
 project. On interactive turns, a batch containing a history write omits edits
 and writes to this project's private brief and topics. Pixie can update
@@ -94,11 +97,18 @@ on the next save. Editing a file in place can leave the directory metadata
 unchanged. After such an edit outside PiX, delete the generated index to
 request a rebuild.
 
-Startup includes just the path to the index when it exists. For historical
-questions Pixie reads 12 lines at a time. A verified line may already answer
-the question. For details Pixie opens the matching note. It can keep paging
-if it finds only a tentative match. Rebuilding the Canvas archive leaves
-the notes in place.
+Startup includes only the path to the private history index. When Pixie
+chooses to look up a fact, it starts with 12 lines. For a longer index up to
+2 MiB, PiX then matches words from the current question against filenames
+and headlines locally. It suggests one unread line number at a time so Pixie
+can stop at a verified answer. No note bodies enter this search. Line numbers can move
+when another task saves a note, so Pixie checks the subject and status
+before using the result.
+
+The prompt budgets three index reads per question. A verified line can
+answer a simple lookup. If the title is ambiguous, Pixie can open the note
+or follow its sources to the archive. Unverified facts stay unknown.
+Rebuilding the Canvas archive leaves these notes in place.
 
 The notes live in the local Pixie profile. SSH and WSL sessions retain
 archive navigation on the project host because their file reads run there.

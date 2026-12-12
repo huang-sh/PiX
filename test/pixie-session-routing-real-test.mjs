@@ -822,7 +822,11 @@ async function testMemoryBehavior() {
     check("oneHistoryRead", (await lookup("verifiedAnswer")).length === 1);
     for (let i = 1; i <= 25; i++) await add(`export-${i}.md`, `# [verified] 第 ${i} 组导出队列完成样式检查`);
     const deep = await lookup("thirdPage");
-    check("continuedHistoryPages", deep.some((r) => r.offset === 13) && deep.some((r) => r.offset === 25));
+    const targetRow =
+      readFileSync(index, "utf8")
+        .split("\n")
+        .findIndex((row) => row.includes(batch)) + 1;
+    check("targetedHistoryRead", deep.length === 2 && deep[1].offset === targetRow && deep[1].limit === 1);
   }
   async function testAgentNotes() {
     // Give Pixie a decision in a project without an archive. Only the agent can write its notes.
