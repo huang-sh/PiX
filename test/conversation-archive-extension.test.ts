@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BackgroundArchive } from "../src/core/archive/extensions/conversation-archive.js";
+import type { ArchiveMode, ArchiveResult } from "../src/core/archive/conversation-archive-service.js";
+import { summaryUsagePath } from "../src/core/usage/summary-usage.js";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { archiveHttpFixture } from "./archive-http-fixture.js";
 import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
@@ -18,7 +20,7 @@ async function until(check: () => boolean) {
 }
 
 test(
-  "inline extension toggles immediately without reloading or interrupting agent turns",
+  "inline extension indexes without model calls and toggles manual summaries without interrupting agent turns",
   { timeout: 30000 },
   async (t) => {
     const home = mkdtempSync(join(tmpdir(), "pix-summary-extension-"));
@@ -53,7 +55,7 @@ test(
       return result;
     };
     let releaseTurn = () => {};
-    let calls = 0,
+    let hold = false,
       signal: AbortSignal | undefined,
       release!: () => void;
     const held = new Promise<void>((resolve) => {
@@ -61,8 +63,7 @@ test(
     });
     const server = await archiveHttpFixture(async (_input, current) => {
       signal = current;
-      calls++;
-      await held;
+      if (hold) await held;
       return "## Goal\nKeep each branch separate.";
     });
     server.install(agentDir);
@@ -80,13 +81,28 @@ test(
     faux.setResponses([fauxAssistantMessage("root reply")]);
     await runtime.control({ action: "prompt", text: "root question" });
     await until(() => !runtime.busy);
-    assert.equal(calls, 0, "persisted disabled setting must not summarize");
+    assert.equal(server.inputs.length, 0, "persisted disabled setting must not summarize");
     await assert.rejects(runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }), /disabled/);
 
     runtime.setConversationArchiveEnabled(true);
-    await until(() => calls === 1);
-    const active = (runtime as any).archive;
-    const activeWork = active.work;
+    const active = (runtime as any).archive as BackgroundArchive;
+    const idle = () => !active.work && !active.check && !active.dirty;
+    await until(idle);
+    assert.equal(server.inputs.length, 0);
+    assert.equal(existsSync(summaryUsagePath(cwd)), false);
+    const memory = join(cwd, ".pix", "memory");
+    const meta = readdirSync(memory, { recursive: true, encoding: "utf8" }).find(
+      (file) =>
+        file.endsWith("meta.json") &&
+        JSON.parse(readFileSync(join(memory, file), "utf8")).sessionPath === runtime.graph!.main,
+    );
+    assert.ok(meta);
+    const indexed = readFileSync(join(memory, meta), "utf8");
+    assert.equal(JSON.parse(indexed).summaryStatus, "indexed");
+    hold = true;
+    const refresh = () => runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main });
+    const cancelled = assert.rejects(refresh(), /cancel|abort/i);
+    await until(() => server.inputs.length === 1);
     assert.equal(runtime.busy, false, "a held summary never marks an agent busy");
     const originalSession = runtime.main.runtime.session;
     let turnEntered = false;
@@ -111,33 +127,71 @@ test(
     assert.equal(active.enabled, false);
     assert.equal(runtime.main.runtime.session, originalSession, "switching never reloads the SDK session");
     await until(() => signal?.aborted === true);
-    await assert.rejects(activeWork, /abort/i);
-    assert.equal(calls, 1);
-    assert.ok(
-      readdirSync(join(cwd, ".pix", "memory"), { recursive: true }).every((path) => !String(path).endsWith("index.md")),
-      "cancelled work cannot publish",
-    );
+    await cancelled;
+    assert.equal(server.inputs.length, 1);
+    assert.equal(readFileSync(join(memory, meta), "utf8"), indexed, "cancelled work cannot replace the index");
     await assert.rejects(runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main }), /disabled/);
     faux.setResponses([fauxAssistantMessage("third reply")]);
     await runtime.control({ action: "prompt", text: "continue while summaries are disabled" });
     await until(() => !runtime.busy);
-    assert.equal(calls, 1);
+    assert.equal(server.inputs.length, 1);
     release();
 
     runtime.setConversationArchiveEnabled(true);
-    await until(() => calls === 4 && !(runtime as any).archive?.work && !(runtime as any).archive?.check);
+    await until(idle);
+    assert.equal(server.inputs.length, 1, "reenabling only indexes the settled turns");
     const before = readFileSync(runtime.graph!.main, "utf8");
-    const result = (await runtime.control({ action: "archiveConversation", graphId: runtime.graph!.main })) as {
-      path: string;
-    };
+    const result = (await refresh()) as ArchiveResult;
+    assert.equal(result.execution.summaryTokens, 90);
+    assert.ok(existsSync(summaryUsagePath(cwd)));
     assert.match(readFileSync(result.path, "utf8"), /Keep each branch separate/);
     assert.equal(readFileSync(runtime.graph!.main, "utf8"), before, "summary does not mutate the source session");
-    assert.equal(calls, 4, "reenable summarizes the root, settled tail and overview; refresh reuses all three");
+    assert.equal(server.inputs.length, 4, "manual refresh summarizes the root, settled tail and overview");
+    await refresh();
+    assert.equal(server.inputs.length, 4, "unchanged summaries are reused");
     assert.deepEqual(notices, []);
   },
 );
 
-test("closing a session drains cancelled summary file work before returning", { timeout: 10000 }, async (t) => {
+test("manual requests during indexing share one subsequent summary", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const modes: ArchiveMode[] = [];
+  const background = new BackgroundArchive({
+    canRun: () => true,
+    generate: async (_signal, mode) => {
+      modes.push(mode);
+      if (mode === "index") await held;
+      return {
+        path: mode,
+        generated: mode === "index" ? 0 : 1,
+        reused: 0,
+        nodeCount: 1,
+        pendingCount: 0,
+        sourceNodeCount: 1,
+      };
+    },
+    onError: (error) => assert.fail(String(error)),
+  });
+  try {
+    background.schedule();
+    await until(() => modes.length === 1);
+    const manual = background.run();
+    assert.equal(background.run(), manual);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(modes, ["index"]);
+    release();
+    assert.equal((await manual).generated, 1);
+    assert.deepEqual(modes, ["index", "summary"]);
+  } finally {
+    release();
+    await background.dispose();
+  }
+});
+
+test("closing drains the active index and cancels a queued summary", { timeout: 10000 }, async (t) => {
   const home = mkdtempSync(join(tmpdir(), "pix-summary-close-"));
   const path = join(home, "summary");
   const lockfile = createRequire(import.meta.url)("proper-lockfile");
@@ -158,7 +212,8 @@ test("closing a session drains cancelled summary file work before returning", { 
   });
   const background = ((runtime as any).archive = new BackgroundArchive({
     canRun: () => true,
-    generate: async (current: AbortSignal) => {
+    generate: async (current, mode) => {
+      assert.equal(mode, "index");
       signal = current;
       const unlock = await lockfile.lock(path, { realpath: false });
       entered();
@@ -179,9 +234,9 @@ test("closing a session drains cancelled summary file work before returning", { 
     await runtime.close();
     rmSync(home, { recursive: true, force: true });
   });
-  const work = background.run();
-  const cancelled = assert.rejects(work, { name: "AbortError" });
+  background.schedule();
   await started;
+  const cancelled = assert.rejects(background.run(), { name: "AbortError" });
   assert.equal(existsSync(`${path}.lock`), true);
   let closed = false;
   const closing = runtime.close().then(() => {

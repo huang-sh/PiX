@@ -156,6 +156,12 @@ writeFileSync(
 );
 const ledgerPath = join(project, ".pix", "usage", "summary-usage.jsonl");
 const ledger = () => readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean).map(JSON.parse);
+const projectIndex = join(project, decodeURIComponent(projectSummaryHref));
+function verifyRequests(turns, summaries) {
+  assert.equal(calls.filter((call) => call.model === "chat").length, turns, "one chat request per turn");
+  assert.equal(calls.filter((call) => call.model === "summary").length, summaries, "summary model requests");
+  assert.equal(existsSync(ledgerPath) ? ledger().length : 0, summaries, "summary usage records");
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(fn, label, timeout = 30000) {
   const end = Date.now() + timeout;
@@ -165,6 +171,33 @@ async function until(fn, label, timeout = 30000) {
     await sleep(75);
   }
   throw new Error(`Timed out: ${label}`);
+}
+async function verifyAutomaticIndex(turns, previousRequests) {
+  // Follow the published link so a staging directory or the previous turn cannot satisfy this check.
+  const meta = await until(() => {
+    try {
+      const session = readFileSync(projectIndex, "utf8").match(/\]\(\.\/([^)]+)\/index\.md\)/)?.[1];
+      if (!session) return;
+      const dir = join(dirname(projectIndex), decodeURIComponent(session));
+      const data = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
+      if (data.nodeCount !== turns || data.pendingNodeIds.length || data.intervals.length !== turns) return;
+      assert.match(readFileSync(join(dir, "index.md"), "utf8"), /\]\(\.\/paths\//);
+      for (const { nodePath, pathPage } of data.intervals) {
+        readFileSync(join(dir, nodePath));
+        if (pathPage) assert.match(readFileSync(join(dir, pathPage), "utf8"), /\]\(\.\.\/nodes\//);
+      }
+      return data;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }, `automatic index for ${turns} turns`);
+  verifyRequests(turns, previousRequests);
+  assert.equal(meta.intervals.filter((interval) => interval.summaryStatus === "indexed").length, 1);
+  assert.equal(meta.intervals.filter((interval) => interval.summaryStatus === "ready").length, turns - 1);
+  if (turns === 1) {
+    assert.equal(meta.summaryStatus, "indexed");
+    assert.equal(meta.overview, null);
+  }
 }
 async function cli(args) {
   const child = spawn(process.execPath, [join(root, "bin/pix.mjs"), "--cwd", project, ...args], {
@@ -221,7 +254,7 @@ async function screenshot(name, clip) {
   writeFileSync(join(artifacts, `${name}.png`), Buffer.from(shot.data, "base64"));
 }
 try {
-  console.log("CLI: create, summarize, fork and reuse cache");
+  console.log("CLI: index automatically, summarize on request, fork and reuse cache");
   const first = (await cli(["run", "Investigate ) # export 中文", "--json"])).findLast((e) => e.type === "result");
   assert.ok(first);
   Object.assign(process.env, {
@@ -234,31 +267,35 @@ try {
   client = await connectLocalHost(project);
   const refresh = () =>
     client.invoke("agent.control", { action: "archiveConversation", graphId: first.snapshot.graph.id }, first.session);
-  let archive = await refresh();
-  assert.equal(ledger().length, 2);
+  await verifyAutomaticIndex(1, 0);
+  assert.equal((await client.invoke("usage.overview", { range: "all", scope: "project" })).summaries.requests, 0);
   const originalSource = readFileSync(first.session, "utf8");
+  assert.equal((await refresh()).generated, 1);
+  verifyRequests(1, 2);
   assert.equal((await refresh()).generated, 0);
-  assert.equal(ledger().length, 2);
+  verifyRequests(1, 2);
   assert.equal(readFileSync(first.session, "utf8"), originalSource);
   await cli(["run", "Branch A: test recorded failure", "--session", first.session, "--json"]);
-  await refresh();
-  assert.equal(ledger().length, 4, "settled continuation updates the tail and overview");
+  await verifyAutomaticIndex(2, 2);
+  assert.equal((await refresh()).generated, 1, "explicit refresh summarizes the new tail");
+  verifyRequests(2, 4);
   await cli(["fork", first.nodeId, "Branch B: test recorded success", "--session", first.session, "--json"]);
-  archive = await refresh();
-  const summaryCalls = calls.filter((call) => call.model === "summary");
-  assert.equal(ledger().length, summaryCalls.length);
-  assert.equal(ledger().length, 6);
+  await verifyAutomaticIndex(3, 4);
+  const archive = await refresh();
+  assert.equal(archive.generated, 1, "explicit refresh summarizes the new branch");
+  verifyRequests(3, 6);
   const meta = JSON.parse(readFileSync(join(dirname(archive.path), "meta.json"), "utf8"));
-  const latestOverview = summaryCalls.findLast((call) => JSON.stringify(call.messages).includes("summaryTree"));
+  const latestOverview = calls.findLast(
+    (call) => call.model === "summary" && JSON.stringify(call.messages).includes("summaryTree"),
+  );
   for (const node of [meta.summaryTree[0], ...meta.summaryTree[0].children])
     assert.ok(JSON.stringify(latestOverview.messages).includes(node.title));
-  const projectIndex = join(dirname(dirname(archive.path)), "index.md");
   assert.ok(readFileSync(projectIndex, "utf8").includes(meta.overview.text));
   report.links = verifyLinks(join(project, ".pix", "memory"));
   const beforeUsage = await client.invoke("usage.overview", { range: "all", scope: "project" });
   assert.equal(beforeUsage.models.find((m) => m.model === "fixture/summary").usage.input, 120);
   report.checks.push(
-    "CLI automatic summaries, complete-tree overview, branching, cache, source integrity, relative links and usage",
+    "CLI automatic indexing without model calls, explicit summaries, complete-tree overview, branching, cache, source integrity, relative links and usage",
   );
   await client.close();
   client = undefined;
@@ -272,7 +309,7 @@ try {
   );
   await client.invoke("session.open", { path: first.session });
   assert.equal((await refresh()).generated, 0);
-  assert.equal(ledger().length, 6);
+  verifyRequests(3, 6);
   assert.equal(existsSync(join(project, ".pix", "summaries")), false);
   report.checks.push("CLI host restart and legacy-directory migration preserve usage and caches");
 
@@ -312,6 +349,7 @@ try {
     () => evaluate('document.querySelector("[role=dialog]")?.textContent.includes("0 summaries generated")'),
     "GUI cached refresh",
   );
+  verifyRequests(3, 6);
   await screenshot("summary-dialog");
   await click('[...document.querySelectorAll("[role=dialog] button")].find(e=>e.textContent.trim()==="Close")');
   const sourceBeforeGui = readFileSync(first.session, "utf8");
@@ -322,7 +360,7 @@ try {
     () => evaluate('document.querySelector("[role=dialog]")?.textContent.includes("3 summaries generated")'),
     "GUI generates summaries",
   );
-  assert.equal(ledger().length, 10);
+  verifyRequests(3, 10);
   assert.equal(readFileSync(first.session, "utf8"), sourceBeforeGui);
   await screenshot("summary-generated");
   await click(
@@ -410,7 +448,7 @@ try {
   );
   await sleep(500);
   await screenshot("node-index");
-  assert.equal(ledger().length, 10);
+  verifyRequests(3, 10);
   report.checks.push(
     "GUI cached refresh and fresh generation, retained usage after archive deletion, source integrity, project/session/path/node link clicks with chat link routing disabled, including Chinese and unmatched parentheses",
   );

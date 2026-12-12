@@ -71,7 +71,7 @@ PiX also bundles two extensions with native binaries. They and their runtime dep
 
 PiX also loads internal extensions: `file-changes` snapshots files before and after the agent edits or writes them to power the "Changes" panel; `git-branch` records the working Git branch for each user turn.
 
-The inline `conversation-archive` extension notifies an independent process to generate conversation-tree summaries. That process reads persisted sessions, calls Pi's native compaction and writes summaries using its own SDK services; none of that work runs on the agent event loop. It is enabled by default; **Settings → Sessions → Conversation tree summaries** turns it on or off for all open canvas sessions on the execution host. Changes apply immediately without `/reload`. Turning it off cancels summary work while agents keep running, and preserves existing summary files.
+PiX automatically indexes Canvas branches, turns and original message addresses in a separate process without calling a model. [Pixie](docs/pixie.md#project-memory-and-follow-ups) can save useful findings in private project notes and read them on demand. Use **Refresh conversation summaries** on the graph to generate detailed summaries with a model. **Settings → Sessions → Conversation index and manual summaries** controls both archive operations on the execution host. Disabling them keeps existing files and leaves agents running.
 
 ## CLI
 

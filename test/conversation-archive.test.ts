@@ -29,6 +29,7 @@ import { convertToLlm, serializeConversation, generateSummary } from "@earendil-
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { readProjectFile } from "../src/core/agent/pi-sdk.js";
 import { archiveSummarizer } from "../src/core/archive/conversation-archive-model.js";
+import type { ArchiveMode } from "../src/core/archive/conversation-archive-service.js";
 import { projectSession } from "../src/shared/session.js";
 import { PiRuntime } from "../src/core/agent/pi-runtime.js";
 import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
@@ -38,22 +39,26 @@ import { validateRouteInput } from "../src/shared/contracts.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
 
 function fakeGeneration(runtime: GraphRuntime, f: ReturnType<typeof fixture>) {
-  (runtime as any).generateArchive = async (_graphId: string, signal: AbortSignal) => {
+  const results: Awaited<ReturnType<typeof archiveConversationTree>>[] = [];
+  (runtime as any).generateArchive = async (_graphId: string, signal: AbortSignal, mode: ArchiveMode) => {
     const pending = new Set<string>();
     if ((runtime as any).archiveBranchRunning("main")) {
       const before: Set<string> = (runtime as any).rootBefore;
       for (const node of projectSession(f.data.entries, null).nodes)
         if (node.rawEntryIds.some((id) => !before.has(id))) pending.add(node.id);
     }
-    return archiveConversationTree({
+    const result = await archiveConversationTree({
       ...f,
       data: structuredClone(f.data),
       signal,
       pendingNodeIds: pending,
-      agent: await (runtime as any).testSummarizer(signal),
+      agent: mode === "index" ? undefined : f.agent,
       sessionPath: runtime.graph!.main,
     });
+    results.push(result);
+    return result;
   };
+  return results;
 }
 function activateArchive(runtime: GraphRuntime) {
   const options: any = { resourceLoaderOptions: {} };
@@ -1116,7 +1121,6 @@ test("graph control snapshots full sources and validates graph identity", async 
     session: { sessionManager: { getHeader: () => f.data.header, getEntries: () => f.data.entries } },
   };
   runtime.state = (() => ({ isStreaming: false })) as typeof runtime.state;
-  (runtime as any).testSummarizer = async () => f.agent;
   fakeGeneration(runtime, f);
   activateArchive(runtime);
   await assert.rejects(runtime.control({ action: "archiveConversation", graphId: "wrong" }), /same session/);
@@ -1144,7 +1148,6 @@ test("manual summary immediately after opening waits for extension startup", asy
   );
   runtime.graph = new GraphFiles(main);
   runtime.state = (() => ({ isStreaming: false })) as typeof runtime.state;
-  (runtime as any).testSummarizer = async () => f.agent;
   fakeGeneration(runtime, f);
   let ready!: () => void;
   runtime.main.extensionStartup = new Promise<void>((resolve) => {
@@ -1176,8 +1179,7 @@ function automaticFixture(t: test.TestContext) {
     },
   };
   runtime.state = (() => ({ isStreaming: false })) as typeof runtime.state;
-  (runtime as any).testSummarizer = async () => f.agent;
-  fakeGeneration(runtime, f);
+  const results = fakeGeneration(runtime, f);
   const hooks = activateArchive(runtime);
   (runtime as any).archive.clearCheck();
   t.after(() => (runtime as any).archive?.dispose());
@@ -1190,26 +1192,29 @@ function automaticFixture(t: test.TestContext) {
       await flush();
       if (!(runtime as any).archive?.work && !(runtime as any).archive?.check) return;
     }
-    assert.fail("summary work did not settle");
+    assert.fail("archive work did not settle");
   };
-  return { ...f, runtime, main, events, settled, drain, flush };
+  return { ...f, runtime, main, events, settled, drain, flush, results };
 }
 
-test("completed replies schedule summaries while unanswered continuations only update coverage", async (t) => {
+test("settled replies, continuations and branch edits update the index without a model", async (t) => {
   const f = automaticFixture(t);
+  f.agent.summarize = async () => assert.fail("automatic indexing must never call a model");
   f.runtime.emit({ type: "agent", payload: { type: "message_update" } });
   await f.drain();
-  assert.equal(f.inputs.length, 0);
+  assert.equal(f.results.length, 0);
+  f.settled();
   f.settled();
   await f.drain();
-  assert.equal(f.inputs.length, 3);
-  f.settled();
-  await f.drain();
-  assert.equal(f.inputs.length, 3, "unchanged records use cache");
+  assert.equal(f.results.length, 1, "adjacent hooks coalesce");
+  const index = f.results[0]!.path;
+  assert.equal(sessionMetadata(index).summaryStatus, "indexed");
+  assert.equal(intervals(index).get("turn:a").summaryStatus, "indexed");
   f.data.entries.push(message("ordinary-follow-up", "b-next", "user", "Not a fork"));
   f.settled();
   await f.drain();
-  assert.equal(f.inputs.length, 3);
+  assert.equal(sessionMetadata(index).nodeCount, 6);
+  const before = sessionMetadata(index).sourceHash;
   f.data.entries.find((entry) => entry.id === "ar")!.message = {
     role: "assistant",
     content: [{ type: "text", text: "A now passed" }],
@@ -1220,11 +1225,15 @@ test("completed replies schedule summaries while unanswered continuations only u
     payload: { type: "entry_appended", entry: { type: "context_edit" }, branchId: "branch" },
   });
   await f.drain();
-  assert.equal(f.inputs.length, 4);
+  assert.notEqual(sessionMetadata(index).sourceHash, before);
+  assert.deepEqual(
+    f.results.map((result) => result.generated),
+    [0, 0, 0],
+  );
   assert.equal(f.events.filter((event) => event.type === "notice").length, 0);
 });
 
-test("a completed branch updates while the main turn runs, without summarizing its unfinished interval", async (t) => {
+test("a manual summary skips an unfinished interval until it settles and the user refreshes", async (t) => {
   const f = automaticFixture(t);
   let streaming = true;
   f.runtime.state = (() => ({ isStreaming: streaming })) as typeof f.runtime.state;
@@ -1233,17 +1242,21 @@ test("a completed branch updates while the main turn runs, without summarizing i
   );
   f.runtime.emit({ type: "agent", payload: { type: "entry_appended", entry: { type: "message" } } });
   await f.drain();
-  assert.equal(f.inputs.length, 0, "running-turn writes do not trigger their own summaries");
+  assert.equal(f.results.length, 0, "running-turn writes do not trigger their own index");
   f.settled("finished-branch");
   await f.drain();
-  assert.equal(f.inputs.length, 2, "root and completed interval B");
-  assert.ok(f.inputs.some((input) => input.includes("B passed tests")));
-  assert.ok(!f.inputs.some((input) => input.includes("A failed")));
-  assert.equal(streaming, true);
+  assert.equal(f.inputs.length, 0);
+  const indexed = intervals(f.results[0]!.path);
+  assert.equal(indexed.get("turn:a").summaryStatus, "pending");
+  assert.equal(indexed.get("turn:b").summaryStatus, "indexed");
   const result = (await f.runtime.control({ action: "archiveConversation", graphId: f.main })) as {
     path: string;
     pendingCount: number;
   };
+  assert.equal(f.inputs.length, 2, "root and completed interval B");
+  assert.ok(f.inputs.some((input) => input.includes("B passed tests")));
+  assert.ok(!f.inputs.some((input) => input.includes("A failed")));
+  assert.equal(streaming, true);
   assert.equal(result.pendingCount, 1);
   const pendingMeta = intervals(result.path).get("turn:a");
   assert.equal(pendingMeta.summaryStatus, "pending");
@@ -1260,31 +1273,28 @@ test("a completed branch updates while the main turn runs, without summarizing i
   streaming = false;
   f.settled();
   await f.drain();
+  assert.equal(f.inputs.length, 2);
+  assert.equal(intervals(result.path).get("turn:a").summaryStatus, "indexed");
+  await f.runtime.control({ action: "archiveConversation", graphId: f.main });
   assert.equal(f.inputs.length, 3, "only completed A calls the model");
   assert.equal(intervals(result.path).get("turn:a").summaryStatus, "ready");
 });
 
-test("changes during generation schedule a follow-up immediately and manual refresh joins current work", async (t) => {
+test("manual refreshes join the same summary and changes during generation only schedule indexing", async (t) => {
   const f = automaticFixture(t);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   t.after(() => release());
-  let first = true;
-  (f.runtime as any).testSummarizer = async () => ({
-    ...f.agent,
-    summarize: async (input: AgentMessage[], boundaryId: string, scope?: "interval" | "session") => {
-      if (first) {
-        first = false;
-        await gate;
-      }
-      return f.agent.summarize(input, boundaryId, scope);
-    },
-  });
-  f.settled();
-  await f.flush();
+  const summarize = f.agent.summarize;
+  f.agent.summarize = async (...args) => {
+    await gate;
+    return summarize(...args);
+  };
   const manual = f.runtime.control({ action: "archiveConversation", graphId: f.main });
+  await f.flush();
+  const joined = f.runtime.control({ action: "archiveConversation", graphId: f.main });
   f.data.entries.find((entry) => entry.id === "ar")!.message = {
     role: "assistant",
     content: [{ type: "text", text: "Changed during generation" }],
@@ -1292,27 +1302,32 @@ test("changes during generation schedule a follow-up immediately and manual refr
   f.settled();
   await f.flush();
   release();
-  await manual;
+  assert.equal(await manual, await joined);
   assert.equal(f.inputs.length, 3);
   await f.drain();
+  assert.deepEqual(
+    f.results.map((result) => result.generated),
+    [3, 0],
+  );
+  assert.equal(intervals(f.results[1]!.path).get("turn:a").summaryStatus, "indexed");
+  await f.runtime.control({ action: "archiveConversation", graphId: f.main });
   assert.equal(f.inputs.length, 4);
   assert.ok(f.inputs.some((input) => input.includes("Changed during generation")));
 });
 
-test("automatic failures surface once; cancellation, storage failure and close clear queued checks", async (t) => {
+test("index failures surface once and cancellation, storage failure and close clear queued checks", async (t) => {
   const f = automaticFixture(t);
   let calls = 0;
-  (f.runtime as any).testSummarizer = async () => ({
-    ...f.agent,
-    summarize: async () => {
-      calls++;
-      throw new Error("context too large");
-    },
-  });
+  (f.runtime as any).generateArchive = async () => {
+    calls++;
+    throw new Error("disk full");
+  };
   f.settled();
   await f.drain();
   assert.equal(calls, 1);
-  assert.ok(f.events.some((event) => event.type === "notice" && event.payload.message.includes("context too large")));
+  const notices = f.events.filter((event) => event.type === "notice");
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].payload.message, /indexing failed.*disk full/);
   await f.drain();
   assert.equal(calls, 1, "errors do not cause a retry loop");
   f.settled();

@@ -14,6 +14,7 @@ import { debugLog } from "../debug-log.js";
 import { GraphSnapshotCache } from "./graph-snapshot.js";
 import { descendantIds } from "./graph-export.js";
 import { requestConversationArchive } from "../archive/conversation-archive-client.js";
+import type { ArchiveMode } from "../archive/conversation-archive-service.js";
 import { BackgroundArchive, pixConversationArchiveExtension } from "../archive/extensions/conversation-archive.js";
 import { GraphFiles, type BranchRecord, type GraphRequestReceipt } from "./graph-files.js";
 import { durableWrite } from "../durable-write.js";
@@ -1500,13 +1501,13 @@ export class GraphRuntime {
           this.archive = new BackgroundArchive({
             canRun: () =>
               this.graph === graph && !this.stopping && !this.writeFailure && !this.deletionRecovery && !this.deleting,
-            generate: (signal) => this.generateArchive(graph.main, signal),
+            generate: (signal, mode) => this.generateArchive(graph.main, signal, mode),
             onError: (error) => {
               if (this.graph !== graph || this.stopping) return;
-              debugLog("graph-runtime: automatic summary", error);
+              debugLog("graph-runtime: conversation indexing", error);
               this.emit({
                 type: "notice",
-                payload: { level: "error", message: `Automatic conversation summary failed: ${String(error)}` },
+                payload: { level: "error", message: `Conversation indexing failed: ${String(error)}` },
               });
             },
           });
@@ -1553,23 +1554,22 @@ export class GraphRuntime {
       return Promise.reject(new Error("Conversation summary extension is not ready"));
     return this.archive.run();
   }
-  private async generateArchive(graphId: string, signal: AbortSignal) {
+  private async generateArchive(graphId: string, signal: AbortSignal, mode: ArchiveMode) {
     const graph = this.graph;
     if (!graph || graphId !== graph.main || !this.main.cwd)
-      throw new Error("Open the same session before generating summaries");
+      throw new Error("Open the same session before updating the archive");
     if (this.stopping || this.deleting || this.writeFailure || this.deletionRecovery)
       throw new Error("Conversation is closing or requires storage recovery");
     if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
-      throw new Error("Recover the conversation sources before generating summaries");
+      throw new Error("Recover the conversation sources before updating the archive");
     signal.throwIfAborted();
-    // The independent service reads the persisted sources and owns SDK/model/IO work.
-    // Only source liveness is transient; no messages or model callbacks cross IPC.
+    // The service reads persisted sources. Only explicit summaries need model services.
     const activeFiles = [...graph.records.values()]
       .filter((record) => this.archiveBranchRunning(record.id))
       .map((record) => graph.path(record.id));
     if (this.archiveBranchRunning("main")) activeFiles.push(graph.main);
     return requestConversationArchive(
-      { projectPath: this.main.cwd, sessionPath: graph.main, agentDir: this.main.agentDir(), activeFiles },
+      { projectPath: this.main.cwd, sessionPath: graph.main, agentDir: this.main.agentDir(), activeFiles, mode },
       signal,
     );
   }
