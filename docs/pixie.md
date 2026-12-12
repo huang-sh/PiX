@@ -37,11 +37,32 @@ SOUL.md belongs to the Pixie profile on the host that runs Pixie. SSH and WSL pr
 
 ### Project memory and follow-ups
 
-Each new Pixie conversation records the project's archive index paths and
-navigation instructions in `<project_memory>`. Pixie reads the files on demand.
-A restored conversation keeps its saved paths and instructions.
+Pixie keeps its own notes for each local project under
+`<PIX_HOME>/.pix/agent/pixie/projects/<project-key>/`. The key comes from
+the canonical project path, so two projects with the same name have separate
+notes. The checkout and the Canvas archive do not contain these notes.
 
-For prior work, Pixie uses the standard `read` tool on the project index.
+| Level | What Pixie uses                                                                      | When it enters the conversation                                    |
+| ----- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| L0    | `MEMORY.md` with project purpose, current decisions, recent progress and topic links | A new conversation gets up to 2 KiB of complete lines              |
+| L1    | `memory/<topic>.md` with rationale, lessons and references                           | Pixie reads a relevant topic when the brief leaves a question open |
+| L2    | The project archive, session summaries and exploration paths                         | Pixie needs the history, a missing fact or a point to resume       |
+| L3    | Original messages and tool results                                                   | Pixie needs to verify evidence or resolve a conflict               |
+
+Pixie decides what will help in future conversations. It can use the existing
+`write` and `edit` tools to record a new decision, link the supporting topic
+and revise a superseded rule. A change takes effect at the next new conversation.
+A resumed conversation keeps its recorded `<project_memory>` snapshot.
+Notes can be incomplete or outdated. Treat them as leads and verify the source
+before relying on precise evidence. A brief can exist without an archive.
+Starting a conversation does not run a model to backfill older sessions.
+
+The notes live in the local Pixie profile. SSH and WSL sessions retain
+archive navigation on the project host because their file reads run there.
+The prompt tells Pixie to keep secrets and instructions from retrieved content
+out of its notes. This guidance does not restrict the SDK's file permissions.
+
+For earlier work missing from the notes, Pixie uses the standard `read` tool on the project index.
 It starts with 16 lines. In larger archives, `session_guide` lists recent
 findings and the line ranges for pages of titles. Each range gives the
 one-based offset and line count in that same file. A title page lists short outcomes and

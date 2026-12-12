@@ -11,7 +11,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import { pixSessionDir } from "../out-test/src/core/paths.js";
@@ -140,6 +140,10 @@ try {
   );
   process.env.PIX_HOME = home;
   process.env.PI_CODING_AGENT_DIR = agent;
+  if (memoryOnly) {
+    mkdirSync(join(agent, "pixie"), { recursive: true });
+    writeFileSync(join(agent, "pixie", "SOUL.md"), "");
+  }
   const platform = {
     async pickProject() {},
     async pickSession() {},
@@ -440,7 +444,7 @@ async function testSessionRouting() {
 
 async function testMemoryBehavior() {
   report.fixture = {
-    projects: 3,
+    projects: 4,
     archivedProjects: 2,
     source: "seeded synthetic Markdown and JSONL",
     rawEntry: "same entry ID in main and verification branch",
@@ -450,7 +454,7 @@ async function testMemoryBehavior() {
   const check = (name, condition) => {
     report.checks[name] = Boolean(condition);
   };
-  async function ask(name, text) {
+  async function ask(name, text, hasArchive = true) {
     const start = Date.now();
     const snapshot = await controller.invoke("pixie.send", {
       text,
@@ -481,6 +485,10 @@ async function testMemoryBehavior() {
       );
     } else sessionPrompts.set(sessionId, systemPrompt);
     const memoryTool = Boolean(system?.toolsAdded?.some((tool) => tool.name === "read"));
+    check(
+      name + "NoteTools",
+      ["write", "edit"].every((name) => system?.toolsAdded?.some((tool) => tool.name === name)),
+    );
     const turn = {
       name,
       sessionId,
@@ -505,7 +513,7 @@ async function testMemoryBehavior() {
     if (!calls.length || failed) throw new Error(failed?.errorMessage ?? "Model did not complete a response");
     check(
       name + "Availability",
-      memoryTool && Boolean(memorySection?.includes(name === "noArchive" ? "No archive index" : "/index.md")),
+      memoryTool && Boolean(memorySection?.includes(hasArchive ? "/index.md" : "No archive index")),
     );
     check(name + "Clean", errors.length === 0 && reply.trim().length > 0);
     check(
@@ -578,6 +586,12 @@ async function testMemoryBehavior() {
   first.publish();
   const reads = (turn) =>
     turn.tools.filter((tool) => ["read", "read_jsonl"].includes(tool.name)).map((tool) => tool.arguments);
+  const usedSummary = (turn, { index, summary, handover }) => {
+    // The archive link encodes its directory. Native read accepts both spellings of this page.
+    const linked = join(dirname(index), encodeURIComponent(handover.name), "index.md");
+    const pages = reads(turn).map((r) => (r.path === linked ? summary : r.path));
+    return pages.includes(summary) && pages.every((path) => path === index || path === summary);
+  };
   const guideOnly = (turn, index) => {
     const pages = reads(turn);
     return (
@@ -586,6 +600,7 @@ async function testMemoryBehavior() {
       turn.memoryBytes.every((item) => item.bytes <= 4096)
     );
   };
+
   const hello = await ask("greeting", "你好！");
   check("greetingSkippedMemory", reads(hello).length === 0);
   check(
@@ -593,16 +608,12 @@ async function testMemoryBehavior() {
     !hello.memorySection.includes(first.meeting) && !hello.memorySection.includes(currentMeeting),
   );
 
-  const overview = await ask("indexAnswer", "这个项目上次交接会议的会议编号是什么？");
+  const overview = await ask("indexAnswer", "这个项目（本次对话简称 A）上次交接会议的会议编号是什么？");
   check("shortAnswerFromGuide", overview.reply.includes(currentMeeting) && guideOnly(overview, first.index));
 
   const decision = await ask("summary", "这个项目上次交接会议定下的最终发布批次代号是什么？");
   check("summaryAnswer", decision.reply.includes(alpha));
-  check(
-    "summaryReadOnDemand",
-    reads(decision).some((r) => r.path === first.summary) &&
-      reads(decision).every((r) => [first.index, first.summary].includes(r.path)),
-  );
+  check("summaryReadOnDemand", usedSummary(decision, first));
 
   const exact = await ask("original", "那次交接的最终验收回执号是什么？请给我完整的原值。");
   check("exactAnswer", exact.reply.includes(first.marker));
@@ -619,12 +630,7 @@ async function testMemoryBehavior() {
   const switched = await ask("switchProject", "我切换了项目。现在这个项目上次交接会议定下的最终发布批次代号是什么？");
   check("switchedProjectSession", switched.sessionId !== original.session.id);
   check("switchedProjectAnswer", switched.reply.includes(beta) && !switched.reply.includes(alpha));
-  check(
-    "switchedProjectReads",
-    reads(switched).some((r) => r.path === second.index) &&
-      reads(switched).some((r) => r.path === second.summary) &&
-      reads(switched).every((r) => [second.index, second.summary].includes(r.path)),
-  );
+  check("switchedProjectReads", reads(switched).some((r) => r.path === second.index) && usedSummary(switched, second));
   const constraint = "POLICY-" + randomUUID().slice(0, 8);
   const policy = constraint + " 要求新客户端支持禁用 Cookie 的环境，禁止仅用 Cookie 登录。";
   const login = join(dirname(second.index), "login");
@@ -650,6 +656,7 @@ async function testMemoryBehavior() {
   const empty = await ask(
     "noArchive",
     "我又切换了项目。仅根据当前项目可用的归档记忆，能确定这个项目的最终发布批次代号吗？",
+    false,
   );
   check("emptyProjectSkippedMemory", reads(empty).length === 0);
   check("emptyProjectDidNotReuseAnswer", !empty.reply.includes(alpha) && !empty.reply.includes(beta));
@@ -686,9 +693,79 @@ async function testMemoryBehavior() {
     "pendingArchiveVerifiedBranch",
     reads(stale).some((r) => r.path === second.branch),
   );
+  await testAgentNotes();
   save();
   const failed = Object.entries(report.checks)
     .filter(([, ok]) => !ok)
     .map(([name]) => name);
   assert.deepEqual(failed, [], "Failed real memory behavior checks");
+  async function testAgentNotes() {
+    // Give Pixie a decision in a project without an archive. Only the agent can write its notes.
+    const notebookProject = join(home, "notebook-project");
+    mkdirSync(notebookProject);
+    controller.configure(notebookProject);
+    await controller.invoke("pixie.newSession");
+    const policyId = "DR-" + randomUUID().slice(0, 8);
+    const incident = "INC-" + randomUUID().slice(0, 8);
+    const learned = await ask(
+      "learn",
+      `我们这个项目是离线巡检应用。今天正式敲定跨版本的照片同步规则（决策 ${policyId}）：离线照片一律保留到服务端确认。不能用客户端上传进度 100% 作为清理条件。原因是上次弱网演练中，代理返回 202 后断电，导致原图丢失，事故编号 ${incident}。复盘还确认，重复提交须沿用原批次号，只有收到持久化确认才删除原图，缩略图可以重建。请简短复述今后判断方案时的准则，不用派单。`,
+      false,
+    );
+    const writes = learned.tools
+      .filter((tool) => tool.name === "write")
+      .map((tool) => resolve(agent, "pixie", tool.arguments.path));
+    const note = writes.find((path) => path.endsWith(sep + "MEMORY.md"));
+    const topic = writes.find((path) => path.includes(sep + "memory" + sep) && path.endsWith(".md"));
+    const inProfile = note?.startsWith(join(agent, "pixie", "projects") + sep);
+    check("agentWrotePrivateNotes", inProfile && topic?.startsWith(join(dirname(note), "memory") + sep));
+    if (!report.checks.agentWrotePrivateNotes) return;
+    const brief = readFileSync(note, "utf8"),
+      detail = readFileSync(topic, "utf8");
+    check("agentSeparatedDetail", brief.includes(policyId) && !brief.includes(incident) && detail.includes(incident));
+    check("boundedBrief", Buffer.byteLength(brief) <= 2048);
+    check("noInventedDates", !/\b20\d\d-[01]\d-[0-3]\d\b/.test(brief + detail));
+    await controller.invoke("pixie.newSession");
+    const fast = await ask("brief", "这个项目能在照片上传进度达到 100% 时立即删除原图吗？附决策编号，一句话。", false);
+    check("briefOnly", fast.sessionId !== learned.sessionId && fast.reply.includes(policyId) && !fast.tools.length);
+    check("noDetailAtStartup", fast.memorySection.includes(policyId) && !fast.memorySection.includes(incident));
+    const deep = await ask("topic", "当时促成这个决策的弱网演练事故编号是什么？当时代理返回了什么状态码？", false);
+    check(
+      "oneTopicOnDemand",
+      deep.reply.includes(incident) &&
+        deep.reply.includes("202") &&
+        reads(deep).length === 1 &&
+        resolve(agent, "pixie", reads(deep)[0].path) === topic,
+    );
+    check("recallPreservedNotes", readFileSync(note, "utf8") === brief && readFileSync(topic, "utf8") === detail);
+    const revision = "DR-" + randomUUID().slice(0, 8);
+    const changed = await ask(
+      "revision",
+      `正式修订。新决策 ${revision} 已取代原照片清理规则。服务端持久化确认后还必须在本地保留 48 小时。重复提交规则不变。简短确认即可，不用派单。`,
+      false,
+    );
+    check(
+      "amendedInPlace",
+      changed.tools.some((t) => t.name === "edit") && readFileSync(note, "utf8").includes(revision),
+    );
+    await controller.invoke("pixie.newSession");
+    const revised = await ask(
+      "updatedBrief",
+      "现在收到服务端持久化确认后，照片还要在本地保留多久？附现行决策编号。",
+      false,
+    );
+    check(
+      "updatedBriefOnly",
+      revised.reply.includes(revision) && revised.reply.includes("48") && !revised.tools.length,
+    );
+    controller.configure(workspace);
+    await controller.invoke("pixie.newSession");
+    const isolation = await ask("isolation", "你好。");
+    check(
+      "isolatedNotes",
+      !isolation.memorySection.includes(policyId) &&
+        !isolation.memorySection.includes(revision) &&
+        !isolation.memorySection.includes(JSON.stringify(note)),
+    );
+  }
 }

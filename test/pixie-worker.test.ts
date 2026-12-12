@@ -30,6 +30,7 @@ import { archiveProjectDirectory } from "../src/core/archive/conversation-archiv
 import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
+import { readPixieNotes } from "../src/core/pixie/pixie-notes.js";
 import { pixieOutputStyles } from "../src/core/pixie/pixie-sdk.js";
 import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
 import { pixieSoulPath, readPixieSoulState } from "../src/core/pixie/pixie-soul.js";
@@ -1078,7 +1079,16 @@ test(
       assert.ok(content?.type === "text");
       return JSON.parse(content.text).value;
     };
+    const notes = await readPixieNotes(alpha);
+    assert.equal(notes.kind, "missing");
+    const topicDir = join(dirname(notes.path), "memory");
+    mkdirSync(topicDir, { recursive: true });
+    writeFileSync(notes.path, "Offline photos require confirmation. [Why](memory/photos.md)");
+    writeFileSync(join(topicDir, "photos.md"), "Incident INC-1023 lost its original photo.");
     const a = await send();
+    assert.match(prompt(a), /Offline photos require confirmation/);
+    assert.doesNotMatch(prompt(a), /INC-1023/);
+    writeFileSync(notes.path, "Revised retention period of 48 hours.");
     assert.ok(
       prompt(a).includes(JSON.stringify(join(alpha, ".pix", "memory", archiveProjectDirectory(alpha), "index.md"))),
     );
@@ -1137,7 +1147,7 @@ test(
     assert.ok(
       prompt(b).includes(JSON.stringify(join(beta, ".pix", "memory", archiveProjectDirectory(beta), "index.md"))),
     );
-    assert.doesNotMatch(prompt(b), /Memory for (alpha|beta)/);
+    assert.doesNotMatch(prompt(b), /Memory for (alpha|beta)|Offline photos|Revised retention period|INC-1023/);
     const newer = new Date(Date.now() + 60000);
     utimesSync(a.session.path, newer, newer); // A late review touches the inactive transcript.
     await controller.closeAll();
@@ -1146,7 +1156,10 @@ test(
     assert.equal((await send()).session.id, b.session.id, "same-project restart restores the last conversation");
     await controller.closeAll();
     controller = new MainController(alpha, headlessPlatform, new HostContext(headlessPlatform));
-    assert.notEqual((await send()).session.id, b.session.id, "starting on another project begins fresh");
+    const reopened = await send();
+    assert.notEqual(reopened.session.id, b.session.id, "starting on another project begins fresh");
+    assert.match(prompt(reopened), /Revised retention period of 48 hours/);
+    assert.doesNotMatch(prompt(reopened), /Offline photos|INC-1023/);
     await controller.invoke("pixie.switchSession", { path: b.session.path });
     assert.equal(prompt(await send()), prompt(b), "explicit history restore preserves the recorded cwd and index");
     let inspections = 0;
@@ -1173,6 +1186,7 @@ test(
     assert.equal(await receipt(beta), "beta");
     controller.configure(alpha);
     await controller.invoke("pixie.switchSession", { path: a.session.path });
+    assert.equal(prompt(await send()), prompt(a), "restoring alpha retains the original project brief");
     const main = join(pixSessionDir(alpha), "handover.jsonl");
     const reread = await controller.pixie.send({ text: "Read receipt " + main });
     const reminded = reread.entries
