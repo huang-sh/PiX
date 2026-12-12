@@ -30,6 +30,11 @@ const props = withDefaults(
   },
 );
 
+const renderedContent = computed(() => {
+  if (!props.filePath || !/(?:^|[\\/])\.pix[\\/]memory[\\/]/.test(props.filePath)) return props.content;
+  return props.content.replace(/^---\r?\nsource_jsonl:[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+});
+
 const codeBlockOptions = readCodeTypography();
 const layout = useLayoutStore();
 const notice = useNoticeStore();
@@ -494,7 +499,7 @@ function decodePath(value: string): string {
   >
     <NodeRenderer
       :is-dark="colorScheme === 'dark'"
-      :content="content"
+      :content="renderedContent"
       :custom-id="customId"
       mode="chat"
       :final="!streaming"
