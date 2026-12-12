@@ -420,25 +420,73 @@ async function writeProjectIndex(projectDir: string, projectPath: string) {
     )
       rows.set(String(meta.sessionId), { name: entry.name, meta });
   }
-  const primaryFiles: string[] = [];
   const sessions = [...rows.values()]
     .sort((a, b) => captureTime(b.meta) - captureTime(a.meta) || a.name.localeCompare(b.name))
     .map(({ name, meta }) => {
       const raw = meta as { title?: unknown; sessionPath?: unknown };
-      if (typeof raw.sessionPath === "string") primaryFiles.push(raw.sessionPath);
-      // A foreign or legacy meta may lack a usable title; its directory name is
-      // always a safe label and never part of the link path, which stays encoded.
       const title = typeof raw.title === "string" && raw.title.trim() ? raw.title : name;
-      return `- [${md(title)}](./${href(name)}/index.md)\n\n${sessionCard(meta, name)
-        .split("\n")
-        .map((line) => `  > ${line}`)
-        .join("\n")}`;
+      return {
+        name,
+        title,
+        path: typeof raw.sessionPath === "string" ? raw.sessionPath : undefined,
+        card: sessionCard(meta, name),
+      };
     });
-  await atomicWrite(
-    join(projectDir, "index.md"),
-    sourceHeader(primaryFiles) +
-      `# ${md(basename(projectPath))}\n\n${sessions.length} archived sessions.\n\n${sessions.join("\n\n")}\n`,
+  await atomicWrite(join(projectDir, "index.md"), projectIndexMarkdown(basename(projectPath), sessions));
+}
+
+interface IndexSession {
+  name: string;
+  title: string;
+  path?: string;
+  card: string;
+}
+
+export function projectIndexMarkdown(project: string, sessions: IndexSession[]) {
+  const sources = sessions.flatMap((session) => (session.path ? [session.path] : []));
+  const header = sourceHeader(sources) + `# ${md(project)}\n\n${sessions.length} archived sessions.\n\n`;
+  const cards = sessions.map(
+    ({ name, title, card }) =>
+      `- [${md(title)}](./${href(name)}/index.md)\n\n${card
+        .split("\n")
+        .map((line) => "  > " + line)
+        .join("\n")}`,
   );
+  if (sessions.length <= 4) return header + cards.join("\n\n") + "\n";
+
+  const compact = (text: string, size: number) => {
+    const chars = [...text.replace(/[\s\p{Cc}]+/gu, " ").trim()];
+    return chars.length > size ? chars.slice(0, size).join("") + "…" : chars.join("");
+  };
+  const pageSize = 12;
+  const pages = Math.ceil(sessions.length / pageSize);
+  const recent = 3;
+  const guide = ["---", "session_guide: |"];
+  const directoryEnd = guide.length + recent + 1 + pages;
+  const firstPage = directoryEnd + 1;
+  const rest = header.slice("---\n".length);
+  let line = directoryEnd + sessions.length + rest.split("\n").length;
+  const entries = sessions.map(({ title, card }, i) => {
+    const lines = cards[i]!.split("\n").length;
+    const partial = card.includes("\nCoverage") ? " [partial]" : "";
+    const topic = compact(title, 32);
+    const finding = compact(card.split("\n")[0]!, 54);
+    const row = `card offset=${line} limit=${lines} | ${topic}${partial} | ${finding}`;
+    line += lines + 1;
+    return { topic, row };
+  });
+  guide.push(
+    ...entries.slice(0, recent).map((entry) => "  Recent " + entry.row),
+    `  Title pages, directory ends at line ${directoryEnd}`,
+  );
+  const collator = new Intl.Collator("zh", { numeric: true });
+  entries.sort((a, b) => collator.compare(a.topic, b.topic));
+  for (let i = 0; i < entries.length; i += pageSize) {
+    const group = entries.slice(i, i + pageSize);
+    guide.push(`  offset=${firstPage + i} limit=${group.length} | ${group[0]!.topic} … ${group.at(-1)!.topic}`);
+  }
+  guide.push(...entries.map((entry) => "  " + entry.row));
+  return guide.join("\n") + "\n" + rest + cards.join("\n\n") + "\n";
 }
 const lockfile = createRequire(import.meta.url)("proper-lockfile") as {
   lock(

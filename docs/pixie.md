@@ -41,21 +41,17 @@ Each new Pixie conversation records the project's archive index paths and
 navigation instructions in `<project_memory>`. Pixie reads the files on demand.
 A restored conversation keeps its saved paths and instructions.
 
-Pixie can use `memory_search` before planning a task that depends on earlier
-decisions. The project host searches archived titles and outcomes, including
-older sessions. With no query, it returns recent work. A phrase match ranks
-above individual keywords. Ties keep the order in the index.
+For prior work, Pixie uses the standard `read` tool on the project index.
+It starts with 16 lines. In larger archives, `session_guide` lists recent
+findings and the line ranges for pages of titles. Each range gives the
+one-based offset and line count in that same file. A title page lists short outcomes and
+points to the full session entries. The line numbers belong to that version
+of the index. Check the title after a jump and reopen the guide if it changed.
 
-Each page contains up to four equally ranked findings and fits in 4 KiB of
-UTF-8 JSON. It includes the session paths and flags known gaps in summary
-coverage. Pixie can pass `nextOffset` as `offset` with the same query to see
-more results. Each search uses the current index. An empty result says
-nothing about text deeper in a session.
-
-Pixie can answer from a finding or use `read` on the matching session.
-Its **Exploration paths** table links to newest-first histories in `paths/`.
-A turn links to its supporting interval in `nodes/`. Several turns can share
-that evidence page. A lookup leaves the canvas and its branches unchanged.
+Pixie can answer from a short finding or follow a session link when it
+needs more detail. The session's **Exploration paths** table links to
+newest-first histories in `paths/`. A turn links to its supporting interval
+in `nodes/`. Several turns can share that evidence page.
 
 To resume a specific settled turn, Pixie passes the path's `session_id` and
 the matching row's full `node_id` to `canvas_delegate`. This keeps the current

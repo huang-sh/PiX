@@ -75,7 +75,13 @@ reply or persisted turn footer. A later reply replaces that endpoint. Intermedia
 turns stay in the interval's `nodes` and `segmentNodeIds`. Running and unanswered
 turns that fall outside settled intervals appear under uncovered turns.
 
-The project index lists main JSONL files in its YAML header. The session page
+The project index lists main JSONL files in its YAML header. When the project
+has more than four archived sessions, the same header starts with a
+`session_guide` for line-based reading. It contains the three most recent
+findings and a directory of title pages with up to 12 entries each.
+Each entry gives the line range of its full Markdown record. Publishing the
+project index updates these ranges together with the records. Older indexes
+keep working and gain the guide on their next publication. The session page
 maps `main` and each persisted `branch:<id>` to their physical JSONL paths.
 PiX hides the generated YAML header in Memory previews. Editing the file shows the full header.
 For a short text-only answer to a question already in the title, the

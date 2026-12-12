@@ -185,7 +185,6 @@ test(
       "canvas_tasks",
       "canvas_update_task",
       "edit",
-      "memory_search",
       "read",
       "read_jsonl",
       "skill_manage",

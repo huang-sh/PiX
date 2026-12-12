@@ -122,8 +122,8 @@ export function pixieProjectMemory(
   const entries = indexes.map(({ path }) => `Index ${JSON.stringify(path)}`);
   const workflow = skillsEnabled ? "Follow the active skill." : "Choose based on the request.";
   return `Archive on the ${remote ? "remote" : "local"} project host. Reuse known paths first. For a recheck, repeat the earlier read_jsonl on the same physical branch and entryId, even after resuming.
-Discover prior work with memory_search. Try short space-separated terms, omit query for recent work. A miss covers titles and outcomes only.
-Use an explicit finding directly for a recorded decision, constraint or identifier. Stop when sufficient. Read a linked session only to fill a gap or resolve uncertainty. Follow links relative to that page.
+For prior work use read on the project index with limit 16. A complete finding in session_guide is sufficient for project decisions, constraints and IDs. Answer directly when it covers the request. Skip redundant reads of its card or session.
+For missing details, choose a title page, then a card for its link. Copy offset and limit exactly into read on this same file. Limit is a line count. Verify the title after jumping. Follow relative links from their page. Older indexes list sessions directly.
 Exploration paths (paths/) list turns newest first. Evidence (nodes/) can span turns. Reserve read_jsonl for original quotes, receipts, verification or missing/conflicting evidence. Use the cited source_jsonl and entry_id as entryId.
 To resume, pass session_id and the settled row's node_id to canvas_delegate. ${workflow} The header identifies only the endpoint. No switch needed.
 Older archives use source_jsonl.main as sessionPath. For missing row IDs follow parent_id to the user via read_jsonl, then use turn:<user_id> or turn:<branch_id>:<user_id> from its source.

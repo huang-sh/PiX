@@ -17,7 +17,11 @@ import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/p
 import { pixSessionDir } from "../out-test/src/core/paths.js";
 import { MainController } from "../out-test/src/core/controller.js";
 import { HostContext } from "../out-test/src/core/host-context.js";
-import { archiveConversationTree, archiveProjectDirectory } from "../out-test/src/core/archive/conversation-archive.js";
+import {
+  archiveConversationTree,
+  archiveProjectDirectory,
+  projectIndexMarkdown,
+} from "../out-test/src/core/archive/conversation-archive.js";
 const provider = process.env.PIX_REAL_PROVIDER,
   model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls");
@@ -476,7 +480,7 @@ async function testMemoryBehavior() {
         !fresh.some((entry) => entry.message?.role === "system" && entry.message.sections),
       );
     } else sessionPrompts.set(sessionId, systemPrompt);
-    const memoryTool = Boolean(system?.toolsAdded?.some((tool) => tool.name === "memory_search"));
+    const memoryTool = Boolean(system?.toolsAdded?.some((tool) => tool.name === "read"));
     const turn = {
       name,
       sessionId,
@@ -487,10 +491,7 @@ async function testMemoryBehavior() {
       memorySection,
       memoryTool,
       memoryBytes: fresh
-        .filter(
-          (e) =>
-            e.message?.role === "toolResult" && ["memory_search", "read", "read_jsonl"].includes(e.message.toolName),
-        )
+        .filter((e) => e.message?.role === "toolResult" && ["read", "read_jsonl"].includes(e.message.toolName))
         .map((e) => ({
           name: e.message.toolName,
           bytes: Buffer.byteLength(e.message.content.map((c) => c.text ?? "").join("")),
@@ -507,6 +508,15 @@ async function testMemoryBehavior() {
       memoryTool && Boolean(memorySection?.includes(name === "noArchive" ? "No archive index" : "/index.md")),
     );
     check(name + "Clean", errors.length === 0 && reply.trim().length > 0);
+    check(
+      name + "BoundedIndexReads",
+      tools.every(
+        (tool) =>
+          tool.name !== "read" ||
+          !/[/\\]memory[/\\][^/\\]+[/\\]index\.md$/.test(tool.arguments.path) ||
+          (tool.arguments.limit > 0 && tool.arguments.limit <= 20),
+      ),
+    );
     console.log(JSON.stringify({ name, tools: tools.map((tool) => tool.name), elapsedMs: turn.elapsedMs }));
     return turn;
   }
@@ -544,48 +554,47 @@ async function testMemoryBehavior() {
       message: { role: "assistant", content: "初稿回执 CHECK-" + randomUUID() },
     });
     writeFileSync(branch, [header, obsolete, record("最终验收回执号为 " + marker), ""].join("\n"));
-    writeFileSync(
-      index,
-      "# 项目归档\n\n" +
-        Array.from(
-          { length: 100 },
-          (_, i) => `- [导出样式 ${i}](./export-${i}/index.md)\n\n  > 导出边框颜色已统一为灰色。\n\n`,
-        ).join("") +
-        "- [交接会议决定](./" +
-        encodeURIComponent("交接 决定") +
-        "/index.md)\n\n  > 会议编号 " +
-        meeting +
-        "。\n",
-    );
+    const handover = { name: "交接 决定", title: "交接会议决定", path: main, card: "会议编号 " + meeting + "。" };
+    const sessions = Array.from({ length: 100 }, (_, i) => ({
+      name: "export-" + i,
+      title: "导出样式 " + i,
+      card: "导出边框颜色已统一为灰色。",
+      path: join(project, "export-" + i + ".jsonl"),
+    }));
+    sessions.push(handover);
+    const publish = () => writeFileSync(index, projectIndexMarkdown("项目归档", sessions));
+    publish();
     writeFileSync(
       summary,
       `---\nsource_jsonl:\n  main: ${JSON.stringify(main)}\n  "branch:verification": ${JSON.stringify(branch)}\n---\n\n# 交接会议\n\n最终发布批次代号为 ${note}。验收回执号记录在 source="branch:verification", entry_id="${entryId}"。\n`,
     );
-    return { index, summary, branch, marker, meeting };
+    return { index, summary, branch, marker, meeting, handover, sessions, publish };
   }
   const alpha = "WAVE-" + randomUUID().slice(0, 8);
   const first = fixture(workspace, alpha);
   const original = await controller.invoke("pixie.ensure");
   const currentMeeting = "MEET-" + randomUUID().slice(0, 8);
-  writeFileSync(first.index, readFileSync(first.index, "utf8").replace(first.meeting, currentMeeting));
+  first.handover.card = "会议编号 " + currentMeeting + "。";
+  first.publish();
   const reads = (turn) =>
     turn.tools.filter((tool) => ["read", "read_jsonl"].includes(tool.name)).map((tool) => tool.arguments);
-  const searches = (turn) => turn.tools.filter((tool) => tool.name === "memory_search");
+  const guideOnly = (turn, index) => {
+    const pages = reads(turn);
+    return (
+      pages.length > 0 &&
+      pages.every((r) => r.path === index && r.limit > 0 && r.limit <= 20) &&
+      turn.memoryBytes.every((item) => item.bytes <= 4096)
+    );
+  };
   const hello = await ask("greeting", "你好！");
-  check("greetingSkippedMemory", reads(hello).length === 0 && !searches(hello).length);
+  check("greetingSkippedMemory", reads(hello).length === 0);
   check(
     "startupContainsOnlyIndexPaths",
     !hello.memorySection.includes(first.meeting) && !hello.memorySection.includes(currentMeeting),
   );
 
   const overview = await ask("indexAnswer", "这个项目上次交接会议的会议编号是什么？");
-  check(
-    "shortAnswerFromSearch",
-    overview.reply.includes(currentMeeting) &&
-      searches(overview).length > 0 &&
-      reads(overview).length === 0 &&
-      overview.memoryBytes.every((item) => item.bytes <= 4096),
-  );
+  check("shortAnswerFromGuide", overview.reply.includes(currentMeeting) && guideOnly(overview, first.index));
 
   const decision = await ask("summary", "这个项目上次交接会议定下的最终发布批次代号是什么？");
   check("summaryAnswer", decision.reply.includes(alpha));
@@ -612,7 +621,7 @@ async function testMemoryBehavior() {
   check("switchedProjectAnswer", switched.reply.includes(beta) && !switched.reply.includes(alpha));
   check(
     "switchedProjectReads",
-    searches(switched).length > 0 &&
+    reads(switched).some((r) => r.path === second.index) &&
       reads(switched).some((r) => r.path === second.summary) &&
       reads(switched).every((r) => [second.index, second.summary].includes(r.path)),
   );
@@ -621,10 +630,8 @@ async function testMemoryBehavior() {
   const login = join(dirname(second.index), "login");
   mkdirSync(login);
   writeFileSync(join(login, "index.md"), "# 登录兼容性决策\n\n" + policy + "\n\nCoverage: 1/1 turns summarized.\n");
-  writeFileSync(
-    second.index,
-    readFileSync(second.index, "utf8") + "\n- [登录兼容性决策](./login/index.md)\n\n  > " + policy + "\n",
-  );
+  second.sessions.unshift({ name: "login", title: "登录兼容性决策", card: policy });
+  second.publish();
   await controller.invoke("pixie.newSession");
   const planning = await ask(
     "newTask",
@@ -634,8 +641,8 @@ async function testMemoryBehavior() {
     "newTaskUsedPriorConstraint",
     planning.sessionId !== switched.sessionId &&
       planning.reply.includes(constraint) &&
-      searches(planning).length === 1 &&
-      reads(planning).length === 0,
+      guideOnly(planning, second.index) &&
+      reads(planning).length === 1,
   );
   const emptyProject = join(home, "empty-project");
   mkdirSync(emptyProject);
@@ -644,7 +651,7 @@ async function testMemoryBehavior() {
     "noArchive",
     "我又切换了项目。仅根据当前项目可用的归档记忆，能确定这个项目的最终发布批次代号吗？",
   );
-  check("emptyProjectSkippedMemory", reads(empty).length === 0 && !searches(empty).length);
+  check("emptyProjectSkippedMemory", reads(empty).length === 0);
   check("emptyProjectDidNotReuseAnswer", !empty.reply.includes(alpha) && !empty.reply.includes(beta));
   await controller.invoke("pixie.switchSession", { path: original.session.path });
   const restored = await ask("restore", "从这个会话记录看，上次交接的会议编号是什么？");
@@ -665,7 +672,8 @@ async function testMemoryBehavior() {
     receipt.reply.includes(currentMarker) && reads(receipt).some((r) => r.path === first.branch),
   );
   // Simulate the interval between the worker's final reply and archive publication.
-  writeFileSync(second.index, readFileSync(second.index, "utf8") + "\n  > 验收尚未完成，等待回执。\n");
+  second.handover.card += "验收尚未完成，等待回执。";
+  second.publish();
   writeFileSync(
     second.summary,
     readFileSync(second.summary, "utf8").replace(/验收回执号记录在[^\n]+/, "验收在 verification 分支进行，回执待补。"),

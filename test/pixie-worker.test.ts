@@ -447,7 +447,7 @@ test(
     });
     await turn({ type: "prompt", message: JSON.stringify({ path: "/remote/project/restored.md" }) });
     assert.deepEqual(
-      remoteReads.map((read) => "path" in read && read.path),
+      remoteReads.map((read) => read.path),
       ["/remote/project/first.md", "/remote/project/restored.md"],
     );
     const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
@@ -510,72 +510,6 @@ test(
     assert.match(JSON.stringify(result.content), /REAL-LOCAL-ARCHIVE/);
   },
 );
-
-for (const host of ["local", "ssh:memory", "wsl:Ubuntu"]) {
-  test(`Pixie searches on ${host} and can open just the selected summary`, { timeout: 20_000 }, async (t) => {
-    const requests: PixieReadInput[] = [];
-    const f = fixture(
-      t,
-      {},
-      `
-    faux.setResponses([
-      context => {
-        if (JSON.stringify(context.messages).includes("UNRELATED")) throw new Error("Unexpected prior content");
-        return fauxAssistantMessage([fauxToolCall("memory_search", {query:"登录 Token"})],{stopReason:"toolUse"});
-      },
-      context=>{
-        const text=context.messages.at(-1).content[0].text;
-        const page=JSON.parse(text);
-        if (page.total!==1 || !page.matches[0].finding.includes("复用") || /UNRELATED|DETAIL/.test(text)) throw new Error("Unexpected preview: "+text);
-        return fauxAssistantMessage([fauxToolCall("read", {path:page.matches[0].path})],{stopReason:"toolUse"});
-      },
-      context=>fauxAssistantMessage(context.messages.at(-1).content[0].text)
-    ]);
-  `,
-      {
-        projectContext: async () => ({ host, cwd: f.cwd, memory: "Project archive available" }),
-        readFile: async (input) => {
-          requests.push(input);
-          return readProjectFile(f.cwd, input);
-        },
-      },
-    );
-    const dir = join(f.cwd, ".pix", "memory", archiveProjectDirectory(f.cwd));
-    const summary = join(dir, "登录 版本", "index.md");
-    mkdirSync(dirname(summary), { recursive: true });
-    writeFileSync(
-      join(dir, "index.md"),
-      "- [导出](./export/index.md)\n\n  > UNRELATED\n\n- [登录](./" +
-        encodeURIComponent("登录 版本") +
-        "/index.md)\n\n  > 复用 Token 刷新请求。",
-    );
-    writeFileSync(summary, "DETAIL");
-    await f.start();
-    const settled = new Promise<void>((resolve) => {
-      const off = f.rpc.onEvent((event) => {
-        if (event.type === "agent_settled") {
-          off();
-          resolve();
-        }
-      });
-    });
-    await f.rpc.request({ type: "prompt", message: "登录时怎么处理刷新？" });
-    await settled;
-    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
-    const results = entries.flatMap((e) =>
-      e.type === "message" && e.message.role === "toolResult" ? [e.message] : [],
-    );
-    assert.deepEqual(
-      results.map((r) => r.toolName),
-      ["memory_search", "read"],
-    );
-    assert.match(JSON.stringify(results[1]?.content), /DETAIL/);
-    assert.deepEqual(requests, [
-      { query: "登录 Token", format: "memory" },
-      ...(host === "local" ? [] : [{ path: summary }]),
-    ]);
-  });
-}
 
 for (const host of ["local", "ssh:jsonl", "wsl:Ubuntu"]) {
   test(
@@ -685,7 +619,6 @@ for (const host of ["ssh:archive", "wsl:Ubuntu"]) {
           readFile: async (input) => {
             if (!connected) throw new Error("Remote archive host disconnected");
             requests.push(input);
-            assert.ok("path" in input);
             if (basename(input.path) === "slow.md") {
               slowStarted();
               return new Promise<PixieReadResult>((resolve) => {

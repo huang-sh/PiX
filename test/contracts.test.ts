@@ -18,14 +18,6 @@ test("CLI exports, imports and local auth refresh preserve their inputs", () => 
   assert.throws(() => validateRouteInput("session.import", { path: 12 }));
 });
 
-test("memory search stays within the active project and validates the query and page", () => {
-  const search = { format: "memory", query: "登录", offset: 0 };
-  assert.deepEqual(validateRouteInput("memory.read", search), search);
-  for (const extra of [{ path: "/another/project" }, { entryId: "user" }, { offset: -1 }, { query: "x".repeat(161) }]) {
-    assert.throws(() => validateRouteInput("memory.read", { ...search, ...extra }));
-  }
-});
-
 test("memory reads validate paths and preserve SDK pagination", () => {
   assert.deepEqual(validateRouteInput("memory.read", { path: "/remote/index.md", offset: 2001, limit: 100 }), {
     path: "/remote/index.md",

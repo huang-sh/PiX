@@ -539,64 +539,6 @@ test("project memory supplies only index paths for on-demand file reads", async 
   assert.equal(controller.current, undefined);
 });
 
-test("memory search returns a small page of relevant findings without loading the linked sessions", async (t) => {
-  const project = realpathSync(mkdtempSync(join(home, "memory-find-")));
-  const controller = new MainController(project, platform, "remote-project");
-  t.after(() => controller.closeAll());
-  const find = async (query?: string, offset?: number) => {
-    const request = { format: "memory" as const, ...(query && { query }), ...(offset && { offset }) };
-    const result = (await controller.invoke("memory.read", request)) as PixieReadResult;
-    const block = result.content[0];
-    assert.ok(block?.type === "text");
-    assert.ok(Buffer.byteLength(block.text) <= 4096);
-    assert.doesNotMatch(block.text, /SECRET|NEVER-SEND|source_jsonl/);
-    return JSON.parse(block.text);
-  };
-  assert.equal((await find()).total, 0);
-  const root = join(project, ".pix", "memory", archiveProjectDirectories(project)[0]);
-  mkdirSync(root, { recursive: true });
-  const index = join(root, "index.md");
-  const rows = Array.from(
-    { length: 200 },
-    (_, i) => "- [会话 " + i + "](./s-" + i + "/index.md)\n\n  > " + "渲染".repeat(160) + "NEVER-SEND",
-  );
-  rows.push(
-    "- [登录 \\[旧版\\]](./" + encodeURIComponent("登录 版本") + "/index.md)\n\n  > 刷新 Token 时复用在途请求。",
-  );
-  rows.push("- [刷新](./refresh/index.md)");
-  rows.push("- [SECRET](./%2e%2e/index.md)", "- [SECRET](./%2Fetc/index.md)");
-  writeFileSync(index, "---\nsource_jsonl:\n- [SECRET](./secret/index.md)\n---\n# Project\n" + rows.join("\n\n"));
-  const recent = await find();
-  assert.equal(recent.matches.length, 4);
-  assert.equal(recent.nextOffset, 4);
-  assert.equal((await find(undefined, recent.nextOffset)).matches[0].title, "会话 4");
-  const result = await find("刷新 token");
-  assert.equal(result.total, 2);
-  assert.deepEqual(result.matches[0], {
-    title: "登录 [旧版]",
-    finding: "刷新 Token 时复用在途请求。",
-    path: join(root, "登录 版本", "index.md"),
-  });
-  assert.equal(result.matches.length, 1);
-  const weaker = await find("刷新 token", result.nextOffset);
-  assert.equal(weaker.matches[0].title, "刷新");
-  assert.equal(weaker.nextOffset, undefined);
-  assert.equal((await find("登录")).total, 1);
-  assert.equal((await find("找不到的关键词")).total, 0);
-  writeFileSync(
-    index,
-    "- [已更新](./new/index.md)\n\n  > " +
-      "🧠".repeat(205) +
-      "关键证据\n  > [Branch summary](./new/nodes/n.md)\n  > Coverage: 2 turns not summarized. Latest uncovered: SECRET",
-  );
-  const latest = await find("关键证据");
-  assert.match(latest.matches[0].finding, /关键证据/);
-  assert.equal(latest.matches[0].unsummarized, 2);
-  assert.equal((await find()).matches[0].title, "已更新");
-  assert.equal((await find("登录")).total, 0);
-  assert.equal(controller.current, undefined);
-});
-
 test("a project host serves archive and original transcript pages through the SDK reader", async (t) => {
   const project = realpathSync(mkdtempSync(join(home, "memory-read-")));
   const controller = new MainController(project, platform, "remote-project");

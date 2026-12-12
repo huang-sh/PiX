@@ -32,7 +32,7 @@ const props = withDefaults(
 
 const renderedContent = computed(() => {
   if (!props.filePath || !/(?:^|[\\/])\.pix[\\/]memory[\\/]/.test(props.filePath)) return props.content;
-  return props.content.replace(/^---\r?\nsource_jsonl:[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+  return props.content.replace(/^---\r?\n(?:source_jsonl|session_guide):[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
 });
 
 const codeBlockOptions = readCodeTypography();

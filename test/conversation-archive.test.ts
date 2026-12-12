@@ -14,11 +14,13 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
+import { parse as parseYaml } from "yaml";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import {
   ARCHIVE_PROMPT_VERSION,
   archiveConversationTree,
+  projectIndexMarkdown,
   archiveProjectDirectories,
   summarizeArchiveInput,
   type ArchiveSummarizer,
@@ -118,33 +120,85 @@ function links(file: string) {
   );
 }
 
-test("Pixie can discover a published outcome and open its original session without reading other branches", async (t) => {
+test("native line reads reach the selected project card through the published guide", async (t) => {
   const f = fixture(t);
-  const project = f.root;
-  const title = "登录 [Web] (100%)";
-  const finding = "在 Token 失效时合并刷新请求。";
-  f.data.entries.push({
-    type: "session_info",
-    id: "name",
-    parentId: "b-next",
-    timestamp: "2026-11-13T00:00:00Z",
-    name: title,
-  });
+  const root = join(f.root, ".pix", "memory");
+  const dir = join(root, archiveProjectDirectories(f.root)[0]);
+  for (let i = 0; i < 100; i++) {
+    const folder = join(dir, "other-" + i);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(
+      join(folder, "meta.json"),
+      JSON.stringify({
+        sessionId: "id-" + i,
+        sessionPath: "/history/secret-" + i + ".jsonl",
+        title: "导出样式 " + i,
+        overview: { text: "导出颜色" },
+        unsummarizedNodes: [],
+      }),
+    );
+  }
+  f.data.entries.push(sessionInfo("name", "登录 [Web] (100%)"));
   f.agent.summarize = async (_messages, _boundary, scope) =>
-    scope === "session" ? "Outcome: " + finding + "\nSource: turn:root" : "## Result\nDetailed evidence";
-  const result = await archiveConversationTree({ ...f, root: join(project, ".pix", "memory"), projectPath: project });
-  const page = await readProjectFile(project, { format: "memory", query: "token" });
-  const block = page.content[0];
-  assert.ok(block?.type === "text");
-  assert.doesNotMatch(block.text, /Detailed evidence|source_jsonl/);
-  const { matches } = JSON.parse(block.text);
-  assert.equal(matches.length, 1);
-  assert.equal(matches[0].title, title);
-  assert.equal(matches[0].finding, finding);
-  assert.equal(matches[0].path, result.path);
-  assert.equal(matches[0].unsummarized, 2);
-  const details = await readProjectFile(project, { path: matches[0].path });
-  assert.match(JSON.stringify(details.content), /Exploration paths/);
+    scope === "session" ? "Outcome: 在 Token 失效时合并刷新请求。\nSource: turn:root" : "## Result\nDetailed evidence";
+  const result = await archiveConversationTree({ ...f, root, projectPath: f.root });
+  const index = join(dir, "index.md");
+  const read = async (offset: number, limit: number) => {
+    const page = await readProjectFile(f.root, { path: index, offset, limit });
+    const block = page.content[0];
+    assert.ok(block?.type === "text");
+    assert.doesNotMatch(block.text, /secret-|Detailed evidence|source_jsonl/);
+    return block.text;
+  };
+  const guide = await read(1, 16);
+  assert.match(guide, /session_guide:/);
+  assert.match(guide, /Recent card .*登录.*partial.*Token/);
+  const range = /^  offset=(\d+) limit=(\d+) \| .*登录/m.exec(guide);
+  assert.ok(range);
+  const page = await read(Number(range[1]), Number(range[2]));
+  const target = /card offset=(\d+) limit=(\d+) \| 登录/.exec(page);
+  assert.ok(target);
+  const card = await read(Number(target[1]), Number(target[2]));
+  assert.match(card, /2 turns not summarized/);
+  assert.match(card, /Token/);
+  const link = /\]\((\.\/[^)]+\/index\.md)\)/.exec(card);
+  assert.ok(link);
+  assert.equal(join(dir, decodeURIComponent(link[1]!)), result.path);
+});
+
+test("guide references survive variable-length cards, duplicate titles and multiline input", () => {
+  for (const count of [1, 4, 5, 10, 11, 1001]) {
+    const rows = Array.from({ length: count }, (_, i) => ({
+      name: "folder-" + i,
+      title: "同名\nsession",
+      path: "/session-" + i + ".jsonl",
+      card: "ID-" + i + (i % 2 ? "\nCoverage unknown." : ""),
+    }));
+    const index = projectIndexMarkdown("项目", rows);
+    const lines = index.split("\n");
+    const metadata = parseYaml(index.split("---\n")[1]!);
+    assert.deepEqual(
+      metadata.source_jsonl,
+      rows.map((row) => row.path),
+    );
+    assert.equal(Boolean(metadata.session_guide), count > 4);
+    if (count <= 4) continue;
+    const visited = new Set();
+    for (const page of index.matchAll(/^  offset=(\d+) limit=(\d+) \| /gm)) {
+      const start = Number(page[1]) - 1;
+      for (const line of lines.slice(start, start + Number(page[2]))) {
+        const row = /card offset=(\d+) limit=(\d+) .*ID-(\d+)$/.exec(line);
+        assert.ok(row, line);
+        const from = Number(row[1]) - 1;
+        const card = lines.slice(from, from + Number(row[2]));
+        assert.ok(card[0]!.includes("./folder-" + row[3] + "/index.md"));
+        assert.equal(card[2], "  > ID-" + row[3]);
+        assert.equal(lines[from + card.length], "");
+        visited.add(row[3]);
+      }
+    }
+    assert.equal(visited.size, count);
+  }
 });
 
 test("multiple roots retain their own pages and summaries", async (t) => {

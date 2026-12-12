@@ -9,7 +9,6 @@ import type {
 import { pixieProjectMemory } from "../../shared/pixie-prompt.js";
 import {
   JSONL_READ_TOOL,
-  MEMORY_SEARCH_TOOL,
   PIXIE_READ_TOOL,
   type PixieReadInput,
   type PixieReadResult,
@@ -170,10 +169,6 @@ export async function runPixieSdk(
       saved?.project_host?.slice("<project_host>\n".length, -"\n</project_host>".length) ??
       startup?.host ??
       (matchesSessionCwd(recordedCwd ?? null, restoredProject?.cwd) ? restoredProject?.host : undefined);
-    const checkProjectHost = () => {
-      if (restoredProject?.host && !projectHost)
-        throw new Error("The restored conversation's project host is unavailable; reopen its original project");
-    };
     const remoteProject = /^(ssh|wsl):/.test(projectHost ?? "");
     resources.extensionFactories!.push({
       name: "pixie",
@@ -194,7 +189,8 @@ export async function runPixieSdk(
               .getSkills()
               .skills.some((skill) => isPathInside(canonicalPath(skill.baseDir), resolvedPath));
             const localSoul = resolvedPath === soulPath;
-            if (!localSkill && !localSoul) checkProjectHost();
+            if (!localSkill && !localSoul && restoredProject?.host && !projectHost)
+              throw new Error("The restored conversation's project host is unavailable; reopen its original project");
             let result: Awaited<ReturnType<typeof reader.execute>>;
             if (remoteProject && !localSkill && !localSoul) {
               result = (await readProjectFile(args[1], args[2])) as Awaited<ReturnType<typeof reader.execute>>;
@@ -239,19 +235,12 @@ export async function runPixieSdk(
           },
         });
         api.registerTool({
-          ...MEMORY_SEARCH_TOOL,
-          label: "Search project memory",
-          async execute(_id, input, signal) {
-            checkProjectHost();
-            return readProjectFile({ ...input, format: "memory" }, signal);
-          },
-        });
-        api.registerTool({
           ...JSONL_READ_TOOL,
           label: "Read session messages",
           promptSnippet: JSONL_READ_TOOL.description,
           async execute(_id, input, signal) {
-            checkProjectHost();
+            if (restoredProject?.host && !projectHost)
+              throw new Error("The restored conversation's project host is unavailable; reopen its original project");
             if (remoteProject) return readProjectFile({ ...input, format: "jsonl" }, signal);
             const path = await archiveReadPath(resolveToCwd(input.path, cwd));
             return readSessionJsonl(path, input, signal);
