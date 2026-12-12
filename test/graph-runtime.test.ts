@@ -570,10 +570,12 @@ test("a large graph streams branch transcripts after the open snapshot", { timeo
     await until(() => runtime.snapshot().graph!.runs.some((run) => run.branchId === branchId));
     const branchNode = runtime.snapshot().projection.nodes.find((node) => node.branchId === branchId);
     assert.ok(branchNode, "the hydrated branch must join the graph");
+    await runtime.close();
+    await runtime.open(path);
     await prompt("branch-2", "follow-up", branchNode.id);
     assert.ok(
       runtime.snapshot().graph!.runs.some((run) => run.requestId === "branch-2"),
-      "forking from a hydrated branch must work",
+      "the first prompt can target a branch before background loading runs",
     );
     await prompt("nested-branch", "nested question", branchNode.id);
     const childRun = runtime.snapshot().graph!.runs.find((run) => run.requestId === "nested-branch")!;

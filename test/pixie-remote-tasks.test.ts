@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
+import { parseRoute } from "../src/shared/contracts.js";
 import { projectSession } from "../src/shared/session.js";
 import { projectId } from "../src/shared/types.js";
 import type { ProjectInfo, SessionSnapshot } from "../src/shared/types.js";
@@ -88,7 +89,19 @@ test("a connected remote project serves delegation, control and reads over the p
     },
     request: async (route: string, input: unknown, _signal: unknown, session?: string) => {
       requests.push({ route, input, session });
-      if (route === "session.snapshot") return cold ? undefined : current;
+      if (route === "session.snapshot") {
+        if (cold) return;
+        const request = parseRoute("session.snapshot", input);
+        if ("nodeId" in request.input && request.input.nodeId === "turn:history:u") {
+          const entries = current.entries.map((e) => ({
+            ...e,
+            id: "history:" + e.id,
+            parentId: e.parentId && "history:" + e.parentId,
+          }));
+          return { ...current, projection: projectSession(entries, "history:a") };
+        }
+        return current;
+      }
       if (route === "session.prepare") {
         cold = false;
         return { path: target.session };
@@ -215,5 +228,21 @@ test("a connected remote project serves delegation, control and reads over the p
     { route: "session.prepare", input: { path: target.session }, session: undefined },
     { route: "session.snapshot", input: undefined, session: target.session },
   ]);
+  for (const closed of [false, true]) {
+    cold = closed;
+    const resumed = await journal.delegate(
+      {
+        action: "delegate",
+        nodeId: "turn:history:u",
+        sessionId: "remote",
+        text: closed ? "resume closed" : "resume open",
+        acceptance: "reply",
+      },
+      source,
+      target,
+    );
+    assert.equal(resumed.task.state, "running");
+    assert.equal(resumed.task.parentNodeId, "turn:history:u");
+  }
   assert.equal(controller.pool.slot(projectId(remoteProject))!.activePath, target.session);
 });
