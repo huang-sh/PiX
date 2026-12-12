@@ -58,7 +58,7 @@ interface SummaryNode {
   timestamp: string;
   summary: string;
   model: string | null;
-  status: "ready" | "pending";
+  status: "ready" | "pending" | "indexed";
   children: SummaryNode[];
 }
 
@@ -149,21 +149,36 @@ function shortTurn(messages: ArchiveMessage[], title: string) {
 interface IntervalPage {
   node: SummaryNode;
   turns: { id: string; title: string }[];
+  uncovered: { id: string; title: string }[];
+  evidence?: Map<string, string>;
+  depth: number;
   file: string;
   aliases: Set<string>;
   body: string;
   finding: string;
 }
 
-const sessionLink = "[Session summary](../index.md)";
+const sessionLink = (page: IntervalPage) =>
+  page.evidence ? "[Session index](../index.md)" : "[Session summary](../index.md)";
 const nodeLink = (page: IntervalPage, prefix = ".", title = page.node.title) =>
   `[${md(title)}](${prefix}/${href(page.file)})`;
 
 function renderNode(page: IntervalPage, pages: Map<string, IntervalPage>) {
   const { node, body } = page;
-  const included =
-    page.turns.length > 1 ? "## Included turns\n\n" + page.turns.map((turn) => "- " + md(turn.title)).join("\n") : "";
-  const links = [sessionLink];
+  const included = page.evidence
+    ? [
+        "## Original messages",
+        "",
+        "Use `read_jsonl` with `path` from `source_jsonl` and `entry_id` as `entryId`.",
+        "",
+        ...[...page.turns, ...page.uncovered].map(
+          (turn) => `- ${md(turn.title)} (${nodeIdCell(turn.id)}) — ${page.evidence!.get(turn.id)}`,
+        ),
+      ].join("\n")
+    : page.turns.length > 1
+      ? "## Included turns\n\n" + page.turns.map((turn) => "- " + md(turn.title)).join("\n")
+      : "";
+  const links = [sessionLink(page)];
   if (node.parentId) links.unshift(`Parent branch: ${nodeLink(pages.get(node.parentId)!)}`);
   const children = node.children.map((child) => {
     const target = pages.get(child.nodeId)!;
@@ -185,30 +200,37 @@ function renderNode(page: IntervalPage, pages: Map<string, IntervalPage>) {
 
 const nodeIdCell = (id: string) => (/[\r\n`|]/.test(id) ? md(id) : `\`${id}\``);
 
-function renderPath(
-  leaf: IntervalPage,
-  pages: Map<string, IntervalPage>,
-  uncovered: ReturnType<typeof nodeMetadata>[] = [],
-) {
-  const rows = uncovered
-    .filter((turn) => turn.id !== leaf.node.nodeId)
+function renderPath(leaf: IntervalPage, pages: Map<string, IntervalPage>) {
+  const rows = [...leaf.uncovered]
     .reverse()
-    .map((turn) => `${md(turn.title)} (not summarized) | ${nodeIdCell(turn.id)} | `);
+    .map(
+      (turn) =>
+        `${leaf.evidence ? nodeLink(leaf, "../nodes", turn.title) : md(turn.title)} (not summarized) | ${nodeIdCell(turn.id)} | ${leaf.evidence?.get(turn.id) ?? ""}`,
+    );
+  const count = leaf.depth + 1 + rows.length;
   const aliases = new Set<string>();
   let current: IntervalPage | undefined = leaf;
   let next: IntervalPage | undefined;
   let branchStart: IntervalPage | undefined;
   while (current) {
     const node: SummaryNode = current.node;
+    if (node.children.length > 1) {
+      branchStart ??= next;
+      // Indexed paths share the earlier history via the fork page. Repeating every
+      // ancestor and sibling in every leaf would make the archive quadratic.
+      if (leaf.evidence) {
+        rows.push(`${nodeLink(current, "../nodes")} | ${nodeIdCell(node.nodeId)} | Shared history and branches`);
+        break;
+      }
+    }
     for (const alias of current.aliases) aliases.add(alias);
-    if (node.children.length > 1) branchStart ??= next;
     const other = node.children
       .filter((child) => child.nodeId !== next?.node.nodeId)
       .map((child) => nodeLink(pages.get(child.nodeId)!, "../nodes"));
     for (const turn of [...current.turns].reverse()) {
-      const status = node.status === "pending" ? " (pending)" : "";
+      const status = node.status === "ready" ? "" : ` (${node.status})`;
       rows.push(
-        `${nodeLink(current, "../nodes", turn.title)}${status} | ${nodeIdCell(turn.id)} | ${turn.id === node.nodeId ? other.join(" · ") : ""}`,
+        `${nodeLink(current, "../nodes", turn.title)}${status} | ${nodeIdCell(turn.id)} | ${current.evidence?.get(turn.id) ?? (turn.id === node.nodeId ? other.join(" · ") : "")}`,
       );
     }
     next = current;
@@ -218,17 +240,19 @@ function renderPath(
   const label = md(start && start !== leaf.node.title ? `${start} › ${leaf.node.title}` : leaf.node.title);
   return {
     aliases,
-    indexRow: `| [${label}](./paths/${href(leaf.file)}) | ${rows.length} | ${leaf.finding} |`,
+    indexRow: `| [${label}](./paths/${href(leaf.file)}) | ${count} | ${leaf.finding} |`,
     markdown: [
       "# " + label,
       "",
-      sessionLink,
+      sessionLink(leaf),
       "",
       "## Path history",
       "",
-      "| Turn | Latest first | node_id | Other branches |",
+      leaf.evidence
+        ? "| Turn | Latest first | node_id | Original messages (read_jsonl) |"
+        : "| Turn | Latest first | node_id | Other branches |",
       "| ---: | --- | --- | --- |",
-      ...rows.map((row, i) => `| ${rows.length - i} | ${row} |`),
+      ...rows.map((row, i) => `| ${count - i} | ${row} |`),
       "",
     ].join("\n"),
   };
@@ -241,7 +265,11 @@ function outcomeExcerpt(text: string): string {
 }
 
 function sessionCard(meta: any, directory: string): string {
-  const rows = [outcomeExcerpt(typeof meta.overview?.text === "string" ? meta.overview.text : "")];
+  const rows = [
+    meta.summaryStatus === "indexed"
+      ? `Indexed ${meta.nodeCount} ${meta.nodeCount === 1 ? "turn" : "turns"}.`
+      : outcomeExcerpt(typeof meta.overview?.text === "string" ? meta.overview.text : ""),
+  ];
   const source = meta.overviewSourcePath;
   if (typeof source === "string" && source && !source.split("/").some((part) => !part || part === ".." || part === "."))
     rows.push(`[Branch summary](./${href(directory + "/" + source)})`);
@@ -395,7 +423,8 @@ async function atomicWrite(path: string, text: string) {
     await rm(temporary, { force: true });
   }
 }
-const json = (path: string, value: unknown) => atomicWrite(path, JSON.stringify(value, null, 2) + "\n");
+const json = (path: string, value: unknown, compact = false) =>
+  atomicWrite(path, JSON.stringify(value, null, compact ? 0 : 2) + "\n");
 const readJson = async (path: string): Promise<any> => {
   try {
     return JSON.parse(await readFile(path, "utf8"));
@@ -537,6 +566,43 @@ const nodeMetadata = (node: GraphNode) => ({
   sourceEntryIds: node.rawEntryIds,
 });
 
+function originalMessages(
+  turns: ReturnType<typeof nodeMetadata>[],
+  entries: ReadonlyMap<string, RawSessionEntry>,
+  aliases: Set<string>,
+  origins?: ReadonlyMap<string, ArchiveEntrySource>,
+) {
+  const cite = (id: string) => {
+    const { source, entryId } = origins?.get(id) ?? { source: "main", entryId: id };
+    aliases.add(source);
+    return nodeIdCell(`source=${JSON.stringify(source)} entry_id=${JSON.stringify(entryId)}`);
+  };
+  return new Map(
+    turns.map((turn) => {
+      // The leaf can be a footer or another non-message record. Only cite
+      // physical messages supported by exact JSONL lookup.
+      const ids = [`user ${cite(turn.userEntryId)}`];
+      for (const id of [...turn.sourceEntryIds].reverse()) {
+        const entry = entries.get(id);
+        const role = entry?.type === "message" && (entry.message as { role?: string } | undefined)?.role;
+        if (role === "assistant" || role === "toolResult") {
+          ids.push(`${role} ${cite(id)}`);
+          break;
+        }
+      }
+      return [turn.id, ids.join(" · ")];
+    }),
+  );
+}
+
+const intervalSource = (parentId: string | null, nodeId: string, messages: ArchiveMessage[]) => ({
+  scope: "branch-interval",
+  parentId,
+  nodeId,
+  messages,
+  prompt: ARCHIVE_PROMPT_VERSION,
+});
+
 /** Keep the physical source paired with each selected message through the model boundary. */
 export async function summarizeArchiveInput(
   messages: ArchiveMessage[],
@@ -654,10 +720,10 @@ export function archiveIntervals(nodes: GraphNode[], isSettled: (node: GraphNode
         if (seen.has(parentId)) throw new Error("Cyclic archive ancestry");
         seen.add(parentId);
         const parent = byId.get(parentId)!;
-        interval.unshift(parent);
+        interval.push(parent);
         parentId = parent.parentId;
       }
-      return { node, parentId, interval };
+      return { node, parentId, interval: interval.reverse() };
     });
 }
 
@@ -666,13 +732,16 @@ export async function archiveConversationTree(options: {
   projectPath: string;
   sessionPath: string;
   data: SessionData;
-  agent: ArchiveSummarizer | (() => Promise<ArchiveSummarizer>);
+  agent?: ArchiveSummarizer | (() => Promise<ArchiveSummarizer>);
   signal?: AbortSignal;
   pendingNodeIds?: ReadonlySet<string>;
   branchSources?: { files: ReadonlyMap<string, string>; entries: ReadonlyMap<string, ArchiveEntrySource> };
 }) {
   const { root, projectPath, sessionPath, data } = options;
-  let agent = typeof options.agent === "function" ? undefined : options.agent;
+  const { agent: summarizer } = options;
+  let agent: ArchiveSummarizer | undefined;
+  const resolveAgent =
+    summarizer && (async () => (agent ??= typeof summarizer === "function" ? await summarizer() : summarizer));
   const sessionId = String(data.header.id);
   const projection = projectSession(data.entries, data.entries.at(-1)?.id ?? null);
   // The readable directory names below derive from the same title that meta.json records.
@@ -685,7 +754,7 @@ export async function archiveConversationTree(options: {
   );
   const sourceFiles = new Map([["main", sessionPath], ...(options.branchSources?.files ?? [])]);
   const entriesById = new Map(data.entries.map((entry) => [entry.id, entry]));
-  const intervals = archiveIntervals(projection.nodes, (node) => {
+  const boundaries = archiveIntervals(projection.nodes, (node) => {
     if (options.pendingNodeIds?.has(node.id)) return false;
     for (const id of [...node.rawEntryIds].reverse()) {
       const entry = entriesById.get(id)!;
@@ -791,32 +860,6 @@ export async function archiveConversationTree(options: {
         options.signal,
       );
     await rm(stage, { recursive: true, force: true });
-    const pendingKeys = new Set(
-      intervals
-        .filter(({ interval }) => interval.some((node) => options.pendingNodeIds?.has(node.id)))
-        .map(({ node }) => node.id),
-    );
-    const coveredNodeIds = new Set(
-      intervals
-        .filter(({ node }) => !pendingKeys.has(node.id))
-        .flatMap(({ interval }) => interval.map((node) => node.id)),
-    );
-    const unsummarizedNodes = projection.nodes.filter((node) => !coveredNodeIds.has(node.id)).map(nodeMetadata);
-    const children = new Map(intervals.map(({ node }) => [node.id, [] as string[]]));
-    for (const { node, parentId } of intervals) {
-      if (parentId) children.get(parentId)!.push(node.id);
-    }
-    const owners = new Map<string, string>();
-    const uncoveredByKey = new Map<string, ReturnType<typeof nodeMetadata>[]>();
-    for (const node of [...projection.nodes].sort((a, b) => a.depth - b.depth)) {
-      const owner = children.has(node.id) ? node.id : owners.get(node.parentId!)!;
-      owners.set(node.id, owner);
-      if (!coveredNodeIds.has(node.id)) {
-        const uncovered = uncoveredByKey.get(owner) ?? [];
-        uncovered.push(nodeMetadata(node));
-        uncoveredByKey.set(owner, uncovered);
-      }
-    }
     const previousSummaries = new Map<string, Awaited<ReturnType<typeof readJson>>>();
     const oldSession = await readJson(join(cacheDir, "meta.json"));
     if (Array.isArray(oldSession?.intervals)) {
@@ -834,6 +877,73 @@ export async function archiveConversationTree(options: {
       };
       await readLegacy(cacheDir, oldSession);
     }
+    const intervals: Array<(typeof boundaries)[number] & { messages: ArchiveMessage[]; prefix?: ArchivePrefix }> = [];
+    for (const boundary of boundaries) {
+      options.signal?.throwIfAborted();
+      const { node, parentId, interval } = boundary;
+      const previous = interval
+        .slice(0, -1)
+        .reverse()
+        .map((turn) => previousSummaries.get(turn.id))
+        .find(
+          (meta) =>
+            meta?.summaryStatus === "ready" &&
+            meta.parentId === parentId &&
+            typeof meta.summary === "string" &&
+            meta.summary.trim(),
+        );
+      // A new structural index needs neither message projection nor the SDK.
+      const messages =
+        resolveAgent || previous || previousSummaries.get(node.id)?.summary
+          ? await transcript(
+              entriesById,
+              interval.flatMap((turn) => turn.rawEntryIds),
+              node.leafEntryId,
+              options.branchSources?.entries,
+            )
+          : [];
+      const length = previous?.summarySourceEntryIds?.length;
+      const extendsPrevious =
+        Number.isInteger(length) &&
+        length > 0 &&
+        length < messages.length &&
+        previous.sourceHash === hash(intervalSource(parentId, previous.nodeId, messages.slice(0, length)));
+      const prefix = extendsPrevious ? { summary: previous.summary, messages: messages.slice(0, length) } : undefined;
+      // Keep a verified earlier summary on its own page as the tail moves.
+      // A manual refresh folds the same prefix into the new interval instead.
+      if (prefix && !resolveAgent) {
+        const split = interval.findIndex((turn) => turn.id === previous.nodeId) + 1;
+        const tip = interval[split - 1]!;
+        const rest = interval.slice(split);
+        if (messages[length]!.id === rest[0]!.userEntryId) {
+          intervals.push({ node: tip, parentId, interval: interval.slice(0, split), messages: prefix.messages });
+          intervals.push({ node, parentId: tip.id, interval: rest, messages: messages.slice(length) });
+          continue;
+        }
+      }
+      intervals.push({ ...boundary, messages, prefix });
+    }
+    const pendingKeys = new Set(
+      intervals
+        .filter(({ interval }) => interval.some((node) => options.pendingNodeIds?.has(node.id)))
+        .map(({ node }) => node.id),
+    );
+    const assignedNodeIds = new Set(intervals.flatMap(({ interval }) => interval.map((node) => node.id)));
+    const children = new Map(intervals.map(({ node }) => [node.id, [] as string[]]));
+    for (const { node, parentId } of intervals) {
+      if (parentId) children.get(parentId)!.push(node.id);
+    }
+    const owners = new Map<string, string>();
+    const uncoveredByKey = new Map<string, ReturnType<typeof nodeMetadata>[]>();
+    for (const node of [...projection.nodes].sort((a, b) => a.depth - b.depth)) {
+      const owner = children.has(node.id) ? node.id : owners.get(node.parentId!)!;
+      owners.set(node.id, owner);
+      if (!assignedNodeIds.has(node.id)) {
+        const uncovered = uncoveredByKey.get(owner) ?? [];
+        uncovered.push(nodeMetadata(node));
+        uncoveredByKey.set(owner, uncovered);
+      }
+    }
     await mkdir(join(stage, "nodes"), { recursive: true });
     await mkdir(join(stage, "paths"), { recursive: true });
     const titleBudget =
@@ -849,64 +959,48 @@ export async function archiveConversationTree(options: {
     const summaryTree: SummaryNode[] = [];
     const intervalMetadata = [];
     const capturedAt = new Date().toISOString();
-    for (const { node, parentId, interval } of intervals) {
+    const coveredNodeIds = new Set<string>();
+    for (const { node, parentId, interval, messages, prefix } of intervals) {
       options.signal?.throwIfAborted();
       const childIds = children.get(node.id)!;
-      const messages = await transcript(
-        entriesById,
-        interval.flatMap((owner) => owner.rawEntryIds),
-        node.leafEntryId,
-        options.branchSources?.entries,
-      );
       const aliases = new Set(messages.map((entry) => entry.origin?.source ?? "main"));
       for (const turn of [...interval, ...(uncoveredByKey.get(node.id) ?? [])]) {
         const id = turn.userEntryId;
         aliases.add(options.branchSources?.entries.get(id)?.source ?? "main");
       }
-      const source = { scope: "branch-interval", parentId, nodeId: node.id, messages, prompt: ARCHIVE_PROMPT_VERSION };
+      const source = intervalSource(parentId, node.id, messages);
       const sourceHash = hash(source);
       const old = previousSummaries.get(node.id);
       // Accept existing model-keyed caches using their original model, then migrate
       // to the content fingerprint without spending tokens on unchanged summaries.
       const cached =
+        (old?.summaryStatus === undefined || old.summaryStatus === "ready") &&
         (old?.sourceHash === sourceHash ||
           (typeof old?.model === "string" && old.sourceHash === hash({ ...source, model: old.model }))) &&
         typeof old?.summary === "string" &&
         old.summary.trim();
       const pending = pendingKeys.has(node.id);
-      let text: string;
-      if (pending) {
-        text = "";
-      } else if (cached) {
+      let text = "";
+      let model: string | null = null;
+      if (!pending && cached) {
         text = old.summary;
+        model = old.model ?? null;
         reused++;
-      } else {
-        agent ??= await (options.agent as () => Promise<ArchiveSummarizer>)();
-        // A moving tail has a new endpoint. Reuse its previous summary only when
-        // the exact projected prefix (including edits and source IDs) still matches.
-        const previous = interval
-          .slice(0, -1)
-          .reverse()
-          .map((turn) => previousSummaries.get(turn.id))
-          .find((meta) => meta?.summaryStatus === "ready" && meta.parentId === parentId);
-        const length = previous?.summarySourceEntryIds?.length;
-        const extendsPrevious =
-          Number.isInteger(length) &&
-          length > 0 &&
-          length < messages.length &&
-          previous.sourceHash === hash({ ...source, nodeId: previous.nodeId, messages: messages.slice(0, length) });
-        const prefix = extendsPrevious ? { summary: previous.summary, messages: messages.slice(0, length) } : undefined;
+      } else if (!pending && resolveAgent) {
+        const agent = await resolveAgent();
         text = await summarizeArchiveInput(
-          prefix ? messages.slice(length) : messages,
+          prefix ? messages.slice(prefix.messages.length) : messages,
           agent,
           node.leafEntryId,
           options.signal,
           "interval",
           prefix,
         );
+        model = agent.model;
         generated++;
       }
-      const model = pending ? null : cached ? (old.model ?? null) : agent!.model;
+      const status = pending ? "pending" : text ? "ready" : "indexed";
+      if (status === "ready") for (const turn of interval) coveredNodeIds.add(turn.id);
       const summaryNode: SummaryNode = {
         nodeId: node.id,
         parentId,
@@ -914,17 +1008,21 @@ export async function archiveConversationTree(options: {
         timestamp: node.timestamp,
         summary: text,
         model,
-        status: pending ? "pending" : "ready",
+        status,
         children: [],
       };
-      const short = shortTurn(messages, summaryNode.title);
+      const short = resolveAgent ? shortTurn(messages, summaryNode.title) : undefined;
       const waiting = "Summary pending: running turn.";
       const sections = intervalSections(text);
       const title = archiveName(summaryNode.title, "", titleBudget);
       const file = `${title && validName(title) ? title + "--" : ""}${segment(node.id)}.md`;
       const nodePath = "nodes/" + file;
       pageBytes = Math.max(pageBytes, pagePrefixBytes + Buffer.byteLength(file));
-      const finding = pending ? waiting : (short?.excerpt ?? branchExcerpt(sections));
+      const finding = pending
+        ? waiting
+        : status === "indexed"
+          ? "Indexed"
+          : (short?.excerpt ?? branchExcerpt(sections));
       const chars = [...finding];
       const uncovered = uncoveredByKey.get(node.id) ?? [];
       const reading = pending
@@ -933,12 +1031,18 @@ export async function archiveConversationTree(options: {
           sections
             .map((part) => [part.heading, part.lines.join("\n").replace(/^\n+|\n+$/g, "")].filter(Boolean).join("\n"))
             .join("\n\n"));
-      const warning = uncovered.length
-        ? `\n\n## Uncovered turns\n\n${uncovered.map((turn) => `- ${md(turn.title)} (${md(turn.id)})`).join("\n")}`
-        : "";
+      const warning =
+        resolveAgent && uncovered.length
+          ? `\n\n## Uncovered turns\n\n${uncovered.map((turn) => `- ${md(turn.title)} (${md(turn.id)})`).join("\n")}`
+          : "";
       const turns = interval.map(nodeMetadata);
       pages.set(node.id, {
         turns,
+        uncovered,
+        depth: node.depth,
+        evidence: resolveAgent
+          ? undefined
+          : originalMessages([...turns, ...uncovered], entriesById, aliases, options.branchSources?.entries),
         node: summaryNode,
         aliases,
         file,
@@ -965,14 +1069,14 @@ export async function archiveConversationTree(options: {
         toInclusive: true,
         segmentNodeIds: interval.map((owner) => owner.id),
         nodes: turns,
-        unsummarizedNodes: uncovered,
-        summaryStatus: pending ? "pending" : "ready",
-        summarySourceEntryIds: pending ? [] : messages.map((message) => message.id),
-        sourceHash,
+        unsummarizedNodes: status === "ready" ? uncovered : [...turns, ...uncovered],
+        summaryStatus: status,
+        summarySourceEntryIds: status === "ready" ? messages.map((message) => message.id) : [],
+        sourceHash: status === "indexed" ? null : sourceHash,
         promptVersion: ARCHIVE_PROMPT_VERSION,
         model,
         timestamp: node.timestamp,
-        generatedAt: pending ? null : cached ? old.generatedAt : new Date().toISOString(),
+        generatedAt: status !== "ready" ? null : cached ? old.generatedAt : new Date().toISOString(),
         summary: text,
       });
     }
@@ -988,11 +1092,12 @@ export async function archiveConversationTree(options: {
       const aliases = [...page.aliases, ...node.children.flatMap((child) => [...pages.get(child.nodeId)!.aliases])];
       await atomicWrite(join(stage, "nodes", file), header(aliases, node.nodeId) + renderNode(page, pages));
       if (node.children.length) continue;
-      const path = renderPath(page, pages, uncoveredByKey.get(node.nodeId));
+      const path = renderPath(page, pages);
       rows.push(path.indexRow);
       await atomicWrite(join(stage, "paths", file), header(path.aliases, node.nodeId) + path.markdown);
     }
     const pendingNodeIds = [...(options.pendingNodeIds ?? [])];
+    const unsummarizedNodes = projection.nodes.filter((node) => !coveredNodeIds.has(node.id)).map(nodeMetadata);
     // This is deterministic rendering, not a model call. Compare the rendered
     // text so provenance-only migrations preserve its original generation time.
     const summary = rows.length
@@ -1000,24 +1105,23 @@ export async function archiveConversationTree(options: {
       : "";
     const summaryUnchanged = generated === 0 && oldSession?.summary === summary;
     const readySummaries = intervalMetadata.filter((meta) => meta.summaryStatus === "ready");
-    const sessionPending = readySummaries.length === 0;
     options.signal?.throwIfAborted();
     // Hash semantic input only: model provenance and capture time do not change
     // the conversation being summarized. Send the complete tree without cuts.
-    const overviewHash = hash({
-      prompt: SESSION_SUMMARY_PROMPT_VERSION,
-      tree: JSON.parse(JSON.stringify(summaryTree, (key, value) => (key === "model" ? undefined : value))),
-    });
     let overview = null;
-    if (!sessionPending) {
+    if (readySummaries.length) {
+      const overviewHash = hash({
+        prompt: SESSION_SUMMARY_PROMPT_VERSION,
+        tree: JSON.parse(JSON.stringify(summaryTree, (key, value) => (key === "model" ? undefined : value))),
+      });
       if (
         oldSession?.overview?.sourceHash === overviewHash &&
         typeof oldSession.overview.text === "string" &&
         oldSession.overview.text.trim()
       ) {
         overview = oldSession.overview;
-      } else {
-        agent ??= await (options.agent as () => Promise<ArchiveSummarizer>)();
+      } else if (resolveAgent) {
+        const agent = await resolveAgent();
         const text = await summarizeArchiveInput(
           [{ id: sessionId, message: { role: "user", content: JSON.stringify({ summaryTree }), timestamp: 0 } }],
           agent,
@@ -1039,7 +1143,8 @@ export async function archiveConversationTree(options: {
     const cited = citedId ? pages.get(citedId) : undefined;
     const overviewSourcePath = cited?.node.status === "ready" ? "nodes/" + cited.file : undefined;
     const models = [...new Set(readySummaries.flatMap((node) => (node.model ? [node.model] : [])))];
-    await json(join(stage, "meta.json"), {
+    const indexed = !resolveAgent && !overview && (!intervals.length || intervals.length > pendingKeys.size);
+    const metadata = {
       schemaVersion: 11,
       intervals: intervalMetadata,
       sessionId,
@@ -1058,24 +1163,31 @@ export async function archiveConversationTree(options: {
       summarySourceNodeIds: readySummaries.map((node) => node.nodeId),
       pendingNodeIds,
       pendingSummaryNodeIds: [...pendingKeys],
-      summaryStatus: sessionPending ? "pending" : "ready",
+      summaryStatus: overview ? "ready" : indexed ? "indexed" : "pending",
       summaryCoverage: unsummarizedNodes.length ? "partial" : "complete",
       unsummarizedNodes,
       models,
       model: models.length === 1 && readySummaries.every((node) => node.model) ? models[0] : null,
       promptVersion: ARCHIVE_PROMPT_VERSION,
-      generatedAt: sessionPending
+      generatedAt: !overview
         ? null
-        : summaryUnchanged && oldSession.generatedAt
+        : (!resolveAgent || summaryUnchanged) && oldSession.generatedAt
           ? oldSession.generatedAt
           : new Date().toISOString(),
       summary,
-    });
+    };
+    // Pretty-printing a deeply nested summary tree would add quadratic whitespace.
+    await json(join(stage, "meta.json"), metadata, !resolveAgent);
     const coverage = `Coverage: ${coveredNodeIds.size}/${projection.nodes.length} turns summarized.`;
-    const uncovered = unsummarizedNodes.length
-      ? `\n\n## Uncovered turns\n\n${unsummarizedNodes.map((node) => `- ${md(node.title)} (${md(node.id)})`).join("\n")}`
-      : "";
-    const finding = overview ? outcomeExcerpt(overview.text) : "Summary pending: no completed intervals.";
+    const uncovered =
+      (resolveAgent || overview) && unsummarizedNodes.length
+        ? `\n\n## Uncovered turns\n\n${unsummarizedNodes.map((node) => `- ${md(node.title)} (${md(node.id)})`).join("\n")}`
+        : "";
+    const finding = overview
+      ? outcomeExcerpt(overview.text)
+      : indexed
+        ? "Conversation index"
+        : "Summary pending: no completed intervals.";
     await atomicWrite(
       join(stage, "index.md"),
       sourceHeader(Object.fromEntries(sourceFiles), { sessionId }) +
