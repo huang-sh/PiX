@@ -916,6 +916,7 @@ export function taskResult(task: PixieTask, output: unknown) {
       revision: task.revision,
       error: task.error,
       branchId: task.branchId,
+      sessionPath: task.target.session,
       nodeId: task.nodeId,
     },
   };

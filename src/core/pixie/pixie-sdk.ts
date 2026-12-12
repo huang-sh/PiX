@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { pixieNotesDirectory, savePixieHistory } from "./pixie-notes.js";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import type {
   AgentSessionRuntimeDiagnostic,
@@ -6,7 +8,7 @@ import type {
   ProjectTrustContext,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { pixieProjectMemory } from "../../shared/pixie-prompt.js";
+import { pixieNotesHeader, pixieProjectMemory } from "../../shared/pixie-prompt.js";
 import {
   JSONL_READ_TOOL,
   PIXIE_READ_TOOL,
@@ -170,11 +172,40 @@ export async function runPixieSdk(
       startup?.host ??
       (matchesSessionCwd(recordedCwd ?? null, restoredProject?.cwd) ? restoredProject?.host : undefined);
     const remoteProject = /^(ssh|wsl):/.test(projectHost ?? "");
+    const project = recordedCwd ?? startup?.cwd;
+    const directory = projectHost === "local" && project ? pixieNotesDirectory(project) : undefined;
+    // A restored conversation must still refer to this exact private project directory.
+    const notes =
+      directory && (saved?.project_memory ?? startup?.memory)?.includes(pixieNotesHeader(join(directory, "MEMORY.md")))
+        ? directory
+        : undefined;
     resources.extensionFactories!.push({
       name: "pixie",
       factory: (api) => {
-        pixieExtension(api);
-        api.registerTool(pi.createWriteToolDefinition(cwd));
+        const completionEvents = pixieExtension(api, Boolean(notes));
+        let checkpointEvents: string[] | undefined;
+        const writer = pi.createWriteToolDefinition(cwd);
+        api.registerTool({
+          ...writer,
+          async execute(...args: Parameters<typeof writer.execute>) {
+            const { path, content } = args[1];
+            const target = resolveToCwd(path, args[4]?.cwd ?? cwd);
+            const events = completionEvents();
+            if (events || (notes && isPathInside(join(notes, "history"), target))) {
+              if (!notes) throw new Error("Private history unavailable");
+              if (events && events === checkpointEvents) throw new Error("Only one checkpoint per completion");
+              checkpointEvents = events;
+              try {
+                await savePixieHistory(notes, target, content, args[2]);
+              } catch (error) {
+                checkpointEvents = undefined;
+                throw error;
+              }
+              return { content: [{ type: "text" as const, text: "Saved private checkpoint." }], details: undefined };
+            }
+            return writer.execute(...args);
+          },
+        });
         api.registerTool(pi.createEditToolDefinition(cwd));
         // Keep SDK file handling while describing when the orchestrator should read or delegate.
         const reader = pi.createReadToolDefinition(cwd);

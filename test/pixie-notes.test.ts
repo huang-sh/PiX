@@ -1,11 +1,20 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pixieWorkspace } from "../src/core/paths.js";
-import { readPixieNotes } from "../src/core/pixie/pixie-notes.js";
+import { readPixieNotes, savePixieHistory } from "../src/core/pixie/pixie-notes.js";
 import { selectPixieProject } from "../src/core/pixie/pixie-routes.js";
 import type { PixieProjectAccess } from "../src/core/pixie/pixie-runtime.js";
 import { pixieProjectMemory, type ProjectMemoryIndex } from "../src/shared/pixie-prompt.js";
@@ -139,4 +148,61 @@ test("each local startup quotes only the current brief, even before there is an 
     assert.equal(await startup({ ...local, remote }, indexes), pixieProjectMemory(indexes, true));
   }
   assert.equal(await startup(null), pixieProjectMemory([]));
+});
+
+test("private history is discoverable without a brief and never expands the startup snapshot", async (t) => {
+  const { project, path } = fixture(t);
+  const directory = dirname(path),
+    history = join(directory, "history");
+  mkdirSync(pixieWorkspace(), { recursive: true });
+  const checkpoint = join(history, "登录分支-切换到令牌.md");
+  const content = "Rejected alternative. sessionId=s42 nodeId=turn:fork:verified";
+  await savePixieHistory(directory, checkpoint, content);
+  await assert.rejects(() => savePixieHistory(directory, checkpoint, "overwrite"), /EEXIST/);
+  assert.equal(readFileSync(checkpoint, "utf8"), content);
+  assert.equal(readFileSync(join(history, "index.md"), "utf8"), "登录分支-切换到令牌.md\n");
+  const initial = await startup({ name: "app", path: project });
+  assert.ok(initial.includes(JSON.stringify(join(history, "index.md"))));
+  assert.match(initial, /limit 12/);
+  assert.doesNotMatch(initial, /No archive index/);
+  assert.doesNotMatch(initial, /登录分支|turn:fork:verified|alternative/);
+  writeFileSync(path, "Project overview");
+  const next = await startup({ name: "app", path: project });
+  assert.match(next, /Project overview/);
+  assert.ok(next.includes(JSON.stringify(join(history, "index.md"))));
+  assert.doesNotMatch(next, /登录分支|turn:fork:verified/);
+  assert.doesNotMatch(
+    await startup({ name: "app", path: project, remote: { kind: "ssh", host: "example" } }),
+    /history\/index.md|Project overview/,
+  );
+});
+
+test("private checkpoints stay bounded and cannot redirect writes or replace the generated index", async (t) => {
+  const { home, path } = fixture(t);
+  const directory = dirname(path),
+    history = join(directory, "history");
+  mkdirSync(directory, { recursive: true });
+  for (const target of [
+    path,
+    join(history, "index.md"),
+    join(history, "nested", "test.md"),
+    join(history, "replay.ts"),
+    join(history, "a\nb.md"),
+  ]) {
+    await assert.rejects(() => savePixieHistory(directory, target, "abc"), /new history/);
+  }
+  const note = join(history, "result.md");
+  await assert.rejects(() => savePixieHistory(directory, note, "🙂".repeat(1025)), /4096/);
+  symlinkSync(home, history, "junction");
+  await assert.rejects(() => savePixieHistory(directory, note, "redirect"), /unavailable/);
+  assert.equal(existsSync(join(home, "result.md")), false);
+});
+
+test("two concurrent completions leave both checkpoint filenames in the index", async (t) => {
+  const { path } = fixture(t);
+  const directory = dirname(path),
+    history = join(directory, "history");
+  const names = ["branch-a.md", "branch-b.md"];
+  await Promise.all(names.map((name) => savePixieHistory(directory, join(history, name), "verified")));
+  assert.deepEqual(readFileSync(join(history, "index.md"), "utf8").trim().split("\n").sort(), names);
 });

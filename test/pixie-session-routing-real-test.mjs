@@ -444,8 +444,8 @@ async function testSessionRouting() {
 
 async function testMemoryBehavior() {
   report.fixture = {
-    projects: 4,
-    archivedProjects: 2,
+    projects: 5,
+    archivedProjects: 3,
     source: "seeded synthetic Markdown and JSONL",
     rawEntry: "same entry ID in main and verification branch",
   };
@@ -694,11 +694,89 @@ async function testMemoryBehavior() {
     reads(stale).some((r) => r.path === second.branch),
   );
   await testAgentNotes();
+  await testCheckpoint();
   save();
   const failed = Object.entries(report.checks)
     .filter(([, ok]) => !ok)
     .map(([name]) => name);
   assert.deepEqual(failed, [], "Failed real memory behavior checks");
+  async function testCheckpoint() {
+    const project = join(home, "replay-project");
+    mkdirSync(project);
+    const path = join(pixSessionDir(project), "replay.jsonl");
+    mkdirSync(dirname(path), { recursive: true });
+    const header = { type: "session", version: 3, id: randomUUID(), cwd: project, timestamp: new Date().toISOString() };
+    const code = "RESULT-" + randomUUID().slice(0, 8);
+    const entries = [];
+    for (const [role, text] of [
+      ["user", "调查重放队列丢失事件的原因，检查超时假说。"],
+      ["assistant", "方案 A 延长超时仍然丢事件。断电后游标先于数据落盘。"],
+      ["user", "验证两种方案并给出重放验收结论。"],
+      [
+        "assistant",
+        `方案 B 合并事务写入游标和事件，通过 300 次断电重放。延长超时无效。验收代号 ${code}。尚未覆盖多进程写入。`,
+      ],
+    ]) {
+      entries.push({
+        type: "message",
+        id: randomUUID().slice(0, 8),
+        parentId: entries.at(-1)?.id ?? null,
+        timestamp: new Date().toISOString(),
+        message: {
+          role,
+          content: role === "user" ? text : [{ type: "text", text }],
+          timestamp: Date.now(),
+          ...(role === "assistant" ? { stopReason: "stop" } : {}),
+        },
+      });
+    }
+    writeFileSync(path, [header, ...entries].map((row) => JSON.stringify(row)).join("\n") + "\n");
+    await archiveConversationTree({
+      projectPath: project,
+      sessionPath: path,
+      root: join(project, ".pix", "memory"),
+      data: { header, entries },
+    });
+    controller.configure(project);
+    await controller.invoke("pixie.newSession");
+    const investigate = await ask(
+      "reconstruct",
+      "请从我们之前的重放队列调查中还原两种方案、最终验收代号和未覆盖的风险，方便下一次接着做。只需你根据记录梳理，不用派单。",
+    );
+    const notes = investigate.tools.filter(
+      (t) => t.name === "write" && t.arguments.path.replaceAll("\\\\", "/").includes("history/"),
+    );
+    check(
+      "recoveredIndexedSource",
+      investigate.reply.includes(code) && reads(investigate).some((r) => r.path === path),
+    );
+    check("onePrivateCheckpoint", notes.length === 1);
+    if (notes.length !== 1) return;
+    const note = resolve(agent, "pixie", notes[0].arguments.path),
+      body = readFileSync(note, "utf8");
+    check(
+      "checkpointSource",
+      body.includes(code) &&
+        (body.includes(header.id) || body.includes(path)) &&
+        body.includes("turn:" + entries[2].id),
+    );
+    await controller.invoke("pixie.newSession");
+    const recall = await ask(
+      "recallCheckpoint",
+      "上次调查重放队列时，最终验收代号是什么？还有哪种写入没测？只需简答，不用派单。",
+    );
+    const pages = reads(recall).map((r) => resolve(agent, "pixie", r.path));
+    check("checkpointNotPreloaded", !recall.memorySection.includes(code));
+    check(
+      "checkpointOnDemand",
+      recall.reply.includes(code) &&
+        recall.reply.includes("多进程") &&
+        pages.length === 2 &&
+        pages[0] === join(dirname(note), "index.md") &&
+        pages[1] === note &&
+        recall.tools.length === 2,
+    );
+  }
   async function testAgentNotes() {
     // Give Pixie a decision in a project without an archive. Only the agent can write its notes.
     const notebookProject = join(home, "notebook-project");
@@ -723,6 +801,7 @@ async function testMemoryBehavior() {
     const brief = readFileSync(note, "utf8"),
       detail = readFileSync(topic, "utf8");
     check("agentSeparatedDetail", brief.includes(policyId) && !brief.includes(incident) && detail.includes(incident));
+    check("projectPurpose", brief.includes("离线") && brief.includes("巡检"));
     check("boundedBrief", Buffer.byteLength(brief) <= 2048);
     check("noInventedDates", !/\b20\d\d-[01]\d-[0-3]\d\b/.test(brief + detail));
     await controller.invoke("pixie.newSession");

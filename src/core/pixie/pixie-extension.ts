@@ -76,9 +76,13 @@ const completionInstructions =
   "Reuse applicable instructions already present in context. Use read for missing or changed instructions, including instructions lost after compaction. If the task activated poteto-mode, follow its active playbook's completion steps. For other work, follow the applicable skill instructions. " +
   "Use taskId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
 
-export default function pixieCanvasExtension(pi: ExtensionAPI) {
+export default function pixieCanvasExtension(pi: ExtensionAPI, history = false) {
   // One completion turn may cover several returns to the same original request.
   let activeEvents: string[] | undefined;
+  const instructions = history
+    ? completionInstructions.trimEnd() +
+      " On this turn write is restricted to one new history note for a verified, reusable branch outcome. Skip ongoing or routine work and respect read-only requests.\n"
+    : completionInstructions;
   const onHostMessage = (value: unknown) => {
     const event = value as { type?: string; id?: string; content?: string; events?: string[] } | null;
     if (event?.type !== "pixie.task.event" && event?.type !== "pixie.task.publish") return;
@@ -90,7 +94,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
       pi.sendMessage(
         {
           customType: followUp ? "pixie.task-result" : "pixie.task-notice",
-          content: followUp ? completionInstructions + event.content : event.content,
+          content: followUp ? instructions + event.content : event.content,
           details: { events: event.events },
           display: !followUp,
         },
@@ -98,7 +102,6 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
       );
       process.send?.({ type: "pixie.task.reply", id: event.id, success: true });
     } catch (error) {
-      activeEvents = undefined;
       process.send?.({ type: "pixie.task.reply", id: event.id, success: false, error: String(error) });
     }
   };
@@ -118,6 +121,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
         "canvas_follow_up",
         "canvas_steer",
         "read",
+        ...(history ? ["write"] : []),
         "skill_manage",
       ]);
   });
@@ -209,4 +213,5 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
     if (active.length !== defaultTools.length || active.some((name) => !defaultTools.includes(name)))
       pi.setActiveTools(defaultTools);
   });
+  return () => activeEvents;
 }

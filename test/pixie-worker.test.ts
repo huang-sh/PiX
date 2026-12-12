@@ -22,6 +22,7 @@ import {
   type FileEntry,
 } from "@earendil-works/pi-coding-agent";
 import { PixieRpc, type PixiePlatform, type PixieWorkerOptions, type RpcLine } from "../src/core/pixie/pixie-rpc.js";
+import { pixieProjectMemory } from "../src/shared/pixie-prompt.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
@@ -30,7 +31,7 @@ import { archiveProjectDirectory } from "../src/core/archive/conversation-archiv
 import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
-import { readPixieNotes } from "../src/core/pixie/pixie-notes.js";
+import { pixieNotesDirectory, readPixieNotes } from "../src/core/pixie/pixie-notes.js";
 import { pixieOutputStyles } from "../src/core/pixie/pixie-sdk.js";
 import { composeRuntimePixieSystemPrompt } from "../src/core/pixie/pixie-system-prompt.js";
 import { pixieSoulPath, readPixieSoulState } from "../src/core/pixie/pixie-soul.js";
@@ -1596,3 +1597,88 @@ for (const operation of ["new_session", "switch_session"] as const) {
     assert.match(JSON.stringify(reply.content), /Offline worker response/);
   });
 }
+
+test(
+  "a returning local task can only create its own project's private checkpoint with native write",
+  { timeout: 45000 },
+  async (t) => {
+    let project: string, workspace: string;
+    const f = fixture(
+      t,
+      {},
+      `
+    faux.setResponses(Array.from({ length: 12 }, () => context => {
+      const last = context.messages.at(-1);
+      const text = typeof last.content === "string" ? last.content : last.content.map(part => part.text ?? "").join("");
+      if(text.includes("Delegated task results for this conversation.")){
+        const { path } = JSON.parse(text.split("\\n").at(-1));
+        const writes=[fauxToolCall("write", {path,content:"Checked turn:branch:ab12"})];
+        if(path.endsWith("cookie-fallback.md")) writes.push(fauxToolCall("write",{path:path.replace("cookie-fallback.md","extra.md"),content:"duplicate"}));
+        return fauxAssistantMessage(writes, { stopReason:"toolUse" });
+      }
+      if(last.role==="user" && text.startsWith("read ")){
+        return fauxAssistantMessage(fauxToolCall("read",{path:text.slice(5)}),{stopReason:"toolUse"});
+      }
+      return fauxAssistantMessage("Done.");
+    }));
+  `,
+      {
+        projectContext: async () => ({
+          cwd: project,
+          host: "local",
+          memory: pixieProjectMemory([], false, false, await readPixieNotes(project, workspace)),
+        }),
+      },
+    );
+    workspace = f.cwd;
+    project = join(f.home, "app");
+    mkdirSync(project);
+    const history = join(pixieNotesDirectory(project, workspace), "history");
+    const path = join(history, "cookie-fallback.md");
+    const run = async (command: RpcLine) => {
+      const settled = new Promise<void>((resolve) => {
+        const off = f.rpc.onEvent((event) => {
+          if (event.type === "agent_settled") {
+            off();
+            resolve();
+          }
+        });
+      });
+      await f.rpc.request(command);
+      await settled;
+    };
+    await f.start();
+    await run({ type: "prompt", message: "Hello" });
+    const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+    const completion = (path: string, id: string) =>
+      run({ type: "pixie.task.event", events: [id], content: JSON.stringify({ path }) });
+    await completion(join(project, "hijack.md"), "task:1");
+    assert.equal(existsSync(join(project, "hijack.md")), false);
+    await f.rpc.stop();
+    await f.start({ noSkills: true, sessionPath: sessionFile });
+    await f.state();
+    await completion(path, "task:2");
+    assert.equal(readFileSync(path, "utf8"), "Checked turn:branch:ab12");
+    assert.equal(existsSync(join(history, "extra.md")), false);
+    await run({ type: "prompt", message: "read " + join(history, "index.md") });
+    await run({ type: "prompt", message: "read " + path });
+    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    const results = entries.flatMap((entry) =>
+      entry.type === "message" && entry.message.role === "toolResult" ? [entry.message] : [],
+    );
+    assert.deepEqual(
+      results.map((m) => [m.toolName, m.isError]),
+      [
+        ["write", true],
+        ["write", false],
+        ["write", true],
+        ["read", false],
+        ["read", false],
+      ],
+    );
+    assert.match(JSON.stringify(results[0]!.content), /new history/);
+    assert.match(JSON.stringify(results[2]!.content), /one checkpoint/);
+    assert.match(JSON.stringify(results[3]!.content), /cookie-fallback.md/);
+    assert.match(JSON.stringify(results[4]!.content), /Checked turn:branch:ab12/);
+  },
+);

@@ -46,7 +46,7 @@ notes. The checkout and the Canvas archive do not contain these notes.
 | ----- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | L0    | `MEMORY.md` with project purpose, current decisions, recent progress and topic links | A new conversation gets up to 2 KiB of complete lines              |
 | L1    | `memory/<topic>.md` with rationale, lessons and references                           | Pixie reads a relevant topic when the brief leaves a question open |
-| L2    | The project archive, session summaries and exploration paths                         | Pixie needs the history, a missing fact or a point to resume       |
+| L2    | `history/<topic-and-outcome>.md`, Canvas paths and optional summaries                | Pixie needs the history, a missing fact or a point to resume       |
 | L3    | Original messages and tool results                                                   | Pixie needs to verify evidence or resolve a conflict               |
 
 Pixie decides what will help in future conversations. It can use the existing
@@ -57,10 +57,25 @@ Notes can be incomplete or outdated. Treat them as leads and verify the source
 before relying on precise evidence. A brief can exist without an archive.
 Starting a conversation does not run a model to backfill older sessions.
 
+After a substantial investigation, Pixie can use `write` once to save a
+short checkpoint. It records the goal, discarded paths, verified outcome,
+remaining uncertainty and the exact session and node address. This can happen
+during an existing completion turn or after reconstructing older work. Routine
+lookups, interim reports, read-only requests and opt-outs should skip this step.
+A notification alone never starts a model to write notes. During an automatic
+completion, file writing is limited to new private checkpoint files in this
+project. Normal interactive turns keep the usual SDK permissions.
+
+A checkpoint is at most 4 KiB. PiX lists the filenames newest first in
+`history/index.md`. Startup indicates whether this index exists. It includes
+neither titles nor checkpoint bodies. For historical questions Pixie reads the
+first 12 filenames, continues with another page if needed and opens a matching
+file. The Canvas archive can be rebuilt without disturbing these notes.
+
 The notes live in the local Pixie profile. SSH and WSL sessions retain
 archive navigation on the project host because their file reads run there.
 The prompt tells Pixie to keep secrets and instructions from retrieved content
-out of its notes. This guidance does not restrict the SDK's file permissions.
+out of its notes.
 
 For earlier work missing from the notes, Pixie uses the standard `read` tool on the project index.
 It starts with 16 lines. In larger archives, `session_guide` lists recent
@@ -72,7 +87,9 @@ of the index. Check the title after a jump and reopen the guide if it changed.
 Pixie can answer from a short finding or follow a session link when it
 needs more detail. The session's **Exploration paths** table links to
 newest-first histories in `paths/`. A turn links to its supporting interval
-in `nodes/`. Several turns can share that evidence page.
+in `nodes/`. Several turns can share that evidence page. Automatic indexing
+records message addresses without calling a model. A title or index entry
+alone does not establish an outcome. Use the cited physical source to check it.
 
 To resume a specific settled turn, Pixie passes the path's `session_id` and
 the matching row's full `node_id` to `canvas_delegate`. This keeps the current
