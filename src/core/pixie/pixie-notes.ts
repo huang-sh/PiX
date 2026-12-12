@@ -9,6 +9,7 @@ import {
   readdirSync,
   readSync,
   type Stats,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { lstat, open } from "node:fs/promises";
@@ -39,29 +40,25 @@ const MAX_HEADER_BYTES = 768;
 
 type HistoryHeader = { kind: "verified"; claim: string; supersedes?: string } | { kind: "tentative"; claim: string };
 
-function readHistoryHeader(path: string, before: Stats): HistoryHeader | undefined {
+function historyHeader(text: string): HistoryHeader | undefined {
+  const [first = "", second = ""] = text.split(/\r?\n/, 2);
+  const match = /^(?:# )?\[(verified|tentative)\] ([^\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\uFFFD]{1,96})$/u.exec(first);
+  const claim = match?.[2]?.trim();
+  if (!claim) return;
+  if (match?.[1] === "verified")
+    return { kind: "verified", claim, supersedes: /^Supersedes: (.+)$/u.exec(second)?.[1] };
+  return { kind: "tentative", claim };
+}
+
+function readPrefix(path: string, before: Stats, limit = before.size) {
   let fd;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const actual = fstatSync(fd);
-    if (
-      !actual.isFile() ||
-      actual.dev !== before.dev ||
-      actual.ino !== before.ino ||
-      actual.size > MAX_CHECKPOINT_BYTES
-    )
+    if (!actual.isFile() || actual.dev !== before.dev || actual.ino !== before.ino || actual.size !== before.size)
       return;
-
-    const buffer = Buffer.allocUnsafe(MAX_HEADER_BYTES);
-    const prefix = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0));
-    const end = prefix.length === actual.size ? prefix.length : prefix.lastIndexOf(0x0a) + 1;
-    const [first = "", second = ""] = prefix.toString("utf8", 0, end).split(/\r?\n/, 2);
-    const match = /^(?:# )?\[(verified|tentative)\] ([^\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\uFFFD]{1,96})$/u.exec(first);
-    const claim = match?.[2]?.trim();
-    if (!claim) return;
-    if (match?.[1] === "verified")
-      return { kind: "verified", claim, supersedes: /^Supersedes: (.+)$/u.exec(second)?.[1] };
-    return { kind: "tentative", claim };
+    const buffer = Buffer.allocUnsafe(Math.min(limit, actual.size));
+    return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0));
   } catch {
     return;
   } finally {
@@ -69,7 +66,54 @@ function readHistoryHeader(path: string, before: Stats): HistoryHeader | undefin
   }
 }
 
-function historyIndex(history: string) {
+function readHistoryHeader(path: string, stat: Stats) {
+  if (stat.size > MAX_CHECKPOINT_BYTES) return;
+  const prefix = readPrefix(path, stat, MAX_HEADER_BYTES);
+  if (!prefix) return;
+  const end = prefix.length === stat.size ? prefix.length : prefix.lastIndexOf(0x0a) + 1;
+  return historyHeader(prefix.toString("utf8", 0, end));
+}
+
+function indexStamp(history: string, index: string) {
+  const { ino, mtimeNs, ctimeNs, size } = lstatSync(history, { bigint: true });
+  const hash = createHash("sha256").update(`v1:${ino}:${mtimeNs}:${ctimeNs}:${size}:`).update(index).digest("hex");
+  return `${Buffer.byteLength(index)}:${hash}`;
+}
+
+function takeCachedIndex(history: string, stampPath: string) {
+  const path = join(history, "index.md");
+  const file = lstatSync(path, { throwIfNoEntry: false });
+  const stamp = lstatSync(stampPath, { throwIfNoEntry: false });
+  if (!file?.isFile() || !stamp?.isFile() || stamp.size !== String(file.size).length + 1 + 64) return;
+  const expected = readPrefix(stampPath, stamp)?.toString();
+  if (!expected?.startsWith(`${file.size}:`)) return;
+  const text = readPrefix(path, file)?.toString();
+  if (!text || indexStamp(history, text) !== expected) return;
+  unlinkSync(stampPath);
+  return text;
+}
+
+function indexTitles(text: string) {
+  const titles = new Map<string, string>();
+  for (const line of text.trimEnd().split("\n").reverse()) {
+    const end = line.indexOf(" [");
+    if (end === -1) titles.set(line, "");
+    else titles.set(line.slice(0, end), line.slice(end));
+  }
+  return titles;
+}
+
+function titleSuffix(header: HistoryHeader | undefined) {
+  return header ? ` [${header.kind}] ${header.claim}` : "";
+}
+
+function addTitle(titles: Map<string, string>, name: string, header: HistoryHeader | undefined) {
+  const prior = header?.kind === "verified" ? header.supersedes : undefined;
+  if (prior && titles.delete(prior)) titles.set(prior, ` [superseded] -> ${name}`);
+  titles.set(name, titleSuffix(header));
+}
+
+function rebuildIndex(history: string) {
   const notes = [];
   for (const entry of readdirSync(history, { withFileTypes: true })) {
     const { name } = entry;
@@ -82,22 +126,28 @@ function historyIndex(history: string) {
     notes.push({ name, time: stat.mtimeMs, header, replaces });
   }
   notes.sort((a, b) => a.time - b.time || Number(!!a.replaces) - Number(!!b.replaces) || b.name.localeCompare(a.name));
+  const titles = new Map<string, string>();
+  for (const { name, header } of notes) addTitle(titles, name, header);
+  return titles;
+}
 
-  const titles = new Map<string, HistoryHeader | { kind: "legacy" } | { kind: "superseded"; by: string }>();
-  for (const { name, header, replaces } of notes) {
-    if (replaces && titles.has(replaces)) titles.set(replaces, { kind: "superseded", by: name });
-    titles.set(name, header ?? { kind: "legacy" });
+function updatedIndex(history: string, previous: string | undefined, name: string, header: HistoryHeader | undefined) {
+  if (previous && header?.kind === "verified" && !header.supersedes)
+    return name + titleSuffix(header) + "\n" + previous;
+  const titles = previous ? indexTitles(previous) : rebuildIndex(history);
+  addTitle(titles, name, header);
+  const verified: string[] = [],
+    pending: string[] = [],
+    superseded: string[] = [];
+  for (const [name, suffix] of titles) {
+    const rows = suffix.startsWith(" [verified]")
+      ? verified
+      : suffix.startsWith(" [superseded]")
+        ? superseded
+        : pending;
+    rows.push(name + suffix + "\n");
   }
-  const rank = { verified: 0, tentative: 1, legacy: 1, superseded: 2 };
-  return [...titles]
-    .reverse()
-    .sort(([, a], [, b]) => rank[a.kind] - rank[b.kind])
-    .map(([name, title]) => {
-      if (title.kind === "legacy") return name + "\n";
-      if (title.kind === "superseded") return `${name} [superseded] -> ${title.by}\n`;
-      return `${name} [${title.kind}] ${title.claim}\n`;
-    })
-    .join("");
+  return superseded.concat(pending, verified).reverse().join("");
 }
 
 /** A returning Canvas task can only create a new private checkpoint. Never follow a report's paths. */
@@ -123,8 +173,12 @@ export async function savePixieHistory(directory: string, path: string, content:
     signal?.throwIfAborted();
     if (parents.some((parent) => !lstatSync(parent).isDirectory()))
       throw new Error("Private history directory unavailable");
+    const stampPath = join(directory, ".history-index.sha256");
+    const previous = takeCachedIndex(history, stampPath);
+    const index = updatedIndex(history, previous, basename(path), historyHeader(content));
     writeFileSync(path, content, { flag: "wx", mode: 0o600 });
-    durableWrite(join(history, "index.md"), historyIndex(history), 0o600);
+    durableWrite(join(history, "index.md"), index, 0o600);
+    durableWrite(stampPath, indexStamp(history, index), 0o600);
   } finally {
     await release();
   }

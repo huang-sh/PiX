@@ -1,7 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import {
+import fs, {
   existsSync,
   readFileSync,
   mkdirSync,
@@ -12,6 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pixieWorkspace } from "../src/core/paths.js";
@@ -179,6 +180,119 @@ test("private history is discoverable without a brief and never expands the star
     await startup({ name: "app", path: project, remote: { kind: "ssh", host: "example" } }),
     /history\/index.md|Project overview/,
   );
+});
+
+test("appends and verified corrections never list history or reopen earlier notes", async (t) => {
+  const directory = dirname(fixture(t).path),
+    history = join(directory, "history");
+  const original = join(history, "登录.md 旧版.md");
+  const content = "# [verified] Cookies\nnodeId=old";
+  const legacy = join(history, "legacy.md");
+  mkdirSync(history, { recursive: true });
+  writeFileSync(legacy, "Older format");
+  utimesSync(legacy, 10, 10);
+  await savePixieHistory(directory, original, content);
+
+  const oldNotes = new Set([legacy, original]);
+  const listed = t.mock.method(fs, "readdirSync");
+  const opened = t.mock.method(fs, "openSync");
+  const read = t.mock.method(fs, "readFileSync");
+  const stats = t.mock.method(fs, "lstatSync");
+  syncBuiltinESMExports();
+  try {
+    const middle = "draft.md [tentative] Check auth.md\nlegacy.md\n";
+    for (const [name, body, expected] of [
+      ["draft.md", "[tentative] Check auth.md", "登录.md 旧版.md [verified] Cookies\n" + middle],
+      [
+        "更新 2.md",
+        "[verified] Tokens\nSupersedes: 登录.md 旧版.md",
+        "更新 2.md [verified] Tokens\n" + middle + "登录.md 旧版.md [superseded] -> 更新 2.md\n",
+      ],
+    ] as const) {
+      const path = join(history, name);
+      await savePixieHistory(directory, path, body);
+      const files = [...opened.mock.calls, ...read.mock.calls, ...stats.mock.calls].map((call) =>
+        String(call.arguments[0]),
+      );
+      assert.deepEqual(
+        files.filter((file) => oldNotes.has(file)),
+        [],
+      );
+      assert.ok(!listed.mock.calls.some((call) => call.arguments[0] === history));
+      assert.equal(readFileSync(join(history, "index.md"), "utf8"), expected);
+      opened.mock.resetCalls();
+      read.mock.resetCalls();
+      stats.mock.resetCalls();
+      oldNotes.add(path);
+    }
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(original, "utf8"), content);
+});
+
+for (const [damage, replacement] of [
+  ["malformed", "bad entry\n"],
+  ["truncated", "fix.md [verified] Tokens\n"],
+  ["tampered", "fix.md [verified] Forged\nold.md [superseded] -> fix.md\n"],
+  ["deleted", undefined],
+] as const) {
+  test(`the next save rebuilds a ${damage} history index from Markdown`, async (t) => {
+    const directory = dirname(fixture(t).path),
+      history = join(directory, "history");
+    const index = join(history, "index.md");
+    await savePixieHistory(directory, join(history, "old.md"), "[verified] Cookies");
+    await savePixieHistory(directory, join(history, "fix.md"), "[verified] Tokens\nSupersedes: old.md");
+    if (replacement === undefined) rmSync(index);
+    else writeFileSync(index, replacement);
+    await savePixieHistory(directory, join(history, "draft.md"), "[tentative] Draft");
+    assert.equal(
+      readFileSync(index, "utf8"),
+      "fix.md [verified] Tokens\ndraft.md [tentative] Draft\nold.md [superseded] -> fix.md\n",
+    );
+  });
+}
+
+test("removing a correction and adding a note by hand restores the original claim on save", async (t) => {
+  const directory = dirname(fixture(t).path),
+    history = join(directory, "history");
+  const correction = join(history, "fix.md");
+  await savePixieHistory(directory, join(history, "old.md"), "[verified] Cookies");
+  await savePixieHistory(directory, correction, "[verified] Tokens\nSupersedes: old.md");
+  rmSync(correction);
+  writeFileSync(join(history, "manual.md"), "[tentative] Review");
+  utimesSync(join(history, "manual.md"), 10, 10);
+  await savePixieHistory(directory, join(history, "next.md"), "Plain");
+  assert.equal(
+    readFileSync(join(history, "index.md"), "utf8"),
+    "old.md [verified] Cookies\nnext.md\nmanual.md [tentative] Review\n",
+  );
+});
+
+test("a note left behind by interrupted index publication is recovered on the next save", async (t) => {
+  const directory = dirname(fixture(t).path),
+    history = join(directory, "history");
+  const index = join(history, "index.md");
+  await savePixieHistory(directory, join(history, "first.md"), "[verified] First");
+  const rename = fs.renameSync;
+  const fail = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (to === index) throw new Error("Interrupted publication");
+    rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      savePixieHistory(directory, join(history, "next.md"), "[verified] Next\nSupersedes: first.md"),
+      /Interrupted publication/,
+    );
+  } finally {
+    fail.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(index, "utf8"), "first.md [verified] First\n");
+  await savePixieHistory(directory, join(history, "last.md"), "No heading");
+  assert.equal(readFileSync(index, "utf8"), "next.md [verified] Next\nlast.md\nfirst.md [superseded] -> next.md\n");
 });
 
 test("verified corrections stay ahead of newer unrelated history without rewriting earlier notes", async (t) => {

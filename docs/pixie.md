@@ -81,13 +81,24 @@ supersede an earlier note by its exact filename on line two. PiX keeps the
 original and points its index entry to the correction. The status reflects
 Pixie's assessment. Use the cited physical branch and message to verify it.
 
-PiX rebuilds `history/index.md` when a note is saved. Verified findings come
-first, newest first within a group. Older notes without a recognized heading
-keep their filenames. Startup includes just the path to the index when it
-exists. For historical questions Pixie reads 12 lines at a time. A verified
-line may already answer the question. For details Pixie opens the matching
-note. It can keep paging if it finds only a tentative match. Rebuilding the
-Canvas archive leaves the notes in place.
+On each save PiX reads `history/index.md`, applies the new entry and
+atomically replaces the index. Verified findings come first. Superseded
+notes come last, ordered by their latest correction. Notes without a
+recognized heading keep their filenames.
+
+PiX stores a checksum of the index and directory metadata in
+`.history-index.sha256` beside the history directory. It invalidates the
+checksum before saving a note. A missing or damaged index, interrupted
+save or change to the directory triggers a rebuild from Markdown headers
+on the next save. Editing a file in place can leave the directory metadata
+unchanged. After such an edit outside PiX, delete the generated index to
+request a rebuild.
+
+Startup includes just the path to the index when it exists. For historical
+questions Pixie reads 12 lines at a time. A verified line may already answer
+the question. For details Pixie opens the matching note. It can keep paging
+if it finds only a tentative match. Rebuilding the Canvas archive leaves
+the notes in place.
 
 The notes live in the local Pixie profile. SSH and WSL sessions retain
 archive navigation on the project host because their file reads run there.
