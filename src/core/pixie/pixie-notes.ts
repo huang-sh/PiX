@@ -1,5 +1,16 @@
 import { createHash } from "node:crypto";
-import { constants, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readSync,
+  type Stats,
+  writeFileSync,
+} from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
@@ -23,12 +34,78 @@ function historyFilename(name: string) {
   );
 }
 
+const MAX_CHECKPOINT_BYTES = 4096;
+const MAX_HEADER_BYTES = 768;
+
+type HistoryHeader = { kind: "verified"; claim: string; supersedes?: string } | { kind: "tentative"; claim: string };
+
+function readHistoryHeader(path: string, before: Stats): HistoryHeader | undefined {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const actual = fstatSync(fd);
+    if (
+      !actual.isFile() ||
+      actual.dev !== before.dev ||
+      actual.ino !== before.ino ||
+      actual.size > MAX_CHECKPOINT_BYTES
+    )
+      return;
+
+    const buffer = Buffer.allocUnsafe(MAX_HEADER_BYTES);
+    const prefix = buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0));
+    const end = prefix.length === actual.size ? prefix.length : prefix.lastIndexOf(0x0a) + 1;
+    const [first = "", second = ""] = prefix.toString("utf8", 0, end).split(/\r?\n/, 2);
+    const match = /^(?:# )?\[(verified|tentative)\] ([^\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\uFFFD]{1,96})$/u.exec(first);
+    const claim = match?.[2]?.trim();
+    if (!claim) return;
+    if (match?.[1] === "verified")
+      return { kind: "verified", claim, supersedes: /^Supersedes: (.+)$/u.exec(second)?.[1] };
+    return { kind: "tentative", claim };
+  } catch {
+    return;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function historyIndex(history: string) {
+  const notes = [];
+  for (const entry of readdirSync(history, { withFileTypes: true })) {
+    const { name } = entry;
+    if (!entry.isFile() || !historyFilename(name)) continue;
+    const path = join(history, name);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile()) continue;
+    const header = readHistoryHeader(path, stat);
+    const replaces = header?.kind === "verified" ? header.supersedes : undefined;
+    notes.push({ name, time: stat.mtimeMs, header, replaces });
+  }
+  notes.sort((a, b) => a.time - b.time || Number(!!a.replaces) - Number(!!b.replaces) || b.name.localeCompare(a.name));
+
+  const titles = new Map<string, HistoryHeader | { kind: "legacy" } | { kind: "superseded"; by: string }>();
+  for (const { name, header, replaces } of notes) {
+    if (replaces && titles.has(replaces)) titles.set(replaces, { kind: "superseded", by: name });
+    titles.set(name, header ?? { kind: "legacy" });
+  }
+  const rank = { verified: 0, tentative: 1, legacy: 1, superseded: 2 };
+  return [...titles]
+    .reverse()
+    .sort(([, a], [, b]) => rank[a.kind] - rank[b.kind])
+    .map(([name, title]) => {
+      if (title.kind === "legacy") return name + "\n";
+      if (title.kind === "superseded") return `${name} [superseded] -> ${title.by}\n`;
+      return `${name} [${title.kind}] ${title.claim}\n`;
+    })
+    .join("");
+}
+
 /** A returning Canvas task can only create a new private checkpoint. Never follow a report's paths. */
 export async function savePixieHistory(directory: string, path: string, content: string, signal?: AbortSignal) {
   const history = join(directory, "history");
   if (dirname(path) !== history || !historyFilename(basename(path)))
     throw new Error("Use a new history/<short-topic>.md beside MEMORY.md. The index is automatic.");
-  if (!content.trim() || Buffer.byteLength(content) > 4096)
+  if (!content.trim() || Buffer.byteLength(content) > MAX_CHECKPOINT_BYTES)
     throw new Error("Keep the checkpoint between 1 and 4096 UTF-8 bytes.");
   const projects = dirname(directory);
   const parents = [dirname(projects), projects, directory, history];
@@ -47,12 +124,7 @@ export async function savePixieHistory(directory: string, path: string, content:
     if (parents.some((parent) => !lstatSync(parent).isDirectory()))
       throw new Error("Private history directory unavailable");
     writeFileSync(path, content, { flag: "wx", mode: 0o600 });
-    // Rebuild from filenames in the worker. Do not read note bodies or ask Pixie to maintain a second file.
-    const titles = readdirSync(history, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && historyFilename(entry.name))
-      .map(({ name }) => ({ name, time: lstatSync(join(history, name)).mtimeMs }))
-      .sort((a, b) => b.time - a.time || a.name.localeCompare(b.name));
-    durableWrite(join(history, "index.md"), titles.map(({ name }) => name + "\n").join(""), 0o600);
+    durableWrite(join(history, "index.md"), historyIndex(history), 0o600);
   } finally {
     await release();
   }

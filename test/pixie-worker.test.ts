@@ -1612,7 +1612,7 @@ test(
       const text = typeof last.content === "string" ? last.content : last.content.map(part => part.text ?? "").join("");
       if(text.includes("Delegated task results for this conversation.")){
         const { path } = JSON.parse(text.split("\\n").at(-1));
-        const writes=[fauxToolCall("write", {path,content:"Checked turn:branch:ab12"})];
+        const writes=[fauxToolCall("write", {path,content:"# [verified] Cookie fallback works\\nChecked turn:branch:ab12"})];
         if(path.endsWith("cookie-fallback.md")) writes.push(fauxToolCall("write",{path:path.replace("cookie-fallback.md","extra.md"),content:"duplicate"}));
         return fauxAssistantMessage(writes, { stopReason:"toolUse" });
       }
@@ -1658,7 +1658,7 @@ test(
     await f.start({ noSkills: true, sessionPath: sessionFile });
     await f.state();
     await completion(path, "task:2");
-    assert.equal(readFileSync(path, "utf8"), "Checked turn:branch:ab12");
+    assert.equal(readFileSync(path, "utf8"), "# [verified] Cookie fallback works\nChecked turn:branch:ab12");
     assert.equal(existsSync(join(history, "extra.md")), false);
     await run({ type: "prompt", message: "read " + join(history, "index.md") });
     await run({ type: "prompt", message: "read " + path });
@@ -1678,7 +1678,8 @@ test(
     );
     assert.match(JSON.stringify(results[0]!.content), /new history/);
     assert.match(JSON.stringify(results[2]!.content), /one checkpoint/);
-    assert.match(JSON.stringify(results[3]!.content), /cookie-fallback.md/);
+    assert.match(JSON.stringify(results[3]!.content), /cookie-fallback\.md \[verified\] Cookie fallback works/);
+    assert.doesNotMatch(JSON.stringify(results[3]!.content), /turn:branch:ab12/);
     assert.match(JSON.stringify(results[4]!.content), /Checked turn:branch:ab12/);
   },
 );

@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -175,6 +176,96 @@ test("private history is discoverable without a brief and never expands the star
     await startup({ name: "app", path: project, remote: { kind: "ssh", host: "example" } }),
     /history\/index.md|Project overview/,
   );
+});
+
+test("verified corrections stay ahead of newer unrelated history without rewriting earlier notes", async (t) => {
+  const { project, path } = fixture(t);
+  const directory = dirname(path),
+    history = join(directory, "history");
+  const original = join(history, "login.md");
+  const content = "# [verified] Login uses cookies\nnodeId=old-turn";
+  await savePixieHistory(directory, original, content);
+  utimesSync(original, 20, 20);
+  const correction = join(history, "new-login.md");
+  await savePixieHistory(directory, correction, "[verified] Login uses tokens\nSupersedes: login.md\nnodeId=new-turn");
+  utimesSync(correction, 20, 20);
+  const themes = Array.from({ length: 12 }, (_, i) => `theme-${i}.md`);
+  for (const name of themes) writeFileSync(join(history, name), "# [tentative] Theme may change");
+  utimesSync(join(history, "theme-0.md"), 10, 10);
+  await savePixieHistory(directory, join(history, "legacy.md"), "Older format");
+
+  const lines = readFileSync(join(history, "index.md"), "utf8").trimEnd().split("\n");
+  assert.equal(lines[0], "new-login.md [verified] Login uses tokens");
+  assert.equal(lines.at(-1), "login.md [superseded] -> new-login.md");
+  assert.deepEqual(lines.slice(1, -1).sort(), [
+    "legacy.md",
+    ...themes.sort().map((name) => `${name} [tentative] Theme may change`),
+  ]);
+  assert.equal(readFileSync(original, "utf8"), content);
+  const section = await startup({ name: "app", path: project });
+  assert.ok(section.includes(JSON.stringify(join(history, "index.md"))));
+  assert.doesNotMatch(section, /new-login|Login uses|Theme may change|old-turn|new-turn/);
+});
+
+test("only verified notes can supersede an exact older filename on the second line", async (t) => {
+  const { path } = fixture(t);
+  const directory = dirname(path),
+    history = join(directory, "history");
+  mkdirSync(history, { recursive: true });
+  const notes = {
+    "current.md": "# [verified] Current",
+    "guess.md": "[tentative] Guess\nSupersedes: current.md",
+    "body.md": "# [verified] Body\nDetails\nSupersedes: current.md",
+    "case.md": "# [verified] Case\nSupersedes: Current.md",
+    "path.md": "# [verified] Path\nSupersedes: ../history/current.md",
+    "self.md": "# [verified] Self\nSupersedes: self.md",
+    "missing.md": "# [verified] Missing\nSupersedes: absent.md",
+    "early.md": "# [verified] Early\nSupersedes: later.md",
+    "empty.md": "# [verified]\nSupersedes: current.md",
+    "legacy.md": "Plain title\n# [verified] Buried claim",
+  };
+  for (const [name, text] of Object.entries(notes)) {
+    const file = join(history, name);
+    writeFileSync(file, text);
+    const time = name === "current.md" ? 10 : 20;
+    utimesSync(file, time, time);
+  }
+  await savePixieHistory(directory, join(history, "later.md"), "# [verified] Later");
+  assert.deepEqual(readFileSync(join(history, "index.md"), "utf8").trimEnd().split("\n").sort(), [
+    "body.md [verified] Body",
+    "case.md [verified] Case",
+    "current.md [verified] Current",
+    "early.md [verified] Early",
+    "empty.md",
+    "guess.md [tentative] Guess",
+    "later.md [verified] Later",
+    "legacy.md",
+    "missing.md [verified] Missing",
+    "path.md [verified] Path",
+    "self.md [verified] Self",
+  ]);
+});
+
+test("the index keeps only complete safe headlines and ignores redirected files", async (t) => {
+  const { home, path } = fixture(t);
+  const directory = dirname(path),
+    history = join(directory, "history");
+  mkdirSync(history, { recursive: true });
+  const full = "🙂".repeat(96);
+  writeFileSync(join(history, "over.md"), "# [verified] " + full + "否");
+  writeFileSync(join(history, "spoof.md"), "[verified] OK\u2028hidden.md [verified] hidden");
+  writeFileSync(join(history, "large.md"), "[verified] Large\n" + "x".repeat(4096));
+  if (process.platform !== "win32") {
+    writeFileSync(join(home, "external.md"), "[verified] Outside");
+    symlinkSync(join(home, "external.md"), join(history, "link.md"));
+  }
+  await savePixieHistory(directory, join(history, "full.md"), "# [verified] " + full + "\r\nprivate details");
+  assert.deepEqual(readFileSync(join(history, "index.md"), "utf8").trimEnd().split("\n").sort(), [
+    "full.md [verified] " + full,
+    "large.md",
+    "over.md",
+    "spoof.md",
+  ]);
 });
 
 test("private checkpoints stay bounded and cannot redirect writes or replace the generated index", async (t) => {
