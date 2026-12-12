@@ -183,6 +183,8 @@ function renderNode(page: IntervalPage, pages: Map<string, IntervalPage>) {
   );
 }
 
+const nodeIdCell = (id: string) => (/[\r\n`|]/.test(id) ? md(id) : `\`${id}\``);
+
 function renderPath(
   leaf: IntervalPage,
   pages: Map<string, IntervalPage>,
@@ -191,7 +193,7 @@ function renderPath(
   const rows = uncovered
     .filter((turn) => turn.id !== leaf.node.nodeId)
     .reverse()
-    .map((turn) => `${md(turn.title)} (not summarized) | `);
+    .map((turn) => `${md(turn.title)} (not summarized) | ${nodeIdCell(turn.id)} | `);
   const aliases = new Set<string>();
   let current: IntervalPage | undefined = leaf;
   let next: IntervalPage | undefined;
@@ -206,7 +208,7 @@ function renderPath(
     for (const turn of [...current.turns].reverse()) {
       const status = node.status === "pending" ? " (pending)" : "";
       rows.push(
-        `${nodeLink(current, "../nodes", turn.title)}${status} | ${turn.id === node.nodeId ? other.join(" · ") : ""}`,
+        `${nodeLink(current, "../nodes", turn.title)}${status} | ${nodeIdCell(turn.id)} | ${turn.id === node.nodeId ? other.join(" · ") : ""}`,
       );
     }
     next = current;
@@ -224,8 +226,8 @@ function renderPath(
       "",
       "## Path history",
       "",
-      "| Turn | Latest first | Other branches |",
-      "| ---: | --- | --- |",
+      "| Turn | Latest first | node_id | Other branches |",
+      "| ---: | --- | --- | --- |",
       ...rows.map((row, i) => `| ${rows.length - i} | ${row} |`),
       "",
     ].join("\n"),

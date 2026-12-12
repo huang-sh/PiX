@@ -1257,6 +1257,8 @@ test("a pending root creates metadata without sending unfinished context to a mo
   const meta = JSON.parse(readFileSync(join(dirname(result.path), "meta.json"), "utf8"));
   assert.equal(meta.summaryStatus, "pending");
   assert.deepEqual(meta.summarySourceNodeIds, []);
+  const path = join(dirname(result.path), meta.intervals[0].pathPage);
+  assert.match(readFileSync(path, "utf8"), /Unanswered request.*\(pending\).*turn:root/);
 });
 
 test("different sessions in one project can generate concurrently", async (t) => {
@@ -1687,8 +1689,8 @@ test("path history shows every turn in order when one summary covers several tur
   const f = fixture(t);
   f.data.entries = [
     message("root", null, "user", "Start"),
-    message("alpha", "root", "user", "Check alpha"),
-    message("beta", "alpha", "user", "Check beta"),
+    message("alpha_step", "root", "user", "Check alpha"),
+    message("beta", "alpha_step", "user", "Check beta"),
     message("done", "beta", "assistant", "Done"),
     message("next", "done", "user", "Next question"),
   ];
@@ -1697,10 +1699,14 @@ test("path history shows every turn in order when one summary covers several tur
   const pages = nodePages(result.path);
   assert.equal(pages.size, 2);
   const history = join(session, intervals(result.path).get("turn:beta").pathPage);
-  assert.match(
-    readFileSync(history, "utf8"),
-    /Next question \(not summarized\)[\s\S]*Check beta[\s\S]*Check alpha[\s\S]*Start/,
-  );
+  const text = readFileSync(history, "utf8");
+  assert.match(text, /\| node_id \|/);
+  const rows = text.split("\n").filter((line) => /^\| \d+ \|/.test(line));
+  assert.equal(rows.length, 4);
+  assert.match(rows[0]!, /Next question \(not summarized\).*turn:next/);
+  assert.match(rows[1]!, /Check beta.*turn:beta/);
+  assert.match(rows[2]!, /Check alpha.*turn:alpha_step/);
+  assert.match(rows[3]!, /Start.*turn:root/);
   assert.equal(links(history).filter((path) => path === pages.get("turn:beta")).length, 2);
   assert.match(readFileSync(pages.get("turn:beta")!, "utf8"), /## Included turns[\s\S]*Check alpha[\s\S]*Check beta/);
   assert.match(readFileSync(result.path, "utf8"), /\| 4 \|/);

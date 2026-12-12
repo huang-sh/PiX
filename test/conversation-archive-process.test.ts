@@ -218,7 +218,11 @@ test("physical branch-local IDs in model requests resolve through generated YAML
     const metadata = frontMatterOf(page);
     const pathPage = join(dirname(result.path), "paths", basename(page));
     assert.deepEqual(frontMatterOf(pathPage), metadata);
-    assert.equal(typeof metadata.node_id, "string");
+    assert.equal(metadata.node_id, `turn:${id}:check`);
+    const row = readFileSync(pathPage, "utf8")
+      .split("\n")
+      .find((line) => line.includes(`[${id}](`));
+    assert.ok(row?.includes(`turn:${id}:check`), row);
     assert.equal(metadata.session_id, main.header.id);
     assert.deepEqual(Object.keys(metadata).sort(), ["node_id", "session_id", "source_jsonl"]);
   }

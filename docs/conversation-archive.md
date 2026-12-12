@@ -38,12 +38,12 @@ summarizes ready intervals while other turns may still be running. It writes to
 exist, preserving cached contents and relative links. If both exist, the legacy
 directory is left untouched. Each session contains these files.
 
-| File                     | Contents                                                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `index.md`               | The session finding, coverage, uncovered turns and a link to each exploration path.                                  |
-| `paths/<title>--<id>.md` | The history from one leaf back to its root. Each covered turn links to its interval. Forks link to other directions. |
-| `nodes/<title>--<id>.md` | One interval's evidence, sources, parent, children and link back to the session.                                     |
-| `meta.json`              | The summary tree, source identities, interval cache and relative page names.                                         |
+| File                     | Contents                                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `index.md`               | The session finding, coverage, uncovered turns and a link to each exploration path.                                |
+| `paths/<title>--<id>.md` | Every turn from a leaf back to its root, with its Canvas `node_id`, interval link and other branches at each fork. |
+| `nodes/<title>--<id>.md` | One interval's evidence, sources, parent, children and link back to the session.                                   |
+| `meta.json`              | The summary tree, source identities, interval cache and relative page names.                                       |
 
 Every path that visits the same interval links to the same node page. A long
 history adds rows to a page without adding levels to the directory hierarchy.
@@ -61,7 +61,13 @@ exploration paths. Follow a path to trace its history, newest first. At a fork,
 open a different child to explore that direction. Open a node for its evidence
 or use its parent and child links to move through the graph.
 
-A path lists every turn. Consecutive turns can link to the same summary interval. Roots, forks and the first turn of each
+Each path row carries the full Canvas `node_id` for that turn. Consecutive turns
+can share an interval link and still have distinct IDs. The `node_id` in the YAML
+header identifies the endpoint of the path or interval. To continue an earlier
+turn, use its row ID with the page's `session_id`. A row marked pending or
+unsummarized still identifies a turn but does not establish that it settled.
+
+Roots, forks and the first turn of each
 outgoing branch each have a node page. The first turn of a branch is summarized
 without replaying its parent's context. When a new fork appears, PiX backfills
 the original branch start too. Each linear tail ends at its latest settled
@@ -72,8 +78,7 @@ turns that fall outside settled intervals appear under uncovered turns.
 The project index lists main JSONL files in its YAML header. The session page
 maps `main` and each persisted `branch:<id>` to their physical JSONL paths.
 PiX hides the generated YAML header in Memory previews. Editing the file shows the full header.
-Node pages carry the session and node identifiers that Pixie uses to resume
-work. For a short text-only answer to a question already in the title, the
+For a short text-only answer to a question already in the title, the
 page can quote the answer with its entry ID. Longer exchanges keep the model
 summary with empty template sections removed.
 
@@ -84,7 +89,8 @@ interval timestamps. Session metadata keeps the nested tree and a flat
 `intervals` array. Each interval includes `nodePath`. Leaves also include
 `pathPage`. Both are relative to the session directory. The `summary` field
 stores the rendered path index with `summaryFormat` set to `path-index`.
-Rendering the index and history pages makes no model requests.
+Refreshing the archive adds row IDs to older path pages. Rendering the index
+and history pages makes no model requests.
 
 The session `overview`
 stores its text, semantic input hash, prompt version, model and generation time.
