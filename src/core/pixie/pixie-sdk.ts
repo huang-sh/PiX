@@ -207,7 +207,7 @@ export async function runPixieSdk(
                 content: [
                   {
                     type: "text" as const,
-                    text: `Recorded Canvas address for this investigation: ${JSON.stringify(target)}`,
+                    text: `Recorded Canvas address for this page's endpoint: ${JSON.stringify(target)}`,
                   },
                   ...result.content,
                 ],

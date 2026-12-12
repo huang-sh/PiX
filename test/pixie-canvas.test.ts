@@ -204,6 +204,8 @@ test(
           if (!getCurrentTools(context.messages).some(tool => tool.name === 'read')) throw new Error('Missing initial memory reader');
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
           if (!section?.includes(${JSON.stringify(JSON.stringify(index))}) || section.includes('archive page fixture')) throw new Error('Startup memory must contain only the index path');
+          for (const field of ['paths/', 'nodes/', 'node_id', 'session_id', 'parent_id', 'turn:<branch_id>:<user_id>'])
+            if (!section.includes(field)) throw new Error('Missing archive routing guidance for ' + field);
           return fauxAssistantMessage('Archive available.');
         },
         context => {

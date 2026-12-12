@@ -670,7 +670,7 @@ for (const host of ["ssh:archive", "wsl:Ubuntu"]) {
       assert.doesNotMatch(JSON.stringify(first.content), /LOCAL-DECOY/);
       const page = await read({ path: summary });
       assert.match(JSON.stringify(page.content), /REMOTE-SUMMARY/);
-      assert.match(JSON.stringify(page.content), /Recorded Canvas address/);
+      assert.match(JSON.stringify(page.content), /Recorded Canvas address.*endpoint/);
       const receipt = await read({ path: source, offset: 2, limit: 1 });
       assert.match(JSON.stringify(receipt.content), /REMOTE-RECEIPT/);
       assert.doesNotMatch(JSON.stringify(receipt.content), /header/);

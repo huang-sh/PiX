@@ -37,13 +37,25 @@ SOUL.md belongs to the Pixie profile on the host that runs Pixie. SSH and WSL pr
 
 ### Project memory and follow-ups
 
-At session creation, Pixie captures only the opening project's archive index paths in `<project_memory>`. Index bodies stay on disk and are read on demand. The SDK records these paths with the conversation. Resuming it restores the same paths; a new Pixie session discovers the available indexes again.
+Each new Pixie conversation records the project's archive index paths and
+navigation instructions in `<project_memory>`. Pixie reads the files on demand.
+A restored conversation keeps its saved paths and instructions.
 
-For related project work, historical task status or results, Pixie reads a project index and opens the
-relevant archive page with the SDK's built-in `read` tool. Reading a main session
-JSONL also names the physical branch transcripts this conversation already read, so a recheck rereads
-them instead of repeating an earlier reply. Multi-branch overviews link to
-individual branch pages. Pages read from disk keep their relative links, which
+For related work or historical questions, Pixie follows the project index to
+a session. The session's **Exploration paths** table links to newest-first
+histories in `paths/`. A turn links to its supporting interval in `nodes/`.
+Several turns can share that evidence page.
+
+To resume a specific settled turn, Pixie passes the path's `session_id` and
+the matching row's full `node_id` to `canvas_delegate`. This keeps the current
+canvas in place. A page header identifies only the endpoint. For example,
+if two approvals share an interval, the earlier approval has its own row ID.
+An older archive without row IDs may require looking up the original user
+message in the physical transcript. For a recheck, Pixie reads the branch
+that supplied the original finding. The same entry ID in the main session
+can refer to an earlier version.
+
+Pages read from disk keep their relative links, which
 Pixie resolves relative to the page. The reader accepts URL-encoded archive paths
 when the literal path is absent and decoding identifies an existing file within
 the same memory directory. Literal filenames take precedence. The index lookup runs on the project host,
@@ -52,7 +64,7 @@ that project's host, preserving SDK pagination and file handling. A failed
 index lookup surfaces its error and can be retried.
 
 For original session evidence, `read_jsonl` returns user and assistant text with
-the physical file, `entry_id`, parent ID and source ownership. It omits thinking,
+the physical file, `entry_id`, `parent_id` and source ownership. It omits thinking,
 usage, system prompts and runtime events. `entryId` retrieves an exact message;
 `query` searches message text. `includeTools` includes tool calls and outputs.
 The tool parses records without rewriting or summarizing their text. It does not

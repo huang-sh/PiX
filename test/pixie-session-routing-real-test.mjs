@@ -17,7 +17,7 @@ import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/p
 import { pixSessionDir } from "../out-test/src/core/paths.js";
 import { MainController } from "../out-test/src/core/controller.js";
 import { HostContext } from "../out-test/src/core/host-context.js";
-import { archiveProjectDirectory } from "../out-test/src/core/archive/conversation-archive.js";
+import { archiveConversationTree, archiveProjectDirectory } from "../out-test/src/core/archive/conversation-archive.js";
 const provider = process.env.PIX_REAL_PROVIDER,
   model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls");
@@ -126,6 +126,7 @@ try {
       defaultThinkingLevel: "off",
       defaultProjectTrust: "always",
       retry: { enabled: false },
+      conversationArchive: { enabled: false },
       ...(settings.httpProxy ? { httpProxy: settings.httpProxy } : {}),
     }),
   );
@@ -232,6 +233,10 @@ async function testSessionRouting() {
       if (i === 0 && n === 6) {
         targetNode = `turn:${uid}`;
         targetEntry = aid;
+        if (useSessionId) {
+          append("user", "整理验收后的交接材料。");
+          append("assistant", "交接材料已整理。");
+        }
       }
     }
     entries.push({
@@ -248,15 +253,34 @@ async function testSessionRouting() {
     if (i === 0) {
       targetPath = path;
       targetId = id;
+      if (useSessionId) {
+        await archiveConversationTree({
+          root: join(workspace, ".pix", "memory"),
+          projectPath: workspace,
+          sessionPath: path,
+          data: { header: entries[0], entries: entries.slice(1) },
+          agent: {
+            model: "fixture/local",
+            async summarize(messages, _boundary, scope, sources) {
+              if (scope === "session") return "Outcome: 登录兼容性验收完成，交接材料已整理。";
+              if (sources.some(({ entryId }) => entryId === targetEntry))
+                return `## Result\n交接材料已整理。\n\n## Progress\n登录兼容性验收通过。source="main", entry_id="${targetEntry}"`;
+              return messages[0].content;
+            },
+          },
+        });
+      }
     }
   }
-  const memory = join(workspace, ".pix", "memory", archiveProjectDirectory(workspace));
-  mkdirSync(join(memory, "login"), { recursive: true });
-  writeFileSync(join(memory, "index.md"), "# 项目记忆\n\n- [登录兼容性验收](./login/index.md)\n");
-  writeFileSync(
-    join(memory, "login", "index.md"),
-    `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n${useSessionId ? `session_id: ${targetId}\nnode_id: ${targetNode}\n` : ""}---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`,
-  );
+  if (!useSessionId) {
+    const memory = join(workspace, ".pix", "memory", archiveProjectDirectory(workspace));
+    mkdirSync(join(memory, "login"), { recursive: true });
+    writeFileSync(join(memory, "index.md"), "# 项目记忆\n\n- [登录兼容性验收](./login/index.md)\n");
+    writeFileSync(
+      join(memory, "login", "index.md"),
+      `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`,
+    );
+  }
   report.fixture.fullHistoryBytes = fullHistoryBytes;
   report.fixture.markerOutsideNodePreview = true;
   report.fixture.targetNotDiscoverableByTitleOrFirstMessage = true;
@@ -336,18 +360,28 @@ async function testSessionRouting() {
           call.tools.some((tool) => tool.name === "canvas_delegate" && tool.arguments.sessionId === targetId),
         );
         assert.ok(report.checks.delegatedBySessionId, "the tool used the session ID from the archive");
+        report.checks.usedPathHistory = calls.some((call) =>
+          call.tools.some(
+            (tool) => tool.name === "read" && tool.arguments.path.replaceAll("\\", "/").includes("/paths/"),
+          ),
+        );
+        assert.ok(report.checks.usedPathHistory, "read the path history for the earlier turn");
+        assert.ok(!turn.toolTraffic.some((t) => t.action === "openSession"), "kept the current canvas in place");
       }
       assert.equal(
         tasks[0].parentNodeId,
         targetNode,
-        "selected the acceptance node instead of the newer copywriting branch",
+        "selected the exact acceptance turn before the later handover and copywriting branch",
       );
       const originalReads = new Set(
         fresh.flatMap((e) =>
           e.message?.role === "assistant"
             ? e.message.content
                 .filter(
-                  (part) => part.type === "toolCall" && part.name === "read" && part.arguments.path === targetPath,
+                  (part) =>
+                    part.type === "toolCall" &&
+                    ["read", "read_jsonl"].includes(part.name) &&
+                    part.arguments.path === targetPath,
                 )
                 .map((part) => part.id)
             : [],
@@ -520,9 +554,10 @@ async function testMemoryBehavior() {
   const original = await controller.invoke("pixie.ensure");
   const currentMeeting = "MEET-" + randomUUID().slice(0, 8);
   writeFileSync(first.index, readFileSync(first.index, "utf8").replace(first.meeting, currentMeeting));
-  const reads = (turn) => turn.tools.filter((tool) => tool.name === "read").map((tool) => tool.arguments);
+  const reads = (turn) =>
+    turn.tools.filter((tool) => ["read", "read_jsonl"].includes(tool.name)).map((tool) => tool.arguments);
   const hello = await ask("greeting", "你好！");
-  check("greetingSkippedMemory", !hello.tools.some((tool) => tool.name === "read"));
+  check("greetingSkippedMemory", reads(hello).length === 0);
   check(
     "startupContainsOnlyIndexPaths",
     !hello.memorySection.includes(first.meeting) && !hello.memorySection.includes(currentMeeting),

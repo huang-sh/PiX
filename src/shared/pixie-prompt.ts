@@ -145,7 +145,9 @@ export function pixieProjectMemory(
     ? "Follow the active skill to decide whether to continue, fork or create a root."
     : "Use the current request and recorded evidence to decide whether to continue, fork or create a root.";
   return `Project archive index paths captured at startup. ${guide}
-These indexes help recover existing work for new requests as well as answer historical questions. A new Pixie conversation does not imply a new Canvas session. Read the index and relevant linked records to recover prior goals, findings and session addresses before choosing work context. ${workflow} Decode links relative to their page. Read the index again for an updated listing.
-For exact receipts and rechecks, use read_jsonl on the physical source of the finding. Pair its source alias with the corresponding source_jsonl path, then pass entry_id as entryId. Reread the same branch file when it supplied the earlier answer. A matching entry_id in main can be an earlier version of a branch entry.
-For an archived continuation use session_id and node_id. On older archive pages, use source_jsonl.main as sessionPath. If node_id is missing, use turn:<user entry id> from the originating turn. Follow parentId from the finding to its user entry. An assistant message's entry_id is not a canvas node ID.\n\n${entries.join("\n\n")}`;
+Read the project index and relevant links for prior work and historical questions. A new Pixie conversation does not imply a new Canvas session. ${workflow} Resolve and decode links relative to their page. Reread the index for updates.
+Choose a session's Exploration paths link (paths/) for newest-first history and side branches. Turn links open evidence in nodes/. Several turns can share one page. Its header node_id identifies only the endpoint.
+To continue an archived turn, pass session_id as sessionId and the matching settled row's node_id unchanged as nodeId directly to canvas_delegate. No Canvas switch or JSONL lookup is needed for that address.
+For exact receipts and rechecks, use read_jsonl with the finding's source_jsonl path and entry_id as entryId. Match its source alias and reread the same physical branch file. The same ID in main may hold an earlier version.
+On older pages without session_id, use source_jsonl.main as sessionPath. If the turn lacks a node_id, follow read_jsonl parent_id to its user message. Use that user's entry_id and source to form turn:<user_id> for main or turn:<branch_id>:<user_id> for branch:<branch_id>. Never use an assistant entry_id as a node ID.\n\n${entries.join("\n\n")}`;
 }
