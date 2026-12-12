@@ -36,7 +36,18 @@ export const JSONL_READ_PARAMETERS = Type.Object(
   { additionalProperties: false },
 );
 export type JsonlReadInput = Static<typeof JSONL_READ_PARAMETERS>;
+const memorySearchParameters = Type.Object(
+  {
+    query: Type.Optional(Type.String({ minLength: 1, maxLength: 160 })),
+    offset: Type.Optional(Type.Integer({ minimum: 0 })),
+  },
+  { additionalProperties: false },
+);
 const projectReadParameters = Type.Union([
+  Type.Object(
+    { ...memorySearchParameters.properties, format: Type.Literal("memory") },
+    { additionalProperties: false },
+  ),
   Type.Object(
     {
       path: Type.String({ minLength: 1 }),
@@ -537,6 +548,13 @@ export const PIXIE_READ_TOOL = {
     "Read skill instructions and companion files from the available skill locations on Pixie's host. Other files, including archive pages, are read on the conversation's project host. Use read_jsonl for original session messages and exact entry_id lookups. Use absolute paths and offset/limit for long files. Delegate project investigation.",
 };
 
+export const MEMORY_SEARCH_TOOL = {
+  name: "memory_search",
+  description:
+    "Discover past project work by keywords in session titles and outcomes. Omit query for recent work. Best matches first. Pass nextOffset as offset for more. Reuse known paths for rechecks.",
+  parameters: memorySearchParameters,
+};
+
 export const JSONL_READ_TOOL = {
   name: "read_jsonl",
   description:
@@ -548,6 +566,7 @@ export const PIXIE_DEFAULT_TOOLS = [
   ...CANVAS_CORE_TOOLS,
   CANVAS_SKILL_TOOL,
   PIXIE_READ_TOOL,
+  MEMORY_SEARCH_TOOL,
   JSONL_READ_TOOL,
   MANAGE_SKILLS_TOOL,
 ];

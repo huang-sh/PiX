@@ -24,7 +24,7 @@ import {
 } from "./output-style.js";
 import { piSettingsSchema, sessionHtmlExporter, toolPathUtils } from "./sdk-internals.js";
 import type { PixieReadInput, PixieReadResult } from "../../shared/pixie-tools.js";
-import { archiveReadPath } from "../pixie/project-memory.js";
+import { archiveReadPath, searchProjectMemory } from "../pixie/project-memory.js";
 import { readSessionJsonl } from "../session/read-jsonl.js";
 import { applySkillOverrides } from "./skill-preferences.js";
 import { SkillControls } from "./skill-controls.js";
@@ -48,6 +48,7 @@ export async function readProjectFile(
   input: PixieReadInput,
   signal?: AbortSignal,
 ): Promise<PixieReadResult> {
+  if (input.format === "memory") return searchProjectMemory(cwd, input, signal);
   const { createReadTool } = await import("@earendil-works/pi-coding-agent");
   const { resolveToCwd } = await toolPathUtils();
   const path = await archiveReadPath(resolveToCwd(input.path, cwd));

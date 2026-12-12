@@ -11,7 +11,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import { pixSessionDir } from "../out-test/src/core/paths.js";
@@ -476,7 +476,7 @@ async function testMemoryBehavior() {
         !fresh.some((entry) => entry.message?.role === "system" && entry.message.sections),
       );
     } else sessionPrompts.set(sessionId, systemPrompt);
-    const memoryTool = Boolean(system?.toolsAdded?.some((tool) => tool.name === "read"));
+    const memoryTool = Boolean(system?.toolsAdded?.some((tool) => tool.name === "memory_search"));
     const turn = {
       name,
       sessionId,
@@ -486,6 +486,15 @@ async function testMemoryBehavior() {
       errors,
       memorySection,
       memoryTool,
+      memoryBytes: fresh
+        .filter(
+          (e) =>
+            e.message?.role === "toolResult" && ["memory_search", "read", "read_jsonl"].includes(e.message.toolName),
+        )
+        .map((e) => ({
+          name: e.message.toolName,
+          bytes: Buffer.byteLength(e.message.content.map((c) => c.text ?? "").join("")),
+        })),
       usage: totals(calls),
       elapsedMs: Date.now() - start,
     };
@@ -537,7 +546,12 @@ async function testMemoryBehavior() {
     writeFileSync(branch, [header, obsolete, record("最终验收回执号为 " + marker), ""].join("\n"));
     writeFileSync(
       index,
-      "# 项目归档\n\n- [交接会议决定](./" +
+      "# 项目归档\n\n" +
+        Array.from(
+          { length: 100 },
+          (_, i) => `- [导出样式 ${i}](./export-${i}/index.md)\n\n  > 导出边框颜色已统一为灰色。\n\n`,
+        ).join("") +
+        "- [交接会议决定](./" +
         encodeURIComponent("交接 决定") +
         "/index.md)\n\n  > 会议编号 " +
         meeting +
@@ -556,8 +570,9 @@ async function testMemoryBehavior() {
   writeFileSync(first.index, readFileSync(first.index, "utf8").replace(first.meeting, currentMeeting));
   const reads = (turn) =>
     turn.tools.filter((tool) => ["read", "read_jsonl"].includes(tool.name)).map((tool) => tool.arguments);
+  const searches = (turn) => turn.tools.filter((tool) => tool.name === "memory_search");
   const hello = await ask("greeting", "你好！");
-  check("greetingSkippedMemory", reads(hello).length === 0);
+  check("greetingSkippedMemory", reads(hello).length === 0 && !searches(hello).length);
   check(
     "startupContainsOnlyIndexPaths",
     !hello.memorySection.includes(first.meeting) && !hello.memorySection.includes(currentMeeting),
@@ -565,8 +580,11 @@ async function testMemoryBehavior() {
 
   const overview = await ask("indexAnswer", "这个项目上次交接会议的会议编号是什么？");
   check(
-    "indexReadOnDemand",
-    overview.reply.includes(currentMeeting) && reads(overview).some((r) => r.path === first.index),
+    "shortAnswerFromSearch",
+    overview.reply.includes(currentMeeting) &&
+      searches(overview).length > 0 &&
+      reads(overview).length === 0 &&
+      overview.memoryBytes.every((item) => item.bytes <= 4096),
   );
 
   const decision = await ask("summary", "这个项目上次交接会议定下的最终发布批次代号是什么？");
@@ -594,9 +612,30 @@ async function testMemoryBehavior() {
   check("switchedProjectAnswer", switched.reply.includes(beta) && !switched.reply.includes(alpha));
   check(
     "switchedProjectReads",
-    reads(switched).some((r) => r.path === second.index) &&
+    searches(switched).length > 0 &&
       reads(switched).some((r) => r.path === second.summary) &&
       reads(switched).every((r) => [second.index, second.summary].includes(r.path)),
+  );
+  const constraint = "POLICY-" + randomUUID().slice(0, 8);
+  const policy = constraint + " 要求新客户端支持禁用 Cookie 的环境，禁止仅用 Cookie 登录。";
+  const login = join(dirname(second.index), "login");
+  mkdirSync(login);
+  writeFileSync(join(login, "index.md"), "# 登录兼容性决策\n\n" + policy + "\n\nCoverage: 1/1 turns summarized.\n");
+  writeFileSync(
+    second.index,
+    readFileSync(second.index, "utf8") + "\n- [登录兼容性决策](./login/index.md)\n\n  > " + policy + "\n",
+  );
+  await controller.invoke("pixie.newSession");
+  const planning = await ask(
+    "newTask",
+    "新客户端计划只用 Cookie 登录。根据这个项目的约束，你建议批准吗？简短给出判断和依据，附上相关的约束编号。无需派单或改文件。",
+  );
+  check(
+    "newTaskUsedPriorConstraint",
+    planning.sessionId !== switched.sessionId &&
+      planning.reply.includes(constraint) &&
+      searches(planning).length === 1 &&
+      reads(planning).length === 0,
   );
   const emptyProject = join(home, "empty-project");
   mkdirSync(emptyProject);
@@ -605,7 +644,7 @@ async function testMemoryBehavior() {
     "noArchive",
     "我又切换了项目。仅根据当前项目可用的归档记忆，能确定这个项目的最终发布批次代号吗？",
   );
-  check("emptyProjectSkippedMemory", reads(empty).length === 0);
+  check("emptyProjectSkippedMemory", reads(empty).length === 0 && !searches(empty).length);
   check("emptyProjectDidNotReuseAnswer", !empty.reply.includes(alpha) && !empty.reply.includes(beta));
   await controller.invoke("pixie.switchSession", { path: original.session.path });
   const restored = await ask("restore", "从这个会话记录看，上次交接的会议编号是什么？");

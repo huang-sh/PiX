@@ -25,6 +25,7 @@ import {
 } from "../src/core/archive/conversation-archive.js";
 import { convertToLlm, serializeConversation, generateSummary } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { readProjectFile } from "../src/core/agent/pi-sdk.js";
 import { archiveSummarizer } from "../src/core/archive/conversation-archive-model.js";
 import { projectSession } from "../src/shared/session.js";
 import { PiRuntime } from "../src/core/agent/pi-runtime.js";
@@ -116,6 +117,35 @@ function links(file: string) {
     join(dirname(file), decodeURIComponent(match[1]!)),
   );
 }
+
+test("Pixie can discover a published outcome and open its original session without reading other branches", async (t) => {
+  const f = fixture(t);
+  const project = f.root;
+  const title = "登录 [Web] (100%)";
+  const finding = "在 Token 失效时合并刷新请求。";
+  f.data.entries.push({
+    type: "session_info",
+    id: "name",
+    parentId: "b-next",
+    timestamp: "2026-11-13T00:00:00Z",
+    name: title,
+  });
+  f.agent.summarize = async (_messages, _boundary, scope) =>
+    scope === "session" ? "Outcome: " + finding + "\nSource: turn:root" : "## Result\nDetailed evidence";
+  const result = await archiveConversationTree({ ...f, root: join(project, ".pix", "memory"), projectPath: project });
+  const page = await readProjectFile(project, { format: "memory", query: "token" });
+  const block = page.content[0];
+  assert.ok(block?.type === "text");
+  assert.doesNotMatch(block.text, /Detailed evidence|source_jsonl/);
+  const { matches } = JSON.parse(block.text);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].title, title);
+  assert.equal(matches[0].finding, finding);
+  assert.equal(matches[0].path, result.path);
+  assert.equal(matches[0].unsummarized, 2);
+  const details = await readProjectFile(project, { path: matches[0].path });
+  assert.match(JSON.stringify(details.content), /Exploration paths/);
+});
 
 test("multiple roots retain their own pages and summaries", async (t) => {
   const f = fixture(t);
