@@ -46,7 +46,7 @@ notes. The checkout and the Canvas archive do not contain these notes.
 | ----- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | L0    | `MEMORY.md` with project purpose, current decisions, recent progress and topic links | A new conversation gets up to 2 KiB of complete lines              |
 | L1    | `memory/<topic>.md` with rationale, lessons and references                           | Pixie reads a relevant topic when the brief leaves a question open |
-| L2    | `history/<topic-and-outcome>.md`, Canvas paths and optional summaries                | Pixie needs the history, a missing fact or a point to resume       |
+| L2    | `history/index.md`, matching checkpoints, Canvas paths and optional summaries        | Pixie needs the history, a missing fact or a point to resume       |
 | L3    | Original messages and tool results                                                   | Pixie needs to verify evidence or resolve a conflict               |
 
 Pixie decides what will help in future conversations. It can use the existing
@@ -64,13 +64,30 @@ during an existing completion turn or after reconstructing older work. Routine
 lookups, interim reports, read-only requests and opt-outs should skip this step.
 A notification alone never starts a model to write notes. During an automatic
 completion, file writing is limited to new private checkpoint files in this
-project. Normal interactive turns keep the usual SDK permissions.
+project. On interactive turns, a batch containing a history write omits edits
+and writes to this project's private brief and topics. Pixie can update
+current guidance in a separate batch. Other project files are unaffected.
 
-A checkpoint is at most 4 KiB. PiX lists the filenames newest first in
-`history/index.md`. Startup indicates whether this index exists. It includes
-neither titles nor checkpoint bodies. For historical questions Pixie reads the
-first 12 filenames, continues with another page if needed and opens a matching
-file. The Canvas archive can be rebuilt without disturbing these notes.
+A checkpoint is at most 4 KiB. Pixie writes the topic and key result on the
+first line in up to 96 characters. For example, a correction can start with
+
+```text
+# [verified] Replay passed 300 power cuts when events and cursors shared a transaction
+Supersedes: replay-timeout.md
+```
+
+Pixie uses `[tentative]` for unresolved findings. Only a verified note can
+supersede an earlier note by its exact filename on line two. PiX keeps the
+original and points its index entry to the correction. The status reflects
+Pixie's assessment. Use the cited physical branch and message to verify it.
+
+PiX rebuilds `history/index.md` when a note is saved. Verified findings come
+first, newest first within a group. Older notes without a recognized heading
+keep their filenames. Startup includes just the path to the index when it
+exists. For historical questions Pixie reads 12 lines at a time. A verified
+line may already answer the question. For details Pixie opens the matching
+note. It can keep paging if it finds only a tentative match. Rebuilding the
+Canvas archive leaves the notes in place.
 
 The notes live in the local Pixie profile. SSH and WSL sessions retain
 archive navigation on the project host because their file reads run there.

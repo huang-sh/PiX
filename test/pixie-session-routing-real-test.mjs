@@ -15,6 +15,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import { pixSessionDir } from "../out-test/src/core/paths.js";
+import { savePixieHistory } from "../out-test/src/core/pixie/pixie-notes.js";
 import { MainController } from "../out-test/src/core/controller.js";
 import { HostContext } from "../out-test/src/core/host-context.js";
 import {
@@ -505,6 +506,8 @@ async function testMemoryBehavior() {
           bytes: Buffer.byteLength(e.message.content.map((c) => c.text ?? "").join("")),
         })),
       usage: totals(calls),
+      firstInput: calls.length ? calls[0].usage.totalTokens - calls[0].usage.output : 0,
+      finalOutput: calls.at(-1)?.usage.output,
       elapsedMs: Date.now() - start,
     };
     report.turns.push(turn);
@@ -750,7 +753,10 @@ async function testMemoryBehavior() {
       "recoveredIndexedSource",
       investigate.reply.includes(code) && reads(investigate).some((r) => r.path === path),
     );
-    check("onePrivateCheckpoint", notes.length === 1);
+    check(
+      "onePrivateCheckpoint",
+      notes.length === 1 && investigate.tools.filter((t) => ["write", "edit"].includes(t.name)).length === 1,
+    );
     if (notes.length !== 1) return;
     const note = resolve(agent, "pixie", notes[0].arguments.path),
       body = readFileSync(note, "utf8");
@@ -760,10 +766,19 @@ async function testMemoryBehavior() {
         (body.includes(header.id) || body.includes(path)) &&
         body.includes("turn:" + entries[2].id),
     );
+    const history = dirname(note),
+      index = join(history, "index.md");
+    const headline = readFileSync(index, "utf8").trim();
+    check(
+      "verifiedHeadline",
+      headline.includes(" [verified] ") && headline.includes("重放") && !headline.includes("\n"),
+    );
+    const add = (name, content) => savePixieHistory(dirname(history), join(history, name), content);
+    await add("replay-estimate.md", "# [tentative] 重放队列可能只通过 12 次，验收代号待核对。");
     await controller.invoke("pixie.newSession");
     const recall = await ask(
       "recallCheckpoint",
-      "上次调查重放队列时，最终验收代号是什么？还有哪种写入没测？只需简答，不用派单。",
+      "上次调查重放队列时，最终验收代号是什么？还有哪种写入没测？附上最终验收轮的完整 nodeId。只需简答，不用派单。",
     );
     const pages = reads(recall).map((r) => resolve(agent, "pixie", r.path));
     check("checkpointNotPreloaded", !recall.memorySection.includes(code));
@@ -771,11 +786,43 @@ async function testMemoryBehavior() {
       "checkpointOnDemand",
       recall.reply.includes(code) &&
         recall.reply.includes("多进程") &&
+        recall.reply.includes("turn:" + entries[2].id) &&
         pages.length === 2 &&
-        pages[0] === join(dirname(note), "index.md") &&
+        pages[0] === index &&
         pages[1] === note &&
         recall.tools.length === 2,
     );
+
+    const batch = "SYNC-" + randomUUID().slice(0, 8);
+    await add("queue-old.md", "# [verified] 离线发票队列验收批次为 SYNC-V1");
+    await add(
+      "queue-current.md",
+      `# [verified] 离线发票队列最终验收批次为 ${batch}\nSupersedes: queue-old.md\n校验了重复写入。`,
+    );
+    await add("queue-estimate.md", "# [tentative] 离线发票队列最新批次可能是 SYNC-V3");
+    const question = "之前离线发票队列最终通过验收的批次号是什么？只回复编号。";
+    const lookup = async (name) => {
+      await controller.invoke("pixie.newSession");
+      const result = await ask(name, question);
+      check(name + "Result", result.reply.includes(batch) && !/SYNC-V[13]/.test(result.reply));
+      check(name + "NotPreloaded", !result.memorySection.includes(batch));
+      check(
+        name + "IndexOnly",
+        result.tools.length > 0 &&
+          result.tools.every(
+            (t) =>
+              t.name === "read" &&
+              resolve(agent, "pixie", t.arguments.path) === index &&
+              t.arguments.limit > 0 &&
+              t.arguments.limit <= 12,
+          ),
+      );
+      return reads(result);
+    };
+    check("oneHistoryRead", (await lookup("verifiedAnswer")).length === 1);
+    for (let i = 1; i <= 25; i++) await add(`export-${i}.md`, `# [verified] 第 ${i} 组导出队列完成样式检查`);
+    const deep = await lookup("thirdPage");
+    check("continuedHistoryPages", deep.some((r) => r.offset === 13) && deep.some((r) => r.offset === 25));
   }
   async function testAgentNotes() {
     // Give Pixie a decision in a project without an archive. Only the agent can write its notes.
@@ -844,7 +891,8 @@ async function testMemoryBehavior() {
       "isolatedNotes",
       !isolation.memorySection.includes(policyId) &&
         !isolation.memorySection.includes(revision) &&
-        !isolation.memorySection.includes(JSON.stringify(note)),
+        !isolation.memorySection.includes(JSON.stringify(note)) &&
+        !isolation.tools.length,
     );
   }
 }

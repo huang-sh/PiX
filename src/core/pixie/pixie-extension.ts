@@ -81,7 +81,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI, history = false) 
   let activeEvents: string[] | undefined;
   const instructions = history
     ? completionInstructions.trimEnd() +
-      " On this turn write is restricted to one new history note for a verified, reusable branch outcome. Skip ongoing or routine work and respect read-only requests.\n"
+      " On this turn write is restricted to one new history/<topic-outcome>.md beside MEMORY.md for a verified, reusable branch outcome. Start with '# [verified] ' and the topic and result in up to 96 characters. Include rejected paths, caveats, exact sessionId or sessionPath and nodeId. The index is automatic. Skip ongoing or routine work and respect read-only requests.\n"
     : completionInstructions;
   const onHostMessage = (value: unknown) => {
     const event = value as { type?: string; id?: string; content?: string; events?: string[] } | null;

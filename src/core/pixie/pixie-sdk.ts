@@ -184,6 +184,25 @@ export async function runPixieSdk(
       factory: (api) => {
         const completionEvents = pixieExtension(api, Boolean(notes));
         let checkpointEvents: string[] | undefined;
+        if (notes) {
+          api.on("message_end", ({ message }, ctx) => {
+            if (message.role !== "assistant" || completionEvents()) return;
+            const guidance = new Set<string>();
+            let handoff = false;
+            for (const call of message.content) {
+              if (call.type !== "toolCall" || (call.name !== "write" && call.name !== "edit")) continue;
+              const path = call.arguments.path;
+              if (typeof path !== "string") continue;
+              const target = resolveToCwd(path, ctx.cwd);
+              if (call.name === "write" && isPathInside(join(notes, "history"), target)) handoff = true;
+              if (target === join(notes, "MEMORY.md") || isPathInside(join(notes, "memory"), target))
+                guidance.add(call.id);
+            }
+            if (!handoff || !guidance.size) return;
+            const content = message.content.filter((part) => part.type !== "toolCall" || !guidance.has(part.id));
+            return { message: { ...message, content } };
+          });
+        }
         const writer = pi.createWriteToolDefinition(cwd);
         api.registerTool({
           ...writer,
@@ -201,7 +220,15 @@ export async function runPixieSdk(
                 checkpointEvents = undefined;
                 throw error;
               }
-              return { content: [{ type: "text" as const, text: "Saved private checkpoint." }], details: undefined };
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: "Handoff saved and indexed. This batch leaves MEMORY.md and topics unchanged.",
+                  },
+                ],
+                details: undefined,
+              };
             }
             return writer.execute(...args);
           },

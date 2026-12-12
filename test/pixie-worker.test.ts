@@ -1599,7 +1599,7 @@ for (const operation of ["new_session", "switch_session"] as const) {
 }
 
 test(
-  "a returning local task can only create its own project's private checkpoint with native write",
+  "Pixie isolates history writes from project guidance and restricts returning tasks to one checkpoint",
   { timeout: 45000 },
   async (t) => {
     let project: string, workspace: string;
@@ -1607,9 +1607,19 @@ test(
       t,
       {},
       `
-    faux.setResponses(Array.from({ length: 12 }, () => context => {
+    faux.setResponses(Array.from({ length: 16 }, () => context => {
       const last = context.messages.at(-1);
       const text = typeof last.content === "string" ? last.content : last.content.map(part => part.text ?? "").join("");
+      if(last.role==="user" && text.startsWith("batch ")){
+        const {brief,topic,note,other}=JSON.parse(text.slice(6));
+        const calls=[fauxToolCall("write",{path:brief,content:"Current decision"})];
+        if(note) calls.push(
+          fauxToolCall("write",{path:note,content:"# [verified] Queue repaired"}),
+          fauxToolCall("edit",{path:topic,edits:[{oldText:"Rule",newText:"History"}]}),
+          fauxToolCall("write",{path:other,content:"Separate project file"})
+        );
+        return fauxAssistantMessage(calls,{stopReason:"toolUse"});
+      }
       if(text.includes("Delegated task results for this conversation.")){
         const { path } = JSON.parse(text.split("\\n").at(-1));
         const writes=[fauxToolCall("write", {path,content:"# [verified] Cookie fallback works\\nChecked turn:branch:ab12"})];
@@ -1681,5 +1691,19 @@ test(
     assert.match(JSON.stringify(results[3]!.content), /cookie-fallback\.md \[verified\] Cookie fallback works/);
     assert.doesNotMatch(JSON.stringify(results[3]!.content), /turn:branch:ab12/);
     assert.match(JSON.stringify(results[4]!.content), /Checked turn:branch:ab12/);
+
+    const brief = join(history, "..", "MEMORY.md"),
+      topic = join(history, "..", "memory", "rule.md");
+    const note = join(history, "queue.md"),
+      other = join(project, "MEMORY.md");
+    mkdirSync(dirname(topic), { recursive: true });
+    writeFileSync(topic, "Rule");
+    await run({ type: "prompt", message: "batch " + JSON.stringify({ brief, topic, note, other }) });
+    assert.equal(readFileSync(note, "utf8"), "# [verified] Queue repaired");
+    assert.equal(existsSync(brief), false);
+    assert.equal(readFileSync(topic, "utf8"), "Rule");
+    assert.equal(readFileSync(other, "utf8"), "Separate project file");
+    await run({ type: "prompt", message: "batch " + JSON.stringify({ brief }) });
+    assert.equal(readFileSync(brief, "utf8"), "Current decision");
   },
 );
