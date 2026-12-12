@@ -30,7 +30,10 @@ async function open(change: FileChange, review: boolean) {
   const project = workspace.project;
   try {
     if (review) await workspace.openTurnChange(props.sessionPath, change);
-    else await workspace.openFile(change.path, undefined, { session: props.sessionPath, entryId: props.entryId });
+    else if (
+      !(await workspace.openFile(change.path, undefined, { session: props.sessionPath, entryId: props.entryId }))
+    )
+      return;
     if (workspace.project === project) await layout.openTool(review ? "changes" : "files");
   } catch (error) {
     notice.showNotice(error instanceof Error ? error.message : String(error), "error");

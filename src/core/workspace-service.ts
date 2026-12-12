@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync, realpathSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DirectoryListing, FileDocument, FileNode } from "../shared/types.js";
 
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -70,11 +70,41 @@ export class WorkspaceService {
       });
     return { path: target.split(sep).join("/"), entries };
   }
+  readProjectFile(p: string, directory = this.root): FileDocument {
+    if (!directory) throw new Error("Open a project first");
+    const root = realpathSync(directory);
+    const target = this.projectFileTarget(root, p);
+    return this.readDocument(target, basename(resolve(root, p)));
+  }
+  projectFiles(paths: string[], directory = this.root): string[] {
+    if (!directory) throw new Error("Open a project first");
+    const root = realpathSync(directory);
+    return paths.filter((path) => {
+      try {
+        this.projectFileTarget(root, path);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  }
+  private projectFileTarget(root: string, p: string): string {
+    const selected = resolve(root, p);
+    const target = realpathSync(selected);
+    const local = relative(root, target);
+    if (!local || isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`))
+      throw new Error("File is outside this project");
+    if (!statSync(target).isFile()) throw new Error("Expected a file");
+    return target;
+  }
   read(p: string): FileDocument {
+    const selected = this.resolvePath(p);
+    return this.readDocument(realpathSync(selected), basename(selected));
+  }
+  private readDocument(a: string, name: string): FileDocument {
     const root = this.root;
     if (!root) throw new Error("Open a project first");
-    const a = this.resolvePath(p),
-      ext = extname(a).toLowerCase(),
+    const ext = extname(name).toLowerCase(),
       binaries: Record<string, { mime: string; language: string }> = {
         ".avif": { mime: "image/avif", language: "image" },
         ".bmp": { mime: "image/bmp", language: "image" },
@@ -92,7 +122,7 @@ export class WorkspaceService {
       const { bytes, truncated } = readBounded(a, MAX_BINARY_PREVIEW_BYTES);
       return {
         path: relative(root, a).split(sep).join("/"),
-        name: basename(a),
+        name,
         content: "",
         dataUrl: truncated ? undefined : `data:${binary.mime};base64,${bytes.toString("base64")}`,
         language: binary.language,
@@ -117,7 +147,7 @@ export class WorkspaceService {
     };
     return {
       path: relative(root, a).split(sep).join("/"),
-      name: basename(a),
+      name,
       content: s.toString("utf8"),
       language: language[ext] ?? "text",
       readonly: truncated,

@@ -697,7 +697,7 @@ async function save(tab: WorkspaceTab) {
               class="file-markdown"
               data-markdown-preview
             >
-              <MarkdownRenderer :content="active.document.content" :custom-id="active.id" />
+              <MarkdownRenderer :content="active.document.content" :custom-id="active.id" :file-path="active.path" />
             </div>
             <textarea
               v-else

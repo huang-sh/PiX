@@ -7,10 +7,12 @@ import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
 import MessageImages from "../../components/MessageImages.vue";
 import CopyButton from "../../components/CopyButton.vue";
 import ToolDuration from "./ToolDuration.vue";
+import type { WorkspaceFileSource } from "../../stores/workspace";
 
 const props = defineProps<{
   activity: AgentActivity;
   viewKey: string;
+  source?: WorkspaceFileSource;
   errorText: (message: { errorMessage?: string }) => string;
 }>();
 const emit = defineEmits<{ change: [] }>();
@@ -90,6 +92,8 @@ function toggleLiveTool(id: string, event: Event) {
             :content="item.status === 'running' ? liveText(item.text) : item.text"
             :custom-id="`${viewKey}:${item.id}`"
             :streaming="item.status === 'running'"
+            :source="source"
+            require-source
           />
           <CopyButton :text="item.text" />
         </div>

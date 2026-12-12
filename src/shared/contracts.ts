@@ -211,6 +211,12 @@ const layoutState = (value: unknown): LayoutState => {
 };
 type Payload = Record<string, unknown>;
 const empty = () => ({});
+type FileSourceInput = { source?: { session: string; entryId: string } };
+function fileSourceInput(v: Payload): FileSourceInput {
+  if (v.source === undefined) return {};
+  const source = obj(v.source);
+  return { source: { session: str(source.session, "session"), entryId: str(source.entryId, "entryId") } };
+}
 const pathInput = (v: Payload) => ({ path: str(v.path, "path") });
 const idInput = (v: Payload) => ({ id: str(v.id, "id") });
 
@@ -847,6 +853,22 @@ export const desktopRoutes = {
     "forward",
     "project",
     (v) => ({ session: str(v.session, "session"), entryId: str(v.entryId, "entryId"), path: str(v.path, "path") }),
+  ),
+  "workspace.readProjectFile": remoteRoute<{ path: string } & FileSourceInput, FileDocument>()(
+    "forward",
+    "project",
+    (v) => ({
+      ...pathInput(v),
+      ...fileSourceInput(v),
+    }),
+  ),
+  "workspace.projectFiles": remoteRoute<{ paths: string[] } & FileSourceInput, string[]>()(
+    "forward",
+    "project",
+    (v) => {
+      if (!Array.isArray(v.paths) || v.paths.length > 256) throw new Error("Expected at most 256 paths");
+      return { paths: v.paths.map((path) => str(path, "path")), ...fileSourceInput(v) };
+    },
   ),
   "workspace.tree": remoteRoute<{ path?: string } | undefined, FileNode[]>()("forward", "project", (v) => ({
     path: str(v.path, "path", true) ?? "",

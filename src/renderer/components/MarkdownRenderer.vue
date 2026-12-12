@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import NodeRenderer, { enableKatex } from "markstream-vue";
 import { DropdownMenuRoot, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from "reka-ui";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { ProjectInfo } from "../../shared/types";
 import { copyText, desktop } from "../api";
 import { colorScheme } from "../theme";
@@ -22,6 +22,7 @@ const props = withDefaults(
     customId: string;
     filePath?: string;
     source?: WorkspaceFileSource;
+    requireSource?: boolean;
     streaming?: boolean;
   }>(),
   {
@@ -41,6 +42,7 @@ const linkMenuOpen = ref(false);
 const contextLink = shallowRef<{
   href: string;
   url?: string;
+  inlineFile?: boolean;
   project: ProjectInfo | undefined;
   source?: WorkspaceFileSource;
   x: number;
@@ -55,6 +57,7 @@ const externalFileBlocked = computed(() => {
     !link ||
     (!link.url &&
       (!link.project ||
+        (props.requireSource && !link.source) ||
         link.project !== workspace.project ||
         Boolean(link.project.remote) ||
         (!absoluteFilePath(fileLinkPath(link.href)) && !resolveWorkspacePath(link.href, link.project.path))))
@@ -93,15 +96,98 @@ function documentHref(href: string | null | undefined) {
   return [...directory.map(encodeURIComponent), href].join("/");
 }
 
+function inlineFileCandidate(target: Element) {
+  if (props.requireSource && !props.source) return;
+  const code = target.closest("code");
+  if (!code || code.closest("pre, a")) return;
+  const path = code.textContent?.trim();
+  if (
+    !path ||
+    /[\r\n|<>`]/u.test(path) ||
+    /\s[\\/]|[\\/]\s/.test(path) ||
+    !/(?:[\\/]\S|\.[\p{L}\p{N}]+$)/u.test(path) ||
+    (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path))
+  )
+    return;
+  return path;
+}
+
+let checkedPaths = new Map<string, boolean>();
+function inlineFilePath(target: Element) {
+  const path = inlineFileCandidate(target);
+  return path && target.closest<HTMLElement>("code")?.dataset.projectFile === path ? path : undefined;
+}
+
+async function updateInlineFilePaths() {
+  const checked = checkedPaths;
+  const paths: string[] = [];
+  for (const code of markdown.value?.querySelectorAll<HTMLElement>("code") ?? []) {
+    const path = !props.filePath && workspace.project ? inlineFileCandidate(code) : undefined;
+    if (path && !checked.has(path)) {
+      checked.set(path, false);
+      paths.push(path);
+    }
+    if (path && checked.get(path)) {
+      code.dataset.projectFile = path;
+      code.setAttribute("role", "button");
+      code.tabIndex = 0;
+      code.title = t("links.openPreview");
+      code.setAttribute("aria-label", `${t("links.openPreview")}: ${path}`);
+    } else if (code.hasAttribute("data-project-file")) {
+      for (const attribute of ["data-project-file", "role", "tabindex", "title", "aria-label"])
+        code.removeAttribute(attribute);
+    }
+  }
+  for (let offset = 0; offset < paths.length; offset += 256) {
+    const found = await desktop
+      .invoke("workspace.projectFiles", {
+        paths: paths.slice(offset, offset + 256),
+        source: props.source,
+      })
+      .catch(() => []);
+    if (checked !== checkedPaths) return;
+    for (const path of found) checked.set(path, true);
+    if (found.length) void updateInlineFilePaths();
+  }
+}
+
+async function openInlineFile(path: string, project: ProjectInfo | undefined, source: WorkspaceFileSource | undefined) {
+  if (props.requireSource && !source) return;
+  if (!project || workspace.project !== project) return;
+  try {
+    const opened = await workspace.openFile(path, undefined, source, true);
+    if (opened && workspace.project === project) await layout.openTool("files");
+  } catch (error) {
+    if (workspace.project === project)
+      notice.showNotice(
+        t("links.openFailed", { error: error instanceof Error ? error.message : String(error) }),
+        "error",
+      );
+  }
+}
+
+function onContentKeydown(event: KeyboardEvent) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  if (!(event.target instanceof Element)) return;
+  const path = inlineFilePath(event.target);
+  if (!path) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void openInlineFile(path, workspace.project, props.source);
+}
+
 function onContentContextMenu(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
-  const href = documentHref(event.target.closest("a[href]")?.getAttribute("href"));
-  if (!href || href.startsWith("#")) return;
-  const url = linkUrl(href);
+  const anchor = event.target.closest("a[href]");
+  const inlinePath = !anchor && !props.filePath ? inlineFilePath(event.target) : undefined;
+  const href = documentHref(anchor?.getAttribute("href")) ?? inlinePath;
+  if (!href || (!inlinePath && href.startsWith("#"))) return;
+  const url = inlinePath ? undefined : linkUrl(href);
   if (url && !["http:", "https:", "mailto:", "file:"].includes(url.protocol)) return;
   contextLink.value = {
     href,
     url: url && url.protocol !== "file:" ? url.href : undefined,
+    inlineFile: Boolean(inlinePath),
     project: workspace.project,
     source: props.source,
     x: event.clientX,
@@ -114,7 +200,9 @@ function onContentContextMenu(event: MouseEvent) {
 
 async function openContextLink() {
   const link = contextLink.value;
-  if (!link || externalFileBlocked.value) return;
+  if (!link) return;
+  if (link.inlineFile) return openInlineFile(link.href, link.project, link.source);
+  if (externalFileBlocked.value) return;
   try {
     if (link.url) await desktop.invoke("app.openExternal", { url: link.url });
     else {
@@ -140,7 +228,7 @@ async function copyContextLink() {
   const link = contextLink.value;
   if (!link) return;
   // Files copy as readable paths; web URLs retain encoded query separators.
-  const address = link.url ? link.href : fileLinkPath(link.href);
+  const address = link.url || link.inlineFile ? link.href : fileLinkPath(link.href);
   try {
     await copyText(address);
     notice.showNotice(t("common.copied"));
@@ -162,8 +250,8 @@ function updateListIndents() {
 
 onMounted(() => {
   if (!markdown.value) return;
-  // The renderer patches descendants asynchronously. Only list structure and
-  // counter changes matter; prose tokens and our own style writes do not.
+  // The renderer patches descendants asynchronously. Observe code text as well
+  // as list structure; our decoration attributes are outside the filter.
   listObserver = new MutationObserver((records) => {
     if (
       records.some(
@@ -176,17 +264,54 @@ onMounted(() => {
       )
     )
       updateListIndents();
+    if (
+      records.some((record) => {
+        const target = record.target instanceof Element ? record.target : record.target.parentElement;
+        return (
+          target?.closest("code") ||
+          [...record.addedNodes].some(
+            (node) => node instanceof Element && (node.matches("code") || node.querySelector("code")),
+          )
+        );
+      })
+    )
+      updateInlineFilePaths();
   });
   listObserver.observe(markdown.value, {
     childList: true,
     subtree: true,
+    characterData: true,
     attributes: true,
     attributeFilter: ["value"],
   });
   updateListIndents();
+  updateInlineFilePaths();
 });
 
-onBeforeUnmount(() => listObserver?.disconnect());
+watch(
+  [
+    () => props.filePath,
+    () => props.source?.entryId,
+    () => props.source?.session,
+    () => props.requireSource,
+    () => workspace.project,
+    () => props.streaming,
+  ],
+  () => {
+    checkedPaths = new Map();
+    void updateInlineFilePaths();
+  },
+  {
+    flush: "post",
+  },
+);
+
+watch(() => t("links.openPreview"), updateInlineFilePaths);
+
+onBeforeUnmount(() => {
+  checkedPaths = new Map();
+  listObserver?.disconnect();
+});
 
 // Markdown links split into two families. Absolute http/https links render
 // with target="_blank", which the main process hands to the OS browser;
@@ -201,7 +326,29 @@ onBeforeUnmount(() => listObserver?.disconnect());
 // application; only a missing file reports "not found".
 async function onContentClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
+  const inlinePath = !props.filePath ? inlineFilePath(event.target) : undefined;
+  if (inlinePath) {
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey ||
+      window.getSelection()?.isCollapsed === false
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    await openInlineFile(inlinePath, workspace.project, props.source);
+    return;
+  }
   const href = documentHref(event.target.closest("a[href]")?.getAttribute("href"));
+  const url = href ? linkUrl(href) : undefined;
+  if (href && props.requireSource && !props.source && !href.startsWith("#") && (!url || url.protocol === "file:")) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   const inApp = settings.settings?.app.openLinksInApp === true;
   // File-preview navigation stays usable independently of chat-link preferences.
   if (!href || (!inApp && !props.filePath)) return;
@@ -213,7 +360,6 @@ async function onContentClick(event: MouseEvent) {
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
-  const url = linkUrl(href);
   if (url) {
     // Only web links and file: URLs are ours; mailto: and other schemes keep
     // the default path (the main process allowlists them anyway).
@@ -263,17 +409,17 @@ async function onContentClick(event: MouseEvent) {
       // POSIX filenames can end in :digits. Preserve existing file links,
       // and only interpret a line suffix if the literal file is missing.
       try {
-        await workspace.openFile(path, undefined, props.source);
+        if (!(await workspace.openFile(path, undefined, props.source))) return;
       } catch (error) {
         if (workspace.project !== project) return;
         // IPC preserves Node's message; errno names inside its path are data.
         if (!(error instanceof Error) || !/^(?:ENOENT|ENOTDIR):\s/.test(error.message)) throw error;
         path = linePath;
-        await workspace.openFile(path, line, props.source);
+        if (!(await workspace.openFile(path, line, props.source))) return;
       }
     } else {
       path = linePath ?? path;
-      await workspace.openFile(path, linePath ? line : undefined, props.source);
+      if (!(await workspace.openFile(path, linePath ? line : undefined, props.source))) return;
     }
     if (workspace.project === project) await layout.openTool("files");
   } catch {
@@ -343,6 +489,7 @@ function decodePath(value: string): string {
     class="agent-markdown"
     :data-streaming="streaming"
     @click="onContentClick"
+    @keydown="onContentKeydown"
     @contextmenu="onContentContextMenu"
   >
     <NodeRenderer
@@ -368,6 +515,16 @@ function decodePath(value: string): string {
           @close-auto-focus.prevent
         >
           <DropdownMenuItem
+            v-if="contextLink?.inlineFile"
+            class="menu-item"
+            data-action="markdown-open-project-file"
+            :disabled="!contextLink.project || contextLink.project !== workspace.project"
+            @select="openContextLink"
+          >
+            {{ t("links.openProjectFile") }}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            v-else
             class="menu-item"
             data-action="markdown-open-external"
             :disabled="externalFileBlocked"
@@ -466,6 +623,29 @@ function decodePath(value: string): string {
   padding: 0 4px;
   border-radius: 3px;
   font-size: max(13px, 0.875em);
+}
+.agent-markdown :deep(code[data-project-file]) {
+  cursor: pointer;
+  color: var(--accent);
+}
+.agent-markdown :deep(code[data-project-file]::before) {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-inline-end: 4px;
+  vertical-align: -0.1em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.agent-markdown :deep(code[data-project-file]:is(:hover, :focus-visible)) {
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+.agent-markdown :deep(code[data-project-file]:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 /* The library's code "⋯" menu uses text-xs (10.5px); hold the caption floor. */
 .agent-markdown :deep(.markstream-vue .code-more-menu button) {

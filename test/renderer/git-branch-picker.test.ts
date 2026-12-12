@@ -114,6 +114,33 @@ it("refreshes clean editors and files while preserving edits made during checkou
   expect(desktop.invoke).toHaveBeenCalledWith("workspace.tree", { path: "" });
 });
 
+it("keeps the new branch file when an older preview returns during checkout refresh", async () => {
+  const workspace = useWorkspaceStore();
+  await workspace.openFile("file.txt");
+  let previewDone!: (value: FileDocument) => void, refreshDone!: (value: FileDocument) => void;
+  vi.mocked(desktop.invoke).mockImplementation(async (route) => {
+    if (route === "workspace.readProjectFile")
+      return new Promise<FileDocument>((resolve) => {
+        previewDone = resolve;
+      }) as never;
+    if (route === "workspace.read")
+      return new Promise<FileDocument>((resolve) => {
+        refreshDone = resolve;
+      }) as never;
+    if (route === "git.switch") return { ...git, branch: "feature/Next" } as never;
+    return [] as never;
+  });
+  const preview = workspace.openFile("./file.txt", undefined, undefined, true);
+  const switching = workspace.switchGitBranch("feature/Next");
+  await flushPromises();
+  previewDone(documentFile("old branch"));
+  expect(await preview).toBe(false);
+  refreshDone(documentFile("new branch"));
+  await switching;
+  expect(workspace.active?.document?.content).toBe("new branch");
+  expect(workspace.active?.savedContent).toBe("new branch");
+});
+
 it("discards stale status and switch results after another project is opened", async () => {
   const workspace = useWorkspaceStore();
   let statusDone!: (value: GitStatus) => void, switchDone!: (value: GitStatus) => void;

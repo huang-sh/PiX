@@ -21,6 +21,12 @@ export function createWorkspaceRoutes(
     | "workspace"
   >,
 ) {
+  const resolveSourcePath = (source: { session: string; entryId: string }, path: string) => {
+    const runtime = view.activeEntry()?.runtime;
+    if (!runtime) throw new Error("No Pi session open");
+    if (runtime.snapshot().session.path !== source.session) throw new Error("Session changed; reopen the file link");
+    return runtime.resolveEntryPath(source.entryId, path);
+  };
   return {
     "workspace.tree": async (v) => {
       return view.workspace.tree(v.path);
@@ -37,10 +43,13 @@ export function createWorkspaceRoutes(
       return view.workspace.read(v.path);
     },
     "workspace.resolvePath": async (v) => {
-      const runtime = view.activeEntry()?.runtime;
-      if (!runtime) throw new Error("No Pi session open");
-      if (runtime.snapshot().session.path !== v.session) throw new Error("Session changed; reopen the file link");
-      return runtime.resolveEntryPath(v.entryId, v.path);
+      return resolveSourcePath(v, v.path);
+    },
+    "workspace.projectFiles": async (v) => {
+      return view.workspace.projectFiles(v.paths, v.source ? resolveSourcePath(v.source, ".") : undefined);
+    },
+    "workspace.readProjectFile": async (v) => {
+      return view.workspace.readProjectFile(v.path, v.source ? resolveSourcePath(v.source, ".") : undefined);
     },
     "workspace.write": async (v) => {
       return view.workspace.write(v.path, v.content);

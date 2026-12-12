@@ -750,6 +750,11 @@ onBeforeUnmount(() => {
           v-if="showingActivity && activity"
           :key="historyKey"
           :activity="activity"
+          :source="
+            session.current && panelNode
+              ? { session: session.current.session.path, entryId: panelNode.userEntryId }
+              : undefined
+          "
           :view-key="historyKey"
           :error-text="errorText"
           @change="scrollLatest"
