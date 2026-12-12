@@ -181,7 +181,7 @@ async function execute(executable: string, args: string[]) {
   child.stderr.on("data", (data) => {
     output += String(data);
   });
-  const [status] = await once(child, "exit");
+  const [status] = await once(child, "close");
   return { status, output };
 }
 async function realProfile(job: (home: string, guard: string) => Promise<void>) {
@@ -204,7 +204,8 @@ async function realProfile(job: (home: string, guard: string) => Promise<void>) 
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    rmSync(home, { recursive: true, force: true });
+    // Windows may briefly keep the copied PiX.exe locked after process shutdown.
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
@@ -464,7 +465,7 @@ test(
         assert.doesNotMatch(result.output, /Command failed|CategoryInfo|powershell\.exe/);
         assert.equal(readFileSync(errorFile, "utf16le").slice(1), result.output.trimEnd());
       } finally {
-        const exited = once(other, "exit");
+        const exited = once(other, "close");
         other.kill();
         await exited;
       }
