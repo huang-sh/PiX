@@ -139,8 +139,6 @@ jobs:
         env:
           # Disable certificate discovery; macOS uses the explicit ad-hoc identity.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          # Include rpmbuild diagnostics when fpm exits unsuccessfully.
-          FPM_DEBUG: ${{ runner.os == 'Linux' }}
 
       - name: Upload installers
         if: github.event_name != 'pull_request'
