@@ -36,63 +36,57 @@ summarizes ready intervals while other turns may still be running. It writes to
 `<project>/.pix/memory/<project-key>/<session-key>/`. On first use, an existing
 `.pix/summaries` directory is renamed to `.pix/memory` if the latter does not
 exist, preserving cached contents and relative links. If both exist, the legacy
-directory is left untouched. Roots, actual fork points and the first node of
-each outgoing branch have directories, nested beneath the previous key node. A
-newly created fork backfills the first node of the existing path as well as the
-new path, making both branches visible. Linear intermediate turns between these
-boundaries live in the endpoint `meta.json` (`nodes` and `segmentNodeIds`).
-Nodes beyond the last boundary are recorded in session `meta.json` as
-`unsummarizedNodes`, with their original parents and source entry IDs, and in
-the nearest key node’s `meta.json` for local browsing. A branch start summarizes
-its own turn, without replaying its parent’s context. Its directory remains
-stable as ordinary turns are appended. After the last stable boundary, each
-branch also summarizes its linear tail through the most recent settled reply or
-persisted turn footer. A later reply replaces this tail interval. A fork can
-reuse it when its selected messages and parent boundary still match. A running
-turn or an unanswered follow-up appears in uncovered navigation. The latest
-settled tail remains available while that follow-up is running.
+directory is left untouched. Each session contains these files.
 
-The application owns directory names, `meta.json`, Markdown titles and relative
-navigation links. Project directory encoding is unchanged. Explicit session names
-are preserved; unnamed sessions use the root task title instead of a timestamp
-filename. Node directories combine a readable task title with the original node
-identity, so same-titled siblings remain distinct. Names are sanitized and bounded;
-sanitized or case-insensitive node-name collisions receive a numeric suffix.
-deep trees fall back to identifier-only node paths within the platform path budget.
-Path checks include each directory component's byte limit, using the existing
-short-name fallback when a readable component cannot fit.
-Renaming adopts the existing archive by identity and reuses unchanged summaries.
+| File                     | Contents                                                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `index.md`               | The session finding, coverage, uncovered turns and a link to each exploration path.                                  |
+| `paths/<title>--<id>.md` | The history from one leaf back to its root. Each covered turn links to its interval. Forks link to other directions. |
+| `nodes/<title>--<id>.md` | One interval's evidence, sources, parent, children and link back to the session.                                     |
+| `meta.json`              | The summary tree, source identities, interval cache and relative page names.                                         |
+
+Every path that visits the same interval links to the same node page. A long
+history adds rows to a page without adding levels to the directory hierarchy.
+PiX bounds filenames in bytes and reserves space for temporary files during
+publication. A short identifier distinguishes same-titled nodes. If the project
+root leaves too little room even for short names, move the project to a shorter
+path and refresh the summaries.
 
 ### Navigation pages
 
-Project `index.md` lists sessions by capture time. Each linked topic has a bounded
-outcome excerpt, including the commit or version when the model identifies one.
-A valid source node citation links to its archived interval. Partial coverage
-appears beside the result with the latest uncovered turn title. The session page
-opens with generated YAML front matter. Its `source_jsonl` map gives absolute
-paths for `main` and each persisted `branch:<id>`. Interval pages list sources
-for that interval and its child cards. The project index lists the main JSONL
-files of the indexed sessions. The overview request receives the complete
-`summaryTree`, including settled tails and interval timestamps. Session `index.md`
-opens with the session finding, coverage and any uncovered turns, followed by
-one linked line per interval in the original branch hierarchy. Historical tasks
-and constraints stay on the corresponding interval page. For a folded root,
-`root.md` holds the initial interval beside the session index.
+Project `index.md` lists sessions by capture time. Each session has a short
+outcome excerpt and a link to the cited node when the citation is valid.
+Partial coverage includes the latest uncovered turn. Open a session to compare
+exploration paths. Follow a path to trace its history, newest first. At a fork,
+open a different child to explore that direction. Open a node for its evidence
+or use its parent and child links to move through the graph.
 
-Interval pages present their evidence once. A short text-only reply to a question
-fully represented by the title can be quoted directly with its source and entry ID.
-Longer exchanges retain the model summary with empty template sections omitted.
-The complete model output remains in metadata. A branch summary link opens the
-archived interval, whose YAML names the physical JSONL sources.
+A path lists every turn. Consecutive turns can link to the same summary interval. Roots, forks and the first turn of each
+outgoing branch each have a node page. The first turn of a branch is summarized
+without replaying its parent's context. When a new fork appears, PiX backfills
+the original branch start too. Each linear tail ends at its latest settled
+reply or persisted turn footer. A later reply replaces that endpoint. Intermediate
+turns stay in the interval's `nodes` and `segmentNodeIds`. Running and unanswered
+turns that fall outside settled intervals appear under uncovered turns.
+
+The project index lists main JSONL files in its YAML header. The session page
+maps `main` and each persisted `branch:<id>` to their physical JSONL paths.
+PiX hides the generated YAML header in Memory previews. Editing the file shows the full header.
+Node pages carry the session and node identifiers that Pixie uses to resume
+work. For a short text-only answer to a question already in the title, the
+page can quote the answer with its entry ID. Longer exchanges keep the model
+summary with empty template sections removed.
 
 ### Interval summaries and the session overview
 
-Interval summaries retain their branch hierarchy. Pi compact
-compresses the tree into a session overview, faithfully summarizing the
-existing information without additional inference. Complete original interval text remains in interval metadata and nested
-`summaryTree` metadata. The session's `summary` is the compact routing tree
-(`summaryFormat: routing-tree`). Existing cached summaries can be reformatted and
-renamed without regenerating unchanged interval summaries. The session `overview`
+The model receives the complete `summaryTree`, including settled tails and
+interval timestamps. Session metadata keeps the nested tree and a flat
+`intervals` array. Each interval includes `nodePath`. Leaves also include
+`pathPage`. Both are relative to the session directory. The `summary` field
+stores the rendered path index with `summaryFormat` set to `path-index`.
+Rendering the index and history pages makes no model requests.
+
+The session `overview`
 stores its text, semantic input hash, prompt version, model and generation time.
 An unchanged tree reuses this overview; a changed tree or missing overview
 generates it before publication. Capture timestamps and model provenance alone
@@ -128,10 +122,14 @@ in the summarizer cache identity so upgrades invalidate old summaries.
 
 ### Reuse and regeneration
 
-Unchanged intervals reuse summaries even when their directories move. Changes to
+On refresh, PiX reads older nested archives, including sessions whose root
+interval lives in session metadata. It reuses unchanged interval summaries
+and the overview, then replaces the old layout on successful publication.
+If the old archive used the short project key, PiX keeps that key.
+Renaming the session or its pages preserves the interval cache. Changes to
 source messages or interval boundaries regenerate the affected summaries.
 Regeneration replaces the session directory only
-after all summaries succeed, removing stale directories for deleted nodes. A
+after all summaries succeed, removing stale pages for deleted nodes. A
 failed or cancelled model request leaves the previously installed archive intact.
 
 ### Scheduling, cancellation and recovery
@@ -228,5 +226,4 @@ reliable token count. Earlier summaries have no historical usage to backfill.
 Switching sessions clears the summary dialog and ignores replies from its
 previous session, while that session's background work keeps its own lifecycle.
 Remote projects write on their host and display the resulting path; opening with
-a local Markdown application is offered only for local projects. Very deep trees
-that exceed filesystem path limits are rejected before generation.
+a local Markdown application is offered only for local projects.

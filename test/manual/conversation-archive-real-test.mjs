@@ -2,7 +2,7 @@
 // temporary profile; never sends real project files or logs credentials.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { requestConversationArchive } from "../../out-test/src/core/archive/conversation-archive-client.js";
@@ -166,21 +166,15 @@ try {
   const sessionMeta = JSON.parse(readFileSync(join(archive, "meta.json"), "utf8"));
   report.sessionSummary = sessionMeta.summary;
   report.summaryTree = sessionMeta.summaryTree;
-  const inspect = (dir) => {
-    const document = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8"));
-    const meta = document.rootInterval ?? document;
-    if (meta.nodeId)
-      report.summaries.push({
-        nodeId: meta.nodeId,
-        parentId: meta.parentId,
-        childIds: meta.childIds,
-        segmentNodeIds: meta.segmentNodeIds,
-        summarySourceEntryIds: meta.summarySourceEntryIds,
-        summary: meta.summary,
-      });
-    for (const item of readdirSync(dir, { withFileTypes: true })) if (item.isDirectory()) inspect(join(dir, item.name));
-  };
-  inspect(archive);
+  for (const meta of sessionMeta.intervals)
+    report.summaries.push({
+      nodeId: meta.nodeId,
+      parentId: meta.parentId,
+      childIds: meta.childIds,
+      segmentNodeIds: meta.segmentNodeIds,
+      summarySourceEntryIds: meta.summarySourceEntryIds,
+      summary: meta.summary,
+    });
   cpSync(archive, join(artifacts, "archive"), { recursive: true });
   assert.equal(result.nodeCount, 4);
   assert.equal(result.sourceNodeCount, 4);

@@ -206,12 +206,18 @@ test("physical branch-local IDs in model requests resolve through generated YAML
     const alias = `branch:${id}`;
     const text = transmitted.find((text) => text.includes(`[Assistant]: Verdict for ${id}`))!;
     assert.ok(text.includes(`[entry_id="report" source="${alias}"]\n[Assistant]: Verdict for ${id}`));
-    const dir = readdirSync(dirname(result.path)).find((name) => name.startsWith(id + "--"))!;
-    const files = frontMatter(join(dirname(result.path), dir, "index.md"));
+    const nodes = join(dirname(result.path), "nodes");
+    const page = join(
+      nodes,
+      readdirSync(nodes).find((name) => name.startsWith(id + "--"))!,
+    );
+    const files = frontMatter(page);
     assert.deepEqual(files, { main: graph.main, [alias]: graph.path(id) });
     const raw = readStrict(files[alias]!).entries.find((entry) => entry.id === "report");
     assert.deepEqual(raw?.message, { role: "assistant", content: [{ type: "text", text: `Verdict for ${id}` }] });
-    const metadata = frontMatterOf(join(dirname(result.path), dir, "index.md"));
+    const metadata = frontMatterOf(page);
+    const pathPage = join(dirname(result.path), "paths", basename(page));
+    assert.deepEqual(frontMatterOf(pathPage), metadata);
     assert.equal(typeof metadata.node_id, "string");
     assert.equal(metadata.session_id, main.header.id);
     assert.deepEqual(Object.keys(metadata).sort(), ["node_id", "session_id", "source_jsonl"]);

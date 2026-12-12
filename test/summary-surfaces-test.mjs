@@ -190,7 +190,7 @@ function verifyLinks(directory) {
   let links = 0;
   for (const name of readdirSync(directory, { recursive: true })
     .map(String)
-    .filter((name) => name.endsWith("index.md"))) {
+    .filter((name) => name.endsWith(".md"))) {
     const path = join(directory, name);
     for (const [, target] of readFileSync(path, "utf8").matchAll(/\]\((\.\.?\/[^)]+)\)/g)) {
       assert.ok(existsSync(join(dirname(path), decodeURIComponent(target))), `${path}: ${target}`);
@@ -379,7 +379,7 @@ try {
   );
   await click('document.querySelector("[data-markdown-preview] a[href*=index]")');
   await until(
-    () => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Turn history")'),
+    () => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Exploration paths")'),
     "session link",
   );
   await click('[...document.querySelectorAll("[data-markdown-preview] a")].find(e=>e.textContent==="Project index")');
@@ -389,21 +389,30 @@ try {
   );
   await click('document.querySelector("[data-markdown-preview] a[href*=index]")');
   await until(
-    () => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Turn history")'),
+    () => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Exploration paths")'),
     "session link again",
   );
-  await click(
-    '[...document.querySelectorAll("[data-markdown-preview] a")].find(e=>e.getAttribute("href").startsWith("./"))',
-  );
+  await screenshot("session-index");
+  await click('document.querySelector("[data-markdown-preview] a[href*=\\"paths/\\"]")');
   await until(
-    () => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Session summary")'),
+    () => evaluate('document.querySelectorAll("[data-markdown-preview] a[href*=\\"nodes/\\"]").length >= 2'),
+    "path history",
+  );
+  assert.equal(
+    await evaluate('document.querySelector("[data-markdown-preview]").textContent.includes("source_jsonl")'),
+    false,
+  );
+  await screenshot("path-history");
+  await click('document.querySelector("[data-markdown-preview] a[href*=\\"nodes/\\"]")');
+  await until(
+    () => evaluate('document.querySelector("[data-markdown-preview]")?.textContent.includes("Parent branch")'),
     "node link",
   );
   await sleep(500);
   await screenshot("node-index");
   assert.equal(ledger().length, 10);
   report.checks.push(
-    "GUI cached refresh and fresh generation, retained usage after archive deletion, source integrity, project/session/node link clicks with chat link routing disabled, including Chinese and unmatched parentheses",
+    "GUI cached refresh and fresh generation, retained usage after archive deletion, source integrity, project/session/path/node link clicks with chat link routing disabled, including Chinese and unmatched parentheses",
   );
   await evaluate("window.__pixTest.settings()");
   await click('document.querySelector("[data-settings-category=usage]")');
