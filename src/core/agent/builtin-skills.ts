@@ -9,8 +9,8 @@ import { isPathInside } from "./skill-files.js";
  * ~/.pix/agent/skills or a project root always wins, and pi's package
  * management never touches the bundled files.
  *
- * Directories are plain markdown, unlike bundled packages: no npm install is
- * needed on remote hosts, so the same tree ships everywhere unchanged.
+ * The shared tree also ships to remote hosts. Desktop-only skills live
+ * beside it and are available only to the matching local integrations.
  */
 export function resolveBuiltinSkills(moduleDir: string): string[] {
   const path = resolve(moduleDir);
@@ -21,7 +21,9 @@ export function resolveBuiltinSkills(moduleDir: string): string[] {
       ? [resolve(path.slice(0, archive + 1), "skills")]
       : [resolve(path, "..", "..", "..", "skills"), resolve(path, "..", "..", "skills")];
   const root = candidates.find(existsSync);
-  return root ? [root] : [];
+  if (!root) return [];
+  const desktop = resolve(root, "..", "desktop-skills");
+  return existsSync(desktop) ? [root, desktop] : [root];
 }
 
 /** True for a markdown file inside the bundled skills roots. */

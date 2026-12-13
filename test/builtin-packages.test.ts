@@ -6,10 +6,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isBundledExtension, resolveBuiltinPackages } from "../src/core/agent/builtin-packages.js";
 
-const PACKAGE_NAME = "@injaneity/pi-computer-use";
+const PACKAGE_NAME = "@ff-labs/pi-fff";
 
-function packageMarker(dir: string, name = PACKAGE_NAME): string {
-  const packageDir = join(dir, name);
+function packageMarker(dir: string): string {
+  const packageDir = join(dir, PACKAGE_NAME);
   mkdirSync(packageDir, { recursive: true });
   writeFileSync(join(packageDir, "package.json"), "{}");
   return packageDir;
@@ -23,7 +23,7 @@ test("finds the bundled package in the packaged app layout", () => {
     const packageDir = packageMarker(join(root, "resources", "pi-builtin", "node_modules"));
     const moduleDir = join(root, "resources", "app.asar", "dist", "core");
     assert.deepEqual(resolveBuiltinPackages(moduleDir), [packageDir]);
-    assert.equal(isBundledExtension(moduleDir, join(packageDir, "extensions", "computer-use.ts")), true);
+    assert.equal(isBundledExtension(moduleDir, join(packageDir, "src", "index.ts")), true);
     assert.equal(isBundledExtension(moduleDir, join(`${packageDir}-other`, "index.ts")), false);
     assert.equal(isBundledExtension(moduleDir, join(root, "user-extension.ts")), false);
   } finally {
@@ -76,7 +76,7 @@ test("a user-installed npm source in any scope suppresses the bundled copy", () 
     const forms = [
       [`npm:${PACKAGE_NAME}`],
       [`npm:${PACKAGE_NAME}@0.4.0`],
-      [{ source: `npm:${PACKAGE_NAME}@0.5.1` }],
+      [{ source: `npm:${PACKAGE_NAME}@0.10.6` }],
       [{ source: `npm:${PACKAGE_NAME}`, autoload: false }],
     ];
     for (const packages of forms) {
@@ -107,9 +107,9 @@ test("unrelated or same-prefix packages do not suppress the bundled copy", () =>
     const moduleDir = join(root, "out", "main");
     for (const packages of [
       [],
-      ["npm:@injaneity/pi-computer"],
-      [{ source: "npm:@injaneity/other" }],
-      ["git:github.com/injaneity/pi-computer-use"],
+      ["npm:@ff-labs/pi-fff-extra"],
+      [{ source: "npm:@ff-labs/other" }],
+      ["git:github.com/dmtrKovalenko/fff"],
       ["/local/path/extensions"],
     ]) {
       const settings = { getPackages: () => packages };
@@ -120,28 +120,7 @@ test("unrelated or same-prefix packages do not suppress the bundled copy", () =>
   }
 });
 
-test("bundled packages are discovered and user installs suppress only their own copy", () => {
-  const root = mkdtempSync(join(tmpdir(), "pix-builtin-"));
-  try {
-    for (const [modules, moduleDir] of [
-      [join(root, "node_modules"), join(root, "out", "main")],
-      [join(root, "resources", "pi-builtin", "node_modules"), join(root, "resources", "app.asar", "dist", "core")],
-    ] as const) {
-      const computer = packageMarker(modules);
-      const fff = packageMarker(modules, "@ff-labs/pi-fff");
-      assert.deepEqual(resolveBuiltinPackages(moduleDir), [computer, fff]);
-      assert.equal(isBundledExtension(moduleDir, join(fff, "src", "index.ts")), true);
-      for (const source of ["npm:@ff-labs/pi-fff", { source: "npm:@ff-labs/pi-fff@0.10.6", autoload: false }]) {
-        assert.deepEqual(resolveBuiltinPackages(moduleDir, { getPackages: () => [source] }), [computer]);
-      }
-      assert.deepEqual(resolveBuiltinPackages(moduleDir, { getPackages: () => [`npm:${PACKAGE_NAME}`] }), [fff]);
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("pi loads the bundled packages and registers their tools and commands", async () => {
+test("pi loads bundled FFF as a temporary extension without changing user settings", async () => {
   const root = mkdtempSync(join(tmpdir(), "pix-builtin-agent-"));
   try {
     const pi = await import("@earendil-works/pi-coding-agent");
@@ -157,29 +136,18 @@ test("pi loads the bundled packages and registers their tools and commands", asy
         additionalExtensionPaths: resolveBuiltinPackages(dirname(fileURLToPath(import.meta.url)), settingsManager),
       },
     });
-    const tools = new Set(
-      services.resourceLoader
-        .getExtensions()
-        .extensions.flatMap((extension: { tools: Map<string, unknown> }) => [...extension.tools.keys()]),
-    );
-    assert.ok(
-      tools.has("observe_ui") && tools.has("act_ui"),
-      `computer-use tools not registered, got: ${[...tools].join(", ")}`,
-    );
-    assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
-    assert.ok(
-      services.resourceLoader.getExtensions().extensions.some((extension) => extension.commands.has("fff-mode")),
-    );
+    const { extensions, errors } = services.resourceLoader.getExtensions();
+    assert.deepEqual(errors, []);
+    const extension = extensions.find((entry) => entry.commands.has("fff-mode"));
+    assert.ok(extension);
+    assert.equal(extension.sourceInfo.source, "cli");
+    assert.equal(extension.sourceInfo.scope, "temporary");
+    assert.match(extension.path, /pi-fff/);
     const { session } = await pi.createAgentSessionFromServices({
       services,
       sessionManager: pi.SessionManager.inMemory(root),
     });
     try {
-      const tool = session.getAllTools().find((tool) => tool.name === "observe_ui");
-      assert.ok(tool);
-      assert.equal(tool.sourceInfo.source, "cli");
-      assert.equal(tool.sourceInfo.scope, "temporary");
-      assert.match(tool.sourceInfo.path, /computer-use/);
       assert.match(session.systemPrompt, /Keep the user's custom instructions\./);
       assert.deepEqual(services.resourceLoader.getAppendSystemPrompt(), ["Keep the user's custom instructions."]);
       await session.reload();

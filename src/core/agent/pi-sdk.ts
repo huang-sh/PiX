@@ -14,7 +14,8 @@ import type {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { detectWindowsBash, memoizeOnce, withDefaultPowershellTool, withDetectedBashShell } from "./bash-resolution.js";
-import { resolveBuiltinSkills } from "./builtin-skills.js";
+import { isBundledSkillPath, resolveBuiltinSkills } from "./builtin-skills.js";
+import { McpSettings } from "./mcp-settings.js";
 import { debugLog } from "../debug-log.js";
 import {
   appendOutputStyle,
@@ -154,6 +155,12 @@ export function sessionServicesOptions(
   const skillsEnabled = resourcePolicy?.skillsEnabled !== false;
   const owner = resourcePolicy?.skillOwner ?? "canvas";
   const outputStyleSkills: OutputStyleSkill[] = [];
+  let cuaEnabled = false;
+  const mcp = pi.createMcpExtension({
+    openUrl: (url: string) => {
+      void openExternal(url).catch((error) => debugLog("mcp: open sign-in URL", error));
+    },
+  });
   return {
     cwd,
     agentDir,
@@ -180,11 +187,16 @@ export function sessionServicesOptions(
         {
           name: "mcp",
           builtin: true,
-          factory: pi.createMcpExtension({
-            openUrl: (url: string) => {
-              void openExternal(url).catch((error) => debugLog("mcp: open sign-in URL", error));
-            },
-          }),
+          factory: async (api) => {
+            // Pi loads extensions before skills on both startup and reload.
+            const driver =
+              owner === "canvas"
+                ? await new McpSettings(settingsManager.isProjectTrusted() ? cwd : null, agentDir).bundledDriver()
+                : undefined;
+            cuaEnabled = !!driver;
+            if (driver) api.registerMcpServer(driver.name, driver.config);
+            return mcp(api);
+          },
         },
         { name: "tool-search", builtin: true, factory: pi.createToolSearchExtension() },
       ] as InlineExtension[],
@@ -203,6 +215,10 @@ export function sessionServicesOptions(
         const resolved = skillsEnabled
           ? applySkillOverrides(moduleDir, base, owner)
           : { skills: [], diagnostics: base.diagnostics };
+        if (!cuaEnabled)
+          resolved.skills = resolved.skills.filter(
+            (skill) => skill.name !== "cua-driver" || !isBundledSkillPath(moduleDir, skill.filePath),
+          );
         outputStyleSkills.length = 0;
         outputStyleSkills.push(...resolved.skills.filter((skill) => isOutputStyleFile(String(skill.filePath))));
         return resolved;

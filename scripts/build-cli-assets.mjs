@@ -10,7 +10,7 @@ const manifest = JSON.parse(original);
 const root = JSON.parse(readFileSync(new URL("../package.json", server), "utf8"));
 
 // The server chooses its runtime packages. The root owns their version specs,
-// including the two built-in extensions packaged separately by Electron.
+// including the FFF extension packaged separately by Electron.
 for (const name of Object.keys(manifest.dependencies)) {
   const spec = root.dependencies[name] ?? root.devDependencies[name];
   if (!spec) throw new Error(`Server dependency ${name} is missing from the root package.json`);

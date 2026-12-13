@@ -5,7 +5,6 @@ import { spawnElectron } from "../lib/gui-electron.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { createConnection } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -212,18 +211,6 @@ try {
   }
   for (const child of children) if (alive(child)) child.kill("SIGKILL");
   await until(() => children.every((child) => !alive(child)), 5000).catch(() => {});
-  const socket = join(home, "Library/Caches/pi-computer-use/bridge.sock");
-  if (existsSync(socket))
-    await new Promise((resolve) => {
-      const client = createConnection(socket);
-      const timer = setTimeout(() => client.destroy(), 1500);
-      client.on("error", () => client.destroy());
-      client.on("connect", () => client.end(JSON.stringify({ id: "cleanup", cmd: "shutdown" }) + "\n"));
-      client.on("close", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
   if (mounted) await exec("/usr/bin/hdiutil", ["detach", mount], { timeout: 30000 });
   rmSync(root, { recursive: true, force: true });
   if (originalHome === undefined) delete process.env.PIX_HOME;

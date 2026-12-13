@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { McpConfigBundle, McpConfigFile, McpScope } from "../../shared/mcp.js";
 import { durableWrite } from "../durable-write.js";
 import { pixAgentDir } from "../paths.js";
+import { bundledCuaDriver } from "./cua-driver.js";
 import { mcpConfigSdk } from "./sdk-internals.js";
 
 export const MAX_MCP_CONFIG_BYTES = 256 * 1024;
@@ -31,6 +32,7 @@ export class McpSettings {
   constructor(
     readonly project: string | null,
     readonly agentDir = pixAgentDir(),
+    private readonly driver = bundledCuaDriver(),
   ) {}
 
   private files() {
@@ -42,7 +44,20 @@ export class McpSettings {
 
   private async loaded() {
     const { loadMcpConfig } = await mcpConfigSdk();
-    return loadMcpConfig({ agentDir: this.agentDir, cwd: this.project ?? homedir(), projectTrusted: !!this.project });
+    const loaded = loadMcpConfig({
+      agentDir: this.agentDir,
+      cwd: this.project ?? homedir(),
+      projectTrusted: !!this.project,
+    });
+    // Match Pi's precedence for registered MCP servers, including disabled file entries.
+    const driver = this.driver;
+    if (driver && !loaded.servers.some(({ name }) => name.replaceAll("-", "_") === driver.name.replaceAll("-", "_")))
+      loaded.servers.push(driver);
+    return loaded;
+  }
+
+  async bundledDriver() {
+    if (this.driver && (await this.loaded()).servers.includes(this.driver)) return this.driver;
   }
 
   async get(): Promise<McpConfigBundle> {
@@ -52,7 +67,8 @@ export class McpSettings {
       errors: loaded.errors,
       servers: loaded.servers.map((entry) => ({
         name: entry.name,
-        scope: entry.override || entry.scope === "project" ? "project" : "global",
+        scope:
+          entry.scope === "extension" ? "builtin" : entry.override || entry.scope === "project" ? "project" : "global",
         source: entry.override ?? entry.source,
         transport: "url" in entry.config ? "http" : "stdio",
         enabled: entry.config.enabled !== false,

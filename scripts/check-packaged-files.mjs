@@ -34,6 +34,8 @@ export function checkPackagedFff(resources, platform, arch) {
 // just vanish (resolveBuiltinSkills returns nothing, no error); fail the
 // packaging instead.
 export function checkPackagedSkills(resources) {
+  if (!existsSync(join(resources, "desktop-skills", "cua-driver", "SKILL.md")))
+    throw new Error("Incomplete PiX package: missing the Cua Driver desktop skill.");
   const skills = join(resources, "skills");
   const bundled = existsSync(skills)
     ? readdirSync(skills, { withFileTypes: true }).filter(

@@ -4,16 +4,15 @@ import { spawnElectron } from "../lib/gui-electron.mjs";
 import { Cdp } from "../lib/gui-cdp.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createConnection, createServer } from "node:net";
+import { createServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 if (process.platform !== "darwin") throw new Error("Run on macOS with a packaged PiX.app");
 const app = resolve(process.argv[2] ?? "release/cli-installation/mac/PiX.app");
 const executable = join(app, "Contents/MacOS/PiX");
 const launcher = join(app, "Contents/Resources/cli/pix");
-// macOS's default temporary directory is too long for the bundled helper's
-// Unix-domain socket (sockaddr_un limits it to 104 bytes).
-const home = mkdtempSync("/tmp/pix-desktop-command-");
+const home = mkdtempSync(join(tmpdir(), "pix-desktop-command-"));
 const workspace = join(home, "workspace");
 mkdirSync(workspace);
 mkdirSync(join(home, ".pix/agent"), { recursive: true });
@@ -159,19 +158,5 @@ try {
     const address = JSON.parse(readFileSync(join(home, ".pix/run/host.json"), "utf8"));
     process.kill(address.pid, "SIGTERM");
   } catch {}
-  // The bundled computer-use extension can start its own detached helper.
-  // Shut down only the socket in this test's private HOME before removing it.
-  const socket = join(home, "Library/Caches/pi-computer-use/bridge.sock");
-  if (existsSync(socket))
-    await new Promise((resolve) => {
-      const client = createConnection(socket);
-      const timer = setTimeout(() => client.destroy(), 1500);
-      client.on("error", () => client.destroy());
-      client.on("connect", () => client.end(JSON.stringify({ id: "cleanup", cmd: "shutdown" }) + "\n"));
-      client.on("close", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
   rmSync(home, { recursive: true, force: true });
 }
