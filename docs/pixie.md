@@ -6,6 +6,13 @@ through the desktop window that sent the current Pixie message. Renderer replies
 use `canvas.respond`, matched only against that window's pending request IDs.
 Disconnects reject pending requests and are never automatically retried.
 
+Interactive Pixie turns use the Pi SDK's configured shell tools. The default
+includes `bash` and, on Windows, `powershell`. An empty `defaultTools` list
+keeps both shells off. Shells have general command execution privileges on
+the host running Pixie. They start in Pixie's local workspace, including
+when the selected project runs over SSH or WSL. Automatic task returns
+use a separate tool list without shell access.
+
 `inspect` returns the visible project/session, paginated nodes, draft, models,
 run queues and layout. Other actions require its context identifier; switching
 sessions invalidates that identifier. `compose`/`draft` prepare the same draft
@@ -97,17 +104,12 @@ on the next save. Editing a file in place can leave the directory metadata
 unchanged. After such an edit outside PiX, delete the generated index to
 request a rebuild.
 
-Startup includes only the path to the private history index. When Pixie
-chooses to look up a fact, it starts with 12 lines. For a longer index up to
-2 MiB, PiX then matches words from the current question against filenames
-and headlines locally. It suggests one unread line number at a time so Pixie
-can stop at a verified answer. No note bodies enter this search. Line numbers can move
-when another task saves a note, so Pixie checks the subject and status
-before using the result.
-
-The prompt budgets three index reads per question. A verified line can
-answer a simple lookup. If the title is ambiguous, Pixie can open the note
-or follow its sources to the archive. Unverified facts stay unknown.
+New conversations receive the path to the private history index. When the
+brief lacks a fact, Pixie can search that index for distinctive terms using
+Bash or PowerShell. The prompt asks for a few matches and guides Pixie to
+check the subject and verification status. A matching headline may suffice.
+For details Pixie can open the note or follow its sources into the archive.
+If the shell is unavailable, Pixie can still read the index in small pages.
 Rebuilding the Canvas archive leaves these notes in place.
 
 The notes live in the local Pixie profile. SSH and WSL sessions retain

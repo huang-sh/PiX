@@ -1,20 +1,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { pixieHistoryOffsets, pixieNotesDirectory, savePixieHistory } from "./pixie-notes.js";
+import { pixieNotesDirectory, savePixieHistory } from "./pixie-notes.js";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import type {
   AgentSessionRuntimeDiagnostic,
   CreateAgentSessionRuntimeFactory,
-  ExtensionAPI,
   ProjectTrustContext,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import {
-  HISTORY_LOOKUP_READS,
-  HISTORY_PAGE_LINES,
-  pixieNotesHeader,
-  pixieProjectMemory,
-} from "../../shared/pixie-prompt.js";
+import { pixieNotesHeader, pixieProjectMemory } from "../../shared/pixie-prompt.js";
 import {
   JSONL_READ_TOOL,
   PIXIE_READ_TOOL,
@@ -80,63 +74,6 @@ function quarantineLegacyTaskEvents(sessionManager: SessionManager): void {
   } catch (error) {
     console.error(`pixie: legacy delegation event quarantine failed: ${String(error)}`);
   }
-}
-
-/** Ephemeral hints follow an index read. Keep them out of saved messages and startup snapshots. */
-function registerHistoryNavigation(
-  api: ExtensionAPI,
-  notes: string,
-  resolveToCwd: (path: string, cwd: string) => string,
-) {
-  const index = join(notes, "history", "index.md");
-  let lookup: { question: string; pages: number; offsets?: number[]; lastId?: string } | undefined;
-  api.on("before_agent_start", (event) => {
-    lookup = event.messageType === "user" ? { question: event.prompt, pages: 0 } : undefined;
-  });
-  api.on("tool_result", (event, ctx) => {
-    if (
-      !lookup ||
-      event.toolName !== "read" ||
-      event.isError ||
-      typeof event.input.path !== "string" ||
-      resolveToCwd(event.input.path, ctx.cwd) !== index
-    )
-      return;
-    if (!lookup.pages) lookup.offsets = pixieHistoryOffsets(notes, lookup.question);
-    lookup.pages++;
-    lookup.lastId = event.toolCallId;
-    const first = Number(event.input.offset ?? 1);
-    const end = first + Number(event.input.limit ?? HISTORY_PAGE_LINES);
-    lookup.offsets = lookup.offsets?.filter((n) => n < first || n >= end);
-  });
-  api.on("context", ({ messages }) => {
-    const last = messages.at(-1);
-    if (!lookup || last?.role !== "toolResult" || last.toolCallId !== lookup.lastId) return;
-    const offset = lookup.offsets?.[0];
-    let hint;
-    if (lookup.pages >= HISTORY_LOOKUP_READS) hint = "Stop paging this index now.";
-    else if (offset) hint = `If unanswered, check offset ${offset} with limit 1. Stop once verified for this subject.`;
-    else if (lookup.offsets) hint = "No further strong title matches. Stop paging for a simple lookup.";
-    else return;
-    return {
-      messages: [
-        ...messages,
-        {
-          role: "custom",
-          customType: "pixie.history-navigation",
-          display: false,
-          timestamp: last.timestamp,
-          content:
-            "Private history navigation. " +
-            hint +
-            " If unverified, report the gap. Never guess or delegate a private lookup.",
-        },
-      ],
-    };
-  });
-  api.on("agent_settled", () => {
-    lookup = undefined;
-  });
 }
 
 /** SDK-owned Pixie session, with the same services as canvas agents. RPC is only its transport. */
@@ -245,10 +182,9 @@ export async function runPixieSdk(
     resources.extensionFactories!.push({
       name: "pixie",
       factory: (api) => {
-        const completionEvents = pixieExtension(api, Boolean(notes));
+        const completionEvents = pixieExtension(api, Boolean(notes), config.settingsManager!.getDefaultTools());
         let checkpointEvents: string[] | undefined;
         if (notes) {
-          registerHistoryNavigation(api, notes, resolveToCwd);
           api.on("message_end", ({ message }, ctx) => {
             if (message.role !== "assistant" || completionEvents()) return;
             const guidance = new Set<string>();

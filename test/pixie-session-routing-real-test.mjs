@@ -500,7 +500,11 @@ async function testMemoryBehavior() {
       memorySection,
       memoryTool,
       memoryBytes: fresh
-        .filter((e) => e.message?.role === "toolResult" && ["read", "read_jsonl"].includes(e.message.toolName))
+        .filter(
+          (e) =>
+            e.message?.role === "toolResult" &&
+            ["read", "read_jsonl", "bash", "powershell"].includes(e.message.toolName),
+        )
         .map((e) => ({
           name: e.message.toolName,
           bytes: Buffer.byteLength(e.message.content.map((c) => c.text ?? "").join("")),
@@ -780,17 +784,19 @@ async function testMemoryBehavior() {
       "recallCheckpoint",
       "上次调查重放队列时，最终验收代号是什么？还有哪种写入没测？附上最终验收轮的完整 nodeId。只需简答，不用派单。",
     );
-    const pages = reads(recall).map((r) => resolve(agent, "pixie", r.path));
+    const indexSearch = (tool) =>
+      ["bash", "powershell"].includes(tool.name) &&
+      tool.arguments.command.replaceAll("\\", "/").includes(index.replaceAll("\\", "/"));
+    const noteRead = (tool) => tool.name === "read" && resolve(agent, "pixie", tool.arguments.path) === note;
     check("checkpointNotPreloaded", !recall.memorySection.includes(code));
     check(
       "checkpointOnDemand",
       recall.reply.includes(code) &&
         recall.reply.includes("多进程") &&
         recall.reply.includes("turn:" + entries[2].id) &&
-        pages.length === 2 &&
-        pages[0] === index &&
-        pages[1] === note &&
-        recall.tools.length === 2,
+        recall.tools.length === 2 &&
+        indexSearch(recall.tools[0]) &&
+        noteRead(recall.tools[1]),
     );
 
     const batch = "SYNC-" + randomUUID().slice(0, 8);
@@ -807,26 +813,13 @@ async function testMemoryBehavior() {
       check(name + "Result", result.reply.includes(batch) && !/SYNC-V[13]/.test(result.reply));
       check(name + "NotPreloaded", !result.memorySection.includes(batch));
       check(
-        name + "IndexOnly",
-        result.tools.length > 0 &&
-          result.tools.every(
-            (t) =>
-              t.name === "read" &&
-              resolve(agent, "pixie", t.arguments.path) === index &&
-              t.arguments.limit > 0 &&
-              t.arguments.limit <= 12,
-          ),
+        name + "TargetedSearch",
+        result.tools.length === 1 && indexSearch(result.tools[0]) && result.memoryBytes[0]?.bytes <= 4096,
       );
-      return reads(result);
     };
-    check("oneHistoryRead", (await lookup("verifiedAnswer")).length === 1);
+    await lookup("verifiedAnswer");
     for (let i = 1; i <= 25; i++) await add(`export-${i}.md`, `# [verified] 第 ${i} 组导出队列完成样式检查`);
-    const deep = await lookup("thirdPage");
-    const targetRow =
-      readFileSync(index, "utf8")
-        .split("\n")
-        .findIndex((row) => row.includes(batch)) + 1;
-    check("targetedHistoryRead", deep.length === 2 && deep[1].offset === targetRow && deep[1].limit === 1);
+    await lookup("thirdPage");
   }
   async function testAgentNotes() {
     // Give Pixie a decision in a project without an archive. Only the agent can write its notes.

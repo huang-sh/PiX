@@ -87,7 +87,11 @@ function historyHandoff(turn: SessionEntry[]): "saved" | "failed" | "skipped" {
   return attempted ? "failed" : "skipped";
 }
 
-export default function pixieCanvasExtension(pi: ExtensionAPI, history = false) {
+export default function pixieCanvasExtension(
+  pi: ExtensionAPI,
+  history: boolean,
+  configuredTools: readonly string[] = ["bash"],
+) {
   // One completion turn may cover several returns to the same original request.
   let activeEvents: string[] | undefined;
   const instructions = history
@@ -217,7 +221,9 @@ export default function pixieCanvasExtension(pi: ExtensionAPI, history = false) 
       return { content: [{ type: "text", text: JSON.stringify(skill) }], details: {} };
     },
   });
-  const defaultTools = [...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), "write", "edit"];
+  // Restore the current host's shell selection even when the saved turn had a different tool set.
+  const shells = configuredTools.filter((name) => name === "bash" || name === "powershell");
+  const defaultTools = [...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), "write", "edit", ...shells];
   pi.on("session_start", () => pi.setActiveTools(defaultTools));
   pi.on("agent_end", () => {
     const active = pi.getActiveTools();

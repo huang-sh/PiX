@@ -16,7 +16,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pixieWorkspace } from "../src/core/paths.js";
-import { pixieHistoryOffsets, readPixieNotes, savePixieHistory } from "../src/core/pixie/pixie-notes.js";
+import { readPixieNotes, savePixieHistory } from "../src/core/pixie/pixie-notes.js";
 import { selectPixieProject } from "../src/core/pixie/pixie-routes.js";
 import type { PixieProjectAccess } from "../src/core/pixie/pixie-runtime.js";
 import { pixieProjectMemory, type ProjectMemoryIndex } from "../src/shared/pixie-prompt.js";
@@ -167,7 +167,9 @@ test("private history is discoverable without a brief and never expands the star
   assert.equal(readFileSync(join(history, "index.md"), "utf8"), "登录分支-切换到令牌.md\n");
   const initial = await startup({ name: "app", path: project });
   assert.ok(initial.includes(JSON.stringify(join(history, "index.md"))));
-  assert.match(initial, /limit 12/);
+  assert.match(initial, /grep -iF/);
+  assert.match(initial, /Select-String/);
+  assert.match(initial, /Without a shell, read the index with limit 12/);
   assert.match(initial, /Supersedes:/);
   assert.doesNotMatch(initial, /No archive index/);
   assert.doesNotMatch(initial, /登录分支|turn:fork:verified|alternative/);
@@ -413,43 +415,4 @@ test("two concurrent completions leave both checkpoint filenames in the index", 
   const names = ["branch-a.md", "branch-b.md"];
   await Promise.all(names.map((name) => savePixieHistory(directory, join(history, name), "verified")));
   assert.deepEqual(readFileSync(join(history, "index.md"), "utf8").trim().split("\n").sort(), names);
-});
-
-test("private index navigation finds distant verified titles without opening notes or returning their contents", (t) => {
-  const { path } = fixture(t);
-  const directory = dirname(path),
-    history = join(directory, "history"),
-    index = join(history, "index.md");
-  mkdirSync(history, { recursive: true });
-  const lines = Array.from(
-    { length: 1000 },
-    (_, i) => "export-" + i + ".md [verified] 第 " + i + " 组界面导出队列已验收",
-  );
-  lines[0] = "旧货架盘点.md [superseded] -> stock.md";
-  lines[1] = "guess.md [tentative] 低温仓库货架盘点最终批次号 MAYBE";
-  lines[24] = "stock.md [verified] 低温仓库货架盘点最终批次号 LOT-EXACT";
-  lines[996] = "replay.md [verified] Crash recovery receipt 凭证 TX-Q71";
-  writeFileSync(index, lines.join("\n") + "\n");
-  assert.deepEqual(pixieHistoryOffsets(directory, "低温仓库货架盘点最终批次号是什么？只回复编号。"), [25, 2]);
-  assert.deepEqual(pixieHistoryOffsets(directory, "CRASH Recovery receipt?"), [997]);
-  assert.deepEqual(pixieHistoryOffsets(directory, "西南仓冷链车车架校准的最后签收凭证编号是多少？"), []);
-  assert.equal(pixieHistoryOffsets(directory, "？"), undefined);
-  writeFileSync(index, lines.slice(0, 10).join("\n"));
-  assert.equal(pixieHistoryOffsets(directory, "低温仓库"), undefined);
-});
-test("index navigation skips redirected, oversized and missing files", (t) => {
-  const { home, path } = fixture(t);
-  const directory = dirname(path),
-    history = join(directory, "history");
-  const outside = join(home, "elsewhere");
-  assert.equal(pixieHistoryOffsets(directory, "warm"), undefined);
-  mkdirSync(directory, { recursive: true });
-  mkdirSync(outside);
-  writeFileSync(join(outside, "index.md"), "a.md [verified] warm\n".repeat(50));
-  symlinkSync(outside, history, "junction");
-  assert.equal(pixieHistoryOffsets(directory, "warm"), undefined);
-  rmSync(history, { force: true, recursive: true });
-  mkdirSync(history);
-  writeFileSync(join(history, "index.md"), "a.md [verified] warm\n".repeat(110000));
-  assert.equal(pixieHistoryOffsets(directory, "warm"), undefined);
 });

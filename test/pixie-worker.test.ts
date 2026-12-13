@@ -1724,53 +1724,30 @@ test(
 );
 
 test(
-  "private history navigation is scoped to successful index reads in a single question",
-  { timeout: 45000 },
+  "Pixie searches local history with the configured shells only on interactive turns",
+  { timeout: 45_000 },
   async (t) => {
+    const windows = process.platform === "win32";
+    const shells = windows ? ["bash", "powershell"] : ["bash"];
+    const search = windows
+      ? "Select-String -SimpleMatch -Pattern Inventory -Path projects/*/history/index.md | Select-Object -ExpandProperty Line"
+      : "grep -F Inventory projects/*/history/index.md";
     let project: string, workspace: string;
     const f = fixture(
       t,
       {},
       `
-      let step = 0;
-      faux.setResponses(
-        Array.from({ length: 8 }, () => (context) => {
-          const prompt = getCurrentSystemPrompt(context.messages);
-          const index = JSON.parse(prompt.match(/("[^"]*history[^"]*index.md")/)[1]);
-          const recent = context.messages.slice(-2);
-          const text = JSON.stringify(recent);
-          const hint = text.includes("Private history navigation.");
-          const read = (offset, limit) =>
-            fauxAssistantMessage(fauxToolCall("read", { path: index, offset, limit }), { stopReason: "toolUse" });
-          switch (step++) {
-            case 0:
-            case 4:
-              if (hint || text.includes("LOT-9") || prompt.includes("LOT-9")) throw new Error("Leaked navigation");
-              return read(1, 12);
-            case 1:
-              if (
-                !hint ||
-                !text.includes("offset 25") ||
-                text.includes("25, 26") ||
-                text.includes("offset 26") ||
-                text.includes("LOT-9")
-              )
-                throw new Error("Missing targeted hint");
-              return read(25, 1);
-            case 2:
-              if (!text.includes("LOT-9") || text.includes("offset 25") || !text.includes("offset 26"))
-                throw new Error("Repeated hint");
-              return read(13, 12);
-            case 3:
-              return fauxAssistantMessage(
-                hint && text.includes("Stop paging this index") ? "Budget reached" : "No budget",
-              );
-            case 5:
-              return fauxAssistantMessage(hint && text.includes("No further strong") ? "No match" : "Stale lookup");
-          }
-          return fauxAssistantMessage("Unexpected call");
-        }),
-      );
+      faux.setResponses(Array.from({ length: 4 }, () => context => {
+        const shells = getCurrentTools(context.messages).map(tool => tool.name)
+          .filter(name => name === "bash" || name === "powershell").sort();
+        if (!context.messages.some(message => message.role === "assistant")) {
+          const call = fauxToolCall(${JSON.stringify(windows ? "powershell" : "bash")}, { command: ${JSON.stringify(search)} });
+          return fauxAssistantMessage(call, { stopReason: "toolUse" });
+        }
+        const last = context.messages.at(-1);
+        const result = last.role === "toolResult" ? last.content[0].text.trim() : undefined;
+        return fauxAssistantMessage(JSON.stringify({ shells, result }));
+      }));
     `,
       {
         projectContext: async () => ({
@@ -1785,13 +1762,10 @@ test(
     mkdirSync(project);
     const history = join(pixieNotesDirectory(project, workspace), "history");
     mkdirSync(history, { recursive: true });
-    writeFileSync(
-      join(history, "index.md"),
-      "export.md [verified] 开启导出\n".repeat(24) +
-        "stock.md [verified] 仓库货架盘点 LOT-9\nestimate.md [tentative] 仓库货架盘点 LOT-0\n",
-    );
-    await f.start();
-    for (const message of ["仓库货架盘点批次？", "海运码头报关清单？"]) {
+    const match = "stock.md [verified] Inventory batch LOT-9";
+    writeFileSync(join(history, "index.md"), "export.md [verified] Export enabled\n".repeat(24) + match + "\n");
+
+    const turn = async (command: RpcLine) => {
       const settled = new Promise<void>((resolve) => {
         const off = f.rpc.onEvent((event) => {
           if (event.type === "agent_settled") {
@@ -1800,16 +1774,32 @@ test(
           }
         });
       });
-      await f.rpc.request({ type: "prompt", message });
+      await f.rpc.request(command);
       await settled;
+      const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+      const reply = entries.filter((entry) => entry.type === "message" && entry.message.role === "assistant").at(-1);
+      assert.ok(reply?.type === "message" && reply.message.role === "assistant");
+      const [part] = reply.message.content;
+      assert.ok(part?.type === "text");
+      return JSON.parse(part.text);
+    };
+
+    await f.start();
+    assert.deepEqual(await turn({ type: "prompt", message: "Which inventory batch?" }), { shells, result: match });
+    assert.deepEqual(await turn({ type: "pixie.task.event", events: ["task:1"], content: "Routine update." }), {
+      shells: [],
+    });
+    const prompt = { type: "prompt", message: "Which shells are available?" };
+    assert.deepEqual(await turn(prompt), { shells });
+
+    const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+    const path = join(f.agentDir, "settings.json");
+    const settings = JSON.parse(readFileSync(path, "utf8"));
+    for (const defaultTools of [[], ["powershell"]]) {
+      await f.rpc.stop();
+      writeFileSync(path, JSON.stringify({ ...settings, defaultTools }));
+      await f.start({ noSkills: true, sessionPath: sessionFile });
+      assert.deepEqual(await turn(prompt), { shells: defaultTools });
     }
-    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
-    assert.doesNotMatch(JSON.stringify(entries), /Private history navigation|pixie\.history-navigation/);
-    const replies = entries.flatMap((e) =>
-      e.type === "message" && e.message.role === "assistant"
-        ? e.message.content.flatMap((p) => (p.type === "text" ? [p.text] : []))
-        : [],
-    );
-    assert.deepEqual(replies, ["Budget reached", "No match"]);
   },
 );

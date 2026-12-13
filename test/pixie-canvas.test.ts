@@ -171,6 +171,7 @@ test(
     const index = join(home, "index.md");
     writeFileSync(index, "archive page fixture");
     const defaultTools = [
+      "bash",
       "canvas_delegate",
       "canvas_delete",
       "canvas_export",
@@ -185,6 +186,7 @@ test(
       "canvas_tasks",
       "canvas_update_task",
       "edit",
+      ...(process.platform === "win32" ? ["powershell"] : []),
       "read",
       "read_jsonl",
       "skill_manage",
