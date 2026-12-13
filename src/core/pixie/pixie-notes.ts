@@ -15,7 +15,7 @@ import {
 import { lstat, open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { MAX_PIXIE_NOTES_BYTES, type PixieNotes } from "../../shared/pixie-prompt.js";
+import { MAX_PIXIE_NOTES_BYTES, MAX_PIXIE_NOTES_LINES, type PixieNotes } from "../../shared/pixie-prompt.js";
 import { durableWrite } from "../durable-write.js";
 import { canonicalPath, pixieWorkspace } from "../paths.js";
 
@@ -217,11 +217,17 @@ export async function readPixieNotes(project: string, workspace = pixieWorkspace
       if (!bytesRead) break;
       length += bytesRead;
     }
-    const truncated = length > MAX_PIXIE_NOTES_BYTES;
-    // Cut before decoding so a partial UTF-8 character never corrupts an earlier line.
-    const end = truncated ? buffer.lastIndexOf(0x0a, MAX_PIXIE_NOTES_BYTES - 1) + 1 : length;
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, end));
-    return { kind: "ready", path, text, truncated, ...available };
+    // Select complete lines before decoding, so a clipped UTF-8 sequence can't hide earlier lines.
+    const bytes = buffer.subarray(0, length);
+    let end = 0;
+    for (let line = 0; line < MAX_PIXIE_NOTES_LINES && end < length; line++) {
+      const newline = bytes.indexOf(0x0a, end);
+      const next = newline < 0 ? length : newline + 1;
+      if (next > MAX_PIXIE_NOTES_BYTES) break;
+      end = next;
+    }
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end));
+    return { kind: "ready", path, text, truncated: end < length, ...available };
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
       ? { kind: "missing", path, ...available }

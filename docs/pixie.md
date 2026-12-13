@@ -51,10 +51,17 @@ notes. The checkout and the Canvas archive do not contain these notes.
 
 | Level | What Pixie uses                                                                      | When it enters the conversation                                    |
 | ----- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| L0    | `MEMORY.md` with project purpose, current decisions, recent progress and topic links | A new conversation gets up to 2 KiB of complete lines              |
+| L0    | `MEMORY.md` with project purpose, current decisions, recent progress and topic links | A new conversation gets the first 200 complete lines, up to 32 KiB |
 | L1    | `memory/<topic>.md` with rationale, lessons and references                           | Pixie reads a relevant topic when the brief leaves a question open |
 | L2    | `history/index.md`, matching checkpoints, Canvas paths and optional summaries        | Pixie needs the history, a missing fact or a point to resume       |
 | L3    | Original messages and tool results                                                   | Pixie needs to verify evidence or resolve a conflict               |
+
+Pixie aims for 60 short lines or fewer in `MEMORY.md`. When recording changes,
+it can merge duplicates, update outdated rules and move detail into linked topics.
+The 200-line limit applies only to the startup preview. Both the file excerpt
+and its quoted text in the prompt must fit within 32 KiB. If either limit cuts
+the preview short, Pixie sees the first omitted line number and can search or
+read more on demand. Starting a conversation leaves the file intact.
 
 Pixie decides what will help in future conversations. It can use the existing
 `write` and `edit` tools to record a new decision, link the supporting topic

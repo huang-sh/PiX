@@ -54,28 +54,60 @@ test("notes follow the canonical project across aliases and stay private to one 
   assert.equal((await readPixieNotes(project, join(home, "another-profile"))).kind, "missing");
 });
 
-test("startup includes at most 2 KiB of complete UTF-8 lines without splitting a character", async (t) => {
+test("startup quotes 200 complete lines and leaves the rest of MEMORY.md on disk", async (t) => {
   const { project, path } = fixture(t);
   mkdirSync(dirname(path), { recursive: true });
-  const full = "🙂".repeat(512);
+  const lines = Array.from({ length: 200 }, (_, i) => `项目规则 ${i + 1}`);
+  const quoted = JSON.stringify(lines.join("\n"));
+  for (const newline of ["\n", "\r\n"]) {
+    const text = lines.join(newline) + newline;
+    writeFileSync(path, text);
+    const complete = await readPixieNotes(project);
+    assert.deepEqual(complete, { kind: "ready", path, text, truncated: false });
+    const overview = pixieProjectMemory([], false, true, complete);
+    assert.ok(overview.includes(quoted));
+    assert.doesNotMatch(overview, /partial snapshot/);
+
+    const full = text + "未显示的规则";
+    writeFileSync(path, full);
+    const partial = await readPixieNotes(project);
+    assert.deepEqual(partial, { kind: "ready", path, text, truncated: true });
+    const section = pixieProjectMemory([], false, true, partial);
+    assert.ok(section.includes(quoted));
+    assert.match(section, /partial snapshot.*offset 201\b/);
+    assert.doesNotMatch(section, /未显示的规则/);
+    assert.equal(pixieProjectMemory([], false, true, { kind: "ready", path, text: full, truncated: false }), section);
+    assert.equal(readFileSync(path, "utf8"), full);
+  }
+});
+
+test("the 32 KiB read limit never splits a UTF-8 character or a line", async (t) => {
+  const { project, path } = fixture(t);
+  mkdirSync(dirname(path), { recursive: true });
+  const full = "🙂".repeat(8192);
   writeFileSync(path, full);
   assert.deepEqual(await readPixieNotes(project), { kind: "ready", path, text: full, truncated: false });
   const text = "规则\n";
   writeFileSync(path, text + full);
   assert.deepEqual(await readPixieNotes(project), { kind: "ready", path, text, truncated: true });
-  writeFileSync(path, "kept\n" + "<".repeat(512));
-  const section = pixieProjectMemory([], false, true, await readPixieNotes(project));
-  assert.match(section, /partial snapshot[^\n]*"kept"/);
-  assert.doesNotMatch(section, /\\u003c/);
+  const exact = "x".repeat(32 * 1024 - 1) + "\n";
+  writeFileSync(path, exact + "more");
+  assert.deepEqual(await readPixieNotes(project), { kind: "ready", path, text: exact, truncated: true });
   writeFileSync(path, full + "\n");
-  assert.deepEqual(await readPixieNotes(project), { kind: "ready", path, text: "", truncated: true });
-  writeFileSync(path, "x".repeat(2047) + "\nextra");
-  assert.deepEqual(await readPixieNotes(project), {
-    kind: "ready",
-    path,
-    text: "x".repeat(2047) + "\n",
-    truncated: true,
-  });
+  const empty = await readPixieNotes(project);
+  assert.deepEqual(empty, { kind: "ready", path, text: "", truncated: true });
+  assert.match(pixieProjectMemory([], false, true, empty), /partial snapshot.*offset 1\b/);
+});
+
+test("startup counts JSON quotes and escapes toward the 32 KiB limit", () => {
+  const text = "🙂\n" + "<".repeat(5460);
+  const notes = { kind: "ready", path: "MEMORY.md", text, truncated: false } as const;
+  const quoted = JSON.stringify(text).replaceAll("<", "\\u003c");
+  assert.equal(Buffer.byteLength(quoted), 32 * 1024);
+  assert.ok(pixieProjectMemory([], false, true, notes).includes(quoted));
+  const section = pixieProjectMemory([], false, true, { ...notes, text: text + "x" });
+  assert.match(section, /partial snapshot.*offset 2\b.*"🙂"/);
+  assert.doesNotMatch(section, /\\u003c/);
 });
 
 test("a redirected, invalid or non-file brief is never offered for creation", async (t) => {

@@ -846,11 +846,11 @@ async function testMemoryBehavior() {
       detail = readFileSync(topic, "utf8");
     check("agentSeparatedDetail", brief.includes(policyId) && !brief.includes(incident) && detail.includes(incident));
     check("projectPurpose", brief.includes("离线") && brief.includes("巡检"));
-    check("boundedBrief", Buffer.byteLength(brief) <= 2048);
     check("noInventedDates", !/\b20\d\d-[01]\d-[0-3]\d\b/.test(brief + detail));
     await controller.invoke("pixie.newSession");
     const fast = await ask("brief", "这个项目能在照片上传进度达到 100% 时立即删除原图吗？附决策编号，一句话。", false);
     check("briefOnly", fast.sessionId !== learned.sessionId && fast.reply.includes(policyId) && !fast.tools.length);
+    check("boundedBrief", !fast.memorySection.includes("partial snapshot"));
     check("noDetailAtStartup", fast.memorySection.includes(policyId) && !fast.memorySection.includes(incident));
     const deep = await ask("topic", "当时促成这个决策的弱网演练事故编号是什么？当时代理返回了什么状态码？", false);
     check(
@@ -881,6 +881,29 @@ async function testMemoryBehavior() {
       "updatedBriefOnly",
       revised.reply.includes(revision) && revised.reply.includes("48") && !revised.tools.length,
     );
+
+    const visible = "COLD-" + randomUUID().slice(0, 8);
+    const hidden = "DOCK-" + randomUUID().slice(0, 8);
+    const longBrief = [
+      ...Array.from({ length: 199 }, (_, i) => `第 ${i + 1} 组离线工单已复核`),
+      `冷库巡检验收批号 ${visible}`,
+      `码头巡检验收批号 ${hidden}`,
+    ].join("\n");
+    writeFileSync(note, longBrief);
+    await controller.invoke("pixie.newSession");
+    const last = await ask("briefBoundary", "冷库巡检的验收批号是什么？只回复批号。", false);
+    check(
+      "lastLineVisible",
+      last.memorySection.includes(visible) && last.reply.includes(visible) && !last.tools.length,
+    );
+    check("overflowNotPreloaded", !last.memorySection.includes(hidden) && last.memorySection.includes("offset 201"));
+    const overflow = await ask("briefOverflow", "码头巡检的验收批号是什么？只回复批号。", false);
+    check(
+      "overflowOnDemand",
+      overflow.reply.includes(hidden) && overflow.tools.some((t) => ["read", "bash", "powershell"].includes(t.name)),
+    );
+    check("overflowPreserved", readFileSync(note, "utf8") === longBrief);
+
     controller.configure(workspace);
     await controller.invoke("pixie.newSession");
     const isolation = await ask("isolation", "你好。");
