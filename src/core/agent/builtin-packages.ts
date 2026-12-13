@@ -11,7 +11,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
  * trust and pi's own package management (pi list / pi update) never touches
  * them.
  */
-const BUILTIN_PACKAGE_NAMES = ["@injaneity/pi-computer-use", "@ff-labs/pi-fff"];
+const BUILTIN_PACKAGE_NAMES = ["@ff-labs/pi-fff"];
 
 export interface BuiltinPackageSettings {
   getPackages(): unknown[];

@@ -18,6 +18,8 @@ import type {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
+export type { McpServerEntry };
+
 /**
  * The SDK modules behind its package entry. `pi-coding-agent` exports only
  * the entry and the RPC bundle, so everything else is loaded by file URL

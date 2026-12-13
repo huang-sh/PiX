@@ -21,7 +21,7 @@ files:
   - "!node_modules/**/*.d.mts"
   - "!node_modules/**/*.d.cts"
 
-# Prune bundled extension dev artifacts and verify the finished package.
+# Install the target Cua Driver, prune development files and verify the package.
 afterPack: scripts/prune-packaged-files.mjs
 
 # node-pty ships NAPI prebuilds for every platform (node_modules/node-pty/
@@ -47,25 +47,15 @@ extraResources:
   # tree to remote hosts as a sibling of the server bundle.
   - from: skills
     to: skills
+  # Desktop controls stay out of the skills tree copied to SSH and WSL hosts.
+  - from: desktop-skills
+    to: desktop-skills
   - from: pixie-skills
     to: pixie-skills
 
 win:
   icon: resources/icon.png
-  # The pi-computer-use helper prebuilts for other OSes are dead weight;
-  # scripts/ stays because the extension runs its setup script at runtime.
   extraResources:
-    # Bundled pi package (computer-use), resolved at runtime by
-    # src/core/agent/builtin-packages.ts from <resources>/pi-builtin. Shipped as
-    # real files outside the asar because pi's extension loader expects
-    # on-disk paths, same as user extensions in ~/.pi. The node_modules-style
-    # layout keeps room for additional bundled packages.
-    - from: node_modules/@injaneity/pi-computer-use
-      to: pi-builtin/node_modules/@injaneity/pi-computer-use
-      filter:
-        - "**/*"
-        - "!prebuilt/linux/**"
-        - "!prebuilt/macos/**"
     # Keep the extension, Node SDK, and target-native libraries together so
     # imports resolve outside app.asar without a user install or download.
     - from: node_modules/@ff-labs/pi-fff
@@ -92,6 +82,8 @@ mac:
   # Seal CI builds with an ad-hoc signature without a Developer ID certificate.
   # The app remains unnotarized and requires user approval in macOS settings.
   identity: "-"
+  # Keep Cua's Developer ID signature and the CLI's own entitlements.
+  signIgnore: "/Contents/Resources/cua-driver/cua-driver$"
   # electron-builder enables the hardened runtime by default.
   # Apply the same entitlements to the app and its helpers.
   hardenedRuntime: true
@@ -99,12 +91,6 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   artifactName: PiX-${version}-${arch}.${ext}
   extraResources:
-    - from: node_modules/@injaneity/pi-computer-use
-      to: pi-builtin/node_modules/@injaneity/pi-computer-use
-      filter:
-        - "**/*"
-        - "!prebuilt/linux/**"
-        - "!prebuilt/windows/**"
     - from: node_modules/@ff-labs/pi-fff
       to: pi-builtin/node_modules/@ff-labs/pi-fff
     - from: node_modules/@ff-labs/fff-node
@@ -145,12 +131,6 @@ linux:
   synopsis: Graph-first workbench for Pi Agent
   artifactName: PiX-${version}-${arch}.${ext}
   extraResources:
-    - from: node_modules/@injaneity/pi-computer-use
-      to: pi-builtin/node_modules/@injaneity/pi-computer-use
-      filter:
-        - "**/*"
-        - "!prebuilt/macos/**"
-        - "!prebuilt/windows/**"
     - from: node_modules/@ff-labs/pi-fff
       to: pi-builtin/node_modules/@ff-labs/pi-fff
     - from: node_modules/@ff-labs/fff-node

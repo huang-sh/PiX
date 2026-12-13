@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { bundledCuaDriver } from "../src/core/agent/cua-driver.js";
 import { McpSettings } from "../src/core/agent/mcp-settings.js";
 import { loginMcpServer, logoutMcpServer, testMcpConnection } from "../src/core/agent/sdk-internals.js";
 import { parseRoute, shouldForward } from "../src/shared/contracts.js";
@@ -23,6 +24,76 @@ function workspace(t: TestContext) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return { root, project, agentDir, settings: new McpSettings(project, agentDir) };
 }
+
+test("Cua Driver resolves only the bundled desktop and prepared development binaries", (t) => {
+  const { root } = workspace(t);
+  const binary = process.platform === "win32" ? "cua-driver.exe" : "cua-driver";
+  for (const [host, directory] of [
+    ["app.asar", join(root, "cua-driver")],
+    ["server", join(root, "build", "cua-driver", `${process.platform}-${process.arch}`)],
+  ] as const) {
+    const core = join(root, host, "dist", "core");
+    assert.equal(bundledCuaDriver(core), undefined);
+    mkdirSync(directory, { recursive: true });
+    const command = join(directory, binary);
+    writeFileSync(command, "");
+    const driver = bundledCuaDriver(core);
+    assert.equal(driver?.name, "cua-driver");
+    assert.equal(driver?.source, command);
+    assert.ok(driver && "command" in driver.config);
+    assert.equal(driver.config.command, command);
+    assert.deepEqual(driver.config.args, ["mcp", "--direct"]);
+    assert.equal(driver.config.exposure, "codemode");
+  }
+  assert.equal(bundledCuaDriver(join(root, "remote-version", "dist", "core")), undefined);
+});
+
+test("Cua Driver is visible without writing config and yields to disabled or renamed namespaces", async (t) => {
+  const { root, agentDir, project } = workspace(t);
+  const binary = process.platform === "win32" ? "cua-driver.exe" : "cua-driver";
+  mkdirSync(join(root, "cua-driver"));
+  writeFileSync(join(root, "cua-driver", binary), "");
+  const driver = bundledCuaDriver(join(root, "app.asar", "dist", "core"));
+  assert.ok(driver);
+  const settings = new McpSettings(project, agentDir, driver);
+  assert.equal(await settings.bundledDriver(), driver);
+  const defaults = await settings.get();
+  assert.equal(defaults.global.revision, null);
+  assert.equal(defaults.project?.revision, null);
+  assert.deepEqual(defaults.servers, [
+    {
+      name: driver.name,
+      source: driver.source,
+      scope: "builtin",
+      enabled: true,
+      exposure: "codemode",
+      transport: "stdio",
+      oauth: false,
+    },
+  ]);
+  assert.deepEqual((await settings.connectionOptions(driver.name)).entry, driver);
+  const disabled = await settings.save({
+    scope: "global",
+    revision: null,
+    text: '{"mcpServers":{"cua-driver":{"command":"cua-driver","enabled":false}}}',
+  });
+  assert.equal(disabled.servers.length, 1);
+  assert.equal(disabled.servers[0]?.enabled, false);
+  assert.equal(await settings.bundledDriver(), undefined);
+  assert.deepEqual(await testMcpConnection(await settings.connectionOptions(driver.name)), { kind: "disabled" });
+  await settings.save({ scope: "global", revision: disabled.global.revision, text: '{"mcpServers":{}}' });
+  assert.equal(await settings.bundledDriver(), driver);
+  const alternate = await settings.save({
+    scope: "project",
+    revision: null,
+    text: '{"mcpServers":{"cua_driver":{"command":"custom"}}}',
+  });
+  assert.deepEqual(
+    alternate.servers.map((server) => server.name),
+    ["cua_driver"],
+  );
+  assert.equal(await settings.bundledDriver(), undefined);
+});
 
 test("MCP config saves validate natively, merge scopes and keep private files", async (t) => {
   const { settings, agentDir } = workspace(t);

@@ -3,6 +3,30 @@
 PiX connects external Model Context Protocol servers through its Pi SDK extension.
 You can use local stdio programs or Streamable HTTP endpoints.
 
+## Built-in desktop control
+
+PiX desktop builds include the [Cua Driver 0.73.7 CLI](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.73.7). Local canvas sessions and their branches start `cua-driver mcp --direct` over stdio and expose its tools through `codemode` by default. There is no separate driver to install. Pixie and remote SSH or WSL hosts do not register this bundled server.
+
+Open **Settings > MCP servers** and select **Test connection** beside `cua-driver` to verify tool discovery. The `--direct` flag runs Cua in the stdio process. Pi still exposes the tools through Codemode. For example, `await searchTools("get_window_state", { namespace: "cua-driver" })` finds window tools.
+
+The built-in `cua-driver` skill is available to the model by default. Invoke it explicitly with `/skill:cua-driver`, or change its invocation preference in **Settings > Skills**. Its [PiX entry point](../desktop-skills/cua-driver/SKILL.md) reads the [official skill](https://github.com/trycua/cua/tree/cua-driver-rs-v0.73.7/libs/cua-driver/rust/Skills/cua-driver) from the running driver through `get_guide` and MCP resources. The guides follow the bundled version and work offline. A user skill with the same name takes priority.
+
+On macOS, grant Accessibility and Screen Recording when prompted. Direct mode runs without Cua's AppKit cursor overlay. On GNOME Wayland, accessibility tools can work without the optional [WinRects helper](https://github.com/trycua/cua/blob/cua-driver-rs-v0.73.7/libs/cua-driver/wayland-helper/README.md#gnome-shell-compatibility). PiX omits that helper, so window screenshots and some foreground input are unavailable there by default.
+
+An entry named `cua-driver` in the global or trusted project's `mcp.json` takes precedence, even when disabled. To turn off desktop control, add the following entry alongside your other servers. Keep `command` because Pi requires a complete server definition to override a bundled server.
+
+```json
+{
+  "mcpServers": {
+    "cua-driver": { "command": "cua-driver", "enabled": false }
+  }
+}
+```
+
+Overriding the bundled server also hides its built-in skill. Remove the entry to restore both. After either change, send `/reload` in the idle session, then `/mcp` to check its status. The standalone `pix mcp list` command lists only servers defined in configuration files.
+
+When running from source, `npm run dev` prepares the driver automatically. For a manual local build, run `npm run prepare:cua-driver` before `npm run build`.
+
 ## Add a server
 
 1. Open **Settings > MCP servers**.

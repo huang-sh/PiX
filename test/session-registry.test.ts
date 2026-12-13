@@ -30,14 +30,6 @@ import { encodeSession, type SessionData } from "../src/core/session/session-cod
 const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-registry-home-")));
 process.env.PIX_HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
-// Registry tests exercise agents and persistence, not native desktop automation.
-mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
-writeFileSync(
-  join(process.env.PI_CODING_AGENT_DIR, "settings.json"),
-  JSON.stringify({
-    packages: [{ source: "npm:@injaneity/pi-computer-use", autoload: false }],
-  }),
-);
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));
 
 const platform: Platform = {

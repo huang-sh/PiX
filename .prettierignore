@@ -8,6 +8,7 @@ out-test/
 output/
 release/
 build/generated/
+build/cua-driver/
 server/dist/
 server/pixie-skills/
 server/skills/

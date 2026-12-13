@@ -2071,13 +2071,13 @@ describe("SettingsPage auto-save", () => {
         commands: [{ name: "status" }],
       },
       {
-        path: "/app/pi-builtin/node_modules/@injaneity/pi-computer-use/extensions/computer-use.ts",
-        resolvedPath: "/app/pi-builtin/node_modules/@injaneity/pi-computer-use/extensions/computer-use.ts",
+        path: "/app/pi-builtin/node_modules/@ff-labs/pi-fff/src/index.ts",
+        resolvedPath: "/app/pi-builtin/node_modules/@ff-labs/pi-fff/src/index.ts",
         source: "cli",
         scope: "temporary",
         bundled: true,
-        tools: [{ name: "observe_ui" }],
-        commands: [{ name: "computer-use" }],
+        tools: [{ name: "fffind" }],
+        commands: [{ name: "fff-mode" }],
       },
       {
         path: "<inline:file-changes>",
@@ -2112,15 +2112,15 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.get('[data-extension="status"]').text()).toContain("1 commands");
     expect(wrapper.find(".extension-stats").exists()).toBe(false);
     expect(wrapper.get('[data-extension-scope="temporary"]').text()).toContain("Built-in");
-    expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"] .ui-badge').text()).toBe("Built-in");
-    expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"]').text()).toContain(
+    expect(wrapper.get('[data-extension="@ff-labs/pi-fff"] .ui-badge').text()).toBe("Built-in");
+    expect(wrapper.get('[data-extension="@ff-labs/pi-fff"]').text()).toContain(
       "Built into PiX. Loaded as a pi extension.",
     );
     expect(wrapper.get('[data-extension="reviewer"]').text()).not.toContain("Built into PiX");
     expect(wrapper.find('[data-extension-scope="bundled"]').exists()).toBe(false);
     await wrapper.get('[data-extension-scope="temporary"]').trigger("click");
     expect(wrapper.findAll("[data-extension]")).toHaveLength(2);
-    expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"] .extension-identity').text()).toContain("cli");
+    expect(wrapper.get('[data-extension="@ff-labs/pi-fff"] .extension-identity').text()).toContain("cli");
     await wrapper.get('[data-extension-scope="all"]').trigger("click");
     const reviewerDetails = wrapper.get('[data-extension="reviewer"] .extension-details');
     await reviewerDetails.trigger("click");
@@ -2135,9 +2135,9 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.find(".extension-inspector").exists()).toBe(false);
     expect(document.activeElement).toBe(reviewerDetails.element);
     await reviewerDetails.trigger("click");
-    await wrapper.get('[data-extension="@injaneity/pi-computer-use"] .extension-details').trigger("click");
-    expect(wrapper.get("#extension-details-title").text()).toBe("@injaneity/pi-computer-use");
-    expect(wrapper.get(".extension-inspector").text()).toContain("observe_ui");
+    await wrapper.get('[data-extension="@ff-labs/pi-fff"] .extension-details').trigger("click");
+    expect(wrapper.get("#extension-details-title").text()).toBe("@ff-labs/pi-fff");
+    expect(wrapper.get(".extension-inspector").text()).toContain("fffind");
     expect(wrapper.get(".extension-inspector").text()).not.toContain("/review");
     await wrapper.get(".settings-inspector-close").trigger("click");
     expect(wrapper.find(".extension-inspector").exists()).toBe(false);

@@ -52,7 +52,7 @@ Switching branches never means re-setting up context — context is part of the 
 
 ## Built-in extensions
 
-PiX embeds Pi 1.6, including its MCP, Codemode and tool-search extensions. Existing Pi v3 JSONL sessions keep working. Tool rows show elapsed time while running and saved durations after completion. Tool images and nested call records appear in the branch chat; Pi saves nested call names, arguments, status and duration, but not every nested output.
+PiX embeds Pi 1.7, including its MCP, Codemode and tool-search extensions. Existing Pi v3 JSONL sessions keep working. Tool rows show elapsed time while running and saved durations after completion. Branch chat shows tool images and nested call records. Pi saves each nested call's name, arguments, status and duration. Some outputs are omitted.
 
 Settings → Model groups available models into Chat, Image generation and Classifiers, with counts and type filters. Image and classifier models are used through Codemode; only chat models appear in conversation pickers or support default, cycling and thinking preferences. Saving OpenRouter credentials automatically refreshes the key's available chat models.
 
@@ -60,12 +60,11 @@ Configure MCP in `~/.pix/agent/mcp.json` or a trusted project's `.pi/mcp.json`, 
 
 Connecting an MCP server with the default `codemode` exposure activates Codemode automatically. To enable it yourself, append `, +codemode` to the existing list in Settings → Tools & images → Default tools, then click outside the field to save. This is a project setting: new sessions inherit it, and PiX automatically reloads the current session when it is idle. No manual `/reload` is needed for this settings-page change.
 
-The Codemode tool access setting controls how an active Codemode tool presents other tools; it does not enable Codemode. `on` (Alongside other tools) keeps direct tool calls available; `only` (Only through Codemode) hides those direct calls from the model. See [Pi's MCP configuration](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/mcp.md) for server configuration.
+The Codemode tool access setting controls how an active Codemode tool presents other tools. `on` (Alongside other tools) keeps direct tool calls available. `only` (Only through Codemode) hides those direct calls from the model. See [Pi's MCP configuration](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/mcp.md) for server configuration.
 
-PiX also bundles two extensions with native binaries. They and their runtime dependencies ship with the installer — no separate install needed, and an npm copy you installed through Pi takes precedence.
+**Desktop control.** PiX desktop builds bundle Cua Driver 0.73.7 for macOS, Windows and Linux. Local canvas sessions and their branches enable the `cua-driver` MCP server by default. They can inspect windows, click and type through Codemode. Grant the required OS permissions before use. See [desktop control settings](docs/mcp.md#built-in-desktop-control) to override or disable it.
 
-- **`@ff-labs/pi-fff` — fast file and content search**: replaces the built-in `find` / `grep` tools with FFF (Rust-native, SIMD-accelerated): `fffind` fuzzy file-name search, `ffgrep` content search, and `fff-multi-grep` multi-pattern search. Files are pre-indexed in the background at session start so searches return instantly; results are frecency-ranked (frequently used files first) and boosted for git-modified and untracked files.
-- **`@injaneity/pi-computer-use` — desktop app control**: lets the agent observe and operate desktop apps on macOS, Windows, and Linux: find open apps and windows, read the text and controls on screen, click, type, scroll, and wait for the UI to change. Useful when an app has no API and the on-screen interface is all there is (the macOS helper requires macOS 14 or newer).
+**File and content search.** The bundled `@ff-labs/pi-fff` extension replaces `find` and `grep` with `fffind` for fuzzy file names, `ffgrep` for content and `fff-multi-grep` for multiple patterns. It indexes files in the background and prioritizes frequently used, recently used, modified and untracked files. An npm copy installed through Pi takes precedence.
 
 `pi-web-access` does not ship with the installer: install it with one click on the Settings → Extensions page and keep it current with `pi update`. It gives the agent web search, URL fetching, PDF extraction, and GitHub research; web search services still use your own configuration and credentials.
 
