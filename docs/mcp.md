@@ -7,7 +7,7 @@ You can use local stdio programs or Streamable HTTP endpoints.
 
 PiX desktop builds include the [Cua Driver 0.73.7 CLI](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.73.7). Local canvas sessions and their branches start `cua-driver mcp --direct` over stdio and expose its tools through `codemode` by default. There is no separate driver to install. Pixie and remote SSH or WSL hosts do not register this bundled server.
 
-Open **Settings > MCP servers** and select **Test connection** beside `cua-driver` to verify tool discovery. The `--direct` flag runs Cua in the stdio process. Pi still exposes the tools through Codemode. For example, `await searchTools("get_window_state", { namespace: "cua-driver" })` finds window tools.
+Open **Settings > MCP servers** and select **Test connection** beside `cua-driver` to verify tool discovery. The `--direct` flag runs Cua in the stdio process. Pi still exposes the tools through Codemode. Run `return await api("mcp__cua_driver__get_window_state")` in Codemode to inspect the window tool’s arguments. If the driver is still connecting, the lookup waits for it.
 
 The built-in `cua-driver` skill is available to the model by default. Invoke it explicitly with `/skill:cua-driver`, or change its invocation preference in **Settings > Skills**. Its [PiX entry point](../desktop-skills/cua-driver/SKILL.md) reads the [official skill](https://github.com/trycua/cua/tree/cua-driver-rs-v0.73.7/libs/cua-driver/rust/Skills/cua-driver) from the running driver through `get_guide` and MCP resources. The guides follow the bundled version and work offline. A user skill with the same name takes priority.
 
@@ -72,12 +72,12 @@ If the browser cannot reach the callback host, paste the final redirect URL into
 
 Set `exposure` on a server to control tool discovery:
 
-| Value      | Agent behavior                                                                      |
-| ---------- | ----------------------------------------------------------------------------------- |
-| `codemode` | Default. Scripts discover tools with `searchTools()` and call them through `tools`. |
-| `deferred` | The agent discovers tools through `tool_search` before calling them.                |
-| `direct`   | Tools appear beside the agent's built-in tools.                                     |
-| `hidden`   | Tools remain unavailable to the agent.                                              |
+| Value      | Agent behavior                                                              |
+| ---------- | --------------------------------------------------------------------------- |
+| `codemode` | Default. Scripts discover tools with `api()` and call them through `tools`. |
+| `deferred` | The agent discovers tools through `tool_search` before calling them.        |
+| `direct`   | Tools appear beside the agent's built-in tools.                             |
+| `hidden`   | Tools remain unavailable to the agent.                                      |
 
 For a small tool set, add `"exposure": "direct"` to its server entry.
 Set `"enabled": false` to disable a server without removing its configuration.

@@ -155,8 +155,7 @@ test(
     );
     await runtime.create();
     await runtime.control({ action: "setModel", provider: "faux", modelId: "mcp-test" });
-    // MCP connects in the background. A command waits for its connections without a model request.
-    await runtime.control({ action: "prompt", text: "/mcp" });
+    // The first namespace lookup should wait for MCP without a separate /mcp command.
     faux.setResponses([
       (context) => {
         const tools = getCurrentTools(context.messages);
@@ -164,7 +163,7 @@ test(
         assert.ok(!tools.some((tool) => tool.name === "mcp__fixture__echo"));
         return fauxAssistantMessage(
           fauxToolCall("codemode", {
-            code: 'const matches = await searchTools("echo", { namespace: "fixture" }); if (!matches.length) throw new Error("MCP discovery failed"); return await tools.mcp__fixture__echo({ text: "codemode reached" });',
+            code: 'text(await api("fixture")); return await tools.mcp__fixture__echo({ text: "codemode reached" });',
           }),
           { stopReason: "toolUse" },
         );
@@ -173,6 +172,7 @@ test(
         const result = [...context.messages].reverse().find((message) => message.role === "toolResult");
         assert.ok(result && result.role === "toolResult");
         assert.equal(result.isError, false, JSON.stringify(result));
+        assert.match(JSON.stringify(result.content), /mcp__fixture__echo/);
         assert.match(JSON.stringify(result.content), /codemode reached/);
         return fauxAssistantMessage("Codemode reached MCP.");
       },

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { pixAgentDir, pixSessionDir, pixieWorkspace } from "../src/core/paths.js";
 import {
   configuredSessionDir,
@@ -91,7 +91,13 @@ test("default sessions use Pi's profile layout and remain discoverable by the SD
   assert.equal(existsSync(join(project, ".pi", "sessions")), false);
 
   bundle.effective.sessionDir = "custom-sessions";
-  assert.equal(configuredSessionDir(project, bundle), resolve(project, "custom-sessions"));
+  const custom = configuredSessionDir(project, bundle);
+  assert.equal(custom, resolve(project, "custom-sessions"));
+  runtime.setProject(project, custom);
+  const first = await runtime.createSessionFile();
+  assert.equal(dirname(first), custom);
+  assert.equal(pi.SessionManager.open(first).getHeader().pixOwner, "canvas");
+
   bundle.effective.sessionDir = join(home, "absolute-sessions");
   assert.equal(configuredSessionDir(project, bundle), bundle.effective.sessionDir);
   bundle.effective.sessionDir = "   ";

@@ -52,7 +52,7 @@ Switching branches never means re-setting up context — context is part of the 
 
 ## Built-in extensions
 
-PiX embeds Pi 1.7, including its MCP, Codemode and tool-search extensions. Existing Pi v3 JSONL sessions keep working. Tool rows show elapsed time while running and saved durations after completion. Branch chat shows tool images and nested call records. Pi saves each nested call's name, arguments, status and duration. Some outputs are omitted.
+PiX embeds Pi 1.10.0, including its MCP, Codemode and tool-search extensions. Existing Pi v3 JSONL sessions keep working. Tool rows show elapsed time while running and saved durations after completion. Branch chat shows tool images and nested call records. Pi saves each nested call's name, arguments, status and duration. Some outputs are omitted.
 
 Settings → Model groups available models into Chat, Image generation and Classifiers, with counts and type filters. Image and classifier models are used through Codemode; only chat models appear in conversation pickers or support default, cycling and thinking preferences. Saving OpenRouter credentials automatically refreshes the key's available chat models.
 
@@ -60,7 +60,7 @@ Configure MCP in `~/.pix/agent/mcp.json` or a trusted project's `.pi/mcp.json`, 
 
 Connecting an MCP server with the default `codemode` exposure activates Codemode automatically. To enable it yourself, append `, +codemode` to the existing list in Settings → Tools & images → Default tools, then click outside the field to save. This is a project setting: new sessions inherit it, and PiX automatically reloads the current session when it is idle. No manual `/reload` is needed for this settings-page change.
 
-The Codemode tool access setting controls how an active Codemode tool presents other tools. `on` (Alongside other tools) keeps direct tool calls available. `only` (Only through Codemode) hides those direct calls from the model. See [Pi's MCP configuration](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/mcp.md) for server configuration.
+The Codemode tool access setting controls how an active Codemode tool presents other tools. `on` (Alongside other tools) keeps direct tool calls available. `only` (Only through Codemode) hides those direct calls from the model. See [Pi's MCP configuration](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/mcp.md) for server configuration.
 
 **Desktop control.** PiX desktop builds bundle Cua Driver 0.73.7 for macOS, Windows and Linux. Local canvas sessions and their branches enable the `cua-driver` MCP server by default. They can inspect windows, click and type through Codemode. Grant the required OS permissions before use. See [desktop control settings](docs/mcp.md#built-in-desktop-control) to override or disable it.
 

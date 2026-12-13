@@ -14,9 +14,9 @@ const guide = await tools.mcp__cua_driver__get_guide({ topic: "overview" });
 text(guide.content[0].text);
 ```
 
-Use `await searchTools("get_window_state", { namespace: "cua-driver" })` to check a tool's arguments. Call tools as `tools.mcp__cua_driver__<name>`. For screenshots, pass the returned image block to `image(block)`.
+Use `return await api("mcp__cua_driver__get_window_state")` to check a tool's arguments. Call tools as `tools.mcp__cua_driver__<name>`. For screenshots, pass the returned image block to `image(block)`.
 
-Load only the guidance needed for the task. The same `get_guide` call accepts `drag`, `browser`, `permissions`, `batching` and `menus`. Resolve links such as `WORKFLOW.md` against the driver's MCP resources. This Codemode call reads the beginning of the workflow guide.
+Load only the guidance needed for the task. The same `get_guide` call accepts `drag`, `browser`, `permissions`, `batching` and `menus`. After the guide returns, use a **separate Codemode call** to read linked MCP resources such as `WORKFLOW.md`. The resource tools may still be loading when the first script starts.
 
 ```js
 const doc = await tools.read_mcp_resource({ server: "cua-driver", uri: "skill://cua-driver/WORKFLOW.md" });

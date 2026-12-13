@@ -100,11 +100,7 @@ export async function runPixieSdk(
     sessionStartEvent,
     projectTrustContext,
   }) => {
-    // SDK switch_session derives the next /new destination from the opened file.
-    // Resume legacy transcripts in place but give subsequent sessions the private directory.
     const file = sessionManager.getSessionFile();
-    if (file && canonicalPath(sessionManager.getSessionDir()) !== canonicalPath(historyDir))
-      sessionManager = pi.SessionManager.open(file, historyDir, cwd);
     const resuming = Boolean(file && existsSync(file));
     if (sessionManager.getEntryCount() === 0 && file && !resuming) sessionManager.appendCustomEntry("pixie.owner", {});
     const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
