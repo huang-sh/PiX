@@ -71,6 +71,36 @@ Notes can be incomplete or outdated. Treat them as leads and verify the source
 before relying on precise evidence. A brief can exist without an archive.
 Starting a conversation does not run a model to backfill older sessions.
 
+#### Reviewing and restoring project memory
+
+In a local project, send `整理一下项目记忆` or `tidy project memory` as a
+standalone request. Pixie reviews the next batch in that conversation.
+There is no scheduled model call. Ordinary turns do not scan old chats.
+
+PiX supplies up to 12 new verified checkpoint titles and excerpts from
+up to 20 matching local Pixie conversations, including chats without a
+checkpoint. It passes at most 50 user excerpts, 1,200 UTF-8 bytes each and
+6,000 bytes altogether. The selected model sees this material during the
+review. PiX excludes assistant messages, tool results and attachments from
+the excerpts. It filters common secret patterns and read-only requests,
+and stops at an explicit memory opt-out. Records larger than 1 MiB are
+skipped. Review data is temporary. Decisions Pixie saves and the reply it
+sends can persist.
+
+When more remains, repeat the request to continue. After a successful
+review, `.tidy.json` stores positions in append-only conversations and
+reviewed checkpoint names. An interruption, failed tool call or missing
+completion acknowledgement leaves the batch eligible for another review.
+
+PiX checks private note changes against the version Pixie read. Concurrent
+changes require a fresh read. Before an existing note changes, PiX saves
+its previous contents in `archive/<version>/` under the same project,
+preserving the relative path. To recover a rule, ask Pixie to compare the
+previous version with the current note and restore that rule. Restoring a
+file also preserves the version it replaces. Each file has its own history.
+
+#### Saving investigation results
+
 After a substantial investigation, Pixie can use `write` once to save a
 short checkpoint. It records the goal, discarded paths, verified outcome,
 remaining uncertainty and the exact session and node address. This can happen

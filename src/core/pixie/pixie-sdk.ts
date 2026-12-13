@@ -1,6 +1,8 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import { pixieNotesDirectory, savePixieHistory } from "./pixie-notes.js";
+import { notePath, readNote, replaceNote } from "./pixie-note-store.js";
+import { registerTidyUp } from "./pixie-tidy.js";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import type {
   AgentSessionRuntimeDiagnostic,
@@ -184,7 +186,27 @@ export async function runPixieSdk(
       factory: (api) => {
         const completionEvents = pixieExtension(api, Boolean(notes), config.settingsManager!.getDefaultTools());
         let checkpointEvents: string[] | undefined;
-        if (notes) {
+        // Only a complete read in this turn authorizes a whole-file rewrite.
+        const observed = new Map<string, string>();
+        api.on("before_agent_start", () => {
+          observed.clear();
+        });
+        if (notes && project) {
+          registerTidyUp(api, cwd, project, notes, resolveToCwd);
+          api.on("tool_result", (event, ctx) => {
+            if (event.toolName !== "read" || typeof event.input.path !== "string" || event.isError) return;
+            const target = resolveToCwd(event.input.path, ctx.cwd);
+            if (!notePath(notes, target)) return;
+            const first = event.content[0];
+            if (
+              first?.type === "text" &&
+              (event.input.offset ?? 1) === 1 &&
+              !event.details &&
+              (event.input.limit === undefined ||
+                lstatSync(target, { throwIfNoEntry: false })?.size === Buffer.byteLength(first.text))
+            )
+              observed.set(target, first.text);
+          });
           api.on("message_end", ({ message }, ctx) => {
             if (message.role !== "assistant" || completionEvents()) return;
             const guidance = new Set<string>();
@@ -230,10 +252,44 @@ export async function runPixieSdk(
                 details: undefined,
               };
             }
-            return writer.execute(...args);
+            if (!isPathInside(join(cwd, "projects"), target)) return writer.execute(...args);
+            if (!notes || !notePath(notes, target))
+              throw new Error("Write only this project's brief or linked topics.");
+            const archive = await replaceNote(notes, target, observed.get(target), content, args[2]);
+            observed.delete(target);
+            return {
+              content: [{ type: "text" as const, text: archive ? `Saved. Previous version: ${archive}` : "Saved." }],
+              details: undefined,
+            };
           },
         });
-        api.registerTool(pi.createEditToolDefinition(cwd));
+        const editor = pi.createEditToolDefinition(cwd);
+        api.registerTool({
+          ...editor,
+          async execute(...args: Parameters<typeof editor.execute>) {
+            const target = resolveToCwd(args[1].path, args[4]?.cwd ?? cwd);
+            if (!isPathInside(join(cwd, "projects"), target)) return editor.execute(...args);
+            if (!notes || !notePath(notes, target)) throw new Error("Edit only this project's brief or linked topics.");
+            // Keep SDK matching, line endings and diffs. Commit against the version the edit was based on.
+            let before: string | undefined;
+            const guarded = pi.createEditToolDefinition(cwd, {
+              operations: {
+                async access() {
+                  before = observed.get(target) ?? readNote(notes, target);
+                  if (before === undefined) throw new Error("Missing private note.");
+                },
+                async readFile() {
+                  return Buffer.from(before!);
+                },
+                async writeFile(_, content) {
+                  await replaceNote(notes, target, before, content, args[2]);
+                  observed.delete(target);
+                },
+              },
+            });
+            return guarded.execute(...args);
+          },
+        });
         // Keep SDK file handling while describing when the orchestrator should read or delegate.
         const reader = pi.createReadToolDefinition(cwd);
         api.registerTool({

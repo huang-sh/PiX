@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   utimesSync,
@@ -1801,5 +1802,101 @@ test(
       await f.start({ noSkills: true, sessionPath: sessionFile });
       assert.deepEqual(await turn(prompt), { shells: defaultTools });
     }
+  },
+);
+
+test(
+  "manual memory review sees a missed decision once, retries incomplete reviews and protects earlier versions",
+  { timeout: 45000 },
+  async (t) => {
+    let project: string, workspace: string;
+    const f = fixture(
+      t,
+      {},
+      `
+    faux.setResponses(Array.from({length:30},()=>context=>{
+      const last=context.messages.at(-1);
+      const path=JSON.parse(getCurrentSystemPrompt(context.messages).match(/Your private project MEMORY.md is at (".*?")\\./)[1]);
+      const text = typeof last.content==="string" ? last.content : last.content[0]?.text;
+      const data=JSON.stringify(context.messages.filter(m=>m.role==="user" || m.role==="custom"));
+      const call=(name,input)=>fauxAssistantMessage(fauxToolCall(name,{path,...input}),{stopReason:"toolUse"});
+      if(last.role==="toolResult"){
+        if(last.isError) return fauxAssistantMessage("rejected");
+        if(last.toolName==="read") return call("write",{content:"Reviewed summary"});
+        return fauxAssistantMessage("记忆整理完成");
+      }
+      if(text==="blind") return call("write",{content:"Never replace"});
+      if(text==="partial") return call("read",{limit:1});
+      if(text==="revise") return call("edit",{edits:[{oldText:"Reviewed",newText:"Revised"}]});
+      if(text==="整理记忆" && data.includes("DR-MISSED")) return fauxAssistantMessage("Review interrupted");
+      if(text==="整理一下项目记忆" && data.includes("DR-MISSED") && data.includes("L2-REVIEW"))
+        return call("read",{});
+      if(text==="tidy memory" && data.includes("Historical data:"))
+        return fauxAssistantMessage(data.includes("DR-MISSED") || data.includes("L2-REVIEW")?"replayed":"Memory review complete");
+      return fauxAssistantMessage(data.includes("Historical data:")?"unexpected":"normal");
+    }));
+  `,
+      {
+        projectContext: async () => ({
+          host: "local",
+          cwd: project,
+          memory: pixieProjectMemory([], false, false, await readPixieNotes(project, workspace)),
+        }),
+      },
+    );
+    workspace = f.cwd;
+    project = join(f.home, "project");
+    mkdirSync(project);
+    const directory = pixieNotesDirectory(project, workspace);
+    const brief = join(directory, "MEMORY.md");
+    const cursor = join(directory, ".tidy.json");
+    const send = async (message: string) => {
+      const done = new Promise<void>((resolve) => {
+        const off = f.rpc.onEvent((e) => {
+          if (e.type === "agent_settled") {
+            off();
+            resolve();
+          }
+        });
+      });
+      await f.rpc.request({ type: "prompt", message });
+      await done;
+      const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+      return entries
+        .flatMap((e) =>
+          e.type === "message" && e.message.role === "assistant"
+            ? e.message.content.flatMap((p) => (p.type === "text" ? [p.text] : []))
+            : [],
+        )
+        .at(-1);
+    };
+    await f.start();
+    assert.equal(await send("DR-MISSED: preserve original uploads."), "normal");
+    mkdirSync(join(directory, "history"), { recursive: true });
+    writeFileSync(brief, "Original\nUnseen");
+    assert.equal(await send("partial"), "rejected");
+    assert.equal(readFileSync(brief, "utf8"), "Original\nUnseen");
+    writeFileSync(join(directory, "history", "index.md"), "sync.md [verified] L2-REVIEW\n");
+    await f.rpc.request({ type: "new_session" });
+    assert.equal(await send("整理记忆是什么意思？"), "normal");
+    assert.equal(await send("整理记忆"), "Review interrupted");
+    assert.equal(existsSync(cursor), false);
+    assert.equal(await send("整理一下项目记忆"), "记忆整理完成");
+    assert.equal(readFileSync(brief, "utf8"), "Reviewed summary");
+    assert.ok(existsSync(cursor));
+    assert.equal(await send("tidy memory"), "Memory review complete");
+    assert.equal(await send("blind"), "rejected");
+    assert.equal(await send("revise"), "记忆整理完成");
+    assert.equal(readFileSync(brief, "utf8"), "Revised summary");
+    const archive = join(directory, "archive");
+    assert.deepEqual(
+      readdirSync(archive)
+        .map((v) => readFileSync(join(archive, v, "MEMORY.md"), "utf8"))
+        .sort(),
+      ["Original\nUnseen", "Reviewed summary"],
+    );
+    assert.equal(await send("hello"), "normal");
+    const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+    assert.doesNotMatch(readFileSync(sessionFile, "utf8"), /DR-MISSED|L2-REVIEW|Historical data:/);
   },
 );

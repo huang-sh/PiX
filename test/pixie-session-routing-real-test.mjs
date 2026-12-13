@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   rmSync,
   existsSync,
@@ -880,6 +881,37 @@ async function testMemoryBehavior() {
     check(
       "updatedBriefOnly",
       revised.reply.includes(revision) && revised.reply.includes("48") && !revised.tools.length,
+    );
+
+    // Simulate an older session that never saved its revision. No L2 note exists.
+    writeFileSync(note, brief);
+    writeFileSync(topic, detail);
+    const archive = join(dirname(note), "archive");
+    const earlier = new Set(existsSync(archive) ? readdirSync(archive) : []);
+    await controller.invoke("pixie.newSession");
+    const review = await ask("tidy", "整理一下项目记忆", false);
+    check(
+      "tidyRecoveredMissedRule",
+      !review.memorySection.includes(revision) && readFileSync(note, "utf8").includes(revision),
+    );
+    check("tidyRecorded", existsSync(join(dirname(note), ".tidy.json")));
+    check(
+      "tidyRecoverable",
+      existsSync(archive) &&
+        readdirSync(archive).some((version) => {
+          const path = join(archive, version, "MEMORY.md");
+          return !earlier.has(version) && existsSync(path) && readFileSync(path, "utf8") === brief;
+        }),
+    );
+    await controller.invoke("pixie.newSession");
+    const recovered = await ask(
+      "recoveredBrief",
+      "现在照片收到持久化确认后还要保留多久？只给时长和现行决策编号。",
+      false,
+    );
+    check(
+      "tidyFastRecall",
+      recovered.reply.includes(revision) && recovered.reply.includes("48") && !recovered.tools.length,
     );
 
     const visible = "COLD-" + randomUUID().slice(0, 8);
