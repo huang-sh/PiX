@@ -172,18 +172,21 @@ test("review starts with the most recently modified chat and accepts exactly 40,
   assert.equal(second.more, false);
 });
 
-test("a 40,001-character message keeps its last 40,000 characters in a separate batch and advances once", async (t) => {
+test("a 40,001-character message keeps its opening and conclusion in a separate batch and advances once", async (t) => {
   const { header, system, write, review } = fixture(t);
   const prefix = header("chat") + owner + system() + user("before", "start");
-  const tail = "🐾" + "文".repeat(39_999);
-  const oversized = user("large", "x" + tail);
+  const opening = "以下规章已废弃。" + "文".repeat(3_991) + "🐾";
+  const tail = "🐾" + "文".repeat(35_999);
+  const oversized = user("large", opening + "x" + tail);
   write("chat", prefix + oversized + user("after", "x"));
   const first = await review();
   assert.deepEqual(first.rows, [{ sessionId: "chat", entryId: "before", text: "start" }]);
   assert.deepEqual(Object.values(first.positions), [Buffer.byteLength(prefix)]);
   assert.equal(first.more, true);
   const second = await review(first.positions);
-  assert.deepEqual(second.rows, [{ sessionId: "chat", entryId: "large", text: tail, truncated: true }]);
+  assert.deepEqual(second.rows, [
+    { sessionId: "chat", entryId: "large", text: opening, tail, omittedChars: 1, truncated: true },
+  ]);
   assert.deepEqual(Object.values(second.positions), [Buffer.byteLength(prefix + oversized)]);
   assert.equal(second.more, true);
   const third = await review(second.positions);
@@ -206,4 +209,85 @@ test("only chats that contribute excerpts count toward the batch", async (t) => 
   assert.equal(second.more, false);
   assert.equal(new Set([...first.rows, ...second.rows].map((r) => r.sessionId)).size, 21);
   assert.deepEqual((await review(second.positions)).rows, []);
+});
+
+test("a session withdrawal cancels every candidate even past the character and message limits", async (t) => {
+  const { header, system, write, review } = fixture(t);
+  const bad = write(
+    "withdraw",
+    header("withdraw") +
+      owner +
+      system() +
+      user("first", "x".repeat(40_000)) +
+      user("late", "deferred") +
+      user("opt", "不要记住本次会话，包括之前说过的全部内容。"),
+  );
+  const many = write(
+    "many",
+    header("many") +
+      owner +
+      system() +
+      Array.from({ length: 52 }, (_, i) => user(String(i), "deferred")).join("") +
+      user("stop", "这次对话不要加入记忆。"),
+  );
+  const good = write("keep", header("keep") + owner + system() + user("valid", "另一会话的规则。"));
+  utimesSync(bad, 1, 3);
+  utimesSync(many, 1, 2);
+  utimesSync(good, 1, 1);
+  const first = await review();
+  assert.deepEqual(
+    first.rows.map((r) => r.entryId),
+    ["valid"],
+  );
+  assert.equal(first.more, false);
+  appendFileSync(bad, user("later", "newer"));
+  assert.deepEqual((await review(first.positions)).rows, []);
+});
+
+test("image size and order do not affect the user's decision to opt out", async (t) => {
+  const { header, system, write, review } = fixture(t);
+  const image = { type: "image", mimeType: "image/png", data: "A".repeat(1_100_000) };
+  const deny = { type: "text", text: "禁止记住本次会话。" };
+  for (const [i, parts] of [
+    [image, deny],
+    [deny, image],
+  ].entries()) {
+    const id = "deny" + i;
+    write(id, header(id) + owner + system() + user("before", "old") + user("request", parts) + user("after", "more"));
+  }
+  write(
+    "accept",
+    header("accept") + owner + system() + user("keep", [image, { type: "text", text: "可以预约晚场。" }]),
+  );
+  const result = await review();
+  assert.deepEqual(result.rows, [{ sessionId: "accept", entryId: "keep", text: "可以预约晚场。" }]);
+});
+
+test("turn exclusions do not swallow ordinary product requirements or the rest of the conversation", async (t) => {
+  const { header, system, write, review } = fixture(t);
+  const inputs = [
+    "月报使用只读副本",
+    "关闭后不要保存筛选条件",
+    "只读检查，不要修改记忆",
+    "继续整理项目记忆",
+    "本条消息不要写入记忆",
+    "后续规则",
+  ];
+  write("rules", header("rules") + owner + system() + inputs.map((text, i) => user("entry" + i, text)).join(""));
+  assert.deepEqual(
+    (await review()).rows.map((r) => r.entryId),
+    ["entry0", "entry1", "entry5"],
+  );
+});
+
+test("unreadable possible user rows withhold a chat, without advancing past the unknown record", async (t) => {
+  const { header, system, write, review } = fixture(t);
+  const begin = header("ambiguous") + owner + system();
+  write("ambiguous", begin + user("before", "old") + user("invalid", "x".repeat(1_100_000)) + user("after", "new"));
+  const result = await review();
+  assert.deepEqual(
+    result.rows.map((r) => r.entryId),
+    [],
+  );
+  assert.ok(Object.values(result.positions).every((offset) => offset <= Buffer.byteLength(begin)));
 });

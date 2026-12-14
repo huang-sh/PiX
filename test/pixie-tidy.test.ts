@@ -53,3 +53,50 @@ test("only confirmed batches advance, even with concurrent reviews and new check
   await assert.rejects(prepare());
   assert.equal(readFileSync(progress, "utf8"), "broken");
 });
+
+test("a newly appended withdrawal overrides a previously screened backlog and legacy offsets", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "tidy-private-"));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const project = join(workspace, "project"),
+    directory = pixieNotesDirectory(project, workspace);
+  const file = join(workspace, "sessions", "chat.jsonl");
+  mkdirSync(join(workspace, "sessions"));
+  mkdirSync(join(directory, "memory"), { recursive: true });
+  const id = "6d64e5b8-e437-46fa-a98c-7e8f93d4b1ec";
+  const row = (id: string, text: string) => ({ type: "message", id, message: { role: "user", content: text } });
+  const lines: unknown[] = [
+    { type: "session", id, cwd: workspace },
+    { type: "custom", customType: "pixie.owner" },
+    {
+      type: "message",
+      message: {
+        role: "system",
+        sections: { cwd: "<cwd>\n" + project + "\n</cwd>", project_host: "<project_host>\nlocal\n</project_host>" },
+      },
+    },
+    row("begin", "A".repeat(40000)),
+    row("pending", "WITHDRAWN-DATA"),
+  ];
+  const save = () => writeFileSync(file, lines.map((x) => JSON.stringify(x)).join("\n") + "\n");
+  const prepare = () => prepareTidyUp(workspace, project, directory);
+  save();
+  const first = await prepare();
+  assert.match(first.prompt, /More material remains/);
+  await first.commit();
+  writeFileSync(join(directory, "memory", "rule.md"), "Rule A. sessionId " + id + " entryId begin\n");
+  writeFileSync(join(directory, "memory", "other.md"), "independent source");
+  lines.push(row("opt", "不要记住本次会话，撤销之前的全部记忆。"));
+  save();
+  const next = await prepare();
+  assert.doesNotMatch(next.prompt, /WITHDRAWN-DATA|independent source|Rule A/);
+  assert.ok(next.prompt.includes("rule.md"));
+  assert.ok(!next.prompt.includes("other.md"));
+  await next.commit();
+  lines.push(row("new", "STILL-PRIVATE"));
+  save();
+  assert.doesNotMatch((await prepare()).prompt, /STILL-PRIVATE|WITHDRAWN-DATA/);
+  const path = join(directory, ".tidy.json");
+  const state = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ positions: state.positions, history: [] }));
+  assert.doesNotMatch((await prepare()).prompt, /STILL-PRIVATE|WITHDRAWN-DATA/);
+});
