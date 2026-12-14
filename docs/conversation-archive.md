@@ -34,6 +34,12 @@ waits for publication and then reads the latest persisted sources.
 
 ### Archive layout
 
+Indexing and manual summaries follow branch ancestry through extension state
+such as `codemode-store`. Plain state entries contribute no transcript text.
+Pi projects context messages and edits as usual. Missing parents and changed
+inherited entries still stop publication. Standalone session export continues
+to require compatible adapters for extension state.
+
 Generation captures the full session graph, including branch files, and writes to
 `<project>/.pix/memory/<project-key>/<session-key>/`. On first use, an existing
 `.pix/summaries` directory is renamed to `.pix/memory` if the latter does not

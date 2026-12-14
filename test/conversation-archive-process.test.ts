@@ -140,7 +140,7 @@ test(
   },
 );
 
-test("physical branch-local IDs in model requests resolve through generated YAML even when siblings reuse IDs", async (t) => {
+test("index and summary retain physical branch IDs across extension state and repeated sibling IDs", async (t) => {
   const f = await fixture(t);
   const request = f.source("incident #1");
   const graph = new GraphFiles(request.sessionPath);
@@ -173,9 +173,27 @@ test("physical branch-local IDs in model requests resolve through generated YAML
             message: { role: "user", content: id },
           },
           {
+            type: "custom",
+            customType: id === "left" ? "codemode-store" : "other.extension",
+            id: "state",
+            parentId: "check",
+            data: { key: "private-extension-state" },
+            timestamp: "2026-11-14",
+          },
+          {
+            type: "custom_message",
+            customType: "context",
+            id: "context",
+            parentId: "state",
+            content: "Visible branch context",
+            details: { key: "private-extension-details" },
+            display: true,
+            timestamp: "2026-11-14",
+          },
+          {
             type: "message",
             id: "report",
-            parentId: "check",
+            parentId: "context",
             timestamp: "2026-11-14",
             message: { role: "assistant", content: [{ type: "text", text: `Verdict for ${id}` }] },
           },
@@ -185,7 +203,19 @@ test("physical branch-local IDs in model requests resolve through generated YAML
   } finally {
     graph.release();
   }
+  const before = readFileSync(graph.path("left"), "utf8");
+  const index = await requestConversationArchive({ ...request, mode: "index" }, new AbortController().signal);
+  assert.equal(index.sourceNodeCount, 3);
+  assert.equal(index.execution.summaryTokens, 0);
+  assert.equal(f.server.requests.length, 0);
+  const indexed = readFileSync(join(dirname(index.path), "meta.json"), "utf8");
+  for (const id of ["left", "right"]) assert.ok(indexed.includes(`turn:${id}:check`));
+  assert.doesNotMatch(indexed, /private-extension/);
   const result = await requestConversationArchive(request, new AbortController().signal);
+  assert.equal(result.path, index.path);
+  assert.equal(readFileSync(graph.path("left"), "utf8"), before);
+  assert.doesNotMatch(JSON.stringify(f.server.requests), /private-extension/);
+  assert.doesNotMatch(readFileSync(join(dirname(result.path), "meta.json"), "utf8"), /private-extension/);
   const frontMatter = (path: string) => frontMatterOf(path).source_jsonl;
   assert.deepEqual(frontMatter(join(dirname(dirname(result.path)), "index.md")), [graph.main]);
   assert.deepEqual(frontMatter(result.path), {
@@ -205,6 +235,7 @@ test("physical branch-local IDs in model requests resolve through generated YAML
   for (const id of ["left", "right"]) {
     const alias = `branch:${id}`;
     const text = transmitted.find((text) => text.includes(`[Assistant]: Verdict for ${id}`))!;
+    assert.ok(text.includes("Visible branch context"));
     assert.ok(text.includes(`[entry_id="report" source="${alias}"]\n[Assistant]: Verdict for ${id}`));
     const nodes = join(dirname(result.path), "nodes");
     const page = join(

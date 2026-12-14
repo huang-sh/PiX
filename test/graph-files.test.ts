@@ -785,6 +785,47 @@ test("a corrupt or shapeless lock guards nothing and is replaced", () => {
   }
 });
 
+test("archive follows a fork at extension state without relaxing source validation or export", () => {
+  const graph = new GraphFiles("/test/main.jsonl");
+  const parent = record("A");
+  const state = {
+    type: "custom",
+    customType: "codemode-store",
+    id: "state",
+    parentId: "root",
+    timestamp: "",
+    data: { key: 1 },
+  };
+  const branch = { header: parent.header, entries: [...initial.entries, state] };
+  const child = record("B", "A", "A:state");
+  child.baseline = branch.entries;
+  child.inherited = { root: "root", state: "A:state" };
+  graph.records.set(child.id, child);
+  graph.records.set(parent.id, parent);
+  const fork = { header: child.header, entries: [...branch.entries, user("next", "state")] };
+  const result = graph.archiveData(initial, (record) => (record === parent ? branch : fork));
+  assert.equal(result.entries.at(-1)?.id, "B:next");
+  assert.equal(result.entries.at(-1)?.parentId, "A:state");
+  assert.throws(
+    () =>
+      graph.candidate(
+        initial,
+        new Map([
+          ["A", branch],
+          ["B", fork],
+        ]),
+      ),
+    /compatible export adapter/,
+  );
+  const changed = { ...fork, entries: [initial.entries[0]!, { ...state, data: { key: 2 } }] };
+  assert.throws(
+    () => graph.archiveData(initial, (record) => (record === parent ? branch : changed)),
+    /baseline changed/,
+  );
+  graph.records.delete(parent.id);
+  assert.throws(() => graph.archiveData(initial, () => fork), /Missing archive sources or parents/);
+});
+
 test("export rejects unresolved descendants instead of silently omitting them", () => {
   const dir = mkdtempSync(join(tmpdir(), "pix-missing-parent-"));
   const graph = new GraphFiles(join(dir, "main.jsonl"));

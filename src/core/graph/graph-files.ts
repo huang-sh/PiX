@@ -1008,6 +1008,24 @@ export class GraphFiles {
   }
   /** Construct a standalone export. Missing or incompatible data fails the entire export. */
   candidate(main: SessionData, checkpoints?: ReadonlyMap<string, SessionData | Error>) {
+    return this.compose(main, "export", ({ id }) => {
+      if (!checkpoints) return existsSync(this.checkpointPath(id)) ? readStrict(this.checkpointPath(id)) : undefined;
+      const source = checkpoints.get(id);
+      if (source instanceof Error) throw source;
+      return source;
+    });
+  }
+
+  /** Read-only projections follow entry IDs through extension state without replaying it. */
+  archiveData(main: SessionData, readBranch: (record: BranchRecord) => SessionData) {
+    return this.compose(main, "archive", readBranch);
+  }
+
+  private compose(
+    main: SessionData,
+    purpose: "archive" | "export",
+    readBranch: (record: BranchRecord) => SessionData | undefined,
+  ) {
     const entries = [...main.entries];
     const known = new Map(entries.map((e) => [e.id, e]));
     const pending = new Map(this.records);
@@ -1015,13 +1033,14 @@ export class GraphFiles {
     while (changed) {
       changed = false;
       for (const [id, record] of pending) {
-        if (checkpoints ? !checkpoints.has(id) : !existsSync(this.checkpointPath(id))) continue;
+        if (record.forkEntryId && !known.has(record.forkEntryId)) continue;
         let delta: RawSessionEntry[];
         try {
-          const source = checkpoints ? checkpoints.get(id)! : readStrict(this.checkpointPath(id));
-          if (source instanceof Error) throw source;
+          const source = readBranch(record);
+          if (!source) continue;
           delta = this.delta(record, source);
           if (
+            purpose === "export" &&
             delta.some(
               (e) =>
                 (e.type === "custom" &&
@@ -1038,15 +1057,14 @@ export class GraphFiles {
           )
             throw new Error("Extension state needs a compatible export adapter; source retained");
         } catch (error) {
-          throw new Error(`Cannot export branch ${id}: ${String(error)}`);
+          throw new Error(`Cannot ${purpose} branch ${id}: ${error instanceof Error ? error.message : String(error)}`);
         }
-        if (record.forkEntryId && !known.has(record.forkEntryId)) continue;
         for (const entry of delta) {
           const previous = known.get(entry.id);
           if (previous) {
-            if (!samePersistedValue(previous, entry)) throw new Error(`Conflicting exported entry: ${entry.id}`);
+            if (!samePersistedValue(previous, entry)) throw new Error(`Conflicting ${purpose} entry: ${entry.id}`);
           } else {
-            if (entry.parentId && !known.has(entry.parentId)) throw new Error(`Missing export parent: ${entry.id}`);
+            if (entry.parentId && !known.has(entry.parentId)) throw new Error(`Missing ${purpose} parent: ${entry.id}`);
             entries.push(entry);
             known.set(entry.id, entry);
           }
@@ -1055,9 +1073,10 @@ export class GraphFiles {
         changed = true;
       }
     }
-    if (pending.size) throw new Error(`Missing export sources or parents: ${[...pending.keys()].join(", ")}`);
+    if (pending.size) throw new Error(`Missing ${purpose} sources or parents: ${[...pending.keys()].join(", ")}`);
     const result = { header: main.header, entries };
-    parseStrict(encodeSession(result));
+    if (purpose === "export") parseStrict(encodeSession(result));
+    else validateSessionData(result);
     return result;
   }
 }

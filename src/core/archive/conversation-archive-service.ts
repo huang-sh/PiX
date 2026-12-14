@@ -41,8 +41,7 @@ export async function generateConversationArchive(
   graph.load({ readOnly: true });
   if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
     throw new Error("Recover conversation sources before updating the archive");
-  const main = readStrict(graph.main),
-    branches = new Map<string, SessionData>();
+  const main = readStrict(graph.main);
   const branchSources = { files: new Map<string, string>(), entries: new Map<string, ArchiveEntrySource>() };
   const active = new Set(request.activeFiles ?? []),
     pendingEntries = new Set<string>();
@@ -60,12 +59,12 @@ export async function generateConversationArchive(
     for (const id of ids) pendingEntries.add(canonical(id));
   };
   markPending(main, graph.main, (id) => id);
-  for (const record of graph.records.values()) {
+  // Keep only the canonical delta after reading each branch, not its inherited history.
+  const data = graph.archiveData(main, (record) => {
     const file = graph.path(record.id);
     const hasFile = existsSync(file);
     const source =
       record.status === "prepared" && !hasFile ? { header: record.header, entries: record.baseline } : readStrict(file);
-    branches.set(record.id, source);
     if (hasFile) {
       const alias = `branch:${record.id}`;
       branchSources.files.set(alias, file);
@@ -80,8 +79,8 @@ export async function generateConversationArchive(
     // Persisted status also protects active branches when invoked without an IPC host.
     if (record.status === "prepared" || record.status === "running") active.add(file);
     markPending(source, file, (id) => graph.canonical(record, id));
-  }
-  const data = graph.candidate(main, branches);
+    return source;
+  });
   const nodes = projectSession(data.entries, data.entries.at(-1)?.id ?? null).nodes;
   const pendingNodeIds = new Set(
     nodes.filter((node) => node.rawEntryIds.some((id) => pendingEntries.has(id))).map((node) => node.id),
