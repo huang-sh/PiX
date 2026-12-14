@@ -27,7 +27,7 @@ import { pixieProjectMemory } from "../src/shared/pixie-prompt.js";
 import { MainController } from "../src/core/controller.js";
 import { HostContext } from "../src/core/host-context.js";
 import { headlessPlatform } from "../src/host/local-host.js";
-import type { PixieSettings, SessionSnapshot } from "../src/shared/types.js";
+import type { PixieSettings, PromptImage, SessionSnapshot } from "../src/shared/types.js";
 import { archiveProjectDirectory } from "../src/core/archive/conversation-archive.js";
 import { isOwnedPixieTranscript } from "../src/core/pixie/pixie-session-files.js";
 import { pixSessionDir } from "../src/core/paths.js";
@@ -1805,14 +1805,51 @@ test(
   },
 );
 
+async function memoryReviewWorker(t: TestContext, handler: string) {
+  let project: string, workspace: string;
+  const f = fixture(t, {}, handler, {
+    projectContext: async () => ({
+      host: "local",
+      cwd: project,
+      memory: pixieProjectMemory([], false, false, await readPixieNotes(project, workspace)),
+    }),
+  });
+  workspace = f.cwd;
+  project = join(f.home, "project");
+  mkdirSync(project);
+  const directory = pixieNotesDirectory(project, workspace);
+  const brief = join(directory, "MEMORY.md");
+  const cursor = join(directory, ".tidy.json");
+  const send = async (message: string, images?: PromptImage[]) => {
+    const done = new Promise<void>((resolve) => {
+      const off = f.rpc.onEvent((e) => {
+        if (e.type === "agent_settled") {
+          off();
+          resolve();
+        }
+      });
+    });
+    await f.rpc.request({ type: "prompt", message, images });
+    await done;
+    const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
+    return entries
+      .flatMap((e) =>
+        e.type === "message" && e.message.role === "assistant"
+          ? e.message.content.flatMap((p) => (p.type === "text" ? [p.text] : []))
+          : [],
+      )
+      .at(-1);
+  };
+  await f.start();
+  return { rpc: f.rpc, directory, brief, cursor, send };
+}
+
 test(
   "manual memory review sees a missed decision once, retries incomplete reviews and protects earlier versions",
   { timeout: 45000 },
   async (t) => {
-    let project: string, workspace: string;
-    const f = fixture(
+    const { rpc, directory, brief, cursor, send } = await memoryReviewWorker(
       t,
-      {},
       `
     faux.setResponses(Array.from({length:30},()=>context=>{
       const last=context.messages.at(-1);
@@ -1821,6 +1858,11 @@ test(
       const data=JSON.stringify(context.messages.filter(m=>m.role==="user" || m.role==="custom"));
       const call=(name,input)=>fauxAssistantMessage(fauxToolCall(name,{path,...input}),{stopReason:"toolUse"});
       if(last.role==="toolResult"){
+        if(last.isError && data.includes("Historical data:")) {
+          if(data.includes("tidy project memory"))
+            return call("write",{path:path.replace("MEMORY.md","memory/detail.md"),content:"Other note"});
+          return call("read",{});
+        }
         if(last.isError) return fauxAssistantMessage("rejected");
         if(last.toolName==="read") return call("write",{content:"Reviewed summary"});
         return fauxAssistantMessage("记忆整理完成");
@@ -1829,61 +1871,35 @@ test(
       if(text==="partial") return call("read",{limit:1});
       if(text==="revise") return call("edit",{edits:[{oldText:"Reviewed",newText:"Revised"}]});
       if(text==="整理记忆" && data.includes("DR-MISSED")) return fauxAssistantMessage("Review interrupted");
-      if(text==="整理一下项目记忆" && data.includes("DR-MISSED") && data.includes("L2-REVIEW"))
-        return call("read",{});
+      if((text==="整理一下项目记忆" || text==="tidy project memory") && data.includes("DR-MISSED") && data.includes("L2-REVIEW"))
+        return call("write",{content:"Unverified replacement"});
       if(text==="tidy memory" && data.includes("Historical data:"))
         return fauxAssistantMessage(data.includes("DR-MISSED") || data.includes("L2-REVIEW")?"replayed":"Memory review complete");
       return fauxAssistantMessage(data.includes("Historical data:")?"unexpected":"normal");
     }));
   `,
-      {
-        projectContext: async () => ({
-          host: "local",
-          cwd: project,
-          memory: pixieProjectMemory([], false, false, await readPixieNotes(project, workspace)),
-        }),
-      },
     );
-    workspace = f.cwd;
-    project = join(f.home, "project");
-    mkdirSync(project);
-    const directory = pixieNotesDirectory(project, workspace);
-    const brief = join(directory, "MEMORY.md");
-    const cursor = join(directory, ".tidy.json");
-    const send = async (message: string) => {
-      const done = new Promise<void>((resolve) => {
-        const off = f.rpc.onEvent((e) => {
-          if (e.type === "agent_settled") {
-            off();
-            resolve();
-          }
-        });
-      });
-      await f.rpc.request({ type: "prompt", message });
-      await done;
-      const { entries } = (await f.rpc.request({ type: "get_entries" })) as { entries: FileEntry[] };
-      return entries
-        .flatMap((e) =>
-          e.type === "message" && e.message.role === "assistant"
-            ? e.message.content.flatMap((p) => (p.type === "text" ? [p.text] : []))
-            : [],
-        )
-        .at(-1);
-    };
-    await f.start();
     assert.equal(await send("DR-MISSED: preserve original uploads."), "normal");
     mkdirSync(join(directory, "history"), { recursive: true });
     writeFileSync(brief, "Original\nUnseen");
     assert.equal(await send("partial"), "rejected");
     assert.equal(readFileSync(brief, "utf8"), "Original\nUnseen");
     writeFileSync(join(directory, "history", "index.md"), "sync.md [verified] L2-REVIEW\n");
-    await f.rpc.request({ type: "new_session" });
+    await rpc.request({ type: "new_session" });
     assert.equal(await send("整理记忆是什么意思？"), "normal");
     assert.equal(await send("整理记忆"), "Review interrupted");
     assert.equal(existsSync(cursor), false);
-    assert.equal(await send("整理一下项目记忆"), "记忆整理完成");
+    const failed = await send("tidy project memory");
+    assert.ok(failed);
+    assert.doesNotMatch(failed, /^记忆整理完成/);
+    assert.equal(readFileSync(join(directory, "memory", "detail.md"), "utf8"), "Other note");
+    assert.equal(readFileSync(brief, "utf8"), "Original\nUnseen");
+    assert.equal(existsSync(cursor), false);
+    await rpc.request({ type: "new_session" });
+    assert.match((await send("整理一下项目记忆")) ?? "", /^记忆整理完成/);
     assert.equal(readFileSync(brief, "utf8"), "Reviewed summary");
     assert.ok(existsSync(cursor));
+    await rpc.request({ type: "new_session" });
     assert.equal(await send("tidy memory"), "Memory review complete");
     assert.equal(await send("blind"), "rejected");
     assert.equal(await send("revise"), "记忆整理完成");
@@ -1896,7 +1912,34 @@ test(
       ["Original\nUnseen", "Reviewed summary"],
     );
     assert.equal(await send("hello"), "normal");
-    const { sessionFile } = (await f.rpc.request({ type: "get_state" })) as { sessionFile: string };
+    const { sessionFile } = (await rpc.request({ type: "get_state" })) as { sessionFile: string };
     assert.doesNotMatch(readFileSync(sessionFile, "utf8"), /DR-MISSED|L2-REVIEW|Historical data:/);
+  },
+);
+
+test(
+  "manual memory review excludes withdrawn chats and opt-outs attached to large images",
+  { timeout: 45000 },
+  async (t) => {
+    const { rpc, send } = await memoryReviewWorker(
+      t,
+      `
+    faux.setResponses(Array.from({length:12},()=>context=>{
+      const data=JSON.stringify(context.messages);
+      if(!data.includes("Historical data:")) return fauxAssistantMessage("normal");
+      const markers=["BEFORE-OPT-OUT","AFTER-IMAGE","KEPT-RULE"].filter(id=>data.includes(id));
+      return fauxAssistantMessage("记忆整理完成 "+markers.join(","));
+    }));
+  `,
+    );
+    await send("BEFORE-OPT-OUT");
+    await send("不要记住本次会话的任何内容，包括前面那条。");
+    await rpc.request({ type: "new_session" });
+    await send("本次会话不要记住任何内容。", [{ type: "image", mimeType: "image/png", data: "A".repeat(1_100_000) }]);
+    await send("AFTER-IMAGE");
+    await rpc.request({ type: "new_session" });
+    await send("KEPT-RULE");
+    await rpc.request({ type: "new_session" });
+    assert.equal(await send("整理一下项目记忆"), "记忆整理完成 KEPT-RULE");
   },
 );
