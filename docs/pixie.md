@@ -80,10 +80,10 @@ There is no scheduled model call. Ordinary turns do not scan old chats.
 PiX supplies up to 12 new verified checkpoint titles and excerpts from
 up to 20 matching local Pixie conversations, including chats without a
 checkpoint. It considers recently modified conversations first. Up to 50
-user messages share 6,000 UTF-8 bytes per batch. If the next message
-doesn't fit, PiX leaves it for the next batch. Only a message larger than
-6,000 bytes takes a batch of its own. Pixie sees its last 6,000 bytes
-at most, starting at a complete character. PiX marks that excerpt as
+user messages share a budget of 40,000 characters (Unicode code points)
+per batch. If the next message doesn't fit, PiX leaves it for the next
+batch. A message longer than 40,000 characters gets its own batch.
+PiX includes only the last 40,000 characters, marks the excerpt as
 truncated and advances past the message after a successful review.
 
 The selected model sees this material during the review.

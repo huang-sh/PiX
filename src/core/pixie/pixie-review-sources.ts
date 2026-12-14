@@ -4,7 +4,7 @@ import { open, type FileHandle } from "node:fs/promises";
 import { matchesSessionCwd } from "../paths.js";
 import { pixieSessionFiles } from "./pixie-session-files.js";
 
-const REVIEW_TEXT_BYTES = 6_000;
+const REVIEW_TEXT_CHARS = 40_000;
 
 type ReviewRow = { sessionId: string; entryId: string; text: string; timestamp?: string; truncated?: boolean };
 
@@ -106,19 +106,11 @@ function excerpt(entry: Record<string, unknown> | undefined) {
   };
 }
 
-// Only a message larger than a whole batch needs clipping. Keep its conclusion.
-function reviewTail(text: string) {
-  const bytes = Buffer.from(text);
-  let start = bytes.length - REVIEW_TEXT_BYTES;
-  while ((bytes[start]! & 0xc0) === 0x80) start++;
-  return bytes.toString("utf8", start);
-}
-
 export async function reviewSources(workspace: string, project: string, previous: Record<string, number>) {
   const positions = { ...previous };
   const rows: ReviewRow[] = [];
   let chats = 0,
-    remaining = REVIEW_TEXT_BYTES;
+    remaining = REVIEW_TEXT_CHARS;
   const chatsByRecency = Array.from(pixieSessionFiles(workspace), (path) => ({
     path,
     before: lstatSync(path, { throwIfNoEntry: false }),
@@ -146,13 +138,13 @@ export async function reviewSources(workspace: string, project: string, previous
         if (row === "private") break;
         if (row) {
           if (rows.length === count) chats++;
-          const size = Buffer.byteLength(row.text);
-          const cost = Math.min(size, REVIEW_TEXT_BYTES);
+          const chars = Array.from(row.text);
+          const cost = Math.min(chars.length, REVIEW_TEXT_CHARS);
           if (cost > remaining || chats > 20 || rows.length >= 50) return { rows, positions, more: true };
           remaining -= cost;
           rows.push(
-            size > REVIEW_TEXT_BYTES
-              ? { sessionId: chat.sessionId, ...row, text: reviewTail(row.text), truncated: true }
+            chars.length > REVIEW_TEXT_CHARS
+              ? { sessionId: chat.sessionId, ...row, text: chars.slice(-REVIEW_TEXT_CHARS).join(""), truncated: true }
               : { sessionId: chat.sessionId, ...row },
           );
         }

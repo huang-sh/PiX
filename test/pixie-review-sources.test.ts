@@ -136,12 +136,12 @@ test("review resumes at a complete byte boundary through large, malformed and un
   );
 });
 
-test("review keeps messages whole until the next one exceeds the shared byte budget", async (t) => {
+test("review keeps messages whole until the next one exceeds the shared character budget", async (t) => {
   const { header, system, write, review } = fixture(t);
-  const rows = [3247, 1200, 800, 1500].map((size, i) => ({
+  const rows = ["x".repeat(20_000), "文".repeat(10_000), "🐾".repeat(9_999), "ab"].map((text, i) => ({
     sessionId: "chat",
     entryId: String(i),
-    text: "x".repeat(size),
+    text,
   }));
   write("chat", header("chat") + owner + system() + rows.map((row) => user(row.entryId, row.text)).join(""));
   const first = await review();
@@ -152,9 +152,9 @@ test("review keeps messages whole until the next one exceeds the shared byte bud
   assert.equal(second.more, false);
 });
 
-test("review starts with the most recently modified chat and accepts exactly 6000 UTF-8 bytes", async (t) => {
+test("review starts with the most recently modified chat and accepts exactly 40,000 Unicode code points", async (t) => {
   const { header, system, write, review } = fixture(t);
-  const text = "文".repeat(2000);
+  const text = "文".repeat(39_999) + "🐾";
   const oldest = write("a", header("a") + owner + system() + user("old", "first"));
   const newest = write("b", header("b") + owner + system() + user("new", text));
   const middle = write("c", header("c") + owner + system() + user("middle", "second"));
@@ -172,11 +172,11 @@ test("review starts with the most recently modified chat and accepts exactly 600
   assert.equal(second.more, false);
 });
 
-test("an oversized message gets its own batch with a complete UTF-8 tail and advances once", async (t) => {
+test("a 40,001-character message keeps its last 40,000 characters in a separate batch and advances once", async (t) => {
   const { header, system, write, review } = fixture(t);
   const prefix = header("chat") + owner + system() + user("before", "start");
-  const tail = "🐾".repeat(1499) + "文";
-  const oversized = user("large", "discard🐾" + tail);
+  const tail = "🐾" + "文".repeat(39_999);
+  const oversized = user("large", "x" + tail);
   write("chat", prefix + oversized + user("after", "x"));
   const first = await review();
   assert.deepEqual(first.rows, [{ sessionId: "chat", entryId: "before", text: "start" }]);
