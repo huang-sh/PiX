@@ -26,7 +26,7 @@ import {
   type SessionData,
 } from "../session/session-codec.js";
 import {
-  projectSession,
+  projectSessionGraph,
   promptRecall,
   SNAPSHOT_WINDOW_BYTES,
   searchGraphNodeIds,
@@ -487,7 +487,7 @@ export class GraphRuntime {
         firstMessage: record.request.text,
       },
       entries: data.entries,
-      projection: projectSession(data.entries, data.entries.at(-1)?.id ?? null),
+      projection: projectSessionGraph(data.entries),
       runtime: {
         ...runtime,
         pendingMessageCount: queue?.pendingMessageCount ?? 0,

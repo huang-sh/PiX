@@ -27,6 +27,7 @@ import {
 } from "../../shared/types.js";
 import { FILE_CHANGE_CUSTOM_TYPE } from "../../shared/file-changes.js";
 import { debugLog } from "../debug-log.js";
+import { BranchHistory, readBranchSource } from "./branch-history.js";
 import { projectSession, promptDisplayTextMap, turnNodeId, userEntryOf, windowEntries } from "../../shared/session.js";
 import type { GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
@@ -399,9 +400,10 @@ export class GraphFiles {
     }
     durableWrite(file, JSON.stringify(value) + "\n");
   }
-  private readJson(file: string, readOnly = false) {
+  private readJson(file: string, readOnly = false, history?: BranchHistory) {
     try {
-      return JSON.parse(readFileSync(file, "utf8"));
+      const raw = readFileSync(file);
+      return history?.origin(raw, file.slice(0, -".origin.json".length)) ?? JSON.parse(raw.toString());
     } catch (error) {
       if (!existsSync(`${file}.bak`)) throw error;
       const backup = readFileSync(`${file}.bak`, "utf8");
@@ -414,10 +416,10 @@ export class GraphFiles {
       return value;
     }
   }
-  private readOrigin(name: string, readOnly: boolean): BranchRecord {
+  private readOrigin(name: string, readOnly: boolean, history?: BranchHistory): BranchRecord {
     const file = join(this.dir, name);
     // The baseline can be shared, while a writer updates status on its own copy.
-    const record = { ...readParsed(file, () => this.readJson(file, readOnly)) } as BranchRecord;
+    const record = { ...readParsed(file, () => this.readJson(file, readOnly, history)) } as BranchRecord;
     if (
       basename(this.origin(record.id)) !== name ||
       !record.inherited ||
@@ -514,10 +516,11 @@ export class GraphFiles {
       if (/^[a-zA-Z0-9-]+\.jsonl(?:\.checkpoint)?$/.test(name) && !/^main-(?:damaged|legacy)-/.test(name))
         origins.add(`${name.replace(/\.checkpoint$/, "")}.origin.json`);
     }
+    const history = new BranchHistory();
     for (const name of origins) {
       let record: BranchRecord;
       try {
-        record = this.readOrigin(name, readOnly);
+        record = this.readOrigin(name, readOnly, history);
       } catch {
         this.unavailableBranchMetadata.push(name);
         this.recoveryMessages.push(`Branch metadata unavailable; original session retained: ${name}`);
@@ -876,7 +879,7 @@ export class GraphFiles {
     // Parse and recover the same captured bytes while another process can append.
     let original: string | undefined;
     try {
-      return readParsed(file, () => parseStrict(readFileSync(file, "utf8")));
+      return readParsed(file, () => readBranchSource(file, record));
     } catch (error) {
       try {
         original = readFileSync(file, "utf8");

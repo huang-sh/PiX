@@ -332,6 +332,83 @@ test("an origin that collapses two entries onto one id is refused instead of cor
   }
 });
 
+test("large branches reuse identical history without merging their own rows or accepting changed prefixes", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pix-shared-history-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = new GraphFiles(join(dir, "main.jsonl"));
+  mkdirSync(graph.dir);
+  const shared = { ...user("root", null), message: { role: "user", content: "中文 🌳\n".repeat(30000) } };
+  const state = {
+    type: "custom",
+    customType: "codemode-store",
+    id: "state",
+    parentId: "root",
+    timestamp: "",
+    data: { nested: [1, 2], status: "ready" },
+  };
+  for (const id of ["left", "right"]) {
+    const branch = record(id);
+    branch.baseline = [shared, state];
+    branch.inherited.state = "state";
+    graph.create(branch, { header: branch.header, entries: [shared, state, user("local", "state")] });
+  }
+  const reopened = new GraphFiles(graph.main);
+  reopened.load({ readOnly: true });
+  const left = reopened.records.get("left")!,
+    right = reopened.records.get("right")!;
+  assert.ok(left.baseline[0] === right.baseline[0], "the two snapshots should share the inherited row");
+  const source = reopened.readBranch(left);
+  assert.deepEqual(source, readStrict(graph.path("left")));
+  for (const r of [left, right]) {
+    const [own] = reopened.delta(r, reopened.readBranch(r), true);
+    assert.equal(own?.id, r.id + ":local");
+  }
+  const changed = {
+    header: left.header,
+    entries: [shared, { ...state, data: { nested: [1, 3], status: "ready" } }, user("local", "state")],
+  };
+  durableWrite(graph.path("left"), encodeSession(changed));
+  assert.throws(
+    () => reopened.archiveData({ header, entries: [shared, state] }, (r) => reopened.readBranch(r)),
+    /baseline changed/,
+  );
+  const fresh = new GraphFiles(graph.main);
+  fresh.load({ readOnly: true });
+  assert.throws(() => fresh.delta(fresh.records.get("left")!, changed), /baseline changed/);
+  assert.deepEqual(reopened.readBranch(right), readStrict(graph.path("right")));
+});
+
+test("large origins preserve strict parsing, backup recovery and older layouts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pix-history-format-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const graph = new GraphFiles(join(dir, "main.jsonl"));
+  mkdirSync(graph.dir);
+  const r = record("branch");
+  r.baseline = [{ ...user("root", null), extra: "x".repeat(300000) }];
+  const data = { header: r.header, entries: [...r.baseline, user("next", "root")] };
+  graph.create(r, data);
+  const origin = graph.path(r.id) + ".origin.json";
+  const valid = readFileSync(origin, "utf8");
+  const open = () => {
+    const loaded = new GraphFiles(graph.main);
+    loaded.load({ readOnly: true });
+    return loaded;
+  };
+  durableWrite(origin, JSON.stringify(r, null, 2));
+  assert.deepEqual(open().records.get(r.id), r);
+  durableWrite(origin + ".bak", valid);
+  durableWrite(origin, valid.replace('],"runId":', ',],"runId":'));
+  const recovered = open();
+  assert.ok(recovered.recoveryMessages.length);
+  assert.deepEqual(recovered.records.get(r.id), r);
+  durableWrite(origin, valid);
+  const loaded = open();
+  durableWrite(graph.path(r.id), encodeSession(data) + "{broken\n");
+  const rec = loaded.records.get(r.id)!;
+  assert.deepEqual(loaded.readBranch(rec, { readOnly: true }), data);
+  assert.match(readFileSync(graph.path(r.id), "utf8"), /broken/);
+});
+
 test("strict validation rejects malformed lines, duplicates, orphans and dangling references", () => {
   for (const raw of [
     encodeSession(initial) + "{broken\n",

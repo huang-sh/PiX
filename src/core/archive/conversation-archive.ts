@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { type SessionData } from "../session/session-codec.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { projectSession } from "../../shared/session.js";
+import { projectSessionGraph } from "../../shared/session.js";
 import { NODE_FOOTER_CUSTOM_TYPE, type GraphNode, type RawSessionEntry } from "../../shared/types.js";
 import { contextEntryProjector } from "../agent/sdk-internals.js";
 
@@ -743,7 +743,7 @@ export async function archiveConversationTree(options: {
   const resolveAgent =
     summarizer && (async () => (agent ??= typeof summarizer === "function" ? await summarizer() : summarizer));
   const sessionId = String(data.header.id);
-  const projection = projectSession(data.entries, data.entries.at(-1)?.id ?? null);
+  const projection = projectSessionGraph(data.entries);
   // The readable directory names below derive from the same title that meta.json records.
   const sessionTitle = String(
     [...data.entries].reverse().find((entry) => entry.type === "session_info" && typeof entry.name === "string")

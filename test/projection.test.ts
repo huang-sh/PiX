@@ -4,12 +4,49 @@ import {
   entryAnchorForNode,
   needsPromptDisplayBoundary,
   projectSession,
+  projectSessionGraph,
   promptRecall,
   summarizeSession,
   windowEntries,
 } from "../src/shared/session.js";
 import { createBranchMessageCache } from "../src/renderer/lib/session-view.js";
 import { GIT_BRANCH_CUSTOM_TYPE, PROMPT_DISPLAY_CUSTOM_TYPE, type RawSessionEntry } from "../src/shared/types.js";
+test("graph-only projection preserves card details and the selected path without rendering chat", () => {
+  const entries: RawSessionEntry[] = [
+    { type: "message", id: "user", parentId: null, timestamp: "0", message: { role: "user", content: "First" } },
+    {
+      type: "message",
+      id: "other",
+      parentId: "user",
+      timestamp: "1",
+      message: { role: "user", content: "Other path" },
+    },
+    {
+      type: "message",
+      id: "answer",
+      parentId: "user",
+      timestamp: "2",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Answer" },
+          { type: "toolCall", id: "tc", name: "read", arguments: { path: "a" } },
+        ],
+      },
+    },
+    {
+      type: "message",
+      id: "result",
+      parentId: "answer",
+      timestamp: "3",
+      message: { role: "toolResult", toolCallId: "tc", content: [{ type: "text", text: "result" }] },
+    },
+    { type: "context_edit", id: "edit", parentId: "result", timestamp: "4", targetId: "result", replacement: null },
+  ];
+  const full = projectSession(entries, "edit");
+  assert.ok(full.messages.length);
+  assert.deepEqual(projectSessionGraph(entries), { ...full, messages: [] });
+});
 test("history window matches the selected ancestry without including sibling turns", () => {
   const entries: RawSessionEntry[] = [
     { type: "message", id: "root", parentId: null, timestamp: "0", message: { role: "user", content: "root" } },

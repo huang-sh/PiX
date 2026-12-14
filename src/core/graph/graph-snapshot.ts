@@ -7,7 +7,7 @@ import type {
   SessionSnapshot,
   SessionSummary,
 } from "../../shared/types.js";
-import { projectSession, turnNodeId, userEntryOf } from "../../shared/session.js";
+import { projectSession, projectSessionGraph, turnNodeId, userEntryOf } from "../../shared/session.js";
 import { GraphFiles } from "./graph-files.js";
 import { debugLog } from "../debug-log.js";
 
@@ -44,7 +44,7 @@ export function readOnlySnapshot(
         snapshot: {
           ...snapshot,
           entries: data.entries,
-          projection: projectSession(data.entries, data.entries.at(-1)?.id ?? null),
+          projection: projectSessionGraph(data.entries),
         },
       });
     } catch (error) {

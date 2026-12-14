@@ -2,10 +2,11 @@ import { existsSync } from "node:fs";
 import { realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { GraphFiles } from "../graph/graph-files.js";
+import { readBranchSource } from "../graph/branch-history.js";
 import { readStrict, type SessionData } from "../session/session-codec.js";
 import { archiveConversationTree, type ArchiveEntrySource } from "./conversation-archive.js";
 import { archiveSummarizer } from "./conversation-archive-model.js";
-import { projectSession } from "../../shared/session.js";
+import { projectSessionGraph } from "../../shared/session.js";
 import type { PiSettings } from "../../shared/types.js";
 import { NODE_FOOTER_CUSTOM_TYPE } from "../../shared/types.js";
 import { appendSummaryUsage } from "../usage/summary-usage.js";
@@ -47,7 +48,7 @@ export async function generateConversationArchive(
     pendingEntries = new Set<string>();
   const markPending = (source: SessionData, file: string, canonical: (id: string) => string) => {
     if (!active.has(file)) return;
-    const last = projectSession(source.entries, source.entries.at(-1)?.id ?? null).nodes.at(-1);
+    const last = projectSessionGraph(source.entries).nodes.at(-1);
     if (!last) return;
     const ids = new Set(last.rawEntryIds);
     if (
@@ -64,7 +65,9 @@ export async function generateConversationArchive(
     const file = graph.path(record.id);
     const hasFile = existsSync(file);
     const source =
-      record.status === "prepared" && !hasFile ? { header: record.header, entries: record.baseline } : readStrict(file);
+      record.status === "prepared" && !hasFile
+        ? { header: record.header, entries: record.baseline }
+        : readBranchSource(file, record);
     if (hasFile) {
       const alias = `branch:${record.id}`;
       branchSources.files.set(alias, file);
@@ -81,7 +84,7 @@ export async function generateConversationArchive(
     markPending(source, file, (id) => graph.canonical(record, id));
     return source;
   });
-  const nodes = projectSession(data.entries, data.entries.at(-1)?.id ?? null).nodes;
+  const nodes = projectSessionGraph(data.entries).nodes;
   const pendingNodeIds = new Set(
     nodes.filter((node) => node.rawEntryIds.some((id) => pendingEntries.has(id))).map((node) => node.id),
   );
