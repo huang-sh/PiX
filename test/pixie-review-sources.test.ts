@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewSources } from "../src/core/pixie/pixie-review-sources.js";
@@ -136,26 +136,60 @@ test("review resumes at a complete byte boundary through large, malformed and un
   );
 });
 
-test("UTF-8 limits defer the next whole excerpt without advancing past it", async (t) => {
+test("review keeps messages whole until the next one exceeds the shared byte budget", async (t) => {
   const { header, system, write, review } = fixture(t);
-  const text = "文" + "🐾".repeat(500);
-  write(
-    "chat",
-    header("chat") + owner + system() + Array.from({ length: 6 }, (_, i) => user(String(i), text)).join(""),
-  );
+  const rows = [3247, 1200, 800, 1500].map((size, i) => ({
+    sessionId: "chat",
+    entryId: String(i),
+    text: "x".repeat(size),
+  }));
+  write("chat", header("chat") + owner + system() + rows.map((row) => user(row.entryId, row.text)).join(""));
   const first = await review();
+  assert.deepEqual(first.rows, rows.slice(0, 3));
   assert.equal(first.more, true);
-  assert.deepEqual(
-    first.rows.map((r) => r.entryId),
-    ["0", "1", "2", "3", "4"],
-  );
-  assert.equal(first.rows[0]?.text, "文" + "🐾".repeat(299));
+  const second = await review(first.positions);
+  assert.deepEqual(second.rows, rows.slice(3));
+  assert.equal(second.more, false);
+});
+
+test("review starts with the most recently modified chat and accepts exactly 6000 UTF-8 bytes", async (t) => {
+  const { header, system, write, review } = fixture(t);
+  const text = "文".repeat(2000);
+  const oldest = write("a", header("a") + owner + system() + user("old", "first"));
+  const newest = write("b", header("b") + owner + system() + user("new", text));
+  const middle = write("c", header("c") + owner + system() + user("middle", "second"));
+  utimesSync(oldest, 1, 1);
+  utimesSync(newest, 1, 3);
+  utimesSync(middle, 1, 2);
+  const first = await review();
+  assert.deepEqual(first.rows, [{ sessionId: "b", entryId: "new", text }]);
+  assert.equal(first.more, true);
   const second = await review(first.positions);
   assert.deepEqual(
-    second.rows.map((r) => r.entryId),
-    ["5"],
+    second.rows.map((row) => row.sessionId),
+    ["c", "a"],
   );
   assert.equal(second.more, false);
+});
+
+test("an oversized message gets its own batch with a complete UTF-8 tail and advances once", async (t) => {
+  const { header, system, write, review } = fixture(t);
+  const prefix = header("chat") + owner + system() + user("before", "start");
+  const tail = "🐾".repeat(1499) + "文";
+  const oversized = user("large", "discard🐾" + tail);
+  write("chat", prefix + oversized + user("after", "x"));
+  const first = await review();
+  assert.deepEqual(first.rows, [{ sessionId: "chat", entryId: "before", text: "start" }]);
+  assert.deepEqual(Object.values(first.positions), [Buffer.byteLength(prefix)]);
+  assert.equal(first.more, true);
+  const second = await review(first.positions);
+  assert.deepEqual(second.rows, [{ sessionId: "chat", entryId: "large", text: tail, truncated: true }]);
+  assert.deepEqual(Object.values(second.positions), [Buffer.byteLength(prefix + oversized)]);
+  assert.equal(second.more, true);
+  const third = await review(second.positions);
+  assert.deepEqual(third.rows, [{ sessionId: "chat", entryId: "after", text: "x" }]);
+  assert.equal(third.more, false);
+  assert.deepEqual((await review(third.positions)).rows, []);
 });
 
 test("only chats that contribute excerpts count toward the batch", async (t) => {

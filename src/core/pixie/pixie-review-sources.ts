@@ -4,6 +4,8 @@ import { open, type FileHandle } from "node:fs/promises";
 import { matchesSessionCwd } from "../paths.js";
 import { pixieSessionFiles } from "./pixie-session-files.js";
 
+const REVIEW_TEXT_BYTES = 6_000;
+
 type ReviewRow = { sessionId: string; entryId: string; text: string; timestamp?: string; truncated?: boolean };
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -95,25 +97,33 @@ function excerpt(entry: Record<string, unknown> | undefined) {
   ).trim();
   if (optOut.test(text)) return "private";
   if (!text || readOnly.test(text) || secret.test(text) || isTidyRequest(text)) return;
-  const bytes = Buffer.allocUnsafe(1200);
-  const preview = bytes.toString("utf8", 0, bytes.write(text));
   return {
     entryId: entry.id,
-    text: preview,
-    ...(preview.length < text.length ? { truncated: true } : {}),
+    text,
     ...(typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp))
       ? { timestamp: new Date(entry.timestamp).toISOString() }
       : {}),
   };
 }
 
+// Only a message larger than a whole batch needs clipping. Keep its conclusion.
+function reviewTail(text: string) {
+  const bytes = Buffer.from(text);
+  let start = bytes.length - REVIEW_TEXT_BYTES;
+  while ((bytes[start]! & 0xc0) === 0x80) start++;
+  return bytes.toString("utf8", start);
+}
+
 export async function reviewSources(workspace: string, project: string, previous: Record<string, number>) {
   const positions = { ...previous };
   const rows: ReviewRow[] = [];
   let chats = 0,
-    remaining = 6000;
-  for (const path of pixieSessionFiles(workspace)) {
-    const before = lstatSync(path, { throwIfNoEntry: false });
+    remaining = REVIEW_TEXT_BYTES;
+  const chatsByRecency = Array.from(pixieSessionFiles(workspace), (path) => ({
+    path,
+    before: lstatSync(path, { throwIfNoEntry: false }),
+  })).sort((a, b) => (b.before?.mtimeMs ?? 0) - (a.before?.mtimeMs ?? 0));
+  for (const { path, before } of chatsByRecency) {
     if (!before?.isFile()) continue;
     const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
@@ -136,10 +146,15 @@ export async function reviewSources(workspace: string, project: string, previous
         if (row === "private") break;
         if (row) {
           if (rows.length === count) chats++;
-          const length = Buffer.byteLength(row.text);
-          if (length > remaining || chats > 20 || rows.length >= 50) return { rows, positions, more: true };
-          remaining -= length;
-          rows.push({ sessionId: chat.sessionId, ...row });
+          const size = Buffer.byteLength(row.text);
+          const cost = Math.min(size, REVIEW_TEXT_BYTES);
+          if (cost > remaining || chats > 20 || rows.length >= 50) return { rows, positions, more: true };
+          remaining -= cost;
+          rows.push(
+            size > REVIEW_TEXT_BYTES
+              ? { sessionId: chat.sessionId, ...row, text: reviewTail(row.text), truncated: true }
+              : { sessionId: chat.sessionId, ...row },
+          );
         }
         positions[key] = end;
       }
