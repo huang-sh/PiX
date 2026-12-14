@@ -1,10 +1,11 @@
 import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 import type { archiveConversationTree } from "../conversation-archive.js";
+import type { ArchiveMode } from "../conversation-archive-service.js";
 
 type ArchiveResult = Awaited<ReturnType<typeof archiveConversationTree>>;
 interface ArchiveHost {
   canRun(): boolean;
-  generate(signal: AbortSignal): Promise<ArchiveResult>;
+  generate(signal: AbortSignal, mode: ArchiveMode): Promise<ArchiveResult>;
   onError(error: unknown): void;
 }
 
@@ -34,15 +35,18 @@ export function pixConversationArchiveExtension(host: {
   };
 }
 
-/** One background job per graph. Turn hooks enqueue; shutdown drains cancelled work. */
+/** Serialize indexing and explicit summaries per graph. Shutdown drains cancelled work. */
 export class BackgroundArchive {
   disposed = false;
   dirty = false;
   enabled = true;
   check?: ReturnType<typeof setImmediate>;
-  work?: Promise<ArchiveResult>;
-  private abort?: AbortController;
+  private job?: { mode: ArchiveMode; controller: AbortController; work: Promise<ArchiveResult> };
   constructor(private readonly host: ArchiveHost) {}
+
+  get work() {
+    return this.job?.work;
+  }
 
   setEnabled(enabled: boolean) {
     if (this.disposed || this.enabled === enabled) return;
@@ -61,7 +65,7 @@ export class BackgroundArchive {
       this.dirty = false;
       try {
         if (!this.host.canRun()) return;
-        void this.run().catch((error) => this.report(error));
+        void this.start("index").catch((error) => this.report(error));
       } catch (error) {
         this.report(error);
       }
@@ -80,22 +84,27 @@ export class BackgroundArchive {
   run() {
     if (this.disposed) return Promise.reject(new Error("Conversation summary extension is not loaded"));
     if (!this.enabled) return Promise.reject(new Error("Conversation summaries are disabled in Settings → Sessions"));
-    if (this.work) return this.work;
+    return this.start("summary");
+  }
+
+  private start(mode: ArchiveMode) {
+    const previous = this.job;
+    if (previous?.mode === mode && !previous.controller.signal.aborted) return previous.work;
     this.clearCheck();
-    const abort = (this.abort = new AbortController());
-    const work = Promise.resolve().then(() => {
-      abort.signal.throwIfAborted();
-      return this.host.generate(abort.signal);
-    });
-    this.work = work;
-    void work
+    // A manual summary waits for an active index to release its files. Sharing
+    // the controller lets cancellation stop the index and the queued summary.
+    const controller = previous && !previous.controller.signal.aborted ? previous.controller : new AbortController();
+    const work = Promise.resolve(previous?.work.catch(() => {}))
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return this.host.generate(controller.signal, mode);
+      })
       .finally(() => {
         if (this.work !== work) return;
-        this.work = undefined;
-        this.abort = undefined;
+        this.job = undefined;
         if (this.dirty) this.schedule();
-      })
-      .catch(() => {});
+      });
+    this.job = { mode, controller, work };
     return work;
   }
 
@@ -107,7 +116,7 @@ export class BackgroundArchive {
 
   cancel() {
     this.clearCheck();
-    this.abort?.abort();
+    this.job?.controller.abort();
   }
 
   async dispose() {

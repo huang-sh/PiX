@@ -19,7 +19,7 @@ const report = {
   startedAt: new Date().toISOString(),
   environment: { node: process.version, platform: platform(), release: release(), cpu: cpus()[0]?.model },
   method:
-    "Real SDK, graph persistence and archive filesystem. Faux agent response delayed 20 ms; summary delayed 40 ms. Scale probe uses immediate deterministic HTTP summaries from an independent process; cache runs make no HTTP calls. Host runtime creation excluded; first nonempty service requests include SDK initialization. Heartbeat and event loop delay are measured in the host process; no GUI FPS measurement.",
+    "Real SDK, graph persistence and archive filesystem. Runtime turns use a 20 ms faux agent delay and background indexing makes no model calls. Scale probes explicitly request deterministic HTTP summaries from an independent process. Cache runs make no HTTP calls. Host runtime creation is excluded. Heartbeat and event loop delay are measured in the host process.",
   runtime: [],
   scale: [],
 };
@@ -88,7 +88,6 @@ async function runtimeCase(enabled, repetition) {
   const notices = [],
     phases = [];
   let active,
-    summaries = 0,
     checks = 0;
   const runtime = new GraphRuntime(
     cwd,
@@ -116,11 +115,7 @@ async function runtimeCase(enabled, repetition) {
     result.session.setActiveToolsByName([]);
     return result;
   };
-  const server = await archiveHttpFixture(async () => {
-    summaries++;
-    await pause(40);
-    return "## Goal\nSynthetic branch facts, unchanged.";
-  });
+  const server = await archiveHttpFixture(() => "Unexpected summary request");
   server.install(agentDir);
   const generate = runtime.generateArchive.bind(runtime);
   runtime.generateArchive = async (...args) => {
@@ -133,7 +128,7 @@ async function runtimeCase(enabled, repetition) {
     await until(() => !runtime.archive?.work && !runtime.archive?.check);
     let root;
     for (let i = 0; i < 8; i++) {
-      const beforeCalls = summaries,
+      const beforeCalls = server.inputs.length,
         beforeChecks = checks;
       const measuredPhase = await measured(async () => {
         active = { started: performance.now() };
@@ -163,14 +158,15 @@ async function runtimeCase(enabled, repetition) {
       phases.push({
         turn: i,
         ...measuredPhase,
-        summaryCalls: summaries - beforeCalls,
+        summaryCalls: server.inputs.length - beforeCalls,
         archiveChecks: checks - beforeChecks,
       });
       active = undefined;
     }
-    assert.equal(summaries, enabled ? 16 : 0);
+    assert.equal(server.inputs.length, 0);
+    assert.ok(phases.every((phase) => phase.archiveChecks > 0 === enabled));
     assert.deepEqual(notices, []);
-    return { enabled, repetition, phases, summaryCalls: summaries, archiveChecks: checks };
+    return { enabled, repetition, phases, summaryCalls: server.inputs.length, archiveChecks: checks };
   } finally {
     await runtime.close();
     await server.close();
@@ -224,7 +220,12 @@ async function scaleCase(shape, count) {
     modelId: "test",
   });
   data.entries[1].parentId = "model";
-  const options = { projectPath: root, sessionPath: join(root, "source.jsonl"), agentDir: scaleAgentDir };
+  const options = {
+    projectPath: root,
+    sessionPath: join(root, "source.jsonl"),
+    agentDir: scaleAgentDir,
+    mode: "summary",
+  };
   const phases = [];
   for (const kind of ["initial", "unchanged-cache", "ordinary-tail"]) {
     if (kind === "ordinary-tail") {

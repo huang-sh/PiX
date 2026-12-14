@@ -539,6 +539,8 @@ test("explicit independent verification forks from the tracked result and keeps 
 
   const report = taskResult(runtime.tasks.get(review.id), { text: "The actual behavior failed its acceptance check." });
   assert.equal(report.task.parentTaskId, architecture.id);
+  assert.equal(report.task.sessionPath, review.target.session);
+  assert.equal(report.task.nodeId, runtime.tasks.get(review.id).nodeId);
   const repair = await ask("修复核验发现的问题", { taskId: report.task.parentTaskId }, runtime.tasks.get(review.id));
   assert.equal(repair.parentNodeId, architecture.nodeId);
   const repairAdmission = control.mock.calls.at(-1)!.arguments[1];

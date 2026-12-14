@@ -1,4 +1,4 @@
-import type { ExtensionAPI, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, SessionEntry, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { coreDir } from "../paths.js";
 import {
@@ -76,9 +76,28 @@ const completionInstructions =
   "Reuse applicable instructions already present in context. Use read for missing or changed instructions, including instructions lost after compaction. If the task activated poteto-mode, follow its active playbook's completion steps. For other work, follow the applicable skill instructions. " +
   "Use taskId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
 
-export default function pixieCanvasExtension(pi: ExtensionAPI) {
+function historyHandoff(turn: SessionEntry[]): "saved" | "failed" | "skipped" {
+  let attempted = false;
+  for (const entry of turn) {
+    if (entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName !== "write") continue;
+    attempted = true;
+    // During completion the only permitted write creates a private checkpoint.
+    if (!entry.message.isError) return "saved";
+  }
+  return attempted ? "failed" : "skipped";
+}
+
+export default function pixieCanvasExtension(
+  pi: ExtensionAPI,
+  history: boolean,
+  configuredTools: readonly string[] = ["bash"],
+) {
   // One completion turn may cover several returns to the same original request.
   let activeEvents: string[] | undefined;
+  const instructions = history
+    ? completionInstructions.trimEnd() +
+      " For a substantial, verified branch outcome worth reusing, you must use write to save one new history/<topic-outcome>.md beside MEMORY.md before answering, even for a short reply. Start with '# [verified] ' and the topic and result in up to 96 characters. Include rejected paths, caveats, the exact sessionId or sessionPath and nodeId. PiX updates the index automatically. Never write the index yourself. Skip ongoing or routine work and honor read-only or no-memory requests. Only say you saved the handoff if write succeeded.\n"
+    : completionInstructions;
   const onHostMessage = (value: unknown) => {
     const event = value as { type?: string; id?: string; content?: string; events?: string[] } | null;
     if (event?.type !== "pixie.task.event" && event?.type !== "pixie.task.publish") return;
@@ -90,7 +109,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
       pi.sendMessage(
         {
           customType: followUp ? "pixie.task-result" : "pixie.task-notice",
-          content: followUp ? completionInstructions + event.content : event.content,
+          content: followUp ? instructions + event.content : event.content,
           details: { events: event.events },
           display: !followUp,
         },
@@ -98,7 +117,6 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
       );
       process.send?.({ type: "pixie.task.reply", id: event.id, success: true });
     } catch (error) {
-      activeEvents = undefined;
       process.send?.({ type: "pixie.task.reply", id: event.id, success: false, error: String(error) });
     }
   };
@@ -118,6 +136,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
         "canvas_follow_up",
         "canvas_steer",
         "read",
+        ...(history ? ["write"] : []),
         "skill_manage",
       ]);
   });
@@ -128,9 +147,8 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
       .reverse()
       .find((e) => e.type === "custom_message" && e.customType === "pixie.task-result");
     if (!input) return;
-    const replies = branch
-      .slice(branch.indexOf(input) + 1)
-      .flatMap((e) => (e.type === "message" && e.message.role === "assistant" ? [e.message] : []));
+    const turn = branch.slice(branch.indexOf(input) + 1);
+    const replies = turn.flatMap((e) => (e.type === "message" && e.message.role === "assistant" ? [e.message] : []));
     const completed =
       event.outcome === "completed" &&
       replies.length > 0 &&
@@ -157,6 +175,7 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
         customType: "pixie.task-delivered",
         data: {
           events: activeEvents,
+          ...(history ? { handoff: historyHandoff(turn) } : {}),
           calls: replies.length,
           tokens: replies.reduce((sum, reply) => sum + reply.usage.totalTokens, 0),
         },
@@ -202,11 +221,14 @@ export default function pixieCanvasExtension(pi: ExtensionAPI) {
       return { content: [{ type: "text", text: JSON.stringify(skill) }], details: {} };
     },
   });
-  const defaultTools = [...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), "write", "edit"];
+  // Restore the current host's shell selection even when the saved turn had a different tool set.
+  const shells = configuredTools.filter((name) => name === "bash" || name === "powershell");
+  const defaultTools = [...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), "write", "edit", ...shells];
   pi.on("session_start", () => pi.setActiveTools(defaultTools));
   pi.on("agent_end", () => {
     const active = pi.getActiveTools();
     if (active.length !== defaultTools.length || active.some((name) => !defaultTools.includes(name)))
       pi.setActiveTools(defaultTools);
   });
+  return () => activeEvents;
 }

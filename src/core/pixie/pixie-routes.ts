@@ -15,6 +15,7 @@ import { confirmDeletion } from "../route-confirmation.js";
 import { createSkillControls } from "../agent/pi-sdk.js";
 import { taskOutput } from "./pixie-tasks.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
+import { readPixieNotes } from "./pixie-notes.js";
 
 /** The controller surface Pixie's routes act on. */
 type PixieView = Pick<MainController, "pixie" | "host" | "project" | "invoke" | "platform" | "settings" | "library">;
@@ -57,18 +58,19 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
       view.pool
         .slot(projectId(target.project))!
         .client.request<SessionSnapshot>("session.snapshot", undefined, undefined, target.session),
-    prepare: async (target) => {
+    prepare: async (target, nodeId) => {
       const client = view.pool.slot(projectId(target.project))?.client;
       if (!client?.connected) throw new Error("Remote task host is disconnected");
+      const input = nodeId ? { nodeId } : undefined;
       const current = await client.request<SessionSnapshot | undefined>(
         "session.snapshot",
-        undefined,
+        input,
         undefined,
         target.session,
       );
       if (current?.runtime.available && current.graph) return current;
       const { path } = await client.request<{ path: string }>("session.prepare", { path: target.session });
-      return client.request<SessionSnapshot>("session.snapshot", undefined, undefined, path);
+      return client.request<SessionSnapshot>("session.snapshot", input, undefined, path);
     },
     requestStatus: (target) => {
       const client = view.pool.slot(projectId(target.project))?.client;
@@ -131,11 +133,15 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
     memory: async () => {
       if (project && (!view.project || projectId(view.project) !== projectId(project)))
         throw new Error("Project changed");
-      const indexes = project ? ((await view.invoke("memory.indexes")) as ProjectMemoryIndex[]) : [];
+      const [indexes, notes] = await Promise.all([
+        project ? (view.invoke("memory.indexes") as Promise<ProjectMemoryIndex[]>) : [],
+        project && !project.remote ? readPixieNotes(project.path) : undefined,
+      ]);
       return pixieProjectMemory(
         indexes,
         Boolean(project?.remote),
         resolvePixieSkillPolicy(view.settings.bundle().app.pixie).enabled,
+        notes,
       );
     },
     readFile: async (input) => {

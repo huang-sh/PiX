@@ -131,8 +131,8 @@ export class SessionRegistry {
     return this.load(project, dir, path, ++this.selection, fallback);
   }
 
-  openBackground(project: ProjectInfo, dir: string, path: string): Promise<SessionSnapshot> {
-    return this.load(project, dir, path, undefined);
+  openBackground(project: ProjectInfo, dir: string, path: string, nodeId?: string): Promise<SessionSnapshot> {
+    return this.load(project, dir, path, undefined, undefined, nodeId);
   }
 
   private async load(
@@ -141,6 +141,7 @@ export class SessionRegistry {
     path: string,
     selection: number | undefined,
     fallback?: (error: unknown) => SessionSnapshot,
+    nodeId?: string,
   ): Promise<SessionSnapshot> {
     const owner = projectId(project);
     if (this.store.blockedPaths.has(path) || this.store.blockedProjects.has(owner))
@@ -152,7 +153,7 @@ export class SessionRegistry {
         // A persistence failure left this runtime's memory unverified against
         // disk. Rebuild it instead of serving a cached writable snapshot.
         if (settled.runtime.needsReopen) throw new Error("Session storage needs recovery");
-        const snapshot = settled.runtime.snapshot();
+        const snapshot = settled.runtime.snapshot(nodeId);
         settled.lastUsed = Date.now();
         if (selection === this.selection) this.setActive(settled);
         return snapshot;
@@ -216,7 +217,7 @@ export class SessionRegistry {
     )
       throw new Error("Session was closed while opening");
     if (selection === this.selection) this.setActive(entry);
-    const snapshot = entry.runtime!.snapshot();
+    const snapshot = entry.runtime!.snapshot(nodeId);
     void this.evict().catch((e) => debugLog("session-registry: evict on open", e));
     return snapshot;
   }

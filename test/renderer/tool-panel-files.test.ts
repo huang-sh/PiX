@@ -70,6 +70,31 @@ describe("tool panel file previews", () => {
     await vi.waitFor(() => expect(wrapper.get("[data-markdown-preview]").text()).toContain("beta"));
   });
 
+  it.each([".pix/memory/project/index.md", "C:\\project\\.pix\\memory\\session\\paths\\branch.md"])(
+    "hides generated source metadata only in the Memory preview of %s",
+    async (path) => {
+      const guide = path.endsWith("index.md") ? "session_guide: |\n  Recent card 20+3\n" : "";
+      const content =
+        "---\n" + guide + "source_jsonl:\n  main: /example.jsonl\nsession_id: example\n---\n\n# Path history";
+      const { wrapper, workspace } = await mountWithFile(
+        fileDocument({ path, content }),
+        fileDocument({ path: "notes.md", content }),
+      );
+      try {
+        const preview = () => wrapper.get("[data-markdown-preview]").text();
+        await vi.waitFor(() => expect(preview()).toContain("Path history"));
+        expect(preview()).not.toContain("example.jsonl");
+        expect(preview()).not.toContain("Recent card");
+        await wrapper.get('[data-action="toggle-markdown-edit"]').trigger("click");
+        expect((wrapper.get(".file-editor").element as HTMLTextAreaElement).value).toBe(content);
+        workspace.activeTab = workspace.tabs[1]!.id;
+        await vi.waitFor(() => expect(preview()).toContain("example.jsonl"));
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
   it("navigates from an archive index to a session and back to its parent", async () => {
     const { wrapper, workspace } = await mountWithFile(
       fileDocument({ path: ".pix/memory/project/index.md", content: "[session](./session/index.md)" }),

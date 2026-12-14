@@ -1,4 +1,8 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
+import { join } from "node:path";
+import { pixieNotesDirectory, savePixieHistory } from "./pixie-notes.js";
+import { notePath, readNote, replaceNote } from "./pixie-note-store.js";
+import { registerTidyUp } from "./pixie-tidy.js";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import type {
   AgentSessionRuntimeDiagnostic,
@@ -6,7 +10,7 @@ import type {
   ProjectTrustContext,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { pixieProjectMemory } from "../../shared/pixie-prompt.js";
+import { pixieNotesHeader, pixieProjectMemory } from "../../shared/pixie-prompt.js";
 import {
   JSONL_READ_TOOL,
   PIXIE_READ_TOOL,
@@ -166,12 +170,122 @@ export async function runPixieSdk(
       startup?.host ??
       (matchesSessionCwd(recordedCwd ?? null, restoredProject?.cwd) ? restoredProject?.host : undefined);
     const remoteProject = /^(ssh|wsl):/.test(projectHost ?? "");
+    const project = recordedCwd ?? startup?.cwd;
+    const directory = projectHost === "local" && project ? pixieNotesDirectory(project) : undefined;
+    // A restored conversation must still refer to this exact private project directory.
+    const notes =
+      directory && (saved?.project_memory ?? startup?.memory)?.includes(pixieNotesHeader(join(directory, "MEMORY.md")))
+        ? directory
+        : undefined;
     resources.extensionFactories!.push({
       name: "pixie",
       factory: (api) => {
-        pixieExtension(api);
-        api.registerTool(pi.createWriteToolDefinition(cwd));
-        api.registerTool(pi.createEditToolDefinition(cwd));
+        const completionEvents = pixieExtension(api, Boolean(notes), config.settingsManager!.getDefaultTools());
+        let checkpointEvents: string[] | undefined;
+        // Only a complete read in this turn authorizes a whole-file rewrite.
+        const observed = new Map<string, string>();
+        api.on("before_agent_start", () => {
+          observed.clear();
+        });
+        if (notes && project) {
+          registerTidyUp(api, cwd, project, notes, resolveToCwd);
+          api.on("tool_result", (event, ctx) => {
+            if (event.toolName !== "read" || typeof event.input.path !== "string" || event.isError) return;
+            const target = resolveToCwd(event.input.path, ctx.cwd);
+            if (!notePath(notes, target)) return;
+            const first = event.content[0];
+            if (
+              first?.type === "text" &&
+              (event.input.offset ?? 1) === 1 &&
+              !event.details &&
+              (event.input.limit === undefined ||
+                lstatSync(target, { throwIfNoEntry: false })?.size === Buffer.byteLength(first.text))
+            )
+              observed.set(target, first.text);
+          });
+          api.on("message_end", ({ message }, ctx) => {
+            if (message.role !== "assistant" || completionEvents()) return;
+            const guidance = new Set<string>();
+            let handoff = false;
+            for (const call of message.content) {
+              if (call.type !== "toolCall" || (call.name !== "write" && call.name !== "edit")) continue;
+              const path = call.arguments.path;
+              if (typeof path !== "string") continue;
+              const target = resolveToCwd(path, ctx.cwd);
+              if (call.name === "write" && isPathInside(join(notes, "history"), target)) handoff = true;
+              if (target === join(notes, "MEMORY.md") || isPathInside(join(notes, "memory"), target))
+                guidance.add(call.id);
+            }
+            if (!handoff || !guidance.size) return;
+            const content = message.content.filter((part) => part.type !== "toolCall" || !guidance.has(part.id));
+            return { message: { ...message, content } };
+          });
+        }
+        const writer = pi.createWriteToolDefinition(cwd);
+        api.registerTool({
+          ...writer,
+          async execute(...args: Parameters<typeof writer.execute>) {
+            const { path, content } = args[1];
+            const target = resolveToCwd(path, args[4]?.cwd ?? cwd);
+            const events = completionEvents();
+            if (events || (notes && isPathInside(join(notes, "history"), target))) {
+              if (!notes) throw new Error("Private history unavailable");
+              if (events && events === checkpointEvents) throw new Error("Only one checkpoint per completion");
+              checkpointEvents = events;
+              try {
+                await savePixieHistory(notes, target, content, args[2]);
+              } catch (error) {
+                checkpointEvents = undefined;
+                throw error;
+              }
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: "Handoff saved and indexed. This batch leaves MEMORY.md and topics unchanged.",
+                  },
+                ],
+                details: undefined,
+              };
+            }
+            if (!isPathInside(join(cwd, "projects"), target)) return writer.execute(...args);
+            if (!notes || !notePath(notes, target))
+              throw new Error("Write only this project's brief or linked topics.");
+            const archive = await replaceNote(notes, target, observed.get(target), content, args[2]);
+            observed.delete(target);
+            return {
+              content: [{ type: "text" as const, text: archive ? `Saved. Previous version: ${archive}` : "Saved." }],
+              details: undefined,
+            };
+          },
+        });
+        const editor = pi.createEditToolDefinition(cwd);
+        api.registerTool({
+          ...editor,
+          async execute(...args: Parameters<typeof editor.execute>) {
+            const target = resolveToCwd(args[1].path, args[4]?.cwd ?? cwd);
+            if (!isPathInside(join(cwd, "projects"), target)) return editor.execute(...args);
+            if (!notes || !notePath(notes, target)) throw new Error("Edit only this project's brief or linked topics.");
+            // Keep SDK matching, line endings and diffs. Commit against the version the edit was based on.
+            let before: string | undefined;
+            const guarded = pi.createEditToolDefinition(cwd, {
+              operations: {
+                async access() {
+                  before = observed.get(target) ?? readNote(notes, target);
+                  if (before === undefined) throw new Error("Missing private note.");
+                },
+                async readFile() {
+                  return Buffer.from(before!);
+                },
+                async writeFile(_, content) {
+                  await replaceNote(notes, target, before, content, args[2]);
+                  observed.delete(target);
+                },
+              },
+            });
+            return guarded.execute(...args);
+          },
+        });
         // Keep SDK file handling while describing when the orchestrator should read or delegate.
         const reader = pi.createReadToolDefinition(cwd);
         api.registerTool({
@@ -203,7 +317,7 @@ export async function runPixieSdk(
                 content: [
                   {
                     type: "text" as const,
-                    text: `Recorded Canvas address for this investigation: ${JSON.stringify(target)}`,
+                    text: `Recorded Canvas address for this page's endpoint: ${JSON.stringify(target)}`,
                   },
                   ...result.content,
                 ],
@@ -265,6 +379,8 @@ export async function runPixieSdk(
     } else {
       if (startup?.host) sections.project_host = startup.host;
       sections.project_memory = startup?.memory || pixieProjectMemory([], false, skillPolicy.enabled);
+      if (notes)
+        sections.project_memory += `\nFor facts from this conversation, cite sessionId ${JSON.stringify(sessionManager.getSessionId())} in the topic note. For reviewed excerpts cite their original IDs instead.`;
       if (startup?.soul?.kind === "ready") sections.soul = formatPixieSoulSection(startup.soul.snapshot);
       if (startup?.soul?.kind === "missing") sections.soul_onboarding = formatPixieSoulOnboardingSection(startup.soul);
     }

@@ -10,12 +10,16 @@ import type { PiSettings } from "../../shared/types.js";
 import { NODE_FOOTER_CUSTOM_TYPE } from "../../shared/types.js";
 import { appendSummaryUsage } from "../usage/summary-usage.js";
 
-/** Only addresses and lifecycle state cross the boundary, never messages or model callbacks. */
+export type ArchiveMode = "index" | "summary";
+
+/** Only addresses, mode and lifecycle state cross the boundary. */
 export interface ArchiveRequest {
   projectPath: string;
   sessionPath: string;
   agentDir: string;
   activeFiles?: string[];
+  /** Standalone callers default to a full summary. */
+  mode?: ArchiveMode;
 }
 export type ArchiveResult = Awaited<ReturnType<typeof archiveConversationTree>> & {
   execution: { processId: number; summaryTokens: number; summaryModelMs: number };
@@ -36,7 +40,7 @@ export async function generateConversationArchive(
   if (existsSync(join(graph.dir, "delete-pending.json"))) throw new Error("Conversation deletion is in progress");
   graph.load({ readOnly: true });
   if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
-    throw new Error("Recover conversation sources before generating summaries");
+    throw new Error("Recover conversation sources before updating the archive");
   const main = readStrict(graph.main),
     branches = new Map<string, SessionData>();
   const branchSources = { files: new Map<string, string>(), entries: new Map<string, ArchiveEntrySource>() };
@@ -92,27 +96,7 @@ export async function generateConversationArchive(
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" || !existsSync(root)) throw error;
     }
   }
-  if (!data.entries.some((entry) => entry.type === "message"))
-    return {
-      ...(await archiveConversationTree({
-        ...request,
-        root,
-        data,
-        branchSources,
-        pendingNodeIds,
-        signal,
-        agent: {
-          model: "empty",
-          summarize: async () => {
-            throw new Error("Empty session has no summary input");
-          },
-        },
-      })),
-      execution,
-    };
-
-  // Resolve model services only when an interval or session overview needs generation.
-  // Fully cached archives and pending-only trees need no model availability.
+  // Only a full summary with cache misses needs the model or its settings.
   const agent = async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
     const services = await pi.createAgentSessionServices({
@@ -181,7 +165,15 @@ export async function generateConversationArchive(
   };
   signal.throwIfAborted();
   return {
-    ...(await archiveConversationTree({ ...request, root, data, branchSources, pendingNodeIds, agent, signal })),
+    ...(await archiveConversationTree({
+      ...request,
+      root,
+      data,
+      branchSources,
+      pendingNodeIds,
+      agent: request.mode === "index" ? undefined : agent,
+      signal,
+    })),
     execution,
   };
 }

@@ -1,101 +1,112 @@
-# Conversation summary archive
+# Conversation index and manual summaries
 
-Conversation summaries are a PiX-registered inline Pi SDK extension, alongside
-file-changes and git-branch. No package installation or removal is required.
-**Settings → Sessions → Conversation tree summaries** controls the extension,
-using the execution host's global `conversationArchive.enabled` setting (default
-`true`). The switch applies to all open canvas sessions on that host immediately,
-without reloading or interrupting agents. Disabling cancels queued/active summary
-work and also disables manual refresh; existing files remain. Reenabling schedules
-a fresh check and reuses cached summaries. Global settings reset restores enabled.
+PiX automatically indexes persisted Canvas sessions without calling a model.
+The graph toolbar's **Refresh conversation summaries** requests model summaries
+for missing or changed content. [Pixie's private project notes](pixie.md#project-memory-and-follow-ups)
+are separate from this archive.
+
+**Settings → Sessions → Conversation index and manual summaries** controls the
+built-in extension through the execution host's global `conversationArchive.enabled`
+setting (default `true`). Disabling the extension cancels queued and running
+archive work, keeps existing files and leaves agents running. Reenabling schedules
+an index update for open sessions.
 
 The inline extension sends change/cancel notifications to a separate Node process,
 one per agent profile. IPC contains session/project/profile paths, active source
-file names, and system proxy lookups; it contains no transcript snapshots or
+file names, the requested mode and system proxy lookups. It contains no transcript snapshots or
 model-execution callbacks.
 The service reads persisted JSONL and graph sidecars in read-only mode, builds the
-tree, initializes its own Pi SDK model services, reads credentials/configuration
-from its own agent profile and calls native compact directly. Selection, projection,
+tree and writes navigation pages. Only explicit summaries with cache misses
+initialize Pi SDK model services, read the profile's model credentials and call
+native compact. Selection, projection,
 serialization, hashing, rendering, cache reads and all archive writes run there.
 PiX's main thread does not prepare data or execute the summary model.
 
 The service can run without PiX: after `npm run build:server`, execute
 `node server/dist/core/archive/conversation-archive-process.js --once '<JSON request>'`,
 where the request contains absolute `projectPath`, `sessionPath` and `agentDir`.
-The selected model must be available in that profile; in-memory host-only providers
-and desktop broker callbacks are not used. Networking uses profile `httpProxy`
+Use `"mode": "index"` for model-free navigation. The standalone default is
+`"mode": "summary"`, which uses a model from that profile when needed. Networking uses profile `httpProxy`
 and proxy environment variables. Remote hosts therefore need their own model
 configuration and credentials, just as any independently running Pi SDK service.
-The graph toolbar's **Refresh conversation summaries** action also requests an
-immediate refresh (or joins one already running).
+Repeated clicks join the same summary request. A manual refresh during indexing
+waits for publication and then reads the latest persisted sources.
 
 ### Archive layout
 
-Generation captures the full session graph, including branch files, and
-summarizes ready intervals while other turns may still be running. It writes to
+Generation captures the full session graph, including branch files, and writes to
 `<project>/.pix/memory/<project-key>/<session-key>/`. On first use, an existing
 `.pix/summaries` directory is renamed to `.pix/memory` if the latter does not
 exist, preserving cached contents and relative links. If both exist, the legacy
-directory is left untouched. Roots, actual fork points and the first node of
-each outgoing branch have directories, nested beneath the previous key node. A
-newly created fork backfills the first node of the existing path as well as the
-new path, making both branches visible. Linear intermediate turns between these
-boundaries live in the endpoint `meta.json` (`nodes` and `segmentNodeIds`).
-Nodes beyond the last boundary are recorded in session `meta.json` as
-`unsummarizedNodes`, with their original parents and source entry IDs, and in
-the nearest key node’s `meta.json` for local browsing. A branch start summarizes
-its own turn, without replaying its parent’s context. Its directory remains
-stable as ordinary turns are appended. After the last stable boundary, each
-branch also summarizes its linear tail through the most recent settled reply or
-persisted turn footer. A later reply replaces this tail interval. A fork can
-reuse it when its selected messages and parent boundary still match. A running
-turn or an unanswered follow-up appears in uncovered navigation. The latest
-settled tail remains available while that follow-up is running.
+directory is left untouched. Each session contains these files.
 
-The application owns directory names, `meta.json`, Markdown titles and relative
-navigation links. Project directory encoding is unchanged. Explicit session names
-are preserved; unnamed sessions use the root task title instead of a timestamp
-filename. Node directories combine a readable task title with the original node
-identity, so same-titled siblings remain distinct. Names are sanitized and bounded;
-sanitized or case-insensitive node-name collisions receive a numeric suffix.
-deep trees fall back to identifier-only node paths within the platform path budget.
-Path checks include each directory component's byte limit, using the existing
-short-name fallback when a readable component cannot fit.
-Renaming adopts the existing archive by identity and reuses unchanged summaries.
+| File                     | Contents                                                                            |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `index.md`               | The session finding, coverage, uncovered turns and a link to each exploration path. |
+| `paths/<title>--<id>.md` | Newest-first turns with Canvas `node_id` and links to shared history at forks.      |
+| `nodes/<title>--<id>.md` | One interval's evidence, sources, parent, children and link back to the session.    |
+| `meta.json`              | The summary tree, source identities, interval cache and relative page names.        |
+
+Every path that visits the same interval links to the same node page. A long
+history adds rows to a page without adding levels to the directory hierarchy.
+PiX bounds filenames in bytes and reserves space for temporary files during
+publication. A short identifier distinguishes same-titled nodes. If the project
+root leaves too little room even for short names, move the project to a shorter
+path and refresh the summaries.
 
 ### Navigation pages
 
-Project `index.md` lists sessions by capture time. Each linked topic has a bounded
-outcome excerpt, including the commit or version when the model identifies one.
-A valid source node citation links to its archived interval. Partial coverage
-appears beside the result with the latest uncovered turn title. The session page
-opens with generated YAML front matter. Its `source_jsonl` map gives absolute
-paths for `main` and each persisted `branch:<id>`. Interval pages list sources
-for that interval and its child cards. The project index lists the main JSONL
-files of the indexed sessions. The overview request receives the complete
-`summaryTree`, including settled tails and interval timestamps. Session `index.md`
-opens with the session finding, coverage and any uncovered turns, followed by
-one linked line per interval in the original branch hierarchy. Historical tasks
-and constraints stay on the corresponding interval page. For a folded root,
-`root.md` holds the initial interval beside the session index.
+Project `index.md` lists sessions by capture time. Automatic indexing includes
+turn counts. When a verified cached overview exists, its outcome and valid
+citation appear on the session card. Indexed node pages identify physical user
+and reply messages by `source_jsonl` alias and `entry_id`.
+Partial coverage includes the latest uncovered turn. Open a session to compare
+exploration paths. Follow a path to trace its history, newest first. At a fork,
+open a different child to explore that direction. Open a node for its evidence
+or use its parent and child links to move through the graph.
 
-Interval pages present their evidence once. A short text-only reply to a question
-fully represented by the title can be quoted directly with its source and entry ID.
-Longer exchanges retain the model summary with empty template sections omitted.
-The complete model output remains in metadata. A branch summary link opens the
-archived interval, whose YAML names the physical JSONL sources.
+Each path row carries the full Canvas `node_id` for that turn. Consecutive turns
+can share an interval link and still have distinct IDs. The `node_id` in the YAML
+header identifies the endpoint of the path or interval. To continue an earlier
+turn, use its row ID with the page's `session_id`. An interval marked `indexed` has navigation and no model summary. A
+`pending` interval still has unfinished work. A `ready` interval has a model
+summary. Verify the settled turn before resuming it.
+
+Roots, forks and the first turn of each
+outgoing branch each have a node page. Manual generation summarizes the first turn of a branch
+without replaying its parent's context. When a new fork appears, PiX backfills
+the original branch start too. Each linear tail ends at its latest settled
+reply or persisted turn footer. A later reply replaces that endpoint. Intermediate
+turns stay in the interval's `nodes` and `segmentNodeIds`. Running and unanswered
+turns that fall outside settled intervals appear under uncovered turns.
+
+The project index lists main JSONL files in its YAML header. When the project
+has more than four archived sessions, the same header starts with a
+`session_guide` for line-based reading. It contains the three most recent
+findings and a directory of title pages with up to 12 entries each.
+Each entry gives the line range of its full Markdown record. Publishing the
+project index updates these ranges together with the records. Older indexes
+keep working and gain the guide on their next publication. The session page
+maps `main` and each persisted `branch:<id>` to their physical JSONL paths.
+PiX hides the generated YAML header in Memory previews. Editing the file shows the full header.
+For a short text-only answer to a question already in the title, the
+page can quote the answer with its entry ID. Longer exchanges keep the model
+summary with empty template sections removed.
 
 ### Interval summaries and the session overview
 
-Interval summaries retain their branch hierarchy. Pi compact
-compresses the tree into a session overview, faithfully summarizing the
-existing information without additional inference. Complete original interval text remains in interval metadata and nested
-`summaryTree` metadata. The session's `summary` is the compact routing tree
-(`summaryFormat: routing-tree`). Existing cached summaries can be reformatted and
-renamed without regenerating unchanged interval summaries. The session `overview`
+During manual generation the model receives the complete `summaryTree`, including settled tails and
+interval timestamps. Session metadata keeps the nested tree and a flat
+`intervals` array. Each interval includes `nodePath`. Leaves also include
+`pathPage`. Both are relative to the session directory. The `summary` field
+stores the rendered path index with `summaryFormat` set to `path-index`.
+Refreshing the archive adds row IDs to older path pages. Rendering the index
+and history pages makes no model requests.
+
+The session `overview`
 stores its text, semantic input hash, prompt version, model and generation time.
-An unchanged tree reuses this overview; a changed tree or missing overview
-generates it before publication. Capture timestamps and model provenance alone
+An unchanged tree reuses this overview. Indexing drops stale overviews.
+Manual generation fills missing overviews before publication. Capture timestamps and model provenance alone
 do not invalidate it. Pending-only trees do not request an overview. Failure or
 cancellation preserves the previously published archive. Source entry IDs, ancestry, hashes, model provenance,
 generation time, pending nodes and coverage remain in metadata. Generated/reused
@@ -128,10 +139,15 @@ in the summarizer cache identity so upgrades invalidate old summaries.
 
 ### Reuse and regeneration
 
-Unchanged intervals reuse summaries even when their directories move. Changes to
-source messages or interval boundaries regenerate the affected summaries.
-Regeneration replaces the session directory only
-after all summaries succeed, removing stale directories for deleted nodes. A
+On refresh, PiX reads older nested archives, including sessions whose root
+interval lives in session metadata. It reuses unchanged interval summaries
+and the overview, then replaces the old layout on successful publication.
+If the old archive used the short project key, PiX keeps that key.
+Renaming the session or its pages preserves the interval cache. Changes to
+source messages or interval boundaries invalidate affected summaries. Indexing
+can keep a verified earlier summary when new turns extend its interval.
+Successful publication replaces the session directory and removes stale pages.
+A
 failed or cancelled model request leaves the previously installed archive intact.
 
 ### Scheduling, cancellation and recovery
@@ -139,15 +155,11 @@ failed or cancelled model request leaves the previously installed archive intact
 Opening a nonempty session, completed replies and finished metadata edits schedule
 a check on the next event-loop turn, after persistence. There is no timed debounce
 or whole-session idle gate. Streaming tokens and in-progress turn writes do not
-trigger their own summaries. Intervals containing unfinished turn entries are
-marked `pending` in their metadata and index instead of being sent to the model;
-other ready intervals update immediately. Session summaries include the pending
-state alongside available interval summaries. A session with no ready intervals
-only writes pending metadata and navigation, without a model request. Changes
-during generation schedule a subsequent check against a fresh snapshot, while
-unchanged interval and session summaries reuse their caches. Background failures
+trigger indexing. A change during a refresh schedules another index pass.
+Only manual generation summarizes settled intervals. Unfinished intervals
+stay pending. Background failures
 emit an error notice and wait for another change or manual refresh before retrying.
-Cancel clears the pending check and cancels active generation; future changes
+Cancel clears the pending check and cancels active generation. Future changes
 schedule new checks. Closing the session or disabling the extension cancels
 pending and running work without awaiting the provider. Cancellation releases
 archive generation even if a provider ignores abort; late results cannot publish.
@@ -184,6 +196,9 @@ any new summaries, so model unavailability cannot leave navigation pointing at a
 directory that was moved during the interrupted publication.
 
 ### Usage ledger
+
+Automatic indexing produces no summary usage records. Pixie's own decisions
+and note-writing tool calls count toward its conversation usage.
 
 Each summary model request (including retries and the session overview) appends
 a `type: "usage"` record to `<project>/.pix/usage/summary-usage.jsonl` before
@@ -228,5 +243,4 @@ reliable token count. Earlier summaries have no historical usage to backfill.
 Switching sessions clears the summary dialog and ignores replies from its
 previous session, while that session's background work keeps its own lifecycle.
 Remote projects write on their host and display the resulting path; opening with
-a local Markdown application is offered only for local projects. Very deep trees
-that exceed filesystem path limits are rejected before generation.
+a local Markdown application is offered only for local projects.

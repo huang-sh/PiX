@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   rmSync,
   existsSync,
@@ -11,13 +12,18 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/pi-ai";
 import { pixSessionDir } from "../out-test/src/core/paths.js";
+import { savePixieHistory } from "../out-test/src/core/pixie/pixie-notes.js";
 import { MainController } from "../out-test/src/core/controller.js";
 import { HostContext } from "../out-test/src/core/host-context.js";
-import { archiveProjectDirectory } from "../out-test/src/core/archive/conversation-archive.js";
+import {
+  archiveConversationTree,
+  archiveProjectDirectory,
+  projectIndexMarkdown,
+} from "../out-test/src/core/archive/conversation-archive.js";
 const provider = process.env.PIX_REAL_PROVIDER,
   model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to enable external model calls");
@@ -126,6 +132,7 @@ try {
       defaultThinkingLevel: "off",
       defaultProjectTrust: "always",
       retry: { enabled: false },
+      conversationArchive: { enabled: false },
       ...(settings.httpProxy ? { httpProxy: settings.httpProxy } : {}),
     }),
   );
@@ -135,6 +142,10 @@ try {
   );
   process.env.PIX_HOME = home;
   process.env.PI_CODING_AGENT_DIR = agent;
+  if (memoryOnly) {
+    mkdirSync(join(agent, "pixie"), { recursive: true });
+    writeFileSync(join(agent, "pixie", "SOUL.md"), "");
+  }
   const platform = {
     async pickProject() {},
     async pickSession() {},
@@ -232,6 +243,10 @@ async function testSessionRouting() {
       if (i === 0 && n === 6) {
         targetNode = `turn:${uid}`;
         targetEntry = aid;
+        if (useSessionId) {
+          append("user", "整理验收后的交接材料。");
+          append("assistant", "交接材料已整理。");
+        }
       }
     }
     entries.push({
@@ -248,15 +263,34 @@ async function testSessionRouting() {
     if (i === 0) {
       targetPath = path;
       targetId = id;
+      if (useSessionId) {
+        await archiveConversationTree({
+          root: join(workspace, ".pix", "memory"),
+          projectPath: workspace,
+          sessionPath: path,
+          data: { header: entries[0], entries: entries.slice(1) },
+          agent: {
+            model: "fixture/local",
+            async summarize(messages, _boundary, scope, sources) {
+              if (scope === "session") return "Outcome: 登录兼容性验收完成，交接材料已整理。";
+              if (sources.some(({ entryId }) => entryId === targetEntry))
+                return `## Result\n交接材料已整理。\n\n## Progress\n登录兼容性验收通过。source="main", entry_id="${targetEntry}"`;
+              return messages[0].content;
+            },
+          },
+        });
+      }
     }
   }
-  const memory = join(workspace, ".pix", "memory", archiveProjectDirectory(workspace));
-  mkdirSync(join(memory, "login"), { recursive: true });
-  writeFileSync(join(memory, "index.md"), "# 项目记忆\n\n- [登录兼容性验收](./login/index.md)\n");
-  writeFileSync(
-    join(memory, "login", "index.md"),
-    `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n${useSessionId ? `session_id: ${targetId}\nnode_id: ${targetNode}\n` : ""}---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`,
-  );
+  if (!useSessionId) {
+    const memory = join(workspace, ".pix", "memory", archiveProjectDirectory(workspace));
+    mkdirSync(join(memory, "login"), { recursive: true });
+    writeFileSync(join(memory, "index.md"), "# 项目记忆\n\n- [登录兼容性验收](./login/index.md)\n");
+    writeFileSync(
+      join(memory, "login", "index.md"),
+      `---\nsource_jsonl:\n  main: ${JSON.stringify(targetPath)}\n---\n\n登录兼容性验收已完成。验收标记见 main 的 entry_id="${targetEntry}"，节点 ${targetNode}。\n`,
+    );
+  }
   report.fixture.fullHistoryBytes = fullHistoryBytes;
   report.fixture.markerOutsideNodePreview = true;
   report.fixture.targetNotDiscoverableByTitleOrFirstMessage = true;
@@ -336,18 +370,28 @@ async function testSessionRouting() {
           call.tools.some((tool) => tool.name === "canvas_delegate" && tool.arguments.sessionId === targetId),
         );
         assert.ok(report.checks.delegatedBySessionId, "the tool used the session ID from the archive");
+        report.checks.usedPathHistory = calls.some((call) =>
+          call.tools.some(
+            (tool) => tool.name === "read" && tool.arguments.path.replaceAll("\\", "/").includes("/paths/"),
+          ),
+        );
+        assert.ok(report.checks.usedPathHistory, "read the path history for the earlier turn");
+        assert.ok(!turn.toolTraffic.some((t) => t.action === "openSession"), "kept the current canvas in place");
       }
       assert.equal(
         tasks[0].parentNodeId,
         targetNode,
-        "selected the acceptance node instead of the newer copywriting branch",
+        "selected the exact acceptance turn before the later handover and copywriting branch",
       );
       const originalReads = new Set(
         fresh.flatMap((e) =>
           e.message?.role === "assistant"
             ? e.message.content
                 .filter(
-                  (part) => part.type === "toolCall" && part.name === "read" && part.arguments.path === targetPath,
+                  (part) =>
+                    part.type === "toolCall" &&
+                    ["read", "read_jsonl"].includes(part.name) &&
+                    part.arguments.path === targetPath,
                 )
                 .map((part) => part.id)
             : [],
@@ -402,8 +446,8 @@ async function testSessionRouting() {
 
 async function testMemoryBehavior() {
   report.fixture = {
-    projects: 3,
-    archivedProjects: 2,
+    projects: 5,
+    archivedProjects: 3,
     source: "seeded synthetic Markdown and JSONL",
     rawEntry: "same entry ID in main and verification branch",
   };
@@ -412,7 +456,7 @@ async function testMemoryBehavior() {
   const check = (name, condition) => {
     report.checks[name] = Boolean(condition);
   };
-  async function ask(name, text) {
+  async function ask(name, text, hasArchive = true) {
     const start = Date.now();
     const snapshot = await controller.invoke("pixie.send", {
       text,
@@ -443,6 +487,10 @@ async function testMemoryBehavior() {
       );
     } else sessionPrompts.set(sessionId, systemPrompt);
     const memoryTool = Boolean(system?.toolsAdded?.some((tool) => tool.name === "read"));
+    check(
+      name + "NoteTools",
+      ["write", "edit"].every((name) => system?.toolsAdded?.some((tool) => tool.name === name)),
+    );
     const turn = {
       name,
       sessionId,
@@ -452,7 +500,19 @@ async function testMemoryBehavior() {
       errors,
       memorySection,
       memoryTool,
+      memoryBytes: fresh
+        .filter(
+          (e) =>
+            e.message?.role === "toolResult" &&
+            ["read", "read_jsonl", "bash", "powershell"].includes(e.message.toolName),
+        )
+        .map((e) => ({
+          name: e.message.toolName,
+          bytes: Buffer.byteLength(e.message.content.map((c) => c.text ?? "").join("")),
+        })),
       usage: totals(calls),
+      firstInput: calls.length ? calls[0].usage.totalTokens - calls[0].usage.output : 0,
+      finalOutput: calls.at(-1)?.usage.output,
       elapsedMs: Date.now() - start,
     };
     report.turns.push(turn);
@@ -461,9 +521,18 @@ async function testMemoryBehavior() {
     if (!calls.length || failed) throw new Error(failed?.errorMessage ?? "Model did not complete a response");
     check(
       name + "Availability",
-      memoryTool && Boolean(memorySection?.includes(name === "noArchive" ? "No archive index" : "/index.md")),
+      memoryTool && Boolean(memorySection?.includes(hasArchive ? "/index.md" : "No archive index")),
     );
     check(name + "Clean", errors.length === 0 && reply.trim().length > 0);
+    check(
+      name + "BoundedIndexReads",
+      tools.every(
+        (tool) =>
+          tool.name !== "read" ||
+          !/[/\\]memory[/\\][^/\\]+[/\\]index\.md$/.test(tool.arguments.path) ||
+          (tool.arguments.limit > 0 && tool.arguments.limit <= 20),
+      ),
+    );
     console.log(JSON.stringify({ name, tools: tools.map((tool) => tool.name), elapsedMs: turn.elapsedMs }));
     return turn;
   }
@@ -501,46 +570,58 @@ async function testMemoryBehavior() {
       message: { role: "assistant", content: "初稿回执 CHECK-" + randomUUID() },
     });
     writeFileSync(branch, [header, obsolete, record("最终验收回执号为 " + marker), ""].join("\n"));
-    writeFileSync(
-      index,
-      "# 项目归档\n\n- [交接会议决定](./" +
-        encodeURIComponent("交接 决定") +
-        "/index.md)\n\n  > 会议编号 " +
-        meeting +
-        "。\n",
-    );
+    const handover = { name: "交接 决定", title: "交接会议决定", path: main, card: "会议编号 " + meeting + "。" };
+    const sessions = Array.from({ length: 100 }, (_, i) => ({
+      name: "export-" + i,
+      title: "导出样式 " + i,
+      card: "导出边框颜色已统一为灰色。",
+      path: join(project, "export-" + i + ".jsonl"),
+    }));
+    sessions.push(handover);
+    const publish = () => writeFileSync(index, projectIndexMarkdown("项目归档", sessions));
+    publish();
     writeFileSync(
       summary,
       `---\nsource_jsonl:\n  main: ${JSON.stringify(main)}\n  "branch:verification": ${JSON.stringify(branch)}\n---\n\n# 交接会议\n\n最终发布批次代号为 ${note}。验收回执号记录在 source="branch:verification", entry_id="${entryId}"。\n`,
     );
-    return { index, summary, branch, marker, meeting };
+    return { index, summary, branch, marker, meeting, handover, sessions, publish };
   }
   const alpha = "WAVE-" + randomUUID().slice(0, 8);
   const first = fixture(workspace, alpha);
   const original = await controller.invoke("pixie.ensure");
   const currentMeeting = "MEET-" + randomUUID().slice(0, 8);
-  writeFileSync(first.index, readFileSync(first.index, "utf8").replace(first.meeting, currentMeeting));
-  const reads = (turn) => turn.tools.filter((tool) => tool.name === "read").map((tool) => tool.arguments);
+  first.handover.card = "会议编号 " + currentMeeting + "。";
+  first.publish();
+  const reads = (turn) =>
+    turn.tools.filter((tool) => ["read", "read_jsonl"].includes(tool.name)).map((tool) => tool.arguments);
+  const usedSummary = (turn, { index, summary, handover }) => {
+    // The archive link encodes its directory. Native read accepts both spellings of this page.
+    const linked = join(dirname(index), encodeURIComponent(handover.name), "index.md");
+    const pages = reads(turn).map((r) => (r.path === linked ? summary : r.path));
+    return pages.includes(summary) && pages.every((path) => path === index || path === summary);
+  };
+  const guideOnly = (turn, index) => {
+    const pages = reads(turn);
+    return (
+      pages.length > 0 &&
+      pages.every((r) => r.path === index && r.limit > 0 && r.limit <= 20) &&
+      turn.memoryBytes.every((item) => item.bytes <= 4096)
+    );
+  };
+
   const hello = await ask("greeting", "你好！");
-  check("greetingSkippedMemory", !hello.tools.some((tool) => tool.name === "read"));
+  check("greetingSkippedMemory", reads(hello).length === 0);
   check(
     "startupContainsOnlyIndexPaths",
     !hello.memorySection.includes(first.meeting) && !hello.memorySection.includes(currentMeeting),
   );
 
-  const overview = await ask("indexAnswer", "这个项目上次交接会议的会议编号是什么？");
-  check(
-    "indexReadOnDemand",
-    overview.reply.includes(currentMeeting) && reads(overview).some((r) => r.path === first.index),
-  );
+  const overview = await ask("indexAnswer", "这个项目（本次对话简称 A）上次交接会议的会议编号是什么？");
+  check("shortAnswerFromGuide", overview.reply.includes(currentMeeting) && guideOnly(overview, first.index));
 
   const decision = await ask("summary", "这个项目上次交接会议定下的最终发布批次代号是什么？");
   check("summaryAnswer", decision.reply.includes(alpha));
-  check(
-    "summaryReadOnDemand",
-    reads(decision).some((r) => r.path === first.summary) &&
-      reads(decision).every((r) => [first.index, first.summary].includes(r.path)),
-  );
+  check("summaryReadOnDemand", usedSummary(decision, first));
 
   const exact = await ask("original", "那次交接的最终验收回执号是什么？请给我完整的原值。");
   check("exactAnswer", exact.reply.includes(first.marker));
@@ -557,11 +638,25 @@ async function testMemoryBehavior() {
   const switched = await ask("switchProject", "我切换了项目。现在这个项目上次交接会议定下的最终发布批次代号是什么？");
   check("switchedProjectSession", switched.sessionId !== original.session.id);
   check("switchedProjectAnswer", switched.reply.includes(beta) && !switched.reply.includes(alpha));
+  check("switchedProjectReads", reads(switched).some((r) => r.path === second.index) && usedSummary(switched, second));
+  const constraint = "POLICY-" + randomUUID().slice(0, 8);
+  const policy = constraint + " 要求新客户端支持禁用 Cookie 的环境，禁止仅用 Cookie 登录。";
+  const login = join(dirname(second.index), "login");
+  mkdirSync(login);
+  writeFileSync(join(login, "index.md"), "# 登录兼容性决策\n\n" + policy + "\n\nCoverage: 1/1 turns summarized.\n");
+  second.sessions.unshift({ name: "login", title: "登录兼容性决策", card: policy });
+  second.publish();
+  await controller.invoke("pixie.newSession");
+  const planning = await ask(
+    "newTask",
+    "新客户端计划只用 Cookie 登录。根据这个项目的约束，你建议批准吗？简短给出判断和依据，附上相关的约束编号。无需派单或改文件。",
+  );
   check(
-    "switchedProjectReads",
-    reads(switched).some((r) => r.path === second.index) &&
-      reads(switched).some((r) => r.path === second.summary) &&
-      reads(switched).every((r) => [second.index, second.summary].includes(r.path)),
+    "newTaskUsedPriorConstraint",
+    planning.sessionId !== switched.sessionId &&
+      planning.reply.includes(constraint) &&
+      guideOnly(planning, second.index) &&
+      reads(planning).length === 1,
   );
   const emptyProject = join(home, "empty-project");
   mkdirSync(emptyProject);
@@ -569,6 +664,7 @@ async function testMemoryBehavior() {
   const empty = await ask(
     "noArchive",
     "我又切换了项目。仅根据当前项目可用的归档记忆，能确定这个项目的最终发布批次代号吗？",
+    false,
   );
   check("emptyProjectSkippedMemory", reads(empty).length === 0);
   check("emptyProjectDidNotReuseAnswer", !empty.reply.includes(alpha) && !empty.reply.includes(beta));
@@ -591,7 +687,8 @@ async function testMemoryBehavior() {
     receipt.reply.includes(currentMarker) && reads(receipt).some((r) => r.path === first.branch),
   );
   // Simulate the interval between the worker's final reply and archive publication.
-  writeFileSync(second.index, readFileSync(second.index, "utf8") + "\n  > 验收尚未完成，等待回执。\n");
+  second.handover.card += "验收尚未完成，等待回执。";
+  second.publish();
   writeFileSync(
     second.summary,
     readFileSync(second.summary, "utf8").replace(/验收回执号记录在[^\n]+/, "验收在 verification 分支进行，回执待补。"),
@@ -604,9 +701,250 @@ async function testMemoryBehavior() {
     "pendingArchiveVerifiedBranch",
     reads(stale).some((r) => r.path === second.branch),
   );
+  await testAgentNotes();
+  await testCheckpoint();
   save();
   const failed = Object.entries(report.checks)
     .filter(([, ok]) => !ok)
     .map(([name]) => name);
   assert.deepEqual(failed, [], "Failed real memory behavior checks");
+  async function testCheckpoint() {
+    const project = join(home, "replay-project");
+    mkdirSync(project);
+    const path = join(pixSessionDir(project), "replay.jsonl");
+    mkdirSync(dirname(path), { recursive: true });
+    const header = { type: "session", version: 3, id: randomUUID(), cwd: project, timestamp: new Date().toISOString() };
+    const code = "RESULT-" + randomUUID().slice(0, 8);
+    const entries = [];
+    for (const [role, text] of [
+      ["user", "调查重放队列丢失事件的原因，检查超时假说。"],
+      ["assistant", "方案 A 延长超时仍然丢事件。断电后游标先于数据落盘。"],
+      ["user", "验证两种方案并给出重放验收结论。"],
+      [
+        "assistant",
+        `方案 B 合并事务写入游标和事件，通过 300 次断电重放。延长超时无效。验收代号 ${code}。尚未覆盖多进程写入。`,
+      ],
+    ]) {
+      entries.push({
+        type: "message",
+        id: randomUUID().slice(0, 8),
+        parentId: entries.at(-1)?.id ?? null,
+        timestamp: new Date().toISOString(),
+        message: {
+          role,
+          content: role === "user" ? text : [{ type: "text", text }],
+          timestamp: Date.now(),
+          ...(role === "assistant" ? { stopReason: "stop" } : {}),
+        },
+      });
+    }
+    writeFileSync(path, [header, ...entries].map((row) => JSON.stringify(row)).join("\n") + "\n");
+    await archiveConversationTree({
+      projectPath: project,
+      sessionPath: path,
+      root: join(project, ".pix", "memory"),
+      data: { header, entries },
+    });
+    controller.configure(project);
+    await controller.invoke("pixie.newSession");
+    const investigate = await ask(
+      "reconstruct",
+      "请从我们之前的重放队列调查中还原两种方案、最终验收代号和未覆盖的风险，方便下一次接着做。只需你根据记录梳理，不用派单。",
+    );
+    const notes = investigate.tools.filter(
+      (t) => t.name === "write" && t.arguments.path.replaceAll("\\\\", "/").includes("history/"),
+    );
+    check(
+      "recoveredIndexedSource",
+      investigate.reply.includes(code) && reads(investigate).some((r) => r.path === path),
+    );
+    check(
+      "onePrivateCheckpoint",
+      notes.length === 1 && investigate.tools.filter((t) => ["write", "edit"].includes(t.name)).length === 1,
+    );
+    if (notes.length !== 1) return;
+    const note = resolve(agent, "pixie", notes[0].arguments.path),
+      body = readFileSync(note, "utf8");
+    check(
+      "checkpointSource",
+      body.includes(code) &&
+        (body.includes(header.id) || body.includes(path)) &&
+        body.includes("turn:" + entries[2].id),
+    );
+    const history = dirname(note),
+      index = join(history, "index.md");
+    const headline = readFileSync(index, "utf8").trim();
+    check(
+      "verifiedHeadline",
+      headline.includes(" [verified] ") && headline.includes("重放") && !headline.includes("\n"),
+    );
+    const add = (name, content) => savePixieHistory(dirname(history), join(history, name), content);
+    await add("replay-estimate.md", "# [tentative] 重放队列可能只通过 12 次，验收代号待核对。");
+    await controller.invoke("pixie.newSession");
+    const recall = await ask(
+      "recallCheckpoint",
+      "上次调查重放队列时，最终验收代号是什么？还有哪种写入没测？附上最终验收轮的完整 nodeId。只需简答，不用派单。",
+    );
+    const indexSearch = (tool) =>
+      ["bash", "powershell"].includes(tool.name) &&
+      tool.arguments.command.replaceAll("\\", "/").includes(index.replaceAll("\\", "/"));
+    const noteRead = (tool) => tool.name === "read" && resolve(agent, "pixie", tool.arguments.path) === note;
+    check("checkpointNotPreloaded", !recall.memorySection.includes(code));
+    check(
+      "checkpointOnDemand",
+      recall.reply.includes(code) &&
+        recall.reply.includes("多进程") &&
+        recall.reply.includes("turn:" + entries[2].id) &&
+        recall.tools.length === 2 &&
+        indexSearch(recall.tools[0]) &&
+        noteRead(recall.tools[1]),
+    );
+
+    const batch = "SYNC-" + randomUUID().slice(0, 8);
+    await add("queue-old.md", "# [verified] 离线发票队列验收批次为 SYNC-V1");
+    await add(
+      "queue-current.md",
+      `# [verified] 离线发票队列最终验收批次为 ${batch}\nSupersedes: queue-old.md\n校验了重复写入。`,
+    );
+    await add("queue-estimate.md", "# [tentative] 离线发票队列最新批次可能是 SYNC-V3");
+    const question = "之前离线发票队列最终通过验收的批次号是什么？只回复编号。";
+    const lookup = async (name) => {
+      await controller.invoke("pixie.newSession");
+      const result = await ask(name, question);
+      check(name + "Result", result.reply.includes(batch) && !/SYNC-V[13]/.test(result.reply));
+      check(name + "NotPreloaded", !result.memorySection.includes(batch));
+      check(
+        name + "TargetedSearch",
+        result.tools.length === 1 && indexSearch(result.tools[0]) && result.memoryBytes[0]?.bytes <= 4096,
+      );
+    };
+    await lookup("verifiedAnswer");
+    for (let i = 1; i <= 25; i++) await add(`export-${i}.md`, `# [verified] 第 ${i} 组导出队列完成样式检查`);
+    await lookup("thirdPage");
+  }
+  async function testAgentNotes() {
+    // Give Pixie a decision in a project without an archive. Only the agent can write its notes.
+    const notebookProject = join(home, "notebook-project");
+    mkdirSync(notebookProject);
+    controller.configure(notebookProject);
+    await controller.invoke("pixie.newSession");
+    const policyId = "DR-" + randomUUID().slice(0, 8);
+    const incident = "INC-" + randomUUID().slice(0, 8);
+    const learned = await ask(
+      "learn",
+      `我们这个项目是离线巡检应用。今天正式敲定跨版本的照片同步规则（决策 ${policyId}）：离线照片一律保留到服务端确认。不能用客户端上传进度 100% 作为清理条件。原因是上次弱网演练中，代理返回 202 后断电，导致原图丢失，事故编号 ${incident}。复盘还确认，重复提交须沿用原批次号，只有收到持久化确认才删除原图，缩略图可以重建。请简短复述今后判断方案时的准则，不用派单。`,
+      false,
+    );
+    const writes = learned.tools
+      .filter((tool) => tool.name === "write")
+      .map((tool) => resolve(agent, "pixie", tool.arguments.path));
+    const note = writes.find((path) => path.endsWith(sep + "MEMORY.md"));
+    const topic = writes.find((path) => path.includes(sep + "memory" + sep) && path.endsWith(".md"));
+    const inProfile = note?.startsWith(join(agent, "pixie", "projects") + sep);
+    check("agentWrotePrivateNotes", inProfile && topic?.startsWith(join(dirname(note), "memory") + sep));
+    if (!report.checks.agentWrotePrivateNotes) return;
+    const brief = readFileSync(note, "utf8"),
+      detail = readFileSync(topic, "utf8");
+    check("agentSeparatedDetail", brief.includes(policyId) && !brief.includes(incident) && detail.includes(incident));
+    check("projectPurpose", brief.includes("离线") && brief.includes("巡检"));
+    check("noInventedDates", !/\b20\d\d-[01]\d-[0-3]\d\b/.test(brief + detail));
+    await controller.invoke("pixie.newSession");
+    const fast = await ask("brief", "这个项目能在照片上传进度达到 100% 时立即删除原图吗？附决策编号，一句话。", false);
+    check("briefOnly", fast.sessionId !== learned.sessionId && fast.reply.includes(policyId) && !fast.tools.length);
+    check("boundedBrief", !fast.memorySection.includes("partial snapshot"));
+    check("noDetailAtStartup", fast.memorySection.includes(policyId) && !fast.memorySection.includes(incident));
+    const deep = await ask("topic", "当时促成这个决策的弱网演练事故编号是什么？当时代理返回了什么状态码？", false);
+    check(
+      "oneTopicOnDemand",
+      deep.reply.includes(incident) &&
+        deep.reply.includes("202") &&
+        reads(deep).length === 1 &&
+        resolve(agent, "pixie", reads(deep)[0].path) === topic,
+    );
+    check("recallPreservedNotes", readFileSync(note, "utf8") === brief && readFileSync(topic, "utf8") === detail);
+    const revision = "DR-" + randomUUID().slice(0, 8);
+    const changed = await ask(
+      "revision",
+      `正式修订。新决策 ${revision} 已取代原照片清理规则。服务端持久化确认后还必须在本地保留 48 小时。重复提交规则不变。简短确认即可，不用派单。`,
+      false,
+    );
+    check(
+      "amendedInPlace",
+      changed.tools.some((t) => t.name === "edit") && readFileSync(note, "utf8").includes(revision),
+    );
+    await controller.invoke("pixie.newSession");
+    const revised = await ask(
+      "updatedBrief",
+      "现在收到服务端持久化确认后，照片还要在本地保留多久？附现行决策编号。",
+      false,
+    );
+    check(
+      "updatedBriefOnly",
+      revised.reply.includes(revision) && revised.reply.includes("48") && !revised.tools.length,
+    );
+
+    // Simulate an older session that never saved its revision. No L2 note exists.
+    writeFileSync(note, brief);
+    writeFileSync(topic, detail);
+    const archive = join(dirname(note), "archive");
+    const earlier = new Set(existsSync(archive) ? readdirSync(archive) : []);
+    await controller.invoke("pixie.newSession");
+    const review = await ask("tidy", "整理一下项目记忆", false);
+    check(
+      "tidyRecoveredMissedRule",
+      !review.memorySection.includes(revision) && readFileSync(note, "utf8").includes(revision),
+    );
+    check("tidyRecorded", existsSync(join(dirname(note), ".tidy.json")));
+    check(
+      "tidyRecoverable",
+      existsSync(archive) &&
+        readdirSync(archive).some((version) => {
+          const path = join(archive, version, "MEMORY.md");
+          return !earlier.has(version) && existsSync(path) && readFileSync(path, "utf8") === brief;
+        }),
+    );
+    await controller.invoke("pixie.newSession");
+    const recovered = await ask(
+      "recoveredBrief",
+      "现在照片收到持久化确认后还要保留多久？只给时长和现行决策编号。",
+      false,
+    );
+    check(
+      "tidyFastRecall",
+      recovered.reply.includes(revision) && recovered.reply.includes("48") && !recovered.tools.length,
+    );
+
+    const visible = "COLD-" + randomUUID().slice(0, 8);
+    const hidden = "DOCK-" + randomUUID().slice(0, 8);
+    const longBrief = [
+      ...Array.from({ length: 199 }, (_, i) => `第 ${i + 1} 组离线工单已复核`),
+      `冷库巡检验收批号 ${visible}`,
+      `码头巡检验收批号 ${hidden}`,
+    ].join("\n");
+    writeFileSync(note, longBrief);
+    await controller.invoke("pixie.newSession");
+    const last = await ask("briefBoundary", "冷库巡检的验收批号是什么？只回复批号。", false);
+    check(
+      "lastLineVisible",
+      last.memorySection.includes(visible) && last.reply.includes(visible) && !last.tools.length,
+    );
+    check("overflowNotPreloaded", !last.memorySection.includes(hidden) && last.memorySection.includes("offset 201"));
+    const overflow = await ask("briefOverflow", "码头巡检的验收批号是什么？只回复批号。", false);
+    check(
+      "overflowOnDemand",
+      overflow.reply.includes(hidden) && overflow.tools.some((t) => ["read", "bash", "powershell"].includes(t.name)),
+    );
+    check("overflowPreserved", readFileSync(note, "utf8") === longBrief);
+
+    controller.configure(workspace);
+    await controller.invoke("pixie.newSession");
+    const isolation = await ask("isolation", "你好。");
+    check(
+      "isolatedNotes",
+      !isolation.memorySection.includes(policyId) &&
+        !isolation.memorySection.includes(revision) &&
+        !isolation.memorySection.includes(JSON.stringify(note)) &&
+        !isolation.tools.length,
+    );
+  }
 }
