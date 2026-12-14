@@ -74,29 +74,44 @@ Starting a conversation does not run a model to backfill older sessions.
 #### Reviewing and restoring project memory
 
 In a local project, send `整理一下项目记忆` or `tidy project memory` as a
-standalone request. Pixie reviews the next batch in that conversation.
-There is no scheduled model call. Ordinary turns do not scan old chats.
+standalone request. Send `继续整理项目记忆` to review the next batch.
+There is no scheduled model call. Ordinary turns do not scan other chats.
 
 PiX supplies up to 12 new verified checkpoint titles and excerpts from
 up to 20 matching local Pixie conversations, including chats without a
 checkpoint. It considers recently modified conversations first. Up to 50
-user messages share a budget of 40,000 characters (Unicode code points)
-per batch. If the next message doesn't fit, PiX leaves it for the next
-batch. A message longer than 40,000 characters gets its own batch.
-PiX includes only the last 40,000 characters, marks the excerpt as
-truncated and advances past the message after a successful review.
+user messages share 40,000 Unicode code points per batch. A message that
+doesn't fit waits for the next batch. A message longer than 40,000 gets
+its own batch. Pixie sees the first 4,000 and last 36,000 characters as
+separate fields, with the size of the gap. The middle is skipped after
+a successful review. Pixie checks the opening for retired or quoted
+material and needs independent support to promote a partial rule to the
+brief.
 
-The selected model sees this material during the review.
-PiX excludes assistant messages, tool results and attachments from
-the excerpts. It filters common secret patterns and read-only requests,
-and stops at an explicit memory opt-out. Records larger than 1 MiB are
-skipped. Review data is temporary. Decisions Pixie saves and the reply it
-sends can persist.
+PiX screens the full conversation for a session opt-out before selecting
+excerpts, even when the withdrawal falls beyond the current budget.
+It recognizes explicit requests such as `不要记住本次会话`. A read-only
+request or single-message exclusion applies to that turn. These checks
+use Chinese and English patterns and may miss other phrasing. When a
+withdrawn session is cited in an existing note, Pixie is asked to remove
+claims supported only by that source and preserve independent evidence.
+This cannot reliably identify uncited facts or erase transcripts, archived
+versions or snapshots in previously opened conversations.
 
-When more remains, repeat the request to continue. After a successful
-review, `.tidy.json` stores positions in append-only conversations and
-reviewed checkpoint names. An interruption, failed tool call or missing
-completion acknowledgement leaves the batch eligible for another review.
+Only the screened excerpts enter the review as chat history. PiX omits
+assistant replies, tool outputs and images and filters common secret
+patterns. It strips base64 attachment data while reading so a large image
+does not hide a privacy request. An unreadable potential user record or
+one still over 1 MiB after stripping holds that chat out of review.
+The selected model sees the review data for this turn. Saved notes and
+the reply can persist.
+
+`.tidy.json` keeps separate positions for privacy checks and confirmed
+reviews of append-only transcripts, plus reviewed checkpoint names.
+A successful retry of a write to the same file resolves that failure.
+A different file's success cannot clear it. Unresolved errors, interruptions
+and missing acknowledgements leave the batch available for retry.
+A progress conflict prompts a visible warning.
 
 PiX checks private note changes against the version Pixie read. Concurrent
 changes require a fresh read. Before an existing note changes, PiX saves

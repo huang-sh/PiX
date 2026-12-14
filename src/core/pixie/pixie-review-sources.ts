@@ -3,44 +3,26 @@ import { constants, lstatSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { matchesSessionCwd } from "../paths.js";
 import { pixieSessionFiles } from "./pixie-session-files.js";
+import { entries } from "./pixie-review-entries.js";
+import { isTidyRequest, memoryOptOut } from "./pixie-memory-intent.js";
 
 const REVIEW_TEXT_CHARS = 40_000;
+const OPENING_CHARS = 4_000;
 
-type ReviewRow = { sessionId: string; entryId: string; text: string; timestamp?: string; truncated?: boolean };
+type ReviewRow = {
+  sessionId: string;
+  entryId: string;
+  text: string;
+  timestamp?: string;
+  truncated?: true;
+  tail?: string;
+  omittedChars?: number;
+};
+
+export type Screening = Record<string, number | "private">;
 
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-}
-
-// Count bytes on disk, including CRLF. An unterminated tail belongs to the next review.
-async function* entries(file: FileHandle, start: number, size: number) {
-  const buffer = Buffer.allocUnsafe(64 * 1024);
-  let parts: Buffer[] = [];
-  let length = 0;
-  for (let at = start; at < size;) {
-    const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, size - at), at);
-    if (!bytesRead) return;
-    const chunk = buffer.subarray(0, bytesRead);
-    for (let i = 0; i < bytesRead;) {
-      const newline = chunk.indexOf(10, i);
-      const end = newline < 0 ? bytesRead : newline;
-      length += end - i;
-      // Bound even a single tool result or base64 attachment.
-      if (length <= 1024 * 1024) parts.push(Buffer.from(chunk.subarray(i, end)));
-      if (newline < 0) break;
-      let entry;
-      try {
-        if (length <= 1024 * 1024) entry = record(JSON.parse(Buffer.concat(parts).toString()));
-      } catch {
-        // A malformed complete line must not block subsequent messages.
-      }
-      parts = [];
-      length = 0;
-      i = newline + 1;
-      yield { entry, end: at + i };
-    }
-    at += bytesRead;
-  }
 }
 
 function systemSections(entry: Record<string, unknown> | undefined) {
@@ -55,7 +37,8 @@ function sameProject(sections: Record<string, unknown>, project: string) {
 
 async function source(file: FileHandle, project: string, size: number) {
   let sessionId: string | undefined;
-  for await (const { entry, end } of entries(file, 0, size)) {
+  for await (const { entry, end, unsafe } of entries(file, 0, size)) {
+    if (unsafe) return;
     if (!sessionId) {
       if (!entry) continue;
       if (entry.type !== "session" || typeof entry.id !== "string" || !entry.id || entry.id.length > 128) return;
@@ -67,23 +50,14 @@ async function source(file: FileHandle, project: string, size: number) {
   }
 }
 
-const optOut =
-  /\b(?:do not|don['’]?t|never)\s+(?:remember|save|store|retain|record|memorize|write to memory|update memory)\b|(?:不要|别|不许|不用|无需|禁止)(?:再)?(?:记|存|保存|写入|更新记忆)/i;
-const readOnly = /\bread[- ]?only\b|只读/i;
 const secret =
   /(?:password|passwd|token|secret|api[-_ ]?key|authorization|密码|密钥|令牌)["']?\s*(?:[:=：]|\bis\b|是)|\b(?:bearer\s+\S+|sk-[\w-]{8,}|gh[pousr]_\w+|github_pat_\w+|AKIA[A-Z0-9]{16})|-----BEGIN [\w ]*PRIVATE KEY-----/i;
-export function isTidyRequest(prompt: string) {
-  return /^(?:(?:请|麻烦)?(?:帮我)?(?:深度)?整理(?:一下|下)?(?:当前|这个)?(?:项目)?(?:的)?(?:记忆|memory)|(?:please )?tidy(?: up)? (?:the )?(?:project )?memory|memory tidy[- ]?up)[。.!！]?$/iu.test(
-    prompt.trim(),
-  );
-}
 
-function excerpt(entry: Record<string, unknown> | undefined) {
-  if (entry?.type !== "message" || typeof entry.id !== "string" || !entry.id || entry.id.length > 128) return;
-  const message = record(entry.message);
+export function userText(entry: { type?: unknown; message?: unknown } | undefined) {
+  const message = entry?.type === "message" ? record(entry.message) : undefined;
   if (message?.role !== "user") return;
   const content = message.content;
-  const text = (
+  return (
     typeof content === "string"
       ? content
       : Array.isArray(content)
@@ -95,20 +69,49 @@ function excerpt(entry: Record<string, unknown> | undefined) {
             .join("\n")
         : ""
   ).trim();
-  if (optOut.test(text)) return "private";
-  if (!text || readOnly.test(text) || secret.test(text) || isTidyRequest(text)) return;
-  return {
-    entryId: entry.id,
-    text,
-    ...(typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp))
-      ? { timestamp: new Date(entry.timestamp).toISOString() }
-      : {}),
-  };
 }
 
-export async function reviewSources(workspace: string, project: string, previous: Record<string, number>) {
+// Authorization can follow the facts it withdraws, even in a later batch.
+// Only append-only bytes up to a complete record can be reused across runs.
+async function screen(file: FileHandle, start: number, size: number) {
+  let through = start;
+  for await (const { entry, end, unsafe } of entries(file, start, size)) {
+    if (unsafe) return;
+    const text = userText(entry);
+    if (text && memoryOptOut(text) === "session") return "private" as const;
+    through = end;
+  }
+  return through;
+}
+
+function excerpt(entry: Record<string, unknown> | undefined, sessionId: string) {
+  if (typeof entry?.id !== "string" || !entry.id || entry.id.length > 128) return;
+  const text = userText(entry);
+  if (!text || memoryOptOut(text) || secret.test(text) || isTidyRequest(text)) return;
+  const chars = Array.from(text);
+  const row: ReviewRow = { sessionId, entryId: entry.id, text };
+  if (typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp)))
+    row.timestamp = new Date(entry.timestamp).toISOString();
+  if (chars.length > REVIEW_TEXT_CHARS) {
+    row.text = chars.slice(0, OPENING_CHARS).join("");
+    row.tail = chars.slice(OPENING_CHARS - REVIEW_TEXT_CHARS).join("");
+    row.truncated = true;
+    row.omittedChars = chars.length - REVIEW_TEXT_CHARS;
+  }
+  return { row, cost: Math.min(chars.length, REVIEW_TEXT_CHARS) };
+}
+
+export async function reviewSources(
+  workspace: string,
+  project: string,
+  previous: Record<string, number>,
+  screened: Screening = {},
+) {
   const positions = { ...previous };
+  const checked = { ...screened };
   const rows: ReviewRow[] = [];
+  const withdrawn: string[] = [];
+  const result = { rows, positions, checked, withdrawn, unavailable: 0, more: false };
   let chats = 0,
     remaining = REVIEW_TEXT_CHARS;
   const chatsByRecency = Array.from(pixieSessionFiles(workspace), (path) => ({
@@ -126,33 +129,46 @@ export async function reviewSources(workspace: string, project: string, previous
       const key = createHash("sha256")
         .update(JSON.stringify([stat.dev, stat.ino, stat.birthtimeMs, chat.sessionId]))
         .digest("hex");
+      const last = checked[key];
+      if (last === "private") continue;
+      const from = last !== undefined && last >= chat.end && last <= stat.size ? last : chat.end;
+      const through = from === stat.size ? from : await screen(file, from, stat.size);
+      if (through === undefined) {
+        result.unavailable++;
+        continue;
+      }
+      checked[key] = through;
+      if (through === "private") {
+        withdrawn.push(chat.sessionId);
+        continue;
+      }
       const saved = previous[key] ?? 0;
-      const start = saved >= chat.end && saved <= stat.size ? saved : chat.end;
+      const start = saved >= chat.end && saved <= through ? saved : chat.end;
       positions[key] = start;
       const count = rows.length;
-      for await (const { entry, end } of entries(file, start, stat.size)) {
+      for await (const { entry, end, unsafe } of entries(file, start, through)) {
+        if (unsafe) throw new Error("Transcript changed during review");
         const sections = systemSections(entry);
         if (sections && ("cwd" in sections || "project_host" in sections) && !sameProject(sections, project)) break;
-        const row = excerpt(entry);
-        // Revisit an opt-out before any future append. A new chat starts fresh.
-        if (row === "private") break;
-        if (row) {
+        const item = excerpt(entry, chat.sessionId);
+        if (item) {
           if (rows.length === count) chats++;
-          const chars = Array.from(row.text);
-          const cost = Math.min(chars.length, REVIEW_TEXT_CHARS);
-          if (cost > remaining || chats > 20 || rows.length >= 50) return { rows, positions, more: true };
-          remaining -= cost;
-          rows.push(
-            chars.length > REVIEW_TEXT_CHARS
-              ? { sessionId: chat.sessionId, ...row, text: chars.slice(-REVIEW_TEXT_CHARS).join(""), truncated: true }
-              : { sessionId: chat.sessionId, ...row },
-          );
+          if (item.cost > remaining || chats > 20 || rows.length >= 50) {
+            result.more = true;
+            break;
+          }
+          remaining -= item.cost;
+          rows.push(item.row);
         }
         positions[key] = end;
       }
+      const after = await file.stat();
+      if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
+        throw new Error("Transcript changed during review");
+      if (result.more) break;
     } finally {
       await file.close();
     }
   }
-  return { rows, positions, more: false };
+  return result;
 }

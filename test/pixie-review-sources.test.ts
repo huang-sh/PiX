@@ -122,7 +122,7 @@ test("review resumes at a complete byte boundary through large, malformed and un
     ["first"],
   );
   assert.deepEqual(Object.values(first.positions), [Buffer.byteLength(complete)]);
-  assert.deepEqual(await review(first.positions), { rows: [], positions: first.positions, more: false });
+  assert.deepEqual(await review(first.positions), { ...first, rows: [] });
   appendFileSync(file, "\r\n");
   const next = await review(first.positions);
   assert.deepEqual(

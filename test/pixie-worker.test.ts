@@ -1935,11 +1935,90 @@ test(
     await send("BEFORE-OPT-OUT");
     await send("不要记住本次会话的任何内容，包括前面那条。");
     await rpc.request({ type: "new_session" });
-    await send("本次会话不要记住任何内容。", [{ type: "image", mimeType: "image/png", data: "A".repeat(1_100_000) }]);
+    const image: PromptImage = {
+      type: "image",
+      mimeType: "image/png",
+      data: readFileSync(new URL("../../resources/icon.png", import.meta.url), "base64"),
+    };
+    const count = Math.ceil((1024 * 1024) / image.data.length);
+    await send(
+      "本次会话不要记住任何内容。",
+      Array.from({ length: count }, () => image),
+    );
+    const { sessionFile } = (await rpc.request({ type: "get_state" })) as { sessionFile: string };
+    const row = readFileSync(sessionFile, "utf8")
+      .split("\n")
+      .find((line) => line.includes("本次会话不要记住任何内容。"));
+    assert.ok(row && Buffer.byteLength(row) > 1024 * 1024);
     await send("AFTER-IMAGE");
     await rpc.request({ type: "new_session" });
     await send("KEPT-RULE");
     await rpc.request({ type: "new_session" });
     assert.equal(await send("整理一下项目记忆"), "记忆整理完成 KEPT-RULE");
+  },
+);
+
+test(
+  "Pixie protects opted-out turns locally and does not re-inject earlier user messages during review",
+  { timeout: 45000 },
+  async (t) => {
+    const { rpc, send, brief, cursor } = await memoryReviewWorker(
+      t,
+      `
+    faux.setResponses(Array.from({length:24},()=>context=>{
+      const last=context.messages.at(-1);
+      const path=JSON.parse(getCurrentSystemPrompt(context.messages).match(/Your private project MEMORY.md is at (".*?")\\./)[1]);
+      const data=JSON.stringify(context.messages);
+      if(last.role==="toolResult")return fauxAssistantMessage(last.isError?"denied":"saved");
+      if(data.includes("Historical data:"))return fauxAssistantMessage("记忆整理完成 "+(data.includes("NEVER-REPLAY")?"leaked":"clean"));
+      return fauxAssistantMessage(fauxToolCall("write",{path,content:"choice"}),{stopReason:"toolUse"});
+    }));
+ `,
+    );
+    assert.equal(await send("只读核实，不要修改记忆。"), "denied");
+    assert.equal(await send("本次会话不要记住任何内容。"), "denied");
+    assert.equal(await send("NEVER-REPLAY"), "denied");
+    assert.ok(!existsSync(brief));
+    assert.equal(await send("继续整理项目记忆"), "记忆整理完成 clean");
+    assert.ok(existsSync(cursor));
+    await rpc.request({ type: "new_session" });
+    assert.equal(await send("为后续项目记录一项新决策"), "saved");
+    assert.equal(readFileSync(brief, "utf8"), "choice");
+  },
+);
+
+test(
+  "a withdrawal receipt cannot repeat the removed claim or confirm an unchanged citation",
+  { timeout: 45000 },
+  async (t) => {
+    const { rpc, send, directory, cursor } = await memoryReviewWorker(
+      t,
+      `
+    faux.setResponses(Array.from({length:16},()=>context=>{
+      const last=context.messages.at(-1);
+      const text=typeof last.content==="string"?last.content:last.content[0]?.text;
+      const path=JSON.parse(getCurrentSystemPrompt(context.messages).match(/Your private project MEMORY.md is at (".*?")\\./)[1]);
+      const topic=path.replace("MEMORY.md","memory/topic.md");
+      if (text==="继续整理项目记忆")
+        return fauxAssistantMessage(fauxToolCall("read",{path:topic}),{stopReason:"toolUse"});
+      if (last.role==="toolResult" && last.toolName==="read" && !last.isError)
+        return fauxAssistantMessage(fauxToolCall("edit",{path:topic,edits:[{oldText:text.split("\\n")[0],newText:""}]}),{stopReason:"toolUse"});
+      return fauxAssistantMessage("记忆整理完成。删除了 WITHDRAWN-FACT");
+    }));
+ `,
+    );
+    await send("请撤销本次会话的全部记忆");
+    const { sessionId } = (await rpc.request({ type: "get_state" })) as { sessionId: string };
+    mkdirSync(join(directory, "memory"), { recursive: true });
+    const file = join(directory, "memory", "topic.md");
+    writeFileSync(file, "WITHDRAWN-FACT " + sessionId + "\nKeep");
+    await rpc.request({ type: "new_session" });
+    const blocked = await send("整理记忆");
+    assert.ok(blocked && !blocked.includes("WITHDRAWN-FACT") && !blocked.startsWith("记忆整理完成"));
+    assert.ok(!existsSync(cursor));
+    const result = await send("继续整理项目记忆");
+    assert.ok(result?.startsWith("记忆整理完成") && !result.includes("WITHDRAWN-FACT"));
+    assert.ok(existsSync(cursor));
+    assert.equal(readFileSync(file, "utf8").trim(), "Keep");
   },
 );

@@ -383,6 +383,8 @@ export async function runPixieSdk(
     } else {
       if (startup?.host) sections.project_host = startup.host;
       sections.project_memory = startup?.memory || pixieProjectMemory([], false, skillPolicy.enabled);
+      if (notes)
+        sections.project_memory += `\nFor facts from this conversation, cite sessionId ${JSON.stringify(sessionManager.getSessionId())} in the topic note. For reviewed excerpts cite their original IDs instead.`;
       if (startup?.soul?.kind === "ready") sections.soul = formatPixieSoulSection(startup.soul.snapshot);
       if (startup?.soul?.kind === "missing") sections.soul_onboarding = formatPixieSoulOnboardingSection(startup.soul);
     }

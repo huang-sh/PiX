@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { pixieNotesDirectory } from "../src/core/pixie/pixie-notes.js";
 import { prepareTidyUp } from "../src/core/pixie/pixie-tidy.js";
-import { isTidyRequest } from "../src/core/pixie/pixie-review-sources.js";
+import { isTidyRequest } from "../src/core/pixie/pixie-memory-intent.js";
 
 test("only an explicit standalone request starts a project review", () => {
   for (const text of ["请帮我整理一下项目记忆。", "整理记忆", "tidy up project memory", "Memory Tidy-up"])
@@ -91,6 +91,9 @@ test("a newly appended withdrawal overrides a previously screened backlog and le
   assert.doesNotMatch(next.prompt, /WITHDRAWN-DATA|independent source|Rule A/);
   assert.ok(next.prompt.includes("rule.md"));
   assert.ok(!next.prompt.includes("other.md"));
+  assert.equal(next.confirmWithdrawal?.(), false);
+  writeFileSync(join(directory, "memory", "rule.md"), "An independent rule remains.\n");
+  assert.equal(next.confirmWithdrawal?.(), true);
   await next.commit();
   lines.push(row("new", "STILL-PRIVATE"));
   save();
