@@ -68,7 +68,7 @@ export const en = {
     configureProviderNamed: "Configure {name}",
     cyclingAllActive: "All chat models are included.",
     cyclingNoneActive: "No models are included.",
-    scopeBadges: { app: "App", global: "Global", project: "Project" },
+    scopeBadges: { app: "App", builtin: "Built-in", global: "Global", project: "Project" },
     pixieDescription: "Let Pixie help plan tasks, delegate work and follow through on results.",
     pixieOpen: "Open",
     pixiePromptCustomized: "Customized",
@@ -601,12 +601,12 @@ export const en = {
       sessionDirDesc:
         "New sessions use ~/.pix/agent/sessions, grouped by project, when empty. Existing project .pi/sessions remain visible. Relative paths resolve from the project directory.",
       autoCompaction: "Automatic compaction",
-      conversationArchiveModel: "Summary model",
+      conversationArchiveModel: "Manual summary model",
       conversationArchiveModelDesc:
-        "Choose a separate model for session summaries, or follow the session model. Applies to new or changed content on this host; existing summaries are preserved.",
-      conversationArchive: "Conversation tree summaries",
+        "Choose a model for Refresh conversation summaries or use the session model. Unchanged summaries are reused.",
+      conversationArchive: "Conversation index and manual summaries",
       conversationArchiveDesc:
-        "Summarize key branches automatically in the background. Applies immediately to open sessions on this host; turning it off cancels summaries without stopping agents or deleting existing files.",
+        "PiX indexes branches automatically without calling a model. Refresh conversation summaries uses a model on demand. Turning this off cancels both operations and keeps existing files.",
       reserveTokens: "Reserve tokens",
       keepRecentTokens: "Keep recent tokens",
       branchSummaryReserve: "Branch summary reserve",
@@ -754,7 +754,7 @@ export const zhCN: typeof en = {
     configureProviderNamed: "配置 {name}",
     cyclingAllActive: "所有对话模型均参与轮换。",
     cyclingNoneActive: "暂无模型参与轮换。",
-    scopeBadges: { app: "应用", global: "全局", project: "当前项目" },
+    scopeBadges: { app: "应用", builtin: "内置", global: "全局", project: "当前项目" },
     pixieDescription: "让精灵协助拆解任务、委派执行并跟进结果。",
     pixieOpen: "打开",
     pixiePromptCustomized: "已自定义",
@@ -1261,12 +1261,11 @@ export const zhCN: typeof en = {
       sessionDirDesc:
         "留空时新会话保存在 ~/.pix/agent/sessions 下，按项目分目录。项目中原有的 .pi/sessions 会话仍会显示。相对路径以项目目录为基准。",
       autoCompaction: "自动压缩",
-      conversationArchiveModel: "摘要模型",
-      conversationArchiveModelDesc:
-        "为会话摘要选择独立模型，或跟随会话模型。仅用于当前主机新增或内容变化的摘要，已有摘要保持不变。",
-      conversationArchive: "会话树摘要",
+      conversationArchiveModel: "手动摘要模型",
+      conversationArchiveModelDesc: "为“刷新会话树摘要”选择独立模型，或跟随会话模型。内容未变化时复用已有摘要。",
+      conversationArchive: "会话索引与手动摘要",
       conversationArchiveDesc:
-        "在后台自动总结关键分支。立即应用于当前主机已打开的会话；关闭会取消摘要任务，不停止 agent，也不删除已有摘要文件。",
+        "PiX 自动建立分支索引，不调用模型。手动点击“刷新会话树摘要”时才使用模型。关闭后立即停止这两项操作，保留已有文件。",
       reserveTokens: "预留 token 数",
       keepRecentTokens: "保留最近 token 数",
       branchSummaryReserve: "分支摘要预留",

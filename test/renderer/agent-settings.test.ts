@@ -135,14 +135,14 @@ it.each(["no session", "idle", "streaming"])(
             if (input.action === "getSkills")
               return [
                 {
-                  name: "sample-style",
                   path: "/skills/sample-style/SKILL.md",
-                  description: "Style",
-                  source: "user",
+                  name: "sample-style",
+                  description: "Sample output style.",
+                  source: "local",
                   scope: "user",
+                  disableModelInvocation: false,
                   editable: true,
                   outputStyle: true,
-                  disableModelInvocation: false,
                 },
               ];
             if (input.action === "reload") {

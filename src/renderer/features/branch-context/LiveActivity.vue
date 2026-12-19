@@ -15,10 +15,12 @@ import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
 import MessageImages from "../../components/MessageImages.vue";
 import CopyButton from "../../components/CopyButton.vue";
 import ToolDuration from "./ToolDuration.vue";
+import type { WorkspaceFileSource } from "../../stores/workspace";
 
 const props = defineProps<{
   activity: AgentActivity;
   viewKey: string;
+  source?: WorkspaceFileSource;
   errorText: (message: { errorMessage?: string }) => string;
 }>();
 const emit = defineEmits<{ change: [] }>();
@@ -91,7 +93,9 @@ watch(
               <MarkdownRenderer
                 :content="item.status === 'running' ? liveText(item.text) : item.text"
                 :custom-id="`${viewKey}:${item.id}`"
-                :streaming="item.status === 'running'" />
+                :streaming="item.status === 'running'"
+                :source="source"
+                require-source />
               <MessageFooter class="gap-1 px-0"><CopyButton :text="item.text" /></MessageFooter></MessageContent
           ></Message>
           <Alert v-if="item.kind === 'assistant' && item.status === 'error'" variant="destructive">

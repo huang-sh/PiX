@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node-pty";
-import { createConnection } from "node:net";
 import {
   chmodSync,
   existsSync,
@@ -23,8 +22,7 @@ const provider = process.env.PIX_REAL_PROVIDER,
   model = process.env.PIX_REAL_MODEL;
 if (!provider || !model) throw new Error("Set PIX_REAL_PROVIDER and PIX_REAL_MODEL to opt in to paid model calls");
 const source = process.env.PIX_REAL_AGENT_DIR ?? join(homedir(), ".pix/agent");
-// Keep macOS Unix socket paths below sockaddr_un's limit.
-const home = mkdtempSync(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "pix-tui-real-"));
+const home = mkdtempSync(join(tmpdir(), "pix-tui-real-"));
 chmodSync(home, 0o700);
 const agent = join(home, ".pix/agent"),
   cwd = join(home, "workspace");
@@ -204,18 +202,5 @@ try {
   try {
     process.kill(JSON.parse(readFileSync(join(home, ".pix/run/host.json"), "utf8")).pid, "SIGTERM");
   } catch {}
-  const socket = join(home, "Library/Caches/pi-computer-use/bridge.sock");
-  if (existsSync(socket))
-    await new Promise((resolve) => {
-      const client = createConnection(socket);
-      const timer = setTimeout(() => client.destroy(), 1500);
-      client.on("connect", () => client.write(JSON.stringify({ id: "cleanup", cmd: "shutdown" }) + "\n"));
-      client.on("data", () => client.end());
-      client.on("error", () => client.destroy());
-      client.on("close", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
   rmSync(home, { recursive: true, force: true });
 }

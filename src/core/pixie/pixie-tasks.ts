@@ -33,7 +33,7 @@ export interface PixieTaskHost {
   available(target: PixieTaskTarget): boolean;
   snapshot(target: PixieTaskTarget): Promise<SessionSnapshot | undefined>;
   /** Open a writable target for new work without changing the visible session. */
-  prepare?(target: PixieTaskTarget): Promise<SessionSnapshot>;
+  prepare?(target: PixieTaskTarget, nodeId?: string): Promise<SessionSnapshot>;
   /** Legacy targets have no status reader; a reader can find no receipt. */
   requestStatus?(target: PixieTaskTarget): ((requestId: string) => Promise<GraphRequestStatus | undefined>) | undefined;
   control(target: PixieTaskTarget, input: AgentControl): Promise<SessionSnapshot>;
@@ -435,7 +435,9 @@ export class PixieTasks {
     const previous = [...this.tasks.values()].find((task) => task.key === key && task.state !== "cancelled");
     if (previous) return { task: this.get(previous.id), duplicate: true };
     const host = this.host(target);
-    const snapshot = host.prepare ? await host.prepare(target) : await host.snapshot(target);
+    const snapshot = host.prepare
+      ? await host.prepare(target, command.nodeId ?? undefined)
+      : await host.snapshot(target);
     // Recheck mutable journal state after host I/O, immediately before admission.
     if (
       parentTaskId &&
@@ -457,7 +459,7 @@ export class PixieTasks {
       if (!parent)
         throw new Error(
           command.sessionPath || command.sessionId
-            ? "Unknown parent nodeId in this archive. Read node_id from its interval page, or trace the source entry to its user message and use turn:<user entry id>."
+            ? "Unknown parent nodeId in this archive. Check the matching turn’s node_id in the path history. For older archives, trace the source entry to its user message."
             : "Unknown parent nodeId; inspect the session for an exact ID",
         );
       if (parent.forkable === false)
@@ -914,6 +916,7 @@ export function taskResult(task: PixieTask, output: unknown) {
       revision: task.revision,
       error: task.error,
       branchId: task.branchId,
+      sessionPath: task.target.session,
       nodeId: task.nodeId,
     },
   };

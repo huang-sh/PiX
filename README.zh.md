@@ -50,7 +50,7 @@ PiX 把会话组织成一张从左到右生长的图：
 
 ## 内置扩展
 
-PiX 使用 Pi 1.6，并加载其 MCP、Codemode 和工具搜索扩展。已有 Pi v3 JSONL 会话可继续使用。工具行会显示运行中的实时耗时和完成后保存的耗时。分支聊天会显示工具图片和嵌套调用记录；Pi 保存嵌套调用的名称、参数、状态和耗时，但不会保存每个嵌套调用的完整输出。
+PiX 使用 Pi 1.10.0，并加载其 MCP、Codemode 和工具搜索扩展。已有 Pi v3 JSONL 会话可继续使用。工具行会显示运行中的实时耗时和完成后保存的耗时。分支聊天会显示工具图片和嵌套调用记录。Pi 保存嵌套调用的名称、参数、状态和耗时，部分调用的输出会省略。
 
 设置 → 模型按「对话 / 图像生成 / 分类器」展示可用模型，并提供数量统计和类别筛选。图像与分类器模型通过 Codemode 调用；只有对话模型会出现在会话选择器中，并支持默认模型、轮换和思考级别设置。保存 OpenRouter 登录信息后，会自动刷新该凭据可用的聊天模型。
 
@@ -58,12 +58,11 @@ PiX 使用 Pi 1.6，并加载其 MCP、Codemode 和工具搜索扩展。已有 P
 
 连接采用默认 `codemode` 暴露方式的 MCP 服务器时，会自动启用 Codemode。手动启用时，在设置 → 工具与图片 → 默认工具的现有列表末尾追加 `, +codemode`，点击输入框外保存。这是项目设置，只需配置一次；新会话自动沿用，当前会话会在空闲时自动重载。在设置页这样修改时，无需手动 `/reload`。
 
-「Codemode 工具调用方式」控制启用后的行为，本身不是启用开关：`on`（与其他工具并用）保留直接工具调用，`only`（仅通过 Codemode 调用）让模型通过 Codemode 调用这些工具。服务器配置见 [Pi MCP 文档](https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/docs/mcp.md)。
+「Codemode 工具调用方式」控制启用后的行为。`on`（与其他工具并用）保留直接工具调用，`only`（仅通过 Codemode 调用）让模型通过 Codemode 调用这些工具。服务器配置见 [Pi MCP 文档](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/mcp.md)。
 
-PiX 还内置两个带原生二进制的扩展，扩展及运行依赖随安装包分发，无需另行安装（如果已通过 Pi 安装同名 npm 包，则优先使用你安装的版本）。
+**桌面操控**。PiX 的 macOS、Windows 和 Linux 桌面版内置 Cua Driver 0.73.7。本地画布会话及其分支默认启用 `cua-driver` MCP 服务，通过 Codemode 查看窗口、点击和输入。使用前请授予所需的系统权限。如何覆盖或禁用内置服务，见[桌面操控设置](docs/mcp.md#built-in-desktop-control)。
 
-- **`@ff-labs/pi-fff` — 高速文件与内容搜索**：用 FFF（Rust 原生、SIMD 加速）替换内置的 `find` / `grep` 工具：`fffind` 模糊文件名搜索、`ffgrep` 内容搜索、`fff-multi-grep` 多模式搜索。会话开始时后台预索引，搜索即时返回；按 frecency 排序（常用文件靠前），git 修改与未跟踪文件加权。
-- **`@injaneity/pi-computer-use` — 桌面应用操控**：让智能体观察并操控 macOS、Windows、Linux 上的桌面应用：查找打开的应用与窗口、读取界面上的文本与控件、点击、输入、滚动、等待界面变化。适用于应用没有 API、只有图形界面的场景（macOS 助手要求 macOS 14 或更高版本）。
+**文件与内容搜索**。内置的 `@ff-labs/pi-fff` 扩展替换了 `find` 和 `grep`。用 `fffind` 模糊搜索文件名、`ffgrep` 搜索内容、`fff-multi-grep` 搜索多个模式。扩展在后台建立索引，优先显示常用、最近使用、已修改和未跟踪的文件。通过 Pi 安装的同名 npm 包优先。
 
 `pi-web-access` 不随安装包分发：在设置 → 扩展页可一键安装到用户配置，之后通过 `pi update` 独立更新。它为智能体提供网页搜索、URL 抓取、PDF 抽取与 GitHub 研究能力；网页搜索服务仍使用你自己的配置与凭据。
 

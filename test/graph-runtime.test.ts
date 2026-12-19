@@ -13,7 +13,7 @@ import { GraphRuntime } from "../src/core/graph/graph-runtime.js";
 import { PromptAdmissionRejected } from "../src/shared/request-status.js";
 import type { RawSessionEntry } from "../src/shared/types.js";
 
-// Archive requests must not consume responses queued for conversation turns.
+// Keep unrelated graph tests independent of the archive worker and its files.
 function testRuntime(...args: ConstructorParameters<typeof GraphRuntime>) {
   const runtime = new GraphRuntime(...args);
   runtime.setConversationArchiveEnabled(false);
@@ -570,10 +570,12 @@ test("a large graph streams branch transcripts after the open snapshot", { timeo
     await until(() => runtime.snapshot().graph!.runs.some((run) => run.branchId === branchId));
     const branchNode = runtime.snapshot().projection.nodes.find((node) => node.branchId === branchId);
     assert.ok(branchNode, "the hydrated branch must join the graph");
+    await runtime.close();
+    await runtime.open(path);
     await prompt("branch-2", "follow-up", branchNode.id);
     assert.ok(
       runtime.snapshot().graph!.runs.some((run) => run.requestId === "branch-2"),
-      "forking from a hydrated branch must work",
+      "the first prompt can target a branch before background loading runs",
     );
     await prompt("nested-branch", "nested question", branchNode.id);
     const childRun = runtime.snapshot().graph!.runs.find((run) => run.requestId === "nested-branch")!;
@@ -1796,8 +1798,9 @@ test(
         "branch snapshots retain the main session title",
       );
       assert.equal(runtime.main.runtime.session.isStreaming, true);
-      while (!summaryInputs.some((input) => input.includes("A answer")))
-        await runtime.control({ action: "archiveConversation", graphId: mainFile });
+      assert.equal(summaryServer.inputs.length, 0, "settled branches only trigger indexing");
+      await runtime.control({ action: "archiveConversation", graphId: mainFile });
+      assert.ok(summaryInputs.some((input) => input.includes("A answer")));
       assert.ok(
         !summaryInputs.some((input) => input.includes("main question")),
         "unfinished main turn must not enter interval summaries",
@@ -1809,8 +1812,9 @@ test(
       assert.equal(runtime.graph!.records.size, beforeContinuation, "continuing an idle leaf reuses its session");
       await runtime.control({ action: "promptAt", requestId: "B-run", nodeId: a.nodeId, text: "B question" });
       await until(() => runtime.snapshot().graph!.runs.some((r) => r.requestId === "B-run" && r.status === "idle"));
-      while (!summaryInputs.some((input) => input.includes("B answer")))
-        await runtime.control({ action: "archiveConversation", graphId: mainFile });
+      assert.ok(!summaryInputs.some((input) => input.includes("B answer")));
+      await runtime.control({ action: "archiveConversation", graphId: mainFile });
+      assert.ok(summaryInputs.some((input) => input.includes("B answer")));
       assert.ok(
         !summaryInputs.some((input) => input.includes("A next question")),
         "unfinished A must not block B or enter its summary",

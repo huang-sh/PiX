@@ -9,7 +9,7 @@ export interface McpConfigFile {
 
 export interface McpServerSummary {
   name: string;
-  scope: McpScope;
+  scope: McpScope | "builtin";
   source: string;
   transport: "stdio" | "http";
   enabled: boolean;

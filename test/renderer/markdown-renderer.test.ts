@@ -67,7 +67,11 @@ describe("MarkdownRenderer", () => {
     vi.mocked(window.pix!.invoke)
       .mockReset()
       .mockImplementation(async (route, input) =>
-        route === "workspace.read" ? { path: validateRouteInput(route, input).path, name: "file", content: "" } : {},
+        route === "workspace.projectFiles"
+          ? input.paths
+          : route === "workspace.read"
+            ? { path: validateRouteInput(route, input).path, name: "file", content: "" }
+            : {},
       );
     vi.mocked(window.pix!.copy!).mockReset().mockResolvedValue(undefined);
   });
@@ -365,6 +369,513 @@ describe("MarkdownRenderer", () => {
         expect(event.defaultPrevented).toBe(false);
         expect(document.querySelector('[data-action="markdown-open-external"]')).toBeNull();
       }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    [".tmp/slide-1.png", ".tmp/slide-1.png"],
+    ["./中文 报告%20#A+.pdf", "中文 报告%20#A+.pdf"],
+    ["D:\\dev\\PiX\\test\\workspace\\image.svg", "image.svg"],
+    ["output/results.csv", "output/results.csv"],
+    ["./.env", ".env"],
+    ["output/README", "output/README"],
+    ["My Report.pdf", "My Report.pdf"],
+    ["reports 2026/chart.png", "reports 2026/chart.png"],
+    ["cat output/results.csv", "cat output/results.csv"],
+  ])("opens an inline file path through the project-only preview: %s", async (path, resolved) => {
+    const workspace = useWorkspaceStore();
+    workspace.project = project;
+    const wrapper = await mountWithLink(`See \`${path}\``);
+    vi.mocked(window.pix!.invoke).mockResolvedValue({
+      path: resolved,
+      name: "preview",
+      language: "image",
+      content: "",
+    });
+    try {
+      expect(wrapper.get("code").attributes("role")).toBe("button");
+      expect(wrapper.get("code").attributes("tabindex")).toBe("0");
+      expect(wrapper.get("code").attributes("title")).toBe(i18n.global.t("links.openPreview"));
+      expect(workspace.tabs).toHaveLength(0);
+      expect(
+        vi.mocked(window.pix!.invoke).mock.calls.filter(([route]) => route === "workspace.readProjectFile"),
+      ).toHaveLength(0);
+      await wrapper.get("code").trigger("click", { button: 0 });
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.readProjectFile", { path });
+      expect(workspace.active?.path).toBe(resolved);
+      expect(useLayoutStore().contentSection).toBe("files");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["File is outside this project", "ENOENT: missing.png"])(
+    "reports inline file failures without opening a system app: %s",
+    async (error) => {
+      useWorkspaceStore().project = project;
+      const wrapper = await mountWithLink("`../outside/image.png`");
+      vi.mocked(window.pix!.invoke).mockRejectedValue(new Error(error));
+      try {
+        await wrapper.get("code").trigger("contextmenu", { button: 2 });
+        await flushPromises();
+        document.querySelector<HTMLElement>('[data-action="markdown-open-project-file"]')!.click();
+        await flushPromises();
+        expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.readProjectFile", {
+          path: "../outside/image.png",
+        });
+        expect(useWorkspaceStore().tabs).toHaveLength(0);
+        expect(useNoticeStore().notice?.message).toContain(error);
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it.each([
+    ["```txt\noutput/image.png\n```", undefined],
+    ["`const value = 1`", undefined],
+    ["`a / b`", undefined],
+    ["`https://example.com/image.png`", undefined],
+    ["`output/image.png`", "docs/readme.md"],
+  ])("leaves code examples and file-preview inline code alone: %s", async (markdown, filePath) => {
+    const wrapper = await mountWithLink(markdown!, false, filePath);
+    try {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+      wrapper.get("code").element.dispatchEvent(event);
+      await flushPromises();
+      expect(event.defaultPrevented).toBe(false);
+      expect(document.querySelector('[data-action="markdown-open-project-file"]')).toBeNull();
+      expect(wrapper.find("[data-project-file]").exists()).toBe(false);
+      await wrapper.get("code").trigger("click", { button: 0 });
+      expect(
+        vi.mocked(window.pix!.invoke).mock.calls.filter(([route]) => route === "workspace.readProjectFile"),
+      ).toHaveLength(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("leaves expressions, commands and missing files as ordinary inline code", async () => {
+    useWorkspaceStore().project = project;
+    const paths = ["Math.PI", "foo.bar", "a/b", "npm run test/renderer", "missing.pdf", "docs/中文 报告.pdf"];
+    vi.mocked(window.pix!.invoke).mockResolvedValue([paths[5]]);
+    const wrapper = await mountWithLink(paths.map((path) => "`" + path + "`").join(" "));
+    try {
+      expect(wrapper.findAll("[data-project-file]").map((code) => code.text())).toEqual([paths[5]]);
+      for (const code of wrapper.findAll("code").slice(0, -1)) {
+        expect(code.attributes("tabindex")).toBeUndefined();
+        expect(code.attributes("role")).toBeUndefined();
+        await code.trigger("click");
+        await code.trigger("keydown", { key: "Enter" });
+        await code.trigger("contextmenu", { button: 2 });
+      }
+      expect(document.querySelector('[data-action="markdown-open-project-file"]')).toBeNull();
+      expect(vi.mocked(window.pix!.invoke).mock.calls.every(([route]) => route === "workspace.projectFiles")).toBe(
+        true,
+      );
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("discards path confirmations from a previous worktree", async () => {
+    useWorkspaceStore().project = project;
+    let finish!: (paths: string[]) => void;
+    vi.mocked(window.pix!.invoke)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValue([]);
+    const wrapper = await mountWithLink("`same.md`");
+    try {
+      await wrapper.setProps({ source: { session: "s", entryId: "other" } });
+      finish(["same.md"]);
+      await flushPromises();
+      expect(wrapper.find("[data-project-file]").exists()).toBe(false);
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.projectFiles", {
+        paths: ["same.md"],
+        source: { session: "s", entryId: "other" },
+      });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["Enter", " "])("opens an inline file with the %s key", async (key) => {
+    const workspace = useWorkspaceStore();
+    workspace.project = project;
+    const wrapper = await mountWithLink("`report.md`");
+    vi.mocked(window.pix!.invoke).mockResolvedValue({ path: "report.md", name: "report.md", content: "report" });
+    try {
+      await wrapper.get("code").trigger("keydown", { key });
+      await flushPromises();
+      expect(
+        vi.mocked(window.pix!.invoke).mock.calls.filter(([route]) => route === "workspace.readProjectFile"),
+      ).toEqual([["workspace.readProjectFile", { path: "report.md" }]]);
+      expect(useLayoutStore().contentSection).toBe("files");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("updates path affordances during streaming and removes them in file previews", async () => {
+    useWorkspaceStore().project = project;
+    const wrapper = await mountWithLink("`output/image.png`", true);
+    try {
+      expect(wrapper.get("code").attributes("data-project-file")).toBe("output/image.png");
+      await wrapper.setProps({ content: "`const value = 1`" });
+      await flushPromises();
+      expect(wrapper.find("[data-project-file]").exists()).toBe(false);
+      await wrapper.setProps({ content: "`docs/report.md`", streaming: false });
+      await flushPromises();
+      expect(wrapper.get("code").attributes("data-project-file")).toBe("docs/report.md");
+      await wrapper.setProps({ filePath: "docs/readme.md" });
+      await flushPromises();
+      expect(wrapper.find("[data-project-file]").exists()).toBe(false);
+      expect(
+        vi.mocked(window.pix!.invoke).mock.calls.filter(([route]) => route === "workspace.readProjectFile"),
+      ).toHaveLength(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("keeps text selection and modified clicks from opening inline files", async () => {
+    useWorkspaceStore().project = project;
+    const wrapper = await mountWithLink("`docs/report.md`");
+    const selection = window.getSelection()!;
+    try {
+      await wrapper.get("code").trigger("click", { button: 0, ctrlKey: true });
+      const range = document.createRange();
+      range.selectNodeContents(wrapper.get("code").element);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      await wrapper.get("code").trigger("click", { button: 0 });
+      expect(
+        vi.mocked(window.pix!.invoke).mock.calls.filter(([route]) => route === "workspace.readProjectFile"),
+      ).toHaveLength(0);
+    } finally {
+      selection.removeAllRanges();
+      wrapper.unmount();
+    }
+  });
+
+  it("copies inline filenames literally without URL decoding", async () => {
+    useWorkspaceStore().project = project;
+    const path = "output/中文%20#A+.png";
+    const wrapper = await mountWithLink(`\`${path}\``);
+    try {
+      await wrapper.get("code").trigger("contextmenu", { button: 2 });
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-action="markdown-copy-address"]')!.click();
+      await flushPromises();
+      expect(window.pix!.copy).toHaveBeenCalledWith(path);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["report.md", "./report.md", "D:/dev/PiX/test/workspace/report.md"])(
+    "reuses a validated cached file and preserves unsaved edits: %s",
+    async (path) => {
+      const workspace = useWorkspaceStore();
+      workspace.project = project;
+      vi.mocked(window.pix!.invoke).mockImplementation(async () => ({
+        path: "report.md",
+        name: "report.md",
+        content: "saved",
+        language: "markdown",
+        readonly: false,
+        truncated: false,
+      }));
+      await workspace.openFile("report.md");
+      workspace.tabs[0]!.document!.content = "edited";
+      await workspace.openFile(path, undefined, undefined, true);
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.readProjectFile", { path });
+      expect(workspace.tabs).toHaveLength(1);
+      expect(workspace.active?.document?.content).toBe("edited");
+      vi.mocked(window.pix!.invoke).mockRejectedValueOnce(new Error("File is outside this project"));
+      await expect(workspace.openFile(path, undefined, undefined, true)).rejects.toThrow("outside this project");
+    },
+  );
+
+  it.each(["image", "clean text", "edited text"])(
+    "refreshes a cached %s without overwriting edits made during reading",
+    async (kind) => {
+      const workspace = useWorkspaceStore();
+      workspace.project = project;
+      const original = {
+        path: "output/result",
+        name: "result",
+        content: kind === "image" ? "" : "original",
+        language: kind === "image" ? "image" : "text",
+        readonly: kind === "image",
+        truncated: false,
+        dataUrl: kind === "image" ? "data:image/png;base64,OLD" : undefined,
+      };
+      vi.mocked(window.pix!.invoke).mockResolvedValueOnce(original);
+      await workspace.openFile("output/result", undefined, undefined, true);
+      let finish!: (value: unknown) => void;
+      vi.mocked(window.pix!.invoke).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const reading = workspace.openFile("./output/result", undefined, undefined, true);
+      if (kind === "edited text") workspace.active!.document!.content = "local edit";
+      finish({
+        ...original,
+        content: kind === "image" ? "" : "changed on disk",
+        dataUrl: kind === "image" ? "data:image/png;base64,NEW" : undefined,
+      });
+      await reading;
+      expect(workspace.tabs).toHaveLength(1);
+      if (kind === "image") expect(workspace.active?.document?.dataUrl).toBe("data:image/png;base64,NEW");
+      else expect(workspace.active?.document?.content).toBe(kind === "edited text" ? "local edit" : "changed on disk");
+      expect(workspace.active?.savedContent).toBe(
+        kind === "image" ? "" : kind === "edited text" ? "original" : "changed on disk",
+      );
+    },
+  );
+
+  it.each([
+    ["new tab", "older first"],
+    ["new tab", "newer first"],
+    ["cached", "older first"],
+    ["cached", "newer first"],
+  ])("keeps the latest preview with a %s and replies arriving %s", async (stage, order) => {
+    const workspace = useWorkspaceStore();
+    workspace.project = project;
+    const image = (dataUrl: string) => ({
+      path: "chart.png",
+      name: "chart.png",
+      content: "",
+      language: "image",
+      readonly: true,
+      truncated: false,
+      dataUrl,
+    });
+    if (stage === "cached") {
+      vi.mocked(window.pix!.invoke).mockResolvedValueOnce(image("initial"));
+      await workspace.openFile("chart.png", undefined, undefined, true);
+    }
+    let finishOlder!: (value: unknown) => void, finishNewer!: (value: unknown) => void;
+    vi.mocked(window.pix!.invoke)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOlder = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishNewer = resolve;
+          }),
+      );
+    const older = workspace.openFile("./chart.png", undefined, undefined, true);
+    const newer = workspace.openFile("chart.png", undefined, undefined, true);
+    if (order === "older first") {
+      finishOlder(image("stale"));
+      expect(await older).toBe(true);
+      finishNewer(image("newest"));
+      expect(await newer).toBe(true);
+    } else {
+      finishNewer(image("newest"));
+      expect(await newer).toBe(true);
+      finishOlder(image("stale"));
+      expect(await older).toBe(false);
+    }
+    expect(workspace.tabs).toHaveLength(1);
+    expect(workspace.active?.document?.dataUrl).toBe("newest");
+  });
+
+  it.each(["existing", "opened concurrently"])(
+    "does not replace a saved edit in a %s file with an older read",
+    async (stage) => {
+      const workspace = useWorkspaceStore();
+      workspace.project = project;
+      const original = {
+        path: "report.md",
+        name: "report.md",
+        content: "original",
+        language: "markdown",
+        readonly: false,
+        truncated: false,
+      };
+      vi.mocked(window.pix!.invoke).mockResolvedValue(original);
+      if (stage === "existing") await workspace.openFile("report.md", undefined, undefined, true);
+      let finish!: (value: unknown) => void;
+      vi.mocked(window.pix!.invoke).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const reading = workspace.openFile("report.md", undefined, undefined, true);
+      if (stage === "opened concurrently") await workspace.openFile("./report.md", undefined, undefined, true);
+      workspace.active!.document!.content = "local edit";
+      vi.mocked(window.pix!.invoke).mockResolvedValueOnce({ ...original, content: "local edit" });
+      await workspace.saveFile(workspace.active!, "local edit");
+      finish({ ...original, content: "stale" });
+      expect(await reading).toBe(false);
+      expect(workspace.active?.document?.content).toBe("local edit");
+      expect(workspace.active?.savedContent).toBe("local edit");
+    },
+  );
+
+  it("does not let a delayed source link admit an older preview over newer content", async () => {
+    const workspace = useWorkspaceStore();
+    workspace.project = macProject;
+    const absolute = `${macProject.path}/report.md`;
+    const file = (content: string) => ({
+      path: "report.md",
+      name: "report.md",
+      content,
+      language: "markdown",
+      readonly: false,
+      truncated: false,
+    });
+    vi.mocked(window.pix!.invoke).mockResolvedValueOnce(file("initial"));
+    await workspace.openFile(absolute);
+    let resolveSource!: (value: string) => void, finishOlder!: (value: unknown) => void;
+    vi.mocked(window.pix!.invoke)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSource = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishOlder = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(file("latest"));
+    const sourceOpening = workspace.openFile("report.md", 2, { session: "session.jsonl", entryId: "answer" });
+    const older = workspace.openFile("./report.md", undefined, undefined, true);
+    await workspace.openFile("report.md", undefined, undefined, true);
+    resolveSource(absolute);
+    expect(await sourceOpening).toBe(false);
+    finishOlder(file("stale"));
+    expect(await older).toBe(false);
+    expect(workspace.active?.document?.content).toBe("latest");
+  });
+
+  it.each(["existing", "opened concurrently"])(
+    "keeps a %s file closed when its pending inline open finishes",
+    async (stage) => {
+      const workspace = useWorkspaceStore();
+      workspace.project = project;
+      const document = {
+        path: "report.md",
+        name: "report.md",
+        content: "saved",
+        language: "markdown",
+        readonly: false,
+        truncated: false,
+      };
+      const wrapper = await mountWithLink("`./report.md`");
+      vi.mocked(window.pix!.invoke).mockResolvedValue(document);
+      if (stage === "existing") await workspace.openFile("report.md");
+      let finish!: (value: unknown) => void;
+      vi.mocked(window.pix!.invoke).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      try {
+        await wrapper.get("code").trigger("contextmenu", { button: 2 });
+        await flushPromises();
+        globalThis.document.querySelector<HTMLElement>('[data-action="markdown-open-project-file"]')!.click();
+        await flushPromises();
+        if (stage === "opened concurrently") await workspace.openFile("report.md");
+        workspace.closeTab("file:report.md");
+        finish(document);
+        await flushPromises();
+        expect(workspace.tabs).toHaveLength(0);
+        expect(useLayoutStore().contentSection).toBe("home");
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it("opens and saves an inline worktree file in its source directory", async () => {
+    const workspace = useWorkspaceStore();
+    workspace.project = macProject;
+    const source = { session: "/sessions/one.jsonl", entryId: "worktree:answer" };
+    vi.mocked(window.pix!.invoke).mockImplementation(async (route, input) => {
+      if (route === "workspace.projectFiles") return input.paths;
+      if (route === "workspace.readProjectFile")
+        return {
+          path: "../../worktree/result.csv",
+          name: "result.csv",
+          content: "original",
+          language: "text",
+          readonly: false,
+          truncated: false,
+        };
+      if (route === "workspace.write") return { path: input.path, name: "result.csv", content: input.content };
+      return {};
+    });
+    const wrapper = await mountWithLink("`result.csv`");
+    await wrapper.setProps({ source });
+    await flushPromises();
+    try {
+      await wrapper.get("code").trigger("contextmenu", { button: 2 });
+      await flushPromises();
+      document.querySelector<HTMLElement>('[data-action="markdown-open-project-file"]')!.click();
+      await flushPromises();
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.readProjectFile", { path: "result.csv", source });
+      await workspace.saveFile(workspace.active!, "updated");
+      expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.write", {
+        path: "../../worktree/result.csv",
+        content: "updated",
+      });
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each(["before opening", "during reading"])("ignores an inline file after a project switch %s", async (stage) => {
+    const workspace = useWorkspaceStore();
+    workspace.project = project;
+    let finish!: (value: unknown) => void;
+    const wrapper = await mountWithLink("`output/image.png`");
+    vi.mocked(window.pix!.invoke).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    try {
+      await wrapper.get("code").trigger("contextmenu", { button: 2 });
+      await flushPromises();
+      if (stage === "before opening") workspace.hydrate(macProject);
+      document.querySelector<HTMLElement>('[data-action="markdown-open-project-file"]')!.click();
+      await flushPromises();
+      if (stage === "during reading") {
+        workspace.hydrate(macProject);
+        finish({ name: "image.png", content: "", language: "image" });
+        await flushPromises();
+      }
+      expect(workspace.tabs).toHaveLength(0);
+      expect(useLayoutStore().contentSection).toBe("home");
+      expect(useNoticeStore().notice).toBeUndefined();
+      if (stage === "before opening")
+        expect(
+          vi.mocked(window.pix!.invoke).mock.calls.filter(([route]) => route === "workspace.readProjectFile"),
+        ).toHaveLength(0);
     } finally {
       wrapper.unmount();
     }

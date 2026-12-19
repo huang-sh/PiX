@@ -2236,20 +2236,40 @@ try {
       if (!(await cdp.evaluate("Boolean(document.querySelector('[data-skill=\"pix-gui-skill\"]'))")))
         throw new Error("Created skill did not appear in the list");
     });
-    if (!readFileSync(guiSkillFile, "utf8").includes("Created by the PiX GUI test."))
+    const originalSkill = readFileSync(guiSkillFile, "utf8");
+    if (!originalSkill.includes("Created by the PiX GUI test."))
       throw new Error("Skill file did not keep its description");
     // Saving leaves the row busy until loadSkills() settles; the switch is
     // :disabled meanwhile, so a click would be silently dropped.
+    const guiSkillAuto = "document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]')";
     await retry(async () => {
-      if (await cdp.evaluate("document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]')?.disabled"))
-        throw new Error("Skill row still busy after save");
+      if (!(await cdp.evaluate(`${guiSkillAuto}?.matches('[aria-checked="true"]:not(:disabled)') ?? false`)))
+        throw new Error("Skill row still busy or automatic invocation was not on after save");
     });
-    await cdp.evaluate("document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]').click()");
+    await cdp.evaluate(`${guiSkillAuto}.click()`);
     await retry(async () => {
       const overrides = JSON.parse(readFileSync(join(testHome, ".pix", "skill-overrides.json"), "utf8"));
-      if (overrides[guiSkillFile] !== true) throw new Error("Canvas did not persist the manual-only preference");
-      if (readFileSync(guiSkillFile, "utf8").includes("disable-model-invocation"))
-        throw new Error("Canvas changed the shared skill file");
+      if (overrides[guiSkillFile] !== true) throw new Error("Canvas manual-only preference was not saved");
+    });
+    if (readFileSync(guiSkillFile, "utf8") !== originalSkill)
+      throw new Error("Manual-only toggle changed the shared skill file");
+    if (existsSync(join(testHome, ".pix", "agent", "pixie", "skill-overrides.json")))
+      throw new Error("Canvas manual-only toggle wrote Pixie's override file");
+    // The toggle stays busy until the settings list has reloaded.
+    await retry(async () => {
+      if (!(await cdp.evaluate(`${guiSkillAuto}?.matches('[aria-checked="false"]:not(:disabled)') ?? false`)))
+        throw new Error("Skill automatic invocation is still on or the switch is busy");
+    });
+    // Switching between roles reloads from disk and confirms Canvas preferences stay isolated from Pixie.
+    await cdp.evaluate("document.querySelector('[data-skill-owner=\"pixie\"]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate(`${guiSkillAuto}?.matches('[aria-checked="true"]:not(:disabled)') ?? false`)))
+        throw new Error("Pixie skill invocation state did not remain automatic");
+    });
+    await cdp.evaluate("document.querySelector('[data-skill-owner=\"canvas\"]').click()");
+    await retry(async () => {
+      if (!(await cdp.evaluate(`${guiSkillAuto}?.matches('[aria-checked="false"]:not(:disabled)') ?? false`)))
+        throw new Error("Canvas manual-only state did not survive reloading the skills list");
     });
     const guiSkillRemove = "document.querySelector('[data-skill=\"pix-gui-skill\"] .skill-action-delete')";
     await retry(async () => {

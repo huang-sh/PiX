@@ -89,6 +89,42 @@ test("historical worktree file routes resolve source entries and reject stale or
     assert.equal(path, join(worktree, "same.txt"));
     const document = (await controller.invoke("workspace.read", { path })) as FileDocument;
     assert.equal(document.content, "worktree result");
+    const source = { session: sourceSession, entryId: "worktree:task" };
+    writeFileSync(join(worktree, "使用 说明.md"), "test");
+    assert.deepEqual(
+      await controller.invoke("workspace.projectFiles", {
+        paths: ["使用 说明.md", "missing.txt", ".", join(project, "same.txt")],
+        source,
+      }),
+      ["使用 说明.md"],
+    );
+    assert.deepEqual(await controller.invoke("workspace.projectFiles", { paths: ["使用 说明.md"] }), []);
+    const preview = (await controller.invoke("workspace.readProjectFile", {
+      path: "same.txt",
+      source,
+    })) as FileDocument;
+    assert.equal(preview.content, "worktree result");
+    await controller.invoke("workspace.write", { path: preview.path, content: "updated worktree" });
+    assert.equal(
+      ((await controller.invoke("workspace.read", { path: "same.txt" })) as FileDocument).content,
+      "original checkout",
+    );
+    assert.equal(((await controller.invoke("workspace.read", { path })) as FileDocument).content, "updated worktree");
+    await assert.rejects(
+      controller.invoke("workspace.readProjectFile", { path: join(project, "same.txt"), source }),
+      /outside this project/,
+    );
+    await assert.rejects(
+      controller.invoke("workspace.readProjectFile", {
+        path: "same.txt",
+        source: { ...source, session: "another-session" },
+      }),
+      /Session changed/,
+    );
+    await assert.rejects(
+      controller.invoke("workspace.readProjectFile", { path: "same.txt", source: { ...source, entryId: "unknown" } }),
+      /source session entry/i,
+    );
     assert.equal(
       await controller.invoke("workspace.resolvePath", { ...input, entryId: "root" }),
       join(project, "same.txt"),

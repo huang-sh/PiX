@@ -25,6 +25,7 @@ function fixture() {
     executable(
       join(app, name),
       'printf \'%s\\n\' "$0" "$ELECTRON_RUN_AS_NODE" "$@" > "$PIX_TEST_LOG"\n' +
+        'if [ "$2" = --prepare ]; then cp "$1" "$PIX_TEST_LOG.cjs"; fi\n' +
         'if [ "$PIX_TEST_SIGNAL" = 1 ]; then kill -TERM "$PPID"; fi\n' +
         'if [ "$PIX_TEST_FAIL" = 1 ]; then exit 7; fi\n' +
         'if [ "$2" = --finish ]; then rm -f "$PIX_TEST_RECEIPT"; fi\n',
@@ -37,8 +38,13 @@ function fixture() {
       .replaceAll("/usr/", `${stage}/usr/`)
       .replaceAll("/etc/apparmor.d", `${stage}/etc/apparmor.d`)
       .replaceAll("/run/pix-install-guard.json", `"${receipt}"`);
-  const run = (name, env = {}) =>
-    spawnSync("/bin/bash", ["-c", script(name)], {
+  const run = (name, env = {}) => {
+    // Linux rejects one argv element over MAX_ARG_STRLEN (128 KiB) before bash
+    // starts, and before-install.sh is larger, so execute the script as a file.
+    const file = join(root, "run", name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, script(name));
+    return spawnSync("/bin/bash", [file], {
       encoding: "utf8",
       timeout: 10_000,
       env: {
@@ -50,6 +56,7 @@ function fixture() {
         ...env,
       },
     });
+  };
   return {
     root,
     stage,
@@ -71,6 +78,10 @@ test(
   () => {
     const f = fixture();
     try {
+      assert.ok(
+        !/%(?:\(|\{|\[)/.test(f.script("before-install.sh")),
+        "the preinstall script must not contain RPM macros",
+      );
       assert.equal(f.run("before-install.sh").status, 0, "a fresh installation needs no previous runtime");
       for (const current of [false, true]) {
         f.runtime("pix");
@@ -78,6 +89,7 @@ test(
         const result = f.run("before-install.sh");
         assert.equal(result.status, 0, result.stderr);
         assert.ok(existsSync(f.log), "legacy installations must also run the guard");
+        assert.deepEqual(readFileSync(f.log + ".cjs"), readFileSync(join(f.root, "install-guard.cjs")));
         const [runtime, nodeMode, helper, ...args] = readFileSync(f.log, "utf8").trimEnd().split("\n");
         assert.equal(runtime, join(f.app, current ? "pix-desktop" : "pix"));
         assert.equal(nodeMode, "1");

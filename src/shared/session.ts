@@ -384,9 +384,14 @@ export function projectSession(entries: RawSessionEntry[], leafId: string | null
   return sessionProjectionCursor(entries, leafId).projection;
 }
 
+/** Branch cards and the archive need the tree, but never render the entire chat. */
+export function projectSessionGraph(entries: RawSessionEntry[]): SessionProjection {
+  return sessionProjectionCursor(entries, entries.at(-1)?.id ?? null, false).projection;
+}
+
 /** Full rebuild and append share the node and message builders. Published arrays
  * are never mutated: a consumer can keep an earlier snapshot across appends. */
-export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: string | null) {
+export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: string | null, includeMessages = true) {
   const byId = new Map(entries.map((e) => [e.id, e]));
   const entryOrder = new Map(entries.map((entry, index) => [entry.id, index]));
   const promptDisplays = promptDisplayState(entries);
@@ -402,14 +407,16 @@ export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: stri
       else labels.delete(entry.targetId);
     }
   const toolInputs = new Map<string, string>();
-  for (const entry of entries) {
-    const content = msg(entry)?.content;
-    if (!Array.isArray(content)) continue;
-    for (const part of content) {
-      const call = rec(part);
-      if (call?.type === "toolCall" && typeof call.id === "string") toolInputs.set(call.id, toolInput(call.arguments));
+  if (includeMessages)
+    for (const entry of entries) {
+      const content = msg(entry)?.content;
+      if (!Array.isArray(content)) continue;
+      for (const part of content) {
+        const call = rec(part);
+        if (call?.type === "toolCall" && typeof call.id === "string")
+          toolInputs.set(call.id, toolInput(call.arguments));
+      }
     }
-  }
   // Prompt display metadata may sit between the Git record and user message,
   // so resolve the nearest branch record through ancestry instead of assuming
   // it is the direct parent.
@@ -638,26 +645,28 @@ export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: stri
           : {}),
       });
   };
-  for (const id of activeBranchEntryIds) projectMessage(byId.get(id)!, messages);
-  // Context edits are branch-local and last-write-wins. Compaction drops the
-  // older prefix (including its edits); paged history may start after that boundary.
-  // Badge-only divergences from the SDK projection, tracked in #22: an off-branch
-  // firstKeptEntryId (hand-edited files only — the SDK always picks it from the
-  // current path) clamps keptFrom to 0 instead of the SDK's summary-only reading,
-  // and an older compaction inside the newest retained range stays unbadged even
-  // though the SDK projects older compactions to no model messages.
-  const path = activeBranchEntryIds.map((id) => byId.get(id)!);
-  const compaction = [...path].reverse().find((entry) => entry.type === "compaction");
-  const keptFrom = compaction ? Math.max(0, activeBranchEntryIds.indexOf(String(compaction.firstKeptEntryId))) : 0;
-  const kept = new Set(activeBranchEntryIds.slice(keptFrom));
-  const edits = new Map<string, NonNullable<BranchMessage["contextStatus"]>>();
-  for (const entry of path.slice(keptFrom)) {
-    if (entry.type === "context_edit" && typeof entry.targetId === "string" && kept.has(entry.targetId))
-      edits.set(entry.targetId, entry.replacement === null ? "excluded" : "modified");
-  }
-  for (const message of messages) {
-    const status = kept.has(message.entryId) ? edits.get(message.entryId) : "excluded";
-    if (status) message.contextStatus = status;
+  if (includeMessages) {
+    for (const id of activeBranchEntryIds) projectMessage(byId.get(id)!, messages);
+    // Context edits are branch-local and last-write-wins. Compaction drops the
+    // older prefix (including its edits); paged history may start after that boundary.
+    // Badge-only divergences from the SDK projection, tracked in #22: an off-branch
+    // firstKeptEntryId (hand-edited files only — the SDK always picks it from the
+    // current path) clamps keptFrom to 0 instead of the SDK's summary-only reading,
+    // and an older compaction inside the newest retained range stays unbadged even
+    // though the SDK projects older compactions to no model messages.
+    const path = activeBranchEntryIds.map((id) => byId.get(id)!);
+    const compaction = [...path].reverse().find((entry) => entry.type === "compaction");
+    const keptFrom = compaction ? Math.max(0, activeBranchEntryIds.indexOf(String(compaction.firstKeptEntryId))) : 0;
+    const kept = new Set(activeBranchEntryIds.slice(keptFrom));
+    const edits = new Map<string, NonNullable<BranchMessage["contextStatus"]>>();
+    for (const entry of path.slice(keptFrom)) {
+      if (entry.type === "context_edit" && typeof entry.targetId === "string" && kept.has(entry.targetId))
+        edits.set(entry.targetId, entry.replacement === null ? "excluded" : "modified");
+    }
+    for (const message of messages) {
+      const status = kept.has(message.entryId) ? edits.get(message.entryId) : "excluded";
+      if (status) message.contextStatus = status;
+    }
   }
   let projection: SessionProjection = {
     nodes,
@@ -671,6 +680,7 @@ export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: stri
   };
   // Check the prefix once at construction; accepted appends below cannot introduce a dangling reference.
   const closedHistory =
+    includeMessages &&
     byId.size === entries.length &&
     entries.every(
       (e) =>

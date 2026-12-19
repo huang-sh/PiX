@@ -9,7 +9,10 @@ import { createInterface } from "node:readline";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { PiRuntime } from "../src/core/agent/pi-runtime.js";
+import { McpSettings } from "../src/core/agent/mcp-settings.js";
+import { createSkillControls } from "../src/core/agent/pi-sdk.js";
 import { pixAgentDir } from "../src/core/paths.js";
+import type { RuntimeSkill } from "../src/shared/types.js";
 
 const fixture = resolve("test/fixtures/mcp-server.mjs");
 
@@ -46,6 +49,44 @@ async function workspace(t: test.TestContext) {
   });
   return { home, project, runtime, faux };
 }
+
+test("the built-in Cua skill follows the local canvas driver across reloads and respects user skills", async (t) => {
+  const { home, project, runtime } = await workspace(t);
+  const previous = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+  });
+  const driver = t.mock.method(McpSettings.prototype, "bundledDriver", async () => ({
+    name: "cua-driver",
+    source: fixture,
+    scope: "extension",
+    config: { command: process.execPath, args: [fixture], exposure: "codemode" },
+  }));
+  const list = async () => (await runtime.control({ action: "getSkills" })) as RuntimeSkill[];
+  const isCua = (skill: RuntimeSkill) => skill.name === "cua-driver";
+  const pixie = await createSkillControls("pixie", project);
+  assert.ok(!((await pixie.run({ action: "getSkills" })) as RuntimeSkill[]).some(isCua));
+  await runtime.create();
+  const builtin = (await list()).find(isCua);
+  assert.equal(builtin?.scope, "builtin");
+  assert.equal(builtin.editable, false);
+  assert.ok(runtime.session.systemPrompt.includes(builtin.description));
+  await runtime.control({ action: "setSkillManualOnly", path: builtin.path, manualOnly: true });
+  await runtime.control({ action: "reload" });
+  assert.ok(!runtime.session.systemPrompt.includes(builtin.description));
+  assert.equal((await list()).find(isCua)?.disableModelInvocation, true);
+  driver.mock.mockImplementation(async () => undefined);
+  await runtime.control({ action: "reload" });
+  assert.ok(!(await list()).some(isCua));
+  const user = join(pixAgentDir(), "skills", "cua-driver");
+  mkdirSync(user, { recursive: true });
+  writeFileSync(join(user, "SKILL.md"), "---\nname: cua-driver\ndescription: My local guide.\n---\nGuide.\n");
+  await runtime.control({ action: "reload" });
+  assert.equal((await list()).find(isCua)?.scope, "user");
+  assert.match(runtime.session.systemPrompt, /My local guide/);
+});
 
 test(
   "PiX calls real stdio MCP tools, reports tool errors, and reload closes the old process",
@@ -114,8 +155,7 @@ test(
     );
     await runtime.create();
     await runtime.control({ action: "setModel", provider: "faux", modelId: "mcp-test" });
-    // MCP connects in the background. A command waits for its connections without a model request.
-    await runtime.control({ action: "prompt", text: "/mcp" });
+    // The first namespace lookup should wait for MCP without a separate /mcp command.
     faux.setResponses([
       (context) => {
         const tools = getCurrentTools(context.messages);
@@ -123,7 +163,7 @@ test(
         assert.ok(!tools.some((tool) => tool.name === "mcp__fixture__echo"));
         return fauxAssistantMessage(
           fauxToolCall("codemode", {
-            code: 'const matches = await searchTools("echo", { namespace: "fixture" }); if (!matches.length) throw new Error("MCP discovery failed"); return await tools.mcp__fixture__echo({ text: "codemode reached" });',
+            code: 'text(await api("fixture")); return await tools.mcp__fixture__echo({ text: "codemode reached" });',
           }),
           { stopReason: "toolUse" },
         );
@@ -132,6 +172,7 @@ test(
         const result = [...context.messages].reverse().find((message) => message.role === "toolResult");
         assert.ok(result && result.role === "toolResult");
         assert.equal(result.isError, false, JSON.stringify(result));
+        assert.match(JSON.stringify(result.content), /mcp__fixture__echo/);
         assert.match(JSON.stringify(result.content), /codemode reached/);
         return fauxAssistantMessage("Codemode reached MCP.");
       },

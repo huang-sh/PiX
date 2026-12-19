@@ -111,18 +111,8 @@ try {
   await cdp.send("Runtime.enable");
   await cdp.send("Page.enable");
   await retry(async () => {
-    // Opening a fixture session can prompt for optional computer-use permissions.
-    // This smoke exercises the window, PTY, skills and search without those grants.
-    await cdp.evaluate(`(() => {
-      const dialog = document.querySelector('[data-extension-dialog]');
-      if (dialog?.textContent.includes('pi-computer-use needs macOS permissions')) {
-        const close = dialog.querySelector('[data-slot=dialog-close]');
-        if (!close) throw new Error('Permission dialog has no close control');
-        close.click();
-      }
-    })()`);
     const ready = await cdp.evaluate(
-      "window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell')) && !document.querySelector('[data-extension-dialog]')?.textContent.includes('pi-computer-use needs macOS permissions')",
+      "window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))",
     );
     if (!ready) throw new Error(`Renderer is not ready\n${stderr}`);
   });
@@ -139,6 +129,29 @@ try {
     );
     if (!value.sessions || !value.current) throw new Error(`Fixture session did not open: ${JSON.stringify(value)}`);
     return value;
+  });
+  const driver = await cdp.evaluate(
+    `window.pix.invoke("mcp.get").then(({servers}) => servers.find(s => s.name === "cua-driver"))`,
+  );
+  if (!driver?.enabled || driver.scope !== "builtin" || driver.exposure !== "codemode")
+    throw new Error(`Missing built-in Cua Driver in Codemode: ${JSON.stringify(driver)}`);
+  const cuaSkill = await cdp.evaluate(`(async () => {
+    const skills = await window.pix.invoke("agent.control", { action: "getSkills" });
+    const skill = skills.find((s) => s.name === "cua-driver");
+    if (!skill || skill.scope !== "builtin" || skill.editable || skill.disableModelInvocation) return false;
+    const doc = await window.pix.invoke("agent.control", { action: "getSkill", path: skill.path });
+    return doc.body.includes("mcp__cua_driver__get_guide");
+  })()`);
+  if (!cuaSkill) throw new Error("The canvas is missing the built-in Cua Driver skill or its Codemode guide");
+  const connection = await cdp.evaluate('window.pix.invoke("mcp.test", { name: "cua-driver" })');
+  if (connection.kind !== "connected" || !connection.tools.some((tool) => tool.name === "get_window_state"))
+    throw new Error(`Packaged Cua Driver did not offer desktop tools: ${connection.message ?? connection.kind}`);
+  // The session connects independently of the settings panel's temporary test process.
+  await retry(async () => {
+    const ready =
+      await cdp.evaluate(`window.pix.invoke("agent.control", { action: "getTools" }).then(({ active, all }) =>
+      active.includes("codemode") && all.some(tool => tool.name === "mcp__cua_driver__get_window_state"))`);
+    if (!ready) throw new Error("The canvas session did not load Cua Driver through Codemode");
   });
   await retry(async () => {
     await cdp.evaluate("document.querySelector('[data-action=tool-panel]')?.click()");
@@ -248,6 +261,8 @@ try {
     sessions: session.sessions,
     terminal: true,
     bundledSkills: true,
+    cuaDriverTools: connection.tools.length,
+    cuaSkill,
     fffind: bundledChecks,
     ffgrep: bundledChecks,
     passed: true,

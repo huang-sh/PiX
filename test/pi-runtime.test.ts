@@ -884,15 +884,21 @@ test("toggling a bundled skill's manual-only writes the override table, not the 
       () => undefined,
       async () => undefined,
     );
-    runtime.runtime = {
-      session: {
-        resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }), reload: async () => void reloads++ },
-      },
-    };
     const [builtinRoot] = resolveBuiltinSkills(dirname(fileURLToPath(import.meta.url)));
     assert.ok(builtinRoot, "bundled skills tree not found beside the test output");
     const skillPath = join(builtinRoot, "zotero-cli", "SKILL.md");
     assert.ok(existsSync(skillPath), "repo zotero-cli skill missing");
+    runtime.runtime = {
+      session: {
+        resourceLoader: {
+          getSkills: () => ({
+            skills: [{ name: "zotero-cli", filePath: skillPath, sourceInfo: { source: "path" } }],
+            diagnostics: [],
+          }),
+          reload: async () => void reloads++,
+        },
+      },
+    };
     const original = readFileSync(skillPath, "utf8");
 
     const result = await runtime.control({ action: "setSkillManualOnly", path: skillPath, manualOnly: true });
@@ -908,6 +914,7 @@ test("toggling a bundled skill's manual-only writes the override table, not the 
     // A path outside every writable or bundled root still fails closed.
     await assert.rejects(
       runtime.control({ action: "setSkillManualOnly", path: join(home, "elsewhere", "x.md"), manualOnly: true }),
+      /outside the user and project skill folders/,
     );
   } finally {
     if (previous === undefined) delete process.env.PIX_HOME;
@@ -1225,7 +1232,7 @@ test("factory loads bundled packages as additional extension paths", async () =>
     async () => undefined,
   );
   let servicesOptions: any;
-  const packages = ["npm:@injaneity/pi-computer-use"];
+  const packages = ["npm:@ff-labs/pi-fff"];
   const fakePi = {
     getAgentDir: () => "/agent",
     createCodemodeExtension: () => () => {},
@@ -1249,64 +1256,42 @@ test("factory loads bundled packages as additional extension paths", async () =>
 
   // The user's own install suppresses the bundled copy.
   await create();
-  assert.ok(
-    servicesOptions.resourceLoaderOptions.additionalExtensionPaths.every(
-      (path: string) => !path.endsWith("@injaneity/pi-computer-use"),
-    ),
-    "the user-installed package is not loaded twice; other bundled packages remain available",
-  );
+  assert.deepEqual(servicesOptions.resourceLoaderOptions.additionalExtensionPaths, []);
+  const { extensionFactories } = servicesOptions.resourceLoaderOptions;
   assert.deepEqual(
-    servicesOptions.resourceLoaderOptions.extensionFactories.slice(0, 4).map((entry: any) => entry.name),
+    extensionFactories.filter((entry: any) => entry.builtin).map((entry: any) => entry.name),
     ["skill-management", "codemode", "mcp", "tool-search"],
   );
-  assert.equal(
-    typeof servicesOptions.resourceLoaderOptions.extensionFactories.find((entry: any) => entry.name === "file-changes")
-      .factory,
-    "function",
-  );
-
-  // The bundled copy loads once no user install is configured. Factory
-  // resolves relative to pi-runtime's compiled location (out-test/src/core),
-  // so the package fixture lands next to that layout's node_modules root.
-  packages.length = 0;
-  const fixtureDir = join(
-    dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "node_modules",
-    "@injaneity",
-    "pi-computer-use",
-  );
-  mkdirSync(fixtureDir, { recursive: true });
-  try {
-    writeFileSync(join(fixtureDir, "package.json"), "{}");
-    await create();
-    const [builtinPath] = servicesOptions.resourceLoaderOptions.additionalExtensionPaths;
-    assert.equal(builtinPath, fixtureDir);
-    const extensionPath = join(fixtureDir, "extensions", "computer-use.ts");
-    runtime.runtime = {
-      session: {
-        resourceLoader: {
-          getExtensions: () => ({
-            extensions: [
-              {
-                path: extensionPath,
-                resolvedPath: extensionPath,
-                sourceInfo: { source: "cli", scope: "temporary" },
-                tools: new Map(),
-                commands: new Map(),
-              },
-            ],
-          }),
-        },
-      },
-    };
-    const [extension] = (await runtime.control({ action: "getExtensions" })) as any[];
-    assert.equal(extension.scope, "temporary");
-    assert.equal(extension.source, "cli");
-    assert.equal(extension.bundled, true);
-  } finally {
-    rmSync(join(dirname(fixtureDir), "@injaneity"), { recursive: true, force: true });
+  for (const name of ["skill-management", "codemode", "mcp", "tool-search", "file-changes"]) {
+    assert.equal(typeof extensionFactories.find((entry: any) => entry.name === name)?.factory, "function", name);
   }
+
+  packages.length = 0;
+  await create();
+  const [builtinPath] = servicesOptions.resourceLoaderOptions.additionalExtensionPaths;
+  assert.ok(builtinPath.endsWith(join("node_modules", "@ff-labs", "pi-fff")));
+  const extensionPath = join(builtinPath, "src", "index.ts");
+  runtime.runtime = {
+    session: {
+      resourceLoader: {
+        getExtensions: () => ({
+          extensions: [
+            {
+              path: extensionPath,
+              resolvedPath: extensionPath,
+              sourceInfo: { source: "cli", scope: "temporary" },
+              tools: new Map(),
+              commands: new Map(),
+            },
+          ],
+        }),
+      },
+    },
+  };
+  const [extension] = (await runtime.control({ action: "getExtensions" })) as any[];
+  assert.equal(extension.scope, "temporary");
+  assert.equal(extension.source, "cli");
+  assert.equal(extension.bundled, true);
 });
 
 test("session lists come back newest-modified first, whatever order the SDK returns", async () => {

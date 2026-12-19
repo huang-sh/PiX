@@ -2,7 +2,7 @@ import { SnapshotHistory } from "./snapshot-history.js";
 import { isCatalogControl, runCatalogControl, type CatalogAction } from "./catalog-control.js";
 import { scanSessionUsage } from "../usage/session-usage.js";
 import type { UsageRange, UsageProjectRef, UsageFilters, UsageOverview } from "../../shared/usage.js";
-import { statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, basename, join, resolve } from "node:path";
 import { agentEventForwarder } from "../session/agent-event-forwarder.js";
@@ -740,7 +740,8 @@ export class PiRuntime {
     const manager = pi.SessionManager.create(cwd, dir);
     const path = manager.getSessionFile();
     if (sessionName !== undefined) manager.appendSessionInfo(sessionName);
-    // The registry needs the file before the SDK persists the first user message.
+    // Pi creates the directory on its first write, but the registry needs the file sooner.
+    mkdirSync(dirname(path), { recursive: true });
     durableWrite(
       path,
       encodeSession({ header: { ...manager.getHeader(), pixOwner: "canvas" }, entries: manager.getEntries() }),

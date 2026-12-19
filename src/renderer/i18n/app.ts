@@ -178,6 +178,8 @@ export const en = {
   links: {
     actions: "Link actions",
     copyAddress: "Copy address",
+    openProjectFile: "Open in Files",
+    openPreview: "Open preview",
     fileNotFound: "File not found in this project: {path}",
     openFailed: "Could not open the link: {error}",
   },
@@ -409,6 +411,8 @@ export const zhCN: typeof en = {
   links: {
     actions: "链接操作",
     copyAddress: "复制地址",
+    openProjectFile: "在文件面板打开",
+    openPreview: "打开预览",
     fileNotFound: "项目中找不到该文件：{path}",
     openFailed: "无法打开链接：{error}",
   },

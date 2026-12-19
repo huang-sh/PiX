@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
+import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import {
@@ -119,7 +120,7 @@ test(
   },
 );
 
-test("restart recovers the previous tree when publication was interrupted between directory renames", async (t) => {
+test("restart recovers the previous tree and retries a temporarily blocked publish", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "pix-summary-publication-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const options = {
@@ -156,10 +157,56 @@ test("restart recovers the previous tree when publication was interrupted betwee
   options.agent.summarize = async () => {
     throw new Error("Recovered summaries must be reused");
   };
-  const retry = await archiveConversationTree(options);
+  const rename = fs.promises.rename;
+  let publishAttempts = 0;
+  const mock = t.mock.method(fs.promises, "rename", async (...[from, to]: Parameters<typeof rename>) => {
+    if (from === stage && to === session && ++publishAttempts === 1)
+      throw Object.assign(new Error("Staged directory is busy"), { code: "EPERM" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  let retry: Awaited<ReturnType<typeof archiveConversationTree>>;
+  try {
+    retry = await archiveConversationTree(options);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(publishAttempts, 2);
   assert.equal(retry.generated, 0);
   assert.equal(retry.reused, 1);
   assert.match(readFileSync(retry.path, "utf8"), /Previously published summary/);
+  assert.equal(existsSync(stage), false);
+  assert.equal(existsSync(backup), false);
+
+  const controller = new AbortController();
+  const published = readFileSync(retry.path, "utf8");
+  const index = join(project, "index.md");
+  const publishedIndex = readFileSync(index, "utf8");
+  const busy = Object.assign(new Error("Staged directory is busy"), { code: "EPERM" });
+  let cancel = false;
+  const blocked = t.mock.method(fs.promises, "rename", async (...[from, to]: Parameters<typeof rename>) => {
+    if (from === stage && to === session) {
+      if (cancel) controller.abort();
+      throw busy;
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(archiveConversationTree(options), (error: unknown) => error === busy);
+    assert.equal(readFileSync(retry.path, "utf8"), published);
+    assert.equal(readFileSync(index, "utf8"), publishedIndex);
+    assert.equal(existsSync(stage), false);
+    assert.equal(existsSync(backup), false);
+    cancel = true;
+    await assert.rejects(archiveConversationTree({ ...options, signal: controller.signal }), { name: "AbortError" });
+  } finally {
+    blocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(retry.path, "utf8"), published);
+  assert.equal(readFileSync(index, "utf8"), publishedIndex);
   assert.equal(existsSync(stage), false);
   assert.equal(existsSync(backup), false);
 });

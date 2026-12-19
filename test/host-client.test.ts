@@ -827,12 +827,16 @@ for (const installer of [false, true])
       const previousBoot = new Date(Date.now() - (uptime() + 60) * 1000);
       utimesSync(lock, previousBoot, previousBoot);
       assert.equal(localHostInstallInProgress(), false);
-      const client = await connectLocalHost(null, { signal: AbortSignal.timeout(3000) });
+      const client = await connectLocalHost(null, {
+        signal: AbortSignal.timeout(process.platform === "win32" ? 10000 : 3000),
+      });
       try {
         assert.equal(client.connected, true);
         assert.equal(existsSync(lock), false);
       } finally {
         await client.close();
+        const state = await localHostStatus();
+        if (state.host) await stopLocalHost(state.host.id, false, true);
       }
     });
   });

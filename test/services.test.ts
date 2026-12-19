@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -60,6 +62,73 @@ test("workspace reads, writes and lists outside paths and symbolic links", () =>
     rmSync(temp, { recursive: true, force: true });
   }
 });
+test("project file previews reject missing, outside and linked-outside files without restricting ordinary reads", () => {
+  const temp = mkdtempSync(join(tmpdir(), "pix-project-preview-"));
+  const project = join(temp, "project"),
+    outside = join(temp, "project-other");
+  try {
+    mkdirSync(project);
+    mkdirSync(outside);
+    mkdirSync(join(project, "folder"));
+    writeFileSync(join(project, "a%20#b+.txt"), "literal filename");
+    writeFileSync(join(outside, "secret.txt"), "outside");
+    symlinkSync(outside, join(project, "escape"), "junction");
+    symlinkSync(project, join(temp, "project-alias"), "junction");
+    const workspace = new WorkspaceService(project);
+    assert.equal(workspace.readProjectFile("a%20#b+.txt").content, "literal filename");
+    assert.equal(workspace.readProjectFile(join(project, "a%20#b+.txt")).content, "literal filename");
+    assert.equal(
+      new WorkspaceService(join(temp, "project-alias")).readProjectFile("a%20#b+.txt").content,
+      "literal filename",
+    );
+    const alias = new WorkspaceService(join(temp, "project-alias"));
+    assert.equal(alias.read("a%20#b+.txt").path, alias.readProjectFile("./a%20#b+.txt").path);
+    for (const path of ["../project-other/secret.txt", join(outside, "secret.txt"), "escape/secret.txt"]) {
+      assert.throws(() => workspace.readProjectFile(path), /outside this project/);
+      assert.equal(workspace.read(path).content, "outside");
+    }
+    assert.throws(() => workspace.readProjectFile("missing.png"), /ENOENT/);
+    assert.throws(() => workspace.readProjectFile("folder"), /Expected a file/);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("workspace preserves a file alias format while retaining canonical identity", (t) => {
+  const temp = fs.realpathSync(mkdtempSync(join(tmpdir(), "pix-preview-alias-")));
+  const realpath = fs.realpathSync;
+  const aliases = new Map<string, string>();
+  // Model file-symlink resolution without requiring Windows symlink privileges.
+  const mocked = t.mock.method(fs, "realpathSync", (path: Parameters<typeof realpath>[0]) =>
+    realpath(aliases.get(String(path)) ?? path),
+  );
+  syncBuiltinESMExports();
+  try {
+    const workspace = new WorkspaceService(temp);
+    for (const [name, language, bytes] of [
+      ["chart.png", "image", Buffer.from([137, 80, 78, 71, 0, 1])],
+      ["report.pdf", "pdf", Buffer.from("%PDF-1.4\n")],
+      ["notes.md", "markdown", Buffer.from("# Notes\n")],
+    ] as const) {
+      const target = join(temp, `blob-${language}`);
+      writeFileSync(target, bytes);
+      aliases.set(join(temp, name), target);
+      for (const document of [workspace.read(name), workspace.readProjectFile(name)]) {
+        assert.equal(document.name, name);
+        assert.equal(document.language, language);
+        assert.equal(document.path, `blob-${language}`);
+        if (language === "markdown") assert.equal(document.content, bytes.toString());
+        else assert.match(document.dataUrl ?? "", /^data:(image\/png|application\/pdf);base64,/);
+      }
+    }
+    assert.ok(mocked.mock.calls.some(({ arguments: [path] }) => aliases.has(String(path))));
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test("workspace returns browser-safe image previews", () => {
   const temp = mkdtempSync(join(tmpdir(), "pix-image-"));
   try {

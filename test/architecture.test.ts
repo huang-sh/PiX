@@ -28,6 +28,7 @@ test("Pi execution stays in runtime adapters; the terminal imports only Pi prese
       "/core/pixie/pixie-extension.ts",
       "/core/pixie/pixie-runtime.ts",
       "/core/pixie/pixie-sdk.ts",
+      "/core/pixie/pixie-tidy.ts",
     ],
   );
   assert.doesNotMatch(

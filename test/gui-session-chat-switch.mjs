@@ -27,6 +27,7 @@ cpSync(join(root, "test", "workspace", ".pi", "sessions"), join(project, ".pi", 
 process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
 const { SessionManager } = await import("@earendil-works/pi-coding-agent");
 const profileSessions = SessionManager.create(project).getSessionDir();
+mkdirSync(profileSessions, { recursive: true });
 const legacySessions = join(project, ".pi", "sessions");
 const fixtureNames = readdirSync(legacySessions).filter((name) => name.endsWith(".jsonl"));
 for (const name of fixtureNames) {

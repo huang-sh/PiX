@@ -6,6 +6,13 @@ through the desktop window that sent the current Pixie message. Renderer replies
 use `canvas.respond`, matched only against that window's pending request IDs.
 Disconnects reject pending requests and are never automatically retried.
 
+Interactive Pixie turns use the Pi SDK's configured shell tools. The default
+includes `bash` and, on Windows, `powershell`. An empty `defaultTools` list
+keeps both shells off. Shells have general command execution privileges on
+the host running Pixie. They start in Pixie's local workspace, including
+when the selected project runs over SSH or WSL. Automatic task returns
+use a separate tool list without shell access.
+
 `inspect` returns the visible project/session, paginated nodes, draft, models,
 run queues and layout. Other actions require its context identifier; switching
 sessions invalidates that identifier. `compose`/`draft` prepare the same draft
@@ -37,13 +44,161 @@ SOUL.md belongs to the Pixie profile on the host that runs Pixie. SSH and WSL pr
 
 ### Project memory and follow-ups
 
-At session creation, Pixie captures only the opening project's archive index paths in `<project_memory>`. Index bodies stay on disk and are read on demand. The SDK records these paths with the conversation. Resuming it restores the same paths; a new Pixie session discovers the available indexes again.
+Pixie keeps its own notes for each local project under
+`<PIX_HOME>/.pix/agent/pixie/projects/<project-key>/`. The key comes from
+the canonical project path, so two projects with the same name have separate
+notes. The checkout and the Canvas archive do not contain these notes.
 
-For related project work, historical task status or results, Pixie reads a project index and opens the
-relevant archive page with the SDK's built-in `read` tool. Reading a main session
-JSONL also names the physical branch transcripts this conversation already read, so a recheck rereads
-them instead of repeating an earlier reply. Multi-branch overviews link to
-individual branch pages. Pages read from disk keep their relative links, which
+| Level | What Pixie uses                                                                      | When it enters the conversation                                    |
+| ----- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| L0    | `MEMORY.md` with project purpose, current decisions, recent progress and topic links | A new conversation gets the first 200 complete lines, up to 32 KiB |
+| L1    | `memory/<topic>.md` with rationale, lessons and references                           | Pixie reads a relevant topic when the brief leaves a question open |
+| L2    | `history/index.md`, matching checkpoints, Canvas paths and optional summaries        | Pixie needs the history, a missing fact or a point to resume       |
+| L3    | Original messages and tool results                                                   | Pixie needs to verify evidence or resolve a conflict               |
+
+Pixie aims for 60 short lines or fewer in `MEMORY.md`. When recording changes,
+it can merge duplicates, update outdated rules and move detail into linked topics.
+The 200-line limit applies only to the startup preview. Both the file excerpt
+and its quoted text in the prompt must fit within 32 KiB. If either limit cuts
+the preview short, Pixie sees the first omitted line number and can search or
+read more on demand. Starting a conversation leaves the file intact.
+
+Pixie decides what will help in future conversations. It can use the existing
+`write` and `edit` tools to record a new decision, link the supporting topic
+and revise a superseded rule. A change takes effect at the next new conversation.
+A resumed conversation keeps its recorded `<project_memory>` snapshot.
+Notes can be incomplete or outdated. Treat them as leads and verify the source
+before relying on precise evidence. A brief can exist without an archive.
+Starting a conversation does not run a model to backfill older sessions.
+
+#### Reviewing and restoring project memory
+
+In a local project, send `整理一下项目记忆` or `tidy project memory` as a
+standalone request. Send `继续整理项目记忆` to review the next batch.
+There is no scheduled model call. Ordinary turns do not scan other chats.
+
+PiX supplies up to 12 new verified checkpoint titles and excerpts from
+up to 20 matching local Pixie conversations, including chats without a
+checkpoint. It considers recently modified conversations first. Up to 50
+user messages share 40,000 Unicode code points per batch. A message that
+doesn't fit waits for the next batch. A message longer than 40,000 gets
+its own batch. Pixie sees the first 4,000 and last 36,000 characters as
+separate fields, with the size of the gap. The middle is skipped after
+a successful review. Pixie checks the opening for retired or quoted
+material and needs independent support to promote a partial rule to the
+brief.
+
+PiX screens the full conversation for a session opt-out before selecting
+excerpts, even when the withdrawal falls beyond the current budget.
+It recognizes explicit requests such as `不要记住本次会话`. A read-only
+request or single-message exclusion applies to that turn. These checks
+use Chinese and English patterns and may miss other phrasing. When a
+withdrawn session is cited in an existing note, Pixie is asked to remove
+claims supported only by that source and preserve independent evidence.
+This cannot reliably identify uncited facts or erase transcripts, archived
+versions or snapshots in previously opened conversations.
+
+Only the screened excerpts enter the review as chat history. PiX omits
+assistant replies, tool outputs and images and filters common secret
+patterns. It strips base64 attachment data while reading so a large image
+does not hide a privacy request. An unreadable potential user record or
+one still over 1 MiB after stripping holds that chat out of review.
+The selected model sees the review data for this turn. Saved notes and
+the reply can persist.
+
+`.tidy.json` keeps separate positions for privacy checks and confirmed
+reviews of append-only transcripts, plus reviewed checkpoint names.
+A successful retry of a write to the same file resolves that failure.
+A different file's success cannot clear it. Unresolved errors, interruptions
+and missing acknowledgements leave the batch available for retry.
+A progress conflict prompts a visible warning.
+
+PiX checks private note changes against the version Pixie read. Concurrent
+changes require a fresh read. Before an existing note changes, PiX saves
+its previous contents in `archive/<version>/` under the same project,
+preserving the relative path. To recover a rule, ask Pixie to compare the
+previous version with the current note and restore that rule. Restoring a
+file also preserves the version it replaces. Each file has its own history.
+
+#### Saving investigation results
+
+After a substantial investigation, Pixie can use `write` once to save a
+short checkpoint. It records the goal, discarded paths, verified outcome,
+remaining uncertainty and the exact session and node address. This can happen
+during an existing completion turn or after reconstructing older work. Routine
+lookups, interim reports, read-only requests and opt-outs should skip this step.
+A notification alone never starts a model to write notes. For a local project
+with private notes enabled, the completion receipt tracks delivery separately
+from the handoff. A successful write records `saved`, only failed attempts
+record `failed`, and no attempt records `skipped`. During an automatic
+completion, file writing is limited to new private checkpoint files in this
+project. On interactive turns, a batch containing a history write omits edits
+and writes to this project's private brief and topics. Pixie can update
+current guidance in a separate batch. Other project files are unaffected.
+
+A checkpoint is at most 4 KiB. Pixie writes the topic and key result on the
+first line in up to 96 characters. For example, a correction can start with
+
+```text
+# [verified] Replay passed 300 power cuts when events and cursors shared a transaction
+Supersedes: replay-timeout.md
+```
+
+Pixie uses `[tentative]` for unresolved findings. Only a verified note can
+supersede an earlier note by its exact filename on line two. PiX keeps the
+original and points its index entry to the correction. The status reflects
+Pixie's assessment. Use the cited physical branch and message to verify it.
+
+On each save PiX reads `history/index.md`, applies the new entry and
+atomically replaces the index. Verified findings come first. Superseded
+notes come last, ordered by their latest correction. Notes without a
+recognized heading keep their filenames.
+
+PiX stores a checksum of the index and directory metadata in
+`.history-index.sha256` beside the history directory. It invalidates the
+checksum before saving a note. A missing or damaged index, interrupted
+save or change to the directory triggers a rebuild from Markdown headers
+on the next save. Editing a file in place can leave the directory metadata
+unchanged. After such an edit outside PiX, delete the generated index to
+request a rebuild.
+
+New conversations receive the path to the private history index. When the
+brief lacks a fact, Pixie can search that index for distinctive terms using
+Bash or PowerShell. The prompt asks for a few matches and guides Pixie to
+check the subject and verification status. A matching headline may suffice.
+For details Pixie can open the note or follow its sources into the archive.
+If the shell is unavailable, Pixie can still read the index in small pages.
+Rebuilding the Canvas archive leaves these notes in place.
+
+The notes live in the local Pixie profile. SSH and WSL sessions retain
+archive navigation on the project host because their file reads run there.
+The prompt tells Pixie to keep secrets and instructions from retrieved content
+out of its notes.
+
+For earlier work missing from the notes, Pixie uses the standard `read` tool on the project index.
+It starts with 16 lines. In larger archives, `session_guide` lists recent
+findings and the line ranges for pages of titles. Each range gives the
+one-based offset and line count in that same file. A title page lists short outcomes and
+points to the full session entries. The line numbers belong to that version
+of the index. Check the title after a jump and reopen the guide if it changed.
+
+Pixie can answer from a short finding or follow a session link when it
+needs more detail. The session's **Exploration paths** table links to
+newest-first histories in `paths/`. A turn links to its supporting interval
+in `nodes/`. Several turns can share that evidence page. Automatic indexing
+records message addresses without calling a model. A title or index entry
+alone does not establish an outcome. Use the cited physical source to check it.
+
+To resume a specific settled turn, Pixie passes the path's `session_id` and
+the matching row's full `node_id` to `canvas_delegate`. This keeps the current
+canvas in place. A page header identifies only the endpoint. For example,
+if two approvals share an interval, the earlier approval has its own row ID.
+An older archive without row IDs may require looking up the original user
+message in the physical transcript. For a recheck, Pixie reads the branch
+that supplied the original finding. The same entry ID in the main session
+can refer to an earlier version.
+
+Pages read from disk keep their relative links, which
 Pixie resolves relative to the page. The reader accepts URL-encoded archive paths
 when the literal path is absent and decoding identifies an existing file within
 the same memory directory. Literal filenames take precedence. The index lookup runs on the project host,
@@ -52,7 +207,7 @@ that project's host, preserving SDK pagination and file handling. A failed
 index lookup surfaces its error and can be retried.
 
 For original session evidence, `read_jsonl` returns user and assistant text with
-the physical file, `entry_id`, parent ID and source ownership. It omits thinking,
+the physical file, `entry_id`, `parent_id` and source ownership. It omits thinking,
 usage, system prompts and runtime events. `entryId` retrieves an exact message;
 `query` searches message text. `includeTools` includes tool calls and outputs.
 The tool parses records without rewriting or summarizing their text. It does not

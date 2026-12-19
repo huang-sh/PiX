@@ -2,20 +2,25 @@ import { existsSync } from "node:fs";
 import { realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { GraphFiles } from "../graph/graph-files.js";
+import { readBranchSource } from "../graph/branch-history.js";
 import { readStrict, type SessionData } from "../session/session-codec.js";
 import { archiveConversationTree, type ArchiveEntrySource } from "./conversation-archive.js";
 import { archiveSummarizer } from "./conversation-archive-model.js";
-import { projectSession } from "../../shared/session.js";
+import { projectSessionGraph } from "../../shared/session.js";
 import type { PiSettings } from "../../shared/types.js";
 import { NODE_FOOTER_CUSTOM_TYPE } from "../../shared/types.js";
 import { appendSummaryUsage } from "../usage/summary-usage.js";
 
-/** Only addresses and lifecycle state cross the boundary, never messages or model callbacks. */
+export type ArchiveMode = "index" | "summary";
+
+/** Only addresses, mode and lifecycle state cross the boundary. */
 export interface ArchiveRequest {
   projectPath: string;
   sessionPath: string;
   agentDir: string;
   activeFiles?: string[];
+  /** Standalone callers default to a full summary. */
+  mode?: ArchiveMode;
 }
 export type ArchiveResult = Awaited<ReturnType<typeof archiveConversationTree>> & {
   execution: { processId: number; summaryTokens: number; summaryModelMs: number };
@@ -36,15 +41,14 @@ export async function generateConversationArchive(
   if (existsSync(join(graph.dir, "delete-pending.json"))) throw new Error("Conversation deletion is in progress");
   graph.load({ readOnly: true });
   if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
-    throw new Error("Recover conversation sources before generating summaries");
-  const main = readStrict(graph.main),
-    branches = new Map<string, SessionData>();
+    throw new Error("Recover conversation sources before updating the archive");
+  const main = readStrict(graph.main);
   const branchSources = { files: new Map<string, string>(), entries: new Map<string, ArchiveEntrySource>() };
   const active = new Set(request.activeFiles ?? []),
     pendingEntries = new Set<string>();
   const markPending = (source: SessionData, file: string, canonical: (id: string) => string) => {
     if (!active.has(file)) return;
-    const last = projectSession(source.entries, source.entries.at(-1)?.id ?? null).nodes.at(-1);
+    const last = projectSessionGraph(source.entries).nodes.at(-1);
     if (!last) return;
     const ids = new Set(last.rawEntryIds);
     if (
@@ -56,12 +60,14 @@ export async function generateConversationArchive(
     for (const id of ids) pendingEntries.add(canonical(id));
   };
   markPending(main, graph.main, (id) => id);
-  for (const record of graph.records.values()) {
+  // Keep only the canonical delta after reading each branch, not its inherited history.
+  const data = graph.archiveData(main, (record) => {
     const file = graph.path(record.id);
     const hasFile = existsSync(file);
     const source =
-      record.status === "prepared" && !hasFile ? { header: record.header, entries: record.baseline } : readStrict(file);
-    branches.set(record.id, source);
+      record.status === "prepared" && !hasFile
+        ? { header: record.header, entries: record.baseline }
+        : readBranchSource(file, record);
     if (hasFile) {
       const alias = `branch:${record.id}`;
       branchSources.files.set(alias, file);
@@ -76,9 +82,9 @@ export async function generateConversationArchive(
     // Persisted status also protects active branches when invoked without an IPC host.
     if (record.status === "prepared" || record.status === "running") active.add(file);
     markPending(source, file, (id) => graph.canonical(record, id));
-  }
-  const data = graph.candidate(main, branches);
-  const nodes = projectSession(data.entries, data.entries.at(-1)?.id ?? null).nodes;
+    return source;
+  });
+  const nodes = projectSessionGraph(data.entries).nodes;
   const pendingNodeIds = new Set(
     nodes.filter((node) => node.rawEntryIds.some((id) => pendingEntries.has(id))).map((node) => node.id),
   );
@@ -92,27 +98,7 @@ export async function generateConversationArchive(
       if ((error as NodeJS.ErrnoException).code !== "ENOENT" || !existsSync(root)) throw error;
     }
   }
-  if (!data.entries.some((entry) => entry.type === "message"))
-    return {
-      ...(await archiveConversationTree({
-        ...request,
-        root,
-        data,
-        branchSources,
-        pendingNodeIds,
-        signal,
-        agent: {
-          model: "empty",
-          summarize: async () => {
-            throw new Error("Empty session has no summary input");
-          },
-        },
-      })),
-      execution,
-    };
-
-  // Resolve model services only when an interval or session overview needs generation.
-  // Fully cached archives and pending-only trees need no model availability.
+  // Only a full summary with cache misses needs the model or its settings.
   const agent = async () => {
     const pi = await import("@earendil-works/pi-coding-agent");
     const services = await pi.createAgentSessionServices({
@@ -181,7 +167,15 @@ export async function generateConversationArchive(
   };
   signal.throwIfAborted();
   return {
-    ...(await archiveConversationTree({ ...request, root, data, branchSources, pendingNodeIds, agent, signal })),
+    ...(await archiveConversationTree({
+      ...request,
+      root,
+      data,
+      branchSources,
+      pendingNodeIds,
+      agent: request.mode === "index" ? undefined : agent,
+      signal,
+    })),
     execution,
   };
 }

@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, type AssistantMessage } from "@earendil-works/pi-ai";
 import {
   AssistantMessageComponent,
   DynamicBorder,
@@ -581,6 +581,14 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
     const branch = snapshot.projection.nodes.find((item) => item.id === node)?.branchId ?? "main";
     return snapshot.graph?.runs.find((run) => run.branchId === branch)?.runtime ?? snapshot.runtime;
   }
+  function selectModel(value: string, levels: string[] | undefined, thinking = options.thinking) {
+    options.model = value;
+    options.thinking = levels?.includes(thinking ?? selectedRuntime().thinkingLevel)
+      ? thinking
+      : (levels?.[0] ?? "off");
+    renderStatus();
+    notice(`Model: ${value}`);
+  }
   function renderStatus() {
     const md = getMarkdownTheme();
     const target = snapshot.projection.nodes.find((item) => item.id === node);
@@ -1063,10 +1071,7 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
         const apply = async (value: string) => {
           const model = models.find((model) => `${model.provider}/${model.id}` === value);
           if (!model) throw new Error("Choose an available provider/model");
-          options.model = value;
-          if (options.thinking && !model.thinkingLevels?.includes(options.thinking)) options.thinking = "off";
-          renderStatus();
-          notice(`Model: ${value}`);
+          selectModel(value, model.thinkingLevels);
         };
         const matches = argument
           ? fuzzyFilter(models, argument, (model) => `${model.provider}/${model.id} ${model.name ?? ""}`)
@@ -1281,10 +1286,11 @@ export async function interactive(client: HostClient, initial: SessionSnapshot, 
         const current = options.model ?? `${selectedRuntime().model?.provider}/${selectedRuntime().model?.id}`;
         const index = models.findIndex(({ model }) => `${model.provider}/${model.id}` === current);
         const next = models[(index + direction + models.length) % models.length]!;
-        options.model = `${next.model.provider}/${next.model.id}`;
-        options.thinking = next.thinkingLevel ?? options.thinking;
-        renderStatus();
-        notice(`Model: ${options.model}`);
+        selectModel(
+          `${next.model.provider}/${next.model.id}`,
+          getSupportedThinkingLevels(next.model),
+          next.thinkingLevel,
+        );
       })().catch((error) => notice(error.message));
       return { consume: true };
     }

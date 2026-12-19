@@ -2,6 +2,7 @@
 node_modules/
 
 # Build output
+/build/cua-driver/
 out/
 out-test/
 server/dist/

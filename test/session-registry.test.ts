@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -30,14 +30,6 @@ import { encodeSession, type SessionData } from "../src/core/session/session-cod
 const home = realpathSync(mkdtempSync(join(tmpdir(), "pix-registry-home-")));
 process.env.PIX_HOME = home;
 process.env.PI_CODING_AGENT_DIR = join(home, ".pix", "agent");
-// Registry tests exercise agents and persistence, not native desktop automation.
-mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
-writeFileSync(
-  join(process.env.PI_CODING_AGENT_DIR, "settings.json"),
-  JSON.stringify({
-    packages: [{ source: "npm:@injaneity/pi-computer-use", autoload: false }],
-  }),
-);
 process.on("exit", () => rmSync(home, { recursive: true, force: true }));
 
 const platform: Platform = {
@@ -458,6 +450,110 @@ function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
     return runtime;
   };
 }
+
+function coldBranchSession(t: TestContext) {
+  const ws = workspace();
+  const host = new HostContext(platform);
+  const controller = new MainController(ws, platform, host);
+  t.after(async () => {
+    await controller.closeAll();
+    rmSync(ws, { recursive: true, force: true });
+  });
+  const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 128_000 }] });
+  injectFaux(host, faux);
+  const create = host.createSessionRuntime.bind(host);
+  host.createSessionRuntime = (entry) => {
+    const runtime = create(entry);
+    runtime["lazyBranchBytes"] = 0;
+    runtime.getConversationArchiveEnabled = () => false;
+    return runtime;
+  };
+  const graph = new GraphFiles(join(controller.files.dir!, "cold.jsonl"));
+  const header = { type: "session", version: 3, id: "cold", cwd: ws, timestamp: "2026-01-01" };
+  const entry = (id: string, parentId: string | null, role: string) => ({
+    type: "message",
+    id,
+    parentId,
+    timestamp: header.timestamp,
+    message: { role, content: id, timestamp: 1 },
+  });
+  const baseline = [entry("root", null, "user"), entry("answer", "root", "assistant")];
+  writeFileSync(graph.main, encodeSession({ header, entries: baseline }));
+  graph.acquire();
+  try {
+    for (const id of ["other", "target"]) {
+      const branch = { ...header, id };
+      graph.create(
+        {
+          id,
+          parentId: "main",
+          forkEntryId: "answer",
+          inherited: { root: "root", answer: "answer" },
+          baseline,
+          header: branch,
+          request: { text: id },
+          requestId: id,
+          runId: id,
+          status: "idle",
+        },
+        {
+          header: branch,
+          entries: [...baseline, entry("question", "answer", "user"), entry("done", "question", "assistant")],
+        },
+      );
+    }
+  } finally {
+    graph.release();
+  }
+  return { controller, session: graph.main, faux };
+}
+
+test("a targeted snapshot publishes the requested branch once and leaves its sibling lazy", async (t) => {
+  const { controller, session } = coldBranchSession(t);
+  await controller.invoke("session.open", { path: session });
+  const revisions: number[] = [];
+  controller.onEvent((event) => {
+    if (event.type === "sessions" && event.payload.current?.graph) revisions.push(event.payload.current.graph.revision);
+  });
+  const nodeId = "turn:target:question";
+  const result = (await controller.invoke("session.snapshot", { nodeId }, session)) as SessionSnapshot;
+  assert.deepEqual(
+    result.projection.nodes.map((node) => node.id),
+    ["turn:root", nodeId],
+  );
+  assert.deepEqual(revisions, [result.graph!.revision]);
+});
+
+test("Pixie delegates to a cold branch on the first attempt", async (t) => {
+  const { controller, session, faux } = coldBranchSession(t);
+  await controller.invoke("session.prepare", { path: session });
+  const runtime = controller.host.registry.entry(session)!.runtime!;
+  assert.deepEqual(
+    runtime.snapshot().projection.nodes.map((n) => n.id),
+    ["turn:root"],
+  );
+  faux.setResponses([fauxAssistantMessage("continued")]);
+  const nodeId = "turn:target:question";
+  const { task } = await controller.pixie.tasks.delegate(
+    {
+      action: "delegate",
+      sessionId: "cold",
+      nodeId,
+      text: "continue",
+      acceptance: "reply",
+      provider: "faux",
+      modelId: "faux-1",
+    },
+    { id: "request", sessionId: "pixie", text: "continue" },
+    { project: controller.project!, session },
+  );
+  await until(() => !runtime.busy);
+  const result = runtime.requestStatus(task.requestId);
+  assert.equal(result?.status, "settled");
+  const child = runtime.snapshot().projection.nodes.find((n) => n.id === result?.nodeId);
+  assert.equal(child?.parentId, nodeId);
+  assert.equal(controller.current, undefined);
+});
 
 /** Starts a gated run on a fresh session; `finish()` completes it. */
 async function startGatedRun(controller: MainController, faux: ReturnType<typeof fauxProvider>, text: string) {

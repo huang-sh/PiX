@@ -170,7 +170,28 @@ test(
     mkdirSync(agentDir);
     const index = join(home, "index.md");
     writeFileSync(index, "archive page fixture");
-    const defaultTools = [...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), "write", "edit"].sort();
+    const defaultTools = [
+      "bash",
+      "canvas_delegate",
+      "canvas_delete",
+      "canvas_export",
+      "canvas_follow_up",
+      "canvas_inspect",
+      "canvas_new_session",
+      "canvas_open_session",
+      "canvas_read",
+      "canvas_skill",
+      "canvas_steer",
+      "canvas_stop",
+      "canvas_tasks",
+      "canvas_update_task",
+      "edit",
+      ...(process.platform === "win32" ? ["powershell"] : []),
+      "read",
+      "read_jsonl",
+      "skill_manage",
+      "write",
+    ];
     const extension = join(home, "faux.mjs");
     writeFileSync(
       extension,
@@ -185,6 +206,8 @@ test(
           if (!getCurrentTools(context.messages).some(tool => tool.name === 'read')) throw new Error('Missing initial memory reader');
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
           if (!section?.includes(${JSON.stringify(JSON.stringify(index))}) || section.includes('archive page fixture')) throw new Error('Startup memory must contain only the index path');
+          for (const field of ['paths/', 'nodes/', 'node_id', 'session_id', 'parent_id', 'turn:<branch_id>:<user_id>'])
+            if (!section.includes(field)) throw new Error('Missing archive routing guidance for ' + field);
           return fauxAssistantMessage('Archive available.');
         },
         context => {

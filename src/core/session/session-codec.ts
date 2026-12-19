@@ -72,9 +72,9 @@ export function validateSessionData(data: SessionData): void {
 }
 
 /** Validate before asking the SDK to interpret a file: its parser deliberately skips bad lines. */
-export function parseStrict(raw: string): SessionData {
-  const values = [];
-  let line = 0;
+export function parseStrict(raw: string, prefix?: SessionData): SessionData {
+  const values = prefix ? [prefix.header, ...prefix.entries] : [];
+  let line = values.length;
   for (const row of raw.split("\n")) {
     line++;
     if (row.trim()) {

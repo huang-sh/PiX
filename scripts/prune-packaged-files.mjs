@@ -1,12 +1,10 @@
-// electron-builder afterPack hook: prune bundled extension dev artifacts and
-// verify that the app, skills, and native search dependencies are complete.
+// electron-builder afterPack hook: finish the native resources and verify the package.
+import { Arch } from "electron-builder";
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writePackagedCli } from "./package-cli.mjs";
+import { prepareCuaDriver } from "./prepare-cua-driver.mjs";
 import { checkPackagedFiles, checkPackagedFff, checkPackagedSkills } from "./check-packaged-files.mjs";
-
-// electron-builder's context.arch is the numeric Arch enum (builder-util).
-const ARCH_NAMES = { 0: "ia32", 1: "x64", 2: "universal", 3: "arm64" };
 
 // Keep extension sources and JS runtime files. Declarations, maps, and package
 // docs are not needed to load bundled tools; skills ship separately.
@@ -43,6 +41,7 @@ export default async function afterPack(context) {
   console.log(`  • pruned ${pruned} dev artifacts (declarations, maps, docs) from pi-builtin`);
   checkPackagedFiles(join(resources, "app.asar"), context.packager.info.appDir);
   checkPackagedSkills(resources);
-  if (["win32", "darwin", "linux"].includes(context.electronPlatformName))
-    checkPackagedFff(resources, context.electronPlatformName, ARCH_NAMES[context.arch]);
+  const arch = Arch[context.arch];
+  checkPackagedFff(resources, context.electronPlatformName, arch);
+  await prepareCuaDriver({ platform: context.electronPlatformName, arch, resources });
 }

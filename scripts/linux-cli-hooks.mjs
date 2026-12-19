@@ -9,7 +9,12 @@ const require = createRequire(import.meta.url);
 export function prepareLinuxCliHooks(output) {
   const templates = join(require.resolve("app-builder-lib/package.json"), "..", "templates", "linux");
   mkdirSync(output, { recursive: true });
-  const guard = buildInstallGuard(output);
+  // RPM expands macros even inside a quoted shell heredoc. Keep the JavaScript
+  // opaque to the spec parser and restore its exact bytes before execution.
+  const guard = Buffer.from(buildInstallGuard(output))
+    .toString("base64")
+    .match(/.{1,76}/g)
+    .join("\n");
   // The new helper is embedded in preinst: it must also upgrade releases that
   // predate the guard, without importing code from the previous installation.
   writeFileSync(
@@ -24,7 +29,7 @@ if [ -x "$pix_runtime" ]; then
   pix_guard_dir=$(mktemp -d /tmp/pix-install-guard.XXXXXX)
   trap 'rm -rf "$pix_guard_dir"' EXIT
   trap 'exit 1' HUP INT TERM
-  cat > "$pix_guard_dir/install-guard.cjs" <<'PIX_INSTALL_GUARD'
+  base64 -d > "$pix_guard_dir/install-guard.cjs" <<'PIX_INSTALL_GUARD'
 ${guard}
 PIX_INSTALL_GUARD
   if [ "\${DEBIAN_FRONTEND:-}" != noninteractive ] && (: < /dev/tty) 2>/dev/null; then

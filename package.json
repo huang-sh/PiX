@@ -1,6 +1,6 @@
 {
   "name": "pix",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "license": "MPL-2.0",
   "desktopName": "pix",
@@ -12,6 +12,7 @@
   },
   "scripts": {
     "fixtures": "node scripts/install-fixtures.mjs",
+    "prepare:cua-driver": "node scripts/prepare-cua-driver.mjs",
     "build:server": "node scripts/build-server-runtime.mjs && node scripts/build-cli-assets.mjs",
     "install:server:wsl": "node scripts/install-wsl-server.mjs",
     "test:wsl": "node scripts/install-wsl-server.mjs && npm run build:test && node test/wsl-server-test.mjs",
@@ -50,7 +51,7 @@
     "test:packaged": "node test/packaged-smoke-test.mjs",
     "test:fff": "node test/builtin-fff-smoke-test.mjs",
     "test:web": "node test/web-extension-smoke-test.mjs",
-    "dev": "node scripts/build-cli-assets.mjs && electron-vite dev -w",
+    "dev": "npm run prepare:cua-driver && node scripts/build-cli-assets.mjs && electron-vite dev -w",
     "postinstall": "node node_modules/electron/install.js",
     "build:cli": "npm run build:server",
     "cli": "node bin/pix.mjs",
@@ -60,7 +61,7 @@
     "test:cli:real": "npm run build:cli && node test/cli-real-agent-test.mjs",
     "test:cli:tui:real": "npm run build:cli && node test/cli-tui-real-test.mjs",
     "test:cli:package": "npm run build:cli && node test/cli-package-test.mjs",
-    "test:installation": "node --test test/packaged-cli-test.mjs test/linux-install-hooks.test.mjs test/windows-cli-path.test.mjs test/prune-dev-artifacts.test.mjs",
+    "test:installation": "node --test test/packaged-cli-test.mjs test/linux-install-hooks.test.mjs test/windows-cli-path.test.mjs test/prune-dev-artifacts.test.mjs test/prepare-cua-driver.test.mjs",
     "lint": "eslint src scripts test bin \"*.config.{ts,mjs}\"",
     "format": "prettier --write . && prettier --write .",
     "format:check": "prettier --check .",
@@ -71,9 +72,9 @@
     "test:node": "npm run build:test && node --test \"out-test/test/*.test.js\" test/gui-test-process.test.mjs test/gui-cdp.test.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
-    "@earendil-works/pi-tui": "1.7.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "@lucide/vue": "^1.39.0",
     "@unovis/ts": "^1.8.1",
     "@unovis/vue": "^1.8.1",
@@ -104,7 +105,6 @@
   },
   "devDependencies": {
     "@ff-labs/pi-fff": "0.10.6",
-    "@injaneity/pi-computer-use": "0.5.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/ws": "8.18.1",
     "@typescript-eslint/parser": "^8.74.0",

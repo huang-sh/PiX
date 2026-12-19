@@ -39,7 +39,11 @@ writeFileSync(
 import { appendFileSync } from 'node:fs';
 import { fauxProvider, fauxAssistantMessage } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
 export default pi => {
-  const faux = fauxProvider({ models: [{ id: 'cli-test', contextWindow: 128000 }] });
+  const faux = fauxProvider({ models: [
+    { id: 'cli-test', contextWindow: 128000 },
+    { id: 'reasoning', contextWindow: 128000, reasoning: true },
+  ] });
+  faux.getModel('reasoning').thinkingLevelMap = { off: null, minimal: null };
   const respond = async context => {
     faux.appendResponses([respond]);
     const user = [...context.messages].reverse().find(m => m.role === 'user');
@@ -172,6 +176,7 @@ try {
   await send('/settings defaultThinkingLevel "off"', () => /Saved defaultThinkingLevel/.test(screen.viewport));
   await send('/scoped-models ["faux/*"]', () => /Saved model cycling/.test(screen.viewport));
   assert.deepEqual(settings().enabledModels, ["faux/*"]);
+  await send("/model faux/reasoning", () => /faux\/reasoning · thinking low/.test(screen.viewport));
   terminal.write("\x10");
   await until(() => /Model: faux\/cli-test/.test(screen.viewport), "SDK model cycling");
   await send("!printf shell-ready", () => /shell-ready/.test(screen.viewport) && /Exit code: 0/.test(screen.viewport));
@@ -222,7 +227,8 @@ try {
   await send("/bug offline regression check", () => /Report a bug/.test(screen.viewport));
   terminal.write("\x1b");
   await until(() => /Bug report cancelled/.test(screen.viewport), "native bug-report cancellation");
-  await send("/sdk", () => /v1\.7\.0/.test(screen.viewport), "native SDK interactive entry");
+  const piVersion = json(join(root, "package.json")).dependencies["@earendil-works/pi-coding-agent"];
+  await send("/sdk", () => screen.viewport.includes(`v${piVersion}`), "native SDK interactive entry");
   await send("/quit", () => /Returned to PiX shared Host/.test(screen.viewport), "return from native SDK");
   await send("/trust no", () => /Project trust saved for future sessions: no/.test(screen.viewport));
   await send('/import "import source.jsonl"', () => /OFFLINE RESPONSE native SDK message/.test(screen.viewport));

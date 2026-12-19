@@ -15,6 +15,7 @@ export interface WorkspaceTab {
   line?: number;
   url?: string;
   document?: FileDocument;
+  fileSequence?: number;
   savedContent?: string;
   patch?: string;
 }
@@ -41,6 +42,8 @@ export const useWorkspaceStore = defineStore("workspace", {
     gitSwitching: false,
     diff: "",
     tabs: [] as WorkspaceTab[],
+    closedFiles: new Map<string, number>(),
+    fileSequence: 0,
     activeTab: "",
     utilityOutput: "",
     events: [] as string[],
@@ -72,6 +75,7 @@ export const useWorkspaceStore = defineStore("workspace", {
         this.git = unavailableGit();
         this.diff = "";
         this.tabs = [];
+        this.closedFiles.clear();
         this.activeTab = "";
         this.utilityOutput = "";
       }
@@ -154,6 +158,7 @@ export const useWorkspaceStore = defineStore("workspace", {
             .filter((tab) => tab.kind === "file")
             .map(async (tab) => {
               if (!tab.path) return;
+              tab.fileSequence = ++this.fileSequence;
               const previous = tab.document;
               const unchanged = () =>
                 this.project === project && tab.document === previous && previous?.content === tab.savedContent;
@@ -162,6 +167,7 @@ export const useWorkspaceStore = defineStore("workspace", {
                 if (unchanged()) {
                   tab.document = document;
                   tab.savedContent = document.content;
+                  tab.fileSequence = ++this.fileSequence;
                 }
               } catch {
                 if (unchanged()) this.closeTab(tab.id);
@@ -172,45 +178,64 @@ export const useWorkspaceStore = defineStore("workspace", {
         this.gitSwitching = false;
       }
     },
-    async openFile(path: string, line?: number, source?: WorkspaceFileSource) {
+    async openFile(path: string, line?: number, source?: WorkspaceFileSource, projectOnly = false) {
       const project = this.project;
-      if (source) {
+      const sequence = ++this.fileSequence;
+      if (source && !projectOnly) {
         path = await desktop.invoke("workspace.resolvePath", { ...source, path });
-        if (this.project !== project) return;
+        if (this.project !== project) return false;
       }
       const old = this.tabs.find((tab) => tab.kind === "file" && tab.path === path);
-      if (old) {
+      if (old && !projectOnly) {
+        if ((old.fileSequence ?? 0) > sequence) return false;
+        old.fileSequence = sequence;
         old.line = line;
         this.activeTab = old.id;
-        return;
+        return true;
       }
-      const document = await desktop.invoke("workspace.read", { path });
-      if (this.project !== project) return;
+      const document = projectOnly
+        ? await desktop.invoke("workspace.readProjectFile", { path, ...(source ? { source } : {}) })
+        : await desktop.invoke("workspace.read", { path });
+      if (this.project !== project) return false;
+      // A later close takes precedence over this pending open, including aliases.
+      if ((this.closedFiles.get(document.path) ?? 0) > sequence) return false;
       const existing = this.tabs.find((tab) => tab.kind === "file" && tab.document?.path === document.path);
       if (existing) {
+        if ((existing.fileSequence ?? 0) > sequence) return false;
+        if (existing.document?.readonly || existing.document?.content === existing.savedContent) {
+          existing.document = document;
+          existing.savedContent = document.content;
+        }
+        existing.fileSequence = sequence;
         existing.line = line;
         this.activeTab = existing.id;
-        return;
+        return true;
       }
       const tab: WorkspaceTab = {
         id: `file:${document.path}`,
         kind: "file",
         title: document.name,
-        path,
+        path: projectOnly ? document.path : path,
         line,
         document,
+        fileSequence: sequence,
         savedContent: document.content,
       };
       this.tabs.push(tab);
       this.activeTab = tab.id;
+      return true;
     },
     async saveFile(tab: WorkspaceTab, content: string) {
       if (!tab.path) return;
-      tab.document = await desktop.invoke("workspace.write", {
+      const previous = tab.document;
+      const document = await desktop.invoke("workspace.write", {
         path: tab.path,
         content,
       });
+      // The canonical name may classify this editable alias as a binary preview.
+      tab.document = { ...(previous ?? document), path: document.path, content };
       tab.savedContent = tab.document.content;
+      tab.fileSequence = ++this.fileSequence;
     },
     async openChange(path?: string) {
       this.diff = await desktop.invoke("git.diff", { path });
@@ -253,6 +278,8 @@ export const useWorkspaceStore = defineStore("workspace", {
       this.activeTab = tab.id;
     },
     closeTab(id: string) {
+      const tab = this.tabs.find((tab) => tab.id === id);
+      if (tab?.kind === "file" && tab.document) this.closedFiles.set(tab.document.path, ++this.fileSequence);
       this.tabs = this.tabs.filter((tab) => tab.id !== id);
       this.activeTab = this.tabs.at(-1)?.id ?? "";
     },

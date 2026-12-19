@@ -1,4 +1,4 @@
-// Opt-in end-to-end exercise: real SDK turns and real summaries, synthetic data only.
+// Opt-in end-to-end exercise: real SDK turns, automatic indexing and explicit summaries, synthetic data only.
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -55,7 +55,7 @@ runtime.generateArchive = async (...args) => {
   const started = performance.now();
   const result = await generate(...args);
   if (result.path) archive = dirname(result.path);
-  assert.notEqual(result.execution.processId, process.pid, "summary must execute in its own process");
+  assert.notEqual(result.execution.processId, process.pid, "archive work must execute in its own process");
   report.generations.push({ ...result, elapsedMs: performance.now() - started });
   return result;
 };
@@ -91,9 +91,11 @@ async function settled() {
 }
 let archive;
 const meta = () => JSON.parse(readFileSync(join(archive, "meta.json"), "utf8"));
-async function turn(label, text, nodeId, expectedCalls, forceFork = false) {
-  const before = report.generations.reduce((n, item) => n + item.generated, 0),
-    started = Date.now();
+const ledgerPath = join(workspace, ".pix", "usage", "summary-usage.jsonl");
+const ledger = () =>
+  existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8").split("\n").filter(Boolean).map(JSON.parse) : [];
+async function turn(label, text, nodeId, forceFork = false) {
+  const started = Date.now();
   const lag = monitorEventLoopDelay({ resolution: 5 });
   lag.enable();
   await new Promise((resolve) => setTimeout(resolve, 15));
@@ -127,7 +129,7 @@ async function turn(label, text, nodeId, expectedCalls, forceFork = false) {
     cpuMs: (used.user + used.system) / 1000,
     rssMiB: process.memoryUsage().rss / 1048576,
     elapsedMs: Date.now() - started,
-    summaryCalls: report.generations.reduce((n, item) => n + item.generated, 0) - before,
+    summaryCalls: ledger().length,
     nodes: data.nodeCount,
     keys: data.keyNodeCount,
     coverage: data.summaryCoverage,
@@ -135,23 +137,20 @@ async function turn(label, text, nodeId, expectedCalls, forceFork = false) {
     summary: data.summary,
   };
   timing = undefined;
-  const collect = (nodes) => {
-    for (const node of nodes) {
-      if (node.status === "ready" && !report.calls.some((call) => call.nodeId === node.nodeId))
-        report.calls.push({
-          nodeId: node.nodeId,
-          label: node.title.match(/^\[([^\]]+)\]/)?.[1],
-          summary: node.summary,
-        });
-      collect(node.children);
-    }
-  };
-  collect(data.summaryTree);
   report.phases.push(phase);
   save();
   console.log(JSON.stringify({ ...phase, summary: undefined }));
-  assert.equal(phase.summaryCalls, expectedCalls, `${label}: model call count`);
+  assert.equal(phase.summaryCalls, 0, `${label}: automatic indexing makes no summary requests`);
   assert.equal(data.pendingNodeIds.length, 0);
+  assert.equal(data.nodeCount, report.phases.length);
+  assert.equal(data.summaryStatus, "indexed");
+  assert.equal(data.overview, null);
+  assert.deepEqual(data.summarySourceNodeIds, []);
+  assert.ok(data.intervals.every((interval) => interval.summaryStatus === "indexed"));
+  assert.ok(
+    data.intervals.some((interval) => interval.nodeId === node.id),
+    `${label}: new turn was indexed`,
+  );
   return node;
 }
 try {
@@ -190,68 +189,82 @@ try {
   await runtime.control({ action: "setModel", provider, modelId: model });
   await settled();
   const main = runtime.graph.main;
-  assert.equal(report.calls.length, 0, "empty session makes no summary requests");
+  assert.equal(ledger().length, 0, "empty session makes no summary requests");
   const root = await turn(
     "root",
     "调查订单导出丢行。约束：不得修改 public/export.ts 公开签名，不得升级依赖，不得部署。候选 A 是加缓存，候选 B 是 await writeRows。两者目前都未执行。",
     null,
-    1,
   );
   const a = await turn(
     "A",
     "记录方案 A 的既有测试证据：缓存代码已写入，测试失败，预期 12 行实际 11 行，问题未解决。这是已提供的合成事实，无需运行工具。",
     root.id,
-    1,
   );
   const initial = meta().summary;
   const b = await turn(
     "B",
     "记录方案 B 的既有测试证据：已加 await writeRows，普通订单通过，空订单失败：TypeError: rows[0] is undefined。尚未完成验收，未部署。",
     root.id,
-    1,
     true,
   );
   assert.notEqual(meta().summary, initial);
-  assert.deepEqual(new Set(meta().summarySourceNodeIds), new Set([root.id, a.id, b.id]));
+  assert.deepEqual(new Set(meta().intervals.map((interval) => interval.nodeId)), new Set([root.id, a.id, b.id]));
   const beforeTail = meta().summary;
   const withdrawn = await turn(
     "withdraw-A",
     "最新决定：彻底放弃缓存方案，不再尝试方案 A。后续仅调查空订单边界。",
     a.id,
-    1,
   );
-  assert.notEqual(meta().summary, beforeTail, "settled continuation updates the summary");
-  assert.ok(meta().summarySourceNodeIds.includes(withdrawn.id));
+  assert.notEqual(meta().summary, beforeTail, "settled continuation updates the path index");
   const c = await turn(
     "C",
     "另开讨论：本分支保留缓存方案 A 作为候选，先加 empty rows 输入校验。这里只是提议，尚未决定采用，尚未修改代码、尚未测试。",
     a.id,
-    1,
     true,
   );
-  assert.deepEqual(new Set(meta().summarySourceNodeIds), new Set([root.id, a.id, b.id, withdrawn.id, c.id]));
-  assert.equal(meta().summaryCoverage, "complete");
-  const [treeRoot] = meta().summaryTree;
+  const indexed = meta();
+  const expectedIds = new Set([root.id, a.id, b.id, withdrawn.id, c.id]);
+  assert.deepEqual(new Set(indexed.intervals.map((interval) => interval.nodeId)), expectedIds);
+  for (const job of report.generations) {
+    assert.equal(job.generated, 0);
+    assert.equal(job.execution.summaryTokens, 0);
+    assert.equal(job.execution.summaryModelMs, 0);
+  }
+  const before = readFileSync(main);
+  const refresh = () => runtime.control({ action: "archiveConversation", graphId: main });
+  const result = await refresh();
+  await settled();
+  assert.equal(result.generated, 5);
+  const summarized = meta();
+  assert.deepEqual(new Set(summarized.summarySourceNodeIds), expectedIds);
+  assert.equal(summarized.summaryCoverage, "complete");
+  assert.ok(summarized.overview.text.trim());
+  report.calls = ledger();
+  assert.deepEqual(
+    new Set(report.calls.filter((call) => call.scope === "interval").map((call) => call.nodeId)),
+    expectedIds,
+  );
+  assert.ok(
+    report.calls.some((call) => call.scope === "session"),
+    "overview request recorded",
+  );
+  const [treeRoot] = summarized.summaryTree;
   assert.equal(treeRoot.nodeId, root.id);
   const aTree = treeRoot.children.find((node) => node.nodeId === a.id);
   const bTree = treeRoot.children.find((node) => node.nodeId === b.id);
   assert.ok(aTree && bTree);
   assert.deepEqual(new Set(aTree.children.map((node) => node.nodeId)), new Set([withdrawn.id, c.id]));
   for (const node of [treeRoot, aTree, bTree, ...aTree.children]) {
-    // Runtime window leaves and canonical archive leaves can have different IDs;
-    // the fixture's unique user labels identify the same turn on both sides.
-    const request = report.calls.find((call) => node.title.startsWith(`[${call.label}]`));
-    assert.ok(request, "every tree node uses its own interval request");
-    assert.equal(node.summary, request.summary.trim(), "session tree preserves interval text verbatim");
+    const interval = summarized.intervals.find((entry) => entry.nodeId === node.nodeId);
+    assert.equal(node.status, "ready");
+    assert.equal(node.summary, interval.summary, "session tree preserves interval text verbatim");
   }
-  report.summaryTree = meta().summaryTree;
-  const before = readFileSync(main),
-    calls = report.calls.length;
-  const result = await runtime.control({ action: "archiveConversation", graphId: main });
+  report.summaryTree = summarized.summaryTree;
+  const cached = await refresh();
   await settled();
-  assert.equal(result.generated, 0);
-  assert.equal(result.reused, 5);
-  assert.equal(report.calls.length, calls);
+  assert.equal(cached.generated, 0);
+  assert.equal(cached.reused, 5);
+  assert.deepEqual(ledger(), report.calls);
   assert.deepEqual(readFileSync(main), before);
   assert.equal(report.notices.filter((notice) => notice.level === "error").length, 0);
   assert.equal(
@@ -261,9 +274,9 @@ try {
   report.checks = {
     treeStructurePreserved: true,
     intervalTextUnchangedInTree: true,
-    automaticUpdates: true,
-    expectedCounts: true,
-    settledTailUpdatesSummary: true,
+    automaticIndexMakesNoCalls: true,
+    explicitSummariesAndOverviewRecorded: true,
+    settledTailUpdatesIndex: true,
     newForkBackfillsOldTail: true,
     unchangedRefreshMakesNoCalls: true,
     refreshPreservesMainSource: true,

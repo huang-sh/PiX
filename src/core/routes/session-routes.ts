@@ -402,10 +402,10 @@ export function createSessionRoutes(view: SessionView) {
         return sessions;
       });
     },
-    "session.snapshot": async (_v, _request, sessionPath) => {
+    "session.snapshot": async (v, _request, sessionPath) => {
       const entry = sessionPath ? view.entryFor(sessionPath)?.entry : view.activeEntry();
-      const current = entry?.runtime ? entry.runtime.snapshot() : sessionPath ? undefined : view.current;
-      if (current && (!sessionPath || (entry && view.registry.isActive(entry)))) {
+      const current = entry?.runtime ? entry.runtime.snapshot(v.nodeId) : sessionPath ? undefined : view.current;
+      if (current && !v.nodeId && (!sessionPath || (entry && view.registry.isActive(entry)))) {
         view.current = current;
         view.emit({ type: "sessions", payload: { current, resync: true } });
         // Replay only the session in view; other buckets wait for their turn.

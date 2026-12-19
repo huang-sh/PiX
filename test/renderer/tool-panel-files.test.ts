@@ -70,6 +70,31 @@ describe("tool panel file previews", () => {
     await vi.waitFor(() => expect(wrapper.get("[data-markdown-preview]").text()).toContain("beta"));
   });
 
+  it.each([".pix/memory/project/index.md", "C:\\project\\.pix\\memory\\session\\paths\\branch.md"])(
+    "hides generated source metadata only in the Memory preview of %s",
+    async (path) => {
+      const guide = path.endsWith("index.md") ? "session_guide: |\n  Recent card 20+3\n" : "";
+      const content =
+        "---\n" + guide + "source_jsonl:\n  main: /example.jsonl\nsession_id: example\n---\n\n# Path history";
+      const { wrapper, workspace } = await mountWithFile(
+        fileDocument({ path, content }),
+        fileDocument({ path: "notes.md", content }),
+      );
+      try {
+        const preview = () => wrapper.get("[data-markdown-preview]").text();
+        await vi.waitFor(() => expect(preview()).toContain("Path history"));
+        expect(preview()).not.toContain("example.jsonl");
+        expect(preview()).not.toContain("Recent card");
+        await wrapper.get('[data-action="toggle-markdown-edit"]').trigger("click");
+        expect((wrapper.get(".file-editor").element as HTMLTextAreaElement).value).toBe(content);
+        workspace.activeTab = workspace.tabs[1]!.id;
+        await vi.waitFor(() => expect(preview()).toContain("example.jsonl"));
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
   it("navigates from an archive index to a session and back to its parent", async () => {
     const { wrapper, workspace } = await mountWithFile(
       fileDocument({ path: ".pix/memory/project/index.md", content: "[session](./session/index.md)" }),
@@ -96,6 +121,57 @@ describe("tool panel file previews", () => {
     expect(wrapper.find("pdf-view-stub").exists()).toBe(true);
     expect(wrapper.find(".file-editor").exists()).toBe(false);
     expect(wrapper.find('[data-action="toggle-markdown-edit"]').exists()).toBe(false);
+  });
+
+  it.each(["cache/blob", "cache/blob.png", "cache/blob.pdf"])(
+    "preserves the selected alias format after saving to %s",
+    async (path) => {
+      const { wrapper, workspace } = await mountWithFile(fileDocument({ path, name: "notes.md", content: "# Before" }));
+      vi.mocked(window.pix!.invoke).mockResolvedValueOnce(
+        fileDocument({
+          path,
+          name: "blob",
+          language: path.endsWith(".png") ? "image" : path.endsWith(".pdf") ? "pdf" : "text",
+          content: path === "cache/blob" ? "# After" : "",
+          readonly: path !== "cache/blob",
+          dataUrl: path === "cache/blob" ? undefined : "data:image/png;base64,AFTER",
+        }),
+      );
+      try {
+        await workspace.saveFile(workspace.active!, "# After");
+        await flushPromises();
+        expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.write", { path, content: "# After" });
+        expect(wrapper.get("[data-markdown-preview]").text()).toContain("After");
+        expect(workspace.active?.document?.name).toBe("notes.md");
+        expect(workspace.active?.document?.readonly).toBe(false);
+        expect(workspace.active?.savedContent).toBe("# After");
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+
+  it.each(["changes", "browser"] as const)("keeps file-preview context in the %s workspace", async (section) => {
+    const { wrapper, workspace } = await mountWithFile(
+      fileDocument({
+        path: "docs/report.md",
+        content: "Inline: `images/chart.png`\n\n[image](images/chart.png)",
+      }),
+    );
+    const open = vi.spyOn(workspace, "openFile").mockResolvedValue(true);
+    try {
+      useLayoutStore().contentSection = section;
+      await flushPromises();
+      expect(wrapper.find("[data-project-file]").exists()).toBe(false);
+      await wrapper.get("[data-markdown-preview] code").trigger("click", { button: 0 });
+      expect(open).not.toHaveBeenCalled();
+      await wrapper.get("[data-markdown-preview] a").trigger("click", { button: 0 });
+      await flushPromises();
+      expect(open).toHaveBeenCalledExactlyOnceWith("docs/images/chart.png", undefined, undefined);
+    } finally {
+      open.mockRestore();
+      wrapper.unmount();
+    }
   });
 
   it("reveals linked lines in existing files, including repeated clicks and clamped lines", async () => {
