@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { Alert } from "@/components/ui/alert";
+import ActionHint from "@/components/ActionHint.vue";
 import { X } from "@lucide/vue";
 import { Handle, Position } from "@vue-flow/core";
 import { useI18n } from "vue-i18n";
 import type { PromptImage, RuntimeModel } from "../../../shared/types";
 import type { NodePromptOverride, PersonaDefinition } from "../../../shared/types";
 import PromptComposer from "../../components/PromptComposer.vue";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import type { ComposerDraft } from "../../lib/composer-submission";
 
 export interface DraftNodeData {
@@ -40,9 +42,10 @@ const { t } = useI18n();
     <Handle v-if="data.parentId" type="target" :position="Position.Left" />
     <header class="draft-drag-handle">
       <span><i />{{ t("draft.title") }}</span>
-      <button v-if="data.onCancel" class="nodrag" type="button" :title="t('draft.close')" @click="data.onCancel">
-        <X :size="14" />
-      </button>
+      <ActionHint v-if="data.onCancel" :label="t('draft.close')"
+        ><Button variant="ghost" size="icon-xs" class="nodrag" type="button" @click="data.onCancel">
+          <X data-icon="inline-start" /> </Button
+      ></ActionHint>
     </header>
     <PromptComposer
       class="nodrag"
@@ -68,10 +71,10 @@ const { t } = useI18n();
       :on-thinking="data.onThinking"
       :on-submit="data.onSubmit"
     />
-    <div v-if="data.creationError" role="alert">
+    <Alert v-if="data.creationError" class="justify-items-start gap-2" variant="destructive">
       <p>{{ data.creationError }}</p>
       <Button variant="outline" @click="data.onRetry?.()">{{ t("graph.retrySession") }}</Button>
-    </div>
+    </Alert>
   </article>
 </template>
 
@@ -106,7 +109,7 @@ const { t } = useI18n();
   background: var(--surface);
   box-shadow:
     0 0 0 2px var(--ring),
-    0 4px 12px rgba(28, 36, 48, 0.06);
+    var(--shadow-hover);
   text-align: left;
 }
 .draft-node > header i {
@@ -115,17 +118,5 @@ const { t } = useI18n();
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 4px var(--ring);
-}
-.draft-node > header button {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  color: var(--faint);
-}
-.draft-node > header button:hover {
-  background: var(--muted-surface);
-  color: var(--text);
 }
 </style>

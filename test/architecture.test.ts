@@ -221,7 +221,11 @@ test("Vue renderer owns four feature panels and a Vue Flow graph", () => {
   const workbench = readFileSync(join(renderer, "features/workbench/Workbench.vue"), "utf8");
   const app = readFileSync(join(renderer, "App.vue"), "utf8");
   assert.match(graph, /VueFlow/);
-  assert.match(workbench, /SplitterGroup/);
+  assert.match(workbench, /<ResizablePanelGroup\b/);
+  assert.match(
+    readFileSync(join(renderer, "components/ui/resizable/ResizablePanelGroup.vue"), "utf8"),
+    /<SplitterGroup\b/,
+  );
   assert.match(app, /<KeepAlive>[\s\S]*<Workbench/);
   assert.equal(exists(join(renderer, "app.ts")), false);
 });
@@ -298,10 +302,17 @@ test("stores, lib and composables never import components or features; component
     [],
   );
 });
-test("only the entry module and an experimental facade import components from plain TypeScript", () => {
+test("Vue imports in TypeScript stay within the entry module, experimental facade and local UI barrels", () => {
   assert.deepEqual(
     walk(rendererRoot)
-      .filter((p) => p.endsWith(".ts") && importPaths(p).some((path) => path.endsWith(".vue")))
+      .filter((p) => {
+        if (!p.endsWith(".ts")) return false;
+        const path = rendererPath(p);
+        const uiBarrel = /^\/components\/ui\/[^/]+\/index\.ts$/.test(path);
+        return importPaths(p).some(
+          (component) => component.endsWith(".vue") && (!uiBarrel || dirname(component) !== dirname(path)),
+        );
+      })
       .map(rendererPath)
       .sort(),
     ["/experimental/history/index.ts", "/main.ts"],

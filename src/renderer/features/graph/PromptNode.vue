@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { HoverCard, HoverCardContent } from "@/components/ui/hover-card";
+import { Popover, PopoverContent } from "@/components/ui/popover";
+import { Badge } from "@/components/ui/badge";
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
+import { Button } from "@/components/ui/button";
 import {
   AlertCircle,
   ArrowDown,
@@ -6,14 +12,12 @@ import {
   ArrowUp,
   Brain,
   Check,
-  ChevronRight,
   Clock,
   Coins,
   FolderOutput,
   GitBranch,
   Hash,
   Image,
-  LoaderCircle,
   MessageSquare,
   PieChart,
   Plus,
@@ -25,19 +29,19 @@ import {
   Wrench,
 } from "@lucide/vue";
 import {
-  ContextMenuRoot,
+  ContextMenu,
   ContextMenuTrigger,
-  ContextMenuPortal,
+  ContextMenuGroup,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSub,
   ContextMenuSubTrigger,
   ContextMenuSubContent,
-} from "reka-ui";
+} from "@/components/ui/context-menu";
 import { Handle, Position } from "@vue-flow/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { CSSProperties } from "vue";
+
 import type { AgentActivity, GraphNode, SessionImage, RuntimeModel } from "../../../shared/types";
 import { clipText } from "../../../shared/session";
 import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
@@ -91,7 +95,7 @@ const { t } = useI18n();
 const settings = useSettingsStore();
 const showCommit = computed(() => settings.settings?.app.nodeCardShowCommit === true);
 const root = ref<HTMLElement>();
-const footer = ref<HTMLElement>();
+const footer = ref<InstanceType<typeof Button>>();
 const measure = ref<HTMLElement>();
 const visibleCount = ref<number>(NODE_CARD_FIELDS.length);
 const optionalWidths = ref<number[]>([]);
@@ -100,11 +104,10 @@ const previewing = ref(false);
 const previewKind = ref<"content" | "info">("content");
 const branchDirection = ref<BranchDirection | "right">();
 const previewContent = ref<NodeContent>({ user: "", assistant: "" });
-const previewStyle = ref<CSSProperties>({ visibility: "hidden", left: "0px", top: "0px" });
 let openTimer: number | undefined;
 let closeTimer: number | undefined;
 const CLOSE_DELAY_MS = 500;
-let previewObserver: ResizeObserver | undefined;
+
 let footerObserver: ResizeObserver | undefined;
 let elapsedTimer: number | undefined;
 const now = ref(Date.now());
@@ -205,8 +208,8 @@ const footerColumns = computed(() =>
 );
 
 function fitFooter() {
-  if (!footer.value || !measure.value || !footer.value.clientWidth) return;
-  const available = footer.value.clientWidth - 4;
+  if (!footer.value || !measure.value || !footer.value.$el.clientWidth) return;
+  const available = footer.value.$el.clientWidth - 4;
   const widths = Array.from(measure.value.children, (item) => (item as HTMLElement).offsetWidth);
   // Reserve the same optional widths in the grid that determine which fields fit.
   optionalWidths.value = widths.slice(FIXED_NODE_CARD_FIELDS.length);
@@ -258,22 +261,8 @@ function clearTimers() {
 }
 
 function closePreview() {
-  previewObserver?.disconnect();
+  previewToken++;
   previewing.value = false;
-}
-
-function placePreview() {
-  const anchor = root.value?.getBoundingClientRect();
-  const card = preview.value?.getBoundingClientRect();
-  if (!anchor || !card) return;
-  const gap = 12;
-  const pad = 12;
-  const left = innerWidth - anchor.right >= card.width + gap ? anchor.right + gap : anchor.left - card.width - gap;
-  previewStyle.value = {
-    visibility: "visible",
-    left: `${Math.max(pad, Math.min(left, innerWidth - card.width - pad))}px`,
-    top: `${Math.max(pad, Math.min(anchor.top + anchor.height / 2 - card.height / 2, innerHeight - card.height - pad))}px`,
-  };
 }
 
 function showPreview(event: MouseEvent, kind: "content" | "info" = "content") {
@@ -296,13 +285,6 @@ async function openPreview(kind: "content" | "info") {
     previewContent.value = props.data.content();
   }
   previewing.value = true;
-  await nextTick();
-  if (typeof ResizeObserver !== "undefined" && preview.value) {
-    previewObserver?.disconnect();
-    previewObserver = new ResizeObserver(placePreview);
-    previewObserver.observe(preview.value);
-  }
-  requestAnimationFrame(placePreview);
 }
 
 function showInfo() {
@@ -405,7 +387,7 @@ onMounted(() => {
   window.addEventListener("pointerdown", onPointerDown, true);
   if (typeof ResizeObserver !== "undefined" && footer.value) {
     footerObserver = new ResizeObserver(fitFooter);
-    footerObserver.observe(footer.value);
+    footerObserver.observe(footer.value.$el);
     if (measure.value) footerObserver.observe(measure.value);
   }
   fitFooter();
@@ -414,7 +396,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("pointerdown", onPointerDown, true);
   clearTimers();
-  previewObserver?.disconnect();
   footerObserver?.disconnect();
   window.clearInterval(elapsedTimer);
 });
@@ -427,7 +408,7 @@ function relative(value: string) {
 </script>
 
 <template>
-  <ContextMenuRoot :modal="false" @update:open="suppressPreview">
+  <ContextMenu :modal="false" @update:open="suppressPreview">
     <ContextMenuTrigger as-child>
       <article
         ref="root"
@@ -447,61 +428,53 @@ function relative(value: string) {
         <Handle v-if="data.node.parentId" type="target" :position="Position.Left" />
         <Handle type="source" :position="Position.Right" />
         <section class="turn-copy">
-          <span class="turn-role" :title="t('graph.you')" :aria-label="t('graph.you')"><UserRound :size="13" /></span>
+          <span class="turn-role" data-hint-label :aria-label="t('graph.you')"><UserRound :size="13" /></span>
           <strong>{{ data.node.title }}</strong>
           <aside class="node-meta">
-            <span
-              v-if="data.running"
-              class="node-run-state"
-              role="status"
-              :title="runningText"
-              :aria-label="runningText"
-              ><LoaderCircle :size="12" class="spin"
+            <span v-if="data.running" class="node-run-state" role="status" data-hint-label :aria-label="runningText"
+              ><Spinner aria-hidden="true" class="size-[12px]"
             /></span>
-            <span v-if="data.node.imageCount" :title="t('draft.attachedImages', { n: data.node.imageCount })"
+            <span v-if="data.node.imageCount" :aria-description="t('draft.attachedImages', { n: data.node.imageCount })"
               ><Image :size="11" />{{ data.node.imageCount }}</span
             >
-            <span v-if="data.current" :title="t('graph.currentTurn')" :aria-label="t('graph.currentTurn')"
-              ><Check :size="11"
-            /></span>
-            <span
-              v-if="data.node.hasError"
-              class="node-error"
-              :title="t('graph.responseError')"
-              :aria-label="t('graph.responseError')"
+            <span v-if="data.current" data-hint-label :aria-label="t('graph.currentTurn')"><Check :size="11" /></span>
+            <span v-if="data.node.hasError" class="node-error" data-hint-label :aria-label="t('graph.responseError')"
               ><AlertCircle :size="12"
             /></span>
-            <span v-else-if="data.node.toolCallCount" :title="t('graph.toolCalls', { n: data.node.toolCallCount })"
+            <span
+              v-else-if="data.node.toolCallCount"
+              :aria-description="t('graph.toolCalls', { n: data.node.toolCallCount })"
               ><Wrench :size="11" />{{ data.node.toolCallCount }}</span
             >
-            <button
-              v-if="data.onRetry"
-              type="button"
-              class="node-retry nodrag nowheel focus-ring-inside"
-              :title="t('graph.retryTurnHint')"
-              :aria-label="t('graph.retryTurn')"
-              @focus="suppressPreview"
-              @click.stop="data.onRetry()"
-            >
-              <RotateCcw :size="12" />
-            </button>
+            <ActionHint v-if="data.onRetry" :description="t('graph.retryTurnHint')"
+              ><Button
+                variant="ghost"
+                size="icon-xs"
+                type="button"
+                class="node-retry nodrag nowheel focus-ring-inside"
+                :aria-label="t('graph.retryTurn')"
+                @focus="suppressPreview"
+                @click.stop="data.onRetry()"
+              >
+                <RotateCcw data-icon="inline-start" /> </Button
+            ></ActionHint>
             <time>{{ relative(startedAt) }}</time>
           </aside>
-          <span class="turn-role pi" title="Pi" aria-label="Pi"><Sparkles :size="13" /></span>
+          <span class="turn-role pi" data-hint-label aria-label="Pi"><Sparkles :size="13" /></span>
           <p :class="{ 'node-running': data.running }">
             <template v-if="data.running && (!responsePreview || data.compacting?.())">{{ runningText }}</template>
             <template v-else>{{ responsePreview || t("graph.waitingAssistant") }}</template>
           </p>
         </section>
-        <span v-if="data.node.label" class="node-label" :title="data.node.label"
-          ><Tag :size="12" /><span>{{ data.node.label }}</span></span
+        <Badge v-if="data.node.label" variant="secondary" class="mt-2 max-w-full" :aria-description="data.node.label"
+          ><Tag /><span class="truncate">{{ data.node.label }}</span></Badge
         >
-        <footer
+        <Button
+          variant="ghost"
+          type="button"
           ref="footer"
           class="node-footer nodrag nowheel"
           :style="{ gridTemplateColumns: footerColumns }"
-          role="button"
-          tabindex="0"
           :aria-label="t('graph.nodeInfo.details')"
           :aria-expanded="previewing && previewKind === 'info'"
           @mouseenter.stop="showPreview($event, 'info')"
@@ -509,8 +482,8 @@ function relative(value: string) {
           @focus="showInfo"
           @blur="blurInfo"
           @click.stop="showInfo"
-          @keydown.enter.prevent.stop="showInfo"
-          @keydown.space.prevent.stop="showInfo"
+          @keydown.enter.stop
+          @keydown.space.stop
           @keydown.esc.prevent.stop="suppressPreview"
         >
           <span
@@ -523,7 +496,7 @@ function relative(value: string) {
               { 'node-context-usage': field.id === 'context', 'node-info-last': index === visibleOptionalCount - 1 },
             ]"
             :data-node-info="field.id"
-            :title="`${t(`graph.nodeInfo.${field.id}`)}: ${field.detail}`"
+            :aria-description="`${t(`graph.nodeInfo.${field.id}`)}: ${field.detail}`"
           >
             <template v-if="field.id === 'context'">
               <i :style="{ '--usage': `${Math.max(0, Math.min(100, usage?.percent ?? 0)) * 3.6}deg` }" />
@@ -532,9 +505,12 @@ function relative(value: string) {
               }}</em>
             </template>
             <template v-else
-              ><component v-if="field.id !== 'model'" :is="field.icon" :size="12" aria-hidden="true" /><span>{{
-                field.text
-              }}</span
+              ><component
+                v-if="field.id !== 'model'"
+                :is="field.icon"
+                data-icon="inline-start"
+                aria-hidden="true"
+              /><span>{{ field.text }}</span
               ><span v-if="field.id === 'branch' && showCommit && data.node.gitCommit" class="node-git-commit">
                 · {{ data.node.gitCommit.slice(0, 7) }}</span
               ></template
@@ -552,14 +528,16 @@ function relative(value: string) {
                 ><em>{{ compactTokens(usage?.contextWindow) }}</em>
               </template>
               <template v-else
-                ><component v-if="field.id !== 'model'" :is="field.icon" :size="12" /><span>{{ field.text }}</span
+                ><component v-if="field.id !== 'model'" :is="field.icon" data-icon="inline-start" /><span>{{
+                  field.text
+                }}</span
                 ><span v-if="field.id === 'branch' && showCommit && data.node.gitCommit" class="node-git-commit">
                   · {{ data.node.gitCommit.slice(0, 7) }}</span
                 ></template
               >
             </span>
           </span>
-        </footer>
+        </Button>
         <div
           class="node-branch-controls nodrag nowheel"
           :class="branchDirection ? `direction-${branchDirection}` : ''"
@@ -570,134 +548,140 @@ function relative(value: string) {
             showPreview($event);
           "
         >
-          <button
-            type="button"
-            class="node-add nodrag nowheel"
-            :aria-disabled="!data.runnable"
-            :title="data.runnable ? undefined : t(data.blockedReason)"
-            :aria-label="
-              data.runnable
-                ? t(data.node.continuable === false ? 'graph.branchDown' : 'graph.continueFromTurn')
-                : t(data.blockedReason)
-            "
-            @focus="suppressPreview"
-            @keydown.up.prevent.stop="focusBranch('up', $event)"
-            @keydown.down.prevent.stop="focusBranch('down', $event)"
-            @keydown.right.prevent.stop="focusBranch('right', $event)"
-            @click.stop="compose()"
-          >
-            <Plus :size="15" />
-          </button>
-          <button
+          <ActionHint :description="data.runnable ? undefined : t(data.blockedReason)"
+            ><Button
+              variant="ghost"
+              size="icon-xs"
+              type="button"
+              class="node-add nodrag nowheel"
+              :aria-disabled="!data.runnable"
+              :aria-label="
+                data.runnable
+                  ? t(data.node.continuable === false ? 'graph.branchDown' : 'graph.continueFromTurn')
+                  : t(data.blockedReason)
+              "
+              @focus="suppressPreview"
+              @keydown.up.prevent.stop="focusBranch('up', $event)"
+              @keydown.down.prevent.stop="focusBranch('down', $event)"
+              @keydown.right.prevent.stop="focusBranch('right', $event)"
+              @click.stop="compose()"
+            >
+              <Plus data-icon="inline-start" /> </Button
+          ></ActionHint>
+          <ActionHint
             v-for="direction in arrowDirections"
             :key="direction"
-            type="button"
-            class="node-branch-arrow focus-ring-inside"
-            :data-direction="direction"
-            :class="{ 'is-visible': branchDirection === direction }"
-            :aria-disabled="!data.runnable"
-            :title="data.runnable ? undefined : t(data.blockedReason)"
-            :aria-label="
-              t(
-                direction === 'up'
-                  ? 'graph.branchUp'
-                  : direction === 'down'
-                    ? 'graph.branchDown'
-                    : 'graph.continueMainline',
-              )
-            "
-            @focus="
-              branchDirection = direction;
-              suppressPreview();
-            "
-            @blur="branchDirection = undefined"
-            @click.stop="compose(direction === 'right' ? undefined : direction)"
-          >
-            <ArrowUp v-if="direction === 'up'" :size="18" :stroke-width="3" /><ArrowDown
-              v-else-if="direction === 'down'"
-              :size="18"
-              :stroke-width="3"
-            /><ArrowRight v-else :size="18" :stroke-width="3" />
-          </button>
+            :description="data.runnable ? undefined : t(data.blockedReason)"
+            ><Button
+              variant="ghost"
+              size="icon-xs"
+              type="button"
+              class="node-branch-arrow focus-ring-inside"
+              :data-direction="direction"
+              :class="{ 'is-visible': branchDirection === direction }"
+              :aria-disabled="!data.runnable"
+              :aria-label="
+                t(
+                  direction === 'up'
+                    ? 'graph.branchUp'
+                    : direction === 'down'
+                      ? 'graph.branchDown'
+                      : 'graph.continueMainline',
+                )
+              "
+              @focus="
+                branchDirection = direction;
+                suppressPreview();
+              "
+              @blur="branchDirection = undefined"
+              @click.stop="compose(direction === 'right' ? undefined : direction)"
+            >
+              <ArrowUp data-icon="inline-start" v-if="direction === 'up'" :stroke-width="3" /><ArrowDown
+                data-icon="inline-start"
+                v-else-if="direction === 'down'"
+                :stroke-width="3"
+              /><ArrowRight data-icon="inline-start" v-else :stroke-width="3" /> </Button
+          ></ActionHint>
         </div>
       </article>
     </ContextMenuTrigger>
-    <ContextMenuPortal>
-      <ContextMenuContent class="menu-content nodrag nowheel" :side-offset="4" @close-auto-focus.prevent>
-        <ContextMenuItem
-          class="menu-item"
-          data-action="node-edit-label"
-          :disabled="!data.onEditLabel"
-          @select="data.onEditLabel?.()"
-          ><Tag :size="14" />{{ t("graph.editLabel") }}</ContextMenuItem
+
+    <ContextMenuContent class="nodrag nowheel" :side-offset="4" @close-auto-focus.prevent
+      ><ContextMenuGroup>
+        <ContextMenuItem data-action="node-edit-label" :disabled="!data.onEditLabel" @select="data.onEditLabel?.()"
+          ><Tag />{{ t("graph.editLabel") }}</ContextMenuItem
         >
         <ContextMenuItem
           v-if="data.onOpenPanel"
-          class="menu-item"
           data-action="node-open-chat"
-          :title="t('graph.openInPanelHint')"
+          :aria-description="t('graph.openInPanelHint')"
           @select="data.onOpenPanel()"
-          ><MessageSquare :size="14" />{{ t("graph.openInPanel") }}</ContextMenuItem
+          ><MessageSquare />{{ t("graph.openInPanel") }}</ContextMenuItem
         >
         <ContextMenuItem
           v-if="data.node.hasError"
-          class="menu-item"
           data-action="node-retry"
           :disabled="!data.onRetry"
-          :title="t('graph.retryTurnHint')"
+          :aria-description="t('graph.retryTurnHint')"
           @select="data.onRetry?.()"
-          ><RotateCcw :size="14" />{{ t("graph.retryTurn") }}</ContextMenuItem
+          ><RotateCcw />{{ t("graph.retryTurn") }}</ContextMenuItem
         >
         <ContextMenuSub v-if="data.onExportSession">
           <ContextMenuSubTrigger
-            class="menu-item"
             data-action="node-export-session"
             :disabled="Boolean(exportBlocked)"
-            :title="exportBlocked"
-            ><FolderOutput :size="14" />{{ t("graph.exportBranch") }}<ChevronRight :size="14"
-          /></ContextMenuSubTrigger>
-          <ContextMenuPortal>
-            <ContextMenuSubContent class="menu-content" :side-offset="2">
+            :aria-description="exportBlocked"
+            ><FolderOutput :size="14" />{{ t("graph.exportBranch") }}</ContextMenuSubTrigger
+          >
+
+          <ContextMenuSubContent :side-offset="2"
+            ><ContextMenuGroup>
               <ContextMenuItem
-                class="menu-item"
                 data-action="node-export-ancestors"
-                :title="t('graph.exportAncestorsHint')"
+                :aria-description="t('graph.exportAncestorsHint')"
                 @select="data.onExportSession('ancestors')"
-                ><ArrowUp :size="14" />{{ t("graph.exportAncestors") }}</ContextMenuItem
+                ><ArrowUp />{{ t("graph.exportAncestors") }}</ContextMenuItem
               >
               <ContextMenuItem
-                class="menu-item"
                 data-action="node-export-descendants"
-                :title="t('graph.exportDescendantsHint')"
+                :aria-description="t('graph.exportDescendantsHint')"
                 @select="data.onExportSession('descendants')"
-                ><ArrowDown :size="14" />{{ t("graph.exportDescendants") }}</ContextMenuItem
+                ><ArrowDown />{{ t("graph.exportDescendants") }}</ContextMenuItem
               >
-            </ContextMenuSubContent>
-          </ContextMenuPortal>
+            </ContextMenuGroup></ContextMenuSubContent
+          >
         </ContextMenuSub>
         <ContextMenuItem
-          class="menu-item danger"
+          variant="destructive"
           data-action="node-delete"
           :disabled="!data.onDelete || Boolean(data.deleteBlockedReason)"
-          :title="t(data.deleteBlockedReason || 'graph.deleteNodeHint')"
+          :aria-description="t(data.deleteBlockedReason || 'graph.deleteNodeHint')"
           @select="data.onDelete?.()"
-          ><Trash2 :size="14" />{{ t("graph.deleteNode") }}</ContextMenuItem
+          ><Trash2 />{{ t("graph.deleteNode") }}</ContextMenuItem
         >
-      </ContextMenuContent>
-    </ContextMenuPortal>
-  </ContextMenuRoot>
-
-  <Teleport to="body">
-    <aside
-      v-if="previewing"
-      ref="preview"
-      class="node-hover-card"
-      :style="previewStyle"
-      @mouseenter="keepPreview"
-      @mouseleave="hidePreview"
-      @keydown.esc.prevent.stop="suppressPreview"
+      </ContextMenuGroup></ContextMenuContent
     >
-      <template v-if="previewKind === 'info'">
+  </ContextMenu>
+
+  <Popover v-if="previewing && previewKind === 'info'" :open="true" @update:open="!$event && suppressPreview()">
+    <PopoverContent
+      :reference="root"
+      side="right"
+      :side-offset="12"
+      :collision-padding="12"
+      update-position-strategy="always"
+      @open-auto-focus.prevent
+      @close-auto-focus.prevent
+      as-child
+    >
+      <aside
+        ref="preview"
+        class="node-hover-card"
+        :aria-label="t('graph.nodeInfo.details')"
+        @mouseenter="keepPreview"
+        @mouseleave="hidePreview"
+        @keydown.esc.prevent.stop="suppressPreview"
+      >
         <h3 class="node-info-heading">{{ t("graph.nodeInfo.details") }}</h3>
         <dl class="node-info-details">
           <template v-for="field in allInfo" :key="field.id">
@@ -724,14 +708,37 @@ function relative(value: string) {
           <dd>{{ Number.isFinite(Date.parse(startedAt)) ? new Date(startedAt).toLocaleString() : "—" }}</dd>
         </dl>
         <p class="node-info-note">{{ t("graph.nodeInfo.note") }}</p>
-      </template>
-      <template v-else>
+      </aside></PopoverContent
+    ></Popover
+  >
+  <HoverCard
+    v-else-if="previewing"
+    :open="true"
+    :close-delay="CLOSE_DELAY_MS"
+    @update:open="!$event && suppressPreview()"
+  >
+    <HoverCardContent
+      :reference="root"
+      side="right"
+      :side-offset="12"
+      :collision-padding="12"
+      update-position-strategy="always"
+      as-child
+    >
+      <aside
+        ref="preview"
+        class="node-hover-card"
+        @mouseenter="keepPreview"
+        @mouseleave="hidePreview"
+        @keydown.esc.prevent.stop="suppressPreview"
+      >
         <section>
           <UserRound :size="15" :aria-label="t('graph.you')" />
           <MarkdownRenderer
             v-if="previewContent.user || !previewContent.images?.length"
             :content="previewContent.user || t('common.empty')"
             :custom-id="`${id}:hover:user`"
+            link-menu-portal="local"
           />
           <MessageImages :images="previewContent.images" />
         </section>
@@ -740,11 +747,10 @@ function relative(value: string) {
           <MarkdownRenderer
             :content="previewContent.assistant || t('graph.noAssistantResponse')"
             :custom-id="`${id}:hover:assistant`"
+            link-menu-portal="local"
           />
-        </section>
-      </template>
-    </aside>
-  </Teleport>
+        </section></aside></HoverCardContent
+  ></HoverCard>
 </template>
 
 <style scoped>
@@ -755,7 +761,7 @@ function relative(value: string) {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
-  box-shadow: 0 2px 6px rgba(28, 36, 48, 0.04);
+  box-shadow: var(--shadow-rest);
   text-align: left;
   transition:
     border-color 150ms ease,
@@ -763,26 +769,20 @@ function relative(value: string) {
 }
 .prompt-node:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 4px 12px rgba(28, 36, 48, 0.07);
+  box-shadow: var(--shadow-hover);
 }
 .prompt-node.active {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
 }
-.prompt-node.running::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--accent);
+.prompt-node.running {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
 }
 .prompt-node.selected {
   border-color: var(--accent);
   box-shadow:
     0 0 0 2px var(--ring),
-    0 4px 12px rgba(28, 36, 48, 0.06);
+    var(--shadow-hover);
 }
 .prompt-node.search-hit {
   border-color: var(--accent);
@@ -866,7 +866,10 @@ function relative(value: string) {
   grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
   align-items: center;
   gap: 2px;
+  height: auto;
   min-height: 30px;
+  border-radius: 0;
+  text-align: left;
   margin: 5px -8px -8px;
   padding: 3px 2px 0;
   border-top: 1px solid var(--border);
@@ -1048,7 +1051,7 @@ function relative(value: string) {
   border: 1px solid var(--border);
   border-radius: 18px;
   background: var(--surface);
-  box-shadow: 0 2px 8px rgba(28, 36, 48, 0.12);
+  box-shadow: var(--shadow-rest);
   opacity: 0;
   transition:
     top 140ms ease,
@@ -1119,16 +1122,11 @@ function relative(value: string) {
   cursor: not-allowed;
 }
 .node-hover-card {
-  position: fixed;
-  z-index: 220;
   width: min(440px, calc(100vw - 24px));
   max-height: min(520px, calc(100vh - 24px));
   overflow: auto;
   padding: 4px 15px;
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  gap: 0;
 }
 .node-hover-card > section {
   display: grid;
@@ -1157,26 +1155,5 @@ function relative(value: string) {
 }
 .prompt-node.filter-context {
   opacity: 0.5;
-}
-.node-label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: fit-content;
-  max-width: 100%;
-  margin-top: 7px;
-  padding: 2px 6px;
-  border-radius: 5px;
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-  font-size: var(--font-size-caption);
-}
-.node-label svg {
-  flex-shrink: 0;
-}
-.node-label span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 </style>

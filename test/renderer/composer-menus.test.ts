@@ -1,0 +1,352 @@
+import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { reactive, toRaw } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DropdownMenuItem as RekaItem } from "reka-ui";
+import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
+import { desktop } from "../../src/renderer/api";
+import { i18n } from "../../src/renderer/i18n";
+import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
+import type { RuntimeModel } from "../../src/shared/types";
+
+const alpha: RuntimeModel = {
+  provider: "openai",
+  id: "same",
+  name: "Alpha",
+  input: ["text", "image"],
+  reasoning: true,
+  thinkingLevels: ["off", "low", "high"],
+};
+const beta: RuntimeModel = { provider: "other", id: "same", name: "Beta", reasoning: false };
+const gamma: RuntimeModel = {
+  provider: "openai",
+  id: "gamma",
+  name: "Gamma",
+  reasoning: true,
+  thinkingLevels: ["off", "low"],
+};
+const personas = [
+  { name: "Reviewer", text: "Review only" },
+  { name: "Writer", text: "Write only" },
+];
+const disposers: Array<() => void> = [];
+beforeEach(() => {
+  setActivePinia(createPinia());
+  i18n.global.locale.value = "en";
+  vi.clearAllMocks();
+});
+afterEach(async () => {
+  for (const dispose of disposers.splice(0)) dispose();
+  await flushPromises();
+  document.body.innerHTML = "";
+});
+
+async function act(selector: string, key?: string) {
+  const element = document.querySelector(selector);
+  if (!(element instanceof HTMLElement)) throw new Error(`Required element missing: ${selector}`);
+  const target = new DOMWrapper(element);
+  await target.trigger(key ? "keydown" : "click", key ? { key } : undefined);
+  await flushPromises();
+  return element;
+}
+function setup() {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const state = reactive<ComposerDraft>({
+    text: "Unsubmitted draft",
+    images: [
+      {
+        type: "image",
+        mimeType: "image/png",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvNcAAAAASUVORK5CYII=",
+      },
+    ],
+    files: [{ path: "memory.md", name: "memory.md" }],
+    busy: false,
+    readingImages: false,
+    error: "",
+  });
+  const trace: unknown[][] = [];
+  const onModel = vi.fn((model: RuntimeModel) => {
+    trace.push(["model", model]);
+  });
+  const onThinking = vi.fn((level: string, explicit: boolean) => {
+    trace.push(["thinking", level, explicit]);
+  });
+  const onSubmit = vi.fn(async () => false);
+  const wrapper = mount(PromptComposer, {
+    props: {
+      draftState: state,
+      runnable: true,
+      model: alpha,
+      models: [alpha, beta, gamma],
+      thinkingLevel: "high",
+      personas,
+      onModel,
+      onThinking,
+      onSubmit,
+    },
+    global: { plugins: [pinia, i18n] },
+    attachTo: document.body,
+  });
+  disposers.push(() => wrapper.unmount());
+  const before = structuredClone(toRaw(state));
+
+  return { wrapper, state, before, trace, onModel, onThinking, onSubmit };
+}
+async function provider(name: string) {
+  await act('button[data-composer-menu-trigger="model"]');
+  await act(`[data-model-provider="${name}"]`);
+}
+const values = (attribute: string) =>
+  [...document.querySelectorAll(`[${attribute}]`)].map((element) => element.getAttribute(attribute));
+
+describe("composer action-menu existing behavior", () => {
+  it("groups exact provider/id pairs in insertion order and emits the exact catalogue object once", async () => {
+    const { wrapper, onModel, onThinking, trace, state, before, onSubmit } = setup();
+    await act('button[data-composer-menu-trigger="model"]');
+    expect(values("data-model-provider")).toEqual(["openai", "other"]);
+    expect(values("data-model-id")).toEqual([]);
+    await act('[data-model-provider="other"]');
+    expect(values("data-model-id")).toEqual(["same"]);
+    const item = wrapper.findAllComponents(RekaItem).find((item) => item.attributes("data-model-id") === "same");
+    expect(item).toBeDefined();
+    await act('[data-model-id="same"]');
+    expect(onModel.mock.calls).toEqual([[beta]]);
+    expect(onThinking.mock.calls).toEqual([["off", false]]);
+    expect(trace).toEqual([
+      ["model", beta],
+      ["thinking", "off", false],
+    ]);
+    expect(item?.emitted("select")).toHaveLength(1);
+    expect(state).toEqual(before);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(desktop.invoke).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { levels: ["off", "low"], current: "high", expected: "low" },
+    { levels: ["high", "low"], current: "medium", expected: "high" },
+    { levels: [], current: "high", expected: "off" },
+    { levels: ["future"], current: "high", expected: "future" },
+    { levels: ["low", "high"], current: "unknown", expected: "low" },
+  ])("clamps with the existing ordered level list: $levels/$current", async ({ levels, current, expected }) => {
+    const { wrapper, trace } = setup();
+    const target: RuntimeModel = {
+      provider: "other",
+      id: "target",
+      name: "Target",
+      reasoning: true,
+      thinkingLevels: levels,
+    };
+    await wrapper.setProps({ thinkingLevel: current, models: [target] });
+    await provider("other");
+    await act('[data-model-id="target"]');
+    expect(trace).toEqual([
+      ["model", target],
+      ["thinking", expected, false],
+    ]);
+  });
+
+  it("retains explicit thinking callbacks on every same-value reselect", async () => {
+    const { onThinking, onModel } = setup();
+    for (let i = 0; i < 2; i++) {
+      await act('button[data-composer-menu-trigger="thinking"]');
+      expect(values("data-thinking-level")).toEqual(["off", "low", "high"]);
+      await act('[data-thinking-level="high"]');
+    }
+    expect(onThinking.mock.calls).toEqual([
+      ["high", true],
+      ["high", true],
+    ]);
+    expect(onModel).not.toHaveBeenCalled();
+  });
+
+  it("does not suppress a refused or same-model pick or invent a clamp", async () => {
+    const { onModel, onThinking, wrapper } = setup();
+    for (let i = 0; i < 2; i++) {
+      await provider("openai");
+      await act('[data-model-id="same"]');
+    }
+    expect(onModel.mock.calls).toEqual([[alpha], [alpha]]);
+    expect(onThinking).not.toHaveBeenCalled();
+    expect(wrapper.get('button[data-composer-menu-trigger="model"]').text()).toContain("Alpha");
+  });
+
+  it("prepends an absent current model but takes matching catalogue capabilities without replacing the prop label", async () => {
+    const { wrapper } = setup();
+    await wrapper.setProps({ models: [beta] });
+    await act('button[data-composer-menu-trigger="model"]');
+    expect(values("data-model-provider")).toEqual(["openai", "other"]);
+    await act('[data-model-provider="openai"]');
+    expect(values("data-model-id")).toEqual(["same"]);
+    await act('[data-model-id="same"]');
+    await wrapper.setProps({ models: [{ ...alpha, name: "New catalogue label", thinkingLevels: ["off"] }] });
+    expect(wrapper.get('button[data-composer-menu-trigger="model"]').text()).toContain("Alpha");
+    await act('button[data-composer-menu-trigger="thinking"]');
+    expect(values("data-thinking-level")).toEqual(["off"]);
+  });
+
+  it("updates open options from props without selecting anything", async () => {
+    const { wrapper, trace } = setup();
+    await provider("openai");
+    expect(values("data-model-id")).toEqual(["same", "gamma"]);
+    await wrapper.setProps({ models: [alpha] });
+    await flushPromises();
+    expect(values("data-model-id")).toEqual(["same"]);
+    expect(values("data-model-provider")).toEqual(["openai"]);
+    expect(trace).toEqual([]);
+  });
+
+  it.each(["not-runnable", "busy", "queueing"])("disables all three original triggers while %s", async (mode) => {
+    const { wrapper, state, trace } = setup();
+    if (mode === "not-runnable") await wrapper.setProps({ runnable: false });
+    if (mode === "busy") {
+      state.busy = true;
+      await flushPromises();
+    }
+    if (mode === "queueing") await wrapper.setProps({ running: true, onQueue: async () => false });
+    for (const label of ["model", "thinking", "persona"]) {
+      expect(wrapper.get(`button[data-composer-menu-trigger="${label}"]`).attributes("disabled")).toBeDefined();
+      await act(`button[data-composer-menu-trigger="${label}"]`);
+    }
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(trace).toEqual([]);
+  });
+
+  it("leaves menus enabled for running-without-queue and reading-images, and thinking/persona enabled without models", async () => {
+    const { wrapper, state } = setup();
+    state.readingImages = true;
+    await wrapper.setProps({ running: true });
+    for (const label of ["model", "thinking", "persona"])
+      expect(wrapper.get(`button[data-composer-menu-trigger="${label}"]`).attributes("disabled")).toBeUndefined();
+    await wrapper.setProps({ model: null, models: [] });
+    expect(wrapper.get('button[data-composer-menu-trigger="model"]').attributes("disabled")).toBeDefined();
+    await act('button[data-composer-menu-trigger="thinking"]');
+    expect(values("data-thinking-level")).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+  });
+
+  it("characterizes an already-open model item as still selectable after runnable becomes false", async () => {
+    const { wrapper, onModel } = setup();
+    await provider("other");
+    await wrapper.setProps({ runnable: false });
+    await act('[data-model-id="same"]');
+    expect(onModel.mock.calls).toEqual([[beta]]);
+  });
+
+  it("distinguishes absent personas from empty/off and never submits a menu edit", async () => {
+    const { wrapper, state, before, onSubmit } = setup();
+    await wrapper.setProps({ personas: undefined });
+    expect(wrapper.find('button[data-composer-menu-trigger="persona"]').exists()).toBe(false);
+    await wrapper.setProps({ personas: [] });
+    await act('button[data-composer-menu-trigger="persona"]');
+    expect(document.querySelectorAll('[role="menuitem"][data-disabled]')).toHaveLength(1);
+    expect(values("data-persona-option")).toEqual([]);
+    const off = [...document.querySelectorAll('[role="menuitem"]')].find(
+      (item) => item.textContent?.trim() === "Default (pi prompt)",
+    );
+    expect(off).toBeInstanceOf(HTMLElement);
+    if (!(off instanceof HTMLElement)) throw new Error("Required Off item missing");
+    await new DOMWrapper(off).trigger("click");
+    await flushPromises();
+    expect(state.promptOverride).toBeNull();
+    expect({ ...state, promptOverride: undefined }).toEqual({ ...before, promptOverride: undefined });
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each(["replace", "append", "strict"] as const)(
+    "edits only the draft persona in %s mode and retains mode through off",
+    async (mode) => {
+      const { wrapper, state, before, onSubmit, trace } = setup();
+      await wrapper.setProps({ promptOverride: { mode, name: "Inherited" } });
+      await act('button[data-composer-menu-trigger="persona"]');
+      expect(values("data-persona-option")).toEqual(["Reviewer", "Writer"]);
+      await act('[data-persona-option="Reviewer"]');
+      expect(state.promptOverride).toEqual({ mode, name: "Reviewer" });
+      await act('button[data-composer-menu-trigger="persona"]');
+      const off = [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent?.trim() === "Default (pi prompt)",
+      );
+      if (!(off instanceof HTMLElement)) throw new Error("Required Off item missing");
+      await new DOMWrapper(off).trigger("click");
+      await flushPromises();
+      expect(state.promptOverride).toBeNull();
+      await act('button[data-composer-menu-trigger="persona"]');
+      await act('[data-persona-option="Writer"]');
+      expect(state.promptOverride).toEqual({ mode, name: "Writer" });
+      expect({ ...state, promptOverride: undefined }).toEqual({ ...before, promptOverride: undefined });
+      expect(trace).toEqual([]);
+      expect(onSubmit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("selects all three actual submenu modes while off without creating an override", async () => {
+    const { state } = setup();
+    for (const [name, value] of [
+      ["Replace: swap the persona, keep other pi sections", "replace"],
+      ["Append: persona prepended, pi prompt kept", "append"],
+      ["Strict: persona + working directory only", "strict"],
+    ]) {
+      await act('button[data-composer-menu-trigger="persona"]');
+      const mode = [...document.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')].find(
+        (item) => item.textContent?.trim() === "Composition mode",
+      );
+      if (!(mode instanceof HTMLElement)) throw new Error("Required Mode submenu missing");
+      await new DOMWrapper(mode).trigger("click");
+      await flushPromises();
+      const option = [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent?.trim() === name,
+      );
+      if (!(option instanceof HTMLElement)) throw new Error(`Required mode missing: ${name}`);
+      await new DOMWrapper(option).trigger("click");
+      await flushPromises();
+      expect(state.promptOverride).toBeUndefined();
+      await act('button[data-composer-menu-trigger="persona"]');
+      await act('[data-persona-option="Reviewer"]');
+      expect(state.promptOverride?.mode).toBe(value);
+      await act('button[data-composer-menu-trigger="persona"]');
+      const off = [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent?.trim() === "Default (pi prompt)",
+      );
+      if (!(off instanceof HTMLElement)) throw new Error("Required Off item missing");
+      await new DOMWrapper(off).trigger("click");
+      await flushPromises();
+      delete state.promptOverride;
+    }
+  });
+
+  it("updates the accessible menu names when the draft language changes", async () => {
+    const { wrapper } = setup();
+    const names = () =>
+      ["model", "thinking", "persona"].map((menu) =>
+        wrapper.get(`[data-composer-menu-trigger="${menu}"]`).attributes("aria-label"),
+      );
+    expect(names()).toEqual(["Draft model", "Draft thinking level", "Draft persona"]);
+    i18n.global.locale.value = "zh-CN";
+    await flushPromises();
+    expect(names()).toEqual(["草稿模型", "草稿思考级别", "草稿人设"]);
+  });
+
+  it.each(["model", "thinking", "persona"])(
+    "keeps nonmodal locks clear, returns Escape focus to the same %s trigger and removes portals on owner unmount",
+    async (label) => {
+      const { wrapper } = setup();
+      const trigger = wrapper.get(`button[data-composer-menu-trigger="${label}"]`).element;
+      if (!(trigger instanceof HTMLButtonElement)) throw new Error("Required trigger is not Button");
+      trigger.focus();
+      await act(`button[data-composer-menu-trigger="${label}"]`);
+      expect(document.body.style.pointerEvents).not.toBe("none");
+      expect(document.body.style.overflow).not.toBe("hidden");
+      const menu = document.querySelector('[role="menu"]');
+      if (!(menu instanceof HTMLElement)) throw new Error("Required menu missing");
+      await new DOMWrapper(menu).trigger("keydown", { key: "Escape" });
+      await flushPromises();
+      await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+      await act(`button[data-composer-menu-trigger="${label}"]`);
+      wrapper.unmount();
+      await flushPromises();
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(document.body.style.pointerEvents).not.toBe("none");
+    },
+  );
+});

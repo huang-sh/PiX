@@ -1,7 +1,8 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { measureSplitter, mouse } from "./splitter";
+import { flushPromises, mount, type DOMWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dom, inDocument } from "./dom";
+import { dom, inDocument, ResizeObserverStub } from "./dom";
 import type {
   CustomModelInput,
   RuntimeExtension,
@@ -21,6 +22,13 @@ import { useSessionStore } from "../../src/renderer/stores/session";
 import { SETTINGS_RELOAD_QUIET_MS } from "../../src/renderer/stores/session-submission";
 import { version } from "../../package.json";
 import { appendOutputStyle } from "../../src/core/agent/output-style";
+
+// The generated switch is a button with role=switch, so a test sets it by
+// desired state instead of assigning input.checked.
+async function setSwitch(el: DOMWrapper<Element>, desired: boolean) {
+  if ((el.attributes("aria-checked") === "true") !== desired) await el.trigger("click");
+  await flushPromises();
+}
 
 const settings = {
   app: {
@@ -80,6 +88,7 @@ function reloadCalls() {
 
 describe("SettingsPage auto-save", () => {
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     vi.mocked(desktop.invoke).mockReset();
     vi.mocked(desktop.invoke).mockImplementation(async () => settings);
   });
@@ -137,7 +146,7 @@ describe("SettingsPage auto-save", () => {
       await flushPromises();
       await wrapper.get('[data-skill-owner="pixie"]').trigger("click");
       await flushPromises();
-      await wrapper.get('[data-skill="shared-guide"] [data-skill-manual]').setValue(false);
+      await setSwitch(wrapper.get('[data-skill="shared-guide"] [data-skill-manual]'), false);
       await flushPromises();
       expect(manual).toEqual({ canvas: false, pixie: true });
       await wrapper.get('[data-skill="shared-guide"] .skill-action').trigger("click");
@@ -148,14 +157,59 @@ describe("SettingsPage auto-save", () => {
       expect(changes).toContainEqual({ owner: "pixie", action: "updateSkill" });
       await wrapper.get('[data-skill-owner="canvas"]').trigger("click");
       await flushPromises();
-      expect(wrapper.get<HTMLInputElement>('[data-skill="shared-guide"] [data-skill-manual]').element.checked).toBe(
-        true,
-      );
+      expect(
+        wrapper.get<HTMLInputElement>('[data-skill="shared-guide"] [data-skill-manual]').attributes("aria-checked") ===
+          "true",
+      ).toBe(true);
       await wrapper.get('[data-skill-owner="pixie"]').trigger("click");
       await flushPromises();
-      expect(wrapper.get<HTMLInputElement>('[data-skill="shared-guide"] [data-skill-manual]').element.checked).toBe(
-        false,
-      );
+      expect(
+        wrapper.get<HTMLInputElement>('[data-skill="shared-guide"] [data-skill-manual]').attributes("aria-checked") ===
+          "true",
+      ).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([true, false])("clears Pixie history with confirmation enabled=%s", async (enabled) => {
+    const stored = structuredClone(settings);
+    stored.app.confirmDestructiveActions = enabled;
+    const clears: unknown[] = [];
+    vi.mocked(desktop.invoke).mockImplementation(async (route, payload) => {
+      if (route === "pixie.clearHistory") {
+        clears.push(payload);
+        return { cancelled: true };
+      }
+      if (route === "pixie.outputStyles") return { styles: [] };
+      if (route === "pixie.previewPrompt") return { text: "" };
+      return stored;
+    });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const layout = useLayoutStore();
+    useSettingsStore().applySettings(stored);
+    layout.hydrate();
+    layout.settingsCategory = "pixie";
+    const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
+    try {
+      await flushPromises();
+      const clear = wrapper.get('[data-action="pixie-clear"]');
+      await clear.trigger("click");
+      await flushPromises();
+      if (enabled) {
+        expect(clears).toEqual([]);
+        expect(document.activeElement).toBe(dom('[data-action="pixie-clear-cancel"]').element);
+        await dom('[data-action="pixie-clear-cancel"]').trigger("click");
+        await flushPromises();
+        expect(clears).toEqual([]);
+        await clear.trigger("click");
+        await flushPromises();
+        await dom('[data-action="pixie-clear-confirm"]').trigger("click");
+      }
+      await flushPromises();
+      expect(clears).toEqual([{ confirmed: enabled }]);
+      expect(inDocument('[role="alertdialog"]')).toBe(false);
     } finally {
       wrapper.unmount();
     }
@@ -193,9 +247,9 @@ describe("SettingsPage auto-save", () => {
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
       await flushPromises();
-      const enabled = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] input');
+      const enabled = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] [role=switch]');
       const style = wrapper.get<HTMLSelectElement>('[data-setting-path="pixie.skills.outputStyle"] select');
-      expect(enabled.element.checked).toBe(false);
+      expect(enabled.attributes("aria-checked") === "true").toBe(false);
       expect(style.element.disabled).toBe(true);
       expect([...style.element.options].map((option) => option.value)).toEqual([
         "",
@@ -204,7 +258,7 @@ describe("SettingsPage auto-save", () => {
         "i-have-adhd",
       ]);
 
-      await enabled.setValue(true);
+      await setSwitch(enabled, true);
       await flushPromises();
       expect(style.element.disabled).toBe(false);
       await style.setValue("eli5");
@@ -240,13 +294,13 @@ describe("SettingsPage auto-save", () => {
     const reload = vi.spyOn(session, "scheduleSettingsReload");
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
     try {
-      const input = wrapper.get<HTMLInputElement>('[data-setting-path="conversationArchive.enabled"] input');
-      expect(input.element.checked).toBe(true);
-      await input.setValue(false);
+      const input = wrapper.get<HTMLInputElement>('[data-setting-path="conversationArchive.enabled"] [role=switch]');
+      expect(input.attributes("aria-checked") === "true").toBe(true);
+      await setSwitch(input, false);
       await flushPromises();
       expect(updateCalls().at(-1)).toEqual({ scope: "global", patch: { conversationArchive: { enabled: false } } });
       expect(stored.piGlobal.conversationArchive?.enabled).toBe(false);
-      await input.setValue(true);
+      await setSwitch(input, true);
       await flushPromises();
       expect(stored.piGlobal.conversationArchive?.enabled).toBe(true);
       expect(reload).not.toHaveBeenCalled();
@@ -323,14 +377,14 @@ describe("SettingsPage auto-save", () => {
       const row = wrapper.get('[data-setting-path="preventSleepDuringTasks"]');
       expect(row.text()).toContain("allowing the screen to turn off");
       expect(row.text()).toContain("Windows limitation:");
-      expect((row.get("input").element as HTMLInputElement).checked).toBe(true);
-      await row.get("input").setValue(false);
+      expect(row.get("[role=switch]").attributes("aria-checked")).toBe("true");
+      await setSwitch(row.get("[role=switch]"), false);
       await flushPromises();
       expect(updateCalls().at(-1)).toMatchObject({ scope: "app", patch: { preventSleepDuringTasks: false } });
       expect(useSettingsStore().settings?.app.preventSleepDuringTasks).toBe(false);
-      const screen = wrapper.get('[data-setting-path="keepScreenOnDuringTasks"] input');
-      expect((screen.element as HTMLInputElement).checked).toBe(false);
-      await screen.setValue(true);
+      const screen = wrapper.get('[data-setting-path="keepScreenOnDuringTasks"] [role=switch]');
+      expect(screen.attributes("aria-checked")).toBe("false");
+      await setSwitch(screen, true);
       await flushPromises();
       expect(updateCalls().at(-1)).toMatchObject({ scope: "app", patch: { keepScreenOnDuringTasks: true } });
       expect(useSettingsStore().settings?.app.keepScreenOnDuringTasks).toBe(true);
@@ -370,22 +424,22 @@ describe("SettingsPage auto-save", () => {
       expect(
         wrapper
           .findAll("[data-node-card-field]")
-          .filter((item) => (item.get("input").element as HTMLInputElement).checked)
+          .filter((item) => item.get("[role=switch]").attributes("aria-checked") === "true")
           .map((item) => item.attributes("data-node-card-field")),
       ).toEqual(["branch", "context"]);
-      const commitToggle = wrapper.get("[data-node-card-show-commit] input");
-      expect((commitToggle.element as HTMLInputElement).checked).toBe(true);
-      await commitToggle.setValue(false);
+      const commitToggle = wrapper.get("[data-node-card-show-commit] [role=switch]");
+      expect(commitToggle.attributes("aria-checked")).toBe("true");
+      await setSwitch(commitToggle, false);
       await flushPromises();
       expect(updateCalls().at(-1)?.patch).toEqual({ nodeCardShowCommit: false });
       expect(useSettingsStore().settings?.app.nodeCardShowCommit).toBe(false);
-      await wrapper.get('[data-node-card-field="tokens"] input').setValue(true);
+      await setSwitch(wrapper.get('[data-node-card-field="tokens"] [role=switch]'), true);
       await flushPromises();
       expect(updateCalls().at(-1)?.patch).toEqual({ nodeCardFields: ["branch", "context", "tokens"] });
       await wrapper.get('[data-node-card-field="tokens"] [data-move="up"]').trigger("click");
       await flushPromises();
       expect(useSettingsStore().settings?.app.nodeCardFields).toEqual(["branch", "tokens", "context"]);
-      await wrapper.get('[data-node-card-field="branch"] input').setValue(false);
+      await setSwitch(wrapper.get('[data-node-card-field="branch"] [role=switch]'), false);
       await flushPromises();
       expect(useSettingsStore().settings?.app.nodeCardFields).toEqual(["tokens", "context"]);
       await wrapper.get("[data-node-card-reset]").trigger("click");
@@ -403,37 +457,34 @@ describe("SettingsPage auto-save", () => {
     const layout = useLayoutStore();
     useSettingsStore().applySettings(settings);
     layout.hydrate();
-    const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
-
+    measureSplitter(260);
+    const wrapper = mount(SettingsPage, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
+    await flushPromises();
     const handle = wrapper.get(".settings-resize");
     expect(handle.attributes("role")).toBe("separator");
     expect(handle.attributes("aria-label")).toBe("Resize settings sidebar");
-    expect(handle.attributes("aria-valuemin")).toBe("210");
-    expect(handle.attributes("aria-valuemax")).toBe("420");
-    expect(handle.attributes("aria-valuenow")).toBe("260");
+    expect(handle.attributes("aria-valuemin")).toBe("21");
+    expect(handle.attributes("aria-valuemax")).toBe("42");
+    expect(handle.attributes("aria-valuetext")).toBe("260px");
     expect(wrapper.get(".settings-page").attributes("style")).toContain("--settings-sidebar-width: 260px");
 
     vi.mocked(desktop.invoke).mockClear();
-    // Vue Test Utils maps pointer events onto MouseEvent, whose coordinates are
-    // read-only; dispatch real PointerEvents instead.
-    const fire = (type: string, init: PointerEventInit) =>
-      handle.element.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, ...init }));
-    fire("pointerdown", { pointerId: 1, clientX: 400 });
-    fire("pointermove", { pointerId: 1, clientX: 480 });
+    mouse(handle.element, "mousedown", 260);
+    mouse(handle.element, "mousemove", 340);
     expect(layout.layout.widths.settings).toBe(340);
     // The drag cannot push the column past its cap.
-    fire("pointermove", { pointerId: 1, clientX: 4000 });
+    mouse(handle.element, "mousemove", 4000);
     expect(layout.layout.widths.settings).toBe(420);
-    fire("pointerup", { pointerId: 1 });
+    mouse(handle.element, "mouseup", 4000);
     await flushPromises();
     expect(desktop.invoke).toHaveBeenCalledWith("layout.save", {
       layout: expect.objectContaining({ widths: expect.objectContaining({ settings: 420 }) }),
     });
-    expect(handle.attributes("aria-valuenow")).toBe("420");
+    expect(handle.attributes("aria-valuetext")).toBe("420px");
     expect(wrapper.get(".settings-page").attributes("style")).toContain("--settings-sidebar-width: 420px");
 
     // A stray move after the drag ended moves nothing.
-    fire("pointermove", { pointerId: 1, clientX: 100 });
+    mouse(handle.element, "mousemove", 100);
     expect(layout.layout.widths.settings).toBe(420);
 
     // Arrow keys nudge the width in steps and save each one.
@@ -456,13 +507,13 @@ describe("SettingsPage auto-save", () => {
     const previousLocale = i18n.global.locale.value;
     try {
       i18n.global.locale.value = "en";
-      await wrapper.get('nav .settings-nav-group > [data-settings-category="about"]').trigger("click");
+      await wrapper.get('nav .settings-nav-group [data-settings-category="about"]').trigger("click");
       expect(wrapper.get("main").attributes("aria-label")).toBe("About");
       expect(wrapper.get("main h1").text()).toBe("PiX");
       expect(wrapper.find("main > header").exists()).toBe(false);
       expect(wrapper.get(".about-version").text()).toBe(`Version ${version}`);
       expect(wrapper.get(".about-logo").attributes("src")).toBe("icon.png");
-      expect(wrapper.findAll(".settings-card").filter((card) => card.isVisible())).toHaveLength(0);
+      expect(wrapper.findAll("[data-slot=card]").filter((card) => card.isVisible())).toHaveLength(0);
       expect(wrapper.findAll(".about-page button").map((button) => button.text())).toEqual([
         "Check for updates",
         "GitHub",
@@ -524,7 +575,7 @@ describe("SettingsPage auto-save", () => {
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
     // A committed change writes its own diff — there is no save button.
-    await wrapper.get('[data-setting-path="enterToSend"] input').setValue(false);
+    await setSwitch(wrapper.get('[data-setting-path="enterToSend"] [role=switch]'), false);
     await flushPromises();
     expect(updateCalls().at(-1)).toMatchObject({ scope: "app", patch: { enterToSend: false } });
     expect(useSettingsStore().settings?.app.enterToSend).toBe(false);
@@ -536,9 +587,9 @@ describe("SettingsPage auto-save", () => {
       if (route === "theme.syncOverlay") return null;
       throw new Error("disk full");
     });
-    await wrapper.get('[data-setting-path="closeToTray"] input').setValue(false);
+    await setSwitch(wrapper.get('[data-setting-path="closeToTray"] [role=switch]'), false);
     await flushPromises();
-    expect((wrapper.get('[data-setting-path="closeToTray"] input').element as HTMLInputElement).checked).toBe(true);
+    expect(wrapper.get('[data-setting-path="closeToTray"] [role=switch]').attributes("aria-checked")).toBe("true");
     expect(useNoticeStore().notice?.level).toBe("error");
     expect(useNoticeStore().notice?.message).toBe("disk full");
     wrapper.unmount();
@@ -570,8 +621,8 @@ describe("SettingsPage auto-save", () => {
     const wrapper = mount(SettingsPage, { global: { plugins: [pinia, i18n] } });
 
     // The first write hangs; the second edit lands while it is in flight.
-    await wrapper.get('[data-setting-path="enterToSend"] input').setValue(false);
-    await wrapper.get('[data-setting-path="closeToTray"] input').setValue(false);
+    await setSwitch(wrapper.get('[data-setting-path="enterToSend"] [role=switch]'), false);
+    await setSwitch(wrapper.get('[data-setting-path="closeToTray"] [role=switch]'), false);
     releaseFirst();
     await flushPromises();
 
@@ -655,16 +706,16 @@ describe("SettingsPage auto-save", () => {
 
     // enterToSend's write fails while closeToTray is edited behind it: the
     // failed key returns to disk state, the queued edit still writes.
-    await wrapper.get('[data-setting-path="enterToSend"] input').setValue(false);
-    await wrapper.get('[data-setting-path="closeToTray"] input').setValue(false);
+    await setSwitch(wrapper.get('[data-setting-path="enterToSend"] [role=switch]'), false);
+    await setSwitch(wrapper.get('[data-setting-path="closeToTray"] [role=switch]'), false);
     await flushPromises();
 
     expect(updateCalls()).toEqual([
       { scope: "app", patch: { enterToSend: false } },
       { scope: "app", patch: { closeToTray: false } },
     ]);
-    expect((wrapper.get('[data-setting-path="enterToSend"] input').element as HTMLInputElement).checked).toBe(true);
-    expect((wrapper.get('[data-setting-path="closeToTray"] input').element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.get('[data-setting-path="enterToSend"] [role=switch]').attributes("aria-checked")).toBe("true");
+    expect(wrapper.get('[data-setting-path="closeToTray"] [role=switch]').attributes("aria-checked")).toBe("false");
     expect(useNoticeStore().notice?.message).toBe("disk full");
     wrapper.unmount();
   });
@@ -700,7 +751,7 @@ describe("SettingsPage auto-save", () => {
     // A second edit queues while the spacing write is outstanding.
     const spacing = wrapper.get('[data-setting-path="canvasDotGridSpacing"] input[type="number"]');
     await spacing.setValue("72");
-    await wrapper.get('[data-setting-path="canvasDotGrid"] input').setValue(false);
+    await setSwitch(wrapper.get('[data-setting-path="canvasDotGrid"] [role=switch]'), false);
     releaseFirst();
     await flushPromises();
 
@@ -1236,17 +1287,17 @@ describe("SettingsPage auto-save", () => {
       await dom('[name="modelId"]').setValue("custom-model");
       await dom('[name="baseUrl"]').setValue("http://localhost:11434/v1");
       await dom('[name="contextWindow"]').setValue("64000");
-      await dom('[name="keyless"]').setValue(true);
+      await setSwitch(dom("[data-custom-keyless]"), true);
       expect(inDocument('[name="apiKey"]')).toBe(false);
       await dom("[data-custom-model-form]").trigger("submit");
       await flushPromises();
       expect(inDocument("[data-custom-model-form]")).toBe(false);
       expect(useSessionStore().models).toEqual(available.filter((model) => !model.type || model.type === "chat"));
-      expect(wrapper.get('[data-model-type-filter="chat"]').attributes("aria-pressed")).toBe("true");
-      expect(wrapper.get('[data-provider-filter="all"]').attributes("aria-pressed")).toBe("true");
+      expect(wrapper.get('[data-model-type-filter="chat"]').attributes("aria-checked")).toBe("true");
+      expect(wrapper.get('[data-provider-filter="all"]').attributes("aria-checked")).toBe("true");
       expect((wrapper.get("[data-model-search]").element as HTMLInputElement).value).toBe("");
       expect(wrapper.find('[data-provider="local-llm"]').exists()).toBe(true);
-      expect(wrapper.get('[data-model="local-llm/custom-model"] .model-select').attributes("aria-pressed")).toBe(
+      expect(wrapper.get('[data-model="local-llm/custom-model"] .model-select').attributes("aria-checked")).toBe(
         "true",
       );
       expect(wrapper.get(".model-actions strong").text()).toBe("custom-model");
@@ -1303,8 +1354,8 @@ describe("SettingsPage auto-save", () => {
     expect(dom('[name="modelId"]').attributes("readonly")).toBeDefined();
     expect((dom('[name="apiKey"]').element as HTMLInputElement).value).toBe("");
     await dom('[name="baseUrl"]').setValue("https://new.example.com/v1");
-    await dom('[name="imageInput"]').setValue(true);
-    await dom('[name="reasoning"]').setValue(true);
+    await setSwitch(dom("[data-custom-image-input]"), true);
+    await setSwitch(dom("[data-custom-reasoning]"), true);
     await dom('[name="maxTokens"]').setValue(8192);
     await dom("form[data-custom-model-form]").trigger("submit");
     await flushPromises();
@@ -1314,7 +1365,7 @@ describe("SettingsPage auto-save", () => {
     await flushPromises();
     expect(inDocument("[data-custom-model-form]")).toBe(false);
     await wrapper.get('[data-edit-custom-model="custom/vision"]').trigger("click");
-    expect((dom('[name="imageInput"]').element as HTMLInputElement).checked).toBe(true);
+    expect(dom("[data-custom-image-input]").attributes("aria-checked")).toBe("true");
     expect((dom('[name="maxTokens"]').element as HTMLInputElement).value).toBe("8192");
     wrapper.unmount();
   });
@@ -1484,7 +1535,7 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.get("[data-default-model]").text()).toBe("gpt-base");
     await wrapper.get('[data-provider-filter="configured"]').trigger("click");
     expect(wrapper.find('[data-provider="other"]').exists()).toBe(false);
-    expect(wrapper.get('[data-provider-filter="configured"]').attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get('[data-provider-filter="configured"]').attributes("aria-checked")).toBe("true");
     await wrapper.get('[data-provider-filter="all"]').trigger("click");
     await wrapper.get("[data-model-search]").setValue("Fast");
     expect(wrapper.findAll("[data-provider]")).toHaveLength(1);
@@ -1507,7 +1558,7 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.get('[data-model="openai/gpt-base"]').text()).toContain("128,000 token context");
     expect(wrapper.get('[data-model-action="default"]').attributes("disabled")).toBeDefined();
     await wrapper.get('[data-model="openai/gpt-fast"] .model-select').trigger("click");
-    expect(wrapper.get('[data-model="openai/gpt-fast"] .model-select').attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get('[data-model="openai/gpt-fast"] .model-select').attributes("aria-checked")).toBe("true");
     expect(wrapper.get(".model-actions").text()).toContain("gpt-fast");
     await wrapper.get('[data-model-action="default"]').trigger("click");
     await flushPromises();
@@ -1633,8 +1684,8 @@ describe("SettingsPage auto-save", () => {
       const image = wrapper.get('[data-model-group="image"] [data-model="mixed/shared"]');
       const chat = wrapper.get('[data-model-group="chat"] [data-model="mixed/shared"]');
       await image.get(".model-select").trigger("click");
-      expect(image.get(".model-select").attributes("aria-pressed")).toBe("true");
-      expect(chat.get(".model-select").attributes("aria-pressed")).toBe("false");
+      expect(image.get(".model-select").attributes("aria-checked")).toBe("true");
+      expect(chat.get(".model-select").attributes("aria-checked")).toBe("false");
       expect(wrapper.find(".model-inspector input[type=checkbox]").exists()).toBe(false);
       expect(wrapper.find('[data-model-action="default"]').exists()).toBe(false);
       expect(wrapper.find('[data-setting-path="modelThinkingLevels"]').exists()).toBe(false);
@@ -1644,16 +1695,21 @@ describe("SettingsPage auto-save", () => {
       expect(wrapper.find('[data-setting-path="modelThinkingLevels"]').exists()).toBe(true);
       const cycling = wrapper.get('[data-setting-path="enabledModels"]');
       const input = cycling.get("input");
+      await input.trigger("click");
+      await flushPromises();
+      const choices = document.getElementById(input.attributes("aria-controls")!)!;
+      expect([...choices.querySelectorAll("[role=option]")].map((item) => item.textContent?.trim())).toEqual([
+        "chat-only/other",
+        "mixed/shared",
+      ]);
+      await input.trigger("keydown", { key: "Escape" });
+      await flushPromises();
       for (const pattern of ["chat-only/*", "mixed/shared"]) {
         await input.setValue(pattern);
         await input.trigger("keydown", { key: "Enter" });
         await flushPromises();
       }
       expect(updateCalls().at(-1)?.patch?.enabledModels).toEqual(["chat-only/*", "mixed/shared"]);
-      expect(cycling.findAll("option").map((option) => option.attributes("value"))).toEqual([
-        "chat-only/other",
-        "mixed/shared",
-      ]);
       await cycling.get('[aria-label="Remove mixed/shared"]').trigger("click");
       await flushPromises();
       expect(updateCalls().at(-1)?.patch?.enabledModels).toEqual(["chat-only/*"]);
@@ -1678,7 +1734,7 @@ describe("SettingsPage auto-save", () => {
       await wrapper.get("[data-model-search]").setValue("judge");
       expect(wrapper.findAll("[data-provider]")).toHaveLength(0);
       await wrapper.get(".model-empty button").trigger("click");
-      expect(wrapper.get('[data-model-type-filter="all"]').attributes("aria-pressed")).toBe("true");
+      expect(wrapper.get('[data-model-type-filter="all"]').attributes("aria-checked")).toBe("true");
       expect(wrapper.findAll("[data-provider]")).toHaveLength(2);
       i18n.global.locale.value = "zh-CN";
       await flushPromises();
@@ -1908,7 +1964,7 @@ describe("SettingsPage auto-save", () => {
     await wrapper.get("[data-skill-search]").setValue("Word");
     expect(wrapper.find('[data-skill="project-review"]').exists()).toBe(false);
 
-    await wrapper.get('.skill-card button[title="Refresh skills"]').trigger("click");
+    await wrapper.get('.skill-card button[aria-label="Refresh skills"]').trigger("click");
     await flushPromises();
     expect(vi.mocked(desktop.invoke)).toHaveBeenCalledWith("agent.control", { action: "getSkills", reload: true });
   });
@@ -1986,7 +2042,7 @@ describe("SettingsPage auto-save", () => {
     // A builtin skill is read-only but its manual-only switch works.
     const builtin = wrapper.get('[data-skill="zotero-cli"]');
     expect(builtin.find("[data-skill-manual]").exists()).toBe(true);
-    await builtin.get("[data-skill-manual]").setValue(false);
+    await setSwitch(builtin.get("[data-skill-manual]"), false);
     await flushPromises();
     expect(calls.find((call) => call.action === "setSkillManualOnly")).toMatchObject({
       path: "/app/resources/skills/zotero-cli/SKILL.md",
@@ -1997,23 +2053,22 @@ describe("SettingsPage auto-save", () => {
     await flushPromises();
     expect(inDocument("[data-skill-form]")).toBe(true);
     expect(inDocument("[data-skill-save]")).toBe(false);
-    await dom("[data-skill-form] button[type=button]").trigger("click");
+    await dom("[data-skill-form] [data-slot=dialog-close]").trigger("click");
     await flushPromises();
     expect(inDocument("[data-skill-form]")).toBe(false);
 
-    await wrapper.get('[data-skill="docx"] [data-skill-manual]').setValue(false);
+    await setSwitch(wrapper.get('[data-skill="docx"] [data-skill-manual]'), false);
     await flushPromises();
     expect(calls.filter((call) => call.action === "setSkillManualOnly").at(-1)).toMatchObject({
       path: "/home/me/.pi/agent/skills/docx/SKILL.md",
       manualOnly: true,
     });
 
-    // The delete button arms on the first press and only then removes.
-    const remove = wrapper.get('[data-skill="docx"] .ui-row-actions button:last-child');
+    const remove = wrapper.get('[data-skill="docx"] [data-slot=item-actions] button:last-child');
     await remove.trigger("click");
     await flushPromises();
     expect(calls.some((call) => call.action === "deleteSkill")).toBe(false);
-    await remove.trigger("click");
+    (document.querySelector("[data-slot=alert-dialog-action]") as HTMLButtonElement).click();
     await flushPromises();
     expect(calls.find((call) => call.action === "deleteSkill")).toMatchObject({
       path: "/home/me/.pi/agent/skills/docx/SKILL.md",
@@ -2028,7 +2083,7 @@ describe("SettingsPage auto-save", () => {
     // Leaving a field for a button keeps the form quiet: a message would grow
     // the centred dialog and pull that button from under the pointer. Leaving
     // it for another field is what makes an empty one speak.
-    await dom("[data-skill-description]").trigger("blur", { relatedTarget: dom(".ui-dialog-close").element });
+    await dom("[data-skill-description]").trigger("blur", { relatedTarget: dom("[data-slot=dialog-close]").element });
     expect(inDocument(".skill-sheet-error")).toBe(false);
     await dom("[data-skill-description]").trigger("blur", { relatedTarget: dom("[data-skill-body]").element });
     expect(dom(".skill-sheet-error").text()).toContain("Description is required");
@@ -2044,7 +2099,7 @@ describe("SettingsPage auto-save", () => {
     });
     expect(inDocument("form[data-skill-form]")).toBe(false);
 
-    await wrapper.get('[data-skill="docx"] .ui-row-actions .skill-action').trigger("click");
+    await wrapper.get('[data-skill="docx"] [data-slot=item-actions] .skill-action').trigger("click");
     await flushPromises();
     expect(calls.some((call) => call.action === "getSkill")).toBe(true);
     expect((dom("[data-skill-name]").element as HTMLInputElement).value).toBe("docx");
@@ -2112,7 +2167,7 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.get('[data-extension="status"]').text()).toContain("1 commands");
     expect(wrapper.find(".extension-stats").exists()).toBe(false);
     expect(wrapper.get('[data-extension-scope="temporary"]').text()).toContain("Built-in");
-    expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"] .ui-badge').text()).toBe("Built-in");
+    expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"] [data-slot=badge]').text()).toBe("Built-in");
     expect(wrapper.get('[data-extension="@injaneity/pi-computer-use"]').text()).toContain(
       "Built into PiX. Loaded as a pi extension.",
     );
@@ -2144,7 +2199,7 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.classes()).not.toContain("has-details-panel");
     await wrapper.get('[data-extension-scope="user"]').trigger("click");
     expect(wrapper.find('[data-extension="reviewer"]').exists()).toBe(false);
-    expect(wrapper.get('[data-extension-scope="user"]').attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get('[data-extension-scope="user"]').attributes("aria-checked")).toBe("true");
     await wrapper.get('[data-extension-scope="all"]').trigger("click");
     await wrapper.get("[data-extension-search]").setValue("changed files");
     expect(wrapper.find('[data-extension="reviewer"]').exists()).toBe(true);
@@ -2157,18 +2212,18 @@ describe("SettingsPage auto-save", () => {
     expect(wrapper.find('[data-extension="reviewer"]').exists()).toBe(false);
 
     await wrapper.get('[data-extension="status"] .extension-details').trigger("click");
-    await wrapper.get('.extension-card button[title="Refresh extensions"]').trigger("click");
+    await wrapper.get('.extension-card button[aria-label="Refresh extensions"]').trigger("click");
     await flushPromises();
     expect(vi.mocked(desktop.invoke)).toHaveBeenCalledWith("agent.control", { action: "getExtensions", reload: true });
 
     vi.mocked(desktop.invoke).mockRejectedValueOnce(new Error("Connection lost"));
-    await wrapper.get('.extension-card button[title="Refresh extensions"]').trigger("click");
+    await wrapper.get('.extension-card button[aria-label="Refresh extensions"]').trigger("click");
     await flushPromises();
     expect(wrapper.get('[role="alert"]').text()).toContain("Connection lost");
     expect(wrapper.find('[data-extension="status"]').exists()).toBe(true);
 
     vi.mocked(desktop.invoke).mockResolvedValueOnce([]);
-    await wrapper.get('.extension-card button[title="Refresh extensions"]').trigger("click");
+    await wrapper.get('.extension-card button[aria-label="Refresh extensions"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     expect(wrapper.get(".extension-empty").text()).toContain("No extensions detected");
@@ -2236,13 +2291,13 @@ describe("SettingsPage auto-save", () => {
     expect(vi.mocked(desktop.invoke)).toHaveBeenCalledWith("agent.control", { action: "getExtensions", reload: true });
     expect(card().text()).toContain("Remove");
 
-    // Removing the package takes a second press, then clears the extension and offers Install again.
     await card().get("button").trigger("click");
+    await flushPromises();
     expect(vi.mocked(desktop.invoke)).not.toHaveBeenCalledWith(
       "agent.control",
       expect.objectContaining({ action: "removeExtension" }),
     );
-    await card().get("button").trigger("click");
+    (document.querySelector("[data-slot=alert-dialog-action]") as HTMLButtonElement).click();
     await flushPromises();
     expect(vi.mocked(desktop.invoke)).toHaveBeenCalledWith("agent.control", {
       action: "removeExtension",
@@ -2311,7 +2366,7 @@ describe("SettingsPage auto-save", () => {
     // Interactive tool chips toggle built-in tools and persist defaultTools.
     layout.settingsCategory = "tools";
     await flushPromises();
-    await wrapper.get(".setting-tool-chip:last-child").trigger("click");
+    await wrapper.get('[data-slot="toggle-group-item"]:last-child').trigger("click");
     await flushPromises();
     expect(stored.piProject.defaultTools).toContain("+codemode");
     expect(wrapper.find(".settings-save-pill.is-saved").exists()).toBe(true);

@@ -35,7 +35,7 @@ it.each(["success", "rejected", "error"])(
       global: { plugins: [createPinia(), i18n] },
     });
     try {
-      await wrapper.get(".composer-submit").trigger("click");
+      await wrapper.get("[data-action=composer-submit]").trigger("click");
       expect(original.busy).toBe(true);
       const next = reactive<ComposerDraft>({
         text: "new question",
@@ -94,25 +94,25 @@ it("keeps worktree isolation in the draft through failed submission and resets i
     await flushPromises();
     const body = new DOMWrapper(document.body);
     expect(body.find(".composer-worktree-branch").exists()).toBe(false);
-    await body.get(".composer-worktree input").setValue(true);
+    await body.get(".composer-worktree [role=checkbox]").trigger("click");
     await body.get(".composer-worktree-branch").setValue("feature/search");
-    expect(wrapper.get(".composer-worktree-trigger").classes()).toContain("worktree-active");
-    expect(wrapper.get(".composer-worktree-trigger").attributes("title")).toContain("feature/search");
+    expect(wrapper.get(".composer-worktree-trigger").attributes("data-variant")).toBe("secondary");
+    expect(wrapper.get(".composer-worktree-trigger").attributes("aria-description")).toContain("feature/search");
     await body.get(".composer-worktree-branch").trigger("keydown", { key: "Escape" });
     await flushPromises();
     expect(document.querySelector(".composer-worktree-popover")).toBeNull();
     expect(draft.worktreeBranch).toBe("feature/search");
-    await wrapper.get(".composer-submit").trigger("click");
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(draft.worktree).toBe(true);
     expect(draft.worktreeBranch).toBe("feature/search");
     expect(draft.text).toBe("isolated task");
     succeed = true;
-    await wrapper.get(".composer-submit").trigger("click");
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(draft.worktree).toBeUndefined();
     expect(draft.worktreeBranch).toBeUndefined();
-    expect(wrapper.get(".composer-worktree-trigger").classes()).not.toContain("worktree-active");
+    expect(wrapper.get(".composer-worktree-trigger").attributes("data-variant")).toBe("ghost");
   } finally {
     wrapper.unmount();
   }

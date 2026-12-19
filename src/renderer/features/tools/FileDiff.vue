@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { Button } from "@/components/ui/button";
 const props = defineProps<{ patch: string }>();
 const { t } = useI18n();
 const limit = ref(2000);
@@ -56,8 +57,16 @@ watch(
 
 <template>
   <div class="file-diff" :aria-label="t('fileChanges.review')" :style="{ '--line-number-width': gutterWidth }">
-    <pre><span v-for="(line, index) in lines.slice(0, limit)" :key="index" class="diff-row" :class="line.kind"><span class="line-number" aria-hidden="true" :title="lineTitle(line)">{{ line.new ?? line.old }}</span><span class="line-content">{{ line.text }}</span></span></pre>
-    <button v-if="lines.length > limit" type="button" @click="limit += 2000">{{ t("fileChanges.more") }}</button>
+    <pre><span v-for="(line, index) in lines.slice(0, limit)" :key="index" class="diff-row" :class="line.kind"><span class="line-number" aria-hidden="true" :aria-description="lineTitle(line)">{{ line.new ?? line.old }}</span><span class="line-content">{{ line.text }}</span></span></pre>
+    <Button
+      v-if="lines.length > limit"
+      type="button"
+      variant="ghost"
+      size="sm"
+      class="mt-[12px] text-accent"
+      @click="limit += 2000"
+      >{{ t("fileChanges.more") }}</Button
+    >
   </div>
 </template>
 
@@ -105,9 +114,5 @@ pre {
 }
 .header {
   color: var(--muted);
-}
-button {
-  margin-top: 12px;
-  color: var(--accent);
 }
 </style>

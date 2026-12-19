@@ -1,0 +1,34 @@
+/* PiX Typeset preset. Markstream wraps each block in its own node slot. */
+.typeset-pix {
+  --typeset-font-body: var(--font-sans);
+  --typeset-font-heading: var(--font-sans);
+  --typeset-font-mono: var(--font-mono);
+  --typeset-size: var(--markdown-body-size, var(--font-size-body));
+  --typeset-leading: var(--line-height-body);
+  --typeset-flow: 12px;
+}
+.typeset {
+  font: var(--typeset-size)/var(--typeset-leading) var(--typeset-font-body);
+  overflow-wrap: anywhere;
+}
+.typeset :where(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--typeset-font-heading);
+}
+.typeset .strong-node {
+  font-weight: 600;
+}
+.typeset .inline-code {
+  font-family: var(--typeset-font-mono);
+  border-radius: 3px;
+  padding-inline: 4px;
+  font-size: max(13px, 0.875em);
+}
+.typeset .markstream-vue {
+  --ms-font-sans: var(--typeset-font-body);
+  --ms-font-mono: var(--typeset-font-mono);
+  --ms-text-body: var(--typeset-size);
+  --ms-leading-body: var(--typeset-leading);
+  --ms-flow-paragraph-y: var(--typeset-flow);
+  --ms-flow-list-y: var(--typeset-flow);
+  --ms-flow-list-item-y: calc(var(--typeset-flow) / 2);
+}

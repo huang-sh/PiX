@@ -229,8 +229,9 @@ export function createPixieRoutes(view: PixieView) {
       view.platform.showItemInFolder(v.path ? view.pixie.conversationPath(v.path) : pixieWorkspace());
       return;
     },
-    "pixie.clearHistory": async () => {
+    "pixie.clearHistory": async (v) => {
       if (
+        !v.confirmed &&
         view.settings.bundle().app.confirmDestructiveActions &&
         !(await view.platform.confirm(
           "Delete every Pixie conversation and cancel its pending follow-ups?",

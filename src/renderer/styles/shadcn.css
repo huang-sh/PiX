@@ -1,0 +1,147 @@
+/* Tailwind v4 entry for the renderer, and the file components.json points at.
+   `@import "tailwindcss"` declares `theme, base, components, utilities` and
+   emits theme, Preflight and utilities in one pass; importing those parts
+   separately would drop the order declaration. */
+
+@import "tailwindcss" source("..");
+@import "tw-animate-css";
+@import "shadcn-vue/tailwind.css";
+/* PiX stylesheets. @import must precede other rules, so this group sits here.
+   Their rules are unlayered on purpose: unlayered outranks every Tailwind
+   layer, which is how a host restyles a component with a plain class. */
+@import "./tokens.css";
+@import "./base.css";
+@import "./shell.css";
+@import "./primitives.css";
+@import "./vendor.css";
+@import "./typeset.css";
+
+/* PiX selects a color scheme per theme through `data-color-scheme` on the root
+   (see renderer/theme.ts), not through a `.dark` class. This variant makes
+   Tailwind's `dark:` utilities follow the same scheme. */
+@custom-variant dark (&:is([data-color-scheme="dark"] *));
+
+/* Tailwind names -> PiX theme variables. shared/theme.ts owns the values and
+   renderer/theme.ts writes them per theme, so `inline` lets a theme switch
+   repaint without a rebuild. */
+@theme inline {
+  /* Surfaces and text */
+  --color-background: var(--background);
+  --color-foreground: var(--text);
+  --color-sidebar: var(--navigator);
+  --color-sidebar-accent: var(--accent-soft);
+  --color-sidebar-accent-foreground: var(--accent-strong);
+  --color-sidebar-ring: var(--accent);
+  --color-sidebar-border: var(--border);
+  --color-sidebar-foreground: var(--text);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--text);
+
+  /* PiX `--accent` is the brand fill (Tailwind `primary`); Tailwind `accent`
+     is a hover surface, so it maps to `--accent-soft`. */
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-foreground);
+  --color-secondary: var(--muted-surface);
+  --color-secondary-foreground: var(--text);
+  --color-accent: var(--accent-soft);
+  --color-accent-foreground: var(--accent-strong);
+  --color-muted: var(--muted-surface);
+  --color-muted-foreground: var(--muted);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--danger-foreground);
+
+  /* Lines and focus */
+  --color-border: var(--border);
+  --color-input: var(--border-strong);
+  --color-ring: var(--accent);
+
+  /* PiX-only state colors. */
+  --color-success: var(--success);
+  --color-warning: var(--warn);
+  --color-running: var(--running);
+
+  /* Shadow. PiX defines one elevation per theme; Tailwind's scale collapses
+     onto it so `shadow-md`, `shadow-lg` and `shadow-xl` all read as PiX. */
+  --shadow-xs: var(--shadow);
+  --shadow-sm: var(--shadow);
+  --shadow-md: var(--shadow);
+  --shadow-lg: var(--shadow);
+  --shadow-xl: var(--shadow);
+
+  /* `--font-sans`/`--font-mono` keep one owner: PiX declares them on :root and
+     re-declaring here would be a cycle. Text steps are pixels because the root
+     font size is 14px. */
+  --text-xs: var(--font-size-caption);
+  --text-xs--line-height: 1.5;
+  --text-sm: var(--font-size-small);
+  --text-sm--line-height: 1.5;
+  --text-base: var(--font-size-ui);
+  --text-base--line-height: 1.5;
+  --text-lg: var(--font-size-body);
+  --text-lg--line-height: var(--line-height-body);
+
+  /* `rounded-*` reads `--radius-*`, and a `@theme inline` entry may not point at
+     its own name (that emits a self-reference the browser drops). PiX's pixel
+     radius therefore lives in `--corner-*`; this table joins the two names.
+     Tailwind's 0.375rem `rounded-md` would be 5.3px against PiX's 10px. */
+  --radius-xs: var(--corner-xs);
+  --radius-sm: var(--corner-sm);
+  --radius-md: var(--corner-md);
+  --radius-lg: var(--corner-lg);
+  --radius-xl: var(--corner-lg);
+  --radius-2xl: var(--corner-lg);
+  --radius-3xl: var(--corner-lg);
+  --radius-4xl: var(--corner-lg);
+
+  --spacing-control: var(--control-height);
+  --spacing-control-sm: var(--control-height-sm);
+}
+
+/* Overlay stacking above the titlebar (z 100), where Tailwind's default `z-50`
+   would land. Tailwind reads `--z-index-*` for `z-*` utilities; `static` keeps
+   an unused token in :root. */
+@theme static {
+  --z-index-node-draft: 12; /* .vue-flow__node-draft raising the draft above other nodes */
+  --z-index-panel: 20; /* .resize-handle */
+  --z-index-sprite: 130;
+  --z-index-menu: 140;
+  --z-index-overlay: 150;
+  --z-index-dialog: 151;
+  --z-index-banner: 170;
+  --z-index-toast: 180;
+  --z-index-loading: 200;
+  --z-index-preview: 500;
+  --z-index-preview-content: 501;
+  --z-index-tooltip: 502;
+}
+
+/* PiX base rules that Preflight does not carry. */
+@layer base {
+  /* Preflight uses its own default font stack and reads `--default-font-family`.
+     PiX sets the stack explicitly so the CJK fallbacks apply. */
+  html,
+  :host {
+    font-family: var(--font-sans);
+    font-feature-settings: normal;
+    font-variation-settings: normal;
+  }
+
+  /* Preflight leaves the UA cursor on buttons. PiX buttons are actions. */
+  button {
+    cursor: pointer;
+    background: none;
+    border: 0;
+  }
+
+  /* Preflight sets code fonts from `--default-mono-font-family`; PiX wants the
+     OpenType features off for code so ligatures do not shift alignment. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-feature-settings: normal;
+    font-variation-settings: normal;
+  }
+}

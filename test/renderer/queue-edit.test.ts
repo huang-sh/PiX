@@ -66,11 +66,17 @@ it("retains edits on a rejected save and when the message leaves the queue", asy
   const { wrapper, onQueuedAction } = setup();
   try {
     await wrapper.get(".composer-queue-edit").trigger("click");
-    await wrapper.get(".composer-queue-editor textarea").setValue("keep these edits");
+    const editor = wrapper.get(".composer-queue-editor textarea");
+    expect(editor.attributes("aria-describedby")).toBeUndefined();
+    await editor.setValue("keep these edits");
     onQueuedAction.mockRejectedValueOnce(new Error("This message is already being processed"));
     await wrapper.get(".composer-queue-editor").trigger("submit");
     await flushPromises();
-    expect(wrapper.get('[role="alert"]').text()).toContain("already being processed");
+    const error = wrapper.get('[role="alert"]');
+    expect(error.text()).toContain("already being processed");
+    expect(error.attributes("id")).toBeTruthy();
+    expect(editor.attributes("aria-invalid")).toBe("true");
+    expect(editor.attributes("aria-describedby")).toBe(error.attributes("id"));
     expect(wrapper.get<HTMLTextAreaElement>(".composer-queue-editor textarea").element.value).toBe("keep these edits");
     await wrapper.setProps({ queuedMessages: [], running: false });
     expect(wrapper.get<HTMLTextAreaElement>(".composer-queue-editor textarea").element.value).toBe("keep these edits");

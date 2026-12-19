@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { Empty, EmptyHeader, EmptyContent, EmptyDescription } from "@/components/ui/empty";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 
 const emit = defineEmits<{ openProject: [] }>();
 const { t } = useI18n();
@@ -11,51 +12,34 @@ const logoSrc = "icon.png";
 </script>
 
 <template>
-  <div class="welcome" data-welcome>
-    <div class="welcome-hero">
+  <Empty class="h-full gap-11 border-0 bg-transparent text-foreground" data-welcome>
+    <EmptyHeader class="max-w-full gap-0">
       <span class="welcome-logo-wrap">
         <img class="welcome-logo" :src="logoSrc" alt="PiX" draggable="false" />
       </span>
       <h1 class="welcome-wordmark">PiX</h1>
-      <p class="welcome-tagline">{{ t("welcome.tagline") }}</p>
-    </div>
-    <div class="welcome-actions">
+      <EmptyDescription class="welcome-tagline">{{ t("welcome.tagline") }}</EmptyDescription></EmptyHeader
+    >
+    <EmptyContent class="welcome-actions">
       <Button data-action="welcome-open-project" @click="emit('openProject')">
         {{ t("welcome.openProject") }}
       </Button>
-    </div>
-  </div>
+    </EmptyContent></Empty
+  >
 </template>
 
 <style scoped>
-/* First-run welcome screen (logo animation) — see WelcomeScreen.vue. */
-.welcome {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 44px;
-}
-.welcome-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
 .welcome-logo-wrap {
   position: relative;
   display: grid;
   place-items: center;
-  animation: welcome-pop 0.65s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  animation: welcome-pop 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 .welcome-logo {
   width: 118px;
   height: 118px;
   border-radius: 27px;
-  box-shadow:
-    0 8px 24px rgba(28, 36, 48, 0.12),
-    0 0 0 1px rgba(28, 36, 48, 0.04);
+  box-shadow: var(--shadow);
   animation: welcome-float 3.6s ease-in-out 0.65s infinite alternate;
 }
 .welcome-wordmark {
@@ -75,9 +59,6 @@ const logoSrc = "icon.png";
   animation: welcome-rise 0.6s ease 0.4s both;
 }
 .welcome-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   animation: welcome-rise 0.6s ease 0.6s both;
 }
 @keyframes welcome-pop {
@@ -104,6 +85,15 @@ const logoSrc = "icon.png";
   from {
     letter-spacing: 0.3em;
     opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-logo-wrap,
+  .welcome-logo,
+  .welcome-wordmark,
+  .welcome-tagline,
+  .welcome-actions {
+    animation: none;
   }
 }
 </style>

@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { Check, ChevronRight, LoaderCircle, Minimize2 } from "@lucide/vue";
-import { ref } from "vue";
+import { Marker, MarkerIcon, MarkerContent } from "@/components/ui/marker";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Check, ChevronRight, Minimize2 } from "@lucide/vue";
+
 import { useI18n } from "vue-i18n";
 import type { CompactionRecord } from "../../../shared/run-timing";
 import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
@@ -9,43 +13,41 @@ import ToolDuration from "./ToolDuration.vue";
 
 defineProps<{ compaction: CompactionRecord }>();
 const { t } = useI18n();
-const expanded = ref(false);
 </script>
 
 <template>
-  <details
-    class="compaction-bubble"
-    :data-status="compaction.status"
-    @toggle="expanded = ($event.target as HTMLDetailsElement).open"
+  <Collapsible class="compaction-bubble" :data-status="compaction.status">
+    <CollapsibleTrigger class="w-full text-left">
+      <Marker as="span"
+        ><MarkerIcon
+          ><Spinner aria-hidden="true" v-if="compaction.status === 'running'" class="size-[14px]" />
+          <Check v-else-if="compaction.status === 'complete'" :size="14" />
+          <Minimize2 v-else :size="14" /> </MarkerIcon
+        ><MarkerContent>{{ t(`graph.compaction.${compaction.status}`) }}</MarkerContent>
+        <ToolDuration
+          :running="compaction.status === 'running'"
+          :started-at="compaction.startedAt"
+          :duration-ms="compaction.durationMs" />
+        <ChevronRight class="disclosure" :size="13"
+      /></Marker> </CollapsibleTrigger
+    ><CollapsibleContent
+      ><div class="compaction-details">
+        <dl v-if="compaction.tokensBefore != null || compaction.tokensAfter != null">
+          <dt>{{ t("graph.compaction.before") }}</dt>
+          <dd>{{ compaction.tokensBefore?.toLocaleString() ?? "—" }}</dd>
+          <dt>{{ t("graph.compaction.after") }}</dt>
+          <dd>{{ compaction.tokensAfter == null ? "—" : `≈${compaction.tokensAfter.toLocaleString()}` }}</dd>
+        </dl>
+        <Alert v-if="compaction.error" variant="destructive">{{ compaction.error }}</Alert>
+        <template v-if="compaction.summary">
+          <h4>{{ t("graph.compaction.summary") }}</h4>
+          <MarkdownRenderer :content="compaction.summary" :custom-id="`compaction:${compaction.entryTimestamp}`" />
+          <CopyButton :text="compaction.summary" />
+        </template>
+        <p v-else-if="compaction.status === 'running'">{{ t("graph.compaction.preparing") }}</p>
+      </div></CollapsibleContent
+    ></Collapsible
   >
-    <summary>
-      <LoaderCircle v-if="compaction.status === 'running'" :size="14" class="spin" />
-      <Check v-else-if="compaction.status === 'complete'" :size="14" />
-      <Minimize2 v-else :size="14" />
-      <span>{{ t(`graph.compaction.${compaction.status}`) }}</span>
-      <ToolDuration
-        :running="compaction.status === 'running'"
-        :started-at="compaction.startedAt"
-        :duration-ms="compaction.durationMs"
-      />
-      <ChevronRight class="disclosure" :size="13" />
-    </summary>
-    <div v-if="expanded" class="compaction-details">
-      <dl v-if="compaction.tokensBefore != null || compaction.tokensAfter != null">
-        <dt>{{ t("graph.compaction.before") }}</dt>
-        <dd>{{ compaction.tokensBefore?.toLocaleString() ?? "—" }}</dd>
-        <dt>{{ t("graph.compaction.after") }}</dt>
-        <dd>{{ compaction.tokensAfter == null ? "—" : `≈${compaction.tokensAfter.toLocaleString()}` }}</dd>
-      </dl>
-      <p v-if="compaction.error" class="error-message">{{ compaction.error }}</p>
-      <template v-if="compaction.summary">
-        <h4>{{ t("graph.compaction.summary") }}</h4>
-        <MarkdownRenderer :content="compaction.summary" :custom-id="`compaction:${compaction.entryTimestamp}`" />
-        <CopyButton :text="compaction.summary" />
-      </template>
-      <p v-else-if="compaction.status === 'running'">{{ t("graph.compaction.preparing") }}</p>
-    </div>
-  </details>
 </template>
 
 <style scoped>
@@ -57,24 +59,10 @@ const expanded = ref(false);
   background: var(--surface-subtle);
   color: var(--muted);
 }
-.compaction-bubble > summary {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
-  list-style: none;
-  font-size: var(--font-size-caption);
-}
-.compaction-bubble > summary::-webkit-details-marker {
-  display: none;
-}
-.compaction-bubble > summary > svg {
-  flex: none;
-}
 .compaction-bubble .disclosure {
   margin-left: auto;
 }
-.compaction-bubble[open] .disclosure {
+.compaction-bubble[data-state="open"] .disclosure {
   transform: rotate(90deg);
 }
 .compaction-details {

@@ -110,8 +110,9 @@ describe("pinned chat columns", () => {
     expect(layout.layout.widths.chat).toBeGreaterThanOrEqual(960);
     expect(layout.layout.collapsed.chat).toBe(false);
 
-    // Re-pinning an open node only expands the panel.
+    // Re-pinning an open node selects it even when both slots are occupied.
     await layout.openChatColumn("turn:u2");
+    expect(layout.activeChatColumn).toBe("turn:u2");
     expect(layout.chatColumns).toEqual(["turn:u2", "turn:u3"]);
 
     await layout.openChatColumn("turn:u1");
@@ -139,6 +140,17 @@ describe("pinned chat columns", () => {
     // Column state is session UI state, never part of the persisted layout.
     const saved = vi.mocked(desktop.invoke).mock.calls.at(-1)!.at(1) as { layout: Record<string, unknown> };
     expect(saved.layout).not.toHaveProperty("chatColumns");
+  });
+
+  it("restores a manual width chosen between two pins", async () => {
+    const layout = useLayoutStore();
+    await layout.openChatColumn("turn:u2");
+    await layout.setWidth("chat", 445);
+    await layout.openChatColumn("turn:u3");
+    expect(layout.layout.widths.chat).toBe(960);
+    layout.closeChatColumn("turn:u3");
+    layout.closeChatColumn("turn:u2");
+    expect(layout.layout.widths.chat).toBe(445);
   });
 
   it("resolves each column's message window independently of the focus", () => {
@@ -360,6 +372,16 @@ describe("pinned chat columns", () => {
     await flushPromises();
     expect(layout.chatColumns).toEqual(["turn:u2"]);
     expect(session.focusedNode).toBe(focusBefore);
+    expect(layout.activeChatColumn).toBe("turn:u2");
+
+    // Neither the focused node nor the list of pins changes on these gestures.
+    await nodes[2]!.trigger("dblclick");
+    await flushPromises();
+    expect(layout.activeChatColumn).toBeNull();
+    await nodes[1]!.trigger("dblclick", { metaKey: true });
+    await flushPromises();
+    expect(layout.activeChatColumn).toBe("turn:u2");
+    expect(layout.chatColumns).toEqual(["turn:u2"]);
     wrapper.unmount();
   });
 
@@ -466,7 +488,9 @@ describe("pinned chat columns", () => {
       draft: { text: "keep this draft", images: [], busy: false, readingImages: false, error: "" },
     };
     layout.chatColumnComposers = { "turn:u2": { ...composer, open: true }, "turn:u3": composer };
+    layout.activeChatColumn = "turn:u2";
     layout.advanceChatColumn("turn:u2", "turn:u3");
+    expect(layout.activeChatColumn).toBe("turn:u3");
     expect(layout.chatColumns).toEqual(["turn:u3"]);
     expect(layout.chatColumnComposers).toEqual({ "turn:u3": composer });
   });
@@ -506,9 +530,9 @@ describe("pinned chat columns", () => {
       global: {
         plugins: [pinia, i18n],
         stubs: {
-          SplitterGroup: { template: "<div><slot /></div>" },
-          SplitterPanel: { template: "<div><slot /></div>" },
-          SplitterResizeHandle: true,
+          ResizablePanelGroup: { template: "<div><slot /></div>" },
+          ResizablePanel: { template: "<div><slot /></div>" },
+          ResizableHandle: true,
           GraphPanel: true,
           ToolPanel: true,
           BranchContextPanel: {

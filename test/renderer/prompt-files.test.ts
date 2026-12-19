@@ -60,12 +60,14 @@ describe("document attachments", () => {
       { name: "说明.txt", path: "D:/docs/说明.txt" },
     ]);
     expect(wrapper.findAll(".composer-file")).toHaveLength(2);
-    expect(wrapper.get(".composer-file").attributes("title")).toBe("D:/dev/PiX/test/workspace/src/example.ts");
+    expect(wrapper.get(".composer-file").attributes("aria-description")).toBe(
+      "D:/dev/PiX/test/workspace/src/example.ts",
+    );
     wrapper.unmount();
     wrapper = mountComposer(onSubmit, draftState);
     expect(wrapper.findAll(".composer-file")).toHaveLength(2);
     await wrapper.get("textarea").setValue("Review these");
-    await wrapper.get(".composer-submit").trigger("click");
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(onSubmit).toHaveBeenCalledWith(
       "Review these\n\nAttached file: D:/dev/PiX/test/workspace/src/example.ts\n\nAttached file: D:/docs/说明.txt",
@@ -75,7 +77,7 @@ describe("document attachments", () => {
     expect(draftState.text).toBe("Review these");
     await wrapper.get('.composer-file button[aria-label="Remove example.ts"]').trigger("click");
     await wrapper.get("textarea").setValue("");
-    await wrapper.get(".composer-submit").trigger("click");
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(onSubmit.mock.calls[1][0]).not.toContain("example.ts");
     expect(onSubmit.mock.calls[1][0]).toContain("Attached file: D:/docs/说明.txt");

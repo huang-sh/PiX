@@ -79,28 +79,39 @@ const port = 11000 + Math.floor(Math.random() * 1000);
 // One Pixie session (in the coordinator's slotted CLI dir) and one canvas
 // session in the project, each with a billed reply, so the statistics tab
 // must show the agent split instead of mixing the two into one total.
-const nowIso = new Date().toISOString();
-const sessionJsonl = (id, cwd, usage) =>
-  [
-    JSON.stringify({ type: "session", version: 3, id, timestamp: nowIso, cwd }),
-    ...(cwd === workspace
-      ? []
-      : [JSON.stringify({ type: "custom", id: "owner", parentId: null, customType: "pixie.owner", data: {} })]),
-    JSON.stringify({
-      type: "message",
-      id: `${id}-u`,
-      parentId: cwd === workspace ? null : "owner",
-      timestamp: nowIso,
-      message: { role: "user", content: "hello" },
-    }),
-    JSON.stringify({
-      type: "message",
-      id: `${id}-a`,
-      parentId: `${id}-u`,
-      timestamp: nowIso,
-      message: { role: "assistant", content: "ok", provider: "zai", model: "glm-5.3", responseModel: "glm-5.3", usage },
-    }),
-  ].join("\n") + "\n";
+
+const sessionJsonl = (id, cwd, usage) => {
+  const nowIso = new Date(Date.now() - (cwd === workspace ? 2 * 86400000 : 0)).toISOString();
+  return (
+    [
+      JSON.stringify({ type: "session", version: 3, id, timestamp: nowIso, cwd }),
+      ...(cwd === workspace
+        ? []
+        : [JSON.stringify({ type: "custom", id: "owner", parentId: null, customType: "pixie.owner", data: {} })]),
+      JSON.stringify({
+        type: "message",
+        id: `${id}-u`,
+        parentId: cwd === workspace ? null : "owner",
+        timestamp: nowIso,
+        message: { role: "user", content: "hello" },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: `${id}-a`,
+        parentId: `${id}-u`,
+        timestamp: nowIso,
+        message: {
+          role: "assistant",
+          content: "ok",
+          provider: "zai",
+          model: "glm-5.3",
+          responseModel: "glm-5.3",
+          usage,
+        },
+      }),
+    ].join("\n") + "\n"
+  );
+};
 const pixieDir = join(
   agent,
   "sessions",
@@ -199,6 +210,14 @@ try {
     assert.equal(overview.sessionCount, 2);
     return overview;
   });
+  assert.deepEqual(
+    split.days.map(({ cost, tokens }) => [cost, tokens]),
+    [
+      [1, 110],
+      [0, 0],
+      [0.25, 45],
+    ],
+  );
   const agentRow = (agent) => split.agents.find((row) => row.agent === agent);
   assert.equal(agentRow("pixie").sessions, 1);
   assert.equal(agentRow("pixie").usage.cost, 0.25);
@@ -336,8 +355,63 @@ try {
     await retry(async () =>
       assert.equal(await evaluate("document.querySelector('[data-usage-panel=balances]').hidden"), true),
     );
+    await retry(async () => {
+      const ready = await evaluate(`(() => {
+        const tab = document.querySelector('[data-usage-tab=statistics]');
+        const panel = document.querySelector('[data-usage-settings]');
+        return tab.getAttribute('aria-selected') === 'true' && !tab.getAnimations().length &&
+          panel.querySelector('[data-slot=table]')?.checkVisibility() && panel.scrollWidth <= panel.clientWidth + 1;
+      })()`);
+      assert.equal(ready, true, `statistics table fits ${width}px`);
+    });
+    await retry(async () => {
+      const rendered = await evaluate(`(() => {
+        const chart=document.querySelector('.usage-chart');
+        const days = [...chart.querySelectorAll('[data-usage-day]')];
+        const bars = [...chart.querySelectorAll('[data-slot=chart] svg path')].map(path => path.getBoundingClientRect()).filter(rect => rect.height > 0);
+        if (days.length !== 3 || bars.length !== 2) return false;
+        const empty = days[1].getBoundingClientRect();
+        return bars.some(bar => bar.right <= empty.left) && bars.some(bar => bar.left >= empty.right);
+      })()`);
+      assert.equal(rendered, true, "Only days with usage draw bars and the empty date stays selectable");
+    });
+    await evaluate("document.querySelector('[data-usage-day]').focus({preventScroll:true})");
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "ArrowRight",
+      code: "ArrowRight",
+      windowsVirtualKeyCode: 39,
+    });
+    await send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "ArrowRight",
+      code: "ArrowRight",
+      windowsVirtualKeyCode: 39,
+    });
+    await retry(async () =>
+      assert.equal(
+        await evaluate("document.querySelectorAll('[data-usage-day]')[1].matches(':focus[aria-pressed=true]')"),
+        true,
+      ),
+    );
+    await evaluate("document.activeElement.blur()");
     const statistics = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(artifacts, `usage-statistics-${theme}.png`), Buffer.from(statistics.data, "base64"));
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+    const metric = await cdp.hitPoint(".usage-total-metrics dd");
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...metric });
+    await retry(async () => {
+      const valid = await evaluate(`(() => {
+        const number = document.querySelector(".usage-total-metrics dd");
+        const tooltip = document.querySelector('[data-slot="tooltip-content"]');
+        const r = tooltip?.getBoundingClientRect();
+        const anchor = number.getBoundingClientRect();
+        return tooltip?.querySelector('[role=tooltip]')?.textContent === number.getAttribute("aria-description")
+          && r.width > 0 && r.top >= 0 && r.left < anchor.right && r.right > anchor.left && r.bottom <= anchor.top;
+      })()`);
+      assert.equal(valid, true, "Usage tooltip shows the exact count above its metric");
+    });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
   }
   await evaluate(
     "document.querySelector('[data-usage-tab=balances]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))",

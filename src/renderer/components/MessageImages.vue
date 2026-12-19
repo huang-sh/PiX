@@ -1,21 +1,14 @@
 <script setup lang="ts">
+import { AttachmentGroup, Attachment } from "@/components/ui/attachment";
 import type { SessionImage } from "../../shared/types";
 import MessageImage from "./MessageImage.vue";
 defineProps<{ images?: SessionImage[] }>();
 </script>
 
 <template>
-  <div v-if="images?.length" class="message-images">
-    <MessageImage v-for="(image, index) in images" :key="index" :image="image" :index="index" />
-  </div>
+  <AttachmentGroup v-if="images?.length" class="message-images mt-2">
+    <Attachment v-for="(image, index) in images" :key="index" size="sm" orientation="vertical" class="w-auto border-0"
+      ><MessageImage :image="image" :index="index"
+    /></Attachment>
+  </AttachmentGroup>
 </template>
-
-<style scoped>
-.message-images {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-  min-width: 0;
-}
-</style>

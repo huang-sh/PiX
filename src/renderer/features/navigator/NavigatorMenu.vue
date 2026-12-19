@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ContextMenuRoot, DropdownMenuRoot } from "reka-ui";
+import { ContextMenu as ContextMenuRoot } from "@/components/ui/context-menu";
+import { DropdownMenu as DropdownMenuRoot } from "@/components/ui/dropdown-menu";
 import { onBeforeUnmount, onDeactivated, ref } from "vue";
 
-defineProps<{ context?: boolean }>();
+const props = defineProps<{ context?: boolean }>();
 const emit = defineEmits<{ openChange: [open: boolean] }>();
 const open = ref(false);
 const menuKey = ref(0);
@@ -23,7 +24,10 @@ onBeforeUnmount(() => changed(false));
 </script>
 
 <template>
-  <component :is="context ? ContextMenuRoot : DropdownMenuRoot" :key="menuKey" :open="open" @update:open="changed"
-    ><slot
-  /></component>
+  <DropdownMenuRoot v-if="!props.context" :key="menuKey" :open="open" @update:open="changed">
+    <slot />
+  </DropdownMenuRoot>
+  <ContextMenuRoot v-else :key="menuKey" @update:open="changed">
+    <slot />
+  </ContextMenuRoot>
 </template>

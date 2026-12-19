@@ -65,7 +65,7 @@ async function click(selector) {
   );
 }
 const buttonState = () =>
-  evaluate(`(() => { const b = document.querySelector('.branch-panel .composer-submit');
+  evaluate(`(() => { const b = document.querySelector('.branch-panel [data-action=composer-submit]');
   return b && { label: b.getAttribute('aria-label'), disabled: b.disabled, icon: b.querySelector('svg')?.getAttribute('class') }; })()`);
 const runningExpr = `__pixTest.state().current.graph.runs.some(r => r.status === 'running')`;
 async function waitForRequest(text, status) {
@@ -88,6 +88,11 @@ try {
   if (await evaluate(`Boolean(document.querySelector('.branch-panel .composer-collapsed'))`))
     await click(".branch-panel .composer-collapsed");
   await until(`Boolean(document.querySelector('.branch-panel textarea'))`);
+  // Empty drafts disable only the send action. The text field and menus stay available.
+  await until(`(() => {
+    const box = document.querySelector('.branch-panel .prompt-composer');
+    return box?.querySelector('textarea:enabled') && box.querySelector('[data-action=composer-submit]:disabled') && getComputedStyle(box).opacity === '1';
+  })()`);
   const send0 = await buttonState();
   assert.match(send0.label, /Enter to send/);
   assert.match(send0.icon, /lucide-arrow-up/);
@@ -161,7 +166,7 @@ try {
   await until(`document.querySelectorAll('.branch-panel .composer-queue li').length === 1`);
 
   // Stopping from the button must abort the held stream and unlock the composer.
-  await click(".branch-panel .composer-submit");
+  await click(".branch-panel [data-action=composer-submit]");
   await until(`!(${runningExpr})`);
   await waitForRequest("HOLD stop check one", "aborted");
   assert.equal((await requests()).length, before + 1);
@@ -179,15 +184,15 @@ try {
   await click(".branch-panel .composer-head button");
   await until(`Boolean(document.querySelector('.branch-panel .composer-collapsed'))`);
   const collapsedStop =
-    await evaluate(`(() => { const b = document.querySelector('.branch-panel .composer-collapsed-stop');
+    await evaluate(`(() => { const b = document.querySelector('.branch-panel [data-action=composer-stop][data-collapsed]');
     return b && { label: b.getAttribute('aria-label'), icon: b.querySelector('svg')?.getAttribute('class') }; })()`);
   assert.equal(collapsedStop.label, "Stop generating");
   assert.match(collapsedStop.icon, /lucide-square/);
-  await click(".branch-panel .composer-collapsed-stop");
+  await click(".branch-panel [data-action=composer-stop][data-collapsed]");
   await until(`!(${runningExpr})`);
   await waitForRequest("HOLD stop check two", "aborted");
   await click(".branch-panel .composer-collapsed");
-  await until(`Boolean(document.querySelector('.branch-panel .composer-submit'))`);
+  await until(`Boolean(document.querySelector('.branch-panel [data-action=composer-submit]'))`);
   assert.match((await buttonState()).label, /Enter to send/);
 
   // A released task drains Follow-up in the same branch and the chat follows it.

@@ -1,3 +1,5 @@
+import { h } from "vue";
+import { MessageScrollerProvider } from "../../src/renderer/components/ui/message-scroller";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -29,11 +31,11 @@ const card = (changes = [change]) =>
 
 it("renders totals and opens this round's saved diff without invoking Git", async () => {
   const wrapper = card();
-  expect(wrapper.get("summary").text()).toContain("1 file changed");
-  expect(wrapper.get("summary").text()).toContain("+4");
-  expect(wrapper.get("summary").text()).toContain("−2");
+  expect(wrapper.get("[data-slot=collapsible-trigger]").text()).toContain("1 file changed");
+  expect(wrapper.get("[data-slot=collapsible-trigger]").text()).toContain("+4");
+  expect(wrapper.get("[data-slot=collapsible-trigger]").text()).toContain("−2");
   vi.mocked(window.pix!.invoke).mockImplementation(async (route) => (route === "changes.read" ? "-old\n+new\n" : {}));
-  await wrapper.get("button").trigger("click");
+  await wrapper.get(".change-actions button").trigger("click");
   await flushPromises();
   expect(window.pix!.invoke).toHaveBeenCalledWith("changes.read", { session: "/sessions/one.jsonl", ref: change.ref });
   const workspace = useWorkspaceStore();
@@ -56,16 +58,16 @@ it("opens the current file and shows partial totals without pretending conflicts
       reason: "conflict",
     },
   ]);
-  expect(wrapper.get("summary").text()).toContain("Partial");
+  expect(wrapper.get("[data-slot=collapsible-trigger]").text()).toContain("Partial");
   expect(wrapper.text()).toContain("Interleaved changes");
-  expect(wrapper.findAll("button")[2]!.attributes("disabled")).toBeDefined();
+  expect(wrapper.findAll(".change-actions button")[2]!.attributes("disabled")).toBeDefined();
   vi.mocked(window.pix!.invoke).mockImplementation(async (route) => {
     if (route === "workspace.resolvePath") return "/worktree/src/example.ts";
     return route === "workspace.read"
       ? { path: "../worktree/src/example.ts", name: "example.ts", content: "new", language: "typescript" }
       : {};
   });
-  await wrapper.findAll("button")[1]!.trigger("click");
+  await wrapper.findAll(".change-actions button")[1]!.trigger("click");
   await flushPromises();
   expect(window.pix!.invoke).toHaveBeenCalledWith("workspace.resolvePath", {
     session: "/sessions/one.jsonl",
@@ -111,30 +113,33 @@ it("reuses an existing file-tree tab when a contextual link resolves to the same
 });
 
 it("places each card after its final answer, including stopped turns, and hides running/empty cards", async () => {
-  const wrapper = mount(BranchHistory, {
-    props: {
-      viewKey: "one",
-      sessionPath: "/sessions/one.jsonl",
-      processMessages: new Map(),
-      expandedProcesses: new Set<string>(),
-      duration: () => "1s",
-      errorText: () => "stopped",
-      turns: [
-        {
-          id: "one",
-          process: [],
-          terminal: { entryId: "a", turnId: "one", text: "done", role: "assistant", timestamp: "" },
-          fileChanges: [change],
-        },
-        {
-          id: "two",
-          process: [],
-          terminal: { entryId: "b", turnId: "two", text: "", role: "assistant", timestamp: "", isError: true },
-          fileChanges: [change],
-        },
-        { id: "three", process: [], running: true, fileChanges: [change] },
-        { id: "four", process: [], fileChanges: [] },
-      ],
+  const wrapper = mount(MessageScrollerProvider, {
+    slots: {
+      default: () =>
+        h(BranchHistory, {
+          viewKey: "one",
+          sessionPath: "/sessions/one.jsonl",
+          processMessages: new Map(),
+          expandedProcesses: new Set<string>(),
+          duration: () => "1s",
+          errorText: () => "stopped",
+          turns: [
+            {
+              id: "one",
+              process: [],
+              terminal: { entryId: "a", turnId: "one", text: "done", role: "assistant", timestamp: "" },
+              fileChanges: [change],
+            },
+            {
+              id: "two",
+              process: [],
+              terminal: { entryId: "b", turnId: "two", text: "", role: "assistant", timestamp: "", isError: true },
+              fileChanges: [change],
+            },
+            { id: "three", process: [], running: true, fileChanges: [change] },
+            { id: "four", process: [], fileChanges: [] },
+          ],
+        }),
     },
     global: { plugins: [i18n], stubs: { MarkdownRenderer: true } },
   });
@@ -230,9 +235,9 @@ it("uses one number column with original and updated positions available on hove
     "10",
   ]);
   expect(wrapper.findAll(".diff-row").every((row) => row.findAll(".line-number").length === 1)).toBe(true);
-  expect(numbered[0]!.get(".line-number").attributes("title")).toBe("Original line 3\nUpdated line 8");
-  expect(numbered[1]!.get(".line-number").attributes("title")).toBe("Original line 4");
-  expect(numbered[2]!.get(".line-number").attributes("title")).toBe("Updated line 9");
+  expect(numbered[0]!.get(".line-number").attributes("aria-description")).toBe("Original line 3\nUpdated line 8");
+  expect(numbered[1]!.get(".line-number").attributes("aria-description")).toBe("Original line 4");
+  expect(numbered[2]!.get(".line-number").attributes("aria-description")).toBe("Updated line 9");
   expect(wrapper.findAll(".removed").map((row) => row.get(".line-content").text())).toContain("--- old text");
   expect(wrapper.findAll(".added").map((row) => row.get(".line-content").text())).toContain("+++ new text");
   expect(wrapper.findAll(".hunk, .header").every((row) => !row.get(".line-number").text())).toBe(true);

@@ -95,7 +95,7 @@ it("offers the same persona control in the chat composer", async () => {
   const wrapper = mount(BranchContextPanel, { global: { plugins: [i18n] } });
   await wrapper.get(".composer-collapsed").trigger("click");
   expect(wrapper.getComponent(PromptComposer).props("personas")).toHaveLength(1);
-  expect(wrapper.find(".node-persona-select").exists()).toBe(true);
+  expect(wrapper.find('[data-composer-menu-trigger="persona"]').exists()).toBe(true);
 });
 
 it.each([undefined, "append", "strict"] as const)(
@@ -589,7 +589,7 @@ it("sends cloneable prompt libraries when creating, editing and deleting among m
     return structuredClone(stored);
   });
   const wrapper = mount(PersonasPanel, { global: { plugins: [i18n] } });
-  await wrapper.get('[data-persona="first"] button[title="Edit prompt"]').trigger("click");
+  await wrapper.get('[data-persona="first"] button[aria-label="Edit prompt"]').trigger("click");
   await dom("[data-persona-text]").setValue("Edited body");
   await dom("form[data-persona-form]").trigger("submit");
   await flushPromises();
@@ -610,7 +610,10 @@ it("sends cloneable prompt libraries when creating, editing and deleting among m
     "third",
   ]);
   await wrapper.get('[data-persona-delete="second"]').trigger("click");
-  await wrapper.get('[data-persona-delete="second"]').trigger("click");
+  await flushPromises();
+  const confirm = document.querySelector("[data-slot=alert-dialog-action]") as HTMLButtonElement;
+  expect(confirm, "the confirmation dialog is open").not.toBeNull();
+  confirm.click();
   await flushPromises();
   expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   expect(useSettingsStore().settings!.app.personas).toEqual([

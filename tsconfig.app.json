@@ -9,7 +9,12 @@
     "exactOptionalPropertyTypes": false,
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    // shadcn-vue source imports itself through this alias ("@/components/ui/...",
+    // "@/lib/utils"). It resolves to the renderer root, where components.json points.
+    "paths": {
+      "@/*": ["./src/renderer/*"]
+    }
   },
   "include": ["src/renderer/**/*.ts", "src/renderer/**/*.vue", "src/shared/**/*.ts"]
 }

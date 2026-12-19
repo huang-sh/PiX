@@ -1,11 +1,29 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, provide, ref } from "vue";
+import { Progress } from "@/components/ui/progress";
+import MetadataHint from "./components/MetadataHint.vue";
+import {
+  AlertDialog,
+  AlertDialogHeader,
+  AlertDialogContent,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog";
+import { Input } from "@/components/ui/input";
+import { Alert } from "@/components/ui/alert";
+import { X } from "@lucide/vue";
+import { Toaster } from "@/components/ui/sonner";
+import { toast } from "vue-sonner";
+import "vue-sonner/style.css";
+import { h, watch, nextTick, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { i18n } from "./i18n";
 import type { ProjectGroup, SessionSummary } from "../shared/types";
 import { desktop } from "./api";
-import Button from "./components/ui/Button.vue";
-import Dialog from "./components/ui/Dialog.vue";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import CommandPalette from "./features/commands/CommandPalette.vue";
 import { createRunCommand } from "./features/commands/runCommand";
 import { runCommandKey } from "./composables/useRunCommand";
@@ -75,6 +93,7 @@ const {
   invalidateHostStatus,
 } = useWorkspaceConnection();
 const settingsPage = ref<InstanceType<typeof SettingsPage>>();
+const workspaceMenuOpen = ref(false);
 function closeSettings() {
   return settingsPage.value?.close() ?? Promise.resolve(false);
 }
@@ -82,6 +101,49 @@ const session = useSessionStore();
 const workspace = useWorkspaceStore();
 const layout = useLayoutStore();
 const notice = useNoticeStore();
+watch(
+  () => notice.notice,
+  (item, _, cleanup) => {
+    if (!item) return;
+    const id = toast(
+      () =>
+        h(
+          Button,
+          {
+            type: "button",
+            variant: "outline",
+            class: [
+              "toast",
+              item.level,
+              "w-full h-auto max-h-[60vh] overflow-y-auto justify-between gap-3 px-3 py-2.5 text-left whitespace-pre-wrap [overflow-wrap:anywhere]",
+            ],
+            role: item.level === "error" ? "alert" : "status",
+            onClick: () => notice.dismissNotice(),
+          },
+          () => [item.message, h(X, { "aria-hidden": true, class: "size-4 text-muted-foreground" })],
+        ),
+      {
+        duration: Infinity,
+        classes: { content: "w-full min-w-0" },
+        style: { padding: "0", border: "0" },
+        onDismiss: () => {
+          if (notice.notice === item) notice.dismissNotice();
+        },
+      },
+    );
+    cleanup(() => toast.dismiss(id));
+  },
+  { flush: "post" },
+);
+watch(
+  () => historyEnabled.value && history.toast,
+  (message, _, cleanup) => {
+    if (!message) return;
+    const id = toast(message, { position: "bottom-left", duration: Infinity });
+    cleanup(() => toast.dismiss(id));
+  },
+  { flush: "post" },
+);
 const settings = useSettingsStore();
 async function revealWorkbench() {
   return layout.screen !== "settings" || (await closeSettings());
@@ -97,7 +159,7 @@ const { t } = useI18n();
 let unsubscribe: (() => void) | undefined;
 const renameOpen = ref(false);
 const renameName = ref("");
-const renameInput = ref<HTMLInputElement>();
+const renameInput = ref<InstanceType<typeof Input>>();
 // The dialog renames for whichever list asked for it.
 let renameApply: ((name: string) => Promise<void>) | undefined;
 const compactOpen = ref(false);
@@ -186,8 +248,8 @@ async function requestRename(path: string, current: string, apply = (name: strin
   renameName.value = current;
   renameOpen.value = true;
   await nextTick();
-  renameInput.value?.focus();
-  renameInput.value?.select();
+  renameInput.value?.$el.focus();
+  renameInput.value?.$el.select();
 }
 
 async function submitRename() {
@@ -340,8 +402,33 @@ onBeforeUnmount(() => {
       @pick-project="pickProject"
       @connect-remote="openRemote"
       @disconnect-remote="disconnectRemote"
+      @workspace-menu-open-change="workspaceMenuOpen = $event"
     />
-    <div class="app-body">
+    <div>
+      <Alert v-if="updateNotice" class="update-banner" role="status">
+        <span>{{ t("update.available", { version: updateNotice.version }) }}</span>
+        <Button size="sm" data-action="update-release" variant="outline" @click="openReleaseNotes">
+          {{ t("update.viewRelease") }}
+        </Button>
+        <Button size="sm" data-action="update-skip" variant="ghost" @click="skipUpdate">
+          {{ t("update.skip") }}
+        </Button>
+      </Alert>
+      <Alert variant="destructive" v-if="remoteDisconnected" class="remote-disconnected" role="alert">
+        <span v-if="remoteReconnecting">{{ t("remote.reconnecting") }}</span>
+        <span v-else>{{ remoteDisconnectNotice || t("remote.connectionLost") }}</span>
+        <Button
+          size="sm"
+          data-action="remote-reconnect"
+          variant="outline"
+          :disabled="session.loading"
+          @click="reconnectRemote"
+        >
+          {{ session.loading ? t("remote.connecting") : t("remote.reconnect") }}
+        </Button>
+      </Alert>
+    </div>
+    <div class="app-body" :inert="workspaceMenuOpen || undefined">
       <ActivityBar v-if="!hostRecovery" />
       <div class="app-content">
         <HostRecovery
@@ -379,86 +466,75 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </div>
-  <CommandPalette @run="runCommand" />
+  <MetadataHint /><CommandPalette @run="runCommand" />
   <PixieSprite />
-  <div v-if="updateNotice" class="update-banner" role="status">
-    <span>{{ t("update.available", { version: updateNotice.version }) }}</span>
-    <Button data-action="update-release" variant="outline" @click="openReleaseNotes">
-      {{ t("update.viewRelease") }}
-    </Button>
-    <Button data-action="update-skip" variant="ghost" @click="skipUpdate">
-      {{ t("update.skip") }}
-    </Button>
-  </div>
-  <div v-if="remoteDisconnected" class="remote-disconnected" role="alert">
-    <span v-if="remoteReconnecting">{{ t("remote.reconnecting") }}</span>
-    <span v-else>{{ remoteDisconnectNotice || t("remote.connectionLost") }}</span>
-    <Button data-action="remote-reconnect" variant="outline" :disabled="session.loading" @click="reconnectRemote">
-      {{ session.loading ? t("remote.connecting") : t("remote.reconnect") }}
-    </Button>
-  </div>
   <ImagePreview />
   <ExtensionDialogHost />
-  <Dialog
-    v-if="renameOpen"
-    as="form"
-    size="sm"
-    :title="t('renameDialog.title')"
-    data-rename-dialog
-    close-on-outside
-    @submit.prevent="submitRename"
-    @cancel="renameOpen = false"
-  >
-    <input ref="renameInput" v-model="renameName" data-session-name :aria-label="t('renameDialog.label')" />
-    <template #footer>
-      <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{
-        t("common.cancel")
-      }}</Button>
-      <Button type="submit" :disabled="!renameName.trim()">{{ t("renameDialog.rename") }}</Button>
-    </template>
+  <Dialog v-if="renameOpen" :open="true" @update:open="!$event && (renameOpen = false)">
+    <DialogContent :aria-describedby="undefined" as="form" size="sm" data-rename-dialog @submit.prevent="submitRename">
+      <DialogHeader>
+        <DialogTitle>{{ t("renameDialog.title") }}</DialogTitle>
+      </DialogHeader>
+      <div class="dialog-body">
+        <Input ref="renameInput" v-model="renameName" data-session-name :aria-label="t('renameDialog.label')" />
+      </div>
+      <DialogFooter>
+        <Button data-action="rename-cancel" type="button" variant="ghost" @click="renameOpen = false">{{
+          t("common.cancel")
+        }}</Button>
+        <Button type="submit" :disabled="!renameName.trim()">{{ t("renameDialog.rename") }}</Button>
+      </DialogFooter>
+    </DialogContent>
   </Dialog>
-  <Dialog
-    v-if="compactOpen"
-    as="form"
-    size="sm"
-    :title="t('command.compact')"
-    data-compact-dialog
-    close-on-outside
-    @submit.prevent="submitCompact"
-    @cancel="compactOpen = false"
-  >
-    <input
-      v-model="compactInstructions"
-      :placeholder="t('compactPrompt')"
-      :aria-label="t('compactPrompt')"
-      :disabled="compactBusy"
-    />
-    <template #footer>
-      <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{
-        t("common.cancel")
-      }}</Button>
-      <Button type="submit" :disabled="compactBusy">{{ t(compactBusy ? "draft.working" : "command.compact") }}</Button>
-    </template>
+  <Dialog v-if="compactOpen" :open="true" @update:open="!$event && !compactBusy && (compactOpen = false)">
+    <DialogContent
+      :aria-describedby="undefined"
+      @interact-outside="compactBusy && $event.preventDefault()"
+      as="form"
+      size="sm"
+      data-compact-dialog
+      :close-disabled="compactBusy"
+      @escape-key-down="compactBusy && $event.preventDefault()"
+      @submit.prevent="submitCompact"
+    >
+      <DialogHeader>
+        <DialogTitle>{{ t("command.compact") }}</DialogTitle>
+      </DialogHeader>
+      <div class="dialog-body">
+        <Input
+          v-model="compactInstructions"
+          :placeholder="t('compactPrompt')"
+          :aria-label="t('compactPrompt')"
+          :disabled="compactBusy"
+        />
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="ghost" :disabled="compactBusy" @click="compactOpen = false">{{
+          t("common.cancel")
+        }}</Button>
+        <Button type="submit" :disabled="compactBusy">{{
+          t(compactBusy ? "draft.working" : "command.compact")
+        }}</Button>
+      </DialogFooter>
+    </DialogContent>
   </Dialog>
-  <Dialog
-    v-if="deleteOpen"
-    size="sm"
-    :title="t('deleteDialog.title')"
-    data-delete-dialog
-    close-on-outside
-    @cancel="deleteOpen = false"
-  >
-    <p class="confirm-body">{{ t("deleteDialog.body", { name: deleteTarget?.name ?? "" }) }}</p>
-    <p v-if="deleteTarget" class="confirm-detail">{{ deleteTarget.path }}</p>
-    <template #footer>
-      <Button data-action="delete-cancel" type="button" variant="ghost" @click="deleteOpen = false">{{
-        t("common.cancel")
-      }}</Button>
-      <Button data-action="delete-confirm" type="button" variant="danger" @click="submitDelete">{{
-        t("deleteDialog.delete")
-      }}</Button>
-    </template>
-  </Dialog>
+  <AlertDialog v-if="deleteOpen" :open="true" @update:open="!$event && (deleteOpen = false)">
+    <AlertDialogContent size="sm" data-delete-dialog>
+      <AlertDialogHeader>
+        <AlertDialogTitle>{{ t("deleteDialog.title") }}</AlertDialogTitle>
+        <AlertDialogDescription class="wrap-anywhere">{{
+          t("deleteDialog.body", { name: deleteTarget?.name ?? "" })
+        }}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <p v-if="deleteTarget" class="text-xs text-muted-foreground wrap-anywhere">{{ deleteTarget.path }}</p>
+      <AlertDialogFooter>
+        <AlertDialogCancel data-action="delete-cancel">{{ t("common.cancel") }}</AlertDialogCancel>
+        <AlertDialogAction data-action="delete-confirm" type="button" variant="destructive" @click="submitDelete">{{
+          t("deleteDialog.delete")
+        }}</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
   <WslConnectDialog
     :open="wslOpen"
     :distributions="wslDistributions"
@@ -480,21 +556,15 @@ onBeforeUnmount(() => {
     @connect-ssh="connectSsh"
     @probe-wsl="probeWslHomes"
   />
-  <button
-    v-if="notice.notice"
-    class="toast"
-    :class="notice.notice.level"
-    :role="notice.notice.level === 'error' ? 'alert' : 'status'"
-    @click="notice.dismissNotice()"
-  >
-    {{ notice.notice.message }} ×
-  </button>
-  <div v-if="historyEnabled && history.toast" class="toast toast-history" role="status" aria-live="polite">
-    {{ history.toast }}
-  </div>
+  <Toaster :offset="14" />
   <HistoryPanel v-if="historyEnabled" />
   <HistoryButton v-if="historyEnabled" />
-  <div v-if="session.loading" class="loading-bar" />
+  <Progress
+    v-if="session.loading"
+    :model-value="null"
+    :aria-label="t('remote.loading')"
+    class="fixed inset-x-0 top-0 z-banner h-0.5"
+  />
 </template>
 
 <style scoped>
@@ -505,97 +575,29 @@ onBeforeUnmount(() => {
   display: contents;
 }
 
-.confirm-body {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--font-size-ui);
-  line-height: 1.6;
-}
-.confirm-detail {
-  margin: 8px 0 0;
-  overflow-wrap: anywhere;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-}
-.toast {
-  position: fixed;
-  right: 14px;
-  bottom: 14px;
-  z-index: 180;
-  max-width: 500px;
-  min-height: 39px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.toast.error {
+:global(.toast.error) {
   border-color: var(--danger);
+  background: var(--surface);
 }
-.toast.warning {
+:global(.toast.warning) {
   border-color: var(--warn);
 }
-.toast-history {
-  left: 14px;
-  right: auto;
-}
-.toast {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-.update-banner {
-  position: fixed;
-  top: 48px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 170;
+.update-banner,
+.remote-disconnected {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 12px;
-  max-width: calc(100% - 32px);
-  padding: 8px 12px;
-  border: 1px solid var(--accent);
-  border-radius: 9px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  gap: 8px;
+  padding: 4px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--accent-soft);
   font-size: var(--font-size-ui);
-}
-.loading-bar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 200;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  animation: loading 1s infinite;
-}
-@keyframes loading {
-  from {
-    transform: translateX(-70%);
-  }
-  to {
-    transform: translateX(70%);
-  }
 }
 .remote-disconnected {
-  position: fixed;
-  top: 48px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 180;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: calc(100% - 32px);
-  padding: 8px 12px;
-  border: 1px solid var(--danger);
-  border-radius: 9px;
+  border-color: var(--danger);
   background: var(--surface);
-  box-shadow: var(--shadow);
-  font-size: var(--font-size-ui);
 }
 </style>

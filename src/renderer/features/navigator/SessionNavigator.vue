@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import { Sidebar, SidebarContent, SidebarHeader, SidebarFooter } from "@/components/ui/sidebar";
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
+import { Toggle } from "@/components/ui/toggle";
+import { Badge } from "@/components/ui/badge";
+import { Spinner } from "@/components/ui/spinner";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import ActionHint from "@/components/ActionHint.vue";
 import {
   Archive,
   ArchiveRestore,
@@ -17,19 +24,21 @@ import {
 } from "@lucide/vue";
 import {
   ContextMenuContent,
+  ContextMenuGroup,
   ContextMenuItem,
-  ContextMenuPortal,
   ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuPortal,
   DropdownMenuTrigger,
-} from "reka-ui";
+} from "@/components/ui/dropdown-menu";
 import { useI18n } from "vue-i18n";
 import { ref, watch } from "vue";
 import type { ProjectGroup } from "../../../shared/types";
-import Button from "../../components/ui/Button.vue";
-import SearchField from "../../components/ui/SearchField.vue";
+import { Button } from "@/components/ui/button";
+import SearchField from "../../components/SearchField.vue";
 import NavigatorMenu from "./NavigatorMenu.vue";
 import { useSessionStore } from "../../stores/session";
 import { useLayoutStore } from "../../stores/layout";
@@ -112,240 +121,241 @@ async function revealSession(record: ProjectGroup, path: string) {
 </script>
 
 <template>
-  <aside class="panel navigator-panel">
-    <header class="panel-header">
+  <Sidebar class="panel navigator-panel">
+    <SidebarHeader class="panel-header flex-row">
       <strong>{{ t("nav.projects") }}</strong>
-      <Button
-        data-action="navigator-pin"
-        variant="ghost"
-        size="icon"
-        :class="{ 'is-pinned': layout.layout.navigatorPinned }"
-        :title="t(layout.layout.navigatorPinned ? 'nav.unpinPanel' : 'nav.pinPanel')"
-        :aria-label="t('nav.pinPanel')"
-        :aria-pressed="layout.layout.navigatorPinned"
-        @click="layout.toggleNavigatorPinned()"
-      >
-        <PinOff v-if="layout.layout.navigatorPinned" :size="16" />
-        <Pin v-else :size="16" />
-      </Button>
-    </header>
+      <ActionHint :description="t(layout.layout.navigatorPinned ? 'nav.unpinPanel' : 'nav.pinPanel')"
+        ><Button
+          data-action="navigator-pin"
+          variant="ghost"
+          size="icon"
+          :class="{ 'is-pinned': layout.layout.navigatorPinned }"
+          :aria-label="t('nav.pinPanel')"
+          :aria-pressed="layout.layout.navigatorPinned"
+          @click="layout.toggleNavigatorPinned()"
+        >
+          <PinOff data-icon="inline-start" v-if="layout.layout.navigatorPinned" />
+          <Pin data-icon="inline-start" v-else /> </Button
+      ></ActionHint>
+    </SidebarHeader>
 
     <div class="navigator-actions">
       <Button class="navigator-new-session" variant="ghost" @click="session.create()">
-        <Plus :size="16" />{{ t("nav.newSession") }}
+        <Plus data-icon="inline-start" />{{ t("nav.newSession") }}
       </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        :title="t('nav.importSession')"
-        :disabled="!session.activeProjectId"
-        @click="session.importSession()"
-      >
-        <Upload :size="16" />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        :title="t('nav.refreshSessions')"
-        :disabled="!session.activeProjectId"
-        @click="session.refresh()"
-      >
-        <RefreshCw :size="16" />
-      </Button>
+      <ActionHint :label="t('nav.importSession')"
+        ><Button variant="ghost" size="icon" :disabled="!session.activeProjectId" @click="session.importSession()">
+          <Upload data-icon="inline-start" /> </Button
+      ></ActionHint>
+      <ActionHint :label="t('nav.refreshSessions')"
+        ><Button variant="ghost" size="icon" :disabled="!session.activeProjectId" @click="session.refresh()">
+          <RefreshCw data-icon="inline-start" /> </Button
+      ></ActionHint>
     </div>
 
     <SearchField
       v-model="session.query"
-      class="session-search"
+      class="session-search w-auto"
       :placeholder="t('nav.searchSessions')"
       :aria-label="t('nav.searchSessions')"
     />
 
-    <nav class="project-list">
-      <section
-        v-for="record in session.filteredProjects"
-        :key="record.id"
-        class="project-group"
-        :data-project-id="record.id"
-      >
-        <div class="project-row" :class="{ active: record.id === session.activeProjectId }">
-          <button
-            class="project-main"
-            type="button"
-            :title="record.project.path"
-            :aria-expanded="!collapsed.has(record.id)"
-            @click="toggleProject(record.id)"
-          >
-            <FolderOpen v-if="!collapsed.has(record.id)" :size="17" />
-            <FolderSync v-else-if="record.project.remote" :size="17" />
-            <Folder v-else :size="17" />
-            <strong>{{ record.project.name }}</strong>
-            <small v-if="record.project.remote">{{ remoteLabel(record) }}</small>
-          </button>
-          <i
-            v-if="record.project.remote"
-            class="project-connection"
-            :class="{ connected: record.connected }"
-            :title="record.connected ? t('nav.connected') : t('nav.disconnected')"
-          />
-          <div class="project-actions">
-            <NavigatorMenu @open-change="emit('menuOpenChange', $event)">
-              <DropdownMenuTrigger as-child>
-                <Button variant="ghost" size="icon" :title="t('nav.projectActions')">
-                  <MoreHorizontal :size="15" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuPortal>
-                <DropdownMenuContent data-navigator-menu class="menu-content menu-with-icons" :side-offset="5">
-                  <DropdownMenuItem class="menu-item" @select="emit('activateProject', record)">
-                    {{ t("nav.openProject") }}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-action="project-archive"
-                    class="menu-item"
-                    @select="session.archiveProject(record.id, !record.archived)"
-                  >
-                    <Archive v-if="!record.archived" :size="14" />
-                    <ArchiveRestore v-else :size="14" />
-                    {{ t(record.archived ? "nav.unarchiveProject" : "nav.archiveProject") }}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    class="menu-item danger"
-                    :disabled="record.id === session.activeProjectId"
-                    @select="emit('forgetProject', record)"
-                  >
-                    {{ t("nav.removeFromList") }}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenuPortal>
-            </NavigatorMenu>
-            <Button
-              data-action="create-project-session"
-              variant="ghost"
-              size="icon"
-              :title="t('nav.newSessionInProject')"
-              @click="emit('createProjectSession', record)"
+    <SidebarContent
+      ><nav class="project-list">
+        <Collapsible
+          as="section"
+          :open="!!session.query || !collapsed.has(record.id)"
+          @update:open="toggleProject(record.id)"
+          v-for="record in session.filteredProjects"
+          :key="record.id"
+          class="project-group"
+          :data-project-id="record.id"
+        >
+          <div class="project-row" :class="{ active: record.id === session.activeProjectId }">
+            <CollapsibleTrigger as-child
+              ><ActionHint :description="record.project.path"
+                ><Button variant="ghost" size="sm" class="project-main" type="button">
+                  <FolderOpen data-icon="inline-start" v-if="!collapsed.has(record.id)" />
+                  <FolderSync data-icon="inline-start" v-else-if="record.project.remote" />
+                  <Folder data-icon="inline-start" v-else />
+                  <strong>{{ record.project.name }}</strong>
+                  <small v-if="record.project.remote">{{ remoteLabel(record) }}</small>
+                </Button></ActionHint
+              ></CollapsibleTrigger
             >
-              <SquarePen :size="16" />
-            </Button>
-          </div>
-        </div>
-
-        <div v-if="!collapsed.has(record.id) || session.query" class="project-sessions">
-          <div v-for="item in visible(record)" :key="item.path" class="session-row">
-            <NavigatorMenu context @open-change="emit('menuOpenChange', $event)">
-              <ContextMenuTrigger as-child>
-                <button
-                  type="button"
-                  class="session-item"
-                  :class="{
-                    active: record.id === session.activeProjectId && session.current?.session.path === item.path,
-                    archived: item.archived,
-                  }"
-                  :title="item.name || item.firstMessage || item.id"
-                  @click="emit('openProjectSession', record, item.path)"
+            <i
+              v-if="record.project.remote"
+              class="project-connection"
+              :class="{ connected: record.connected }"
+              :aria-description="record.connected ? t('nav.connected') : t('nav.disconnected')"
+            />
+            <div class="project-actions">
+              <NavigatorMenu @open-change="emit('menuOpenChange', $event)">
+                <DropdownMenuTrigger as-child
+                  ><ActionHint :label="t('nav.projectActions')">
+                    <Button variant="ghost" size="icon">
+                      <MoreHorizontal data-icon="inline-start" />
+                    </Button> </ActionHint
+                ></DropdownMenuTrigger>
+                <DropdownMenuContent data-navigator-menu class="min-w-44" :side-offset="5">
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem @select="emit('activateProject', record)" inset>
+                      {{ t("nav.openProject") }}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      data-action="project-archive"
+                      @select="session.archiveProject(record.id, !record.archived)"
+                    >
+                      <Archive v-if="!record.archived" />
+                      <ArchiveRestore v-else />
+                      {{ t(record.archived ? "nav.unarchiveProject" : "nav.archiveProject") }}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      :disabled="record.id === session.activeProjectId"
+                      @select="emit('forgetProject', record)"
+                      inset
+                    >
+                      {{ t("nav.removeFromList") }}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </NavigatorMenu>
+              <ActionHint :label="t('nav.newSessionInProject')"
+                ><Button
+                  data-action="create-project-session"
+                  variant="ghost"
+                  size="icon"
+                  @click="emit('createProjectSession', record)"
                 >
-                  <span>
-                    <strong>{{ item.name || item.firstMessage || item.id }}</strong>
-                    <Star v-if="item.pinned" class="session-pin" :size="12" aria-hidden="true" />
-                    <small>{{ relative(item.modified) }}</small>
-                    <small v-if="item.archived" class="archived-tag">{{ t("nav.archived") }}</small>
-                  </span>
-                  <i
-                    :class="{
-                      running: item.running,
-                      current: record.id === session.activeProjectId && session.current?.session.path === item.path,
-                    }"
-                    :title="item.running ? t('nav.stopSession') : undefined"
-                  />
-                </button>
-              </ContextMenuTrigger>
-              <ContextMenuPortal>
-                <ContextMenuContent data-navigator-menu class="menu-content menu-with-icons" :side-offset="5">
-                  <ContextMenuItem
-                    v-if="item.running"
-                    data-action="session-stop"
-                    class="menu-item danger"
-                    @select="session.stop(item.path, record.id)"
-                  >
-                    <CircleStop :size="14" />{{ t("nav.stopSession") }}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    data-action="session-pin"
-                    class="menu-item"
-                    @select="session.pin(item.path, !item.pinned)"
-                  >
-                    <Star :size="14" />{{ t(item.pinned ? "nav.unpinSession" : "nav.pinSession") }}
-                  </ContextMenuItem>
-                  <ContextMenuItem data-action="session-copy-path" class="menu-item" @select="copy(item.path)">
-                    {{ t("nav.copyPath") }}
-                  </ContextMenuItem>
-                  <ContextMenuItem data-action="session-copy-id" class="menu-item" @select="copy(item.id)">
-                    {{ t("nav.copySessionId") }}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    data-action="session-reveal"
-                    class="menu-item"
-                    :disabled="record.project.remote?.kind === 'ssh'"
-                    :title="record.project.remote?.kind === 'ssh' ? t('nav.revealRemoteUnavailable') : undefined"
-                    @select="revealSession(record, item.path)"
-                  >
-                    {{ t("nav.revealSession") }}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    data-action="session-rename"
-                    class="menu-item"
-                    @select="emit('rename', record, item.path, item.name ?? '')"
-                  >
-                    {{ t("common.rename") }}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    data-action="session-archive"
-                    class="menu-item"
-                    @select="session.archiveSession(item.path, !item.archived)"
-                  >
-                    <Archive v-if="!item.archived" :size="14" />
-                    <ArchiveRestore v-else :size="14" />
-                    {{ t(item.archived ? "nav.unarchiveSession" : "nav.archiveSession") }}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    data-action="session-delete"
-                    class="menu-item danger"
-                    @select="emit('removeProjectSession', record, item.path)"
-                  >
-                    {{ t("common.delete") }}
-                  </ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenuPortal>
-            </NavigatorMenu>
+                  <SquarePen data-icon="inline-start" /> </Button
+              ></ActionHint>
+            </div>
           </div>
-          <button
-            v-if="!session.query && !expanded.has(record.id) && record.sessions.length > previewCount"
-            type="button"
-            class="show-more"
-            @click="showAll(record.id)"
-          >
-            {{ t("nav.showMore") }}
-          </button>
-          <p v-if="!record.sessions.length" class="project-empty">{{ t("nav.noSessions") }}</p>
-        </div>
-      </section>
-      <p v-if="!session.filteredProjects.length" class="empty-copy">{{ t("nav.noProjects") }}</p>
-    </nav>
 
-    <footer class="navigator-footer">
-      <Button
-        data-action="navigator-show-archived"
-        variant="ghost"
-        class="navigator-archived-toggle"
-        :class="{ 'is-active': session.showArchived }"
-        :aria-pressed="session.showArchived"
-        @click="session.showArchived = !session.showArchived"
-      >
-        <Archive :size="16" />{{ t(session.showArchived ? "nav.hideArchived" : "nav.showArchived") }}
-      </Button>
-    </footer>
-  </aside>
+          <CollapsibleContent
+            ><div class="project-sessions">
+              <div v-for="item in visible(record)" :key="item.path" class="session-row">
+                <NavigatorMenu context @open-change="emit('menuOpenChange', $event)">
+                  <ContextMenuTrigger as-child
+                    ><ActionHint :description="item.name || item.firstMessage || item.id">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        class="session-item"
+                        :class="{
+                          active: record.id === session.activeProjectId && session.current?.session.path === item.path,
+                          archived: item.archived,
+                        }"
+                        @click="emit('openProjectSession', record, item.path)"
+                      >
+                        <span>
+                          <strong>{{ item.name || item.firstMessage || item.id }}</strong>
+                          <Star v-if="item.pinned" class="session-pin" data-icon="inline-end" aria-hidden="true" />
+                          <small>{{ relative(item.modified) }}</small>
+                          <Badge v-if="item.archived" variant="outline">{{ t("nav.archived") }}</Badge>
+                        </span>
+                        <Spinner
+                          data-icon="inline-end"
+                          v-if="item.running"
+                          :aria-label="t('nav.stopSession')"
+                          class="running"
+                        />
+                        <i
+                          v-else-if="
+                            record.id === session.activeProjectId && session.current?.session.path === item.path
+                          "
+                          class="current"
+                          aria-hidden="true"
+                        />
+                      </Button> </ActionHint
+                  ></ContextMenuTrigger>
+                  <ContextMenuContent data-navigator-menu class="min-w-44">
+                    <ContextMenuGroup>
+                      <ContextMenuItem
+                        v-if="item.running"
+                        data-action="session-stop"
+                        variant="destructive"
+                        @select="session.stop(item.path, record.id)"
+                      >
+                        <CircleStop />{{ t("nav.stopSession") }}
+                      </ContextMenuItem>
+                      <ContextMenuItem data-action="session-pin" @select="session.pin(item.path, !item.pinned)">
+                        <Star />{{ t(item.pinned ? "nav.unpinSession" : "nav.pinSession") }}
+                      </ContextMenuItem>
+                      <ContextMenuItem data-action="session-copy-path" @select="copy(item.path)" inset>
+                        {{ t("nav.copyPath") }}
+                      </ContextMenuItem>
+                      <ContextMenuItem data-action="session-copy-id" @select="copy(item.id)" inset>
+                        {{ t("nav.copySessionId") }}
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        data-action="session-reveal"
+                        :disabled="record.project.remote?.kind === 'ssh'"
+                        :aria-description="
+                          record.project.remote?.kind === 'ssh' ? t('nav.revealRemoteUnavailable') : undefined
+                        "
+                        @select="revealSession(record, item.path)"
+                        inset
+                      >
+                        {{ t("nav.revealSession") }}
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        data-action="session-rename"
+                        @select="emit('rename', record, item.path, item.name ?? '')"
+                        inset
+                      >
+                        {{ t("common.rename") }}
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        data-action="session-archive"
+                        @select="session.archiveSession(item.path, !item.archived)"
+                      >
+                        <Archive v-if="!item.archived" />
+                        <ArchiveRestore v-else />
+                        {{ t(item.archived ? "nav.unarchiveSession" : "nav.archiveSession") }}
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        data-action="session-delete"
+                        variant="destructive"
+                        @select="emit('removeProjectSession', record, item.path)"
+                        inset
+                      >
+                        {{ t("common.delete") }}
+                      </ContextMenuItem>
+                    </ContextMenuGroup>
+                  </ContextMenuContent>
+                </NavigatorMenu>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                v-if="!session.query && !expanded.has(record.id) && record.sessions.length > previewCount"
+                type="button"
+                class="show-more w-full justify-start"
+                @click="showAll(record.id)"
+              >
+                {{ t("nav.showMore") }}
+              </Button>
+              <Empty v-if="!record.sessions.length" variant="plain" role="status"
+                ><EmptyDescription>{{ t("nav.noSessions") }}</EmptyDescription></Empty
+              >
+            </div>
+          </CollapsibleContent></Collapsible
+        >
+        <Empty v-if="!session.filteredProjects.length" variant="plain" role="status"
+          ><EmptyDescription>{{ t("nav.noProjects") }}</EmptyDescription></Empty
+        >
+      </nav></SidebarContent
+    >
+
+    <SidebarFooter class="navigator-footer">
+      <Toggle data-action="navigator-show-archived" class="w-full justify-start" v-model="session.showArchived">
+        <Archive data-icon="inline-start" />{{ t(session.showArchived ? "nav.hideArchived" : "nav.showArchived") }}
+      </Toggle>
+    </SidebarFooter>
+  </Sidebar>
 </template>
 
 <style scoped>
@@ -353,12 +363,8 @@ async function revealSession(record: ProjectGroup, path: string) {
   flex-grow: 1;
   justify-content: flex-start;
 }
-.navigator-archived-toggle {
-  justify-content: flex-start;
-}
 /* The accent marks the pressed state and yields to the hover colour. */
-.is-pinned:not(:hover),
-.navigator-archived-toggle.is-active:not(:hover) {
+.is-pinned:not(:hover) {
   color: var(--accent);
 }
 
@@ -391,13 +397,14 @@ async function revealSession(record: ProjectGroup, path: string) {
   display: flex;
   align-items: center;
   min-height: 42px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--corner-sm);
 }
 .project-row:hover,
 .project-row.active {
   background: color-mix(in srgb, var(--surface) 65%, transparent);
 }
 .project-main {
+  justify-content: flex-start;
   display: flex;
   align-items: center;
   flex: 1;
@@ -433,8 +440,8 @@ async function revealSession(record: ProjectGroup, path: string) {
   background: var(--border-strong);
 }
 .project-connection.connected {
-  background: #31a24c;
-  box-shadow: 0 0 0 3px rgba(49, 162, 76, 0.1);
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 12%, transparent);
 }
 .project-actions {
   display: flex;
@@ -460,11 +467,8 @@ async function revealSession(record: ProjectGroup, path: string) {
   min-height: 32px;
   margin: 1px 0;
   padding: 5px 7px 5px 11px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--corner-sm);
   text-align: left;
-}
-.session-item:hover {
-  background: color-mix(in srgb, var(--surface) 74%, transparent);
 }
 .session-item.active {
   background: var(--muted-surface);
@@ -475,14 +479,8 @@ async function revealSession(record: ProjectGroup, path: string) {
   border-radius: 50%;
 }
 .session-item > i.current {
-  background: #5b7cfa;
-  box-shadow: 0 0 0 3px rgba(91, 124, 250, 0.1);
-}
-.session-item > i.running {
-  border: 2px solid var(--border-strong);
-  border-top-color: var(--muted);
-  background: transparent;
-  animation: spin 0.8s linear infinite;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .session-item > span {
   display: flex;
@@ -508,37 +506,13 @@ async function revealSession(record: ProjectGroup, path: string) {
   flex-shrink: 0;
   color: var(--accent);
 }
-.session-item .archived-tag {
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 0 4px;
-  color: var(--muted);
-}
 .session-item.archived strong {
   color: var(--muted);
-}
-.show-more {
-  min-height: 34px;
-  padding: 0 11px;
-  color: var(--faint);
-  font-size: var(--font-size-small);
-  text-align: left;
-}
-.show-more:hover {
-  color: var(--muted);
-}
-.project-empty {
-  margin: 4px 11px 10px;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
 }
 .navigator-footer {
   display: grid;
   gap: 2px;
   padding: 8px;
   border-top: 1px solid var(--border);
-}
-.navigator-footer > button {
-  width: 100%;
 }
 </style>

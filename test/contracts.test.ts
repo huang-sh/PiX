@@ -136,6 +136,11 @@ test("contextual workspace paths require a source session and entry", () => {
       assert.throws(() => validateRouteInput("workspace.resolvePath", { ...input, [field]: value }), new RegExp(field));
 });
 test("rejects malformed inputs", () => assert.throws(() => validateRouteInput("session.open", { path: "" })));
+test("clearing all Pixie history requires explicit confirmation to skip the native prompt", () => {
+  for (const value of [undefined, {}, { confirmed: false }, { confirmed: "yes" }])
+    assert.deepEqual(validateRouteInput("pixie.clearHistory", value), {});
+  assert.deepEqual(validateRouteInput("pixie.clearHistory", { confirmed: true }), { confirmed: true });
+});
 test("Pixie conversation routes name one saved conversation", () => {
   assert.deepEqual(validateRouteInput("pixie.rename", { path: "/s.jsonl", name: "Plans" }), {
     path: "/s.jsonl",

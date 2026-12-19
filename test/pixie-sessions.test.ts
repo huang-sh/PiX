@@ -187,7 +187,7 @@ test("a busy Pixie defers host changes and opens only the final project's sessio
     host: "ssh:third",
     memory: "Archive on third",
     soul: { kind: "missing", path: pixieSoulPath(pixAgentDir()) },
-    skills: { enabled: false },
+    skills: { enabled: true },
   });
 });
 

@@ -1,19 +1,39 @@
 <script setup lang="ts">
-import { ChevronRight, FolderOpen, Pencil, RefreshCw, RotateCcw, Trash2 } from "@lucide/vue";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Spinner } from "@/components/ui/spinner";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogAction,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog";
+import { Label } from "@/components/ui/label";
+import ActionHint from "@/components/ActionHint.vue";
+import SettingField from "./SettingField.vue";
+import Disclosure from "@/components/Disclosure.vue";
+import { Alert } from "@/components/ui/alert";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { FolderOpen, Pencil, RefreshCw, RotateCcw, Trash2 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { pixiePromptDefaults } from "../../../shared/pixie-prompt";
 import type { PixiePromptCustomization } from "../../../shared/types";
 import { desktop } from "../../api";
-import Button from "../../components/ui/Button.vue";
-import SelectField from "../../components/ui/SelectField.vue";
-import Switch from "../../components/ui/Switch.vue";
+import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
 import { usePixieStore } from "../../stores/pixie";
 import { useNoticeStore } from "../../stores/notice";
 import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 import type { Row } from "./use-settings-draft";
 import SettingRow from "./SettingRow.vue";
+import { Textarea } from "@/components/ui/textarea";
 
 const { t } = useI18n();
 defineProps<{ highlightedPath?: string }>();
@@ -21,6 +41,7 @@ const pixie = usePixieStore();
 const session = useSessionStore();
 const notice = useNoticeStore();
 const settings = useSettingsStore();
+const confirmClear = ref(false);
 const clearing = ref(false);
 // The prompt is fully customizable: the identity line, optional <rules>/<docs>
 // sections, or the entire text verbatim in full-replacement mode. Empty fields
@@ -275,11 +296,11 @@ watch(
 );
 onBeforeUnmount(() => clearTimeout(previewTimer));
 
-async function clearHistory() {
+async function clearHistory(confirmed: boolean) {
   if (clearing.value) return;
   clearing.value = true;
   try {
-    const result = await desktop.invoke("pixie.clearHistory");
+    const result = await desktop.invoke("pixie.clearHistory", { confirmed });
     if (result && "projection" in result) pixie.applySnapshot(result);
     else if (result?.cancelled) return;
     notice.showNotice(t("settings.pixieCleared"));
@@ -293,167 +314,198 @@ async function clearHistory() {
 
 <template>
   <section class="pixie-settings" data-pixie-settings>
-    <div class="settings-card pixie-basics">
-      <SettingRow
-        v-for="row in rows"
-        :key="row.path"
-        :row="row"
-        :disabled="
-          (row === modelRow && !modelOptionsReady) ||
-          (row === outputStyleRow && (!skillsEnabled || outputStylesLoading))
-        "
-      />
-      <p v-if="outputStylesError" class="prompt-note" role="status">{{ outputStylesError }}</p>
-    </div>
-    <section class="settings-card">
-      <div
-        ref="root"
-        class="prompt-section"
-        :class="{ 'is-highlighted': highlightedPath === 'pixie.prompt' }"
-        data-setting-path="pixie.prompt"
-        data-pixie-prompt-section
-      >
-        <header class="settings-section-head">
-          <div>
-            <h2>{{ t("settings.rows.pixieSystemPrompt") }}</h2>
-            <p>{{ t("settings.rows.pixieSystemPromptDesc") }}</p>
-          </div>
-          <Button
-            variant="outline"
-            size="icon"
-            :title="t('settings.promptRefresh')"
-            :disabled="previewBusy || promptSaving"
-            @click="loadPreview"
-          >
-            <RefreshCw :size="15" :class="{ spin: previewBusy }" />
-          </Button>
-        </header>
-        <label class="pixie-prompt-mode">
-          <span>{{ t("settings.pixiePromptFullMode") }}</span>
-          <Switch data-pixie-prompt-full-mode v-model="fullMode" :disabled="promptSaving || !!editing" />
-        </label>
-        <p v-if="fullMode" class="prompt-note">{{ t("settings.pixiePromptFullWarning") }}</p>
-        <article v-for="name in sections" :key="name" class="prompt-block" :data-pixie-prompt-block="name">
-          <header>
-            <strong>{{ t(`settings.${labels[name]}`) }}</strong>
-            <span class="ui-badge" :class="{ 'is-accent': !!settings.settings?.app.pixie?.prompt?.[name] }">
-              {{
-                t(
-                  settings.settings?.app.pixie?.prompt?.[name]
-                    ? "settings.promptCustomized"
-                    : "settings.pixiePromptBuiltin",
-                )
-              }}
-            </span>
-            <span class="prompt-block-actions">
-              <Button
-                v-if="!editing"
-                variant="ghost"
-                size="icon"
-                :title="t('settings.promptCustomize')"
-                :disabled="promptSaving"
-                :data-pixie-edit="name"
-                @click="startEdit(name)"
-                ><Pencil :size="13"
-              /></Button>
-              <Button
-                v-if="settings.settings?.app.pixie?.prompt?.[name]"
-                variant="ghost"
-                size="icon"
-                :title="t('settings.promptReset')"
-                :disabled="promptSaving || !!editing"
-                :data-pixie-reset="name"
-                @click="resetPrompt(name)"
-                ><RotateCcw :size="13"
-              /></Button>
-            </span>
+    <Card class="pixie-basics"
+      ><CardContent class="px-0">
+        <SettingRow
+          v-for="row in rows"
+          :key="row.path"
+          :row="row"
+          :disabled="
+            (row === modelRow && !modelOptionsReady) ||
+            (row === outputStyleRow && (!skillsEnabled || outputStylesLoading))
+          "
+        />
+        <p v-if="outputStylesError" class="prompt-note" role="status">{{ outputStylesError }}</p>
+      </CardContent></Card
+    >
+    <Card
+      ><CardContent class="px-0">
+        <div
+          ref="root"
+          class="prompt-section"
+          :class="{ 'is-highlighted': highlightedPath === 'pixie.prompt' }"
+          data-setting-path="pixie.prompt"
+          data-pixie-prompt-section
+        >
+          <header class="settings-section-head">
+            <div>
+              <h2>{{ t("settings.rows.pixieSystemPrompt") }}</h2>
+              <p>{{ t("settings.rows.pixieSystemPromptDesc") }}</p>
+            </div>
+            <ActionHint :label="t('settings.promptRefresh')"
+              ><Button variant="outline" size="icon" :disabled="previewBusy || promptSaving" @click="loadPreview">
+                <Spinner data-icon="inline-start" v-if="previewBusy" /><RefreshCw
+                  data-icon="inline-start"
+                  v-else
+                  aria-hidden="true"
+                /> </Button
+            ></ActionHint>
           </header>
-          <label v-if="name === 'identity' && personas.length" class="prompt-persona-picker">
-            <span>{{ t("settings.promptChoosePersona") }}</span>
-            <SelectField
-              model-value=""
-              data-pixie-prompt-persona
-              :disabled="promptSaving || !!(editing && editing !== 'identity')"
-              @change="seedIdentity"
-            >
-              <option value="">{{ t("settings.pixiePromptSeedPersona") }}</option>
-              <option v-for="persona in personas" :key="persona.name" :value="persona.name">{{ persona.name }}</option>
-            </SelectField>
-          </label>
-          <form v-if="editing === name" class="prompt-editor" :aria-busy="promptSaving" @submit.prevent="savePrompt">
-            <label>
-              <span>{{ t("settings.promptEditing", { section: t(`settings.${labels[name]}`) }) }}</span>
-              <textarea
-                v-model="draft[name]"
-                rows="10"
-                :disabled="promptSaving"
-                :data-pixie-prompt-identity="name === 'identity' ? '' : undefined"
-                :data-pixie-prompt-rules="name === 'rules' ? '' : undefined"
-                :data-pixie-prompt-docs="name === 'docs' ? '' : undefined"
-                :data-pixie-prompt-full="name === 'full' ? '' : undefined"
-                @input="markPromptEdited(name)"
-              />
-            </label>
-            <footer>
-              <Button
-                variant="outline"
-                size="sm"
-                type="button"
-                :disabled="promptSaving"
-                data-action="pixie-prompt-cancel"
-                @click="cancelEdit"
-                >{{ t("common.cancel") }}</Button
+          <Label class="cursor-pointer justify-between gap-4 rounded-md border bg-muted/50 px-3 py-2.5">
+            <span>{{ t("settings.pixiePromptFullMode") }}</span>
+            <Switch data-pixie-prompt-full-mode v-model="fullMode" :disabled="promptSaving || !!editing" />
+          </Label>
+          <p v-if="fullMode" class="prompt-note">{{ t("settings.pixiePromptFullWarning") }}</p>
+          <article v-for="name in sections" :key="name" class="prompt-block" :data-pixie-prompt-block="name">
+            <header>
+              <strong>{{ t(`settings.${labels[name]}`) }}</strong>
+              <Badge :variant="!!settings.settings?.app.pixie?.prompt?.[name] ? 'secondary' : 'outline'">
+                {{
+                  t(
+                    settings.settings?.app.pixie?.prompt?.[name]
+                      ? "settings.promptCustomized"
+                      : "settings.pixiePromptBuiltin",
+                  )
+                }}
+              </Badge>
+              <span class="prompt-block-actions">
+                <ActionHint v-if="!editing" :label="t('settings.promptCustomize')"
+                  ><Button
+                    variant="ghost"
+                    size="icon"
+                    :disabled="promptSaving"
+                    :data-pixie-edit="name"
+                    @click="startEdit(name)"
+                    ><Pencil data-icon="inline-start" /></Button
+                ></ActionHint>
+                <ActionHint v-if="settings.settings?.app.pixie?.prompt?.[name]" :label="t('settings.promptReset')"
+                  ><Button
+                    variant="ghost"
+                    size="icon"
+                    :disabled="promptSaving || !!editing"
+                    :data-pixie-reset="name"
+                    @click="resetPrompt(name)"
+                    ><RotateCcw data-icon="inline-start" /></Button
+                ></ActionHint>
+              </span>
+            </header>
+            <Label v-if="name === 'identity' && personas.length" class="prompt-persona-picker grid gap-1.5 text-xs">
+              <span>{{ t("settings.promptChoosePersona") }}</span>
+              <NativeSelect
+                class="w-full"
+                model-value=""
+                data-pixie-prompt-persona
+                :disabled="promptSaving || !!(editing && editing !== 'identity')"
+                @change="seedIdentity"
               >
-              <Button size="sm" type="submit" :disabled="promptSaving" data-action="pixie-prompt-save">{{
-                t(promptSaving ? "settings.saving" : "common.save")
-              }}</Button>
-            </footer>
-          </form>
-          <pre v-else :class="{ 'is-empty': !contentOf(name) }">{{
-            contentOf(name) || t("settings.promptNotSet")
-          }}</pre>
-        </article>
-        <details class="pixie-preview-section">
-          <summary><ChevronRight :size="15" />{{ t("settings.pixiePromptPreview") }}</summary>
-          <article class="prompt-block is-readonly" data-pixie-prompt-preview>
-            <small>{{ t("settings.pixiePromptPreviewHint") }}</small>
-            <p v-if="previewError" class="ui-callout is-danger" role="alert">{{ previewError }}</p>
-            <pre v-else>{{ previewBusy && !preview ? t("settings.promptLoading") : preview }}</pre>
+                <NativeSelectOption value="">{{ t("settings.pixiePromptSeedPersona") }}</NativeSelectOption>
+                <NativeSelectOption v-for="persona in personas" :key="persona.name" :value="persona.name">{{
+                  persona.name
+                }}</NativeSelectOption>
+              </NativeSelect>
+            </Label>
+            <form v-if="editing === name" class="prompt-editor" :aria-busy="promptSaving" @submit.prevent="savePrompt">
+              <Field :data-disabled="promptSaving"
+                ><FieldLabel for="pixie-prompt">{{
+                  t("settings.promptEditing", { section: t(`settings.${labels[name]}`) })
+                }}</FieldLabel
+                ><Textarea
+                  id="pixie-prompt"
+                  v-model="draft[name]"
+                  rows="10"
+                  :disabled="promptSaving"
+                  :data-pixie-prompt-identity="name === 'identity' ? '' : undefined"
+                  :data-pixie-prompt-rules="name === 'rules' ? '' : undefined"
+                  :data-pixie-prompt-docs="name === 'docs' ? '' : undefined"
+                  :data-pixie-prompt-full="name === 'full' ? '' : undefined"
+                  @input="markPromptEdited(name)"
+                />
+              </Field>
+              <footer>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  :disabled="promptSaving"
+                  data-action="pixie-prompt-cancel"
+                  @click="cancelEdit"
+                  >{{ t("common.cancel") }}</Button
+                >
+                <Button size="sm" type="submit" :disabled="promptSaving" data-action="pixie-prompt-save">{{
+                  t(promptSaving ? "settings.saving" : "common.save")
+                }}</Button>
+              </footer>
+            </form>
+            <pre v-else :class="{ 'is-empty': !contentOf(name) }">{{
+              contentOf(name) || t("settings.promptNotSet")
+            }}</pre>
           </article>
-        </details>
-        <div class="pixie-prompt-actions">
-          <Button
-            variant="ghost"
-            size="sm"
-            :disabled="promptSaving || !!editing"
-            data-action="pixie-prompt-reset"
-            @click="resetPrompt()"
-          >
-            <RotateCcw :size="14" /> {{ t("settings.pixiePromptReset") }}
-          </Button>
+          <Disclosure :label="t('settings.pixiePromptPreview')">
+            <article class="prompt-block is-readonly" data-pixie-prompt-preview>
+              <small>{{ t("settings.pixiePromptPreviewHint") }}</small>
+              <Alert v-if="previewError" variant="destructive">{{ previewError }}</Alert>
+              <pre v-else>{{ previewBusy && !preview ? t("settings.promptLoading") : preview }}</pre>
+            </article>
+          </Disclosure>
+          <div class="pixie-prompt-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="promptSaving || !!editing"
+              data-action="pixie-prompt-reset"
+              @click="resetPrompt()"
+            >
+              <RotateCcw data-icon="inline-start" /> {{ t("settings.pixiePromptReset") }}
+            </Button>
+          </div>
         </div>
-      </div>
-    </section>
-    <div class="settings-card pixie-storage">
-      <label class="setting-row">
-        <span>
-          <strong>{{ t("settings.rows.pixieWorkspace") }}</strong>
-          <small>{{ t("settings.rows.pixieWorkspaceDesc") }}</small>
-        </span>
-        <Button variant="outline" size="sm" data-action="pixie-reveal" @click="revealWorkspace">
-          <FolderOpen :size="14" /> {{ t("settings.pixieOpen") }}
-        </Button>
-      </label>
-      <label class="setting-row">
-        <span>
-          <strong>{{ t("settings.rows.pixieClear") }}</strong>
-          <small>{{ t("settings.rows.pixieClearDesc") }}</small>
-        </span>
-        <Button variant="danger" size="sm" :disabled="clearing" data-action="pixie-clear" @click="clearHistory">
-          <Trash2 :size="14" /> {{ t(clearing ? "settings.pixieClearing" : "settings.pixieClear") }}
-        </Button>
-      </label>
-    </div>
+      </CardContent></Card
+    >
+    <Card class="pixie-storage"
+      ><CardContent class="px-0">
+        <SettingField
+          ><template #label>{{ t("settings.rows.pixieWorkspace") }}</template
+          ><template #description>{{ t("settings.rows.pixieWorkspaceDesc") }}</template
+          ><template #default="{ control }"
+            ><Button v-bind="control" variant="outline" size="sm" data-action="pixie-reveal" @click="revealWorkspace">
+              <FolderOpen data-icon="inline-start" /> {{ t("settings.pixieOpen") }}
+            </Button>
+          </template></SettingField
+        >
+        <SettingField
+          ><template #label>{{ t("settings.rows.pixieClear") }}</template
+          ><template #description>{{ t("settings.rows.pixieClearDesc") }}</template
+          ><template #default="{ control }"
+            ><Button
+              v-bind="control"
+              variant="destructive"
+              size="sm"
+              :disabled="clearing"
+              data-action="pixie-clear"
+              @click="
+                settings.settings?.app.confirmDestructiveActions === false ? clearHistory(false) : (confirmClear = true)
+              "
+            >
+              <Trash2 data-icon="inline-start" /> {{ t(clearing ? "settings.pixieClearing" : "settings.pixieClear") }}
+            </Button>
+          </template></SettingField
+        >
+      </CardContent></Card
+    >
+    <AlertDialog v-model:open="confirmClear">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{{ t("settings.rows.pixieClear") }}</AlertDialogTitle>
+          <AlertDialogDescription>{{ t("settings.pixieClearConfirm") }}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel data-action="pixie-clear-cancel">{{ t("common.cancel") }}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" data-action="pixie-clear-confirm" @click="clearHistory(true)">{{
+            t("settings.pixieClear")
+          }}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>
 </template>
 
@@ -468,37 +520,6 @@ async function clearHistory() {
 }
 .pixie-storage button {
   justify-self: end;
-}
-.pixie-prompt-mode {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
-  font-size: var(--font-size-small);
-  cursor: pointer;
-}
-.pixie-preview-section summary {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: fit-content;
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--muted);
-  list-style: none;
-}
-.pixie-preview-section summary::-webkit-details-marker {
-  display: none;
-}
-.pixie-preview-section[open] summary {
-  margin-bottom: 10px;
-}
-.pixie-preview-section[open] summary svg {
-  transform: rotate(90deg);
 }
 .pixie-prompt-actions {
   display: flex;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { Alert } from "@/components/ui/alert";
+import { computed, nextTick, reactive, ref, useId, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   MAX_SKILL_BYTES,
@@ -12,9 +13,19 @@ import { usePixieStore } from "../../stores/pixie";
 import type { SkillControl } from "../../../shared/contracts";
 import type { RuntimeSkillDocument } from "../../../shared/types";
 import { useSessionStore } from "../../stores/session";
-import Button from "../../components/ui/Button.vue";
-import Dialog from "../../components/ui/Dialog.vue";
-import Switch from "../../components/ui/Switch.vue";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 
 const props = defineProps<{
   skill?: RuntimeSkillDocument;
@@ -31,6 +42,12 @@ const busy = ref(false);
 const starter = (name: string) => t("settings.skillTemplate", { name: name.trim() || t("settings.newSkill") });
 const error = ref("");
 const nameInput = ref<HTMLInputElement>();
+const fieldId = useId();
+
+function bindNameInput(field: Element | ComponentPublicInstance | null) {
+  const element = field instanceof Element ? field : field?.$el;
+  nameInput.value = element instanceof HTMLInputElement ? element : undefined;
+}
 
 const draft = reactive({
   name: props.skill?.name ?? "",
@@ -131,113 +148,162 @@ async function save() {
 </script>
 
 <template>
-  <Dialog
-    as="form"
-    size="md"
-    data-skill-form
-    :aria-busy="busy"
-    closable
-    :busy="busy"
-    :title="t(props.readonly ? 'settings.viewSkill' : skill ? 'settings.editSkill' : 'settings.newSkill')"
-    :description="t('settings.skillSheetSubtitle')"
-    @open-auto-focus.prevent="nextTick(() => nameInput?.focus())"
-    @submit.prevent="save"
-    @cancel="emit('cancel')"
-  >
-    <label class="ui-field">
-      <span>{{ t("settings.skillName") }}</span>
-      <input
-        ref="nameInput"
-        :value="draft.name"
-        data-skill-name
-        :placeholder="t('settings.skillNamePlaceholder')"
-        :readonly="props.readonly"
-        @input="setName(($event.target as HTMLInputElement).value)"
-        @blur="leave('name', $event)"
-      />
-    </label>
+  <Dialog :open="true" @update:open="!$event && !busy && emit('cancel')">
+    <DialogContent
+      @interact-outside.prevent
+      as="form"
+      size="md"
+      data-skill-form
+      :aria-busy="busy"
+      :close-disabled="busy"
+      @escape-key-down="busy && $event.preventDefault()"
+      @open-auto-focus.prevent="nextTick(() => nameInput?.focus())"
+      @submit.prevent="save"
+    >
+      <DialogHeader>
+        <DialogTitle>{{
+          t(props.readonly ? "settings.viewSkill" : skill ? "settings.editSkill" : "settings.newSkill")
+        }}</DialogTitle>
+        <DialogDescription>{{ t("settings.skillSheetSubtitle") }}</DialogDescription>
+      </DialogHeader>
+      <FieldGroup class="dialog-body">
+        <Field :data-invalid="!error && !!nameIssue && errorKey === `settings.skillError.${nameIssue}`">
+          <FieldLabel :for="`${fieldId}-name`">{{ t("settings.skillName") }}</FieldLabel>
+          <Input
+            :ref="bindNameInput"
+            :id="`${fieldId}-name`"
+            :model-value="draft.name"
+            :aria-invalid="!error && !!nameIssue && errorKey === `settings.skillError.${nameIssue}`"
+            :aria-describedby="
+              error || (nameIssue && errorKey === `settings.skillError.${nameIssue}`) ? `${fieldId}-error` : undefined
+            "
+            data-skill-name
+            :placeholder="t('settings.skillNamePlaceholder')"
+            :readonly="props.readonly"
+            @input="setName(($event.target as HTMLInputElement).value)"
+            @blur="leave('name', $event)"
+          />
+          <FieldError
+            v-if="!error && !!nameIssue && errorKey === `settings.skillError.${nameIssue}`"
+            :id="`${fieldId}-error`"
+            class="skill-sheet-error"
+            >{{ t(errorKey!) }}</FieldError
+          ></Field
+        >
 
-    <label class="ui-field">
-      <span>{{ t("settings.skillDescription") }}</span>
-      <textarea
-        v-model="draft.description"
-        data-skill-description
-        rows="2"
-        :placeholder="t('settings.skillDescriptionPlaceholder')"
-        :readonly="props.readonly"
-        @blur="leave('description', $event)"
-      />
-    </label>
+        <Field :data-invalid="!error && !!descriptionIssue && errorKey === `settings.skillError.${descriptionIssue}`">
+          <FieldLabel :for="`${fieldId}-description`">{{ t("settings.skillDescription") }}</FieldLabel>
+          <Textarea
+            :id="`${fieldId}-description`"
+            class="field-sizing-fixed resize-y"
+            :aria-invalid="!error && !!descriptionIssue && errorKey === `settings.skillError.${descriptionIssue}`"
+            :aria-describedby="
+              error || (descriptionIssue && errorKey === `settings.skillError.${descriptionIssue}`)
+                ? `${fieldId}-error`
+                : undefined
+            "
+            v-model="draft.description"
+            data-skill-description
+            rows="2"
+            :placeholder="t('settings.skillDescriptionPlaceholder')"
+            :readonly="props.readonly"
+            @blur="leave('description', $event)"
+          />
+          <FieldError
+            v-if="!error && !!descriptionIssue && errorKey === `settings.skillError.${descriptionIssue}`"
+            :id="`${fieldId}-error`"
+            class="skill-sheet-error"
+            >{{ t(errorKey!) }}</FieldError
+          ></Field
+        >
 
-    <div class="ui-field">
-      <span class="skill-field-heading"
-        ><span>{{ t("settings.skillBody") }}</span
-        ><span class="skill-byte-count" :class="{ 'is-over': bytes > MAX_SKILL_BYTES }">{{
-          t("settings.skillBytes", { used: kilobytes, max: MAX_SKILL_BYTES / 1024 })
-        }}</span></span
-      >
-      <textarea
-        v-model="draft.body"
-        class="skill-body"
-        data-skill-body
-        rows="14"
-        spellcheck="false"
-        :aria-label="t('settings.skillBody')"
-        :placeholder="starter('')"
-        :readonly="props.readonly"
-        @blur="leave('body', $event)"
-      />
-    </div>
+        <Field :data-invalid="!error && !!bodyIssue && errorKey === `settings.skillError.${bodyIssue}`">
+          <div class="skill-field-heading">
+            <FieldLabel :for="`${fieldId}-body`">{{ t("settings.skillBody") }}</FieldLabel>
+            <FieldDescription
+              :id="`${fieldId}-bytes`"
+              class="skill-byte-count"
+              :class="{ 'is-over': bytes > MAX_SKILL_BYTES }"
+              >{{ t("settings.skillBytes", { used: kilobytes, max: MAX_SKILL_BYTES / 1024 }) }}</FieldDescription
+            >
+          </div>
+          <Textarea
+            :id="`${fieldId}-body`"
+            :aria-invalid="!error && !!bodyIssue && errorKey === `settings.skillError.${bodyIssue}`"
+            :aria-describedby="
+              error || (bodyIssue && errorKey === `settings.skillError.${bodyIssue}`)
+                ? `${fieldId}-bytes ${fieldId}-error`
+                : `${fieldId}-bytes`
+            "
+            v-model="draft.body"
+            class="skill-body field-sizing-fixed"
+            data-skill-body
+            rows="14"
+            spellcheck="false"
+            :aria-label="t('settings.skillBody')"
+            :placeholder="starter('')"
+            :readonly="props.readonly"
+            @blur="leave('body', $event)"
+          />
+          <FieldError
+            v-if="!error && !!bodyIssue && errorKey === `settings.skillError.${bodyIssue}`"
+            :id="`${fieldId}-error`"
+            class="skill-sheet-error"
+            >{{ t(errorKey!) }}</FieldError
+          ></Field
+        >
 
-    <div class="ui-field">
-      <span>{{ t("settings.skillScope") }}</span>
-      <div class="skill-tile">
-        <div class="skill-tile-copy">
-          <span v-if="skill" class="skill-tile-label is-path" :title="skill.path">{{ skillFolder }}</span>
-          <template v-else>
-            <span class="skill-tile-label">{{
-              scope === "project" ? t("settings.skillScopeProject") : t("settings.skillScopeUser")
-            }}</span>
-            <span class="skill-tile-hint">{{
-              t(scope === "project" ? "settings.skillScopeDecided" : "settings.skillScopeDefaultUser")
-            }}</span>
-          </template>
-        </div>
-      </div>
-    </div>
-
-    <label class="ui-field">
-      <span>{{ t("settings.skillInvocation") }}</span>
-      <div class="skill-tile">
-        <div class="skill-tile-copy">
-          <span class="skill-tile-label">{{
-            t(draft.disableModelInvocation ? "settings.manualSkill" : "settings.skillAuto")
-          }}</span>
-          <span class="skill-tile-hint">{{
-            t(draft.disableModelInvocation ? "settings.skillManualOnlyHint" : "settings.skillAutoHint")
-          }}</span>
-        </div>
-        <Switch
-          data-skill-invocation
-          :model-value="!draft.disableModelInvocation"
-          :aria-label="t('settings.skillAuto')"
-          :disabled="props.readonly"
-          @update:model-value="draft.disableModelInvocation = !draft.disableModelInvocation"
-        />
-      </div>
-    </label>
-
-    <template #footer>
-      <p v-if="error" class="ui-callout is-danger skill-sheet-error" role="alert">{{ error }}</p>
-      <p v-else-if="errorKey" class="ui-callout is-danger skill-sheet-error" role="alert">{{ t(errorKey) }}</p>
-      <span class="skill-sheet-note">{{ t("settings.skillSheetNote") }}</span>
-      <Button type="button" variant="ghost" :disabled="busy" @click="emit('cancel')">{{
-        t("settings.customCancel")
-      }}</Button>
-      <Button v-if="!props.readonly" type="submit" data-skill-save :disabled="busy || invalid">{{
-        t(busy ? "settings.saving" : "common.save")
-      }}</Button>
-    </template>
+        <Field
+          ><FieldTitle>{{ t("settings.skillScope") }}</FieldTitle>
+          <div class="skill-tile">
+            <div class="skill-tile-copy">
+              <span v-if="skill" class="skill-tile-label is-path" :aria-description="skill.path">{{
+                skillFolder
+              }}</span>
+              <template v-else>
+                <span class="skill-tile-label">{{
+                  scope === "project" ? t("settings.skillScopeProject") : t("settings.skillScopeUser")
+                }}</span>
+                <span class="skill-tile-hint">{{
+                  t(scope === "project" ? "settings.skillScopeDecided" : "settings.skillScopeDefaultUser")
+                }}</span>
+              </template>
+            </div>
+          </div>
+        </Field>
+        <Field
+          ><FieldLabel :for="`${fieldId}-invocation`">{{ t("settings.skillInvocation") }}</FieldLabel>
+          <div class="skill-tile">
+            <div class="skill-tile-copy">
+              <span class="skill-tile-label">{{
+                t(draft.disableModelInvocation ? "settings.manualSkill" : "settings.skillAuto")
+              }}</span>
+              <span class="skill-tile-hint">{{
+                t(draft.disableModelInvocation ? "settings.skillManualOnlyHint" : "settings.skillAutoHint")
+              }}</span>
+            </div>
+            <Switch
+              :id="`${fieldId}-invocation`"
+              data-skill-invocation
+              :model-value="!draft.disableModelInvocation"
+              :aria-label="t('settings.skillAuto')"
+              :disabled="props.readonly"
+              @update:model-value="draft.disableModelInvocation = !draft.disableModelInvocation"
+            />
+          </div>
+        </Field>
+      </FieldGroup>
+      <DialogFooter>
+        <Alert variant="destructive" v-if="error" :id="`${fieldId}-error`" class="skill-sheet-error">{{ error }}</Alert>
+        <span class="skill-sheet-note">{{ t("settings.skillSheetNote") }}</span>
+        <Button type="button" variant="ghost" :disabled="busy" @click="emit('cancel')">{{
+          t("settings.customCancel")
+        }}</Button>
+        <Button v-if="!props.readonly" type="submit" data-skill-save :disabled="busy || invalid">{{
+          t(busy ? "settings.saving" : "common.save")
+        }}</Button>
+      </DialogFooter>
+    </DialogContent>
   </Dialog>
 </template>
 

@@ -884,7 +884,11 @@ test("toggling a bundled skill's manual-only writes the override table, not the 
       () => undefined,
       async () => undefined,
     );
-    runtime.runtime = { session: { resourceLoader: { reload: async () => void reloads++ } } };
+    runtime.runtime = {
+      session: {
+        resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }), reload: async () => void reloads++ },
+      },
+    };
     const [builtinRoot] = resolveBuiltinSkills(dirname(fileURLToPath(import.meta.url)));
     assert.ok(builtinRoot, "bundled skills tree not found beside the test output");
     const skillPath = join(builtinRoot, "zotero-cli", "SKILL.md");
@@ -1252,8 +1256,8 @@ test("factory loads bundled packages as additional extension paths", async () =>
     "the user-installed package is not loaded twice; other bundled packages remain available",
   );
   assert.deepEqual(
-    servicesOptions.resourceLoaderOptions.extensionFactories.slice(0, 3).map((entry: any) => entry.name),
-    ["codemode", "mcp", "tool-search"],
+    servicesOptions.resourceLoaderOptions.extensionFactories.slice(0, 4).map((entry: any) => entry.name),
+    ["skill-management", "codemode", "mcp", "tool-search"],
   );
   assert.equal(
     typeof servicesOptions.resourceLoaderOptions.extensionFactories.find((entry: any) => entry.name === "file-changes")

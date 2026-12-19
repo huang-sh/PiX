@@ -45,10 +45,10 @@ it("fetches, searches and selects multiple models, excludes existing ones and sa
   expect(dom('[data-discovered-model="old"]').attributes("disabled")).toBeDefined();
   await dom("[data-discovered-model-search]").setValue("Alpha");
   await dom("[data-select-all-models]").trigger("click");
-  expect((dom('[data-discovered-model="alpha"]').element as HTMLInputElement).checked).toBe(true);
+  expect(dom('[data-discovered-model="alpha"]').attributes("aria-checked")).toBe("true");
   await dom("[data-discovered-model-search]").setValue("");
-  expect((dom('[data-discovered-model="beta"]').element as HTMLInputElement).checked).toBe(false);
-  await dom('[data-discovered-model="beta"]').setValue(true);
+  expect(dom('[data-discovered-model="beta"]').attributes("aria-checked")).toBe("false");
+  await dom('[data-discovered-model="beta"]').trigger("click");
   await dom("[data-custom-model-form]").trigger("submit");
   await flushPromises();
   expect(desktop.invoke).toHaveBeenLastCalledWith("agent.control", {
@@ -98,7 +98,7 @@ it("keeps fetched selections and credentials after a failed batch save, then ret
   await flushPromises();
   expect(dom('[role="alert"]').text()).toBe("Save failed");
   for (const id of ["alpha", "beta"])
-    expect((dom(`[data-discovered-model="${id}"]`).element as HTMLInputElement).checked).toBe(true);
+    expect(dom(`[data-discovered-model="${id}"]`).attributes("aria-checked")).toBe("true");
   expect((dom('[name="apiKey"]').element as HTMLInputElement).value).toBe("secret");
   const failedPayload = structuredClone(vi.mocked(desktop.invoke).mock.calls.at(-1)![1]);
   expect(failedPayload).toMatchObject({

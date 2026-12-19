@@ -81,7 +81,7 @@ const toastProbe = `(() => {
   const toast = document.querySelector('.toast');
   if (!toast) return null;
   const token = getComputedStyle(document.documentElement).getPropertyValue('--warn');
-  return { text: toast.textContent, cls: toast.className, role: toast.getAttribute('role'),
+  return { text: toast.textContent, levels: [...toast.classList].filter(name => ["info", "warning", "error"].includes(name)).join(" "), role: toast.getAttribute('role'),
     border: getComputedStyle(toast).borderColor, warnToken: token.trim() };
 })()`;
 const hexToRgb = (hex) => {
@@ -136,7 +136,7 @@ try {
     // only be probed with text in place (disabled then means busy/not runnable).
     await chatType(`/${name} `);
     await retry(async () => {
-      if (await cdp.evaluate("document.querySelector('.branch-panel .composer-submit')?.disabled"))
+      if (await cdp.evaluate("document.querySelector('.branch-panel [data-action=composer-submit]')?.disabled"))
         throw new Error("composer not ready");
     });
     await dismissToast();
@@ -162,7 +162,7 @@ try {
   // Create and activate the output tab: its content must come from the
   // workspace event log, never from the transient notice state.
   await chatType("/session ");
-  await cdp.evaluate("document.querySelector('.branch-panel .composer-submit').click()");
+  await cdp.evaluate("document.querySelector('.branch-panel [data-action=composer-submit]').click()");
   await retry(async () => {
     if (!(await cdp.evaluate("window.__pixTest.state().contentSection === 'output'")))
       throw new Error("builtin /session did not open the output tab");
@@ -171,7 +171,7 @@ try {
   // info: shows as a polite status and expires on its own.
   await dispatch("toast-info");
   const info = await waitForToast("Toast info line");
-  if (info.cls !== "toast info" || info.role !== "status")
+  if (info.levels !== "info" || info.role !== "status")
     throw new Error(`info toast markup wrong: ${JSON.stringify(info)}`);
   await shot("gui-toast-info.png");
   results.infoAutoDismisses = await waitForToastGone();
@@ -190,7 +190,7 @@ try {
   // warning: same polite role but the amber border from --warn.
   await dispatch("toast-warn");
   const warning = await waitForToast("Toast warn line");
-  if (warning.cls !== "toast warning" || warning.role !== "status" || warning.border !== hexToRgb(warning.warnToken))
+  if (warning.levels !== "warning" || warning.role !== "status" || warning.border !== hexToRgb(warning.warnToken))
     throw new Error(`warning toast markup/colors wrong: ${JSON.stringify(warning)}`);
   await shot("gui-toast-warning.png");
   results.warningAutoDismisses = await waitForToastGone();
@@ -204,7 +204,7 @@ try {
     return toast;
   });
   const danger = await cdp.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--danger').trim()");
-  if (error.cls !== "toast error" || error.role !== "alert" || error.border !== hexToRgb(danger))
+  if (error.levels !== "error" || error.role !== "alert" || error.border !== hexToRgb(danger))
     throw new Error(`error toast markup/colors wrong: ${JSON.stringify(error)}`);
   await shot("gui-toast-error.png");
   await new Promise((resolve) => setTimeout(resolve, 8000));
@@ -226,7 +226,7 @@ try {
   const clickDialogButton = (label) =>
     retry(() =>
       cdp.evaluate(`(() => {
-        const button = [...document.querySelectorAll('[data-extension-dialog] footer button:not(:disabled)')]
+        const button = [...document.querySelectorAll('[data-extension-dialog] [data-slot=dialog-footer] button:not(:disabled)')]
           .find((item) => item.textContent.trim() === ${JSON.stringify(label)});
         if (!button) throw new Error('Dialog button is unavailable');
         button.click();
@@ -236,7 +236,7 @@ try {
     retry(async () => {
       const dialog = await cdp.evaluate(`({
           matches: Boolean(document.querySelector('[data-extension-dialog] ${selector}')),
-          title: document.querySelector('[data-extension-dialog] .ui-dialog-title')?.textContent,
+          title: document.querySelector('[data-extension-dialog] [data-slot=dialog-title]')?.textContent,
           toast: document.querySelector('.toast')?.textContent,
           events: window.__dialogEvents,
         })`);
@@ -257,7 +257,7 @@ try {
   })()`);
   await shot("gui-extension-input.png");
   await clickDialogButton("Continue");
-  await waitForDialog(".ui-dialog-title", "Connect server?");
+  await waitForDialog("[data-slot=dialog-title]", "Connect server?");
   await shot("gui-extension-confirm.png");
   await clickDialogButton("Cancel");
   await waitForToast('"confirmed":false');

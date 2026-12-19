@@ -1,7 +1,25 @@
 <script setup lang="ts">
+import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleTrigger,
+  TraceCollapsibleContent,
+  TraceLine,
+  TraceTitle,
+} from "@/components/ui/trace";
+import UserMessage from "@/components/ai-elements/UserMessage.vue";
+import { MessageScrollerItem } from "@/components/ui/message-scroller";
+import Reasoning from "@/components/ai-elements/Reasoning.vue";
+import Tool from "@/components/ai-elements/Tool.vue";
+
+import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { computed } from "vue";
 import { userEntryOf, withoutToolLabels } from "../../../shared/session";
-import { Brain, ChevronRight, LoaderCircle, Terminal } from "@lucide/vue";
+import { ChevronRight } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { BranchMessage } from "../../../shared/types";
 import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
@@ -46,129 +64,132 @@ const history = computed(() =>
     return { turn, steps };
   }),
 );
-const emit = defineEmits<{ toggle: [id: string, event: Event, viewKey: string] }>();
+const emit = defineEmits<{ toggle: [id: string, open: boolean, viewKey: string] }>();
 const { t } = useI18n();
 </script>
 
 <template>
   <div class="branch-history" style="display: contents">
-    <section v-for="{ turn, steps } in history" :key="turn.id" class="chat-turn">
-      <article v-if="turn.user" class="branch-message user">
-        <p v-if="turn.user.text || !turn.user.images?.length">{{ turn.user.text || t("common.empty") }}</p>
-        <MessageImages :images="turn.user.images" />
-        <div class="message-actions">
-          <ContextStatus :status="turn.user.contextStatus" />
-          <CopyButton :text="turn.user.text" />
-        </div>
-      </article>
+    <MessageScrollerItem
+      v-for="{ turn, steps } in history"
+      :key="turn.id"
+      :message-id="turn.id"
+      class="chat-turn [content-visibility:visible]"
+    >
+      <UserMessage v-if="turn.user" :text="turn.user.text" :images="turn.user.images"
+        ><ContextStatus :status="turn.user.contextStatus"
+      /></UserMessage>
       <CompactionBubble
         v-for="(compaction, index) in turn.compactions"
         :key="`pre:${index}`"
         :compaction="compaction"
       />
 
-      <details
+      <Collapsible
         v-if="steps"
         class="agent-process"
         :open="expandedProcesses.has(turn.id)"
-        @toggle="emit('toggle', turn.id, $event, viewKey)"
+        @update:open="emit('toggle', turn.id, $event, viewKey)"
       >
-        <summary>
-          <template v-if="turn.running"><LoaderCircle :size="14" class="spin" /> {{ t("branch.running") }}</template>
+        <CollapsibleTrigger class="w-full text-left">
+          <template v-if="turn.running"
+            ><Spinner aria-hidden="true" class="size-[14px]" /> {{ t("branch.running") }}</template
+          >
           <template v-else>{{ t("branch.worked", { duration: duration(turn), n: steps }, steps) }}</template>
-          <ChevronRight class="disclosure" :size="13" />
-        </summary>
-        <div v-if="expandedProcesses.has(turn.id)" class="process-items">
-          <template v-for="message in processMessages.get(turn.id)" :key="message.entryId">
-            <details v-if="message.thinking" class="process-item process-thinking">
-              <summary>
-                <Brain :size="13" /><strong
-                  >{{ t("branch.thinking") }}<ContextStatus :status="message.contextStatus"
-                /></strong>
-              </summary>
-              <p>{{ message.thinking }}</p>
-            </details>
-            <details
-              v-if="message.role === 'tool'"
-              class="process-item process-tool"
-              :class="{ error: message.isError }"
-            >
-              <summary>
-                <Terminal :size="13" />
-                <strong
-                  >{{ message.toolName || t("branch.tool") }}<ContextStatus :status="message.contextStatus"
-                /></strong>
-                <code v-if="message.toolInput" :title="message.toolInput">{{ message.toolInput }}</code>
-                <ToolDuration :duration-ms="message.durationMs" />
-              </summary>
-              <pre>{{ message.text || t("common.noOutput") }}</pre>
-              <MessageImages :images="message.images" />
-              <div v-if="message.nestedCalls?.length" class="nested-tools">
-                <small>{{ t("branch.nestedCalls") }}</small>
-                <p v-if="!message.nestedCallsComplete">{{ t("branch.nestedCallsIncomplete") }}</p>
-                <details v-for="call in message.nestedCalls" :key="call.id" :class="{ error: call.status !== 'ok' }">
-                  <summary>
-                    <strong>{{ call.name }}</strong> ·
-                    {{
-                      t(
-                        `branch.nestedStatus.${call.status === "ok" ? "ok" : call.status === "error" ? "error" : "unfinished"}`,
-                      )
-                    }}
-                    <ToolDuration :duration-ms="call.durationMs" />
-                  </summary>
-                  <pre v-if="call.input">{{ call.input }}</pre>
-                  <pre v-if="call.error">{{ call.error }}</pre>
-                </details>
-              </div>
-            </details>
-            <div v-else-if="message.text || message.images?.length" class="process-item assistant">
-              <MarkdownRenderer
-                :content="message.text"
-                :custom-id="message.entryId"
-                :source="sessionPath ? { session: sessionPath, entryId: message.entryId } : undefined"
-              />
-              <MessageImages :images="message.images" />
-              <div class="message-actions">
-                <ContextStatus :status="message.contextStatus" />
-                <CopyButton :text="message.text" />
-              </div>
-            </div>
-          </template>
-          <details v-if="turn.terminal?.thinking" class="process-item process-thinking">
-            <summary>
-              <Brain :size="13" /><strong
-                >{{ t("branch.thinking") }}<ContextStatus :status="turn.terminal.contextStatus"
-              /></strong>
-            </summary>
-            <p>{{ turn.terminal.thinking }}</p>
-          </details>
-        </div>
-      </details>
+          <ChevronRight class="disclosure" :size="13" /> </CollapsibleTrigger
+        ><CollapsibleContent
+          ><Trace class="process-items">
+            <template v-for="message in processMessages.get(turn.id)" :key="message.entryId">
+              <Reasoning v-if="message.thinking" :content="message.thinking"
+                ><ContextStatus :status="message.contextStatus"
+              /></Reasoning>
+              <Tool
+                v-if="message.role === 'tool'"
+                :unmount-on-hide="false"
+                :class="{ error: message.isError }"
+                :title="message.toolName || t('branch.tool')"
+                :input="message.toolInput"
+                :state="message.isError ? 'error' : 'complete'"
+                :output="message.text || t('common.noOutput')"
+              >
+                <template #status><ContextStatus :status="message.contextStatus" /></template>
+                <template #duration><ToolDuration :duration-ms="message.durationMs" /></template>
+                <MessageImages :images="message.images" />
+                <div v-if="message.nestedCalls?.length" class="nested-tools">
+                  <small>{{ t("branch.nestedCalls") }}</small>
+                  <p v-if="!message.nestedCallsComplete">{{ t("branch.nestedCallsIncomplete") }}</p>
+                  <Trace>
+                    <TraceCollapsible
+                      v-for="call in message.nestedCalls"
+                      :key="call.id"
+                      :class="{ error: call.status !== 'ok' }"
+                    >
+                      <TraceCollapsibleTrigger class="w-full">
+                        <TraceLine
+                          :status="call.status === 'ok' ? undefined : call.status === 'error' ? 'error' : 'pending'"
+                        >
+                          <TraceTitle>{{ call.name }}</TraceTitle>
+                          <span>{{
+                            t(
+                              `branch.nestedStatus.${call.status === "ok" ? "ok" : call.status === "error" ? "error" : "unfinished"}`,
+                            )
+                          }}</span>
+                          <ToolDuration :duration-ms="call.durationMs" />
+                        </TraceLine>
+                      </TraceCollapsibleTrigger>
+                      <TraceCollapsibleContent class="grid gap-1">
+                        <CodeBlock v-if="call.input" size="sm"
+                          ><CodeBlockContent wrap>{{ call.input }}</CodeBlockContent></CodeBlock
+                        >
+                        <CodeBlock v-if="call.error" variant="destructive" size="sm"
+                          ><CodeBlockContent wrap>{{ call.error }}</CodeBlockContent></CodeBlock
+                        >
+                      </TraceCollapsibleContent>
+                    </TraceCollapsible>
+                  </Trace>
+                </div>
+              </Tool>
+              <Message as="article" v-else-if="message.text || message.images?.length" class="process-item assistant"
+                ><MessageContent class="gap-1"
+                  ><MarkdownRenderer
+                    :content="message.text"
+                    :custom-id="message.entryId"
+                    :source="sessionPath ? { session: sessionPath, entryId: message.entryId } : undefined" />
+                  <MessageImages :images="message.images" /><MessageFooter class="gap-1 px-0">
+                    <ContextStatus :status="message.contextStatus" />
+                    <CopyButton :text="message.text" /> </MessageFooter
+                ></MessageContent>
+              </Message>
+            </template>
+            <Reasoning v-if="turn.terminal?.thinking" :content="turn.terminal.thinking"
+              ><ContextStatus :status="turn.terminal.contextStatus" /></Reasoning></Trace></CollapsibleContent
+      ></Collapsible>
 
-      <article v-if="turn.terminal?.isError" class="branch-message assistant error-response">
-        <p class="error-message">{{ errorText(turn.terminal) }}</p>
-        <div class="message-actions">
-          <ContextStatus :status="turn.terminal.contextStatus" />
-          <CopyButton :text="errorText(turn.terminal)" />
-        </div>
-      </article>
+      <Message as="article" v-if="turn.terminal?.isError" class="branch-message assistant error-response">
+        <MessageContent class="gap-1"
+          ><Alert variant="destructive" class="whitespace-pre-wrap">{{ errorText(turn.terminal) }}</Alert
+          ><MessageFooter class="gap-1 px-0">
+            <ContextStatus :status="turn.terminal.contextStatus" />
+            <CopyButton :text="errorText(turn.terminal)" /> </MessageFooter
+        ></MessageContent>
+      </Message>
 
-      <article
+      <Message
+        as="article"
         v-if="turn.terminal && (turn.terminal.text || turn.terminal.images?.length)"
         class="branch-message assistant"
         :class="turn.running || turn.terminal.isError ? 'progress-response' : 'final-response'"
       >
-        <MarkdownRenderer
-          :content="turn.terminal.text"
-          :custom-id="turn.terminal.entryId"
-          :source="sessionPath ? { session: sessionPath, entryId: turn.terminal.entryId } : undefined"
-        />
-        <MessageImages :images="turn.terminal.images" />
-        <div class="message-actions">
-          <ContextStatus :status="turn.terminal.contextStatus" />
-          <CopyButton :text="turn.terminal.text" />
-        </div>
-      </article>
+        <MessageContent class="gap-1"
+          ><MarkdownRenderer
+            :content="turn.terminal.text"
+            :custom-id="turn.terminal.entryId"
+            :source="sessionPath ? { session: sessionPath, entryId: turn.terminal.entryId } : undefined" />
+          <MessageImages :images="turn.terminal.images" /><MessageFooter class="gap-1 px-0">
+            <ContextStatus :status="turn.terminal.contextStatus" />
+            <CopyButton :text="turn.terminal.text" /> </MessageFooter
+        ></MessageContent>
+      </Message>
       <slot name="after-turn" :turn="turn" />
       <FileChanges
         v-if="!turn.running && turn.fileChanges?.length && sessionPath"
@@ -181,7 +202,7 @@ const { t } = useI18n();
         :key="`post:${index}`"
         :compaction="compaction"
       />
-    </section>
+    </MessageScrollerItem>
   </div>
 </template>
 
@@ -195,18 +216,6 @@ const { t } = useI18n();
   color: var(--muted);
 }
 
-.branch-message.user > .copy-button {
-  display: flex;
-  margin-left: auto;
-}
-.message-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.branch-message.user > .message-actions {
-  justify-content: flex-end;
-}
 .chat-turn {
   margin-bottom: 4px;
 }

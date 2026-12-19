@@ -61,27 +61,31 @@ it("shows localized context-status icons without changing history and clears the
     global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer: true, PromptComposer: true } },
   });
   try {
+    expect(wrapper.get('[role="log"]').attributes("aria-label")).toBe("对话");
+    expect(wrapper.get("[data-slot=message][data-align=end] [data-slot=bubble-content]").text()).toBe(
+      "original prompt",
+    );
     const excluded = wrapper.get('.branch-message.user [data-context-status="excluded"]');
-    expect(excluded.attributes("title")).toBe("已从模型上下文排除");
-    expect(excluded.attributes("aria-label")).toBe(excluded.attributes("title"));
+    expect(excluded.attributes("aria-label")).toBe("已从模型上下文排除");
+    expect(excluded.attributes("title")).toBeUndefined();
     expect(excluded.attributes("tabindex")).toBe("0");
-    expect(wrapper.get('.final-response [data-context-status="modified"]').attributes("title")).toBe(
+    expect(wrapper.get('.final-response [data-context-status="modified"]').attributes("aria-label")).toBe(
       "模型接收内容已调整",
     );
     expect(wrapper.get(".final-response markdown-renderer-stub").attributes("content")).toBe("original answer");
     await wrapper.get(".branch-message.user .copy-button").trigger("click");
     expect(vi.mocked(window.pix!.copy!)).toHaveBeenLastCalledWith("original prompt");
     const process = wrapper.get(".agent-process");
-    (process.element as HTMLDetailsElement).open = true;
-    await process.trigger("toggle");
-    expect(wrapper.get('.process-tool [data-context-status="excluded"]').attributes("title")).toBe(
+    await process.get("[data-slot=collapsible-trigger]").trigger("click");
+    expect(wrapper.get('.process-tool [data-context-status="excluded"]').attributes("aria-label")).toBe(
       "已从模型上下文排除",
     );
-    expect(wrapper.get(".process-tool > summary .tool-duration").text()).toBe("3.1 秒");
+    expect(wrapper.get(".process-tool > [data-slot=trace-collapsible-trigger] .tool-duration").text()).toBe("3.1 秒");
+    await wrapper.get(".process-tool > [data-slot=trace-collapsible-trigger]").trigger("click");
     expect(wrapper.get(".nested-tools .tool-duration").text()).toBe("456 毫秒");
     i18n.global.locale.value = "en";
     await flushPromises();
-    expect(excluded.attributes("title")).toBe("Excluded from model context");
+    expect(excluded.attributes("aria-label")).toBe("Excluded from model context");
     await session.selectNode("turn:B");
     await flushPromises();
     expect(wrapper.find(".context-status").exists()).toBe(false);
@@ -271,7 +275,7 @@ describe("BranchContextPanel streaming scroll", () => {
       global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer: true } },
     });
     expect(wrapper.find(".process-tool pre").exists()).toBe(false);
-    expect(wrapper.get(".process-tool > summary .tool-duration").text()).toBe("1.3s");
+    expect(wrapper.get(".process-tool > [data-slot=trace-collapsible-trigger] .tool-duration").text()).toBe("1.3s");
     expect(wrapper.findComponent({ name: "MarkdownRenderer" }).props("content")).toHaveLength(32768);
     expect(session.activity!.items.at(-1)!.text).toHaveLength(100000);
     await wrapper.get(".agent-process.live .assistant .copy-button").trigger("click");
@@ -279,8 +283,7 @@ describe("BranchContextPanel streaming scroll", () => {
     await wrapper.get(".agent-process.live .load-earlier-turns").trigger("click");
     expect(wrapper.findComponent({ name: "MarkdownRenderer" }).props("content")).toHaveLength(65536);
     const tool = wrapper.get(".process-tool");
-    (tool.element as HTMLDetailsElement).open = true;
-    await tool.trigger("toggle");
+    await tool.get("[data-slot=trace-collapsible-trigger]").trigger("click");
     expect(wrapper.get(".process-tool pre").text()).toHaveLength(80000);
     wrapper.unmount();
   });
@@ -494,7 +497,7 @@ describe("BranchContextPanel model failures", () => {
 
     const wrapper = mount(BranchContextPanel, { global: { plugins: [pinia, i18n] } });
 
-    expect(wrapper.get(".error-response .error-message").text()).toBe(
+    expect(wrapper.get(".error-response [role=alert]").text()).toBe(
       "401: Authentication Fails, Your api key: ****20e8 is invalid",
     );
     expect(wrapper.find(".final-response").exists()).toBe(false);
@@ -514,7 +517,7 @@ describe("BranchContextPanel model failures", () => {
     const wrapper = mount(BranchContextPanel, { global: { plugins: [pinia, i18n] } });
     await flushPromises();
 
-    expect(wrapper.get(".process-item.error").text()).toBe(
+    expect(wrapper.get("[data-slot=alert]").text()).toBe(
       "401: Authentication Fails, Your api key: ****20e8 is invalid",
     );
   });
@@ -559,7 +562,7 @@ describe("BranchContextPanel model failures", () => {
     });
 
     // Earlier text in the turn belongs to the process, never to the answer.
-    expect(wrapper.get(".error-response .error-message").text()).toBe(
+    expect(wrapper.get(".error-response [role=alert]").text()).toBe(
       "401: Authentication Fails, Your api key: ****20e8 is invalid",
     );
     expect(wrapper.find(".final-response").exists()).toBe(false);
@@ -604,7 +607,7 @@ describe("BranchContextPanel model failures", () => {
     });
 
     // A truncated partial is progress, not the turn's answer.
-    expect(wrapper.get(".error-response .error-message").text()).toBe(
+    expect(wrapper.get(".error-response [role=alert]").text()).toBe(
       "Connection closed by proxy server before the response completed",
     );
     expect(wrapper.get(".progress-response").findComponent({ name: "MarkdownRenderer" }).props("content")).toBe(
@@ -667,13 +670,12 @@ describe("BranchContextPanel process summary", () => {
 
     const wrapper = mount(BranchContextPanel, { global: { plugins: [pinia, i18n] } });
 
-    const summary = wrapper.get(".agent-process:not(.live) > summary");
+    const summary = wrapper.get(".agent-process:not(.live) > [data-slot=collapsible-trigger]");
     expect(summary.find(".lucide-brain").exists()).toBe(false);
     expect(summary.find(".lucide-chevron-right").exists()).toBe(true);
     expect(summary.text()).toMatch(steps === 1 ? /1 step$/ : new RegExp(`${steps} steps$`));
-    const disclosure = wrapper.get("details.agent-process");
-    (disclosure.element as HTMLDetailsElement).open = true;
-    await disclosure.trigger("toggle");
+    const disclosure = wrapper.get(".agent-process");
+    await disclosure.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(disclosure.findAll(".process-items > .process-item")).toHaveLength(steps);
   });
 });

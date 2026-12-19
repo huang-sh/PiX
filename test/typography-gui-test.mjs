@@ -300,7 +300,7 @@ try {
         true,
       ),
     );
-    await evaluate("document.querySelector('.settings-page > aside > button').click()");
+    await evaluate("document.querySelector('.settings-page .settings-back').click()");
     await retry(async () =>
       assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true),
     );
@@ -315,7 +315,7 @@ try {
           return { size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight), family: style.fontFamily };
         };
         const result = {
-          ui: metrics('html'), user: metrics('.branch-message.user > p'),
+          ui: metrics('html'), user: metrics('.branch-message.user [data-slot=bubble-content]'),
           reply: metrics('.final-response .paragraph-node'), input: metrics('.chat-composer textarea'),
           heading: metrics('.final-response h1'), code: metrics('.final-response pre code'),
           codeLabel: metrics('.final-response .code-header-title'),
@@ -421,11 +421,11 @@ try {
                   copyScope(footer, status);
                   footer.prepend(status);
                 }
-                composer.querySelector('.node-model-select > span').textContent = 'Anthropic / Claude Sonnet with a very long model name';
-                composer.querySelector('.node-thinking-select > span').textContent = 'xhigh';
+                composer.querySelector('[data-composer-menu-trigger="model"] > span').textContent = 'Anthropic / Claude Sonnet with a very long model name';
+                composer.querySelector('[data-composer-menu-trigger="thinking"] > span').textContent = 'xhigh';
                 const box = composer.getBoundingClientRect();
                 result.narrow.push({ variant, width, working,
-                  sameRow: sameRow(composer, ['.composer-attach', '.node-model-select', '.node-thinking-select', '.composer-submit']),
+                  sameRow: sameRow(composer, ['.composer-attach', '[data-composer-menu-trigger="model"]', '[data-composer-menu-trigger="thinking"]', '[data-action=composer-submit]']),
                   fits: [...composer.querySelectorAll('textarea, button')].every(el => { const r = el.getBoundingClientRect(); return r.left >= box.left - 1 && r.right <= box.right + 1; }) });
               }
             }
@@ -606,14 +606,15 @@ try {
     await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount });
   };
+  // On reload the footer is hit-testable before the initial viewport is centered.
+  await send("Page.bringToFront");
   const footerPoint = await retry(async () => {
-    const point = await evaluate(`(() => {
-      const footer = document.querySelector('.prompt-node .node-footer');
-      const box = footer.getBoundingClientRect();
-      const x = box.left + box.width / 2, y = box.top + box.height / 2;
-      return footer.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+    const point = await cdp.hitPoint(".session-flow:not(.booting) .prompt-node .node-footer");
+    const center = await evaluate(`(() => {
+      const pane = document.querySelector('.session-flow').getBoundingClientRect();
+      return pane.left + pane.width / 2;
     })()`);
-    assert.ok(point, "the graph footer must be ready to receive pointer input");
+    assert.ok(Math.abs(point.x - center) < 1, "the single fixture node must be centered before clicking");
     return point;
   });
   await click(footerPoint);
@@ -623,10 +624,17 @@ try {
     true,
     "clicking the footer must focus it",
   );
-  // The card mounts invisible at the origin and is placed in the next frame.
-  // A point measured before that lies on the canvas, where a press closes it.
+  // Wait until Reka positions the popover and its entrance animation finishes.
   await retry(async () =>
-    assert.equal(await evaluate("document.querySelector('.node-hover-card').style.visibility"), "visible"),
+    assert.equal(
+      await evaluate(`(() => {
+      const card = document.querySelector('.node-hover-card');
+      if (!card || card.getAnimations().length) return false;
+      const box = card.getBoundingClientRect();
+      return box.width > 0 && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth;
+    })()`),
+      true,
+    ),
   );
   const textPoint = await evaluate(`(() => {
     const range = document.createRange();

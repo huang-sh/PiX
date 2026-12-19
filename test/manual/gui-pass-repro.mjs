@@ -133,7 +133,7 @@ try {
         );
       samples.push(
         await cdp.evaluate(`(() => ({
-        summary: document.querySelector('.agent-process.live summary')?.textContent?.trim() ?? null,
+        summary: document.querySelector('.agent-process.live > [data-slot=collapsible-trigger]')?.textContent?.trim() ?? null,
         pass: (() => {
           const pinia = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia;
           const store = pinia._s.get('session');

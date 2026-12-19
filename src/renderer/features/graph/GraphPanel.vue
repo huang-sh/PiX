@@ -1,4 +1,14 @@
 <script setup lang="ts">
+import { vSpriteObstacle } from "../pixie/sprite-obstacles";
+import { Toggle } from "@/components/ui/toggle";
+import { InputGroup, InputGroupInput, InputGroupAddon } from "@/components/ui/input-group";
+import { Spinner } from "@/components/ui/spinner";
+import { Field, FieldDescription, FieldError } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Empty, EmptyDescription, EmptyMedia } from "@/components/ui/empty";
+import ActionHint from "@/components/ActionHint.vue";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Input } from "@/components/ui/input";
 import { BookOpen, Focus, Map as MapIcon, Network, Search } from "@lucide/vue";
 import { desktop } from "../../api";
 import {
@@ -16,8 +26,8 @@ import { MiniMap } from "@vue-flow/minimap";
 import GraphOverview from "./GraphOverview.vue";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
-import Dialog from "../../components/ui/Dialog.vue";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ComposerDraft } from "../../lib/composer-submission";
 import { projectSession, sessionEntryIndex, clipText } from "../../../shared/session";
 import {
@@ -204,7 +214,7 @@ watch(
     session.highlightedNode = null;
   },
 );
-const searchInput = ref<HTMLInputElement>();
+const searchInput = ref<InstanceType<typeof InputGroupInput>>();
 // -1 = no hit visited yet, so the first Enter lands on the first hit.
 const searchPosition = ref(-1);
 const reopeningSession = ref(false);
@@ -1013,6 +1023,7 @@ async function select(id: string, openChat = false) {
   centerRequest++;
   const current = session.current?.session.path;
   const mode = layout.mode;
+  if (openChat && mode === "canvas") layout.activeChatColumn = null;
   await session.selectNode(id);
   if (mode !== layout.mode || !graphVisible.value) return;
   if (openChat && graphFilter.value !== "all" && !filterIds.value.has(id)) graphFilter.value = "all";
@@ -1230,7 +1241,7 @@ async function toggleSearch() {
     searchPosition.value = -1;
   } else {
     await nextTick();
-    searchInput.value?.focus({ preventScroll: true });
+    searchInput.value?.$el.focus({ preventScroll: true });
   }
 }
 
@@ -1553,6 +1564,7 @@ function holdsPanelModifier(event: NodeMouseEvent) {
 function openChatColumn(id: string) {
   if (id.startsWith("draft:") || id.startsWith("pending:") || !session.current?.graph) return;
   if (layout.mode === "pixie") return select(id, true);
+  if (layout.chatColumns.includes(id)) return layout.openChatColumn(id);
   // One panel per branch: a column pinned to another node on the same
   // root-to-node path shows a subset of this node's history, so retarget it
   // instead of opening a redundant column beside it.
@@ -1562,12 +1574,8 @@ function openChatColumn(id: string) {
     return false;
   };
   const clash = layout.chatColumns.find((pinned) => pinned !== id && (onPath(id, pinned) || onPath(pinned, id)));
-  if (clash) {
-    layout.advanceChatColumn(clash, id);
-    void layout.setCollapsed("chat", false);
-  } else {
-    void layout.openChatColumn(id);
-  }
+  if (clash) layout.advanceChatColumn(clash, id);
+  void layout.openChatColumn(id);
 }
 
 function nodeClicked(event: NodeMouseEvent) {
@@ -1744,8 +1752,12 @@ onBeforeUnmount(unregisterCanvas);
 </script>
 
 <template>
-  <main class="panel graph-panel">
-    <div v-if="deleteError || reopenError || sessionNeedsRecovery" class="graph-delete-error" role="alert">
+  <main class="panel graph-panel @container/graph">
+    <Alert
+      v-if="deleteError || reopenError || sessionNeedsRecovery"
+      class="absolute inset-x-3 top-3 z-5 w-auto justify-items-start gap-2 bg-card"
+      variant="destructive"
+    >
       {{
         t(deleteError ? "graph.deleteFailed" : "graph.recoveryNeeded", {
           error: deleteError || reopenError || session.current?.graph?.storageError,
@@ -1760,16 +1772,20 @@ onBeforeUnmount(unregisterCanvas);
       >
         {{ t("graph.reopenSession") }}
       </Button>
-    </div>
+    </Alert>
     <template v-if="!session.current && !preparingSession">
-      <p v-if="layout.mode === 'pixie'" class="pixie-canvas-empty">{{ t("pixie.canvasPreviewEmpty") }}</p>
-      <div v-else class="graph-empty">
-        <div aria-hidden="true"><Network :size="64" :stroke-width="1.6" /></div>
-        <span>{{ t("graph.empty") }}</span>
-        <Button :disabled="session.loading" :aria-busy="session.loading" @click="emit('newSession')">
+      <Empty v-if="layout.mode === 'pixie'" class="pixie-canvas-empty flex-1" variant="plain" role="status"
+        ><EmptyDescription>{{ t("pixie.canvasPreviewEmpty") }}</EmptyDescription></Empty
+      >
+      <Empty v-else class="graph-empty flex-1" variant="plain">
+        <EmptyMedia aria-hidden="true"
+          ><Network class="-rotate-90 text-primary" :size="64" :stroke-width="1.6"
+        /></EmptyMedia>
+        <EmptyDescription class="max-w-sm">{{ t("graph.empty") }}</EmptyDescription>
+        <Button size="lg" :disabled="session.loading" :aria-busy="session.loading" @click="emit('newSession')">
           {{ t(session.loading ? "graph.startingSession" : "graph.newSession") }}
         </Button>
-      </div>
+      </Empty>
     </template>
 
     <VueFlow
@@ -1818,127 +1834,156 @@ onBeforeUnmount(unregisterCanvas);
       />
     </VueFlow>
 
-    <p v-if="graphFilter !== 'all' && !filterCount" class="graph-filter-empty" role="status">
-      {{ t("graph.filterEmpty") }}
-    </p>
-    <nav v-if="layout.mode === 'canvas' || graphFilter !== 'all'" class="graph-controls">
-      <Button
-        v-if="layout.mode === 'canvas'"
-        variant="ghost"
-        size="icon"
-        data-action="archive-conversation"
-        :disabled="!session.current?.graph || !session.current.runtime.available || archiveBusy || session.deletingNode"
-        :aria-label="t('graph.archive.generate')"
-        :title="t('graph.archive.generate')"
-        @click="generateArchive"
-        ><BookOpen :size="15"
-      /></Button>
-      <select
-        v-model="graphFilter"
-        data-action="graph-filter"
-        :aria-label="t('graph.filterLabel')"
-        class="graph-filter"
+    <Empty
+      v-if="graphFilter !== 'all' && !filterCount"
+      variant="plain"
+      class="pointer-events-none absolute top-3 left-1/2 z-10 w-fit -translate-x-1/2 rounded-lg bg-card py-2"
+      role="status"
+      ><EmptyDescription> {{ t("graph.filterEmpty") }}</EmptyDescription></Empty
+    >
+    <div class="relative shrink-0">
+      <nav
+        v-if="layout.mode === 'canvas' || graphFilter !== 'all'"
+        v-sprite-obstacle
+        class="graph-controls absolute right-2 bottom-full z-10 mb-1 flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-end gap-0.5 rounded-lg bg-card"
       >
-        <option v-for="mode in GRAPH_FILTERS" :key="mode" :value="mode">{{ t(`graph.filters.${mode}`) }}</option>
-      </select>
-      <template v-if="layout.mode === 'canvas'">
-        <div v-if="searchOpen" class="graph-search nodrag nowheel" @mousedown.stop @wheel.stop>
-          <input
-            ref="searchInput"
-            v-model="searchQuery"
-            type="text"
-            data-action="graph-search-input"
-            :placeholder="t('graph.searchPlaceholder')"
-            :title="t('graph.searchNavigate')"
-            @keydown.enter.prevent="stepSearch($event.shiftKey)"
-            @keydown.esc.stop.prevent="toggleSearch"
-          />
-          <span class="graph-search-count">{{ searchCount }}</span>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          :aria-expanded="searchOpen"
-          :aria-label="t('graph.searchLabel')"
-          :title="t('graph.searchLabel')"
-          @click="toggleSearch"
-          ><Search :size="15"
-        /></Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          :aria-pressed="layout.minimapEnabled"
-          :aria-label="t('graph.toggleMinimap')"
-          :title="t('graph.toggleMinimap')"
-          @click="layout.toggleMinimap()"
-          ><MapIcon :size="15"
-        /></Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          :aria-label="t('graph.tidyLayout')"
-          :title="t('graph.tidyLayout')"
-          @click="tidy()"
-          ><Focus :size="15"
-        /></Button>
-      </template>
-    </nav>
+        <ActionHint v-if="layout.mode === 'canvas'" :label="t('graph.archive.generate')"
+          ><Button
+            variant="ghost"
+            size="icon"
+            data-action="archive-conversation"
+            :disabled="
+              !session.current?.graph || !session.current.runtime.available || archiveBusy || session.deletingNode
+            "
+            @click="generateArchive"
+            ><BookOpen data-icon="inline-start" /></Button
+        ></ActionHint>
+        <NativeSelect
+          size="sm"
+          v-model="graphFilter"
+          data-action="graph-filter"
+          :aria-label="t('graph.filterLabel')"
+          class="graph-filter min-w-0 max-w-[min(140px,100%)]"
+        >
+          <NativeSelectOption v-for="mode in GRAPH_FILTERS" :key="mode" :value="mode">{{
+            t(`graph.filters.${mode}`)
+          }}</NativeSelectOption>
+        </NativeSelect>
+        <template v-if="layout.mode === 'canvas'">
+          <InputGroup
+            v-if="searchOpen"
+            variant="card"
+            class="graph-search nodrag nowheel @max-[450px]/graph:order-first w-[210px] max-w-full @max-[230px]/graph:h-auto @max-[230px]/graph:flex-col"
+            @mousedown.stop
+            @wheel.stop
+          >
+            <InputGroupInput
+              ref="searchInput"
+              class="@max-[230px]/graph:min-h-8 @max-[230px]/graph:flex-none"
+              :aria-label="t('graph.searchLabel')"
+              v-model="searchQuery"
+              type="text"
+              data-action="graph-search-input"
+              :placeholder="t('graph.searchPlaceholder')"
+              :aria-description="t('graph.searchNavigate')"
+              @keydown.enter.prevent="stepSearch($event.shiftKey)"
+              @keydown.esc.stop.prevent="toggleSearch"
+            />
+            <InputGroupAddon
+              align="inline-end"
+              class="graph-search-count empty:hidden @max-[230px]/graph:px-1 @max-[230px]/graph:pt-0"
+              role="status"
+              >{{ searchCount }}</InputGroupAddon
+            ></InputGroup
+          >
+          <ActionHint :label="t('graph.searchLabel')"
+            ><Button variant="ghost" size="icon" :aria-expanded="searchOpen" @click="toggleSearch"
+              ><Search data-icon="inline-start" /></Button
+          ></ActionHint>
+          <ActionHint :label="t('graph.toggleMinimap')"
+            ><Toggle size="icon" :model-value="layout.minimapEnabled" @update:model-value="layout.toggleMinimap()"
+              ><MapIcon data-icon="inline-start" /></Toggle
+          ></ActionHint>
+          <ActionHint :label="t('graph.tidyLayout')"
+            ><Button variant="ghost" size="icon" @click="tidy()"><Focus data-icon="inline-start" /></Button
+          ></ActionHint>
+        </template>
+      </nav>
 
-    <footer v-if="layout.mode === 'canvas'" class="graph-footer">
-      <span v-if="graphFilter !== 'all'">{{ t("graph.filterCount", { n: filterCount }) }}</span>
-      <span>{{
-        t("graph.turnsLinks", { turns: projection?.nodes.length ?? 0, links: projection?.edges.length ?? 0 })
-      }}</span>
-      <span>{{ t("graph.activeBranch", { n: projection?.activeBranchNodeIds.length ?? 0 }) }}</span>
-      <span v-if="session.current?.graph">{{
-        t("graph.parallelRuns", { n: session.current.graph.runs.filter((r) => r.status === "running").length })
-      }}</span>
-    </footer>
-    <Dialog
-      v-if="archiveOpen"
-      size="sm"
-      :title="t('graph.archive.generate')"
-      :busy="archiveBusy"
-      close-on-outside
-      @cancel="archiveOpen = false"
-    >
-      <p v-if="archiveBusy" role="status">{{ t("graph.archive.running") }}</p>
-      <template v-if="archiveResult">
-        <p>{{ t("graph.archive.complete", { ...archiveResult, pendingCount: archiveResult.pendingCount ?? 0 }) }}</p>
-        <p style="overflow-wrap: anywhere">{{ archiveResult.path }}</p>
-      </template>
-      <p v-if="archiveError" role="alert">{{ archiveError }}</p>
-      <template #footer>
-        <Button v-if="archiveBusy" variant="ghost" @click="cancelArchive">{{ t("common.cancel") }}</Button>
-        <Button v-else variant="ghost" @click="archiveOpen = false">{{ t("common.close") }}</Button>
-        <Button v-if="archiveResult && !archiveRemote" @click="openArchive">{{ t("graph.archive.open") }}</Button>
-      </template>
+      <footer v-if="layout.mode === 'canvas'" v-sprite-obstacle class="graph-footer">
+        <span v-if="graphFilter !== 'all'">{{ t("graph.filterCount", { n: filterCount }) }}</span>
+        <span>{{
+          t("graph.turnsLinks", { turns: projection?.nodes.length ?? 0, links: projection?.edges.length ?? 0 })
+        }}</span>
+        <span>{{ t("graph.activeBranch", { n: projection?.activeBranchNodeIds.length ?? 0 }) }}</span>
+        <span v-if="session.current?.graph">{{
+          t("graph.parallelRuns", { n: session.current.graph.runs.filter((r) => r.status === "running").length })
+        }}</span>
+      </footer>
+    </div>
+    <Dialog v-if="archiveOpen" :open="true" @update:open="!$event && !archiveBusy && (archiveOpen = false)">
+      <DialogContent
+        :aria-describedby="undefined"
+        @interact-outside="archiveBusy && $event.preventDefault()"
+        size="sm"
+        :close-disabled="archiveBusy"
+        @escape-key-down="archiveBusy && $event.preventDefault()"
+      >
+        <DialogHeader>
+          <DialogTitle>{{ t("graph.archive.generate") }}</DialogTitle>
+        </DialogHeader>
+        <div class="dialog-body">
+          <p v-if="archiveBusy" class="flex items-center gap-2" role="status">
+            <Spinner />{{ t("graph.archive.running") }}
+          </p>
+          <template v-if="archiveResult">
+            <p>
+              {{ t("graph.archive.complete", { ...archiveResult, pendingCount: archiveResult.pendingCount ?? 0 }) }}
+            </p>
+            <p style="overflow-wrap: anywhere">{{ archiveResult.path }}</p>
+          </template>
+          <Alert variant="destructive" v-if="archiveError">{{ archiveError }}</Alert>
+        </div>
+        <DialogFooter>
+          <Button v-if="archiveBusy" variant="ghost" @click="cancelArchive">{{ t("common.cancel") }}</Button>
+          <Button v-else variant="ghost" @click="archiveOpen = false">{{ t("common.close") }}</Button>
+          <Button v-if="archiveResult && !archiveRemote" @click="openArchive">{{ t("graph.archive.open") }}</Button>
+        </DialogFooter>
+      </DialogContent>
     </Dialog>
-    <Dialog
-      v-if="labelTarget"
-      as="form"
-      size="sm"
-      :title="t('graph.editLabel')"
-      :busy="labelSaving"
-      close-on-outside
-      @submit.prevent="saveLabel"
-      @cancel="labelTarget = undefined"
-    >
-      <input
-        v-model="labelText"
-        data-action="node-label-input"
-        :aria-label="t('graph.editLabel')"
-        maxlength="200"
-        :disabled="labelSaving"
-      />
-      <p>{{ t("graph.labelHint") }}</p>
-      <p v-if="labelError" role="alert">{{ labelError }}</p>
-      <template #footer>
-        <Button type="button" variant="ghost" :disabled="labelSaving" @click="labelTarget = undefined">{{
-          t("common.cancel")
-        }}</Button>
-        <Button type="submit" data-action="node-label-save" :disabled="labelSaving">{{ t("common.save") }}</Button>
-      </template>
+    <Dialog v-if="labelTarget" :open="true" @update:open="!$event && !labelSaving && (labelTarget = undefined)">
+      <DialogContent
+        :aria-describedby="undefined"
+        @interact-outside="labelSaving && $event.preventDefault()"
+        as="form"
+        size="sm"
+        :close-disabled="labelSaving"
+        @escape-key-down="labelSaving && $event.preventDefault()"
+        @submit.prevent="saveLabel"
+      >
+        <DialogHeader>
+          <DialogTitle>{{ t("graph.editLabel") }}</DialogTitle>
+        </DialogHeader>
+        <Field class="dialog-body" :data-invalid="!!labelError" :data-disabled="labelSaving"
+          ><Input
+            :aria-invalid="!!labelError"
+            :aria-describedby="labelError ? 'node-label-hint node-label-error' : 'node-label-hint'"
+            v-model="labelText"
+            data-action="node-label-input"
+            :aria-label="t('graph.editLabel')"
+            maxlength="200"
+            :disabled="labelSaving"
+          />
+          <FieldDescription id="node-label-hint">{{ t("graph.labelHint") }}</FieldDescription>
+          <FieldError v-if="labelError" id="node-label-error">{{ labelError }}</FieldError></Field
+        >
+        <DialogFooter>
+          <Button type="button" variant="ghost" :disabled="labelSaving" @click="labelTarget = undefined">{{
+            t("common.cancel")
+          }}</Button>
+          <Button type="submit" data-action="node-label-save" :disabled="labelSaving">{{ t("common.save") }}</Button>
+        </DialogFooter>
+      </DialogContent>
     </Dialog>
   </main>
 </template>
@@ -1952,51 +1997,6 @@ onBeforeUnmount(unregisterCanvas);
   flex: 1;
   min-height: 0;
 }
-.graph-controls {
-  position: absolute;
-  right: 8px;
-  bottom: 33px;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.graph-controls button[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-}
-.graph-search {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-right: 4px;
-  padding: 0 8px;
-  height: 28px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-.graph-search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--ring);
-}
-.graph-search input {
-  width: 148px;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: var(--font-size-small);
-  outline: none;
-}
-.graph-search input::placeholder {
-  color: var(--faint);
-}
-.graph-search-count {
-  flex: 0 0 auto;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-  white-space: nowrap;
-}
 .session-flow :deep(.vue-flow__minimap) {
   right: auto;
   bottom: 5px;
@@ -2006,7 +2006,7 @@ onBeforeUnmount(unregisterCanvas);
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
-  box-shadow: 0 4px 12px rgba(28, 36, 48, 0.06);
+  box-shadow: var(--shadow-hover);
 }
 .session-flow.booting {
   opacity: 0;
@@ -2036,52 +2036,12 @@ onBeforeUnmount(unregisterCanvas);
       13 13,
     crosshair;
 }
-.graph-empty {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 20px;
-  padding: 24px;
-  color: var(--muted);
-  text-align: center;
-}
-.graph-empty > div {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 80px;
-  height: 80px;
-  color: var(--accent);
-}
-.graph-empty > div svg {
-  transform: rotate(-90deg);
-}
-.graph-empty > span {
-  max-width: 360px;
-  color: var(--muted);
-  font-size: var(--font-size-ui);
-  line-height: 1.6;
-}
-.graph-empty > button {
-  min-width: 112px;
-  height: 42px;
-  padding: 0 22px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-foreground);
-  font-size: var(--font-size-ui);
-  font-weight: 700;
-}
-.graph-empty > button:hover {
-  background: var(--accent-strong);
-}
 .graph-footer {
   display: flex;
-  flex-wrap: wrap;
+  overflow-x: auto;
+  white-space: nowrap;
   align-items: center;
-  gap: 2px 12px;
+  gap: 12px;
   justify-content: space-between;
   flex: 0 0 auto;
   min-height: 28px;
@@ -2089,41 +2049,5 @@ onBeforeUnmount(unregisterCanvas);
   border-top: 1px solid var(--border);
   color: var(--faint);
   font-size: var(--font-size-caption);
-}
-.graph-delete-error {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
-  z-index: 5;
-  padding: 10px;
-  color: var(--danger);
-  background: var(--surface);
-  border: 1px solid var(--danger);
-  border-radius: 8px;
-  font-size: var(--font-size-ui);
-  overflow-wrap: anywhere;
-}
-.graph-filter {
-  max-width: 140px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text);
-  padding: 5px 7px;
-  font: inherit;
-  font-size: var(--font-size-small);
-}
-.graph-filter-empty {
-  position: absolute;
-  z-index: 10;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--muted);
-  pointer-events: none;
 }
 </style>

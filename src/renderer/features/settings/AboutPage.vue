@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { Alert } from "@/components/ui/alert";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { version } from "../../../../package.json";
 import { desktop } from "../../api";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 
 const { t } = useI18n();
 const logoSrc = "icon.png";
@@ -27,12 +28,12 @@ async function openLink(url: string) {
     <p class="about-subtitle">{{ t("settings.about.builtOn") }}</p>
     <p class="about-version">{{ t("settings.about.version", { version }) }}</p>
     <div class="about-actions">
-      <Button variant="ghost" data-about-updates @click="openLink(`${repositoryUrl}/releases`)">
+      <Button variant="link" data-about-updates @click="openLink(`${repositoryUrl}/releases`)">
         {{ t("settings.about.checkUpdates") }}
       </Button>
-      <Button variant="ghost" data-about-source @click="openLink(repositoryUrl)"> GitHub </Button>
+      <Button variant="link" data-about-source @click="openLink(repositoryUrl)"> GitHub </Button>
     </div>
-    <p v-if="error" class="about-error" role="alert">{{ error }}</p>
+    <Alert v-if="error" class="mt-3" variant="destructive">{{ error }}</Alert>
   </section>
 </template>
 
@@ -78,15 +79,5 @@ async function openLink(url: string) {
 .about-actions > button {
   min-height: clamp(var(--control-height), 3.2cqi, 44px);
   font-size: clamp(19px, 2.05cqi, 28px);
-}
-.about-actions > button:hover {
-  background-color: transparent;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.about-error {
-  margin: 12px 0 0;
-  color: var(--danger);
-  font-size: var(--font-size-small);
 }
 </style>

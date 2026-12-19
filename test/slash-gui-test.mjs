@@ -129,7 +129,7 @@ try {
       menu: Boolean(document.querySelector('.slash-menu')),
       review: [...document.querySelectorAll('.slash-item')].some((item) => item.textContent.includes('/review')),
       hint: [...document.querySelectorAll('.slash-item .slash-hint')].some((item) => item.textContent.includes('<file>')),
-      badge: [...document.querySelectorAll('.slash-item .slash-badge')].some((item) => item.textContent.trim() === 'prompt'),
+      badge: [...document.querySelectorAll('.slash-item [data-slot=badge]')].some((item) => item.textContent.trim() === 'prompt'),
       model: [...document.querySelectorAll('.slash-item')].some((item) => item.textContent.includes('/model')),
     }))()`);
     if (!value.menu || !value.review || !value.hint || !value.badge || !value.model)
@@ -160,14 +160,16 @@ try {
       const value = await cdp.evaluate(`(() => {
       const menu = document.querySelector('.slash-menu');
       const rect = menu.getBoundingClientRect();
+      const list = menu.querySelector('.slash-menu-scroll');
       const anchor = document.querySelector('.draft-node textarea').getBoundingClientRect();
       return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
-        width: innerWidth, height: innerHeight, side: menu.dataset.side,
+        width: innerWidth, height: innerHeight, side: menu.dataset.side, overflow: list.scrollWidth - list.clientWidth,
         follows: menu.dataset.side === 'top' ? Math.abs(rect.bottom + 6 - anchor.top) < 2
           : Math.abs(rect.top - 6 - anchor.bottom) < 2,
         focus: document.activeElement === document.querySelector('.draft-node textarea') };
     })()`);
       if (
+        value.overflow > 1 ||
         value.left < 7 ||
         value.top < 7 ||
         value.right > value.width - 7 ||
@@ -286,7 +288,7 @@ try {
             " " +
             JSON.stringify(
               await cdp.evaluate(
-                `({ toast: document.querySelector('.toast')?.textContent, text: document.querySelector('.branch-panel textarea')?.value, disabled: document.querySelector('.branch-panel .composer-submit')?.disabled, runs: window.__pixTest.state().current?.graph?.runs })`,
+                `({ toast: document.querySelector('.toast')?.textContent, text: document.querySelector('.branch-panel textarea')?.value, disabled: document.querySelector('.branch-panel [data-action=composer-submit]')?.disabled, runs: window.__pixTest.state().current?.graph?.runs })`,
               ),
             ),
         );
@@ -294,7 +296,7 @@ try {
   }
   results.chatShowsExtensionResultsAndErrors = true;
   await chatType("/session ");
-  await cdp.evaluate("document.querySelector('.branch-panel .composer-submit').click()");
+  await cdp.evaluate("document.querySelector('.branch-panel [data-action=composer-submit]').click()");
   await retry(async () => {
     if (!(await cdp.evaluate("window.__pixTest.state().contentSection === 'output'")))
       throw new Error("Chat send button did not execute builtin /session");

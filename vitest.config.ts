@@ -1,8 +1,12 @@
+import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
-
 export default defineConfig({
   plugins: [vue({ template: { transformAssetUrls: false } })],
+  resolve: {
+    // Resolves "@/..." in tests, matching the tsconfig paths and the Vite plugin.
+    alias: { "@": fileURLToPath(new URL("./src/renderer", import.meta.url)) },
+  },
   test: {
     environment: "jsdom",
     include: ["test/renderer/**/*.test.ts"],

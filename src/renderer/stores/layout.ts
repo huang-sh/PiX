@@ -40,6 +40,8 @@ export const useLayoutStore = defineStore("layout", {
     // widened the slot from/to persists in layout.chatPinWidth so a boot
     // without pins can restore the user's width.
     chatColumns: [] as string[],
+    // null selects the primary column, even when its node is also pinned.
+    activeChatColumn: null as string | null,
     // Parent node per in-flight pin. A settled run carries no pending of its
     // own, so the last frame that showed the run in flight is remembered to
     // revert a failed column to the node the prompt was submitted from.
@@ -192,6 +194,7 @@ export const useLayoutStore = defineStore("layout", {
     // Two pinned columns beside the selection-following primary column.
     async openChatColumn(nodeId: string) {
       if (this.chatColumns.includes(nodeId)) {
+        this.activeChatColumn = nodeId;
         await this.setCollapsed("chat", false);
         return;
       }
@@ -200,22 +203,27 @@ export const useLayoutStore = defineStore("layout", {
         return;
       }
       this.chatColumns.push(nodeId);
+      this.activeChatColumn = nodeId;
       // Equal-width columns need room; the default width fits only one. Manual
       // resizes in between are respected — only the widened value restores.
       const width = (this.chatColumns.length + 1) * 320;
       if (this.layout.widths.chat < width) {
-        this.layout.chatPinWidth = { from: this.layout.chatPinWidth?.from ?? this.layout.widths.chat, to: width };
+        const previous = this.layout.chatPinWidth;
+        const from = previous && previous.to === this.layout.widths.chat ? previous.from : this.layout.widths.chat;
+        this.layout.chatPinWidth = { from, to: width };
         this.layout.widths.chat = width;
       }
       await this.setCollapsed("chat", false);
     },
     closeChatColumn(nodeId: string) {
+      if (this.activeChatColumn === nodeId) this.activeChatColumn = null;
       this.chatColumns = this.chatColumns.filter((id) => id !== nodeId);
       delete this.chatColumnParents[nodeId];
       delete this.chatColumnComposers[nodeId];
       this.settleChatWidth();
     },
     clearChatColumns() {
+      this.activeChatColumn = null;
       if (this.chatColumns.length) this.chatColumns = [];
       this.chatColumnParents = {};
       this.chatColumnComposers = {};
@@ -227,6 +235,7 @@ export const useLayoutStore = defineStore("layout", {
     // instead of producing a duplicate id (and a duplicate v-for key).
     advanceChatColumn(from: string, to: string) {
       if (!this.chatColumns.includes(from) || from === to) return;
+      if (this.activeChatColumn === from) this.activeChatColumn = to;
       delete this.chatColumnParents[from];
       // The editor follows the column across its remount; a merge onto an
       // already-pinned node keeps that column's own draft and expansion.

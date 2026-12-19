@@ -49,7 +49,7 @@ describe("session project navigator", () => {
         graph: { ...idle.graph!, revision: 2, runs: [{ branchId: "b", runId: "r", status: "running" }] as never },
       });
       await flushPromises();
-      expect(wrapper.find(".session-item i.running").exists()).toBe(true);
+      expect(wrapper.find(".session-item .running").exists()).toBe(true);
       await wrapper.get(".session-item").trigger("contextmenu", { button: 2 });
       await flushPromises();
       document.querySelector<HTMLElement>('[data-action="session-stop"]')!.click();
@@ -57,7 +57,7 @@ describe("session project navigator", () => {
       expect(stop).toHaveBeenCalledWith(row.path, record.id);
       session.applySnapshot({ ...idle, graph: { ...idle.graph!, revision: 3 } });
       await flushPromises();
-      expect(wrapper.find(".session-item i.running").exists()).toBe(false);
+      expect(wrapper.find(".session-item .running").exists()).toBe(false);
       await wrapper.get(".session-item").trigger("contextmenu", { button: 2 });
       await flushPromises();
       expect(document.querySelector('[data-action="session-stop"]')).toBeNull();
@@ -185,10 +185,10 @@ describe("session project navigator", () => {
     expect(wrapper.findAll(".project-main")[0]!.attributes("aria-expanded")).toBe("false");
     expect(wrapper.findAll(".project-main")[0]!.find(".lucide-folder").exists()).toBe(true);
     session.query = "local-4";
-    await wrapper.vm.$nextTick();
+    await flushPromises();
     expect(wrapper.findAll(".project-group")[0]!.findAll(".session-row")).toHaveLength(1);
     session.query = "";
-    await wrapper.vm.$nextTick();
+    await flushPromises();
     expect(wrapper.findAll(".session-row")).toHaveLength(0);
 
     await wrapper.findAll("[data-action=create-project-session]")[1]!.trigger("click");

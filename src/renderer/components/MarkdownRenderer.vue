@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import NodeRenderer, { enableKatex } from "markstream-vue";
-import { DropdownMenuRoot, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from "reka-ui";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { ProjectInfo } from "../../shared/types";
 import { copyText, desktop } from "../api";
 import { colorScheme } from "../theme";
 import { useI18n } from "vue-i18n";
+import { ConfigProvider } from "reka-ui";
 import { useLayoutStore } from "../stores/layout";
 import { useNoticeStore } from "../stores/notice";
 import { useSettingsStore } from "../stores/settings";
@@ -23,9 +24,11 @@ const props = withDefaults(
     filePath?: string;
     source?: WorkspaceFileSource;
     streaming?: boolean;
+    linkMenuPortal?: "body" | "local";
   }>(),
   {
     streaming: false,
+    linkMenuPortal: "body",
   },
 );
 
@@ -38,6 +41,10 @@ const { t } = useI18n();
 const markdown = ref<HTMLElement | null>(null);
 let listObserver: MutationObserver | undefined;
 const linkMenuOpen = ref(false);
+const linkMenuTarget = shallowRef<HTMLElement>();
+const linkMenuTeleportTo = computed<"body" | HTMLElement | undefined>(() =>
+  props.linkMenuPortal === "local" ? (markdown.value ?? undefined) : "body",
+);
 const contextLink = shallowRef<{
   href: string;
   url?: string;
@@ -46,9 +53,11 @@ const contextLink = shallowRef<{
   x: number;
   y: number;
 }>();
-const linkMenuAnchor = computed(() => ({
-  getBoundingClientRect: () => new DOMRect(contextLink.value?.x ?? 0, contextLink.value?.y ?? 0, 0, 0),
-}));
+const linkMenuAnchor = computed(() => {
+  const x = contextLink.value?.x ?? 0;
+  const y = contextLink.value?.y ?? 0;
+  return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) };
+});
 const externalFileBlocked = computed(() => {
   const link = contextLink.value;
   return (
@@ -95,10 +104,12 @@ function documentHref(href: string | null | undefined) {
 
 function onContentContextMenu(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
-  const href = documentHref(event.target.closest("a[href]")?.getAttribute("href"));
+  const anchor = event.target.closest("a[href]");
+  const href = documentHref(anchor?.getAttribute("href"));
   if (!href || href.startsWith("#")) return;
   const url = linkUrl(href);
   if (url && !["http:", "https:", "mailto:", "file:"].includes(url.protocol)) return;
+  linkMenuTarget.value = anchor instanceof HTMLElement ? anchor : undefined;
   contextLink.value = {
     href,
     url: url && url.protocol !== "file:" ? url.href : undefined,
@@ -110,6 +121,17 @@ function onContentContextMenu(event: MouseEvent) {
   event.preventDefault();
   event.stopPropagation();
   linkMenuOpen.value = true;
+}
+
+function onLinkMenuCloseAutoFocus(event: Event) {
+  event.preventDefault();
+  if (
+    event.target instanceof HTMLElement &&
+    event.target.contains(document.activeElement) &&
+    linkMenuTarget.value?.isConnected
+  ) {
+    linkMenuTarget.value.focus({ preventScroll: true });
+  }
 }
 
 async function openContextLink() {
@@ -340,7 +362,7 @@ function decodePath(value: string): string {
 <template>
   <div
     ref="markdown"
-    class="agent-markdown"
+    class="agent-markdown typeset typeset-pix"
     :data-streaming="streaming"
     @click="onContentClick"
     @contextmenu="onContentContextMenu"
@@ -358,29 +380,36 @@ function decodePath(value: string): string {
       :render-code-blocks-as-pre="true"
       :code-block-options="codeBlockOptions"
     />
-    <DropdownMenuRoot v-model:open="linkMenuOpen" :modal="false">
-      <DropdownMenuPortal>
+    <ConfigProvider :teleport-to="linkMenuTeleportTo">
+      <DropdownMenu v-model:open="linkMenuOpen" :modal="false">
         <DropdownMenuContent
-          class="menu-content"
+          class="w-max min-w-[178px] max-w-[calc(100vw-24px)]"
           :reference="linkMenuAnchor"
           side="bottom"
           align="start"
-          @close-auto-focus.prevent
+          :side-offset="0"
+          :aria-label="t('links.actions')"
+          @keydown.esc.prevent.stop="linkMenuOpen = false"
+          @close-auto-focus="onLinkMenuCloseAutoFocus"
+          @pointerup.capture.right.prevent
         >
-          <DropdownMenuItem
-            class="menu-item"
-            data-action="markdown-open-external"
-            :disabled="externalFileBlocked"
-            :title="!contextLink?.url && contextLink?.project?.remote ? t('tools.openExternallyRemote') : undefined"
-            @select="openContextLink"
-            >{{ t("tools.openExternally") }}</DropdownMenuItem
-          >
-          <DropdownMenuItem class="menu-item" data-action="markdown-copy-address" @select="copyContextLink">
-            {{ t("links.copyAddress") }}
-          </DropdownMenuItem>
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              data-action="markdown-open-external"
+              :disabled="externalFileBlocked"
+              :aria-description="
+                !contextLink?.url && contextLink?.project?.remote ? t('tools.openExternallyRemote') : undefined
+              "
+              @select="openContextLink"
+              >{{ t("tools.openExternally") }}</DropdownMenuItem
+            >
+            <DropdownMenuItem data-action="markdown-copy-address" @select="copyContextLink">
+              {{ t("links.copyAddress") }}
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
-      </DropdownMenuPortal>
-    </DropdownMenuRoot>
+      </DropdownMenu>
+    </ConfigProvider>
   </div>
 </template>
 
@@ -394,14 +423,10 @@ function decodePath(value: string): string {
   --markdown-h3-size: 17px;
 }
 .agent-markdown :deep(.markstream-vue) {
-  color: light-dark(#292d34, #e2e4e9);
+  color: var(--text);
   overflow-wrap: anywhere;
   /* Set these on the renderer itself: its own defaults shadow inherited --ms-* values. */
-  --ms-font-sans: var(--font-sans);
-  --ms-font-mono: var(--font-mono);
-  --ms-text-body: var(--markdown-body-size);
   --ms-text-label: var(--font-size-caption);
-  --ms-leading-body: var(--line-height-body);
   --ms-text-h1: var(--markdown-h1-size);
   --ms-text-h2: var(--markdown-h2-size);
   --ms-text-h3: var(--markdown-h3-size);
@@ -412,9 +437,6 @@ function decodePath(value: string): string {
   --markstream-code-font-family: var(--font-mono);
   --vscode-editor-font-size: var(--font-size-code);
   --vscode-editor-line-height: calc(var(--font-size-code) * var(--line-height-code));
-  --ms-flow-paragraph-y: 12px;
-  --ms-flow-list-y: 12px;
-  --ms-flow-list-item-y: 6px;
   --ms-flow-list-indent-mobile: 20px;
   --ms-flow-heading-1-mt: 24px;
   --ms-flow-heading-1-mb: 8px;
@@ -431,9 +453,6 @@ function decodePath(value: string): string {
   --code-border: var(--border);
   --code-action-fg: var(--muted);
   --ms-shadow-subtle: none;
-}
-.agent-markdown :deep(.markstream-vue .strong-node) {
-  font-weight: 600;
 }
 /* The renderer's mobile list rule otherwise replaces the configured spacing. */
 .agent-markdown :deep(.markstream-vue .list-node) {
@@ -460,12 +479,6 @@ function decodePath(value: string): string {
   ) {
   list-style-type: none;
   margin-left: calc(-1 * var(--ms-flow-list-indent));
-}
-/* Keep wrapped identifiers readable without making each fragment look like a badge. */
-.agent-markdown :deep(.markstream-vue .inline-code) {
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: max(13px, 0.875em);
 }
 /* The library's code "⋯" menu uses text-xs (10.5px); hold the caption floor. */
 .agent-markdown :deep(.markstream-vue .code-more-menu button) {

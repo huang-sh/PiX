@@ -1,3 +1,4 @@
+import { inSplitter, measureSplitter, mouse } from "./splitter";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -77,7 +78,8 @@ async function panel(text?: string, realComposer = false) {
   useWorkspaceStore().project = { name: "demo", path: "/demo" };
   usePixieStore().snapshot = snapshot(text);
   layout.mode = "pixie";
-  const wrapper = mount(PixieChatPanel, {
+  measureSplitter(380);
+  const wrapper = mount(inSplitter(PixieChatPanel), {
     attachTo: document.body,
     global: {
       plugins: [i18n],
@@ -98,29 +100,32 @@ function touchEvent(type: "touchstart" | "touchmove", clientY: number) {
   return event;
 }
 
-async function scrollingHarness() {
-  let resized = () => {};
-  let frame: FrameRequestCallback | undefined;
+async function scrollingHarness(initialHeight = 500) {
+  const observers = new Set<ResizeObserverCallback>();
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(callback: () => void) {
-        resized = callback;
+      constructor(private callback: ResizeObserverCallback) {}
+      observe() {
+        observers.add(this.callback);
       }
-      observe() {}
-      disconnect() {}
+      disconnect() {
+        observers.delete(this.callback);
+      }
     },
   );
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    frame = callback;
-    return 1;
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => {
+    frames.set(++id, fn);
+    return id;
   });
-  vi.stubGlobal("cancelAnimationFrame", () => {
-    frame = undefined;
+  vi.stubGlobal("cancelAnimationFrame", (key: number) => {
+    frames.delete(key);
   });
   const { wrapper } = await panel();
   const root = wrapper.get(".pixie-messages").element as HTMLElement;
-  let height = 500,
+  let height = initialHeight,
     top = 0;
   Object.defineProperties(root, {
     scrollHeight: { get: () => height },
@@ -140,12 +145,12 @@ async function scrollingHarness() {
     },
     grow: (value: number) => {
       height = value;
-      resized();
+      for (const callback of observers) callback([], {} as ResizeObserver);
     },
     render: () => {
-      const callback = frame;
-      frame = undefined;
-      callback?.(0);
+      for (const [key, callback] of [...frames]) {
+        if (frames.delete(key)) callback(0);
+      }
     },
   };
 }
@@ -164,16 +169,9 @@ it("toggles the canvas preview from the chat header", async () => {
 it("resizes with pointer and keyboard, clamps the preference, and resets to the responsive default", async () => {
   const { wrapper, layout } = await panel();
   const handle = wrapper.get("[data-pixie-resize]");
-  (handle.element as HTMLElement).setPointerCapture = vi.fn();
-  for (const [type, clientX] of [
-    ["pointerdown", 380],
-    ["pointermove", 500],
-    ["pointerup", 500],
-  ] as const) {
-    const event = new MouseEvent(type, { button: 0, clientX, bubbles: true });
-    Object.defineProperty(event, "pointerId", { value: 1 });
-    handle.element.dispatchEvent(event);
-  }
+  mouse(handle.element, "mousedown", 380);
+  mouse(handle.element, "mousemove", 500);
+  mouse(handle.element, "mouseup", 500);
   await flushPromises();
   expect(layout.layout.widths.pixie).toBe(500);
   expect(desktop.invoke).toHaveBeenCalledWith(
@@ -183,33 +181,34 @@ it("resizes with pointer and keyboard, clamps the preference, and resets to the 
   await handle.trigger("keydown", { key: "ArrowRight" });
   expect(layout.layout.widths.pixie).toBe(510);
   await wrapper.setProps({ maxWidth: 372 });
-  expect(handle.attributes("aria-valuenow")).toBe("372");
+  expect(handle.attributes("aria-valuetext")).toBe("372px");
   expect(layout.layout.widths.pixie).toBe(510);
   await wrapper.setProps({ maxWidth: 800, defaultWidth: 580 });
-  expect(handle.attributes("aria-valuenow")).toBe("510");
+  expect(handle.attributes("aria-valuetext")).toBe("510px");
   // Drag releases may generate dblclick; they must not reset the width.
   await handle.trigger("dblclick");
   expect(layout.layout.widths.pixie).toBe(510);
   for (let click = 0; click < 2; click++) {
-    handle.element.dispatchEvent(new MouseEvent("pointerdown", { button: 0 }));
-    handle.element.dispatchEvent(new MouseEvent("pointerup", { button: 0 }));
+    mouse(handle.element, "mousedown", 380);
+    mouse(handle.element, "mouseup", 380);
   }
   await handle.trigger("dblclick");
   expect(layout.layout.widths).not.toHaveProperty("pixie");
-  expect(handle.attributes("aria-valuenow")).toBe("580");
+  expect(handle.attributes("aria-valuetext")).toBe("580px");
   await wrapper.setProps({ defaultWidth: 620 });
-  expect(handle.attributes("aria-valuenow")).toBe("620");
+  expect(handle.attributes("aria-valuetext")).toBe("620px");
   await wrapper.setProps({ maxWidth: 450 });
-  expect(handle.attributes("aria-valuenow")).toBe("450");
+  expect(handle.attributes("aria-valuetext")).toBe("450px");
   await wrapper.setProps({ maxWidth: 1_200, defaultWidth: 950 });
-  expect(handle.attributes("aria-valuenow")).toBe("950");
+  expect(handle.attributes("aria-valuetext")).toBe("950px");
 });
 
 it("keeps one manually anchored scroll root throughout an empty streaming activity gap", async () => {
   const pixie = usePixieStore();
   pixie.snapshot = snapshot("", true);
   useLayoutStore().mode = "pixie";
-  const wrapper = mount(PixieChatPanel, {
+  measureSplitter(380);
+  const wrapper = mount(inSplitter(PixieChatPanel), {
     attachTo: document.body,
     global: {
       plugins: [i18n],
@@ -219,6 +218,9 @@ it("keeps one manually anchored scroll root throughout an empty streaming activi
   await flushPromises();
 
   const root = wrapper.get(".pixie-messages").element;
+  expect(root.getAttribute("role")).toBe("region");
+  expect(wrapper.get("[role=log]").attributes("aria-label")).toBe("Pixie");
+  expect(root.getAttribute("aria-label")).toBe("Pixie");
   expect(getComputedStyle(root).overflowAnchor).toBe("none");
   expect(wrapper.get(".waiting").exists()).toBe(true);
 
@@ -233,66 +235,26 @@ it("keeps one manually anchored scroll root throughout an empty streaming activi
 });
 
 it("follows delayed growth, preserves older output, and ignores its own scroll events", async () => {
-  let resized = () => {};
-  let frame: FrameRequestCallback | undefined;
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(callback: () => void) {
-        resized = callback;
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    frame = callback;
-    return 1;
-  });
-  vi.stubGlobal("cancelAnimationFrame", () => {
-    frame = undefined;
-  });
-  const { wrapper } = await panel();
-  const root = wrapper.get(".pixie-messages").element;
-  let height = 320,
-    top = 0;
-  Object.defineProperties(root, {
-    scrollHeight: { get: () => height },
-    clientHeight: { get: () => 100 },
-    scrollTop: {
-      get: () => top,
-      set: (value) => {
-        top = Math.max(0, Math.min(height - 100, value));
-      },
-    },
-  });
-  const render = () => {
-    const callback = frame;
-    frame = undefined;
-    callback?.(0);
-  };
+  const { root, top, grow, render } = await scrollingHarness(320);
   render();
-  expect(top).toBe(220);
+  expect(top()).toBe(220);
   root.scrollTop = 50;
   root.dispatchEvent(new Event("scroll"));
-  height = 500;
-  resized();
+  grow(500);
   render();
-  expect(top).toBe(50);
+  expect(top()).toBe(50);
   root.scrollTop = 400;
   root.dispatchEvent(new Event("scroll"));
-  height = 700;
-  resized();
+  grow(700);
   render();
-  expect(top).toBe(600);
+  expect(top()).toBe(600);
 
   // The browser dispatches this asynchronously after our programmatic write.
   // It must not release following, even if more content arrives immediately.
   root.dispatchEvent(new Event("scroll"));
-  height = 800;
-  resized();
+  grow(800);
   render();
-  expect(top).toBe(700);
+  expect(top()).toBe(700);
 });
 
 it("keeps following when a shorter layout's scroll clamp arrives after new output", async () => {
@@ -313,59 +275,20 @@ it.each([
   ["scrollbar pointer", () => new Event("pointerdown", { bubbles: true })],
   ["keyboard", () => new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })],
 ] as const)("lets %s input cancel a queued follow before scrolling up", async (_name, input) => {
-  let resized = () => {};
-  let frame: FrameRequestCallback | undefined;
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(callback: () => void) {
-        resized = callback;
-      }
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    frame = callback;
-    return 1;
-  });
-  vi.stubGlobal("cancelAnimationFrame", () => {
-    frame = undefined;
-  });
-  const { wrapper } = await panel();
-  const root = wrapper.get(".pixie-messages").element;
-  let height = 500,
-    top = 0;
-  Object.defineProperties(root, {
-    scrollHeight: { get: () => height },
-    clientHeight: { get: () => 100 },
-    scrollTop: {
-      get: () => top,
-      set: (value) => {
-        top = Math.max(0, Math.min(height - 100, value));
-      },
-    },
-  });
-  const render = () => {
-    const callback = frame;
-    frame = undefined;
-    callback?.(0);
-  };
+  const { root, top, grow, render } = await scrollingHarness(500);
   render();
-  expect(top).toBe(400);
+  expect(top()).toBe(400);
 
-  height = 700;
-  resized(); // Queue a follow to 600 before the user's input arrives.
+  grow(700); // Queue a follow to 600 before the user's input arrives.
   root.dispatchEvent(input());
   root.scrollTop = 250;
   root.dispatchEvent(new Event("scroll"));
   render();
-  expect(top).toBe(250);
+  expect(top()).toBe(250);
 
-  height = 900;
-  resized();
+  grow(900);
   render();
-  expect(top).toBe(250);
+  expect(top()).toBe(250);
 });
 
 it.each([399.5, 410])("keeps following when layout moves the scroll top to %s during growth", async (position) => {
@@ -469,7 +392,7 @@ it("preserves Pixie mode, chat width and draft while visiting Settings", async (
   layout.screen = "workbench";
   await flushPromises();
   expect(wrapper.get("[data-pixie-card]").isVisible()).toBe(true);
-  expect(wrapper.get("[data-pixie-resize]").attributes("aria-valuenow")).toBe("500");
+  expect(wrapper.get("[data-pixie-resize]").attributes("aria-valuetext")).toBe("500px");
   pixie.hide();
   layout.screen = "settings";
   await flushPromises();
@@ -506,6 +429,40 @@ it.each([false, true])(
     }
   },
 );
+
+it("follows streaming reasoning without reopening it after a manual collapse and exposes failed tool output", async () => {
+  const { wrapper } = await panel();
+  const pixie = usePixieStore();
+  pixie.activity = {
+    startedAt: "2026-11-12T10:00:00Z",
+    active: true,
+    pass: 1,
+    items: [
+      { id: "think", kind: "assistant", status: "running", pass: 1, thinking: "First thought", text: "" },
+      { id: "tool", kind: "tool", status: "error", pass: 1, title: "read", input: "notes.md", text: "File missing" },
+    ],
+  };
+  await flushPromises();
+  const reasoning = wrapper.get('.process-thinking[data-slot="trace-collapsible"]');
+  expect(reasoning.text()).toContain("First thought");
+  await reasoning.get("button").trigger("click");
+  pixie.activity.items[0]!.thinking += " continued";
+  await flushPromises();
+  expect(reasoning.get("button").attributes("aria-expanded")).toBe("false");
+  await reasoning.get("button").trigger("click");
+  expect(reasoning.text()).toContain("First thought continued");
+  pixie.activity.items[0]!.status = "complete";
+  await flushPromises();
+  expect(wrapper.get('.process-thinking[data-slot="trace-collapsible"] button').attributes("aria-expanded")).toBe(
+    "false",
+  );
+  const failed = wrapper.get('.process-tool[data-slot="trace-collapsible"]');
+  const trigger = failed.get("button");
+  expect(trigger.get("[data-slot=trace-line]").attributes("data-status")).toBe("error");
+  expect(trigger.text()).toContain("notes.md");
+  await trigger.trigger("click");
+  expect(failed.get("pre").text()).toBe("File missing");
+});
 
 it("shares streaming links, expandable long output, tool duration and image preview with Chat", async () => {
   const { wrapper, layout } = await panel();

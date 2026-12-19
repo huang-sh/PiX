@@ -204,7 +204,7 @@ try {
   assert.ok(
     await cdp.evaluate(`(() => {
     const editor = window.pixieTestEditor;
-    const send = editor.closest('.prompt-composer').querySelector('.composer-submit');
+    const send = editor.closest('.prompt-composer').querySelector('[data-action=composer-submit]');
     const { x, y, width, height } = send.getBoundingClientRect();
     return editor.clientHeight > ${draftHeight} && editor.scrollHeight > editor.clientHeight
       && send.contains(document.elementFromPoint(x + width / 2, y + height / 2));

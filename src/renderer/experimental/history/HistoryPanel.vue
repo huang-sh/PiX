@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { Separator } from "@/components/ui/separator";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import ActionHint from "@/components/ActionHint.vue";
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
 import { Check, Lock, RotateCcw, X } from "@lucide/vue";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -123,61 +128,75 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="history.panelOpen" class="history-panel" :aria-label="t('history.panel.title')">
+  <Sheet v-if="history.panelOpen" :open="true" :modal="false">
+    <SheetContent
+      :show-close-button="false"
+      role="region"
+      @open-auto-focus.prevent
+      @interact-outside.prevent
+      @escape-key-down="onGlobalKeydown"
+      class="history-panel gap-0"
+      :aria-label="t('history.panel.title')"
+    >
       <div class="history-panel-head">
-        <strong class="history-panel-title">{{ t("history.panel.title") }}</strong>
-        <span class="history-panel-meta">
+        <SheetTitle class="history-panel-title">{{ t("history.panel.title") }}</SheetTitle>
+        <SheetDescription class="history-panel-meta">
           {{ t("history.panel.meta", { n: history.entries.length, depth: undoDepth() }) }}
-        </span>
-        <button
-          type="button"
-          class="history-panel-close"
-          :title="t('common.close')"
-          :aria-label="t('common.close')"
-          @click="closePanel()"
-        >
-          <X :size="14" />
-        </button>
+        </SheetDescription>
+        <ActionHint :label="t('common.close')"
+          ><Button
+            variant="ghost"
+            size="icon-xs"
+            type="button"
+            class="ml-auto"
+            data-history-close
+            @click="closePanel()"
+          >
+            <X data-icon="inline-start" /> </Button
+        ></ActionHint>
       </div>
       <div class="history-panel-body">
-        <p v-if="history.entries.length === 0" class="history-panel-empty">
-          {{ t("history.panel.empty") }}
-        </p>
+        <Empty v-if="history.entries.length === 0" variant="plain" role="status" class="py-7"
+          ><EmptyDescription> {{ t("history.panel.empty") }}</EmptyDescription></Empty
+        >
         <template v-else>
           <div v-for="(row, idx) in rows" :key="row.kind === 'separator' ? `sep-${idx}` : `entry-${row.entry!.id}`">
             <div v-if="row.kind === 'separator'" class="history-separator">
-              <span class="history-separator-line" />
+              <Separator class="min-w-0 flex-1" />
               <span class="history-separator-text">{{ row.label }}</span>
-              <span class="history-separator-line" />
+              <Separator class="min-w-0 flex-1" />
             </div>
-            <button
-              v-else
-              type="button"
-              class="history-row"
-              :class="{
-                'history-row-applied': row.applied,
-                'history-row-undone': !row.applied && !row.failed,
-                'history-row-locked': row.locked,
-                'history-row-lock': !row.entry!.undoable,
-                'history-row-failed': row.failed,
-              }"
-              :title="rowTitle(row)"
-              :disabled="!row.clickable"
-              @click="onRowClick(row)"
+            <ActionHint v-else :description="rowTitle(row)"
+              ><Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                class="history-row"
+                :class="{
+                  'history-row-applied': row.applied,
+                  'history-row-undone': !row.applied && !row.failed,
+                  'history-row-locked': row.locked,
+                  'history-row-lock': !row.entry!.undoable,
+                  'history-row-failed': row.failed,
+                }"
+                :disabled="!row.clickable"
+                @click="onRowClick(row)"
+              >
+                <span class="history-row-icon"
+                  ><component :is="row.icon" data-icon="inline-start" aria-hidden="true"
+                /></span>
+                <span class="history-row-label">{{ row.entry!.label }}</span>
+                <span class="history-row-time">{{ relative(row.entry!.time) }}</span>
+              </Button></ActionHint
             >
-              <span class="history-row-icon"><component :is="row.icon" :size="14" /></span>
-              <span class="history-row-label">{{ row.entry!.label }}</span>
-              <span class="history-row-time">{{ relative(row.entry!.time) }}</span>
-            </button>
           </div>
         </template>
       </div>
       <div class="history-panel-foot">
         {{ t("history.panel.footer") }}
       </div>
-    </div>
-  </Teleport>
+    </SheetContent>
+  </Sheet>
 </template>
 
 <style scoped>
@@ -187,7 +206,9 @@ onUnmounted(() => {
   position: fixed;
   top: 56px;
   right: 12px;
-  width: 380px;
+  width: min(380px, calc(100vw - 24px));
+  height: auto;
+  bottom: auto;
   max-height: calc(100vh - 176px);
   display: flex;
   flex-direction: column;
@@ -223,22 +244,6 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.history-panel-close {
-  margin-left: auto;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.history-panel-close:hover {
-  background: color-mix(in srgb, var(--muted-surface) 60%, transparent);
-  color: var(--text);
-}
-
 .history-panel-body {
   flex: 1;
   min-height: 0;
@@ -246,24 +251,11 @@ onUnmounted(() => {
   padding: 6px;
 }
 
-.history-panel-empty {
-  padding: 28px 14px;
-  text-align: center;
-  color: var(--faint);
-  font-size: var(--font-size-small);
-}
-
 .history-separator {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-}
-
-.history-separator-line {
-  flex: 1;
-  height: 1px;
-  background: var(--border);
 }
 
 .history-separator-text {

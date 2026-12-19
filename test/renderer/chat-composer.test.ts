@@ -239,7 +239,7 @@ describe("chat panel composer", () => {
     });
     const { session, panel } = await mountComposer(invoke);
     invoke.mockClear();
-    const submit = () => panel.get<HTMLButtonElement>(".composer-submit");
+    const submit = () => panel.get<HTMLButtonElement>("[data-action=composer-submit]");
     expect(submit().attributes("aria-label")).toContain("Enter to send");
 
     session.current!.runtime.isStreaming = true;
@@ -270,7 +270,7 @@ describe("chat panel composer", () => {
     };
     await flushPromises();
 
-    const stop = panel.get<HTMLButtonElement>(".composer-submit");
+    const stop = panel.get<HTMLButtonElement>("[data-action=composer-submit][data-intent=stop]");
     expect(stop.attributes("aria-label")).toBe("Stop generating");
     await stop.trigger("click");
     expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toContainEqual({
@@ -295,7 +295,7 @@ describe("chat panel composer", () => {
     await flushPromises();
 
     // Collapsed by default: the stop control rides the collapsed composer bar.
-    const stop = panel.get(".composer-collapsed-stop");
+    const stop = panel.get("[data-action=composer-stop][data-collapsed]");
     expect(stop.attributes("aria-label")).toBe("Stop generating");
     await stop.trigger("click");
     expect(invoke.mock.calls.filter(([route]) => route === "agent.control").map(([, input]) => input)).toContainEqual({
@@ -331,7 +331,7 @@ describe("chat panel composer", () => {
     expect(textarea.element.value).toBe("");
     expect(panel.find(".composer-delivery").exists()).toBe(false);
     await textarea.setValue("after this task");
-    await panel.get(".composer-submit").trigger("click");
+    await panel.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(invoke).toHaveBeenLastCalledWith("agent.control", {
       action: "followUp",
@@ -432,10 +432,10 @@ describe("chat panel composer", () => {
     });
     try {
       await panel.get("textarea").setValue("keep this question");
-      expect(panel.find(".composer-stop").exists()).toBe(true);
-      await panel.get(".composer-submit").trigger("click");
+      expect(panel.find("[data-action=composer-stop],[data-intent=stop]").exists()).toBe(true);
+      await panel.get("[data-action=composer-submit]").trigger("click");
       await flushPromises();
-      expect(panel.get(".composer-stop").attributes("disabled")).toBeUndefined();
+      expect(panel.get("[data-action=composer-stop],[data-intent=stop]").attributes("disabled")).toBeUndefined();
       reject(new Error("This task has finished"));
       await flushPromises();
       expect(panel.get<HTMLTextAreaElement>("textarea").element.value).toBe("keep this question");
@@ -450,7 +450,7 @@ describe("chat panel composer", () => {
     const { panel } = await mountComposer(invoke);
 
     await panel.get(".prompt-composer textarea").setValue("continue from chat");
-    const submit = panel.get<HTMLButtonElement>(".composer-submit");
+    const submit = panel.get<HTMLButtonElement>("[data-action=composer-submit]");
     expect(submit.attributes("disabled")).toBeUndefined();
     await submit.trigger("click");
     await vi.waitFor(() => expect(panel.get<HTMLTextAreaElement>(".prompt-composer textarea").element.value).toBe(""));
@@ -471,7 +471,7 @@ describe("chat panel composer", () => {
     const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "paste.png", { type: "image/png" });
     await panel.get(".prompt-composer textarea").trigger("paste", { clipboardData: { files: [file] } });
     await vi.waitFor(() => expect(panel.findAll(".composer-images img")).toHaveLength(1));
-    await panel.get(".composer-submit").trigger("click");
+    await panel.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     const image = { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" };
     expect(promptCalls(invoke)).toContainEqual({ action: "prompt", text: "", images: [image] });
@@ -552,7 +552,7 @@ describe("chat panel composer", () => {
 
     const textarea = panel.get<HTMLTextAreaElement>(".prompt-composer textarea");
     await textarea.setValue("send now");
-    void panel.get(".composer-submit").trigger("click");
+    void panel.get("[data-action=composer-submit]").trigger("click");
     await vi.waitFor(() => expect(textarea.element.value).toBe(""));
 
     finishDelivery();
@@ -568,7 +568,7 @@ describe("chat panel composer", () => {
 
     const textarea = panel.get<HTMLTextAreaElement>(".prompt-composer textarea");
     await textarea.setValue("retry me");
-    await panel.get(".composer-submit").trigger("click");
+    await panel.get("[data-action=composer-submit]").trigger("click");
     await vi.waitFor(() => expect(textarea.element.value).toBe("retry me"));
     panel.unmount();
   });
@@ -578,18 +578,18 @@ describe("chat panel composer", () => {
     const { session, panel } = await mountComposer(invoke);
     session.models = [{ provider: "openai", id: "gpt-5.4", name: "GPT-5.4", reasoning: true }];
 
-    await panel.get('button[aria-label="Draft thinking level"]').trigger("click");
+    await panel.get('button[data-composer-menu-trigger="thinking"]').trigger("click");
     await flushPromises();
     (document.querySelector('[data-thinking-level="low"]') as HTMLElement).click();
     await flushPromises();
     expect(session.userThinking).toBe("low");
-    expect(panel.get('button[aria-label="Draft thinking level"]').text()).toContain("low");
+    expect(panel.get('button[data-composer-menu-trigger="thinking"]').text()).toContain("low");
 
     // Switching the branch target must not drop the user's pick.
     session.focusedNode = "turn:u2";
     await flushPromises();
     expect(session.userThinking).toBe("low");
-    expect(panel.get('button[aria-label="Draft thinking level"]').text()).toContain("low");
+    expect(panel.get('button[data-composer-menu-trigger="thinking"]').text()).toContain("low");
     panel.unmount();
   });
 
@@ -615,7 +615,7 @@ describe("chat panel composer", () => {
     session.applySnapshot(current);
     session.setUserThinking("high");
     await flushPromises();
-    const thinking = () => panel.get('button[aria-label="Draft thinking level"]');
+    const thinking = () => panel.get('button[data-composer-menu-trigger="thinking"]');
     expect(thinking().text()).toContain("low");
 
     await thinking().trigger("click");
@@ -625,7 +625,7 @@ describe("chat panel composer", () => {
     expect(thinking().text()).toContain("high");
     const promptAt = vi.spyOn(session, "promptAt").mockResolvedValue(undefined);
     await panel.get(".prompt-composer textarea").setValue("local override");
-    await panel.get(".composer-submit").trigger("click");
+    await panel.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(promptAt).toHaveBeenLastCalledWith(
       "turn:u1",
@@ -653,14 +653,14 @@ describe("chat panel composer", () => {
       { provider: "xai", id: "grok-fast", name: "Grok Fast", reasoning: false },
     ];
 
-    await panel.get(".node-model-select").trigger("click");
+    await panel.get('[data-composer-menu-trigger="model"]').trigger("click");
     await flushPromises();
     (document.querySelector('[data-model-provider="xai"]') as HTMLElement).click();
     await flushPromises();
     (document.querySelector('[data-model-id="grok-fast"]') as HTMLElement).click();
     await flushPromises();
 
-    expect(panel.get('button[aria-label="Draft thinking level"]').text()).toContain("off");
+    expect(panel.get('button[data-composer-menu-trigger="thinking"]').text()).toContain("off");
     expect(session.userThinking).toBe("high");
     panel.unmount();
   });
@@ -679,7 +679,7 @@ describe("chat panel composer", () => {
     ];
     await flushPromises();
 
-    expect(panel.get(".node-model-select").text()).toContain("gpt-5.4");
+    expect(panel.get('[data-composer-menu-trigger="model"]').text()).toContain("gpt-5.4");
     expect(invoke).not.toHaveBeenCalledWith("settings.update", expect.anything());
     panel.unmount();
   });
@@ -696,7 +696,7 @@ describe("chat panel composer", () => {
       { provider: "xai", id: "grok-fast", name: "Grok Fast", reasoning: false },
     ];
 
-    await panel.get(".node-model-select").trigger("click");
+    await panel.get('[data-composer-menu-trigger="model"]').trigger("click");
     await flushPromises();
     (document.querySelector('[data-model-provider="xai"]') as HTMLElement).click();
     await flushPromises();

@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import { Spinner } from "@/components/ui/spinner";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+
+import { Alert } from "@/components/ui/alert";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import ActionHint from "@/components/ActionHint.vue";
+import { Input } from "@/components/ui/input";
 import { RefreshCw, Settings2 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { balanceQuery, type ProviderBalance } from "../../../shared/provider-balances";
 import { desktop } from "../../api";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import { useSettingsStore } from "../../stores/settings";
 
 const { t, locale } = useI18n();
@@ -116,112 +124,129 @@ onBeforeUnmount(() => {
         data-balance-refresh-all
         @click="load(true)"
       >
-        <RefreshCw :size="14" :class="{ spin: loading }" />{{
-          t(loading ? "settings.usage.refreshing" : "settings.usage.refresh")
-        }}
+        <Spinner data-icon="inline-start" v-if="loading" /><RefreshCw
+          data-icon="inline-start"
+          v-else
+          aria-hidden="true"
+        />{{ t(loading ? "settings.usage.refreshing" : "settings.usage.refresh") }}
       </Button>
     </header>
-    <p v-if="error" role="alert" class="balance-error">{{ error }}</p>
-    <p v-if="!loading && !cards.length && !error" class="balance-empty">{{ t("settings.usage.balancesEmpty") }}</p>
+    <Alert v-if="error" variant="destructive">{{ error }}</Alert>
+    <Empty v-if="!loading && !cards.length && !error" variant="plain" role="status"
+      ><EmptyDescription>{{ t("settings.usage.balancesEmpty") }}</EmptyDescription></Empty
+    >
     <div v-if="cards.length" class="balance-grid">
-      <article
+      <Card
         v-for="card in cards"
         :key="card.provider"
         class="balance-card"
         :data-balance-provider="card.provider"
         :aria-busy="busy.has(card.provider)"
       >
-        <header>
-          <strong>{{ card.name }}</strong><span class="balance-actions">
-            <Button
-              variant="ghost"
-              size="icon"
-              :title="t('settings.usage.balanceConfigure')"
-              :aria-label="t('settings.usage.balanceConfigure')"
-              :disabled="saving"
-              :data-balance-configure="card.provider"
-              @click="edit(card.provider)"
-              ><Settings2 :size="13"
-            /></Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              :disabled="loading || busy.has(card.provider)"
-              :title="t('settings.usage.refresh')"
-              :aria-label="t('settings.usage.refresh')"
-              :data-balance-refresh="card.provider"
-              @click="refreshCard(card.provider)"
-              ><RefreshCw :size="13" :class="{ spin: busy.has(card.provider) }"
-            /></Button>
-          </span>
-        </header>
-        <span class="balance-provider-id">{{ card.provider }}</span>
-        <div
-          v-for="entry in card.amounts"
-          :key="entry.currency"
-          class="balance-amount"
-          :class="{ depleted: entry.remaining <= 0 }"
-        >
-          {{ money(entry.currency, entry.remaining) }}
-        </div>
-        <p v-if="card.stale" class="balance-stale">{{ t("settings.usage.balanceStale") }}</p>
-        <p v-if="card.error" :class="card.error === 'unsupported' ? 'balance-empty' : 'balance-error'">
-          {{ t(`settings.usage.balanceErrors.${card.error}`) }}
-        </p>
-        <time v-if="card.updatedAt" :datetime="card.updatedAt">{{
-          t("settings.usage.balanceUpdated", { time: time(card.updatedAt) })
-        }}</time>
-      </article>
+        <CardHeader class="balance-title px-0"
+          ><CardTitle class="text-sm wrap-anywhere">{{ card.name }}</CardTitle
+          ><span class="balance-actions">
+            <ActionHint :label="t('settings.usage.balanceConfigure')"
+              ><Button
+                variant="ghost"
+                size="icon"
+                :disabled="saving"
+                :data-balance-configure="card.provider"
+                @click="edit(card.provider)"
+                ><Settings2 data-icon="inline-start" /></Button
+            ></ActionHint>
+            <ActionHint :label="t('settings.usage.refresh')"
+              ><Button
+                variant="ghost"
+                size="icon"
+                :disabled="loading || busy.has(card.provider)"
+                :data-balance-refresh="card.provider"
+                @click="refreshCard(card.provider)"
+                ><Spinner data-icon="inline-start" v-if="busy.has(card.provider)" /><RefreshCw
+                  data-icon="inline-start"
+                  v-else
+                  aria-hidden="true" /></Button
+            ></ActionHint>
+          </span> </CardHeader
+        ><CardContent class="grid gap-1 px-0"
+          ><span class="balance-provider-id">{{ card.provider }}</span>
+          <div
+            v-for="entry in card.amounts"
+            :key="entry.currency"
+            class="balance-amount"
+            :class="{ depleted: entry.remaining <= 0 }"
+          >
+            {{ money(entry.currency, entry.remaining) }}
+          </div>
+          <p v-if="card.stale" class="balance-stale">{{ t("settings.usage.balanceStale") }}</p>
+          <p v-if="card.error === 'unsupported'" class="balance-empty">
+            {{ t("settings.usage.balanceErrors.unsupported") }}
+          </p>
+          <Alert v-else-if="card.error" variant="destructive" role="status">{{
+            t(`settings.usage.balanceErrors.${card.error}`)
+          }}</Alert>
+          <time v-if="card.updatedAt" :datetime="card.updatedAt">{{
+            t("settings.usage.balanceUpdated", { time: time(card.updatedAt) })
+          }}</time>
+        </CardContent></Card
+      >
     </div>
     <form v-if="form" class="balance-form" data-balance-form @submit.prevent="save()">
       <h4>{{ t("settings.usage.balanceConfigure") }} · {{ form.provider }}</h4>
       <p>{{ t("settings.usage.balanceQueryHint") }}</p>
-      <label
-        >{{ t("settings.usage.balanceUrl")
-        }}<input
-          v-model="form.url"
-          type="url"
-          required
-          maxlength="2048"
-          placeholder="https://api.example.com/balance"
-          data-balance-url
-          :disabled="saving"
-      /></label>
-      <label
-        >{{ t("settings.usage.balancePath")
-        }}<input
-          v-model="form.path"
-          required
-          maxlength="200"
-          placeholder="data.balance"
-          data-balance-path
-          :disabled="saving"
-      /></label>
-      <div class="balance-form-row">
-        <label
-          >{{ t("settings.usage.balanceCurrency")
-          }}<input
-            v-model="form.currency"
+      <FieldGroup class="gap-3"
+        ><Field :data-disabled="saving" class="min-w-0 gap-1.5"
+          ><FieldLabel class="text-xs" for="usage-form-url">{{ t("settings.usage.balanceUrl") }}</FieldLabel
+          ><Input
+            id="usage-form-url"
+            v-model="form.url"
+            type="url"
             required
-            pattern="[A-Z]{3}"
-            maxlength="3"
-            placeholder="USD"
-            data-balance-currency
+            maxlength="2048"
+            placeholder="https://api.example.com/balance"
+            data-balance-url
             :disabled="saving"
-        /></label>
-        <label
-          >{{ t("settings.usage.balanceMultiplier")
-          }}<input
-            v-model.number="form.multiplier"
-            type="number"
+        /></Field>
+        <Field :data-disabled="saving" class="min-w-0 gap-1.5"
+          ><FieldLabel class="text-xs" for="usage-form-path">{{ t("settings.usage.balancePath") }}</FieldLabel
+          ><Input
+            id="usage-form-path"
+            v-model="form.path"
             required
-            step="any"
-            min="0.000000000001"
-            data-balance-multiplier
+            maxlength="200"
+            placeholder="data.balance"
+            data-balance-path
             :disabled="saving"
-        /></label>
-      </div>
-      <p v-if="formError" role="alert" class="balance-error">{{ formError }}</p>
+        /></Field>
+        <div class="balance-form-row">
+          <Field :data-disabled="saving" class="min-w-0 gap-1.5"
+            ><FieldLabel class="text-xs" for="usage-form-currency">{{ t("settings.usage.balanceCurrency") }}</FieldLabel
+            ><Input
+              id="usage-form-currency"
+              v-model="form.currency"
+              required
+              pattern="[A-Z]{3}"
+              maxlength="3"
+              placeholder="USD"
+              data-balance-currency
+              :disabled="saving"
+          /></Field>
+          <Field :data-disabled="saving" class="min-w-0 gap-1.5"
+            ><FieldLabel class="text-xs" for="usage-form-multiplier">{{
+              t("settings.usage.balanceMultiplier")
+            }}</FieldLabel
+            ><Input
+              id="usage-form-multiplier"
+              v-model.number="form.multiplier"
+              type="number"
+              required
+              step="any"
+              min="0.000000000001"
+              data-balance-multiplier
+              :disabled="saving"
+          /></Field>
+        </div> </FieldGroup
+      ><Alert variant="destructive" v-if="formError">{{ formError }}</Alert>
       <footer>
         <Button
           v-if="queries[form.provider]"
@@ -251,7 +276,7 @@ onBeforeUnmount(() => {
   padding: 16px;
 }
 .balance-head,
-.balance-card header {
+.balance-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -292,13 +317,6 @@ time {
   align-content: start;
   gap: 5px;
   padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-}
-.balance-card header strong {
-  font-size: 13px;
-  overflow-wrap: anywhere;
 }
 .balance-actions {
   display: flex;
@@ -314,11 +332,9 @@ time {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.balance-error,
 .depleted {
   color: var(--danger);
 }
-.balance-error,
 .balance-stale {
   font-size: var(--font-size-caption);
 }
@@ -331,21 +347,6 @@ time {
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: 10px;
-}
-.balance-form label {
-  display: grid;
-  gap: 5px;
-  font-size: 12px;
-}
-.balance-form input {
-  width: 100%;
-  min-width: 0;
-  min-height: 34px;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--text);
 }
 .balance-form-row {
   display: grid;

@@ -114,7 +114,7 @@ try {
     const textarea=document.querySelector('[data-pixie-card] textarea');
     textarea.value='Synthetic image history regression';
     textarea.dispatchEvent(new Event('input', { bubbles:true }));
-    document.querySelector('[data-pixie-card] .composer-submit').click();
+    document.querySelector('[data-pixie-card] [data-action=composer-submit]').click();
   })()`);
   await until(
     app.cdp,

@@ -40,7 +40,8 @@ export const en = {
     gitUnsaved: "Save your open files before switching branches",
     gitNoBranches: "No local branches yet",
     clean: "Working tree clean",
-    searchUrl: "Search or enter a URL",
+    searchUrl: "Enter a URL",
+    invalidUrl: "Enter a valid URL",
     noChanges: "No changes",
     edit: "Edit",
     preview: "Preview",
@@ -65,6 +66,7 @@ export const en = {
   palette: {
     title: "Commands",
     placeholder: "Type a command",
+    empty: "No matching commands",
     close: "Close",
   },
   command: {
@@ -131,7 +133,8 @@ export const zhCN: typeof en = {
     gitUnsaved: "请先保存编辑器中的文件，再切换分支",
     gitNoBranches: "暂无本地分支",
     clean: "工作区无更改",
-    searchUrl: "搜索或输入网址",
+    searchUrl: "输入网址",
+    invalidUrl: "请输入有效的网址",
     noChanges: "暂无更改",
     edit: "编辑",
     preview: "预览",
@@ -156,6 +159,7 @@ export const zhCN: typeof en = {
   palette: {
     title: "命令",
     placeholder: "输入命令",
+    empty: "没有匹配的命令",
     close: "关闭",
   },
   command: {

@@ -214,9 +214,8 @@ it("restores each branch's history page, expanded output and scroll position", a
     // Scrolling up to the top pages the next window in.
     root.scrollTop = 40;
     await wrapper.get(".branch-messages").trigger("scroll");
-    const details = wrapper.get("details.agent-process");
-    (details.element as HTMLDetailsElement).open = true;
-    await details.trigger("toggle");
+    const details = wrapper.get(".agent-process");
+    await details.get("[data-slot=collapsible-trigger]").trigger("click");
     root.scrollTop = 123;
     await wrapper.get(".branch-messages").trigger("scroll");
     await session.selectNode("turn:u98");
@@ -274,9 +273,8 @@ it("loads older turns and collapsed processes on demand without losing history",
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(0);
     expect(wrapper.findAll("markdown-renderer-stub")).toHaveLength(40);
     expect(cleanedOutputs).toBe(0);
-    const disclosure = wrapper.find("details.agent-process");
-    (disclosure.element as HTMLDetailsElement).open = true;
-    await disclosure.trigger("toggle");
+    const disclosure = wrapper.find(".agent-process");
+    await disclosure.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(1);
     expect(cleanedOutputs).toBe(1);
     // Other branches' snapshots must not collapse what the user is inspecting.
@@ -285,8 +283,7 @@ it("loads older turns and collapsed processes on demand without losing history",
     session.applySnapshot(next);
     await nextTick();
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(1);
-    (disclosure.element as HTMLDetailsElement).open = false;
-    await disclosure.trigger("toggle");
+    await disclosure.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(0);
     const beforePaging = cleanedOutputs;
     root.scrollTop = 40;
@@ -343,9 +340,8 @@ it("reuses expanded history during streaming and refreshes it when its content c
     });
     Object.defineProperty(scrolled, "clientHeight", { configurable: true, value: 500 });
     await settleWindow(wrapper, 40);
-    const details = wrapper.find("details.agent-process:not(.live)");
-    (details.element as HTMLDetailsElement).open = true;
-    await details.trigger("toggle");
+    const details = wrapper.find(".agent-process:not(.live)");
+    await details.get("[data-slot=collapsible-trigger]").trigger("click");
     await flushPromises();
     expect(cleaned).toBe(1);
     const messages = session.messageWindow(40).messages;
@@ -377,11 +373,9 @@ it("reuses expanded history during streaming and refreshes it when its content c
     await nextTick();
     expect(wrapper.get(".process-tool pre").text()).toBe("tool output\nchanged payload");
     expect(cleaned).toBe(2);
-    (details.element as HTMLDetailsElement).open = false;
-    await details.trigger("toggle");
+    await details.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.find(".process-tool pre").exists()).toBe(false);
-    (details.element as HTMLDetailsElement).open = true;
-    await details.trigger("toggle");
+    await details.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.get(".process-tool pre").text()).toContain("changed payload");
   } finally {
     spy.mockRestore();

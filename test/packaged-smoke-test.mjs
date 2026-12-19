@@ -115,11 +115,14 @@ try {
     // This smoke exercises the window, PTY, skills and search without those grants.
     await cdp.evaluate(`(() => {
       const dialog = document.querySelector('[data-extension-dialog]');
-      if (dialog?.textContent.includes('pi-computer-use needs macOS permissions'))
-        dialog.querySelector('.ui-dialog-close')?.click();
+      if (dialog?.textContent.includes('pi-computer-use needs macOS permissions')) {
+        const close = dialog.querySelector('[data-slot=dialog-close]');
+        if (!close) throw new Error('Permission dialog has no close control');
+        close.click();
+      }
     })()`);
     const ready = await cdp.evaluate(
-      "window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell'))",
+      "window.__pixTest?.state().loading === false && Boolean(document.querySelector('.shell')) && !document.querySelector('[data-extension-dialog]')?.textContent.includes('pi-computer-use needs macOS permissions')",
     );
     if (!ready) throw new Error(`Renderer is not ready\n${stderr}`);
   });
@@ -155,13 +158,29 @@ try {
     if (!(await cdp.evaluate("Boolean(document.querySelector('[data-action=add-tool-tab]'))")))
       throw new Error("Tool tab add button did not appear");
   });
+  await cdp.evaluate(`(() => {
+    const e = document.querySelector('[data-action=add-tool-tab]');
+    if (!e || e.matches(':disabled') || e.getAttribute('aria-disabled') === 'true') throw new Error('Required tool menu target unavailable');
+    const r = e.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) throw new Error('Required tool menu target has zero geometry');
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!hit || !(hit === e || e.contains(hit))) throw new Error('Required tool menu target not positively hit');
+    e.click();
+  })()`);
   await retry(async () => {
-    await cdp.evaluate("document.querySelector('[data-action=add-tool-tab]')?.click()");
     if (!(await cdp.evaluate("Boolean(document.querySelector('[data-tool-menu=terminal]'))")))
       throw new Error("Tool tab menu did not open");
   });
+  await cdp.evaluate(`(() => {
+    const e = document.querySelector('[data-tool-menu=terminal]');
+    if (!e || e.matches(':disabled') || e.getAttribute('aria-disabled') === 'true') throw new Error('Required tool menu target unavailable');
+    const r = e.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) throw new Error('Required tool menu target has zero geometry');
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!hit || !(hit === e || e.contains(hit))) throw new Error('Required tool menu target not positively hit');
+    e.click();
+  })()`);
   await retry(async () => {
-    await cdp.evaluate("document.querySelector('[data-tool-menu=terminal]')?.click()");
     if (!(await cdp.evaluate("Boolean(document.querySelector('.terminal-host .xterm-helper-textarea'))")))
       throw new Error(`node-pty terminal did not mount in the packaged app\n${stderr}`);
   });

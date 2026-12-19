@@ -1,4 +1,18 @@
 <script setup lang="ts">
+import { Field } from "@/components/ui/field";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
+import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import ActionHint from "@/components/ActionHint.vue";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { InputGroup, InputGroupInput, InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
+import { Input } from "@/components/ui/input";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -14,19 +28,17 @@ import {
   Terminal,
   X,
 } from "@lucide/vue";
+import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import {
+  DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuPortal,
-  DropdownMenuRoot,
   DropdownMenuTrigger,
-  SplitterGroup,
-  SplitterPanel,
-  SplitterResizeHandle,
-} from "reka-ui";
+} from "@/components/ui/dropdown-menu";
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import { copyText, desktop } from "../../api";
 import { useLayoutStore, type ContentTab } from "../../stores/layout";
 import { useNoticeStore } from "../../stores/notice";
@@ -115,7 +127,19 @@ watch(
   },
   { flush: "post" },
 );
-const launchUrl = ref(workspace.browserUrl);
+const address = ref(workspace.browserUrl);
+function resetAddress() {
+  address.value = workspace.browserUrl;
+}
+watch([() => workspace.browserUrl, () => workspace.activeTab, () => layout.contentSection], resetAddress);
+function submitAddress() {
+  try {
+    workspace.openBrowser(address.value);
+    resetAddress();
+  } catch {
+    notice.showNotice(t("tools.invalidUrl"), "error");
+  }
+}
 const fileQuery = ref("");
 const fileTreePanel = ref<{ collapse: () => void; expand: () => void }>();
 // reka emits a spurious expand when a collapsible panel first gains a size,
@@ -132,7 +156,7 @@ function fileTreeExpand() {
   fileTreeOpen.value = true;
 }
 const lineNumbers = ref<HTMLElement>();
-const fileEditor = ref<HTMLTextAreaElement>();
+const fileEditor = ref<InstanceType<typeof Textarea>>();
 const tools: { id: ContentTab; label: string; icon: unknown }[] = [
   { id: "files", label: "tools.files", icon: FolderTree },
   { id: "changes", label: "tools.changes", icon: GitBranch },
@@ -144,9 +168,28 @@ const tools: { id: ContentTab; label: string; icon: unknown }[] = [
 const panelTools = tools.filter((tool) => ["files", "terminal", "browser"].includes(tool.id));
 const toolById = (id: ContentTab) => tools.find((tool) => tool.id === id)!;
 const active = computed(() => workspace.active);
+const activeIndex = computed(() => workspace.tabs.findIndex((tab) => tab.id === active.value?.id));
+function activateWorkspaceTab(index: unknown) {
+  if (typeof index === "number" && workspace.tabs[index]) workspace.activeTab = workspace.tabs[index].id;
+}
 const workspaceSection = computed(() => ["browser", "changes"].includes(layout.contentSection));
 const fileTabs = computed(() => workspace.tabs.filter((tab) => tab.kind === "file"));
 const activeFile = computed(() => fileTabs.value.find((tab) => tab.id === workspace.activeTab) ?? fileTabs.value[0]);
+const activeToolTab = computed(() =>
+  layout.contentSection === "files" && activeFile.value
+    ? fileTabs.value.indexOf(activeFile.value)
+    : layout.contentSection,
+);
+function activateTab(value: string | number) {
+  if (value === activeToolTab.value) return;
+  const file = typeof value === "number" ? fileTabs.value[value] : undefined;
+  if (file) {
+    selectFile(file);
+    return;
+  }
+  const tool = layout.contentTabs.find((id) => id === value);
+  if (tool) layout.selectTool(tool);
+}
 const filteredFiles = computed(() => filterFileTree(workspace.files, fileQuery.value));
 const terminalProjectKey = computed(() => JSON.stringify(workspace.project ?? {}));
 watch(
@@ -221,7 +264,7 @@ watch(
       return;
     markdownEditing.value = true;
     await nextTick();
-    const editor = fileEditor.value;
+    const editor: HTMLTextAreaElement | undefined = fileEditor.value?.$el;
     if (!editor || activeFile.value !== tab || tab.line !== line || layout.contentSection !== "files") return;
     const lines = editor.value.split("\n");
     const index = Math.min(line, lines.length) - 1;
@@ -334,9 +377,9 @@ async function save(tab: WorkspaceTab) {
 </script>
 
 <template>
-  <section class="panel tool-panel">
+  <Tabs as="section" class="panel tool-panel gap-0" :model-value="activeToolTab" @update:model-value="activateTab">
     <header class="tool-tabs-bar">
-      <nav class="tool-tabs" role="tablist" :aria-label="t('tools.openTools')">
+      <TabsList as="nav" class="tool-tabs" variant="line" :aria-label="t('tools.openTools')">
         <template v-for="id in layout.contentTabs" :key="id">
           <div
             v-if="id === 'files' && !fileTabs.length"
@@ -344,132 +387,127 @@ async function save(tab: WorkspaceTab) {
             data-tool-tab="files"
             :class="{ active: layout.contentSection === 'files' }"
           >
-            <button
-              type="button"
-              class="tool-tab-main"
-              role="tab"
-              :aria-selected="layout.contentSection === 'files'"
-              @click="layout.selectTool('files')"
-            >
-              <FileText :size="14" />
+            <TabsTrigger class="tool-tab-main" value="files" @click="activateTab('files')">
+              <FileText data-icon="inline-start" aria-hidden="true" />
               <span>{{ t("tools.openFile") }}</span>
-            </button>
-            <button
+            </TabsTrigger>
+            <Button
+              variant="ghost"
+              size="icon-xs"
               type="button"
-              class="tool-tab-close"
+              class="tool-tab-close mr-1"
               :aria-label="t('tools.closeTab', { name: t('tools.openFile') })"
               @click="layout.closeTool('files')"
             >
-              <X :size="12" />
-            </button>
+              <X data-icon="inline-start" />
+            </Button>
           </div>
 
           <template v-else-if="id === 'files'">
             <div
-              v-for="tab in fileTabs"
+              v-for="(tab, index) in fileTabs"
               :key="tab.id"
               class="tool-tab file-tool-tab"
               data-tool-tab="files"
               :data-file-tab="tab.path"
               :class="{ active: layout.contentSection === 'files' && activeFile?.id === tab.id }"
             >
-              <button
-                type="button"
-                class="tool-tab-main"
-                role="tab"
-                :aria-selected="layout.contentSection === 'files' && activeFile?.id === tab.id"
-                @click="selectFile(tab)"
-              >
-                <FileText :size="14" />
+              <TabsTrigger class="tool-tab-main" :value="index" @click="activateTab(index)">
+                <FileText data-icon="inline-start" aria-hidden="true" />
                 <span>{{ tab.title }}</span>
-              </button>
-              <button
+              </TabsTrigger>
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 type="button"
-                class="tool-tab-close"
+                class="tool-tab-close mr-1"
                 :aria-label="t('tools.closeTab', { name: tab.title })"
                 @click="closeFile(tab.id)"
               >
-                <X :size="12" />
-              </button>
+                <X data-icon="inline-start" />
+              </Button>
             </div>
           </template>
 
           <div v-else class="tool-tab" :data-tool-tab="id" :class="{ active: layout.contentSection === id }">
-            <button
-              type="button"
-              class="tool-tab-main"
-              role="tab"
-              :aria-selected="layout.contentSection === id"
-              @click="layout.selectTool(id)"
-            >
-              <component :is="toolById(id).icon" :size="14" />
+            <TabsTrigger class="tool-tab-main" :value="id" @click="activateTab(id)">
+              <component :is="toolById(id).icon" data-icon="inline-start" aria-hidden="true" />
               <span>{{ t(toolById(id).label) }}</span>
-            </button>
-            <button
+            </TabsTrigger>
+            <Button
+              variant="ghost"
+              size="icon-xs"
               type="button"
-              class="tool-tab-close"
+              class="tool-tab-close mr-1"
               :aria-label="t('tools.closeTab', { name: t(toolById(id).label) })"
               @click="layout.closeTool(id)"
             >
-              <X :size="12" />
-            </button>
+              <X data-icon="inline-start" />
+            </Button>
           </div>
         </template>
-      </nav>
+      </TabsList>
 
-      <DropdownMenuRoot v-if="layout.contentTabs.length">
-        <DropdownMenuTrigger as-child>
-          <Button data-action="add-tool-tab" variant="ghost" size="icon" :title="t('tools.newToolTab')">
-            <Plus :size="17" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuPortal>
-          <DropdownMenuContent class="menu-content tool-menu-content" align="end" :side-offset="5">
+      <DropdownMenu v-if="layout.contentTabs.length">
+        <DropdownMenuTrigger as-child
+          ><ActionHint :label="t('tools.newToolTab')">
+            <Button data-action="add-tool-tab" variant="ghost" size="icon">
+              <Plus data-icon="inline-start" />
+            </Button> </ActionHint
+        ></DropdownMenuTrigger>
+        <DropdownMenuContent
+          data-tool-tab-menu
+          class="w-[230px] min-w-0 max-w-[calc(100vw-24px)]"
+          align="end"
+          :side-offset="5"
+          :collision-padding="12"
+        >
+          <DropdownMenuGroup>
             <DropdownMenuItem
               v-for="tool in panelTools"
               :key="tool.id"
-              class="menu-item tool-menu-item"
               :data-tool-menu="tool.id"
               @select="layout.openTool(tool.id)"
             >
-              <component :is="tool.icon" :size="16" />
+              <component :is="tool.icon" />
               <span>{{ t(tool.label) }}</span>
             </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenuPortal>
-      </DropdownMenuRoot>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </header>
 
-    <TerminalView
-      v-if="layout.contentTabs.includes('terminal')"
-      v-show="layout.contentSection === 'terminal'"
-      :active="layout.contentSection === 'terminal'"
-      :project-key="terminalProjectKey"
-      :connected="terminalConnected"
-    />
+    <TabsContent v-if="layout.contentTabs.includes('terminal')" value="terminal" class="contents" force-mount>
+      <TerminalView
+        v-show="layout.contentSection === 'terminal'"
+        :active="layout.contentSection === 'terminal'"
+        :project-key="terminalProjectKey"
+        :connected="terminalConnected"
+      />
+    </TabsContent>
 
     <div v-if="layout.contentSection === 'home'" class="tool-home">
-      <button
+      <Button
+        variant="outline"
+        class="h-auto min-h-12 justify-start gap-3"
         v-for="tool in panelTools"
         :key="tool.id"
         type="button"
         :data-tool-section="tool.id"
         @click="layout.openTool(tool.id)"
       >
-        <component :is="tool.icon" :size="17" />
+        <component data-icon="inline-start" :is="tool.icon" />
         <span>{{ t(tool.label) }}</span>
-        <ChevronRight :size="15" />
-      </button>
+        <ChevronRight data-icon="inline-end" class="ml-auto" />
+      </Button>
     </div>
 
-    <template v-else-if="layout.contentSection === 'terminal'" />
-
-    <pre v-else-if="layout.contentSection === 'output'" class="log-view full-tool">{{
+    <TabsContent as="pre" value="output" v-else-if="layout.contentSection === 'output'" class="log-view full-tool">{{
       workspace.utilityOutput || t("tools.noOutput")
-    }}</pre>
-    <pre v-else-if="layout.contentSection === 'events'" class="log-view full-tool">{{
+    }}</TabsContent>
+    <TabsContent as="pre" value="events" v-else-if="layout.contentSection === 'events'" class="log-view full-tool">{{
       workspace.events.join("\n") || t("tools.noEvents")
-    }}</pre>
+    }}</TabsContent>
 
     <template v-else-if="layout.contentSection === 'files'">
       <!-- The tree's bounds are percents frozen at the group's settled width:
@@ -483,8 +521,8 @@ async function save(tab: WorkspaceTab) {
            point); the button restores the pre-collapse width. No auto-save-
            id: the tree always opens at the default width, or in a narrow
            panel with the room the editor's toolbar leaves it. -->
-      <SplitterGroup ref="fileGroup" id="pix-file-workspace" direction="horizontal" class="file-workspace">
-        <SplitterPanel
+      <ResizablePanelGroup ref="fileGroup" id="pix-file-workspace" direction="horizontal" class="file-workspace">
+        <ResizablePanel
           v-if="filesMeasured"
           ref="fileTreePanel"
           id="file-tree-panel"
@@ -500,7 +538,7 @@ async function save(tab: WorkspaceTab) {
           <aside v-if="fileTreeOpen" class="file-explorer">
             <div class="file-filter">
               <Search :size="14" />
-              <input
+              <Input
                 v-model="fileQuery"
                 type="search"
                 :placeholder="t('tools.filterFiles')"
@@ -523,46 +561,59 @@ async function save(tab: WorkspaceTab) {
                 @open-with-app="openTreeWithApp"
                 @menu-open="treeMenuOpened"
               />
-              <p v-if="fileQuery && !filteredFiles.length" class="empty-copy">{{ t("tools.noMatchingFiles") }}</p>
+              <Empty v-if="fileQuery && !filteredFiles.length" variant="plain" role="status"
+                ><EmptyDescription>{{ t("tools.noMatchingFiles") }}</EmptyDescription></Empty
+              >
             </div>
           </aside>
-        </SplitterPanel>
+        </ResizablePanel>
 
         <!-- Gated with the tree: a handle without both panels makes reka's
              drag assert, and dragging before the group settles can
              only misresize anyway. Stays mounted once the tree is collapsed —
              the handle is what drags a collapsed tree back out. -->
-        <SplitterResizeHandle
+        <ResizableHandle
           v-if="filesMeasured"
           class="resize-handle file-resize-handle"
           :class="{ 'is-collapsed': !fileTreeOpen }"
           :aria-label="t('tools.resizeTree')"
         />
 
-        <SplitterPanel id="file-editor-panel" :order="2" :min-size="fileEditorMin">
-          <main class="file-main">
+        <ResizablePanel id="file-editor-panel" :order="2" :min-size="fileEditorMin">
+          <TabsContent :key="activeToolTab" :value="activeToolTab" as="main" class="file-main">
             <header class="file-toolbar">
-              <nav class="file-breadcrumb" :aria-label="t('tools.filePath')">
-                <span>{{ workspace.project?.name ?? workspace.project?.path }}</span>
-                <template v-for="(part, index) in breadcrumb" :key="`${index}:${part}`">
-                  <ChevronRight :size="12" />
-                  <strong>{{ part }}</strong>
-                </template>
-              </nav>
+              <Breadcrumb class="file-breadcrumb min-w-0" :aria-label="t('tools.filePath')">
+                <BreadcrumbList class="flex-nowrap gap-1"
+                  ><BreadcrumbItem class="min-w-0"
+                    ><span class="truncate">{{
+                      workspace.project?.name ?? workspace.project?.path
+                    }}</span></BreadcrumbItem
+                  >
+                  <template v-for="(part, index) in breadcrumb" :key="`${index}:${part}`">
+                    <BreadcrumbSeparator /><BreadcrumbItem class="min-w-0"
+                      ><BreadcrumbPage v-if="index === breadcrumb.length - 1" class="truncate">{{
+                        part
+                      }}</BreadcrumbPage
+                      ><span class="truncate" v-else>{{ part }}</span></BreadcrumbItem
+                    >
+                  </template></BreadcrumbList
+                ></Breadcrumb
+              >
               <div class="file-toolbar-actions">
-                <Button variant="ghost" size="icon" :title="t('tools.refreshFiles')" @click="workspace.loadFiles()">
-                  <RefreshCw :size="14" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  :title="fileTreeOpen ? t('tools.hideTree') : t('tools.showTree')"
-                  :aria-pressed="fileTreeOpen"
-                  data-action="toggle-file-tree"
-                  @click="toggleFileTree"
-                >
-                  <PanelLeft :size="16" />
-                </Button>
+                <ActionHint :label="t('tools.refreshFiles')"
+                  ><Button variant="ghost" size="icon" @click="workspace.loadFiles()">
+                    <RefreshCw data-icon="inline-start" /> </Button
+                ></ActionHint>
+                <ActionHint :label="fileTreeOpen ? t('tools.hideTree') : t('tools.showTree')"
+                  ><Button
+                    variant="ghost"
+                    size="icon"
+                    :aria-pressed="fileTreeOpen"
+                    data-action="toggle-file-tree"
+                    @click="toggleFileTree"
+                  >
+                    <PanelLeft data-icon="inline-start" /> </Button
+                ></ActionHint>
                 <Button
                   v-if="isMarkdown && (!activeFile?.document?.readonly || markdownEditing)"
                   size="sm"
@@ -580,16 +631,16 @@ async function save(tab: WorkspaceTab) {
               </div>
             </header>
 
-            <div v-if="!activeFile" class="file-empty">
-              <FolderOpen :size="28" />
-              <strong>{{ t("tools.openFile") }}</strong>
-              <span>{{ t("tools.selectFile") }}</span>
-            </div>
+            <Empty v-if="!activeFile" variant="plain" class="file-empty flex-1 gap-2"
+              ><EmptyMedia aria-hidden="true"><FolderOpen :size="28" /></EmptyMedia
+              ><EmptyTitle>{{ t("tools.openFile") }}</EmptyTitle>
+              <EmptyDescription>{{ t("tools.selectFile") }}</EmptyDescription>
+            </Empty>
 
-            <div v-else-if="tooLarge" class="file-empty" data-file-too-large>
-              <FileText :size="28" />
-              <strong>{{ t("tools.fileTooLarge") }}</strong>
-            </div>
+            <Empty v-else-if="tooLarge" variant="plain" class="file-empty flex-1 gap-2" data-file-too-large
+              ><EmptyMedia aria-hidden="true"><FileText :size="28" /></EmptyMedia
+              ><EmptyTitle>{{ t("tools.fileTooLarge") }}</EmptyTitle>
+            </Empty>
 
             <PdfView v-else-if="isPdf" class="full-tool" :data-url="activeFile?.document?.dataUrl ?? ''" />
 
@@ -607,29 +658,36 @@ async function save(tab: WorkspaceTab) {
 
             <div v-else-if="activeFile.document" class="code-editor">
               <pre ref="lineNumbers" aria-hidden="true">{{ gutter }}</pre>
-              <textarea
+              <Textarea
                 ref="fileEditor"
-                class="file-editor"
+                class="file-editor field-sizing-fixed"
                 :readonly="activeFile.document.readonly"
-                :value="activeFile.document.content"
+                :model-value="activeFile.document.content"
                 :aria-label="t('tools.editFile', { name: activeFile.title })"
                 @input="editorInput"
                 @scroll="editorScroll"
               />
             </div>
-          </main>
-        </SplitterPanel>
-      </SplitterGroup>
+          </TabsContent>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </template>
 
-    <template v-else>
+    <TabsContent
+      v-else-if="workspaceSection"
+      :key="layout.contentSection"
+      :value="layout.contentSection"
+      class="contents"
+    >
       <div
         v-if="active?.kind !== 'turn-change' && (layout.contentSection !== 'browser' || active?.kind !== 'browser')"
         class="tool-explorer"
         :class="{ expanded: !workspace.tabs.length }"
       >
         <template v-if="layout.contentSection === 'changes'">
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             v-for="change in workspace.git.changes"
             :key="change.path"
             type="button"
@@ -637,36 +695,63 @@ async function save(tab: WorkspaceTab) {
             @click="workspace.openChange(change.path)"
           >
             <b>{{ change.status }}</b><span>{{ change.path }}</span>
-          </button>
-          <p v-if="!workspace.git.available" class="empty-copy">{{ t("tools.gitUnavailable") }}</p>
-          <p v-else-if="!workspace.git.changes.length" class="empty-copy">{{ t("tools.clean") }}</p>
+          </Button>
+          <Empty v-if="!workspace.git.available" variant="plain" role="status"
+            ><EmptyDescription>{{ t("tools.gitUnavailable") }}</EmptyDescription></Empty
+          >
+          <Empty v-else-if="!workspace.git.changes.length" variant="plain" role="status"
+            ><EmptyDescription>{{ t("tools.clean") }}</EmptyDescription></Empty
+          >
         </template>
 
-        <form v-else class="browser-launch" @submit.prevent="workspace.openBrowser(launchUrl)">
-          <input v-model="launchUrl" :placeholder="t('tools.searchUrl')" />
-          <Button type="submit" size="sm">{{ t("common.open") }}</Button>
-          <nav>
-            <button type="button" @click="workspace.openBrowser('https://pi.dev')">pi.dev</button>
-            <button type="button" @click="workspace.openBrowser('https://github.com')">GitHub</button>
+        <form v-else class="browser-launch flex flex-col gap-2 p-3" @submit.prevent="submitAddress">
+          <Field orientation="horizontal">
+            <Input
+              v-model="address"
+              @keydown.esc.stop.prevent="resetAddress"
+              :aria-label="t('tools.searchUrl')"
+              :placeholder="t('tools.searchUrl')"
+            />
+            <Button type="submit" size="sm">{{ t("common.open") }}</Button></Field
+          >
+          <nav class="flex gap-1.5">
+            <Button variant="outline" size="xs" type="button" @click="workspace.openBrowser('https://pi.dev')"
+              >pi.dev</Button
+            >
+            <Button variant="outline" size="xs" type="button" @click="workspace.openBrowser('https://github.com')"
+              >GitHub</Button
+            >
           </nav>
         </form>
       </div>
 
-      <div v-if="workspaceSection && workspace.tabs.length" class="content-workspace">
-        <nav class="workspace-tabs">
-          <button
-            v-for="tab in workspace.tabs"
+      <Tabs
+        v-if="workspace.tabs.length"
+        class="min-h-0 flex-1 gap-0"
+        :model-value="activeIndex"
+        @update:model-value="activateWorkspaceTab"
+      >
+        <TabsList as="nav" class="workspace-tabs tool-tabs" variant="line" :aria-label="t('tools.openTools')">
+          <div
+            v-for="(tab, index) in workspace.tabs"
             :key="tab.id"
-            type="button"
-            :class="{ active: workspace.activeTab === tab.id }"
-            @click="workspace.activeTab = tab.id"
+            class="tool-tab"
+            :class="{ active: index === activeIndex }"
           >
-            <span>{{ tab.title }}</span>
-            <X :size="13" @click.stop="workspace.closeTab(tab.id)" />
-          </button>
-        </nav>
-
-        <div v-if="active" class="workspace-view">
+            <TabsTrigger class="tool-tab-main" :value="index" @click="activateWorkspaceTab(index)"
+              ><span>{{ tab.title }}</span></TabsTrigger
+            >
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              type="button"
+              class="tool-tab-close mr-1"
+              :aria-label="t('tools.closeTab', { name: tab.title })"
+              @click="workspace.closeTab(tab.id)"
+              ><X data-icon="inline-start"
+            /></Button></div
+        ></TabsList>
+        <TabsContent v-if="active" :key="active.id" :value="activeIndex" class="workspace-view">
           <template v-if="active.kind === 'file' && active.document">
             <div class="editor-header">
               <span>{{ active.path }}</span>
@@ -679,14 +764,14 @@ async function save(tab: WorkspaceTab) {
               >
               <Button size="sm" @click="save(active)">{{ t("common.save") }}</Button>
             </div>
-            <div
+            <Empty
               v-if="active.document.truncated && !active.document.dataUrl && !active.document.content"
-              class="file-empty"
+              variant="plain"
+              class="file-empty flex-1 gap-2"
               data-file-too-large
-            >
-              <FileText :size="28" />
-              <strong>{{ t("tools.fileTooLarge") }}</strong>
-            </div>
+              ><EmptyMedia aria-hidden="true"><FileText :size="28" /></EmptyMedia
+              ><EmptyTitle>{{ t("tools.fileTooLarge") }}</EmptyTitle>
+            </Empty>
             <PdfView
               v-else-if="active.document.language === 'pdf'"
               class="full-tool"
@@ -699,11 +784,12 @@ async function save(tab: WorkspaceTab) {
             >
               <MarkdownRenderer :content="active.document.content" :custom-id="active.id" />
             </div>
-            <textarea
+            <Textarea
               v-else
-              class="file-editor"
+              class="file-editor field-sizing-fixed"
+              :aria-label="t('tools.editFile', { name: active.title })"
               :readonly="active.document.readonly"
-              :value="active.document.content"
+              :model-value="active.document.content"
               @input="editorInput"
             />
           </template>
@@ -712,25 +798,37 @@ async function save(tab: WorkspaceTab) {
           }}</pre>
           <FileDiff v-else-if="active.kind === 'turn-change'" :patch="active.patch ?? ''" />
           <template v-else-if="active.kind === 'browser'">
-            <form class="browser-bar" @submit.prevent="workspace.openBrowser(active.url)">
-              <input :value="active.url" @input="active.url = ($event.target as HTMLInputElement).value" />
-              <Button type="submit" size="sm">{{ t("common.go") }}</Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                :disabled="!active.url"
-                @click="active.url && desktop.invoke('app.openExternal', { url: active.url })"
-              >
-                <ArrowUpRight :size="15" />
-              </Button>
+            <form class="browser-bar shrink-0 border-b p-1" @submit.prevent="submitAddress">
+              <Field orientation="horizontal" class="gap-1">
+                <InputGroup class="h-control-sm">
+                  <InputGroupInput
+                    v-model="address"
+                    :aria-label="t('tools.searchUrl')"
+                    class="h-full text-xs"
+                    @keydown.esc.stop.prevent="resetAddress"
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton type="submit">{{ t("common.go") }}</InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+                <ActionHint :label="t('tools.openExternally')">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    :disabled="!active.url"
+                    @click="active.url && desktop.invoke('app.openExternal', { url: active.url })"
+                  >
+                    <ArrowUpRight data-icon="inline-start" />
+                  </Button>
+                </ActionHint>
+              </Field>
             </form>
             <webview class="browser-frame" :src="active.url" partition="persist:pix-browser" />
-          </template>
-        </div>
-      </div>
-    </template>
-  </section>
+          </template> </TabsContent
+      ></Tabs>
+    </TabsContent>
+  </Tabs>
 </template>
 
 <style scoped>
@@ -755,6 +853,8 @@ async function save(tab: WorkspaceTab) {
   background: var(--surface);
 }
 .tool-tabs {
+  justify-content: flex-start;
+  padding: 0;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -776,15 +876,17 @@ async function save(tab: WorkspaceTab) {
   border-radius: 8px;
   color: var(--muted);
 }
-.tool-tab:hover {
-  background: var(--muted-surface);
-  color: var(--text);
-}
+.tool-tab:hover,
 .tool-tab.active {
   background: var(--muted-surface);
   color: var(--text);
 }
+.tool-tab-main::after {
+  display: none;
+}
 .tool-tab-main {
+  color: inherit;
+  justify-content: flex-start;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -801,19 +903,6 @@ async function save(tab: WorkspaceTab) {
   font-size: var(--font-size-caption);
   font-weight: 600;
 }
-.tool-tab-close {
-  display: grid;
-  place-items: center;
-  flex: 0 0 25px;
-  height: 25px;
-  margin-right: 3px;
-  border-radius: 6px;
-  color: var(--faint);
-}
-.tool-tab-close:hover {
-  background: color-mix(in srgb, var(--border-strong) 45%, transparent);
-  color: var(--text);
-}
 .tool-home {
   display: grid;
   align-content: center;
@@ -821,35 +910,6 @@ async function save(tab: WorkspaceTab) {
   flex: 1;
   width: min(320px, calc(100% - 32px));
   margin: auto;
-}
-.tool-home > button {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 18px;
-  align-items: center;
-  min-height: 48px;
-  padding: 0 13px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--muted-surface);
-  color: var(--text);
-  text-align: left;
-  transition:
-    transform 150ms ease,
-    border-color 150ms ease,
-    background 150ms ease;
-}
-.tool-home > button:hover {
-  border-color: var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-  transform: translateX(-3px);
-}
-.tool-home > button span {
-  font-weight: 600;
-}
-.tool-home > button > :last-child {
-  justify-self: end;
-  color: var(--text);
 }
 .file-workspace {
   display: flex;
@@ -877,24 +937,6 @@ async function save(tab: WorkspaceTab) {
   flex: 0 0 39px;
   padding: 0 7px 0 12px;
   border-bottom: 1px solid var(--border);
-}
-.file-breadcrumb {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 3px;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-}
-.file-breadcrumb span,
-.file-breadcrumb strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file-breadcrumb strong {
-  color: var(--muted);
-  font-weight: 600;
 }
 .file-toolbar-actions {
   display: flex;
@@ -950,22 +992,6 @@ async function save(tab: WorkspaceTab) {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--ring);
 }
-.file-empty {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 8px;
-  flex: 1;
-  color: var(--faint);
-  text-align: center;
-}
-.file-empty strong {
-  color: var(--text);
-  font-size: var(--font-size-ui);
-}
-.file-empty span {
-  font-size: var(--font-size-caption);
-}
 .image-preview {
   display: grid;
   place-items: center;
@@ -991,7 +1017,7 @@ async function save(tab: WorkspaceTab) {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  box-shadow: 0 8px 30px rgb(15 30 26 / 14%);
+  box-shadow: var(--shadow);
 }
 .file-markdown {
   flex: 1;
@@ -1055,65 +1081,12 @@ async function save(tab: WorkspaceTab) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.browser-launch {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 7px;
-  padding: 12px;
-}
-.browser-launch input {
-  min-width: 0;
-  height: 34px;
-  padding: 0 9px;
-}
-.browser-launch nav {
-  display: flex;
-  gap: 6px;
-  grid-column: 1 / -1;
-}
-.browser-launch nav button {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-}
-.content-workspace {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  flex-direction: column;
-}
 .workspace-tabs {
-  display: flex;
-  flex: 0 0 37px;
-  overflow-x: auto;
+  width: 100%;
+  flex: 0 0 40px;
+  padding-inline: 7px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
-}
-.workspace-tabs button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 92px;
-  max-width: 160px;
-  padding: 0 8px 0 10px;
-  border-right: 1px solid var(--border);
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-}
-.workspace-tabs button span {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workspace-tabs button.active {
-  background: var(--tool-surface);
-  color: var(--text);
-  box-shadow: inset 0 -2px var(--accent);
 }
 .workspace-view {
   display: flex;
@@ -1164,30 +1137,11 @@ async function save(tab: WorkspaceTab) {
   color: var(--muted);
   font: var(--font-size-code)/var(--line-height-code) var(--font-mono);
 }
-.browser-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 5px;
-  flex: 0 0 39px;
-  padding: 4px 5px;
-  border-bottom: 1px solid var(--border);
-}
-.browser-bar input {
-  min-width: 0;
-  padding: 0 8px;
-  font-size: var(--font-size-caption);
-}
 .browser-frame {
   flex: 1;
   width: 100%;
   min-height: 0;
   border: 0;
   background: white;
-}
-.tool-menu-item {
-  min-height: 40px;
-}
-.tool-menu-item kbd {
-  margin-left: auto;
 }
 </style>

@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Minus, Plus } from "@lucide/vue";
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -130,32 +133,38 @@ onBeforeUnmount(() => {
 <template>
   <div class="pdf-view" data-pdf-view>
     <div class="pdf-toolbar">
-      <Button
-        variant="ghost"
-        size="icon"
-        :title="t('tools.pdfZoomOut')"
-        :disabled="zoom <= 0.25"
-        data-action="pdf-zoom-out"
-        @click="clampZoom(zoom - 0.25)"
-      >
-        <Minus :size="14" />
-      </Button>
+      <ActionHint :label="t('tools.pdfZoomOut')"
+        ><Button
+          variant="ghost"
+          size="icon"
+          :disabled="zoom <= 0.25"
+          data-action="pdf-zoom-out"
+          @click="clampZoom(zoom - 0.25)"
+        >
+          <Minus data-icon="inline-start" /> </Button
+      ></ActionHint>
       <span class="pdf-zoom-level">{{ Math.round(zoom * 100) }}%</span>
-      <Button
-        variant="ghost"
-        size="icon"
-        :title="t('tools.pdfZoomIn')"
-        :disabled="zoom >= 3"
-        data-action="pdf-zoom-in"
-        @click="clampZoom(zoom + 0.25)"
-      >
-        <Plus :size="14" />
-      </Button>
+      <ActionHint :label="t('tools.pdfZoomIn')"
+        ><Button
+          variant="ghost"
+          size="icon"
+          :disabled="zoom >= 3"
+          data-action="pdf-zoom-in"
+          @click="clampZoom(zoom + 0.25)"
+        >
+          <Plus data-icon="inline-start" /> </Button
+      ></ActionHint>
       <span v-if="pageCount" class="pdf-page-count">{{ t("tools.pdfPages", { count: pageCount }) }}</span>
     </div>
     <div class="pdf-pages">
-      <p v-if="failed" class="empty-copy">{{ t("tools.pdfFailed") }}</p>
-      <p v-else-if="loading && !pages.length" class="empty-copy">{{ t("tools.pdfLoading") }}</p>
+      <Alert v-if="failed" variant="destructive">{{ t("tools.pdfFailed") }}</Alert>
+      <p
+        v-else-if="loading && !pages.length"
+        role="status"
+        class="flex items-center justify-center gap-2 p-3 text-muted-foreground"
+      >
+        <Spinner />{{ t("tools.pdfLoading") }}
+      </p>
       <!-- Canvas host is written imperatively by the pages watcher; Vue only
            owns the empty element, so patches never collide with canvases. -->
       <div ref="pagesEl" class="pdf-canvas-stack"></div>
@@ -207,7 +216,7 @@ onBeforeUnmount(() => {
   gap: 16px;
 }
 .pdf-pages canvas {
-  box-shadow: 0 8px 30px rgb(15 30 26 / 14%);
+  box-shadow: var(--shadow);
   background: white;
 }
 </style>

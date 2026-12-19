@@ -250,7 +250,7 @@ describe("keyboard shortcuts settings", () => {
     await flushPromises();
     expect(shortcutBindings("navigator", useSettingsStore().settings?.app.keyboardShortcuts)).toEqual(["Mod+b"]);
     expect(wrapper.text()).toContain("Disk full");
-    await wrapper.get("aside > button").trigger("click");
+    await wrapper.get(".settings-back").trigger("click");
     await flushPromises();
     expect(layout.screen).toBe("settings");
     await dom("[data-shortcut-save-leave]").trigger("click");

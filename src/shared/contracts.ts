@@ -586,7 +586,11 @@ export const desktopRoutes = {
   })),
   "memory.indexes": remoteRoute<undefined, ProjectMemoryIndex[]>()("forward", "localProject", empty),
   "memory.read": remoteRoute<PixieReadInput, PixieReadResult>()("forward", "localProject", pixieReadInput),
-  "pixie.clearHistory": route<undefined, SessionSnapshot | { cancelled: true }>()("desktop", "app", empty),
+  "pixie.clearHistory": route<{ confirmed?: boolean } | undefined, SessionSnapshot | { cancelled: true }>()(
+    "desktop",
+    "app",
+    (v) => (v.confirmed === true ? { confirmed: true } : {}),
+  ),
   "pixie.delete": route<{ path: string; confirmed?: boolean }, { snapshot?: SessionSnapshot } | { cancelled: true }>()(
     "desktop",
     "app",

@@ -87,7 +87,12 @@ describe("PromptComposer slash menu", () => {
     const run = vi.fn().mockResolvedValue(undefined);
     const wrapper = mountComposer(run);
     await type(wrapper, "/mod");
-    expect(menu()).not.toBeNull();
+    const editor = wrapper.get("textarea");
+    expect(editor.attributes("aria-label")).toBeTruthy();
+    const list = menu()!.querySelector('[role="listbox"]')!;
+    expect(editor.attributes("aria-controls")).toBe(list.id);
+    expect(editor.attributes("aria-activedescendant")).toBe(menuItems()[0]!.id);
+    expect(menuItems()[0]!.tabIndex).toBe(-1);
     const names = menuItems().map((item) => item.textContent ?? "");
     expect(names.join("\n")).toContain("/model");
     expect(names.join("\n")).not.toContain("/compact");
@@ -146,7 +151,7 @@ describe("PromptComposer slash menu", () => {
     const run = vi.fn().mockResolvedValue(undefined);
     const wrapper = mountComposer(run);
     await type(wrapper, "/session ");
-    await wrapper.find(".composer-submit").trigger("click");
+    await wrapper.find("[data-action=composer-submit]").trigger("click");
     expect(run).toHaveBeenCalledWith("session");
     expect(wrapper.props("onSubmit")).not.toHaveBeenCalled();
     expect(wrapper.find("textarea").element.value).toBe("");
@@ -178,6 +183,8 @@ describe("PromptComposer slash menu", () => {
     await type(wrapper, "/");
     await wrapper.find("textarea").trigger("keydown", { key: "Escape" });
     expect(menu()).toBeNull();
+    expect(wrapper.get("textarea").attributes("aria-controls")).toBeUndefined();
+    expect(wrapper.get("textarea").attributes("aria-activedescendant")).toBeUndefined();
 
     await type(wrapper, "/m");
     expect(menu()).not.toBeNull();

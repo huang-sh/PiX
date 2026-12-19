@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import ActionHint from "@/components/ActionHint.vue";
 import { Check, Copy, CircleAlert } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { copyText } from "../api";
+import { Button } from "@/components/ui/button";
 
 const props = defineProps<{ text: string }>();
 const { t } = useI18n();
@@ -29,44 +31,24 @@ async function copy() {
 }
 
 onBeforeUnmount(() => clearTimeout(reset));
+defineOptions({ inheritAttrs: false });
 </script>
 
 <template>
-  <button
-    class="copy-button"
-    type="button"
-    :disabled="!text || busy"
-    :title="label"
-    :aria-label="label"
-    @click.stop="copy"
+  <ActionHint :label="label"
+    ><Button
+      v-bind="$attrs"
+      variant="ghost"
+      size="icon"
+      class="copy-button relative size-[28px] p-0 align-middle disabled:pointer-events-auto"
+      type="button"
+      :disabled="!text || busy"
+      @click.stop="copy"
+    >
+      <Check data-icon="inline-start" v-if="status === 'copied'" />
+      <CircleAlert data-icon="inline-start" v-else-if="status === 'copyFailed'" />
+      <Copy data-icon="inline-start" v-else />
+      <span class="sr-only" role="status">{{ status === "copy" ? "" : label }}</span>
+    </Button></ActionHint
   >
-    <Check v-if="status === 'copied'" :size="14" />
-    <CircleAlert v-else-if="status === 'copyFailed'" :size="14" />
-    <Copy v-else :size="14" />
-    <span class="sr-only" role="status">{{ status === "copy" ? "" : label }}</span>
-  </button>
 </template>
-
-<style scoped>
-/* Keep the absolutely positioned live status inside this button, including in collapsed panels. */
-.copy-button {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  color: var(--muted);
-  vertical-align: middle;
-}
-.copy-button:hover:not(:disabled) {
-  background: var(--muted-surface);
-  color: var(--text);
-}
-.copy-button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-</style>

@@ -1,13 +1,22 @@
 <script setup lang="ts">
+import { FieldSet, FieldLegend } from "@/components/ui/field";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { Label } from "@/components/ui/label";
+import SettingField from "./SettingField.vue";
+import { Checkbox, CheckboxGroup } from "@/components/ui/checkbox";
+import { Alert } from "@/components/ui/alert";
+
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { CUSTOM_MODEL_APIS, type CustomModelInput, type DiscoveredModel } from "../../../shared/types";
 import { useSessionStore } from "../../stores/session";
-import Button from "../../components/ui/Button.vue";
-import Dialog from "../../components/ui/Dialog.vue";
-import SearchField from "../../components/ui/SearchField.vue";
-import SelectField from "../../components/ui/SelectField.vue";
-import Switch from "../../components/ui/Switch.vue";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import SearchField from "../../components/SearchField.vue";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 
 const props = defineProps<{ model?: CustomModelInput }>();
 const emit = defineEmits<{ saved: [provider: string, modelId: string]; cancel: [] }>();
@@ -135,164 +144,208 @@ async function save() {
 
 <template>
   <!-- The dialog is the form, so Enter in any field saves and the footer's button submits. -->
-  <Dialog
-    as="form"
-    size="lg"
-    data-custom-model-form
-    :aria-busy="working"
-    :title="t(props.model ? 'settings.editCustomModel' : 'settings.addCustomModel')"
-    :busy="working"
-    @submit.prevent="save"
-    @cancel="emit('cancel')"
-  >
-    <fieldset :disabled="working" class="custom-model-fields model-options">
-      <template v-for="field in fields" :key="field.key">
-        <label v-if="field.key !== 'name' || props.model || modelsToAdd.length <= 1" class="setting-row"
-          ><span
-            ><strong>{{
-              t(`settings.${field.key === "modelId" && !props.model ? "customModelIds" : field.label}`)
-            }}</strong
-            ><small v-if="field.key === 'provider'">{{ t("settings.customProviderHint") }}</small
-            ><small v-if="field.key === 'modelId'">{{
-              t(props.model ? "settings.customIdentityHint" : "settings.customModelIdsHint")
-            }}</small></span
-          ><textarea
-            v-if="field.key === 'modelId' && !props.model"
-            v-model="draft.modelId"
-            name="modelId"
-            rows="3"
-            :placeholder="field.placeholder" /><input
-            v-else
-            v-model="draft[field.key]"
-            :readonly="!!props.model && (field.key === 'provider' || field.key === 'modelId')"
-            :name="field.key"
-            :type="field.type"
-            :required="field.required"
-            :placeholder="field.placeholder"
-        /></label>
-      </template>
-      <label class="setting-row"
-        ><span
-          ><strong>{{ t("settings.customApi") }}</strong></span
-        ><SelectField v-model="draft.api" name="api"
-          ><option v-for="api in CUSTOM_MODEL_APIS" :key="api" :value="api">{{ api }}</option></SelectField
-        ></label
-      >
-      <label class="setting-row"
-        ><span
-          ><strong>{{ t("settings.customKeyless") }}</strong
-          ><small>{{ t("settings.customKeylessHint") }}</small></span
-        ><Switch v-model="keyless" name="keyless"
-      /></label>
-      <label v-if="!keyless" class="setting-row"
-        ><span
-          ><strong>API Key</strong><small>{{ t("settings.customApiKeyHint") }}</small></span
-        ><input v-model="draft.apiKey" name="apiKey" type="password" autocomplete="new-password"
-      /></label>
-      <section v-if="!props.model" class="model-discovery">
-        <div class="discovery-actions">
-          <Button
-            type="button"
-            variant="outline"
-            data-discover-models
-            :disabled="working || !draft.provider.trim() || !draft.baseUrl.trim()"
-            @click="fetchModels"
-            >{{ t(fetching ? "settings.customFetchingModels" : "settings.customFetchModels") }}</Button><span
-            v-if="modelsToAdd.length"
-            role="status"
-            >{{ t("settings.customModelsSelected", { n: modelsToAdd.length }) }}</span
+  <Dialog :open="true" @update:open="!$event && !working && emit('cancel')">
+    <DialogContent
+      :aria-describedby="undefined"
+      @interact-outside.prevent
+      as="form"
+      size="lg"
+      data-custom-model-form
+      :aria-busy="working"
+      :close-disabled="working"
+      @escape-key-down="working && $event.preventDefault()"
+      @submit.prevent="save"
+    >
+      <DialogHeader>
+        <DialogTitle>{{ t(props.model ? "settings.editCustomModel" : "settings.addCustomModel") }}</DialogTitle>
+      </DialogHeader>
+      <div class="dialog-body">
+        <FieldSet :disabled="working" class="model-options min-w-0 gap-0"
+          ><FieldLegend class="sr-only">{{
+            t(props.model ? "settings.editCustomModel" : "settings.addCustomModel")
+          }}</FieldLegend>
+          <template v-for="field in fields" :key="field.key">
+            <SettingField v-if="field.key !== 'name' || props.model || modelsToAdd.length <= 1"
+              ><template #label>{{
+                t(`settings.${field.key === "modelId" && !props.model ? "customModelIds" : field.label}`)
+              }}</template
+              ><template v-if="field.key === 'provider' || field.key === 'modelId'" #description
+                ><template v-if="field.key === 'provider'">{{ t("settings.customProviderHint") }}</template
+                ><template v-if="field.key === 'modelId'">{{
+                  t(props.model ? "settings.customIdentityHint" : "settings.customModelIdsHint")
+                }}</template></template
+              ><template #default="{ control }"
+                ><Textarea
+                  v-bind="control"
+                  v-if="field.key === 'modelId' && !props.model"
+                  v-model="draft.modelId"
+                  name="modelId"
+                  rows="3"
+                  :placeholder="field.placeholder" /><Input
+                  v-bind="control"
+                  v-else
+                  v-model="draft[field.key]"
+                  :readonly="!!props.model && (field.key === 'provider' || field.key === 'modelId')"
+                  :name="field.key"
+                  :type="field.type"
+                  :required="field.required"
+                  :placeholder="field.placeholder" /></template
+            ></SettingField>
+          </template>
+          <SettingField
+            ><template #label>{{ t("settings.customApi") }}</template
+            ><template #default="{ control }"
+              ><NativeSelect v-bind="control" class="w-full" v-model="draft.api" name="api"
+                ><NativeSelectOption v-for="api in CUSTOM_MODEL_APIS" :key="api" :value="api">{{
+                  api
+                }}</NativeSelectOption></NativeSelect
+              ></template
+            ></SettingField
           >
-        </div>
-        <p class="discovery-hint">{{ t("settings.customDiscoveryHint") }}</p>
-        <template v-if="discovered !== null">
-          <SearchField
-            v-if="discovered.length"
-            v-model="query"
-            data-discovered-model-search
-            :placeholder="t('settings.customSearchModels')"
-            :aria-label="t('settings.customSearchModels')"
-            @keydown.enter.prevent
-          />
-          <div v-if="discovered.length" class="discovery-actions">
-            <Button type="button" variant="ghost" size="sm" data-select-all-models @click="selectAll">{{
-              t("settings.customSelectAll")
-            }}</Button><Button type="button" variant="ghost" size="sm" data-clear-models @click="selectedIds = []">{{
-              t("settings.customClearSelection")
-            }}</Button>
-          </div>
-          <div class="discovered-models" role="group" :aria-label="t('settings.customAvailableModels')">
-            <label v-for="model in filteredModels" :key="model.id" class="discovered-model"
-              ><input
-                v-model="selectedIds"
-                type="checkbox"
-                :value="model.id"
-                :disabled="model.exists"
-                :data-discovered-model="model.id"
-              /><span
-                ><strong>{{ model.name || model.id }}</strong
-                ><small v-if="model.name && model.name !== model.id">{{ model.id }}</small></span
-              ><small v-if="model.exists">{{ t("settings.customModelExists") }}</small></label
-            >
-            <p v-if="!filteredModels.length" role="status">
-              {{ t(discovered.length ? "settings.noMatchingModels" : "settings.customNoModels") }}
-            </p>
-          </div>
-        </template>
-        <p v-if="modelsToAdd.length > 1" class="discovery-hint">{{ t("settings.customSharedOptionsHint") }}</p>
-      </section>
-      <label class="setting-row"
-        ><span
-          ><strong>{{ t("settings.customContextWindow") }}</strong></span
-        ><input v-model.number="draft.contextWindow" name="contextWindow" type="number" required min="1" step="1"
-      /></label>
-      <label class="setting-row"
-        ><span
-          ><strong>{{ t("settings.customMaxTokens") }}</strong></span
-        ><input v-model.number="draft.maxTokens" name="maxTokens" type="number" required min="1" step="1"
-      /></label>
-      <label class="setting-row"
-        ><span
-          ><strong>{{ t("settings.customReasoning") }}</strong></span
-        ><Switch
-          :model-value="draft.reasoning === true"
-          name="reasoning"
-          @update:model-value="draft.reasoning = $event"
-      /></label>
-      <label class="setting-row"
-        ><span
-          ><strong>{{ t("settings.customImageInput") }}</strong></span
-        ><Switch
-          :model-value="draft.imageInput === true"
-          name="imageInput"
-          @update:model-value="draft.imageInput = $event"
-      /></label>
-    </fieldset>
-    <p class="custom-model-note">{{ t("settings.customStorageHint") }}</p>
-    <div v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</div>
-    <template #footer>
-      <Button type="button" variant="outline" :disabled="working" @click="emit('cancel')">{{
-        t("settings.customCancel")
-      }}</Button>
-      <Button type="submit" :disabled="working">{{
-        busy
-          ? t("settings.saving")
-          : props.model
-            ? t("common.save")
-            : modelsToAdd.length > 1
-              ? t("settings.customAddModels", { n: modelsToAdd.length })
-              : t("settings.addCustomModel")
-      }}</Button>
-    </template>
+          <SettingField
+            ><template #label>{{ t("settings.customKeyless") }}</template
+            ><template #description>{{ t("settings.customKeylessHint") }}</template
+            ><template #default="{ control }"
+              ><Switch v-bind="control" v-model="keyless" name="keyless" data-custom-keyless /></template
+          ></SettingField>
+          <SettingField v-if="!keyless"
+            ><template #label>API Key</template><template #description>{{ t("settings.customApiKeyHint") }}</template
+            ><template #default="{ control }"
+              ><Input
+                v-bind="control"
+                v-model="draft.apiKey"
+                name="apiKey"
+                type="password"
+                autocomplete="new-password" /></template
+          ></SettingField>
+          <section v-if="!props.model" class="model-discovery">
+            <div class="discovery-actions">
+              <Button
+                type="button"
+                variant="outline"
+                data-discover-models
+                :disabled="working || !draft.provider.trim() || !draft.baseUrl.trim()"
+                @click="fetchModels"
+                >{{ t(fetching ? "settings.customFetchingModels" : "settings.customFetchModels") }}</Button><span
+                v-if="modelsToAdd.length"
+                role="status"
+                >{{ t("settings.customModelsSelected", { n: modelsToAdd.length }) }}</span
+              >
+            </div>
+            <p class="discovery-hint">{{ t("settings.customDiscoveryHint") }}</p>
+            <template v-if="discovered !== null">
+              <SearchField
+                v-if="discovered.length"
+                v-model="query"
+                data-discovered-model-search
+                :placeholder="t('settings.customSearchModels')"
+                :aria-label="t('settings.customSearchModels')"
+                @keydown.enter.prevent
+              />
+              <div v-if="discovered.length" class="discovery-actions">
+                <Button type="button" variant="ghost" size="sm" data-select-all-models @click="selectAll">{{
+                  t("settings.customSelectAll")
+                }}</Button><Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-clear-models
+                  @click="selectedIds = []"
+                  >{{ t("settings.customClearSelection") }}</Button
+                >
+              </div>
+              <FieldSet class="gap-0"
+                ><FieldLegend class="sr-only">{{ t("settings.customAvailableModels") }}</FieldLegend
+                ><CheckboxGroup
+                  v-model="selectedIds"
+                  role="group"
+                  orientation="vertical"
+                  class="discovered-models"
+                  :aria-label="t('settings.customAvailableModels')"
+                >
+                  <Label v-for="model in filteredModels" :key="model.id" class="discovered-model"
+                    ><Checkbox :value="model.id" :disabled="model.exists" :data-discovered-model="model.id" /><span
+                      ><strong>{{ model.name || model.id }}</strong
+                      ><small v-if="model.name && model.name !== model.id">{{ model.id }}</small></span
+                    ><small v-if="model.exists">{{ t("settings.customModelExists") }}</small></Label
+                  >
+                  <Empty v-if="!filteredModels.length" variant="plain" role="status"
+                    ><EmptyDescription>
+                      {{ t(discovered.length ? "settings.noMatchingModels" : "settings.customNoModels") }}
+                    </EmptyDescription></Empty
+                  >
+                </CheckboxGroup></FieldSet
+              >
+            </template>
+            <p v-if="modelsToAdd.length > 1" class="discovery-hint">{{ t("settings.customSharedOptionsHint") }}</p>
+          </section>
+          <SettingField
+            ><template #label>{{ t("settings.customContextWindow") }}</template
+            ><template #default="{ control }"
+              ><Input
+                v-bind="control"
+                v-model.number="draft.contextWindow"
+                name="contextWindow"
+                type="number"
+                required
+                min="1"
+                step="1" /></template
+          ></SettingField>
+          <SettingField
+            ><template #label>{{ t("settings.customMaxTokens") }}</template
+            ><template #default="{ control }"
+              ><Input
+                v-bind="control"
+                v-model.number="draft.maxTokens"
+                name="maxTokens"
+                type="number"
+                required
+                min="1"
+                step="1" /></template
+          ></SettingField>
+          <SettingField
+            ><template #label>{{ t("settings.customReasoning") }}</template
+            ><template #default="{ control }"
+              ><Switch
+                v-bind="control"
+                name="reasoning"
+                data-custom-reasoning
+                :model-value="draft.reasoning === true"
+                @update:model-value="draft.reasoning = $event" /></template
+          ></SettingField>
+          <SettingField
+            ><template #label>{{ t("settings.customImageInput") }}</template
+            ><template #default="{ control }"
+              ><Switch
+                v-bind="control"
+                name="imageInput"
+                data-custom-image-input
+                :model-value="draft.imageInput === true"
+                @update:model-value="draft.imageInput = $event" /></template
+          ></SettingField>
+        </FieldSet>
+        <p class="custom-model-note">{{ t("settings.customStorageHint") }}</p>
+        <Alert v-if="error" variant="destructive">{{ error }}</Alert>
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="outline" :disabled="working" @click="emit('cancel')">{{
+          t("settings.customCancel")
+        }}</Button>
+        <Button type="submit" :disabled="working">{{
+          busy
+            ? t("settings.saving")
+            : props.model
+              ? t("common.save")
+              : modelsToAdd.length > 1
+                ? t("settings.customAddModels", { n: modelsToAdd.length })
+                : t("settings.addCustomModel")
+        }}</Button>
+      </DialogFooter>
+    </DialogContent>
   </Dialog>
 </template>
 
 <style scoped>
-.custom-model-fields {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
 .custom-model-note {
   padding: 14px 18px;
   color: var(--muted);
@@ -338,14 +391,14 @@ async function save() {
   gap: 3px;
   overflow-wrap: anywhere;
 }
-.discovered-model:has(input:disabled) {
+.discovered-model:has([role="checkbox"]:disabled) {
   opacity: 0.6;
   cursor: default;
 }
-.model-discovery > .ui-search {
+.model-discovery > .search-field {
   margin: 4px 0;
 }
-.setting-row textarea {
+.setting-row [data-slot="textarea"] {
   width: 100%;
   min-width: 0;
   padding: 9px 11px;

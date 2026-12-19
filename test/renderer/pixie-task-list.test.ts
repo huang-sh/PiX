@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount, type VueWrapper } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { DelegationDestination, PixieTaskRow } from "../../src/shared/types";
 import { i18n } from "../../src/renderer/i18n";
@@ -7,9 +7,6 @@ import PixieTaskList from "../../src/renderer/features/pixie/PixieTaskList.vue";
 enableAutoUnmount(afterEach);
 beforeEach(() => {
   i18n.global.locale.value = "en";
-});
-afterEach(() => {
-  document.body.innerHTML = "";
 });
 
 function task(
@@ -46,8 +43,8 @@ it("lists one row per delegated session, newest session first", async () => {
   ]);
   expect(wrapper.get('[data-action="pixie-tasks"]').attributes()).toMatchObject({
     "aria-label": "Nodes",
-    title: "Nodes",
   });
+  await flushPromises();
   expect(wrapper.get("#pixie-tasks-title").text()).toBe("Nodes");
   expect(
     rows(wrapper).map((row) => [row.get("strong").text(), row.get("small").text(), row.attributes("data-pixie-task")]),
@@ -86,6 +83,7 @@ it("lets a live delegation lead its session before its newest one", async () => 
     task("queued", "a.jsonl", "submitting"),
     task("running", "a.jsonl", "running"),
   ]);
+  await flushPromises();
   const row = rows(wrapper)[0]!;
   expect([row.attributes("data-pixie-task"), row.attributes("data-task-state"), row.get("small").text()]).toEqual([
     "running",
@@ -104,6 +102,7 @@ it("lets a live delegation lead its session before its newest one", async () => 
 
 it("keeps each delegation's purpose, state and error in the tooltip", async () => {
   const wrapper = list([task("queued", "a.jsonl", "submitting"), task("older", "a.jsonl", "settled")]);
+  await flushPromises();
   expect(rows(wrapper)[0]!.attributes("data-task-state")).toBe("queued");
 
   // With nothing live, the newest delegation decides the state of the session.
@@ -113,7 +112,7 @@ it("keeps each delegation's purpose, state and error in the tooltip", async () =
   expect(rows(wrapper)[0]!.attributes()).toMatchObject({
     "data-pixie-task": "newest",
     "data-task-state": "failed",
-    title: "Purpose newest — Failed\nboom\nPurpose older — Interrupted",
+    "aria-description": "Purpose newest — Failed\nboom\nPurpose older — Interrupted",
   });
 });
 
@@ -121,17 +120,17 @@ it("uses node wording for the card states in English and Chinese", async () => {
   const wrapper = list([]);
   const toggle = wrapper.get('[data-action="pixie-tasks"]');
   await toggle.trigger("click");
-  expect(wrapper.get(".tasks-list-message").text()).toBe("No nodes in this conversation yet.");
+  expect(wrapper.get('[data-slot="empty"]').text()).toBe("No nodes in this conversation yet.");
 
   i18n.global.locale.value = "zh-CN";
   await wrapper.vm.$nextTick();
-  expect(toggle.attributes()).toMatchObject({ "aria-label": "节点", title: "节点" });
+  expect(toggle.attributes()).toMatchObject({ "aria-label": "节点" });
   expect(wrapper.get("#pixie-tasks-title").text()).toBe("节点");
-  expect(wrapper.get(".tasks-list-message").text()).toBe("本对话还没有节点。");
+  expect(wrapper.get('[data-slot="empty"]').text()).toBe("本对话还没有节点。");
 });
 
 it("skips tasks that name no session", () => {
   const wrapper = list([{ ...task("global", "a.jsonl", "running"), destination: undefined }]);
   expect(rows(wrapper)).toHaveLength(0);
-  expect(wrapper.get("[data-pixie-tasks]").isVisible()).toBe(false);
+  expect(wrapper.find("[data-pixie-tasks]").exists()).toBe(false);
 });

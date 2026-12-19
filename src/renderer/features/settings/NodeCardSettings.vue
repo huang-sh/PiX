@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Label } from "@/components/ui/label";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { computed } from "vue";
 import { ArrowDown, ArrowUp } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
@@ -8,8 +10,8 @@ import {
   normalizeNodeCardFields,
   type NodeCardField,
 } from "../../../shared/node-card";
-import Button from "../../components/ui/Button.vue";
-import Switch from "../../components/ui/Switch.vue";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { useSettingsDraftContext } from "./settings-context";
 
 const { t } = useI18n();
@@ -49,70 +51,72 @@ function move(field: NodeCardField, offset: number) {
 </script>
 
 <template>
-  <section
-    class="settings-card"
+  <Card
     data-appearance-group="nodeCard"
     data-setting-path="nodeCardFields"
     :class="{ 'is-highlighted': highlightedPath === 'nodeCardFields' }"
   >
-    <header class="node-card-settings-header">
+    <CardHeader class="node-card-settings-header px-0">
       <div>
-        <h2 class="ui-eyebrow settings-group-title">{{ t("settings.appearanceGroups.nodeCard") }}</h2>
-        <p>{{ t("settings.nodeCard.description") }}</p>
+        <CardTitle role="heading" aria-level="2" class="ui-eyebrow settings-group-title">{{
+          t("settings.appearanceGroups.nodeCard")
+        }}</CardTitle>
+        <CardDescription>{{ t("settings.nodeCard.description") }}</CardDescription>
       </div>
       <Button variant="ghost" size="sm" type="button" data-node-card-reset @click="reset">{{
         t("settings.nodeCard.reset")
-      }}</Button>
-    </header>
-    <ol class="node-card-fields" :aria-label="t('settings.nodeCard.fields')">
-      <li
-        v-for="field in fields"
-        :key="field"
-        :data-node-card-field="field"
-        :data-setting-path="`nodeCardFields.${field}`"
-        :class="{ 'is-highlighted': highlightedPath === `nodeCardFields.${field}` }"
-      >
-        <label
-          ><Switch :model-value="selected.includes(field)" @update:model-value="toggle(field)" /><span>{{
-            t(`graph.nodeInfo.${field}`)
-          }}</span></label
+      }}</Button> </CardHeader
+    ><CardContent class="px-0">
+      <ol class="node-card-fields" :aria-label="t('settings.nodeCard.fields')">
+        <li
+          v-for="field in fields"
+          :key="field"
+          :data-node-card-field="field"
+          :data-setting-path="`nodeCardFields.${field}`"
+          :class="{ 'is-highlighted': highlightedPath === `nodeCardFields.${field}` }"
         >
-        <div v-if="selected.includes(field)" class="node-card-field-order">
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            :disabled="selected.indexOf(field) === 0"
-            :aria-label="t('settings.nodeCard.moveUp', { field: t(`graph.nodeInfo.${field}`) })"
-            data-move="up"
-            @click="move(field, -1)"
-            ><ArrowUp :size="14"
-          /></Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            :disabled="selected.indexOf(field) === selected.length - 1"
-            :aria-label="t('settings.nodeCard.moveDown', { field: t(`graph.nodeInfo.${field}`) })"
-            data-move="down"
-            @click="move(field, 1)"
-            ><ArrowDown :size="14"
-          /></Button>
-        </div>
-      </li>
-      <li
-        data-node-card-show-commit
-        data-setting-path="nodeCardShowCommit"
-        :class="{ 'is-highlighted': highlightedPath === 'nodeCardShowCommit' }"
-      >
-        <label
-          ><Switch :model-value="draft?.app.nodeCardShowCommit === true" @update:model-value="toggleCommit" /><span>{{
-            t("settings.nodeCard.showCommit")
-          }}</span></label
+          <Label class="min-w-0 cursor-pointer wrap-anywhere"
+            ><Switch :model-value="selected.includes(field)" @update:model-value="toggle(field)" /><span>{{
+              t(`graph.nodeInfo.${field}`)
+            }}</span></Label
+          >
+          <div v-if="selected.includes(field)" class="node-card-field-order">
+            <Button
+              variant="ghost"
+              size="icon"
+              type="button"
+              :disabled="selected.indexOf(field) === 0"
+              :aria-label="t('settings.nodeCard.moveUp', { field: t(`graph.nodeInfo.${field}`) })"
+              data-move="up"
+              @click="move(field, -1)"
+              ><ArrowUp data-icon="inline-start"
+            /></Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              type="button"
+              :disabled="selected.indexOf(field) === selected.length - 1"
+              :aria-label="t('settings.nodeCard.moveDown', { field: t(`graph.nodeInfo.${field}`) })"
+              data-move="down"
+              @click="move(field, 1)"
+              ><ArrowDown data-icon="inline-start"
+            /></Button>
+          </div>
+        </li>
+        <li
+          data-node-card-show-commit
+          data-setting-path="nodeCardShowCommit"
+          :class="{ 'is-highlighted': highlightedPath === 'nodeCardShowCommit' }"
         >
-      </li>
-    </ol>
-  </section>
+          <Label class="min-w-0 cursor-pointer wrap-anywhere"
+            ><Switch :model-value="draft?.app.nodeCardShowCommit === true" @update:model-value="toggleCommit" /><span>{{
+              t("settings.nodeCard.showCommit")
+            }}</span></Label
+          >
+        </li>
+      </ol>
+    </CardContent></Card
+  >
 </template>
 
 <style scoped>
@@ -148,14 +152,6 @@ function move(field: NodeCardField, offset: number) {
   justify-content: space-between;
   min-height: 40px;
   gap: 12px;
-}
-.node-card-fields label {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  overflow-wrap: anywhere;
-  cursor: pointer;
 }
 .node-card-field-order {
   display: flex;

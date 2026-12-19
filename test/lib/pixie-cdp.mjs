@@ -51,7 +51,7 @@ export class PixieCdp extends Cdp {
   async type(text) {
     await this.click("[data-pixie-card] textarea");
     await this.send("Input.insertText", { text });
-    await this.click("[data-pixie-card] .composer-submit");
+    await this.click("[data-pixie-card] [data-action=composer-submit]");
   }
 
   shot(name) {

@@ -10,6 +10,12 @@ import { useSettingsStore } from "../../src/renderer/stores/settings";
 import type { SettingsBundle } from "../../src/shared/types";
 import { composePixieSystemPrompt, PIXIE_DOCS, pixiePromptDefaults } from "../../src/shared/pixie-prompt";
 
+// The generated switch is a button with role=switch: set it by desired state.
+async function setSwitch(el: DOMWrapper<Element>, desired: boolean) {
+  if ((el.attributes("aria-checked") === "true") !== desired) await el.trigger("click");
+  await flushPromises();
+}
+
 enableAutoUnmount(afterEach);
 afterEach(() => vi.restoreAllMocks());
 
@@ -130,9 +136,9 @@ it("tracks the current policy when a built-in edit is open and saves enabled def
     paths: {},
   } as unknown as SettingsBundle;
   const { wrapper } = await openPixieSettings(stored);
-  const toggle = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] input');
+  const toggle = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] [role=switch]');
 
-  await toggle.setValue(true);
+  await setSwitch(toggle, true);
   await flushPromises();
   const enabled = pixiePromptDefaults(true);
   expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe(enabled.identity);
@@ -140,14 +146,14 @@ it("tracks the current policy when a built-in edit is open and saves enabled def
 
   await wrapper.get('[data-pixie-edit="identity"]').trigger("click");
   expect(wrapper.get("[data-pixie-prompt-identity]").element.value).toBe(enabled.identity);
-  await toggle.setValue(false);
+  await setSwitch(toggle, false);
   await flushPromises();
   expect(wrapper.get("[data-pixie-prompt-identity]").element.value).toBe(pixiePromptDefaults(false).identity);
   await wrapper.get("form.prompt-editor").trigger("submit");
   await flushPromises();
   expect(stored.app.pixie?.prompt).toBeUndefined();
 
-  await toggle.setValue(true);
+  await setSwitch(toggle, true);
   await flushPromises();
   await wrapper.get('[data-pixie-edit="rules"]').trigger("click");
   expect(wrapper.get("[data-pixie-prompt-rules]").element.value).toBe(enabled.rules);
@@ -172,9 +178,9 @@ it("preserves custom identity and rules across policy changes and resets to the 
     paths: {},
   } as unknown as SettingsBundle;
   const { wrapper } = await openPixieSettings(stored);
-  const toggle = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] input');
+  const toggle = wrapper.get<HTMLInputElement>('[data-setting-path="pixie.skills.enabled"] [role=switch]');
 
-  await toggle.setValue(true);
+  await setSwitch(toggle, true);
   await flushPromises();
   expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe("Custom identity.");
   expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe("Custom rules.");
@@ -184,7 +190,7 @@ it("preserves custom identity and rules across policy changes and resets to the 
   expect(stored.app.pixie?.prompt).toEqual({ rules: "Custom rules." });
   expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe(pixiePromptDefaults(true).identity);
 
-  await toggle.setValue(false);
+  await setSwitch(toggle, false);
   await flushPromises();
   expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe(pixiePromptDefaults(false).identity);
   expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe("Custom rules.");
@@ -214,7 +220,7 @@ it("keeps unsaved prompt edits when an unrelated settings row saves", async () =
   expect(identity.element.value).toBe("Saved.");
 
   await identity.setValue("Unsaved edit.");
-  await wrapper.get('[data-setting-path="pixie.sprite"] input').setValue(false);
+  await setSwitch(wrapper.get('[data-setting-path="pixie.sprite"] [role=switch]'), false);
   await flushPromises();
 
   // The sprite row saved; the prompt draft keeps the unsaved edit, and the
@@ -241,7 +247,7 @@ it("adopts a prompt changed by another writer", async () => {
   await flushPromises();
 
   // Full mode takes over: the checkbox reflects it and the sections are gone.
-  expect((wrapper.get("[data-pixie-prompt-full-mode]").element as HTMLInputElement).checked).toBe(true);
+  expect(wrapper.get("[data-pixie-prompt-full-mode]").attributes("aria-checked") === "true").toBe(true);
   expect(wrapper.find("[data-pixie-prompt-identity]").exists()).toBe(false);
   expect(wrapper.get('[data-pixie-prompt-block="full"] pre').text()).toBe("External full prompt.");
 });
@@ -263,7 +269,7 @@ it("full replacement saves only the verbatim text and resets everything together
   const { wrapper } = await openPixieSettings(stored);
   expect(wrapper.get('[data-pixie-prompt-block="identity"] pre').text()).toBe("Old identity.");
 
-  await wrapper.get("[data-pixie-prompt-full-mode]").setValue(true);
+  await setSwitch(wrapper.get("[data-pixie-prompt-full-mode]"), true);
   expect(wrapper.find("[data-pixie-prompt-full]").exists()).toBe(true);
   await wrapper.get("[data-pixie-prompt-full]").setValue("Verbatim prompt.");
   await wrapper.get("form.prompt-editor").trigger("submit");
@@ -274,7 +280,7 @@ it("full replacement saves only the verbatim text and resets everything together
   await wrapper.get('[data-action="pixie-prompt-reset"]').trigger("click");
   await flushPromises();
   expect(stored.app.pixie).toEqual({});
-  expect((wrapper.get("[data-pixie-prompt-full-mode]").element as HTMLInputElement).checked).toBe(false);
+  expect(wrapper.get("[data-pixie-prompt-full-mode]").attributes("aria-checked") === "true").toBe(false);
 });
 
 it("edits one section at a time and cancels without changing saved settings", async () => {
@@ -293,7 +299,7 @@ it("edits one section at a time and cancels without changing saved settings", as
   await wrapper.get('[data-action="pixie-prompt-cancel"]').trigger("click");
   expect(wrapper.get('[data-pixie-prompt-block="rules"] pre').text()).toBe("Saved rules.");
   expect(stored.app.pixie?.prompt?.rules).toBe("Saved rules.");
-  await wrapper.get("[data-pixie-prompt-full-mode]").setValue(true);
+  await setSwitch(wrapper.get("[data-pixie-prompt-full-mode]"), true);
   await wrapper.get('[data-action="pixie-prompt-cancel"]').trigger("click");
   expect(wrapper.find('[data-pixie-prompt-block="identity"]').exists()).toBe(true);
 });

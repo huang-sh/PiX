@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { useLayoutStore } from "../../stores/layout";
 import { useI18n } from "vue-i18n";
 import { useSettingsStore } from "../../stores/settings";
@@ -15,34 +16,37 @@ const { rows } = useSettingsDraftContext();
 
 <template>
   <div v-if="layout.settingsCategory === 'appearance'" class="settings-stack">
-    <section
-      v-for="group in ['interface', 'canvas'] as const"
-      :key="group"
-      class="settings-card"
-      :data-appearance-group="group"
-    >
-      <header class="appearance-group-header">
-        <h2 class="ui-eyebrow settings-group-title">{{ t(`settings.appearanceGroups.${group}`) }}</h2>
-        <div v-if="group === 'canvas'" class="dot-grid-preview" role="img" :aria-label="t('settings.dotGridPreview')" />
-      </header>
-      <SettingRow
-        v-for="row in rows.filter((row) => row.group === group)"
-        :key="row.path"
-        :row="row"
-        :disabled="row.path === 'theme' && settings.themeSaving"
-      />
-    </section>
+    <Card v-for="group in ['interface', 'canvas'] as const" :key="group" :data-appearance-group="group">
+      <CardHeader class="appearance-group-header px-0">
+        <CardTitle role="heading" aria-level="2" class="ui-eyebrow settings-group-title">{{
+          t(`settings.appearanceGroups.${group}`)
+        }}</CardTitle>
+        <div
+          v-if="group === 'canvas'"
+          class="dot-grid-preview"
+          role="img"
+          :aria-label="t('settings.dotGridPreview')"
+        /> </CardHeader
+      ><CardContent class="px-0">
+        <SettingRow
+          v-for="row in rows.filter((row) => row.group === group)"
+          :key="row.path"
+          :row="row"
+          :disabled="row.path === 'theme' && settings.themeSaving"
+        /> </CardContent
+    ></Card>
     <NodeCardSettings />
   </div>
   <AgentSettingsPanel v-else-if="layout.settingsCategory === 'agent'" />
-  <section v-else class="settings-card">
-    <SettingRow
-      v-for="row in rows"
-      :key="`${row.scope}:${row.path}`"
-      :row="row"
-      :disabled="row.path === 'theme' && settings.themeSaving"
-    />
-  </section>
+  <Card v-else
+    ><CardContent class="px-0">
+      <SettingRow
+        v-for="row in rows"
+        :key="`${row.scope}:${row.path}`"
+        :row="row"
+        :disabled="row.path === 'theme' && settings.themeSaving"
+      /> </CardContent
+  ></Card>
 </template>
 
 <style scoped>
@@ -57,7 +61,7 @@ const { rows } = useSettingsDraftContext();
   height: 48px;
   margin: 8px 18px 4px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--corner-md);
   background: radial-gradient(
       circle,
       var(--border-strong) var(--dot-grid-dot, 2px),

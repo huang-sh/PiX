@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { ContextMenuContent, ContextMenuItem, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from "reka-ui";
+import { useResizeObserver } from "@vueuse/core";
+import { spriteObstacles } from "./sprite-obstacles";
+import ActionHint from "@/components/ActionHint.vue";
+import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { EyeOff, MessageSquare, MessageSquarePlus, Settings } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -25,10 +35,8 @@ const notice = useNoticeStore();
 const settings = useSettingsStore();
 const { t } = useI18n();
 
-const sprite = ref<HTMLElement>();
-// null rides the CSS default (bottom-right corner); the first drag pins pixels
-// and persists through the layout state.
-const position = ref<{ left: number; top: number } | null>(null);
+// Layout adjustments must not overwrite the user's pinned position.
+const dragging = ref<{ left: number; top: number }>();
 const mood = ref<Mood>("idle");
 const sleeping = ref(false);
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -37,7 +45,9 @@ const reduced = ref(reducedMotion.matches);
 let moodTimer: number | undefined;
 let sleepCheck: number | undefined;
 let lastActivity = Date.now();
-let drag: { id: number; grabX: number; grabY: number; startX: number; startY: number; moved: boolean } | undefined;
+let drag:
+  | { element: HTMLElement; id: number; grabX: number; grabY: number; startX: number; startY: number; moved: boolean }
+  | undefined;
 let suppressClick = false;
 
 const enabled = computed(() => layout.hydrated && settings.settings?.app.pixie?.sprite !== false);
@@ -60,52 +70,37 @@ function noteActivity() {
 }
 
 // --- Dragging and activation -------------------------------------------------
-// The sprite roams the whole window; the one place it may not sit is on the
-// graph controls — the icon row at the graph panel's bottom-right corner,
-// which itself moves whenever the surrounding panels open, close, or resize.
-// A ResizeObserver feeds that corner's box so dropped, restored, and pinned
-// positions alike are kept clear of it. The measured icon row is 88px wide at
-// right 8 and 28px tall at bottom 33. The search box extends further left but
-// is transient; only the icons are protected.
-const CONTROLS_ZONE_RIGHT = 100,
-  CONTROLS_ZONE_BOTTOM = 64;
-const graphRect = shallowRef<DOMRect>();
-let graphObserver: ResizeObserver | undefined;
-function trackGraph() {
-  const element = document.getElementById("graph-panel");
-  if (!element || graphObserver) return;
-  const read = () => {
-    const box = element.getBoundingClientRect();
-    // A detached workbench (the settings screen) reports a zero box; the last
-    // real box keeps the sprite put until the workbench returns.
-    if (box.width > 0) graphRect.value = box;
-  };
-  graphObserver = new ResizeObserver(read);
-  graphObserver.observe(element);
-  read();
+const obstacles = shallowRef<DOMRect[]>([]);
+function measure() {
+  const boxes: DOMRect[] = [];
+  for (const el of spriteObstacles) {
+    const box = el.getBoundingClientRect();
+    if (box.width && box.height && !el.closest("[inert]")) boxes.push(box);
+  }
+  // Avoid the footer before the controls stacked above it.
+  obstacles.value = boxes.sort((a, b) => b.top - a.top);
 }
-function clamp(left: number, top: number) {
-  const next = {
-    left: Math.min(window.innerWidth - SIZE - 8, Math.max(8, left)),
-    top: Math.min(window.innerHeight - SIZE - 8, Math.max(44, top)),
-  };
-  // Lift only on a real overlap with the controls box — a sprite parked on a
-  // panel to the right of the graph must not be dragged up for nothing.
-  const r = graphRect.value;
-  if (
-    r &&
-    next.left < r.right &&
-    next.left + SIZE > r.right - CONTROLS_ZONE_RIGHT &&
-    next.top + SIZE > r.bottom - CONTROLS_ZONE_BOTTOM
-  )
-    next.top = r.bottom - CONTROLS_ZONE_BOTTOM - SIZE;
-  return next;
-}
+useResizeObserver(() => [document.documentElement, ...spriteObstacles], measure);
+
+const position = computed(() => {
+  const preferred = dragging.value ?? layout.layout.pixieSprite;
+  let left = Math.max(8, Math.min(preferred?.left ?? window.innerWidth - SIZE - 18, window.innerWidth - SIZE - 8));
+  let top = Math.max(44, Math.min(preferred?.top ?? window.innerHeight - SIZE - 64, window.innerHeight - SIZE - 8));
+  for (const box of obstacles.value) {
+    if (left >= box.right || left + SIZE <= box.left || top >= box.bottom || top + SIZE <= box.top) continue;
+    if (box.top - SIZE >= 44) top = box.top - SIZE;
+    else if (box.left - SIZE >= 8) left = box.left - SIZE;
+    else if (box.right + SIZE <= window.innerWidth - 8) left = box.right;
+    else if (box.bottom + SIZE <= window.innerHeight - 8) top = box.bottom;
+  }
+  return { left, top };
+});
 function startDrag(event: PointerEvent) {
   if (event.button !== 0) return;
-  const rect = sprite.value?.getBoundingClientRect();
-  if (!rect) return;
+  const element = event.currentTarget as HTMLElement;
+  const rect = element.getBoundingClientRect();
   drag = {
+    element,
     id: event.pointerId,
     grabX: event.clientX - rect.left,
     grabY: event.clientY - rect.top,
@@ -121,9 +116,9 @@ function dragMove(event: PointerEvent) {
     drag.moved = true;
     // Capture only once dragging is real: capturing on pointerdown would
     // swallow the click a plain tap must still produce.
-    sprite.value?.setPointerCapture(event.pointerId);
+    drag.element.setPointerCapture(event.pointerId);
   }
-  position.value = clamp(event.clientX - drag.grabX, event.clientY - drag.grabY);
+  dragging.value = { left: event.clientX - drag.grabX, top: event.clientY - drag.grabY };
 }
 function endDrag(event: PointerEvent) {
   if (!drag || event.pointerId !== drag.id) return;
@@ -133,7 +128,8 @@ function endDrag(event: PointerEvent) {
   if (drag.moved) {
     suppressClick = true;
     setTimeout(() => (suppressClick = false), 0);
-    if (position.value) void layout.setPixieSprite(position.value);
+    void layout.setPixieSprite(position.value);
+    dragging.value = undefined;
   }
   drag = undefined;
 }
@@ -154,31 +150,6 @@ function hideSprite() {
     .update("app", { pixie: { sprite: false } })
     .catch((error) => notice.showNotice(error instanceof Error ? error.message : String(error), "error"));
 }
-// Panels can move the controls box under a pinned sprite; it must lift clear.
-function reClamp() {
-  if (position.value) position.value = clamp(position.value.left, position.value.top);
-}
-watch(graphRect, reClamp);
-// Re-enabling the sprite happens on the settings screen, where the workbench
-// (and #graph-panel) is detached — re-attempt once it returns. Attached
-// observers survive detach, so later calls are no-ops.
-watch(
-  [enabled, () => layout.screen],
-  ([on]) => {
-    if (on) trackGraph();
-  },
-  { immediate: true, flush: "post" },
-);
-// The saved position arrives when bootstrapping hydrates the layout state
-// (setup runs earlier); it clamps into the current window in case it shrank,
-// and loses to any position pinned locally since.
-watch(
-  () => layout.layout.pixieSprite,
-  (saved) => {
-    if (!position.value && saved) position.value = clamp(saved.left, saved.top);
-  },
-  { immediate: true },
-);
 
 onMounted(() => {
   // Warm the decoder so mood switches never show a blank frame.
@@ -211,7 +182,6 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointermove", dragMove);
   document.removeEventListener("pointerup", endDrag);
   document.removeEventListener("pointercancel", endDrag);
-  graphObserver?.disconnect();
   reducedMotion.removeEventListener("change", onReducedMotionChange);
 });
 
@@ -236,45 +206,41 @@ watch(
 
 <template>
   <Teleport to="body">
-    <ContextMenuRoot v-if="enabled && layout.screen === 'workbench'">
-      <ContextMenuTrigger as-child>
-        <button
-          ref="sprite"
-          type="button"
-          class="pixie-sprite"
-          :style="position ? { left: `${position.left}px`, top: `${position.top}px` } : undefined"
-          :title="`${t('pixie.open')} · ${t('pixie.dragHint')}`"
-          :aria-label="t('pixie.title')"
-          data-pixie-sprite
-          @pointerdown="startDrag"
-          @lostpointercapture="endDrag"
-          @click="toggle"
-        >
-          <img :src="image" :width="SIZE" :height="SIZE" alt="" draggable="false" />
-        </button>
-      </ContextMenuTrigger>
-      <ContextMenuPortal>
-        <ContextMenuContent class="menu-content" data-pixie-menu>
-          <ContextMenuItem class="menu-item" data-action="pixie-menu-toggle" @select="toggle">
-            <MessageSquare :size="14" /> {{ pixie.visible ? t("pixie.returnToCanvas") : t("pixie.menuOpen") }}
-          </ContextMenuItem>
-          <ContextMenuItem
-            class="menu-item"
-            data-action="pixie-menu-new"
-            :disabled="pixie.running"
-            @select="pixie.newSession()"
+    <ContextMenu v-if="enabled && layout.screen === 'workbench'">
+      <ContextMenuTrigger as-child
+        ><ActionHint :description="`${t('pixie.open')} · ${t('pixie.dragHint')}`">
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            class="pixie-sprite size-auto transition-none"
+            :style="{ left: `${position.left}px`, top: `${position.top}px` }"
+            :aria-label="t('pixie.title')"
+            data-pixie-sprite
+            @pointerdown="startDrag"
+            @lostpointercapture="endDrag"
+            @click="toggle"
           >
-            <MessageSquarePlus :size="14" /> {{ t("pixie.newSession") }}
+            <img :src="image" :width="SIZE" :height="SIZE" alt="" draggable="false" />
+          </Button> </ActionHint
+      ></ContextMenuTrigger>
+      <ContextMenuContent data-pixie-menu>
+        <ContextMenuGroup>
+          <ContextMenuItem data-action="pixie-menu-toggle" @select="toggle">
+            <MessageSquare /> {{ pixie.visible ? t("pixie.returnToCanvas") : t("pixie.menuOpen") }}
           </ContextMenuItem>
-          <ContextMenuItem class="menu-item" data-action="pixie-menu-settings" @select="openPixieSettings">
-            <Settings :size="14" /> {{ t("pixie.menuSettings") }}
+          <ContextMenuItem data-action="pixie-menu-new" :disabled="pixie.running" @select="pixie.newSession()">
+            <MessageSquarePlus /> {{ t("pixie.newSession") }}
           </ContextMenuItem>
-          <ContextMenuItem class="menu-item" data-action="pixie-menu-hide" @select="hideSprite">
-            <EyeOff :size="14" /> {{ t("pixie.menuHide") }}
+          <ContextMenuItem data-action="pixie-menu-settings" @select="openPixieSettings">
+            <Settings /> {{ t("pixie.menuSettings") }}
           </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenuPortal>
-    </ContextMenuRoot>
+          <ContextMenuItem data-action="pixie-menu-hide" @select="hideSprite">
+            <EyeOff /> {{ t("pixie.menuHide") }}
+          </ContextMenuItem>
+        </ContextMenuGroup>
+      </ContextMenuContent>
+    </ContextMenu>
   </Teleport>
 </template>
 
@@ -282,9 +248,6 @@ watch(
 /* Above workbench panels and below dialogs and toasts. */
 .pixie-sprite {
   position: fixed;
-  right: 18px;
-  /* Parks above the bottom-right icon row — see CONTROLS_ZONE_* above. */
-  bottom: 64px;
   z-index: 130;
   padding: 0;
   border: 0;
@@ -294,14 +257,9 @@ watch(
   touch-action: none;
   border-radius: 12px;
 }
-/* A pinned top with the parked-corner bottom still set would stretch the
-   fixed box between the two (height: auto) instead of sizing to the sprite. */
-.pixie-sprite[style*="left:"] {
-  right: auto;
-  bottom: auto;
-}
 .pixie-sprite:active {
   cursor: grabbing;
+  translate: none;
 }
 .pixie-sprite img {
   display: block;

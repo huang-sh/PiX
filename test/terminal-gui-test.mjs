@@ -119,12 +119,28 @@ try {
       throw new Error("Terminal command output did not appear");
   });
 
-  await cdp.evaluate("document.querySelector('[data-action=add-tool-tab]').click()");
+  await cdp.evaluate(`(() => {
+    const e = document.querySelector('[data-action=add-tool-tab]');
+    if (!e || e.matches(':disabled') || e.getAttribute('aria-disabled') === 'true') throw new Error('Required tool menu target unavailable');
+    const r = e.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) throw new Error('Required tool menu target has zero geometry');
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!hit || !(hit === e || e.contains(hit))) throw new Error('Required tool menu target not positively hit');
+    e.click();
+  })()`);
   await retry(async () => {
     if (!(await cdp.evaluate("Boolean(document.querySelector('[data-tool-menu=files]'))")))
       throw new Error("Tool menu did not open");
   });
-  await cdp.evaluate("document.querySelector('[data-tool-menu=files]').click()");
+  await cdp.evaluate(`(() => {
+    const e = document.querySelector('[data-tool-menu=files]');
+    if (!e || e.matches(':disabled') || e.getAttribute('aria-disabled') === 'true') throw new Error('Required tool menu target unavailable');
+    const r = e.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) throw new Error('Required tool menu target has zero geometry');
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (!hit || !(hit === e || e.contains(hit))) throw new Error('Required tool menu target not positively hit');
+    e.click();
+  })()`);
   await retry(async () => {
     if (!(await cdp.evaluate("window.__pixTest.state().contentSection === 'files'")))
       throw new Error("Files tool did not open");

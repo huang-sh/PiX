@@ -85,7 +85,7 @@ it.each(
     await vi.waitFor(() => expect(wrapper.findAll(".composer-images img")).toHaveLength(1));
     expect(wrapper.text()).toContain("notes.txt");
     const imageUrl = wrapper.get(".composer-images img").attributes("src");
-    await wrapper.get(".composer-submit").trigger("click");
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     expect(requestId).not.toBe("");
 
     if (phase !== "before progress") {
@@ -114,7 +114,7 @@ it.each(
       }
       expect(layout.chatColumns).toEqual(["turn:root"]);
       expect(wrapper.text()).toContain("keep this failed question");
-      expect(wrapper.get(".composer-submit").attributes("aria-label")).toBe("Stop generating");
+      expect(wrapper.get("[data-action=composer-submit]").attributes("aria-label")).toBe("Stop generating");
     }
     const failed = snapshot();
     failed.graph!.revision = 3;
@@ -194,7 +194,7 @@ it.each([false, true])(
       for (const button of wrapper.findAll(".composer-collapsed")) await button.trigger("click");
       await wrapper.findAll("textarea")[0]!.setValue("sent question");
       await wrapper.findAll("textarea")[1]!.setValue("keep editing here");
-      await wrapper.findAll(".composer-submit")[0]!.trigger("click");
+      await wrapper.findAll("[data-action=composer-submit]")[0]!.trigger("click");
       const accepted = structuredClone(original);
       accepted.graph!.revision = 2;
       accepted.graph!.runs = [
@@ -220,7 +220,7 @@ it.each([false, true])(
         expect(layout.chatColumns).toEqual(["pending:run", "turn:other"]);
         expect(layout.chatColumnParents["pending:run"]).toBe("turn:root");
         expect(wrapper.findAllComponents(BranchContextPanel)[0]!.text()).toContain("sent question");
-        expect(wrapper.findAll(".composer-submit")[0]!.attributes("aria-label")).toBe("Stop generating");
+        expect(wrapper.findAll("[data-action=composer-submit]")[0]!.attributes("aria-label")).toBe("Stop generating");
       }
 
       const admitted = structuredClone(original);
@@ -289,7 +289,7 @@ it.each(["pending reply", "real node", "failure"])(
     try {
       await wrapper.get(".composer-collapsed").trigger("click");
       await wrapper.get("textarea").setValue("old submitted question");
-      await wrapper.get(".composer-submit").trigger("click");
+      await wrapper.get("[data-action=composer-submit]").trigger("click");
       layout.closeChatColumn("turn:root");
       await nextTick();
       await layout.openChatColumn("turn:root");
@@ -311,7 +311,7 @@ it.each(["pending reply", "real node", "failure"])(
       session.applySnapshot(accepted);
       await nextTick();
       expect(wrapper.get("textarea").attributes("disabled")).toBeUndefined();
-      expect(wrapper.get(".composer-submit").attributes("aria-label")).toContain("Enter to send");
+      expect(wrapper.get("[data-action=composer-submit]").attributes("aria-label")).toContain("Enter to send");
       if (outcome === "failure") {
         const failed = snapshot();
         failed.graph!.revision = 3;

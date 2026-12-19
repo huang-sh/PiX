@@ -6,18 +6,27 @@ export interface PanelResize {
   minWidth: ComputedRef<number>;
   maxWidth: ComputedRef<number>;
   collapsed: ComputedRef<boolean>;
-  start(event: PointerEvent): void;
-  move(event: PointerEvent): void;
-  finish(): void;
+  dragging: ComputedRef<boolean>;
+  collapsible: boolean;
+  setDragging(active: boolean): void;
+  resized(size: number): void;
   keyboard(event: KeyboardEvent): void;
   reset(): void;
   collapse(): void;
   expand(): void;
 }
 
-/** Drag, keyboard and double-click resizing of one persisted Pixie panel width; unset, it follows the default. */
+export function useSidebarResize(panel: "navigator" | "settings") {
+  return usePanelResize(panel, () => ({
+    minWidth: 210,
+    maxWidth: 420,
+    defaultWidth: panel === "settings" ? 260 : 248,
+  }));
+}
+
+/** Sidebars persist pixels independently of the percentage-based workbench splitters. */
 export function usePanelResize(
-  panel: "pixie" | "pixieSession",
+  panel: "pixie" | "pixieSession" | "navigator" | "settings",
   limits: () => { minWidth: number; maxWidth: number; defaultWidth: number },
   options: { collapsible?: boolean } = {},
 ): PanelResize {
@@ -38,42 +47,42 @@ export function usePanelResize(
   const expand = () => {
     isCollapsed.value = false;
   };
-  let drag: { id: number; x: number; width: number } | undefined;
-  // The OS folds two quick releases into a double click, so each press keeps
-  // its own travel: a drag release must never pass for a reset gesture.
-  let travel = 0,
-    previousTravel = 0;
+  const dragging = ref(false);
+  // Electron can turn two quick drag releases into a double click.
+  let origin = 0,
+    moved = false,
+    previousMoved = false;
   return {
     width,
     minWidth,
     maxWidth,
     collapsed,
-    start(event) {
-      if (event.button !== 0) return;
-      previousTravel = travel;
-      travel = 0;
-      drag = { id: event.pointerId, x: event.clientX, width: width.value };
-      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    collapsible: !!options.collapsible,
+    dragging: computed(() => dragging.value),
+    setDragging(active) {
+      if (dragging.value === active) return;
+      dragging.value = active;
+      if (active) {
+        previousMoved = moved;
+        moved = false;
+        origin = width.value;
+      } else if (width.value !== origin) void layout.save();
     },
-    move(event) {
-      if (!drag || event.pointerId !== drag.id) return;
-      travel = Math.max(travel, Math.abs(event.clientX - drag.x));
-      const requested = drag.width + event.clientX - drag.x;
-      if (options.collapsible && requested < minWidth.value / 2) {
-        collapse();
-        return;
+    resized(size) {
+      if (!dragging.value) return;
+      moved ||= Math.abs(size - origin) > 4;
+      // Keep Reka's full drag range available so the collapsed edge can
+      // reopen before the pointer reaches the expanded minimum.
+      if (options.collapsible && size < minWidth.value / 2) collapse();
+      else {
+        expand();
+        set(size);
       }
-      expand();
-      set(requested);
-    },
-    finish() {
-      if (!drag) return;
-      drag = undefined;
-      void layout.save();
     },
     keyboard(event) {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
+      event.stopImmediatePropagation();
       if (
         options.collapsible &&
         (event.key === "Home" || (event.key === "ArrowLeft" && width.value <= minWidth.value))
@@ -92,7 +101,7 @@ export function usePanelResize(
       void layout.save();
     },
     reset() {
-      if (travel > 4 || previousTravel > 4) return;
+      if (panel === "settings" || panel === "navigator" || moved || previousMoved) return;
       expand();
       delete layout.layout.widths[panel];
       void layout.save();

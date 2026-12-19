@@ -1,3 +1,4 @@
+import { ResizeObserverStub } from "./dom";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activeTheme, applyTheme, colorScheme, startTheme } from "../../src/renderer/theme";
@@ -36,6 +37,7 @@ describe("theme lifecycle", () => {
   let media: EventTarget & { matches: boolean };
   let stop: () => void;
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     setActivePinia(createPinia());
     vi.mocked(desktop.invoke).mockReset();
     media = Object.assign(new EventTarget(), { matches: true });
@@ -179,7 +181,7 @@ describe("theme lifecycle", () => {
       expect(layout.layout.collapsed.chat).toBe(false);
       wrapper.unmount();
       const reopened = mount(SettingsPage, { global: { plugins: [i18n] } });
-      expect(reopened.get(`[data-theme-option="${theme}"]`).attributes("aria-pressed")).toBe("true");
+      expect(reopened.get(`[data-theme-option="${theme}"]`).attributes("aria-checked")).toBe("true");
       expect(reopened.get('[data-setting-path="density"] [data-segment="compact"]').attributes("aria-checked")).toBe(
         "true",
       );

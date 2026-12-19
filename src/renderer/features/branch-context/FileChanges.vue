@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Item } from "@/components/ui/item";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Button } from "@/components/ui/button";
 import { computed, ref } from "vue";
 import { ChevronRight, FileText } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
@@ -41,41 +44,52 @@ async function open(change: FileChange, review: boolean) {
 </script>
 
 <template>
-  <details v-if="changes.length" class="file-changes" open>
-    <summary>
+  <Collapsible v-if="changes.length" class="file-changes" default-open>
+    <CollapsibleTrigger class="w-full text-left">
       <ChevronRight :size="13" class="disclosure" />
       <span class="change-count">{{ t("fileChanges.count", { n: changes.length }, changes.length) }}</span>
       <span class="change-added">+{{ totals.added }}</span>
       <span class="change-removed">−{{ totals.removed }}</span>
-      <small v-if="totals.partial" :title="t('fileChanges.partial')">{{ t("fileChanges.partialLabel") }}</small>
-    </summary>
-    <ul>
-      <li v-for="change in changes" :key="change.path">
-        <FileText :size="14" class="change-icon" />
-        <div class="change-filename" :title="change.path">
-          <strong>{{ filename(change.path) }}</strong><small>{{ directory(change.path) }}</small>
-        </div>
-        <span class="change-status" :title="t(`fileChanges.${change.status}`)">{{
-          { added: "A", modified: "M", deleted: "D", unchanged: "" }[change.status]
-        }}</span>
-        <span v-if="change.added !== null" class="change-added">+{{ change.added }}</span>
-        <span v-if="change.removed !== null" class="change-removed">−{{ change.removed }}</span>
-        <small v-if="change.reason" class="change-reason">{{ t(`fileChanges.${change.reason}`) }}</small>
-        <div class="change-actions">
-          <button type="button" :disabled="busy === change.ref || !!change.reason" @click="open(change, true)">
-            {{ t("fileChanges.review") }}
-          </button>
-          <button
-            type="button"
-            :disabled="busy === change.ref || change.status === 'deleted'"
-            @click="open(change, false)"
-          >
-            {{ t("common.open") }}
-          </button>
-        </div>
-      </li>
-    </ul>
-  </details>
+      <small v-if="totals.partial" :aria-description="t('fileChanges.partial')">{{
+        t("fileChanges.partialLabel")
+      }}</small> </CollapsibleTrigger
+    ><CollapsibleContent>
+      <ul>
+        <Item as="li" size="xs" v-for="change in changes" :key="change.path">
+          <FileText :size="14" class="change-icon" />
+          <div class="change-filename" :aria-description="change.path">
+            <strong>{{ filename(change.path) }}</strong><small>{{ directory(change.path) }}</small>
+          </div>
+          <span class="change-status" :aria-description="t(`fileChanges.${change.status}`)">{{
+            { added: "A", modified: "M", deleted: "D", unchanged: "" }[change.status]
+          }}</span>
+          <span v-if="change.added !== null" class="change-added">+{{ change.added }}</span>
+          <span v-if="change.removed !== null" class="change-removed">−{{ change.removed }}</span>
+          <small v-if="change.reason" class="change-reason">{{ t(`fileChanges.${change.reason}`) }}</small>
+          <div class="change-actions">
+            <Button
+              variant="outline"
+              size="xs"
+              type="button"
+              :disabled="busy === change.ref || !!change.reason"
+              @click="open(change, true)"
+            >
+              {{ t("fileChanges.review") }}
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              type="button"
+              :disabled="busy === change.ref || change.status === 'deleted'"
+              @click="open(change, false)"
+            >
+              {{ t("common.open") }}
+            </Button>
+          </div>
+        </Item>
+      </ul>
+    </CollapsibleContent></Collapsible
+  >
 </template>
 
 <style scoped>
@@ -87,19 +101,16 @@ async function open(change: FileChange, review: boolean) {
   font-size: var(--font-size-ui);
   container-type: inline-size;
 }
-summary {
+[data-slot="collapsible-trigger"] {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
   padding: 10px 12px;
   cursor: pointer;
-  list-style: none;
 }
-summary::-webkit-details-marker {
-  display: none;
-}
-summary .disclosure {
+
+[data-slot="collapsible-trigger"] .disclosure {
   transition: transform 0.15s;
 }
 .change-count {
@@ -108,7 +119,7 @@ summary .disclosure {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-details[open] summary .disclosure {
+[data-state="open"] [data-slot="collapsible-trigger"] .disclosure {
   transform: rotate(90deg);
 }
 ul {
@@ -116,13 +127,6 @@ ul {
   margin: 0;
   padding: 3px 0;
   border-top: 1px solid var(--border);
-}
-li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  padding: 8px 12px;
 }
 .change-icon {
   flex-shrink: 0;
@@ -164,24 +168,6 @@ small,
   gap: 5px;
   margin-left: auto;
 }
-button {
-  padding: 3px 7px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-}
-button:hover:not(:disabled) {
-  background: var(--surface-subtle);
-}
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 /* The docked panel can be dragged narrow. The wide row needs roughly 290px of
    content before its name, directory, totals and actions stop fitting, so below
    300px the filename and its directory share one ellipsized line and the actions
@@ -189,7 +175,8 @@ button:disabled {
    under the default panel width, which keeps the wide layout for default docks. */
 @container (max-width: 300px) {
   li {
-    padding: 7px 10px;
+    padding: 5px 10px;
+    row-gap: 3px;
   }
   .change-filename {
     min-width: 0;

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ActionHint from "@/components/ActionHint.vue";
+import { Button } from "@/components/ui/button";
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { SessionImage } from "../../shared/types";
@@ -7,7 +9,7 @@ import { useLayoutStore } from "../stores/layout";
 
 const props = defineProps<{ image: SessionImage; index: number }>();
 const { t } = useI18n();
-const button = ref<HTMLElement>();
+const button = ref<InstanceType<typeof Button>>();
 const src = ref("");
 const failed = ref(false);
 let observer: IntersectionObserver | undefined;
@@ -36,7 +38,7 @@ function observe() {
     observer?.disconnect();
     void load();
   });
-  if (button.value) observer.observe(button.value);
+  if (button.value) observer.observe(button.value.$el);
 }
 onMounted(observe);
 onActivated(observe);
@@ -49,20 +51,24 @@ onBeforeUnmount(() => {
   ++ticket;
   observer?.disconnect();
 });
+defineOptions({ inheritAttrs: false });
 </script>
 
 <template>
-  <button
-    ref="button"
-    type="button"
-    :title="t('draft.previewImage', { n: index + 1 })"
-    :aria-label="t('draft.previewImage', { n: index + 1 })"
-    :aria-busy="!src && !failed"
-    @click.stop="useLayoutStore().previewImage(image, t('draft.imageLabel', { n: index + 1 }))"
+  <ActionHint :label="t('draft.previewImage', { n: index + 1 })"
+    ><Button
+      v-bind="$attrs"
+      variant="ghost"
+      size="sm"
+      ref="button"
+      type="button"
+      :aria-busy="!src && !failed"
+      @click.stop="useLayoutStore().previewImage(image, t('draft.imageLabel', { n: index + 1 }))"
+    >
+      <img v-if="src" :src="src" :alt="t('draft.imageLabel', { n: index + 1 })" />
+      <span v-else>{{ failed ? t("draft.imageLoadError") : t("draft.imagesReading") }}</span>
+    </Button></ActionHint
   >
-    <img v-if="src" :src="src" :alt="t('draft.imageLabel', { n: index + 1 })" />
-    <span v-else>{{ failed ? t("draft.imageLoadError") : t("draft.imagesReading") }}</span>
-  </button>
 </template>
 
 <style scoped>

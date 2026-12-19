@@ -28,7 +28,7 @@ describe("HistoryButton", () => {
   it("hides the badge when undoDepth is 0", async () => {
     resetForTest();
     mountBtn();
-    expect(wrapper.find(".history-floating-badge").exists()).toBe(false);
+    expect(wrapper.find("[data-slot=badge]").exists()).toBe(false);
   });
 
   it("shows the badge with the current depth after tracking entries", async () => {
@@ -36,7 +36,7 @@ describe("HistoryButton", () => {
     track({ kind: "pin" as HistoryKind, label: "A", undo: async () => true, redo: async () => true });
     track({ kind: "pin" as HistoryKind, label: "B", undo: async () => true, redo: async () => true });
     mountBtn();
-    expect(wrapper.get(".history-floating-badge").text()).toBe("2");
+    expect(wrapper.get("[data-slot=badge]").text()).toBe("2");
   });
 
   it("caps the badge at 99+ for depths above 99", async () => {
@@ -45,33 +45,33 @@ describe("HistoryButton", () => {
       track({ kind: "pin" as HistoryKind, label: `Entry ${i}`, undo: async () => true, redo: async () => true });
     }
     mountBtn();
-    expect(wrapper.get(".history-floating-badge").text()).toBe("99+");
+    expect(wrapper.get("[data-slot=badge]").text()).toBe("99+");
   });
 
   it("clicking toggles history.panelOpen", async () => {
     resetForTest();
     mountBtn();
     expect(history.panelOpen).toBe(false);
-    await wrapper.trigger("click");
+    await wrapper.get("button").trigger("click");
     expect(history.panelOpen).toBe(true);
-    await wrapper.trigger("click");
+    await wrapper.get("button").trigger("click");
     expect(history.panelOpen).toBe(false);
   });
 
-  it("adds the open-state class when panelOpen is true", async () => {
+  it("announces an already open history panel on mount", async () => {
     resetForTest();
     // Open the panel first so panelOpen is true at mount time
     togglePanel();
     expect(history.panelOpen).toBe(true);
     mountBtn();
-    expect(wrapper.find(".history-floating-btn-open").exists()).toBe(true);
+    expect(wrapper.get("button").attributes("aria-expanded")).toBe("true");
   });
 
-  it("aria-label and title contain the shortcut hint", async () => {
+  it("the accessible name contains the shortcut hint", async () => {
     resetForTest();
     mountBtn();
     const btn = wrapper.get("button");
     expect(btn.attributes("aria-label")).toBe(i18n.global.t("history.button.title"));
-    expect(btn.attributes("title")).toBe(i18n.global.t("history.button.title"));
+    expect(btn.attributes("title")).toBeUndefined();
   });
 });

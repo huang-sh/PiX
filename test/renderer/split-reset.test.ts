@@ -92,7 +92,7 @@ describe("Workbench canvas/chat splitter reset", () => {
     // Boot restore never reopens chat; the tests expand it so the handle is live.
     layout.layout.collapsed.chat = false;
     layout.layout.widths.chat = chatWidth;
-    // SplitterPanel stubs carry collapse/expand/resize so store-driven syncs
+    // ResizablePanel stubs carry collapse/expand/resize so store-driven syncs
     // (the widths watcher) have a handle to call, like the real reka panels.
     // The group stub mirrors reka's real DOM contract: the id becomes
     // data-panel-group-id, never an id attribute.
@@ -101,9 +101,9 @@ describe("Workbench canvas/chat splitter reset", () => {
       global: {
         plugins: [pinia, i18n],
         stubs: {
-          SplitterGroup: { props: ["id"], template: '<div :data-panel-group-id="id"><slot /></div>' },
-          SplitterPanel: { template: "<div><slot /></div>", methods: { collapse() {}, expand() {}, resize() {} } },
-          SplitterResizeHandle: { template: "<div />" },
+          ResizablePanelGroup: { props: ["id"], template: '<div :data-panel-group-id="id"><slot /></div>' },
+          ResizablePanel: { template: "<div><slot /></div>", methods: { collapse() {}, expand() {}, resize() {} } },
+          ResizableHandle: { template: "<div />" },
           GraphPanel: true,
           ToolPanel: true,
           BranchContextPanel: true,

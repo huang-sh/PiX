@@ -1,5 +1,6 @@
+import { measureSplitter, mouse } from "./splitter";
 import { mount, shallowMount, type VueWrapper } from "@vue/test-utils";
-import { DropdownMenuRoot } from "reka-ui";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { createPinia, setActivePinia } from "pinia";
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +37,7 @@ describe("session panel controls", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    measureSplitter(248);
     const pinia = createPinia();
     setActivePinia(pinia);
     useWorkspaceStore().hydrate({ name: "project", path: "/project" });
@@ -49,9 +51,6 @@ describe("session panel controls", () => {
         global: {
           plugins: [pinia, i18n],
           stubs: {
-            SplitterGroup: { template: "<div><slot /></div>" },
-            SplitterPanel: { template: "<div><slot /></div>", methods: { collapse() {}, expand() {}, resize() {} } },
-            SplitterResizeHandle: true,
             GraphPanel: { template: '<div class="graph-test" tabindex="0" />' },
             GitBranchPicker: true,
             PixieSessionPanel: true,
@@ -193,7 +192,7 @@ describe("session panel controls", () => {
     const menu = shallowMount(NavigatorMenu, {
       props: { onOpenChange: (open: boolean) => navigator.vm.$emit("menuOpenChange", open) },
     });
-    menu.getComponent(DropdownMenuRoot).vm.$emit("update:open", true);
+    menu.getComponent(DropdownMenu).vm.$emit("update:open", true);
     await nextTick();
     await vi.advanceTimersByTimeAsync(3000);
     expect(layout.layout.collapsed.navigator).toBe(false);
@@ -231,15 +230,12 @@ describe("session panel controls", () => {
     await nextTick();
 
     const resize = wrapper.get<HTMLElement>(".navigator-resize");
-    resize.element.setPointerCapture = vi.fn();
-    resize.element.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 248 }),
-    );
-    document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 312 }));
+    mouse(resize.element, "mousedown", 248);
+    mouse(resize.element, "mousemove", 312);
     await vi.advanceTimersByTimeAsync(3000);
     expect(layout.layout.collapsed.navigator).toBe(false);
     expect(layout.layout.widths.navigator).toBe(312);
-    document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+    mouse(resize.element, "mouseup", 312);
     await vi.advanceTimersByTimeAsync(1000);
     expect(layout.layout.collapsed.navigator).toBe(true);
   });
@@ -277,6 +273,7 @@ describe("session panel controls", () => {
     expect(cardVisible()).toBe(false);
     const tasks = wrapper.get('[data-action="pixie-tasks"]');
     await tasks.trigger("click");
+    await vi.advanceTimersByTimeAsync(30);
     expect(cardVisible()).toBe(true);
     expect(panel().isVisible()).toBe(false);
     expect(tasks.attributes("aria-expanded")).toBe("true");
@@ -286,8 +283,10 @@ describe("session panel controls", () => {
     expect(layout.mode).toBe("pixie");
     expect(document.activeElement).toBe(tasks.element);
     await tasks.trigger("click");
+    await vi.advanceTimersByTimeAsync(30);
     expect(cardVisible()).toBe(true);
     await tasks.trigger("click");
+    await vi.advanceTimersByTimeAsync(30);
     expect(cardVisible()).toBe(false);
     expect(tasks.attributes("aria-expanded")).toBe("false");
 

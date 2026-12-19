@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { Check, KeyRound, Sparkles, X } from "@lucide/vue";
+import { Field } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Badge } from "@/components/ui/badge";
+import { Circle, CircleCheck, KeyRound, Sparkles, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import { useModelsContext, useSettingsDraftContext, useSettingsInspector } from "./settings-context";
 
 const { locale, t } = useI18n();
@@ -37,7 +42,7 @@ const {
   <aside
     v-if="selectedProvider"
     id="model-details-panel"
-    class="settings-inspector model-inspector"
+    class="settings-inspector flex h-full min-h-0 min-w-0 flex-col overflow-hidden model-inspector"
     aria-labelledby="model-details-title"
     @keydown.esc.stop="close"
   >
@@ -55,7 +60,7 @@ const {
         class="settings-inspector-close"
         :aria-label="t('common.close')"
         @click="close"
-        ><X :size="18"
+        ><X data-icon="inline-start"
       /></Button>
     </header>
     <div
@@ -83,24 +88,26 @@ const {
           class="provider-auth"
           @submit.prevent="saveApiKey(selectedProvider)"
         >
-          <label>
-            <KeyRound :size="14" />
-            <input
-              v-model="keyDrafts[selectedProvider.id]"
-              type="password"
-              autocomplete="off"
-              :aria-label="t('settings.providerApiKeyLabel', { name: selectedProvider.name })"
-              :data-provider-api-key="selectedProvider.id"
-              :placeholder="
-                selectedProvider.status?.type === 'api_key' ? t('settings.replaceApiKey') : t('settings.enterApiKey')
-              "
-            />
-          </label>
-          <Button
-            size="sm"
-            :disabled="providerBusy === selectedProvider.id || !keyDrafts[selectedProvider.id]?.trim()"
-            >{{ t("settings.saveKey") }}</Button
-          >
+          <Field orientation="horizontal" class="min-w-0"
+            ><InputGroup class="min-w-0 max-w-[600px] flex-1"
+              ><InputGroupAddon><KeyRound aria-hidden="true" /></InputGroupAddon
+              ><InputGroupInput
+                v-model="keyDrafts[selectedProvider.id]"
+                type="password"
+                autocomplete="off"
+                :aria-label="t('settings.providerApiKeyLabel', { name: selectedProvider.name })"
+                :data-provider-api-key="selectedProvider.id"
+                :placeholder="
+                  selectedProvider.status?.type === 'api_key' ? t('settings.replaceApiKey') : t('settings.enterApiKey')
+                "
+              />
+            </InputGroup>
+            <Button
+              size="sm"
+              :disabled="providerBusy === selectedProvider.id || !keyDrafts[selectedProvider.id]?.trim()"
+              >{{ t("settings.saveKey") }}</Button
+            >
+          </Field>
         </form>
         <div v-if="selectedProvider.authTypes.includes('oauth')" class="provider-auth">
           <Button
@@ -129,7 +136,7 @@ const {
         }}</small>
         <Button
           v-if="selectedProvider.status"
-          variant="ghost"
+          variant="destructive"
           size="sm"
           class="provider-remove"
           :disabled="providerBusy === selectedProvider.id"
@@ -164,12 +171,17 @@ const {
         </section>
       </div>
 
-      <div
+      <RadioGroup
+        v-model="selectedModel"
+        orientation="vertical"
+        :aria-label="t('settings.selectedModelLabel')"
         v-if="expandedProvider === selectedProvider.id"
-        class="provider-model-list"
+        class="provider-model-list min-w-0 gap-0"
         :data-provider-models="selectedProvider.id"
       >
-        <p v-if="!providerModels(selectedProvider).length" class="settings-empty">{{ t("settings.noModels") }}</p>
+        <Empty v-if="!providerModels(selectedProvider).length" class="border-0 bg-transparent"
+          ><EmptyDescription>{{ t("settings.noModels") }}</EmptyDescription></Empty
+        >
         <section
           v-for="group in providerModelGroups(selectedProvider)"
           :key="group.type"
@@ -188,15 +200,16 @@ const {
             :data-model="`${model.provider}/${model.id}`"
             :data-model-type="group.type"
           >
-            <button
-              type="button"
-              class="model-select"
-              :aria-pressed="selectedModel === modelKey(model)"
-              @click="selectedModel = modelKey(model)"
+            <RadioGroupItem
+              class="model-select min-w-0 justify-start gap-3 whitespace-normal text-left"
+              :value="modelKey(model)"
             >
-              <span class="model-selection-mark" aria-hidden="true"
-                ><Check v-if="selectedModel === modelKey(model)" :size="12"
-              /></span>
+              <CircleCheck
+                v-if="selectedModel === modelKey(model)"
+                class="size-5 shrink-0 text-primary"
+                aria-hidden="true"
+              />
+              <Circle v-else class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span
                 ><strong>{{ model.id }}</strong
                 ><small>{{ model.name || model.provider }}</small
@@ -207,7 +220,7 @@ const {
                   ><span v-if="model.reasoning"><Sparkles :size="11" />{{ t("settings.modelReasoning") }}</span></span
                 ></span
               >
-            </button>
+            </RadioGroupItem>
             <span v-if="isChatModel(model)" class="model-meta">
               <Button
                 v-if="customModels.some((item) => item.provider === model.provider && item.modelId === model.id)"
@@ -223,17 +236,17 @@ const {
                 "
                 >{{ t("settings.editCustomModel") }}</Button
               >
-              <span v-if="currentModel === modelKey(model)" class="ui-badge is-accent">{{
+              <Badge variant="secondary" v-if="currentModel === modelKey(model)">{{
                 t("settings.badgeCurrent")
-              }}</span>
-              <span v-if="defaultModel === modelKey(model)" class="ui-badge">{{ t("settings.badgeDefault") }}</span>
-              <span v-if="draft?.piGlobal.modelThinkingLevels?.[modelSettingsKey(model)]" class="ui-badge">{{
+              }}</Badge>
+              <Badge variant="outline" v-if="defaultModel === modelKey(model)">{{ t("settings.badgeDefault") }}</Badge>
+              <Badge variant="outline" v-if="draft?.piGlobal.modelThinkingLevels?.[modelSettingsKey(model)]">{{
                 t("settings.badgeThinking")
-              }}</span>
+              }}</Badge>
             </span>
           </article>
         </section>
-      </div>
+      </RadioGroup>
     </div>
     <footer v-if="expandedProvider" class="model-actions">
       <span
@@ -284,41 +297,6 @@ const {
   gap: 8px;
   min-width: 0;
 }
-.provider-auth > label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 600px;
-  flex: 1;
-  height: var(--control-height);
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--muted);
-}
-.provider-auth > label:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--ring);
-}
-.provider-auth input {
-  min-width: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  box-shadow: none;
-  font-size: var(--font-size-ui);
-}
-.provider-auth button {
-  flex-shrink: 0;
-}
-.provider-remove {
-  color: var(--danger);
-}
 .provider-model-list {
   background: var(--surface);
 }
@@ -355,39 +333,12 @@ const {
 }
 .model-row.selected {
   background: var(--accent-soft);
-  box-shadow: inset 3px 0 var(--accent);
-}
-.model-select {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  text-align: left;
 }
 .model-select > span:last-child {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 3px;
-}
-.model-selection-mark {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
-}
-.model-row.selected .model-selection-mark {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-foreground);
 }
 .model-row strong {
   color: var(--text);
@@ -492,8 +443,5 @@ const {
   .provider-remove {
     margin-left: auto;
   }
-}
-.model-inspector button:disabled {
-  opacity: 0.45;
 }
 </style>

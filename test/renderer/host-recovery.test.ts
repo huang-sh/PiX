@@ -1,3 +1,4 @@
+import { dom, inDocument } from "./dom";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import HostRecovery from "../../src/renderer/features/workbench/HostRecovery.vue";
@@ -54,9 +55,10 @@ it("does not claim idle cleanup will interrupt running tasks", async () => {
   try {
     expect(wrapper.get('[data-action="host-force"]').text()).not.toContain("Stop tasks");
     await wrapper.get('[data-action="host-force"]').trigger("click");
-    expect(wrapper.get('[role="alertdialog"]').text()).not.toContain("tasks and terminal commands");
-    expect(wrapper.get('[role="alertdialog"]').text()).toContain("cleanup");
-    await wrapper.get('[data-action="host-force-confirm"]').trigger("click");
+    await flushPromises();
+    expect(dom('[role="alertdialog"]').text()).not.toContain("tasks and terminal commands");
+    expect(dom('[role="alertdialog"]').text()).toContain("cleanup");
+    await dom('[data-action="host-force-confirm"]').trigger("click");
     expect(wrapper.emitted("restart")).toEqual([["idle-host"]]);
   } finally {
     wrapper.unmount();
@@ -73,8 +75,9 @@ it("keeps confirmed force recovery available while a verified host is cleaning u
     expect(wrapper.text()).toContain("still shutting down");
     expect(wrapper.get('[data-action="host-force"]').attributes("disabled")).toBeUndefined();
     await wrapper.get('[data-action="host-force"]').trigger("click");
+    await flushPromises();
     expect(wrapper.emitted("restart")).toBeUndefined();
-    await wrapper.get('[data-action="host-force-confirm"]').trigger("click");
+    await dom('[data-action="host-force-confirm"]').trigger("click");
     expect(wrapper.emitted("restart")).toEqual([["old-host"]]);
   } finally {
     wrapper.unmount();
@@ -96,16 +99,17 @@ it("shows task status, pauses automatic retries during confirmation and defaults
     expect(wrapper.emitted("retry")).toHaveLength(1);
     await wrapper.get('[data-action="host-force"]').trigger("click");
     await flushPromises();
-    expect(document.activeElement).toBe(wrapper.get('[data-action="host-force-cancel"]').element);
-    expect(wrapper.get('[role="alertdialog"]').text()).toContain("unsaved work may be lost");
+    expect(document.activeElement).toBe(dom('[data-action="host-force-cancel"]').element);
+    expect(dom('[role="alertdialog"]').text()).toContain("unsaved work may be lost");
     await vi.advanceTimersByTimeAsync(10000);
     expect(wrapper.emitted("restart")).toBeUndefined();
     expect(wrapper.emitted("retry")).toHaveLength(1);
-    await wrapper.get('[data-action="host-force-cancel"]').trigger("click");
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
+    await dom('[data-action="host-force-cancel"]').trigger("click");
+    expect(inDocument('[role="alertdialog"]')).toBe(false);
     expect(wrapper.emitted("restart")).toBeUndefined();
     await wrapper.get('[data-action="host-force"]').trigger("click");
-    await wrapper.get('[data-action="host-force-confirm"]').trigger("click");
+    await flushPromises();
+    await dom('[data-action="host-force-confirm"]').trigger("click");
     expect(wrapper.emitted("restart")).toEqual([["old-host"]]);
   } finally {
     wrapper.unmount();
@@ -116,8 +120,9 @@ it("requires a new confirmation when the host changes and prevents unverified te
   const wrapper = mount(HostRecovery, { props: { state, busy: false }, global: { plugins: [i18n] } });
   try {
     await wrapper.get('[data-action="host-force"]').trigger("click");
+    await flushPromises();
     await wrapper.setProps({ state: { ...state, host: { ...state.host!, id: "new-host" } } });
-    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
+    expect(inDocument('[role="alertdialog"]')).toBe(false);
     await wrapper.setProps({ state: { ...state, host: { ...state.host!, verified: false } } });
     expect(wrapper.get('[data-action="host-force"]').attributes("disabled")).toBeDefined();
     await wrapper.get('[data-action="host-logs"]').trigger("click");

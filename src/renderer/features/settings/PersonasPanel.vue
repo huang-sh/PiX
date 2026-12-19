@@ -1,12 +1,28 @@
 <script setup lang="ts">
-import { computed, ref, toRaw } from "vue";
+import ActionHint from "@/components/ActionHint.vue";
+import { Item, ItemGroup, ItemContent, ItemMedia, ItemDescription, ItemTitle, ItemActions } from "@/components/ui/item";
+import { Alert } from "@/components/ui/alert";
+import { computed, ref, toRaw, useId } from "vue";
 import { Pencil, Plus, Trash2, VenetianMask } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { PersonaDefinition } from "../../../shared/types";
-import Button from "../../components/ui/Button.vue";
-import ConfirmButton from "../../components/ui/ConfirmButton.vue";
-import Dialog from "../../components/ui/Dialog.vue";
-import EmptyState from "../../components/ui/EmptyState.vue";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useSettingsStore } from "../../stores/settings";
 
 const { t } = useI18n();
@@ -16,6 +32,7 @@ const personas = computed(() => settings.settings?.app.personas ?? []);
 const form = ref<{ original: string | null; name: string; text: string } | null>(null);
 const error = ref("");
 const saving = ref(false);
+const fieldId = useId();
 
 function openCreate() {
   if (saving.value) return;
@@ -88,93 +105,114 @@ const clip = (text: string) => {
         <p>{{ t("settings.personasHint") }}</p>
       </div>
       <Button size="sm" data-persona-new :disabled="saving" @click="openCreate"
-        ><Plus :size="14" />{{ t("settings.personaNew") }}</Button
+        ><Plus data-icon="inline-start" />{{ t("settings.personaNew") }}</Button
       >
     </header>
-    <div v-if="error && !form" class="ui-callout is-danger" role="alert">{{ error }}</div>
-    <Dialog
-      v-if="form"
-      as="form"
-      size="md"
-      data-persona-form
-      :aria-busy="saving"
-      :title="t(form.original ? 'settings.personaEdit' : 'settings.personaNew')"
-      :busy="saving"
-      @submit.prevent="save"
-      @cancel="closeForm"
-    >
-      <label class="ui-field">
-        <span>{{ t("settings.personaName") }}</span>
-        <input
-          v-model="form.name"
-          data-persona-name
-          :placeholder="t('settings.personaNamePlaceholder')"
-          maxlength="60"
-          :disabled="saving"
-        />
-      </label>
-      <label class="ui-field">
-        <span>{{ t("settings.personaText") }}</span>
-        <textarea
-          v-model="form.text"
-          data-persona-text
-          rows="8"
-          :placeholder="t('settings.personaTextPlaceholder')"
-          :disabled="saving"
-        />
-      </label>
-      <div v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</div>
-      <template #footer>
-        <Button variant="outline" type="button" :disabled="saving" @click="closeForm">{{ t("common.cancel") }}</Button>
-        <Button type="submit" data-persona-save :disabled="saving">{{
-          t(saving ? "settings.saving" : "common.save")
-        }}</Button>
-      </template>
+    <Alert v-if="error && !form" variant="destructive">{{ error }}</Alert>
+    <Dialog v-if="form" :open="true" @update:open="!$event && closeForm()">
+      <DialogContent
+        :aria-describedby="undefined"
+        @interact-outside.prevent
+        as="form"
+        size="md"
+        data-persona-form
+        :aria-busy="saving"
+        :close-disabled="saving"
+        @escape-key-down="saving && $event.preventDefault()"
+        @submit.prevent="save"
+      >
+        <DialogHeader>
+          <DialogTitle>{{ t(form.original ? "settings.personaEdit" : "settings.personaNew") }}</DialogTitle>
+        </DialogHeader>
+        <FieldGroup class="dialog-body">
+          <Field :data-disabled="saving">
+            <FieldLabel :for="`${fieldId}-name`">{{ t("settings.personaName") }}</FieldLabel>
+            <Input
+              :id="`${fieldId}-name`"
+              :aria-describedby="error ? `${fieldId}-error` : undefined"
+              v-model="form.name"
+              data-persona-name
+              :placeholder="t('settings.personaNamePlaceholder')"
+              maxlength="60"
+              :disabled="saving"
+            />
+          </Field>
+          <Field :data-disabled="saving">
+            <FieldLabel :for="`${fieldId}-text`">{{ t("settings.personaText") }}</FieldLabel>
+            <Textarea
+              :id="`${fieldId}-text`"
+              class="field-sizing-fixed resize-y"
+              :aria-describedby="error ? `${fieldId}-error` : undefined"
+              v-model="form.text"
+              data-persona-text
+              rows="8"
+              :placeholder="t('settings.personaTextPlaceholder')"
+              :disabled="saving"
+            />
+          </Field>
+          <Alert variant="destructive" v-if="error" :id="`${fieldId}-error`">{{ error }}</Alert>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="outline" type="button" :disabled="saving" @click="closeForm">{{
+            t("common.cancel")
+          }}</Button>
+          <Button type="submit" data-persona-save :disabled="saving">{{
+            t(saving ? "settings.saving" : "common.save")
+          }}</Button>
+        </DialogFooter>
+      </DialogContent>
     </Dialog>
-    <div v-if="personas.length" class="persona-list" role="list">
-      <article
+    <ItemGroup v-if="personas.length" class="persona-list gap-1.5">
+      <Item
+        as="article"
+        variant="muted"
         v-for="persona in personas"
         :key="persona.name"
-        class="ui-row"
+        class="flex-nowrap"
         role="listitem"
         :data-persona="persona.name"
       >
-        <span class="ui-row-glyph" aria-hidden="true"><VenetianMask :size="15" /></span>
-        <div class="ui-row-body">
-          <span class="ui-row-name">{{ persona.name }}</span>
-          <p class="ui-row-text">{{ clip(persona.text) }}</p>
-        </div>
-        <div class="ui-row-actions">
-          <Button
-            class="ui-row-action"
-            variant="ghost"
-            size="icon"
-            :title="t('settings.personaEdit')"
-            :aria-label="t('settings.personaEdit')"
-            :disabled="saving"
-            @click="openEdit(persona)"
-            ><Pencil :size="15"
-          /></Button>
-          <ConfirmButton
-            class="ui-row-action"
-            variant="ghost"
-            size="icon"
-            :label="t('settings.deletePersona')"
-            :confirm-label="t('settings.confirmDelete')"
-            :data-persona-delete="persona.name"
-            :disabled="saving"
-            @confirm="remove(persona)"
-            ><Trash2 :size="15"
-          /></ConfirmButton>
-        </div>
-      </article>
-    </div>
-    <EmptyState
-      v-else
-      :icon="VenetianMask"
-      :title="t('settings.personaEmpty')"
-      :description="t('settings.personaEmptyHint')"
-    />
+        <ItemMedia variant="icon" aria-hidden="true"><VenetianMask :size="15" /></ItemMedia>
+        <ItemContent class="min-w-0">
+          <ItemTitle class="max-w-full">{{ persona.name }}</ItemTitle>
+          <ItemDescription class="line-clamp-1">{{ clip(persona.text) }}</ItemDescription></ItemContent
+        ><ItemActions>
+          <ActionHint :label="t('settings.personaEdit')"
+            ><Button variant="ghost" size="icon" :disabled="saving" @click="openEdit(persona)"
+              ><Pencil data-icon="inline-start" /></Button
+          ></ActionHint>
+          <AlertDialog>
+            <ActionHint :label="t('settings.deletePersona')"
+              ><AlertDialogTrigger as-child>
+                <Button variant="ghost" size="icon" :data-persona-delete="persona.name" :disabled="saving"
+                  ><Trash2 data-icon="inline-start"
+                /></Button> </AlertDialogTrigger
+            ></ActionHint>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{{ t("settings.deletePersona") }}</AlertDialogTitle>
+                <AlertDialogDescription>{{
+                  t("settings.confirmDeleteNamed", { name: persona.name })
+                }}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>{{ t("common.cancel") }}</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" :disabled="saving" @click="remove(persona)">{{
+                  t("settings.deletePersona")
+                }}</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </ItemActions></Item
+      ></ItemGroup
+    >
+    <Empty v-else>
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><VenetianMask :size="18" aria-hidden="true" /></EmptyMedia>
+        <EmptyTitle>{{ t("settings.personaEmpty") }}</EmptyTitle>
+        <EmptyDescription>{{ t("settings.personaEmptyHint") }}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   </div>
 </template>
 
@@ -183,9 +221,5 @@ const clip = (text: string) => {
   display: grid;
   gap: 14px;
   padding: 16px 18px 18px;
-}
-.persona-list {
-  display: grid;
-  gap: 6px;
 }
 </style>

@@ -91,6 +91,8 @@ export const en = {
     pixiePromptPreviewHint: "Base prompt for new Pixie chats. Project memory and SDK context are added at startup.",
     pixieClear: "Clear",
     pixieClearing: "Clearing…",
+    pixieClearConfirm:
+      "This deletes all Pixie conversations from disk and cancels pending follow-ups. This cannot be undone.",
     pixieCleared: "Pixie conversations cleared.",
     usageDescription: "Provider balances, agent usage and Memory request records.",
     modelsDescription: "Connect providers, choose models, and tune how they run.",
@@ -162,6 +164,7 @@ export const en = {
     viewSkill: "View skill",
     deleteSkill: "Delete skill",
     confirmDelete: "Confirm delete",
+    confirmDeleteNamed: "Delete {name}? This cannot be undone.",
     skillReadOnly: "Read-only",
     skillShadowsBuiltin: "Shadows built-in",
     skillName: "Name",
@@ -578,6 +581,7 @@ export const en = {
         "Keep this computer awake while any task is running, allowing the screen to turn off. Normal sleep resumes when all tasks finish.",
       preventSleepDuringTasksWindowsLimit:
         "Windows limitation: On laptops with Modern Standby running on battery (unplugged), Windows ends the wake request 5 minutes after the system sleep timeout expires, so tasks may pause. Connect to power for long tasks.",
+      numberOutOfRange: "Enter a number between {min} and {max}.",
       experimentalHistory: "Operation history (undo/redo)",
       experimentalHistoryDesc:
         "Undo and redo management operations (pin, archive, rename, create) from a history panel. Experimental: behavior may change or be removed.",
@@ -772,6 +776,7 @@ export const zhCN: typeof en = {
     pixiePromptPreviewHint: "新 Pixie 聊天的基础提示词。启动时会加入项目记忆和 SDK 上下文。",
     pixieClear: "清除",
     pixieClearing: "清除中…",
+    pixieClearConfirm: "将删除磁盘上全部精灵对话，并取消待发送的消息。此操作无法撤销。",
     pixieCleared: "精灵对话已清除。",
     usageDescription: "供应商账户余额、Agent 用量与 Memory 调用记录。",
     modelsDescription: "连接模型提供商、选择模型并调整运行方式。",
@@ -837,6 +842,7 @@ export const zhCN: typeof en = {
     viewSkill: "查看技能",
     deleteSkill: "删除技能",
     confirmDelete: "确认删除",
+    confirmDeleteNamed: "删除 {name}？此操作无法撤销。",
     skillReadOnly: "只读",
     skillShadowsBuiltin: "遮蔽内置",
     skillName: "名称",
@@ -1235,6 +1241,7 @@ export const zhCN: typeof en = {
       preventSleepDuringTasksDesc: "有任务运行时保持本机唤醒，允许屏幕熄灭；所有任务结束后恢复正常休眠。",
       preventSleepDuringTasksWindowsLimit:
         "Windows 限制：支持现代待机（Modern Standby）的笔记本在未接电源、使用电池时，Windows 会在系统睡眠超时后 5 分钟终止防休眠请求，任务可能暂停。长任务建议连接电源。",
+      numberOutOfRange: "请输入 {min} 到 {max} 之间的数字。",
       experimentalHistory: "操作历史（撤销/重做）",
       experimentalHistoryDesc:
         "在历史面板中撤销/重做管理操作（置顶、归档、重命名、新建）。实验功能：行为可能变更或移除。",

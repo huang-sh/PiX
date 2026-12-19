@@ -1,37 +1,52 @@
 <script setup lang="ts">
+import { ItemGroup, Item, ItemContent } from "@/components/ui/item";
+import { Alert } from "@/components/ui/alert";
+import { InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton } from "@/components/ui/input-group";
+import PromptInputSubmit from "@/components/ai-elements/PromptInputSubmit.vue";
 import {
-  ArrowUp,
+  AttachmentGroup,
+  Attachment,
+  AttachmentAction,
+  AttachmentTitle,
+  AttachmentContent,
+  AttachmentMedia,
+} from "@/components/ui/attachment";
+import { XIcon } from "@lucide/vue";
+import { Spinner } from "@/components/ui/spinner";
+import { Badge } from "@/components/ui/badge";
+import { Label } from "@/components/ui/label";
+import { Field, FieldError } from "@/components/ui/field";
+import ActionHint from "@/components/ActionHint.vue";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import {
   Brain,
   Check,
   ChevronDown,
-  ChevronRight,
   CornerDownRight,
   FileText,
   GitBranch,
   ListEnd,
   Paperclip,
   Pencil,
-  Square,
   Trash2,
   VenetianMask,
-  X,
 } from "@lucide/vue";
+import { PopoverContent, Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
+  DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuPortal,
-  DropdownMenuRoot,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-  PopoverContent,
-  PopoverPortal,
-  PopoverRoot,
-  PopoverTrigger,
-} from "reka-ui";
+} from "@/components/ui/dropdown-menu";
 import { getActivePinia } from "pinia";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { APP_COMMANDS } from "../../shared/commands";
 import {
@@ -58,7 +73,7 @@ import { useLayoutStore } from "../stores/layout";
 import { useSettingsStore } from "../stores/settings";
 import { useSessionStore } from "../stores/session";
 import type { NodePromptOverride } from "../../shared/types";
-import Button from "./ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import SlashMenu from "./SlashMenu.vue";
 
 // Shared prompt editor for graph drafts and chat: model/thinking controls,
@@ -98,7 +113,8 @@ const stopping = computed(
   () => props.running === true && props.onStop !== undefined && (!queueing.value || !hasContent.value),
 );
 const pending = computed(() => props.queuedMessages ?? []);
-const queueEditor = ref<HTMLTextAreaElement>();
+const queueErrorId = useId();
+const queueEditor = ref<InstanceType<typeof Textarea>>();
 
 const { t, te } = useI18n();
 // The composer is also mounted in isolated tests with no pinia installed; without
@@ -146,8 +162,9 @@ const busy = computed({
     state.value.busy = value;
   },
 });
-const editor = ref<HTMLTextAreaElement>();
-const composer = ref<HTMLDivElement>();
+const editorField = ref<InstanceType<typeof InputGroupTextarea>>();
+const editor = computed<HTMLTextAreaElement | undefined>(() => editorField.value?.$el);
+const composer = ref<InstanceType<typeof InputGroup>>();
 const imagePicker = ref<HTMLInputElement>();
 const images = computed({
   get: () => state.value.images,
@@ -301,7 +318,7 @@ async function editQueuedMessage(message: QueuedMessage) {
   if (message.delivering || queueEdit.value?.saving) return;
   queueEdit.value = { id: message.id, text: message.text, saving: false, error: "" };
   await nextTick();
-  queueEditor.value?.focus();
+  queueEditor.value?.$el.focus();
 }
 
 async function saveQueueEdit() {
@@ -385,6 +402,7 @@ const sendHint = computed(() => t(enterToSend.value ? "draft.sendHint" : "draft.
 // It follows focus as well. The graph unmounts a draft node that leaves its
 // pane and mounts it again with its text and focus, so a returning editor
 // takes the menu from its draft instead of waiting for the next keystroke.
+const slashMenuId = `slash-menu-${useId()}`;
 const slashQuery = ref<string | null>(null);
 const slashActive = ref(0);
 const slashCommands = computed<RuntimeCommand[]>(() => {
@@ -403,7 +421,7 @@ const slashItems = computed(() =>
   slashQuery.value === null ? [] : filterSlashCommands(slashCommands.value, slashQuery.value),
 );
 const slashActiveDescendant = computed(() =>
-  slashQuery.value !== null && slashItems.value.length ? `slash-option-${slashActive.value}` : undefined,
+  slashQuery.value !== null && slashItems.value.length ? `${slashMenuId}-${slashActive.value}` : undefined,
 );
 const describeSlash = (command: RuntimeCommand) => describeCommand(command, t, te);
 
@@ -592,97 +610,138 @@ defineExpose({ focus: focusEditor });
 
 <template>
   <div class="prompt-composer-shell" @paste="pasteImages" @dragover.prevent @drop.stop="dropImages">
-    <ul v-if="pending.length" class="composer-queue" :aria-label="t('draft.queuedMessages')">
-      <li v-for="message in pending" :key="message.id" :data-queued-message="message.id">
-        <ListEnd :size="15" class="composer-queue-icon" />
-        <span class="composer-queue-text" :title="message.text">
+    <input
+      ref="imagePicker"
+      class="composer-image-picker"
+      hidden
+      type="file"
+      multiple
+      :disabled="!canAttach"
+      @change="addFiles(Array.from(($event.target as HTMLInputElement).files ?? []))"
+    />
+    <ItemGroup
+      as="ul"
+      v-if="pending.length"
+      class="composer-queue mx-3 -mb-px max-h-40 w-auto list-none gap-0 overflow-auto rounded-t-xl border border-b-0 border-border bg-card px-2.5 py-1 text-xs"
+      :aria-label="t('draft.queuedMessages')"
+    >
+      <Item
+        as="li"
+        size="xs"
+        class="min-h-control-sm flex-nowrap gap-2 px-0 py-1"
+        v-for="message in pending"
+        :key="message.id"
+        :data-queued-message="message.id"
+      >
+        <ListEnd :size="15" class="shrink-0 text-muted-foreground" />
+        <ItemContent
+          class="composer-queue-text min-w-0 truncate [&_small]:text-muted-foreground"
+          :aria-description="message.text"
+        >
           {{ message.text || t("draft.queuedImage") }}
           <small v-if="message.imageCount">{{ t("draft.attachedImages", { n: message.imageCount }) }}</small>
-          <small v-if="message.error" role="alert">{{ message.error }}</small>
-        </span>
-        <span v-if="message.kind === 'steer'" class="composer-queue-label">{{ t("draft.steer") }}</span>
-        <button
-          v-else-if="running"
-          class="composer-queue-steer"
-          type="button"
-          :disabled="message.delivering"
-          :title="t('draft.steerHint')"
-          @click="queuedAction(message.id, 'steer')"
+          <Alert variant="destructive" v-if="message.error" class="whitespace-normal">{{ message.error }}</Alert>
+        </ItemContent>
+        <Badge v-if="message.kind === 'steer'" variant="secondary">{{ t("draft.steer") }}</Badge>
+        <ActionHint v-else-if="running" :description="t('draft.steerHint')"
+          ><Button
+            variant="ghost"
+            size="sm"
+            class="composer-queue-steer"
+            type="button"
+            :disabled="message.delivering"
+            @click="queuedAction(message.id, 'steer')"
+          >
+            <CornerDownRight data-icon="inline-start" />{{ t("draft.steer") }}
+          </Button></ActionHint
         >
-          <CornerDownRight :size="14" />{{ t("draft.steer") }}
-        </button>
-        <button
-          class="composer-queue-edit"
-          type="button"
-          :disabled="message.delivering || Boolean(queueEdit)"
-          :aria-label="t('draft.editQueued')"
-          :title="t('draft.editQueued')"
-          @click="editQueuedMessage(message)"
-        >
-          <Pencil :size="15" />
-        </button>
-        <button
-          class="composer-queue-remove"
-          type="button"
-          :disabled="message.delivering"
-          :aria-label="t('draft.removeQueued')"
-          :title="t('draft.removeQueued')"
-          @click="queuedAction(message.id, 'remove')"
-        >
-          <Trash2 :size="15" />
-        </button>
-      </li>
-    </ul>
+        <ActionHint :label="t('draft.editQueued')"
+          ><Button
+            variant="ghost"
+            size="icon-xs"
+            class="composer-queue-edit"
+            type="button"
+            :disabled="message.delivering || Boolean(queueEdit)"
+            @click="editQueuedMessage(message)"
+          >
+            <Pencil data-icon="inline-start" /> </Button
+        ></ActionHint>
+        <ActionHint :label="t('draft.removeQueued')"
+          ><Button
+            variant="ghost"
+            size="icon-xs"
+            class="composer-queue-remove"
+            type="button"
+            :disabled="message.delivering"
+            @click="queuedAction(message.id, 'remove')"
+          >
+            <Trash2 data-icon="inline-start" /> </Button
+        ></ActionHint>
+      </Item>
+    </ItemGroup>
     <form
       v-if="queueEdit"
-      class="composer-queue-editor"
+      class="composer-queue-editor mx-3 border border-border bg-card p-2 text-xs"
       @submit.prevent="saveQueueEdit"
       @keydown.stop
       @paste.stop
       @drop.prevent.stop
       @dragover.prevent.stop
     >
-      <textarea
-        ref="queueEditor"
-        v-model="queueEdit.text"
-        :aria-label="t('draft.editQueued')"
-        :disabled="queueEdit.saving"
-      />
-      <small v-if="editingMessage?.imageCount">{{ t("draft.attachedImages", { n: editingMessage.imageCount }) }}</small>
-      <p v-if="queueEdit.error" role="alert">{{ queueEdit.error }}</p>
-      <p v-else-if="!editingMessage || editingMessage.delivering || !running" role="status">
-        {{ t("draft.queueEditUnavailable") }}
-      </p>
-      <div>
-        <button
+      <Field :data-disabled="queueEdit.saving" :data-invalid="!!queueEdit.error"
+        ><Textarea
+          :aria-invalid="!!queueEdit.error"
+          :aria-describedby="queueEdit.error ? queueErrorId : undefined"
+          class="field-sizing-fixed min-h-18 max-h-45 resize-y"
+          ref="queueEditor"
+          v-model="queueEdit.text"
+          :aria-label="t('draft.editQueued')"
+          :disabled="queueEdit.saving"
+        />
+        <small v-if="editingMessage?.imageCount">{{
+          t("draft.attachedImages", { n: editingMessage.imageCount })
+        }}</small>
+        <FieldError v-if="queueEdit.error" :id="queueErrorId">{{ queueEdit.error }}</FieldError>
+        <p v-else-if="!editingMessage || editingMessage.delivering || !running" role="status">
+          {{ t("draft.queueEditUnavailable") }}
+        </p>
+      </Field>
+      <div class="mt-1.5 flex justify-end gap-1.5">
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           class="composer-queue-edit-cancel"
           :disabled="queueEdit.saving"
           @click="queueEdit = undefined"
         >
           {{ t("draft.cancelQueueEdit") }}
-        </button>
-        <button type="submit" class="composer-queue-edit-save" :disabled="!canSaveQueueEdit">
+        </Button>
+        <Button size="sm" type="submit" class="composer-queue-edit-save" :disabled="!canSaveQueueEdit">
           {{ t("draft.saveQueueEdit") }}
-        </button>
+        </Button>
       </div>
     </form>
-    <div ref="composer" class="prompt-composer">
+    <InputGroup
+      ref="composer"
+      variant="card"
+      class="prompt-composer block h-auto"
+      :class="autoGrow ? 'border-0' : 'overflow-hidden rounded-2xl p-1 pl-2 shadow-(--shadow-rest)'"
+    >
       <slot name="header" />
-      <input
-        ref="imagePicker"
-        class="composer-image-picker"
-        type="file"
-        multiple
-        :disabled="!canAttach"
-        tabindex="-1"
-        aria-hidden="true"
-        @change="addFiles(Array.from(($event.target as HTMLInputElement).files ?? []))"
-      />
-      <div v-if="files.length" class="composer-files">
-        <div v-for="(file, index) in files" :key="index" class="composer-file" :title="file.path">
-          <FileText :size="14" /><span>{{ file.name }}</span>
-          <button
+      <AttachmentGroup v-if="files.length" class="composer-files py-2">
+        <Attachment
+          size="sm"
+          v-for="(file, index) in files"
+          :key="index"
+          class="composer-file min-w-0 flex-nowrap"
+          :aria-description="file.path"
+        >
+          <AttachmentMedia><FileText :size="14" /></AttachmentMedia
+          ><AttachmentContent
+            ><AttachmentTitle>{{ file.name }}</AttachmentTitle></AttachmentContent
+          >
+          <AttachmentAction
             type="button"
             :disabled="busy || readingImages"
             :aria-label="t('draft.removeFile', { name: file.name })"
@@ -690,55 +749,65 @@ defineExpose({ focus: focusEditor });
               files = files.filter((_, i) => i !== index);
               imageError = '';
             "
-          >
-            <X :size="12" />
-          </button>
-        </div>
-      </div>
-      <div v-if="images.length" class="composer-images">
-        <figure v-for="(image, index) in images" :key="index">
-          <button
-            class="composer-image-open"
+            ><XIcon class="size-3"
+          /></AttachmentAction> </Attachment
+      ></AttachmentGroup>
+      <AttachmentGroup v-if="images.length" class="composer-images px-1 py-2">
+        <Attachment v-for="(image, index) in images" :key="index" size="sm" orientation="vertical" class="w-auto">
+          <ActionHint :label="t('draft.previewImage', { n: index + 1 })"
+            ><Button
+              variant="ghost"
+              size="sm"
+              class="composer-image-open h-auto cursor-zoom-in p-0"
+              type="button"
+              @click.stop="layout?.previewImage(image, t('draft.imageLabel', { n: index + 1 }))"
+            >
+              <img :src="imageDataUrl(image)" :alt="t('draft.imageLabel', { n: index + 1 })" /> </Button
+          ></ActionHint>
+          <AttachmentAction
             type="button"
-            :title="t('draft.previewImage', { n: index + 1 })"
-            :aria-label="t('draft.previewImage', { n: index + 1 })"
-            @click.stop="layout?.previewImage(image, t('draft.imageLabel', { n: index + 1 }))"
-          >
-            <img :src="imageDataUrl(image)" :alt="t('draft.imageLabel', { n: index + 1 })" />
-          </button>
-          <button
-            class="composer-image-remove"
-            type="button"
+            variant="outline"
+            class="composer-image-remove absolute -top-1 -right-1 rounded-full"
             :disabled="busy || readingImages"
             :aria-label="t('draft.removeImage', { n: index + 1 })"
             @click.stop="
               images.splice(index, 1);
               imageError = '';
             "
-          >
-            <X :size="12" />
-          </button>
-        </figure>
-      </div>
-      <p v-if="imageError || (images.length && !supportsImages)" class="composer-image-error" role="alert">
+            ><XIcon class="size-3"
+          /></AttachmentAction> </Attachment></AttachmentGroup
+      ><Alert
+        variant="destructive"
+        v-if="imageError || (images.length && !supportsImages)"
+        class="composer-image-error my-1"
+      >
         {{ imageError || t("draft.imagesUnsupported") }}
+      </Alert>
+      <p v-if="readingImages" class="my-1 flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+        <Spinner />{{ t("draft.filesReading") }}
       </p>
-      <p v-if="readingImages" class="composer-image-status" role="status">{{ t("draft.filesReading") }}</p>
-      <textarea
-        ref="editor"
+      <InputGroupTextarea
+        class="block text-lg leading-(--line-height-body)"
+        :class="
+          autoGrow
+            ? 'field-sizing-fixed mt-1 min-h-40 max-h-[400px] p-2.5'
+            : 'min-h-[78px] max-h-[220px] field-sizing-fixed resize-y py-2 pr-8 pl-1.5'
+        "
+        ref="editorField"
         v-model="draft"
         :disabled="(!runnable && !editable) || busy"
         :placeholder="placeholder ?? t('draft.placeholder')"
         aria-haspopup="listbox"
-        aria-controls="slash-menu-listbox"
+        :aria-label="placeholder ?? t('draft.placeholder')"
+        :aria-controls="slashQuery !== null ? slashMenuId : undefined"
         :aria-expanded="slashQuery !== null"
         :aria-activedescendant="slashActiveDescendant"
         @keydown="onKeydown"
         @compositionend="ime.onCompositionEnd"
         @focus="syncSlash"
-        @blur="closeSlash"
-      />
+        @blur="closeSlash" />
       <SlashMenu
+        :list-id="slashMenuId"
         :commands="slashItems"
         :active-index="slashActive"
         :anchor="slashQuery !== null ? (editor ?? null) : null"
@@ -746,215 +815,225 @@ defineExpose({ focus: focusEditor });
         :label="t('draft.slashMenuLabel')"
         :empty-label="t('draft.slashEmpty')"
         @select="selectSlash(slashItems[$event]!)"
-        @hover="slashActive = $event"
-      />
-      <footer>
-        <span v-if="busy">{{ t("draft.working") }}</span>
-        <button
-          class="composer-attach"
-          type="button"
-          :disabled="!canAttach"
-          :title="t('draft.addFiles')"
-          :aria-label="t('draft.addFiles')"
-          @click="imagePicker?.click()"
-        >
-          <Paperclip :size="16" />
-        </button>
-        <PopoverRoot v-if="worktreeAvailable && !running" v-model:open="worktreeOpen">
-          <PopoverTrigger as-child>
-            <button
-              type="button"
-              class="node-footer-select composer-worktree-trigger nodrag nowheel"
-              :class="{ 'worktree-active': state.worktree }"
-              :disabled="!runnable || busy"
-              :title="worktreeTitle"
-              :aria-label="t('draft.worktreeOptions')"
-            >
-              <GitBranch :size="13" />
-              <span>{{ t("draft.branch") }}</span>
-            </button>
-          </PopoverTrigger>
-          <PopoverPortal>
-            <PopoverContent
-              as-child
-              :reference="composer"
-              side="bottom"
-              align="start"
-              :side-offset="8"
-              :collision-padding="12"
-              :aria-label="t('draft.worktreeOptions')"
-            >
-              <div class="menu-content composer-worktree-popover nodrag nowheel">
-                <p class="composer-worktree-title">{{ t("draft.worktreeOptions") }}</p>
-                <label class="composer-worktree">
-                  <input v-model="state.worktree" type="checkbox" :disabled="!runnable || busy" />
-                  <span>{{ t("draft.worktree") }}</span>
-                </label>
-                <label v-if="state.worktree" class="composer-worktree-name">
-                  <span>{{ t("draft.worktreeBranch") }}</span>
-                  <input
-                    v-model="state.worktreeBranch"
-                    class="composer-worktree-branch"
-                    type="text"
-                    :disabled="!runnable || busy"
-                    :placeholder="t('draft.worktreeBranchPlaceholder')"
-                  />
-                </label>
-              </div>
-            </PopoverContent>
-          </PopoverPortal>
-        </PopoverRoot>
-        <div class="composer-settings">
-          <DropdownMenuRoot :modal="false">
-            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing || !modelOptions.length">
-              <button
+        @hover="slashActive = $event" />
+      <InputGroupAddon
+        as="footer"
+        align="block-end"
+        class="@container min-h-control-sm flex-wrap justify-between gap-1.5 p-0 pt-1"
+        :class="{ 'mt-1 border-t border-border': autoGrow }"
+      >
+        <span v-if="busy" class="whitespace-nowrap text-xs text-muted-foreground">{{ t("draft.working") }}</span>
+        <ActionHint :label="t('draft.addFiles')"
+          ><InputGroupButton
+            variant="ghost"
+            size="icon-xs"
+            class="composer-attach"
+            type="button"
+            :disabled="!canAttach"
+            @click="imagePicker?.click()"
+          >
+            <Paperclip data-icon="inline-start" /> </InputGroupButton
+        ></ActionHint>
+        <Popover v-if="worktreeAvailable && !running" v-model:open="worktreeOpen">
+          <PopoverTrigger as-child
+            ><ActionHint :description="worktreeTitle">
+              <InputGroupButton
+                :variant="state.worktree ? 'secondary' : 'ghost'"
+                size="xs"
                 type="button"
-                class="node-footer-select node-model-select"
-                :disabled="!runnable || busy || queueing || !modelOptions.length"
-                :title="`${providerName(model?.provider)} / ${modelName(model)}`"
-                aria-label="Draft model"
+                class="composer-worktree-trigger nodrag nowheel flex-none"
+                :disabled="!runnable || busy"
+                :aria-label="t('draft.worktreeOptions')"
               >
-                <span>{{ providerName(model?.provider) }} / {{ modelName(model) }}</span>
-                <ChevronDown :size="11" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuContent class="menu-content node-model-menu" align="end" :side-offset="5">
+                <GitBranch data-icon="inline-start" />
+                <span class="@max-[350px]:hidden">{{ t("draft.branch") }}</span>
+              </InputGroupButton>
+            </ActionHint></PopoverTrigger
+          >
+
+          <PopoverContent
+            as-child
+            :reference="composer?.$el"
+            side="bottom"
+            align="start"
+            :side-offset="8"
+            :collision-padding="12"
+            :aria-label="t('draft.worktreeOptions')"
+          >
+            <div class="composer-worktree-popover nodrag nowheel">
+              <p class="composer-worktree-title">{{ t("draft.worktreeOptions") }}</p>
+              <Label class="composer-worktree whitespace-nowrap">
+                <Checkbox v-model="state.worktree" :disabled="!runnable || busy" />
+                <span>{{ t("draft.worktree") }}</span>
+              </Label>
+              <Label v-if="state.worktree" class="mt-3 grid gap-1.5 text-xs text-muted-foreground">
+                <span>{{ t("draft.worktreeBranch") }}</span>
+                <Input
+                  v-model="state.worktreeBranch"
+                  class="composer-worktree-branch"
+                  type="text"
+                  :disabled="!runnable || busy"
+                  :placeholder="t('draft.worktreeBranchPlaceholder')"
+                />
+              </Label>
+            </div>
+          </PopoverContent>
+        </Popover>
+        <div
+          class="composer-settings ml-auto flex min-w-[min(100%,180px)] flex-1 flex-wrap items-center justify-end gap-0.5"
+        >
+          <DropdownMenu :modal="false">
+            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing || !modelOptions.length"
+              ><ActionHint :description="`${providerName(model?.provider)} / ${modelName(model)}`">
+                <InputGroupButton
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-composer-menu-trigger="model"
+                  class="min-w-[min(100%,56px)] max-w-max flex-1"
+                  :disabled="!runnable || busy || queueing || !modelOptions.length"
+                  :aria-label="t('draft.modelMenu')"
+                >
+                  <span class="min-w-0 truncate"
+                    ><span class="@max-[400px]:hidden">{{ providerName(model?.provider) }} / </span
+                    >{{ modelName(model) }}</span
+                  >
+                  <ChevronDown data-icon="inline-end" />
+                </InputGroupButton> </ActionHint
+            ></DropdownMenuTrigger>
+            <DropdownMenuContent data-composer-menu-content="model" class="min-w-40" align="end" :side-offset="5">
+              <DropdownMenuGroup>
                 <DropdownMenuSub v-for="group in modelProviders" :key="group.provider">
-                  <DropdownMenuSubTrigger class="menu-item node-model-provider" :data-model-provider="group.provider">
+                  <DropdownMenuSubTrigger :data-model-provider="group.provider">
                     <span>{{ providerName(group.provider) }}</span>
-                    <ChevronRight :size="13" />
                   </DropdownMenuSubTrigger>
                   <DropdownMenuPortal>
-                    <DropdownMenuSubContent class="menu-content node-model-menu" :side-offset="4" :align-offset="-5">
+                    <DropdownMenuSubContent
+                      class="max-h-(--reka-dropdown-menu-content-available-height) max-w-60 overflow-y-auto"
+                      :side-offset="4"
+                      :align-offset="-5"
+                    >
                       <DropdownMenuItem
                         v-for="item in group.models"
                         :key="item.id"
-                        class="menu-item node-model-option"
                         :data-model-id="item.id"
                         @select="selectModel(item)"
                       >
-                        <Check v-if="item.provider === model?.provider && item.id === model?.id" :size="12" />
-                        <i v-else />
-                        <span>{{ modelName(item) }}</span>
+                        <Check v-if="item.provider === model?.provider && item.id === model?.id" class="text-primary" />
+                        <span v-else class="size-3 shrink-0" aria-hidden="true" />
+                        <span class="min-w-0 flex-1 truncate">{{ modelName(item) }}</span>
                       </DropdownMenuItem>
                     </DropdownMenuSubContent>
                   </DropdownMenuPortal>
                 </DropdownMenuSub>
-              </DropdownMenuContent>
-            </DropdownMenuPortal>
-          </DropdownMenuRoot>
-          <DropdownMenuRoot :modal="false">
-            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing">
-              <button
-                type="button"
-                class="node-footer-select node-thinking-select"
-                :disabled="!runnable || busy || queueing"
-                title="Draft thinking level"
-                aria-label="Draft thinking level"
-              >
-                <Brain :size="12" />
-                <span>{{ thinkingLevel || "off" }}</span>
-                <ChevronDown :size="11" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuContent class="menu-content node-thinking-menu" align="end" :side-offset="5">
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu :modal="false">
+            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing"
+              ><ActionHint :label="t('draft.thinkingMenu')">
+                <InputGroupButton
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-composer-menu-trigger="thinking"
+                  class="flex-none"
+                  :disabled="!runnable || busy || queueing"
+                >
+                  <Brain data-icon="inline-start" />
+                  <span class="@max-[250px]:hidden">{{ thinkingLevel || "off" }}</span>
+                  <ChevronDown data-icon="inline-end" />
+                </InputGroupButton> </ActionHint
+            ></DropdownMenuTrigger>
+            <DropdownMenuContent data-composer-menu-content="thinking" class="min-w-28" align="end" :side-offset="5">
+              <DropdownMenuGroup>
                 <DropdownMenuItem
                   v-for="level in thinkingLevels"
                   :key="level"
-                  class="menu-item node-model-option"
                   :data-thinking-level="level"
                   @select="onThinking(level, true)"
                 >
-                  <Check v-if="level === (thinkingLevel || 'off')" :size="12" />
-                  <i v-else />
+                  <Check v-if="level === (thinkingLevel || 'off')" class="text-primary" />
+                  <span v-else class="size-3 shrink-0" aria-hidden="true" />
                   <span>{{ level }}</span>
                 </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenuPortal>
-          </DropdownMenuRoot>
-          <DropdownMenuRoot v-if="personas" :modal="false">
-            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing">
-              <button
-                type="button"
-                class="node-footer-select node-persona-select"
-                :class="{ 'persona-active': selectedPromptOverride }"
-                :disabled="!runnable || busy || queueing"
-                :title="
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu v-if="personas" :modal="false">
+            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing"
+              ><ActionHint
+                :description="
                   selectedPromptOverride
                     ? `${selectedPromptOverride.name} · ${t(`draft.personaMode_${selectedPromptOverride.mode}`)}`
                     : t('draft.personaOff')
                 "
-                aria-label="Draft persona"
               >
-                <VenetianMask :size="12" />
-                <span>{{ selectedPromptOverride?.name ?? t("draft.personaLabel") }}</span>
-                <ChevronDown :size="11" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuContent class="menu-content node-thinking-menu" align="end" :side-offset="5">
-                <DropdownMenuItem class="menu-item node-model-option" @select="state.promptOverride = null">
-                  <Check v-if="!selectedPromptOverride" :size="12" />
-                  <i v-else />
+                <InputGroupButton
+                  type="button"
+                  :variant="selectedPromptOverride ? 'secondary' : 'ghost'"
+                  size="xs"
+                  data-composer-menu-trigger="persona"
+                  class="min-w-12 max-w-[150px] shrink"
+                  :disabled="!runnable || busy || queueing"
+                  :aria-label="t('draft.personaMenu')"
+                >
+                  <VenetianMask data-icon="inline-start" />
+                  <span class="min-w-0 truncate @max-[350px]:hidden">{{
+                    selectedPromptOverride?.name ?? t("draft.personaLabel")
+                  }}</span>
+                  <ChevronDown data-icon="inline-end" />
+                </InputGroupButton> </ActionHint
+            ></DropdownMenuTrigger>
+            <DropdownMenuContent data-composer-menu-content="persona" align="end" :side-offset="5">
+              <DropdownMenuGroup>
+                <DropdownMenuItem @select="state.promptOverride = null">
+                  <Check v-if="!selectedPromptOverride" class="text-primary" />
+                  <span v-else class="size-3 shrink-0" aria-hidden="true" />
                   <span>{{ t("draft.personaOff") }}</span>
                 </DropdownMenuItem>
-                <DropdownMenuItem v-if="!personas?.length" class="menu-item node-persona-empty" disabled>
-                  <i /><span>{{ t("draft.personaNone") }}</span>
+                <DropdownMenuItem v-if="!personas?.length" disabled>
+                  <span class="size-3 shrink-0" aria-hidden="true" /><span>{{ t("draft.personaNone") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   v-for="persona in personas"
                   :key="persona.name"
                   :data-persona-option="persona.name"
-                  class="menu-item node-model-option"
                   @select="state.promptOverride = { mode: personaMode, name: persona.name }"
                 >
-                  <Check v-if="selectedPromptOverride?.name === persona.name" :size="12" />
-                  <i v-else />
+                  <Check v-if="selectedPromptOverride?.name === persona.name" class="text-primary" />
+                  <span v-else class="size-3 shrink-0" aria-hidden="true" />
                   <span>{{ persona.name }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger class="menu-item node-model-provider">
+                  <DropdownMenuSubTrigger>
                     <span>{{ t("draft.personaMode") }}</span>
-                    <ChevronRight :size="13" />
                   </DropdownMenuSubTrigger>
                   <DropdownMenuPortal>
-                    <DropdownMenuSubContent class="menu-content node-thinking-menu" :side-offset="4" :align-offset="-5">
-                      <DropdownMenuItem
-                        v-for="mode in personaModes"
-                        :key="mode"
-                        class="menu-item node-model-option"
-                        @select="selectPersonaMode(mode)"
-                      >
-                        <Check v-if="mode === personaMode" :size="12" />
-                        <i v-else />
-                        <span>{{ t(`draft.personaMode_${mode}`) }}</span>
+                    <DropdownMenuSubContent
+                      class="max-h-(--reka-dropdown-menu-content-available-height) overflow-y-auto"
+                      :side-offset="4"
+                      :align-offset="-5"
+                    >
+                      <DropdownMenuItem v-for="mode in personaModes" :key="mode" @select="selectPersonaMode(mode)">
+                        <Check v-if="mode === personaMode" class="text-primary" />
+                        <span v-else class="size-3 shrink-0" aria-hidden="true" />
+                        <span class="min-w-0 flex-1 truncate">{{ t(`draft.personaMode_${mode}`) }}</span>
                       </DropdownMenuItem>
                     </DropdownMenuSubContent>
                   </DropdownMenuPortal>
                 </DropdownMenuSub>
-              </DropdownMenuContent>
-            </DropdownMenuPortal>
-          </DropdownMenuRoot>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-        <Button
+        <ActionHint
           v-if="queueing && onStop && hasContent"
-          class="composer-stop"
-          type="button"
-          size="sm"
-          :aria-label="pending.length ? t('draft.stopAndClear') : t('graph.stopBranch')"
-          :title="pending.length ? t('draft.stopAndClear') : t('graph.stopBranch')"
-          @click="onStop()"
-        >
-          <Square :size="12" :stroke-width="0" fill="currentColor" />
-        </Button>
-        <Button
-          :class="stopping ? 'composer-submit composer-stop' : 'composer-submit'"
-          type="button"
-          size="sm"
-          :aria-label="stopping ? (pending.length ? t('draft.stopAndClear') : t('graph.stopBranch')) : sendHint"
-          :title="
+          :label="pending.length ? t('draft.stopAndClear') : t('graph.stopBranch')"
+          ><PromptInputSubmit type="button" status="streaming" data-action="composer-stop" @click="onStop()"
+        /></ActionHint>
+        <ActionHint
+          :description="
             stopping
               ? pending.length
                 ? t('draft.stopAndClear')
@@ -963,34 +1042,19 @@ defineExpose({ focus: focusEditor });
                 ? `${t('draft.followUpHint')} · ${sendHint}`
                 : sendHint
           "
-          :disabled="!stopping && !canSubmit"
-          @click="stopping ? onStop?.() : submit()"
-        >
-          <Square v-if="stopping" :size="12" :stroke-width="0" fill="currentColor" />
-          <ArrowUp v-else :size="16" :stroke-width="2" />
-        </Button>
-      </footer>
-    </div>
+          ><PromptInputSubmit
+            type="button"
+            data-action="composer-submit"
+            :status="stopping ? 'streaming' : 'ready'"
+            :data-intent="stopping ? 'stop' : 'send'"
+            :aria-label="stopping ? (pending.length ? t('draft.stopAndClear') : t('graph.stopBranch')) : sendHint"
+            :disabled="!stopping && !canSubmit"
+            @click="stopping ? onStop?.() : submit()" /></ActionHint></InputGroupAddon
+    ></InputGroup>
   </div>
 </template>
 
 <style scoped>
-.composer-worktree-trigger {
-  flex: none;
-  gap: 4px;
-  color: var(--muted);
-}
-.composer-worktree-trigger > svg {
-  margin: 0;
-}
-.composer-worktree-trigger.worktree-active {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-}
-.composer-worktree-trigger.worktree-active > span {
-  color: inherit;
-}
 .composer-worktree-popover {
   width: min(292px, calc(100vw - 24px));
   max-width: var(--reka-popover-content-available-width);
@@ -1003,101 +1067,8 @@ defineExpose({ focus: focusEditor });
   font-size: var(--font-size-small);
   font-weight: 600;
 }
-.composer-worktree {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  color: var(--text);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
-}
-.composer-worktree input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-.composer-worktree-name {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 12px;
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-}
-.composer-worktree-branch {
-  min-width: 0;
-  width: 100%;
-  padding: 7px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-}
-.prompt-composer textarea {
-  width: 100%;
-  min-height: 92px;
-  max-height: 190px;
-  margin-top: 4px;
-  padding: 10px 11px;
-  resize: vertical;
-  border-color: var(--border-strong);
-  background: var(--surface);
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
-}
 .prompt-composer textarea::-webkit-resizer {
   background: transparent;
-}
-.prompt-composer textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--ring);
-}
-.composer-image-picker {
-  display: none;
-}
-.composer-files {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 0;
-}
-.composer-file {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 4px 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: var(--font-size-small);
-}
-.composer-file span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-file svg,
-.composer-file button {
-  flex-shrink: 0;
-}
-.composer-file button {
-  display: grid;
-  place-items: center;
-}
-.composer-file button:disabled {
-  opacity: 0.4;
-}
-.composer-images {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 0;
-}
-.composer-images figure {
-  position: relative;
-  margin: 0;
 }
 .composer-images img {
   display: block;
@@ -1106,241 +1077,5 @@ defineExpose({ focus: focusEditor });
   object-fit: cover;
   border: 1px solid var(--border);
   border-radius: 7px;
-}
-.composer-image-open {
-  display: block;
-  padding: 0;
-  border-radius: 7px;
-  cursor: zoom-in;
-}
-.composer-images .composer-image-remove {
-  position: absolute;
-  right: -4px;
-  top: -4px;
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-.composer-attach {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  color: var(--muted);
-  border-radius: 6px;
-}
-.composer-attach:hover {
-  background: var(--muted-surface);
-}
-.composer-attach:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.composer-image-error,
-.composer-image-status {
-  margin: 4px 0;
-  font-size: var(--font-size-small);
-  line-height: 1.5;
-  color: var(--danger);
-}
-.composer-image-status {
-  color: var(--muted);
-}
-.prompt-composer > footer {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 30px;
-  margin-top: 3px;
-  padding-top: 3px;
-  border-top: 1px solid var(--border);
-}
-.prompt-composer > footer > span {
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-  white-space: nowrap;
-}
-.composer-settings {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-  justify-content: flex-end;
-  height: 26px;
-  margin-left: auto;
-}
-.composer-settings .node-persona-select {
-  flex: 0 1 auto;
-  min-width: 28px;
-}
-.composer-queue {
-  max-height: 160px;
-  margin: 0 12px -1px;
-  padding: 3px 10px;
-  overflow: auto;
-  list-style: none;
-  border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: 14px 14px 0 0;
-  background: var(--surface);
-  font-size: var(--font-size-caption);
-}
-.composer-queue li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 3px 0;
-}
-.composer-queue-icon {
-  flex: none;
-  color: var(--muted);
-}
-.composer-queue-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-queue-text small {
-  display: block;
-  color: var(--muted);
-}
-.composer-queue button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  padding: 4px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.composer-queue button:hover:not(:disabled) {
-  color: var(--text);
-}
-.composer-queue button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.composer-queue-label {
-  flex: none;
-  color: var(--muted);
-}
-.composer-queue-editor {
-  margin: 0 12px;
-  padding: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  font-size: var(--font-size-caption);
-}
-.composer-queue-editor textarea {
-  display: block;
-  width: 100%;
-  min-height: 72px;
-  max-height: 180px;
-  padding: 7px;
-  resize: vertical;
-  font-size: var(--font-size-body);
-}
-.composer-queue-editor > div {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 6px;
-}
-.composer-queue-editor button {
-  padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.composer-queue-edit-save {
-  background: var(--text);
-  color: var(--surface);
-}
-.composer-queue-editor button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.composer-queue-editor p {
-  margin: 5px 0;
-  color: var(--muted);
-}
-.chat-composer .prompt-composer {
-  position: relative;
-  padding: 8px 9px 7px;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 17px;
-  background: var(--surface);
-  box-shadow: 0 2px 8px rgba(28, 36, 48, 0.05);
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-.chat-composer .prompt-composer:focus-within {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 3px var(--ring),
-    0 2px 8px rgba(28, 36, 48, 0.05);
-}
-.chat-composer .prompt-composer textarea {
-  min-height: 78px;
-  max-height: 220px;
-  margin: 0;
-  padding: 9px 34px 8px 5px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
-}
-.chat-composer .prompt-composer textarea:focus {
-  border: 0;
-  box-shadow: none;
-}
-.chat-composer .prompt-composer textarea::placeholder {
-  color: var(--faint);
-}
-.chat-composer .prompt-composer > footer {
-  gap: 6px;
-  min-height: 34px;
-  margin-top: 1px;
-  padding-top: 4px;
-  border-top: 0;
-}
-.chat-composer .prompt-composer > footer > span {
-  color: var(--text);
-  font-size: var(--font-size-caption);
-}
-.chat-composer .composer-settings {
-  height: 32px;
-}
-.chat-composer .node-footer-select {
-  height: 30px;
-  padding: 0 7px;
-  border-radius: 8px;
-  color: var(--text);
-}
-.chat-composer .node-footer-select > span {
-  color: var(--text);
-  font-size: var(--font-size-caption);
-}
-.chat-composer .node-thinking-select > svg:first-child {
-  color: var(--text);
-}
-/* The draft grows with its text up to this cap, then scrolls inside. */
-.draft-node .prompt-composer textarea {
-  min-height: 160px;
-  max-height: 400px;
-  resize: none;
 }
 </style>

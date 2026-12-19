@@ -267,7 +267,7 @@ describe("panel click-to-jump integration", () => {
   function mountPanel() {
     wrapper = mount(HistoryPanel, {
       attachTo: document.body,
-      global: { plugins: [i18n], stubs: { teleport: true } },
+      global: { plugins: [i18n], stubs: { DialogPortal: { template: "<slot />" } } },
     });
   }
 

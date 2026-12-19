@@ -36,12 +36,12 @@ it("closes only the inline Pixie canvas preview and keeps the expand action", as
     global: {
       plugins: [i18n],
       stubs: {
-        SplitterGroup: { template: "<div><slot /></div>" },
-        SplitterPanel: {
+        ResizablePanelGroup: { template: "<div><slot /></div>" },
+        ResizablePanel: {
           template: "<div><slot /></div>",
           methods: { collapse() {}, expand() {}, resize() {} },
         },
-        SplitterResizeHandle: true,
+        ResizableHandle: true,
         GraphPanel: true,
         ToolPanel: true,
         BranchContextPanel: true,
@@ -55,7 +55,7 @@ it("closes only the inline Pixie canvas preview and keeps the expand action", as
   const close = wrapper.get('[data-action="pixie-close-canvas-preview"]');
   const expand = wrapper.get('[data-action="pixie-expand-canvas"]');
   expect(close.attributes("aria-label")).toBe("Close canvas preview");
-  expect(close.attributes("title")).toBe("Close canvas preview");
+  expect(close.attributes("title")).toBeUndefined();
   expect(expand.attributes("aria-label")).toBe("Open in Canvas mode");
 
   await close.trigger("click");

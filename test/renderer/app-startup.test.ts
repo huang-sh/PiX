@@ -1,4 +1,5 @@
-import { flushPromises, shallowMount } from "@vue/test-utils";
+import { dom } from "./dom";
+import { flushPromises, mount, shallowMount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../../src/renderer/App.vue";
@@ -8,6 +9,22 @@ import { useNoticeStore } from "../../src/renderer/stores/notice";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 import type { SettingsBundle } from "../../src/shared/types";
 import type { HostConnectionState } from "../../src/shared/host-protocol";
+
+const startupStubs = {
+  AppTitlebar: true,
+  ActivityBar: true,
+  Workbench: true,
+  SettingsPage: true,
+  MetadataHint: true,
+  CommandPalette: true,
+  PixieSprite: true,
+  ImagePreview: true,
+  ExtensionDialogHost: true,
+  WslConnectDialog: true,
+  Toaster: true,
+  HistoryPanel: true,
+  HistoryButton: true,
+};
 
 const settings: SettingsBundle = {
   app: {
@@ -60,8 +77,8 @@ describe("app startup welcome", () => {
     });
     const pinia = createPinia();
     setActivePinia(pinia);
-    const wrapper = shallowMount(App, {
-      global: { plugins: [pinia, i18n], stubs: { HostRecovery: false, Button: false, Primitive: false } },
+    const wrapper = mount(App, {
+      global: { plugins: [pinia, i18n], stubs: startupStubs },
     });
     try {
       await flushPromises();
@@ -95,8 +112,8 @@ describe("app startup welcome", () => {
     });
     const pinia = createPinia();
     setActivePinia(pinia);
-    const wrapper = shallowMount(App, {
-      global: { plugins: [pinia, i18n], stubs: { HostRecovery: false, Button: false, Primitive: false } },
+    const wrapper = mount(App, {
+      global: { plugins: [pinia, i18n], stubs: startupStubs },
     });
     try {
       await flushPromises();
@@ -136,8 +153,8 @@ describe("app startup welcome", () => {
     });
     const pinia = createPinia();
     setActivePinia(pinia);
-    const wrapper = shallowMount(App, {
-      global: { plugins: [pinia, i18n], stubs: { HostRecovery: false, Button: false } },
+    const wrapper = mount(App, {
+      global: { plugins: [pinia, i18n], stubs: startupStubs },
     });
     try {
       await flushPromises();
@@ -172,13 +189,13 @@ describe("app startup welcome", () => {
     });
     const pinia = createPinia();
     setActivePinia(pinia);
-    const wrapper = shallowMount(App, {
-      global: { plugins: [pinia, i18n], stubs: { HostRecovery: false, Button: false } },
+    const wrapper = mount(App, {
+      global: { plugins: [pinia, i18n], stubs: startupStubs },
     });
     try {
       await flushPromises();
       await wrapper.get('[data-action="host-force"]').trigger("click");
-      await wrapper.get('[data-action="host-force-confirm"]').trigger("click");
+      await dom('[data-action="host-force-confirm"]').trigger("click");
       await flushPromises();
       expect(wrapper.find("[data-host-recovery]").exists()).toBe(false);
       expect(useNoticeStore().notice?.message).toBe("restart response lost");
@@ -225,8 +242,8 @@ describe("app startup welcome", () => {
     });
     const pinia = createPinia();
     setActivePinia(pinia);
-    const wrapper = shallowMount(App, {
-      global: { plugins: [pinia, i18n], stubs: { HostRecovery: false, Button: false } },
+    const wrapper = mount(App, {
+      global: { plugins: [pinia, i18n], stubs: startupStubs },
     });
     try {
       await flushPromises();
@@ -257,8 +274,8 @@ describe("app startup welcome", () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const layout = useLayoutStore();
-    const wrapper = shallowMount(App, {
-      global: { plugins: [pinia, i18n], stubs: { WelcomeScreen: false, Button: false } },
+    const wrapper = mount(App, {
+      global: { plugins: [pinia, i18n], stubs: startupStubs },
     });
     try {
       expect(layout.hydrated).toBe(false);
@@ -302,18 +319,18 @@ describe("app startup welcome", () => {
     });
     const pinia = createPinia();
     setActivePinia(pinia);
-    const wrapper = shallowMount(App, {
-      global: { plugins: [pinia, i18n], stubs: { HostRecovery: false, Button: false, WelcomeScreen: false } },
+    const wrapper = mount(App, {
+      global: { plugins: [pinia, i18n], stubs: startupStubs },
     });
     try {
       await flushPromises();
       expect(wrapper.get("[data-host-recovery]").text()).toContain("之前的后台仍有任务进行中");
       expect(restarted).toBe(false);
       await wrapper.get('[data-action="host-force"]').trigger("click");
-      await wrapper.get('[data-action="host-force-cancel"]').trigger("click");
+      await dom('[data-action="host-force-cancel"]').trigger("click");
       expect(restarted).toBe(false);
       await wrapper.get('[data-action="host-force"]').trigger("click");
-      await wrapper.get('[data-action="host-force-confirm"]').trigger("click");
+      await dom('[data-action="host-force-confirm"]').trigger("click");
       await flushPromises();
       expect(invoke).toHaveBeenCalledWith("app.hostRestart", { id: "reviewed-host", force: true });
       expect(wrapper.find("[data-host-recovery]").exists()).toBe(false);

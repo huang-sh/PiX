@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { Badge } from "@/components/ui/badge";
 import { Folder, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import { useExtensionsContext, useSettingsInspector } from "./settings-context";
 
 const { t } = useI18n();
@@ -13,7 +14,7 @@ const { selectedExtension, extensionName } = useExtensionsContext();
   <aside
     v-if="selectedExtension"
     id="extension-details-panel"
-    class="settings-inspector extension-inspector"
+    class="settings-inspector flex h-full min-h-0 min-w-0 flex-col overflow-hidden extension-inspector"
     aria-labelledby="extension-details-title"
     @keydown.esc.stop="close"
   >
@@ -31,7 +32,7 @@ const { selectedExtension, extensionName } = useExtensionsContext();
         class="settings-inspector-close"
         :aria-label="t('common.close')"
         @click="close"
-        ><X :size="18"
+        ><X data-icon="inline-start"
       /></Button>
     </header>
     <div
@@ -40,7 +41,7 @@ const { selectedExtension, extensionName } = useExtensionsContext();
       tabindex="0"
       :aria-label="t('settings.extensionDetails')"
     >
-      <span class="ui-badge">{{ t(`settings.extensionFilters.${selectedExtension.scope}`) }}</span>
+      <Badge variant="outline">{{ t(`settings.extensionFilters.${selectedExtension.scope}`) }}</Badge>
       <p v-if="selectedExtension.bundled" class="extension-no-capabilities">{{ t("settings.extensionBundledNote") }}</p>
       <div class="extension-path">
         <strong><Folder :size="13" />{{ t("settings.extensionLocation") }}</strong

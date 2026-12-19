@@ -202,7 +202,7 @@ it("separates statistics and balances, retains edits and filters, and pauses pol
   await wrapper.get('[data-balance-configure="one"]').trigger("click");
   await wrapper.get("[data-balance-url]").setValue("https://relay.example/unsaved");
   await switchTab("statistics");
-  expect(wrapper.get('[data-usage-range="today"]').classes()).toContain("active");
+  expect(wrapper.get('[data-usage-range="today"]').attributes("aria-checked")).toBe("true");
   await vi.advanceTimersByTimeAsync(60_000);
   await flushPromises();
   expect(balanceReads()).toBe(1);
@@ -368,18 +368,25 @@ it("switches the trend metric and supports keyboard navigation of days and detai
     { day: "2026-11-17", cost: 0.75, estimatedCost: 0, tokens: 300 },
   ];
   vi.mocked(desktop.invoke).mockResolvedValue(data);
-  const wrapper = mount(UsagePanel, { global: { plugins: [i18n] } });
+  const wrapper = mount(UsagePanel, { attachTo: document.body, global: { plugins: [i18n] } });
   await flushPromises();
   await wrapper.get('[data-trend-metric="tokens"]').trigger("click");
   expect(wrapper.get(".usage-trend-readout strong").text()).toBe("300");
   await wrapper.get('[data-usage-day="2026-11-17"]').trigger("keydown", { key: "ArrowLeft" });
   expect(wrapper.get(".usage-trend-readout strong").text()).toBe("200");
   await wrapper.get('[data-usage-detail="models"]').trigger("click");
+  wrapper.get<HTMLButtonElement>('[data-usage-detail="models"]').element.focus();
   await wrapper.get('[data-usage-detail="models"]').trigger("keydown", { key: "ArrowRight" });
-  expect(wrapper.get('[data-usage-detail="summaries"]').attributes("aria-selected")).toBe("true");
+  await vi.waitFor(() =>
+    expect(wrapper.get('[data-usage-detail="summaries"]').attributes("aria-selected")).toBe("true"),
+  );
   await wrapper.get('[data-usage-detail="projects"]').trigger("click");
   expect(wrapper.get('[data-usage-detail="projects"]').attributes("aria-selected")).toBe("true");
   expect(wrapper.find('[data-usage-detail="sessions"]').exists()).toBe(true);
+  expect(wrapper.get("[role=tabpanel]").attributes("aria-labelledby")).toBe(
+    wrapper.get('[data-usage-detail="projects"]').attributes("id"),
+  );
+  wrapper.unmount();
 });
 
 it("combines project/session/source filters, retains source on drilldown, and clears an incompatible session", async () => {
@@ -526,7 +533,7 @@ it("shows unavailable Memory consistently in totals, trend and grouped details",
   expect(wrapper.findAll(".usage-total-metrics dd").map((cell) => cell.text())).toEqual(["—", "—", "—", "—"]);
   expect(wrapper.get("[data-usage-unavailable]").text()).toContain("1 requests");
   expect(wrapper.get(".usage-trend-readout strong").text()).toBe("—");
-  expect(wrapper.find(".usage-bar").exists()).toBe(false);
+  expect(wrapper.find("[data-slot=chart]").exists()).toBe(false);
   expect(wrapper.get('[data-usage-source-row="canvas"] .usage-agent-amount strong').text()).toBe("—");
   expect(wrapper.get('[data-usage-source-row="summary"] .usage-agent-amount strong').text()).toBe("—");
   for (const tab of ["projects", "sessions", "models"]) {

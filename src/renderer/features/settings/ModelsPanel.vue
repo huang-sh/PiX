@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
+import SettingField from "./SettingField.vue";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import Disclosure from "@/components/Disclosure.vue";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import {
   Box,
   Check,
@@ -13,10 +21,10 @@ import {
   SlidersHorizontal,
 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
-import EmptyState from "../../components/ui/EmptyState.vue";
-import SearchField from "../../components/ui/SearchField.vue";
-import SelectField from "../../components/ui/SelectField.vue";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import SearchField from "../../components/SearchField.vue";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import CustomModelForm from "./CustomModelForm.vue";
 import SettingRow from "./SettingRow.vue";
 import { useModelsContext, useSettingsDraftContext } from "./settings-context";
@@ -61,7 +69,7 @@ const {
       <div class="model-default-summary">
         <span class="model-overview-icon"><Box :size="20" aria-hidden="true" /></span>
         <div>
-          <span class="model-eyebrow" :title="t('settings.defaultModelHint')">{{
+          <span class="model-eyebrow" :aria-description="t('settings.defaultModelHint')">{{
             t("settings.defaultModelLabel")
           }}</span>
           <h2 data-default-model>{{ draft?.effective.defaultModel || t("settings.noDefaultModel") }}</h2>
@@ -70,9 +78,10 @@ const {
           }}</span>
         </div>
       </div>
-      <a class="model-preferences-link" href="#model-preferences"
-        ><SlidersHorizontal :size="15" />{{ t("settings.modelPreferences") }}<ChevronDown :size="13"
-      /></a>
+      <Button as="a" variant="ghost" size="sm" class="no-underline" href="#model-preferences"
+        ><SlidersHorizontal data-icon="inline-start" />{{ t("settings.modelPreferences")
+        }}<ChevronDown data-icon="inline-end"
+      /></Button>
     </section>
     <section class="model-card" :aria-busy="runtimeBusy">
       <div class="settings-toolbar model-toolbar">
@@ -82,16 +91,21 @@ const {
           :aria-label="t('settings.searchModels')"
           :placeholder="t('settings.searchModels')"
         />
-        <Button
-          variant="outline"
-          :disabled="runtimeBusy || !!providerBusy"
-          data-model-refresh
-          :title="t('settings.refreshModelsHint')"
-          :aria-label="t(runtimeBusy ? 'settings.refreshingModels' : 'settings.refreshModels')"
-          @click="loadRuntime(true)"
-          ><RefreshCw :size="15" :class="{ spin: runtimeBusy }" /><span class="settings-toolbar-label">{{
-            t(runtimeBusy ? "settings.refreshingModels" : "settings.refreshModels")
-          }}</span></Button
+        <ActionHint :description="t('settings.refreshModelsHint')"
+          ><Button
+            variant="outline"
+            :disabled="runtimeBusy || !!providerBusy"
+            data-model-refresh
+            :aria-label="t(runtimeBusy ? 'settings.refreshingModels' : 'settings.refreshModels')"
+            @click="loadRuntime(true)"
+            ><Spinner data-icon="inline-start" v-if="runtimeBusy" /><RefreshCw
+              data-icon="inline-start"
+              v-else
+              aria-hidden="true"
+            /><span class="settings-toolbar-label">{{
+              t(runtimeBusy ? "settings.refreshingModels" : "settings.refreshModels")
+            }}</span></Button
+          ></ActionHint
         >
         <Button
           v-if="!addingCustomModel"
@@ -102,7 +116,7 @@ const {
             editingCustomModel = undefined;
             addingCustomModel = true;
           "
-          ><Plus :size="15" />{{ t("settings.addCustomModel") }}</Button
+          ><Plus data-icon="inline-start" />{{ t("settings.addCustomModel") }}</Button
         >
       </div>
       <CustomModelForm
@@ -116,173 +130,205 @@ const {
       />
       <!-- Model type and connection status narrow the same list, so they sit on one row. -->
       <div class="model-filters">
-        <div class="ui-chips" role="group" :aria-label="t('settings.modelTypeFilterLabel')">
-          <button
+        <RadioGroup
+          class="flex w-auto flex-wrap items-center gap-1"
+          orientation="horizontal"
+          :model-value="modelType"
+          :aria-label="t('settings.modelTypeFilterLabel')"
+        >
+          <RadioGroupItem
+            variant="segment"
             v-for="filter in modelTypeFilters"
             :key="filter.id"
-            type="button"
             :data-model-type-filter="filter.id"
-            :aria-pressed="modelType === filter.id"
+            :value="filter.id"
             @click="filterModelType(filter.id)"
           >
-            {{ t(`settings.modelTypes.${filter.id}`) }}<span class="ui-badge">{{ filter.count }}</span>
-          </button>
-        </div>
-        <div class="ui-chips" role="group" :aria-label="t('settings.providerFilterLabel')">
-          <button
+            {{ t(`settings.modelTypes.${filter.id}`) }}<Badge variant="outline">{{ filter.count }}</Badge>
+          </RadioGroupItem>
+        </RadioGroup>
+        <RadioGroup
+          class="flex w-auto flex-wrap items-center gap-1"
+          orientation="horizontal"
+          v-model="providerFilter"
+          :aria-label="t('settings.providerFilterLabel')"
+        >
+          <RadioGroupItem
+            variant="segment"
             v-for="filter in providerFilters"
             :key="filter.id"
-            type="button"
             :data-provider-filter="filter.id"
-            :aria-pressed="providerFilter === filter.id"
-            @click="providerFilter = filter.id"
+            :value="filter.id"
           >
-            {{ t(`settings.providerFilters.${filter.id}`) }}<span class="ui-badge">{{ filter.count }}</span>
-          </button>
-        </div>
+            {{ t(`settings.providerFilters.${filter.id}`) }}<Badge variant="outline">{{ filter.count }}</Badge>
+          </RadioGroupItem>
+        </RadioGroup>
         <span class="model-result-count" role="status">{{
           t("settings.providerResults", { n: filteredProviders.length })
         }}</span>
       </div>
-      <div v-if="runtimeError" class="ui-callout is-danger" role="alert">
+      <Alert v-if="runtimeError" variant="destructive">
         <CircleAlert :size="18" />
         <div>
           <strong>{{ t("settings.modelLoadError") }}</strong>
           <p>{{ runtimeError }}</p>
-        </div>
-      </div>
-      <EmptyState v-if="runtimeBusy && !providers.length" :title="t('settings.loadingProviders')" loading />
-      <EmptyState
-        v-else-if="!filteredProviders.length && !runtimeError"
-        class="model-empty"
-        :icon="Search"
-        :title="t('settings.noMatchingModels')"
-        :description="t('settings.modelSearchHint')"
+        </div></Alert
       >
-        <Button
-          v-if="modelQuery || providerFilter !== 'all' || modelType !== 'all'"
-          variant="outline"
-          @click="
-            modelQuery = '';
-            providerFilter = 'all';
-            filterModelType('all');
-          "
-          >{{ t("settings.modelResetFilters") }}</Button
-        >
-      </EmptyState>
+      <Empty v-if="runtimeBusy && !providers.length" role="status">
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><Spinner class="size-[18px]" aria-hidden="true" /></EmptyMedia>
+          <EmptyTitle>{{ t("settings.loadingProviders") }}</EmptyTitle>
+        </EmptyHeader>
+      </Empty>
+      <Empty v-else-if="!filteredProviders.length && !runtimeError" class="model-empty">
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><Search :size="18" aria-hidden="true" /></EmptyMedia>
+          <EmptyTitle>{{ t("settings.noMatchingModels") }}</EmptyTitle>
+          <EmptyDescription>{{ t("settings.modelSearchHint") }}</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button
+            v-if="modelQuery || providerFilter !== 'all' || modelType !== 'all'"
+            variant="outline"
+            @click="
+              modelQuery = '';
+              providerFilter = 'all';
+              filterModelType('all');
+            "
+            >{{ t("settings.modelResetFilters") }}</Button
+          >
+        </EmptyContent>
+      </Empty>
       <template v-else-if="filteredProviders.length">
         <template v-for="section in providerSections" :key="section.id">
           <header class="provider-section-title" :data-provider-section="section.id">
             <h2 class="ui-eyebrow">
-              {{ section.label }}<span class="ui-badge">{{ section.providers.length }}</span>
+              {{ section.label }}<Badge variant="outline">{{ section.providers.length }}</Badge>
             </h2>
           </header>
-          <div class="settings-card" :data-provider-section-grid="section.id">
-            <section
-              v-for="provider in section.providers"
-              :key="provider.id"
-              class="provider-group"
-              :class="{ configured: !!provider.status, 'is-selected': selectedProvider === provider }"
-              :data-provider="provider.id"
-            >
-              <button
-                type="button"
-                class="provider-model-toggle"
-                :aria-expanded="selectedProvider === provider"
-                :aria-controls="selectedProvider === provider ? 'model-details-panel' : undefined"
-                @click="
-                  providerModels(provider).length
-                    ? toggleProvider(provider, $event)
-                    : toggleProviderSetup(provider, $event)
-                "
+          <Card :data-provider-section-grid="section.id"
+            ><CardContent class="px-0">
+              <section
+                v-for="provider in section.providers"
+                :key="provider.id"
+                class="provider-group"
+                :class="{ configured: !!provider.status, 'is-selected': selectedProvider === provider }"
+                :data-provider="provider.id"
               >
-                <span class="provider-identity">
-                  <span class="provider-icon" aria-hidden="true">{{ provider.name.slice(0, 1).toUpperCase() }}</span>
-                  <span class="provider-name">
-                    <strong>{{ provider.name }}</strong>
-                    <small>{{
-                      provider.authTypes.map((type) => t(`settings.providerAuthTypes.${type}`)).join(" / ") ||
-                      t("settings.providerAuthTypes.custom")
-                    }}</small>
-                  </span>
-                </span>
-                <span
-                  v-if="provider.status"
-                  class="ui-badge is-accent provider-status configured"
-                  :title="provider.status.source"
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  class="provider-model-toggle h-auto justify-start whitespace-normal"
+                  :aria-expanded="selectedProvider === provider"
+                  :aria-controls="selectedProvider === provider ? 'model-details-panel' : undefined"
+                  @click="
+                    providerModels(provider).length
+                      ? toggleProvider(provider, $event)
+                      : toggleProviderSetup(provider, $event)
+                  "
                 >
-                  <Check :size="13" aria-hidden="true" />{{ t("settings.connected") }}
-                </span>
-                <span v-else class="ui-badge provider-status">{{ t("settings.notConfigured") }}</span>
-                <span class="provider-model-count">
-                  {{
-                    t(providerModels(provider).length === 1 ? "settings.oneModel" : "settings.models", {
-                      n: providerModels(provider).length,
-                    })
-                  }}
-                  <ChevronRight :size="14" aria-hidden="true" />
-                </span>
-              </button>
-              <Button
-                variant="ghost"
-                size="icon"
-                :data-provider-configure="provider.id"
-                :aria-expanded="editingProvider === provider.id"
-                :aria-controls="editingProvider === provider.id ? 'model-details-panel' : undefined"
-                :aria-label="t('settings.configureProviderNamed', { name: provider.name })"
-                :title="t('settings.configureProviderNamed', { name: provider.name })"
-                @click="toggleProviderSetup(provider, $event)"
-              >
-                <Settings2 :size="16" aria-hidden="true" />
-              </Button>
-            </section>
-          </div>
+                  <span class="provider-identity">
+                    <span class="provider-icon" aria-hidden="true">{{ provider.name.slice(0, 1).toUpperCase() }}</span>
+                    <span class="provider-name">
+                      <strong>{{ provider.name }}</strong>
+                      <small>{{
+                        provider.authTypes.map((type) => t(`settings.providerAuthTypes.${type}`)).join(" / ") ||
+                        t("settings.providerAuthTypes.custom")
+                      }}</small>
+                    </span>
+                  </span>
+                  <Badge
+                    variant="secondary"
+                    v-if="provider.status"
+                    class="provider-status configured"
+                    :aria-description="provider.status.source"
+                  >
+                    <Check data-icon="inline-start" aria-hidden="true" />{{ t("settings.connected") }}
+                  </Badge>
+                  <Badge variant="outline" v-else class="provider-status">{{ t("settings.notConfigured") }}</Badge>
+                  <span class="provider-model-count">
+                    {{
+                      t(providerModels(provider).length === 1 ? "settings.oneModel" : "settings.models", {
+                        n: providerModels(provider).length,
+                      })
+                    }}
+                    <ChevronRight data-icon="inline-end" aria-hidden="true" />
+                  </span>
+                </Button>
+                <ActionHint :label="t('settings.configureProviderNamed', { name: provider.name })"
+                  ><Button
+                    variant="ghost"
+                    size="icon"
+                    :data-provider-configure="provider.id"
+                    :aria-expanded="editingProvider === provider.id"
+                    :aria-controls="editingProvider === provider.id ? 'model-details-panel' : undefined"
+                    @click="toggleProviderSetup(provider, $event)"
+                  >
+                    <Settings2 data-icon="inline-start" aria-hidden="true" /> </Button
+                ></ActionHint>
+              </section> </CardContent
+          ></Card>
         </template>
       </template>
-      <details class="credential-note">
-        <summary><KeyRound :size="14" />{{ t("settings.credentialStorage") }}<ChevronDown :size="13" /></summary>
+      <Disclosure class="credential-note my-4 text-center" :label="t('settings.credentialStorage')"
+        ><template #icon><KeyRound :size="14" /></template>
         <span
           >{{ t("settings.apiKeysNotePrefix") }}<code>~/.pix/agent/auth.json</code
           >{{ t("settings.apiKeysNoteSuffix") }}</span
         >
-      </details>
+      </Disclosure>
     </section>
-    <section id="model-preferences" class="settings-card model-options">
-      <header class="model-options-header">
-        <span class="model-preferences-title"
-          ><SlidersHorizontal :size="19" /><span
-            ><strong>{{ t("settings.modelPreferences") }}</strong
-            ><small>{{ t("settings.modelPreferencesHint") }}</small></span
-          ></span
+    <Card id="model-preferences" class="model-options">
+      <CardHeader class="model-options-header px-0">
+        <div class="model-preferences-title">
+          <SlidersHorizontal :size="19" />
+          <div>
+            <CardTitle>{{ t("settings.modelPreferences") }}</CardTitle><CardDescription>{{
+              t("settings.modelPreferencesHint")
+            }}</CardDescription>
+          </div>
+        </div></CardHeader
+      ><CardContent class="px-0">
+        <SettingField
+          v-if="selectedRuntimeModel && isChatModel(selectedRuntimeModel)"
+          data-setting-path="modelThinkingLevels"
+          ><template #label>{{ t("settings.thinkingFor", { id: selectedRuntimeModel.id }) }}</template
+          ><template #description>{{ t("settings.thinkingOverrideHint") }}</template
+          ><template #default="{ control }"
+            ><NativeSelect
+              v-bind="control"
+              class="w-full"
+              :model-value="modelThinkingOverride()"
+              @change="setModelThinkingOverride"
+            >
+              <NativeSelectOption value="">{{ t("settings.inheritDefault") }}</NativeSelectOption>
+              <NativeSelectOption v-for="level in selectedThinkingLevels" :key="level" :value="level">{{
+                optionLabel(level)
+              }}</NativeSelectOption>
+            </NativeSelect>
+          </template></SettingField
         >
-      </header>
-      <label
-        v-if="selectedRuntimeModel && isChatModel(selectedRuntimeModel)"
-        class="setting-row"
-        data-setting-path="modelThinkingLevels"
-      >
-        <span>
-          <strong>{{ t("settings.thinkingFor", { id: selectedRuntimeModel.id }) }}</strong>
-          <small>{{ t("settings.thinkingOverrideHint") }}</small>
-        </span>
-        <SelectField :model-value="modelThinkingOverride()" @change="setModelThinkingOverride">
-          <option value="">{{ t("settings.inheritDefault") }}</option>
-          <option v-for="level in selectedThinkingLevels" :key="level" :value="level">{{ optionLabel(level) }}</option>
-        </SelectField>
-      </label>
-      <SettingRow
-        v-for="row in rows"
-        :key="`${row.scope}:${row.path}`"
-        :row="row"
-        :suggestions="row.path === 'enabledModels' ? cyclingSuggestions : undefined"
-      >
-        <span v-if="row.path === 'enabledModels' && !draft?.piGlobal.enabledModels?.length" class="model-cycle-status">
-          {{
-            t(draft?.piGlobal.enabledModels === undefined ? "settings.cyclingAllActive" : "settings.cyclingNoneActive")
-          }}
-        </span>
-      </SettingRow>
-      <footer class="model-cycle-actions">
+        <SettingRow
+          v-for="row in rows"
+          :key="`${row.scope}:${row.path}`"
+          :row="row"
+          :suggestions="row.path === 'enabledModels' ? cyclingSuggestions : undefined"
+        >
+          <span
+            v-if="row.path === 'enabledModels' && !draft?.piGlobal.enabledModels?.length"
+            class="model-cycle-status"
+          >
+            {{
+              t(
+                draft?.piGlobal.enabledModels === undefined
+                  ? "settings.cyclingAllActive"
+                  : "settings.cyclingNoneActive",
+              )
+            }}
+          </span>
+        </SettingRow> </CardContent
+      ><CardFooter class="model-cycle-actions">
         <Button
           variant="ghost"
           size="sm"
@@ -297,8 +343,8 @@ const {
           @click="setAllCycling(false)"
           >{{ t("settings.clearCycle") }}</Button
         >
-      </footer>
-    </section>
+      </CardFooter>
+    </Card>
   </div>
 </template>
 
@@ -314,7 +360,7 @@ const {
   margin-bottom: var(--settings-section-gap);
   padding: 14px 18px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--corner-lg);
   background: var(--surface);
 }
 .model-default-summary {
@@ -332,7 +378,7 @@ const {
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: var(--radius-md);
+  border-radius: var(--corner-md);
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
@@ -351,29 +397,16 @@ const {
   color: var(--muted);
   font-size: var(--font-size-caption);
 }
-.model-preferences-link {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: var(--radius-md);
-  color: var(--muted);
-  font-size: var(--font-size-small);
-  text-decoration: none;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
-}
-.model-preferences-link:hover {
-  background: var(--muted-surface);
-  color: var(--accent-strong);
-}
-.model-card {
-  color: var(--text);
-}
-.model-workspace button:disabled {
-  opacity: 0.45;
+@container settings-content (width < 44rem) {
+  .model-toolbar > .search-field {
+    flex-basis: 100%;
+  }
+  .model-toolbar > button {
+    flex: 1 1 auto;
+    white-space: normal;
+    height: auto;
+    min-height: var(--control-height);
+  }
 }
 .model-filters {
   display: flex;
@@ -386,8 +419,8 @@ const {
   color: var(--muted);
   font-size: var(--font-size-caption);
 }
-.model-workspace .ui-callout,
-.model-workspace .ui-empty {
+.model-workspace [data-slot="alert"],
+.model-workspace .model-empty {
   margin-top: 16px;
 }
 .provider-section-title {
@@ -417,7 +450,6 @@ const {
 }
 .provider-group.is-selected {
   background: var(--accent-soft);
-  box-shadow: inset 3px 0 var(--accent);
 }
 .provider-identity {
   display: flex;
@@ -448,7 +480,7 @@ const {
   width: 32px;
   height: 32px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--corner-md);
   background: var(--surface-subtle);
   color: var(--muted);
   font-size: 14px;
@@ -459,35 +491,12 @@ const {
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
-.credential-note {
-  position: relative;
-  margin: 16px 0;
-  font-size: var(--font-size-caption);
-}
-.credential-note summary {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
-}
-.credential-note summary::-webkit-details-marker {
-  display: none;
-}
-.credential-note summary:hover {
-  background: var(--surface-subtle);
-  color: var(--text);
-}
-.credential-note > span {
+.credential-note span {
   display: block;
   margin-top: 5px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--corner-md);
   background: var(--surface);
   text-align: center;
   overflow-wrap: anywhere;
@@ -501,7 +510,7 @@ const {
   flex-shrink: 0;
   color: var(--accent-strong);
 }
-.model-preferences-title > span {
+.model-preferences-title > div {
   display: grid;
   gap: 5px;
 }
@@ -540,6 +549,9 @@ const {
   padding: 13px 18px;
 }
 @container (max-width: 460px) {
+  .provider-model-toggle .provider-identity {
+    flex-basis: 100%;
+  }
   .provider-model-toggle {
     gap: 8px;
     flex-wrap: wrap;

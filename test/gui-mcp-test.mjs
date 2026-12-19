@@ -101,17 +101,22 @@ try {
   );
   assert.match(await cdp.evaluate("document.querySelector('.mcp-server').textContent"), /2 tools/);
   assert.match(readFileSync(record, "utf8"), /"kind":"stop"/);
-  await cdp.evaluate("document.querySelector('.mcp-server details').open = true");
-  assert.match(await cdp.evaluate("document.querySelector('.mcp-server').textContent"), /echo/);
+  await cdp.evaluate("document.querySelector('.mcp-server [data-slot=collapsible-trigger]').click()");
+  await until(() =>
+    cdp.evaluate(
+      "document.querySelector('.mcp-server [aria-expanded=true]') && document.querySelector('.mcp-server code')?.checkVisibility()",
+    ),
+  );
+  assert.match(await cdp.evaluate("document.querySelector('.mcp-server').innerText"), /echo/);
   await cdp.screenshot(join(home, "mcp-global.png"));
 
   await edit("{ invalid JSON");
   await button(".mcp-panel", "Save configuration");
-  await until(() => cdp.evaluate("Boolean(document.querySelector('.mcp-error[role=alert]'))"));
+  await until(() => cdp.evaluate("Boolean(document.querySelector('[data-mcp-error][role=alert]'))"));
   assert.deepEqual(JSON.parse(readFileSync(join(agent, "mcp.json"), "utf8")), config);
   assert.equal(await cdp.evaluate("document.querySelector('#mcp-config-text').value"), "{ invalid JSON");
   await button(".mcp-panel", "Discard edits");
-  await cdp.evaluate("document.querySelector('.mcp-scopes button:last-child').click()");
+  await cdp.evaluate("document.querySelector('.mcp-scopes [role=radio][value=project]').click()");
   const override = { mcpServers: { fixture: { enabled: false } } };
   await edit(JSON.stringify(override, null, 2));
   await button(".mcp-panel", "Save configuration");
@@ -124,7 +129,7 @@ try {
   writeFileSync(join(project, ".pi", "mcp.json"), external);
   await button(".mcp-panel", "Save configuration");
   await until(() =>
-    cdp.evaluate("document.querySelector('.mcp-error[role=alert]')?.textContent.includes('changed on disk')"),
+    cdp.evaluate("document.querySelector('[data-mcp-error][role=alert]')?.textContent.includes('changed on disk')"),
   );
   assert.equal(readFileSync(join(project, ".pi", "mcp.json"), "utf8"), external);
   await cdp.screenshot(join(home, "mcp-project.png"));

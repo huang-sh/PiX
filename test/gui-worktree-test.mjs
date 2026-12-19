@@ -156,11 +156,17 @@ async function submit(text, worktree, branchName) {
   if (worktree) {
     const height = await cdp.evaluate("document.querySelector('.draft-node').getBoundingClientRect().height");
     await click(".draft-node .composer-worktree-trigger");
-    const selector = ".composer-worktree-popover .composer-worktree input[type=checkbox]";
+    const selector = ".composer-worktree-popover .composer-worktree [role=checkbox]";
     await until(() => cdp.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
-    assert.equal(await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).checked`), false);
+    assert.equal(
+      await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).getAttribute("aria-checked") === "true"`),
+      false,
+    );
     await click(selector);
-    assert.equal(await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).checked`), true);
+    assert.equal(
+      await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).getAttribute("aria-checked") === "true"`),
+      true,
+    );
     if (branchName) {
       await click(".composer-worktree-popover .composer-worktree-branch");
       await cdp.send("Input.insertText", { text: branchName });
@@ -204,7 +210,9 @@ async function submit(text, worktree, branchName) {
   }
   await click(".draft-node textarea");
   await cdp.send("Input.insertText", { text });
-  await until(() => cdp.evaluate("Boolean(document.querySelector('.draft-node .composer-submit:not(:disabled)'))"));
+  await until(() =>
+    cdp.evaluate("Boolean(document.querySelector('.draft-node [data-action=composer-submit]:not(:disabled)'))"),
+  );
   await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   return until(() =>
@@ -287,7 +295,7 @@ try {
   for (const [index, record] of records.entries()) {
     const selector = `[data-id=${JSON.stringify(branches[index].id)}] [data-node-info="branch"]`;
     record.displayedBranchTitle = await until(() =>
-      cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.title`),
+      cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute("aria-description")`),
     );
     assert.ok(record.displayedBranchTitle.includes(record.gitBranch));
   }
@@ -309,7 +317,7 @@ try {
   );
   await click(".branch-panel .composer-worktree-trigger");
   await until(() => cdp.evaluate("Boolean(document.querySelector('.composer-worktree-popover'))"));
-  await click(".composer-worktree-popover .composer-worktree input");
+  await click(".composer-worktree-popover .composer-worktree [role=checkbox]");
   await click(".composer-worktree-popover .composer-worktree-branch");
   const chatPopover = await checkWorktreePopover(".branch-panel");
   await cdp.screenshot(join(home, "worktrees.png"));

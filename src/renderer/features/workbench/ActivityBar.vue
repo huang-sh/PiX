@@ -1,15 +1,15 @@
 <script setup lang="ts">
+import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
+import { Button } from "@/components/ui/button";
 import { ref } from "vue";
 import {
   ContextMenuContent,
-  ContextMenuItemIndicator,
-  ContextMenuPortal,
   ContextMenuRadioGroup,
   ContextMenuRadioItem,
-  ContextMenuRoot,
+  ContextMenu,
   ContextMenuTrigger,
-} from "reka-ui";
-import { Check, Network, Settings, Sparkles } from "@lucide/vue";
+} from "@/components/ui/context-menu";
+import { Network, Settings, Sparkles } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { useLayoutStore } from "../../stores/layout";
 import { usePixieStore } from "../../stores/pixie";
@@ -36,60 +36,70 @@ async function selectMode(mode: "canvas" | "pixie") {
 </script>
 
 <template>
-  <ContextMenuRoot @update:open="menuOpen = $event">
-    <ContextMenuTrigger as-child>
-      <div
-        class="activity-bar-shell"
-        :class="{ 'auto-hide': layout.layout.activityBarPinned === false, 'menu-open': menuOpen }"
-      >
-        <nav class="activity-bar" :aria-label="t('activity.label')">
-          <button
-            type="button"
-            class="activity-button focus-ring-inside"
-            :class="{ active: layout.screen === 'workbench' && pixie.visible }"
-            data-action="activity-pixie"
-            :title="t('activity.pixie')"
-            :aria-label="t('activity.pixie')"
-            :aria-pressed="layout.screen === 'workbench' && pixie.visible"
-            aria-controls="pixie-session-panel pixie-chat-panel"
-            :disabled="!layout.hydrated"
-            @click="selectMode('pixie')"
-          >
-            <Sparkles :size="22" />
-          </button>
-          <button
-            type="button"
-            class="activity-button focus-ring-inside"
-            data-action="activity-canvas"
-            :class="{ active: layout.screen === 'workbench' && layout.mode === 'canvas' }"
-            :title="t('activity.canvas')"
-            :aria-label="t('activity.canvas')"
-            :aria-pressed="layout.screen === 'workbench' && layout.mode === 'canvas'"
-            aria-controls="graph-panel"
-            :disabled="!layout.hydrated"
-            @click="selectMode('canvas')"
-          >
-            <Network :size="22" />
-          </button>
-          <div class="activity-spacer" />
-          <button
-            type="button"
-            class="activity-button focus-ring-inside"
-            data-action="activity-settings"
-            :class="{ active: layout.screen === 'settings' }"
-            :title="t('nav.settings')"
-            :aria-label="t('nav.settings')"
-            :aria-pressed="layout.screen === 'settings'"
-            :disabled="!layout.hydrated"
-            @click="toggleSettings"
-          >
-            <Settings :size="22" />
-          </button>
-        </nav>
-      </div>
-    </ContextMenuTrigger>
-    <ContextMenuPortal>
-      <ContextMenuContent class="menu-content" data-activity-menu :side-offset="5">
+  <TooltipProvider :delay-duration="400"
+    ><ContextMenu @update:open="menuOpen = $event">
+      <ContextMenuTrigger as-child>
+        <div
+          class="activity-bar-shell"
+          :class="{ 'auto-hide': layout.layout.activityBarPinned === false, 'menu-open': menuOpen }"
+        >
+          <nav class="activity-bar" :aria-label="t('activity.label')">
+            <Tooltip
+              ><TooltipTrigger as-child
+                ><Button
+                  variant="ghost"
+                  size="icon-lg"
+                  type="button"
+                  class="activity-button size-[40px] focus-ring-inside"
+                  data-action="activity-pixie"
+                  :aria-label="t('activity.pixie')"
+                  :aria-pressed="layout.screen === 'workbench' && pixie.visible"
+                  aria-controls="pixie-session-panel pixie-chat-panel"
+                  :disabled="!layout.hydrated"
+                  @click="selectMode('pixie')"
+                >
+                  <Sparkles data-icon="inline-start" /> </Button></TooltipTrigger
+              ><TooltipContent side="right" :side-offset="8">{{ t("activity.pixie") }}</TooltipContent></Tooltip
+            >
+            <Tooltip
+              ><TooltipTrigger as-child
+                ><Button
+                  variant="ghost"
+                  size="icon-lg"
+                  type="button"
+                  class="activity-button size-[40px] focus-ring-inside"
+                  data-action="activity-canvas"
+                  :aria-label="t('activity.canvas')"
+                  :aria-pressed="layout.screen === 'workbench' && layout.mode === 'canvas'"
+                  aria-controls="graph-panel"
+                  :disabled="!layout.hydrated"
+                  @click="selectMode('canvas')"
+                >
+                  <Network data-icon="inline-start" /> </Button></TooltipTrigger
+              ><TooltipContent side="right" :side-offset="8">{{ t("activity.canvas") }}</TooltipContent></Tooltip
+            >
+            <div class="activity-spacer" />
+            <Tooltip
+              ><TooltipTrigger as-child
+                ><Button
+                  variant="ghost"
+                  size="icon-lg"
+                  type="button"
+                  class="activity-button size-[40px] focus-ring-inside"
+                  data-action="activity-settings"
+                  :aria-label="t('nav.settings')"
+                  :aria-pressed="layout.screen === 'settings'"
+                  :disabled="!layout.hydrated"
+                  @click="toggleSettings"
+                >
+                  <Settings data-icon="inline-start" /> </Button></TooltipTrigger
+              ><TooltipContent side="right" :side-offset="8">{{ t("nav.settings") }}</TooltipContent></Tooltip
+            >
+          </nav>
+        </div>
+      </ContextMenuTrigger>
+
+      <ContextMenuContent data-activity-menu :side-offset="5">
         <ContextMenuRadioGroup
           :model-value="layout.layout.activityBarPinned === false ? 'auto-hide' : 'pinned'"
           @update:model-value="setDisplayMode"
@@ -98,18 +108,14 @@ async function selectMode(mode: "canvas" | "pixie") {
             v-for="mode in ['pinned', 'auto-hide']"
             :key="mode"
             :value="mode"
-            class="menu-item"
             :disabled="!layout.hydrated"
           >
-            <span class="activity-menu-check"
-              ><ContextMenuItemIndicator><Check :size="16" /></ContextMenuItemIndicator
-            ></span>
             {{ t(mode === "pinned" ? "activity.pin" : "activity.autoHide") }}
           </ContextMenuRadioItem>
         </ContextMenuRadioGroup>
       </ContextMenuContent>
-    </ContextMenuPortal>
-  </ContextMenuRoot>
+    </ContextMenu></TooltipProvider
+  >
 </template>
 
 <style scoped>
@@ -132,12 +138,9 @@ async function selectMode(mode: "canvas" | "pixie") {
 }
 .activity-bar-shell.auto-hide:is(:hover, :has(:focus-visible), .menu-open) .activity-bar {
   transform: translateX(0);
-  box-shadow: 4px 0 12px #0002;
+  box-shadow: var(--shadow);
 }
-.activity-menu-check {
-  display: flex;
-  width: 16px;
-}
+
 @media (prefers-reduced-motion: reduce) {
   .activity-bar-shell.auto-hide .activity-bar {
     transition: none;
@@ -153,41 +156,9 @@ async function selectMode(mode: "canvas" | "pixie") {
   border-right: 1px solid var(--border);
   background: var(--navigator);
 }
-.activity-button {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 40px;
-  width: 40px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--faint);
-  cursor: pointer;
-}
-.activity-button:hover:not(:disabled) {
-  background: var(--muted-surface);
-  color: var(--text);
-}
-.activity-button.active {
+.activity-button[aria-pressed="true"] {
+  color: var(--accent-strong);
   background: var(--accent-soft);
-  color: var(--accent);
-}
-.activity-button.active::before {
-  position: absolute;
-  left: -4px;
-  top: 10px;
-  bottom: 10px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-  content: "";
-}
-.activity-button:disabled {
-  opacity: 0.35;
-  cursor: default;
 }
 .activity-spacer {
   flex: 1;

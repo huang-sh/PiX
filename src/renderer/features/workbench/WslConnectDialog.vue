@@ -1,4 +1,20 @@
 <script setup lang="ts">
+import { Alert } from "@/components/ui/alert";
+import {
+  Combobox,
+  ComboboxAnchor,
+  ComboboxGroup,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxViewport,
+} from "@/components/ui/combobox";
+import { Progress } from "@/components/ui/progress";
+import { Stepper, StepperItem, StepperIndicator, StepperTitle } from "@/components/ui/stepper";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import ActionHint from "@/components/ActionHint.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -6,7 +22,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Folder,
-  LoaderCircle,
   MonitorUp,
   Server,
   ShieldCheck,
@@ -14,7 +29,18 @@ import {
   X,
 } from "@lucide/vue";
 import type { FileNode, WslDistribution, RemoteConnectStage } from "../../../shared/types";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 
 const props = defineProps<{
   open: boolean;
@@ -93,6 +119,7 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return;
+    rememberTrigger();
     step.value = 1;
     if (mode.value === "wsl") emit("probeWsl");
     if (!host.value && props.sshHosts.length === 1) host.value = props.sshHosts[0]!;
@@ -193,66 +220,94 @@ function previous() {
     emit("back");
   }
 }
+
+let returnFocus: HTMLElement | null = null;
+function rememberTrigger() {
+  const active = document.activeElement;
+  const menu = active?.closest('[role="menu"]');
+  const labelledBy = menu?.getAttribute("aria-labelledby")?.split(/\s+/u) ?? [];
+  const menuTrigger = labelledBy
+    .map((id) => document.getElementById(id))
+    .find((element) => element instanceof HTMLElement && element.isConnected);
+  const original = menuTrigger ?? active;
+  if (original instanceof HTMLElement && original !== document.body && !original.closest("[data-wsl-dialog]"))
+    returnFocus = original;
+}
+function restoreTrigger(event: Event) {
+  event.preventDefault();
+  if (returnFocus?.isConnected) returnFocus.focus();
+  returnFocus = null;
+}
 </script>
 
 <template>
-  <template v-if="open">
-    <div class="dialog-overlay remote-overlay" @click.self="emit('close')" />
-    <form class="remote-dialog" data-wsl-dialog @submit.prevent>
+  <Dialog :open="open" @update:open="!$event && emit('close')">
+    <DialogContent
+      as="form"
+      size="lg"
+      :show-close-button="false"
+      data-wsl-dialog
+      class="grid h-[min(680px,calc(100dvh-48px))] grid-cols-[68px_minmax(0,1fr)] overflow-hidden min-[721px]:grid-cols-[220px_minmax(0,1fr)] data-[size=lg]:max-w-[980px]"
+      @submit.prevent
+      @open-auto-focus="rememberTrigger"
+      @close-auto-focus="restoreTrigger"
+    >
       <aside class="remote-stepper">
         <div class="remote-stepper-title"><MonitorUp :size="18" /> {{ t("remote.sidebarTitle") }}</div>
-        <ol>
-          <li
+        <Stepper as="ol" :model-value="step" orientation="vertical" class="flex-col">
+          <StepperItem
+            as="li"
             v-for="(label, index) in steps"
             :key="label"
-            :class="{ active: step === index + 1, done: step > index + 1 }"
+            :step="index + 1"
+            :aria-current="step === index + 1 ? 'step' : undefined"
+            class="min-h-14 gap-3 rounded-xl px-3 data-[state=active]:bg-card data-[state=active]:shadow-sm"
           >
-            <span class="remote-step-number">
-              <Check v-if="step > index + 1" :size="14" />
-              <template v-else>{{ index + 1 }}</template>
-            </span>
-            <strong>{{ label }}</strong>
-          </li>
-        </ol>
+            <StepperIndicator class="shrink-0"
+              ><Check v-if="step > index + 1" aria-hidden="true" /><template v-else>{{
+                index + 1
+              }}</template></StepperIndicator
+            >
+            <StepperTitle class="remote-step-title">{{ label }}</StepperTitle>
+          </StepperItem>
+        </Stepper>
       </aside>
-
       <main class="remote-dialog-main">
-        <header class="remote-dialog-header">
-          <div>
-            <h2>{{ title }}</h2>
-            <p>{{ subtitle }}</p>
+        <DialogHeader class="flex-row items-start justify-between gap-3 pr-[18px]">
+          <div class="min-w-0">
+            <DialogTitle>{{ title }}</DialogTitle>
+            <DialogDescription>{{ subtitle }}</DialogDescription>
           </div>
-          <Button
-            data-action="wsl-close"
-            variant="ghost"
-            size="icon"
-            type="button"
-            :title="t('common.close')"
-            @click="emit('close')"
-          >
-            <X :size="18" />
-          </Button>
-        </header>
-
+          <ActionHint :label="t('common.close')"
+            ><Button data-action="wsl-close" variant="ghost" size="icon" type="button" @click="emit('close')">
+              <X data-icon="inline-start" /> </Button
+          ></ActionHint>
+        </DialogHeader>
         <section class="remote-dialog-page">
-          <div v-if="step === 1" class="remote-methods">
-            <button type="button" class="remote-method" :class="{ selected: mode === 'ssh' }" @click="choose('ssh')">
-              <span class="remote-method-icon"><Server :size="25" /></span>
+          <RadioGroup
+            :model-value="mode"
+            :aria-label="title"
+            orientation="horizontal"
+            v-if="step === 1"
+            class="remote-methods"
+          >
+            <RadioGroupItem type="button" class="remote-method" value="ssh" @click="choose('ssh')">
+              <span class="remote-method-icon"><Server /></span>
               <strong>SSH</strong>
               <small>{{ t("remote.sshSubtitle") }}</small>
               <span v-if="sshHosts.length" class="remote-method-meta">{{
                 t(sshHosts.length === 1 ? "remote.oneHostFound" : "remote.hostsFound", { n: sshHosts.length })
               }}</span>
               <span v-else-if="sshLoading" class="remote-method-meta">{{ t("remote.sshChecking") }}</span>
-            </button>
-            <button
+            </RadioGroupItem>
+            <RadioGroupItem
               data-action="remote-method-wsl"
               type="button"
               class="remote-method"
-              :class="{ selected: mode === 'wsl' }"
+              value="wsl"
               @click="choose('wsl')"
             >
-              <span class="remote-method-icon"><TerminalSquare :size="25" /></span>
+              <span class="remote-method-icon"><TerminalSquare /></span>
               <strong>WSL</strong>
               <small>{{ t("remote.wslSubtitle") }}</small>
               <span v-if="distributions.length" class="remote-method-meta">{{
@@ -261,89 +316,109 @@ function previous() {
                 })
               }}</span>
               <span v-else-if="distributionsLoading" class="remote-method-meta">{{ t("remote.distrosChecking") }}</span>
-            </button>
-          </div>
-
-          <div v-else-if="step === 2" class="remote-config">
-            <label v-if="mode === 'ssh'">
-              <span>{{ t("remote.sshHostLabel") }}</span>
-              <input
-                v-model="host"
-                list="pix-ssh-hosts"
-                :placeholder="t('remote.sshHostPlaceholder')"
-                autocomplete="off"
-              />
-              <datalist id="pix-ssh-hosts">
-                <option v-for="item in sshHosts" :key="item" :value="item" />
-              </datalist>
-              <small v-if="sshHosts.length">{{ t("remote.sshHostsDetected") }}</small>
-              <small v-else-if="sshLoading">{{ t("remote.sshChecking") }}</small>
-              <small v-else>{{ t("remote.sshNoHosts") }}</small>
+            </RadioGroupItem>
+          </RadioGroup>
+          <FieldGroup v-else-if="step === 2" class="remote-config">
+            <Field v-if="mode === 'ssh'">
+              <FieldLabel for="remote-ssh-host">{{ t("remote.sshHostLabel") }}</FieldLabel>
+              <Combobox
+                :reset-search-term-on-blur="false"
+                :reset-search-term-on-select="false"
+                open-on-click
+                @update:model-value="
+                  (value) => {
+                    if (typeof value === 'string') host = value;
+                  }
+                "
+              >
+                <ComboboxAnchor as-child
+                  ><ComboboxInput as-child v-model="host"
+                    ><Input id="remote-ssh-host" :placeholder="t('remote.sshHostPlaceholder')" /></ComboboxInput
+                ></ComboboxAnchor>
+                <ComboboxList v-if="sshHosts.length" class="z-dialog"
+                  ><ComboboxViewport
+                    ><ComboboxGroup>
+                      <ComboboxItem v-for="item in sshHosts" :key="item" :value="item">{{ item }}</ComboboxItem>
+                    </ComboboxGroup></ComboboxViewport
+                  ></ComboboxList
+                >
+              </Combobox>
+              <FieldDescription>
+                <small v-if="sshHosts.length">{{ t("remote.sshHostsDetected") }}</small>
+                <small v-else-if="sshLoading">{{ t("remote.sshChecking") }}</small>
+                <small v-else>{{ t("remote.sshNoHosts") }}</small>
+              </FieldDescription>
               <div v-if="sshHosts.length" class="remote-host-list">
-                <button
+                <Button
                   v-for="item in sshHosts"
                   :key="item"
                   type="button"
-                  :class="{ selected: host === item }"
+                  class="grid h-auto min-h-[54px] min-w-0 grid-cols-[24px_minmax(0,1fr)_auto] justify-start gap-2 whitespace-normal text-left"
+                  :variant="host === item ? 'secondary' : 'outline'"
+                  :aria-pressed="host === item"
                   @click="host = item"
                 >
-                  <Server :size="16" />
-                  <span
-                    ><strong>{{ item }}</strong
+                  <Server data-icon="inline-start" />
+                  <span class="grid min-w-0"
+                    ><strong class="truncate">{{ item }}</strong
                     ><small>{{ t("remote.sshConfig") }}</small></span
                   >
-                  <Check v-if="host === item" :size="15" />
-                </button>
+                  <Check data-icon="inline-end" v-if="host === item" />
+                </Button>
               </div>
-            </label>
-            <label v-else>
-              <span>{{ t("remote.wslDistroLabel") }}</span>
-              <select v-model="distro" data-wsl-distro>
-                <option v-for="item in distributions" :key="item.name" :value="item.name">{{ item.name }}</option>
-              </select>
-              <small v-if="selectedDistro?.home">{{
-                t("remote.initialDirectory", { path: selectedDistro.home })
-              }}</small>
-              <small v-else-if="selectedDistro">{{ t("remote.detectingHome") }}</small>
-              <small v-else-if="distributionsLoading">{{ t("remote.distrosChecking") }}</small>
-              <small v-else>{{ t("remote.noDistros") }}</small>
-            </label>
-            <div class="remote-security-note">
-              <ShieldCheck :size="20" />
+            </Field>
+            <Field v-else>
+              <FieldLabel for="remote-wsl-distro">{{ t("remote.wslDistroLabel") }}</FieldLabel>
+              <NativeSelect id="remote-wsl-distro" v-model="distro" data-wsl-distro class="w-full">
+                <NativeSelectOption v-for="item in distributions" :key="item.name" :value="item.name">{{
+                  item.name
+                }}</NativeSelectOption>
+              </NativeSelect>
+              <FieldDescription>
+                <small v-if="selectedDistro?.home">{{
+                  t("remote.initialDirectory", { path: selectedDistro.home })
+                }}</small>
+                <small v-else-if="selectedDistro">{{ t("remote.detectingHome") }}</small>
+                <small v-else-if="distributionsLoading">{{ t("remote.distrosChecking") }}</small>
+                <small v-else>{{ t("remote.noDistros") }}</small>
+              </FieldDescription>
+            </Field>
+            <div class="flex items-start gap-3">
+              <ShieldCheck class="shrink-0" :size="20" />
               <div>
                 <strong>{{ t("remote.credentialsLocalTitle") }}</strong>
-                <p>
-                  {{
-                    (mode === "ssh" ? t("remote.securitySsh") : t("remote.securityWsl")) +
-                    " " +
-                    t("remote.securityLocal")
-                  }}
-                </p>
+                <FieldDescription>{{
+                  (mode === "ssh" ? t("remote.securitySsh") : t("remote.securityWsl")) + " " + t("remote.securityLocal")
+                }}</FieldDescription>
               </div>
             </div>
-          </div>
-
+          </FieldGroup>
           <div v-else-if="step === 3" class="remote-connecting" aria-live="polite">
-            <span class="remote-spinner"><LoaderCircle :size="30" /></span>
+            <span class="remote-spinner"><Spinner aria-hidden="true" class="size-[30px]" /></span>
             <h3>{{ busy ? t("remote.preparing") : t("remote.finishing") }}</h3>
             <p>{{ t("remote.connectingDetail") }}</p>
-            <div class="remote-progress"><i /></div>
-            <ol v-if="stages?.length" class="remote-stage-log" aria-label="Connection progress">
+            <Progress :model-value="null" class="w-[70%] max-w-[360px]" :aria-label="t('remote.connectingDetail')" />
+            <ol v-if="stages?.length" class="remote-stage-log" :aria-label="t('remote.connectionProgress')">
               <li v-for="(stage, index) in stages" :key="index" :class="{ current: index === stages.length - 1 }">
                 {{ t(`remote.stages.${stage}`) }}
               </li>
             </ol>
           </div>
-
           <div v-else class="remote-browser">
             <div class="remote-connected">
-              <Check :size="18" /><strong>{{ t("remote.connected") }}</strong
-              ><span>{{ mode === "ssh" ? host : distro }}</span>
+              <Check :size="18" /><strong>{{ t("remote.connected") }}</strong>
+              <span>{{ mode === "ssh" ? host : distro }}</span>
             </div>
-            <label>
-              <span>{{ t("remote.remoteDirectory") }}</span>
+            <Field>
+              <FieldLabel for="remote-directory">{{ t("remote.remoteDirectory") }}</FieldLabel>
               <div class="remote-path-row">
-                <input v-model="path" data-wsl-path autocomplete="off" @keydown.enter.prevent="browseTypedPath" />
+                <Input
+                  id="remote-directory"
+                  v-model="path"
+                  data-wsl-path
+                  autocomplete="off"
+                  @keydown.enter.prevent="browseTypedPath"
+                />
                 <Button
                   data-action="remote-browse-directory"
                   type="button"
@@ -351,36 +426,47 @@ function previous() {
                   :disabled="!canBrowseTypedPath"
                   @click="browseTypedPath"
                 >
-                  <LoaderCircle v-if="directoryBusy" class="remote-inline-spinner" :size="15" />
+                  <Spinner data-icon="inline-start" aria-hidden="true" v-if="directoryBusy" />
                   {{ directoryBusy ? t("remote.loading") : t("common.go") }}
                 </Button>
               </div>
-              <small>{{ t("remote.selectFolderHint") }}</small>
-            </label>
+              <FieldDescription
+                ><small>{{ t("remote.selectFolderHint") }}</small></FieldDescription
+              >
+            </Field>
             <div class="remote-folder-list" :aria-busy="pathLoading">
               <template v-if="pathMatchesListing">
-                <button v-if="path !== '/'" type="button" :disabled="pathLoading" @click="parentDirectory">
-                  <Folder :size="17" /><span>..</span><small>{{ t("remote.parentDirectory") }}</small>
-                </button>
-                <button
+                <Button
+                  v-if="path !== '/'"
+                  type="button"
+                  variant="ghost"
+                  class="remote-folder"
+                  :disabled="pathLoading"
+                  @click="parentDirectory"
+                >
+                  <Folder data-icon="inline-start" /><span>..</span><small>{{ t("remote.parentDirectory") }}</small>
+                </Button>
+                <Button
                   v-for="node in directories"
                   :key="node.path"
                   type="button"
+                  variant="ghost"
+                  class="remote-folder"
                   :disabled="pathLoading"
                   @click="enterDirectory(node)"
                 >
-                  <Folder :size="17" /><span>{{ node.name }}</span
-                  ><ChevronRight :size="15" />
-                </button>
-                <p v-if="!pathLoading && !directories.length" class="remote-empty">{{ t("remote.noFolders") }}</p>
+                  <Folder data-icon="inline-start" /><span class="truncate">{{ node.name }}</span
+                  ><ChevronRight data-icon="inline-end" />
+                </Button>
+                <Empty v-if="!pathLoading && !directories.length" variant="plain" role="status"
+                  ><EmptyDescription>{{ t("remote.noFolders") }}</EmptyDescription></Empty
+                >
               </template>
             </div>
           </div>
-
-          <p v-if="error" class="wsl-dialog-error">{{ error }}</p>
+          <Alert variant="destructive" v-if="error" class="wsl-dialog-error">{{ error }}</Alert>
         </section>
-
-        <footer class="remote-dialog-footer">
+        <DialogFooter class="justify-between pt-3">
           <Button v-if="step === 1" variant="ghost" type="button" @click="emit('close')">{{
             t("common.cancel")
           }}</Button>
@@ -392,14 +478,14 @@ function previous() {
             :disabled="busy"
             @click="previous"
           >
-            <ChevronLeft :size="15" /> {{ t("common.back") }}
+            <ChevronLeft data-icon="inline-start" /> {{ t("common.back") }}
           </Button>
           <Button v-else data-action="remote-cancel" variant="outline" type="button" @click="emit('close')">{{
             t("common.cancel")
           }}</Button>
-          <Button v-if="step === 1" data-action="remote-next" class="remote-primary" type="button" @click="step = 2"
-            >{{ t("common.next") }} <ChevronRight :size="15"
-          /></Button>
+          <Button v-if="step === 1" data-action="remote-next" class="remote-primary" type="button" @click="step = 2">
+            {{ t("common.next") }} <ChevronRight data-icon="inline-end" />
+          </Button>
           <Button
             v-else-if="step === 2"
             data-action="wsl-submit"
@@ -408,7 +494,7 @@ function previous() {
             :disabled="busy || (mode === 'ssh' ? !host.trim() : !distro)"
             @click="connect"
           >
-            {{ t("remote.connect") }} <ChevronRight :size="15" />
+            {{ t("remote.connect") }} <ChevronRight data-icon="inline-end" />
           </Button>
           <Button v-else-if="step === 3" variant="ghost" type="button" disabled>{{ t("remote.connecting") }}</Button>
           <Button
@@ -420,33 +506,13 @@ function previous() {
             @click="finish"
             >{{ t("remote.openFolder") }}</Button
           >
-        </footer>
+        </DialogFooter>
       </main>
-    </form>
-  </template>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <style scoped>
-.remote-overlay {
-  animation: remote-fade 180ms ease-out both;
-}
-.remote-dialog {
-  position: fixed;
-  top: max(32px, 6vh);
-  left: 50%;
-  z-index: 151;
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  width: min(980px, calc(100vw - 64px));
-  height: min(680px, calc(100vh - 64px));
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  transform: translateX(-50%);
-  animation: remote-dialog-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
 .remote-stepper {
   padding: 28px 20px;
   border-right: 1px solid var(--border);
@@ -461,251 +527,52 @@ function previous() {
   font-size: var(--font-size-ui);
   font-weight: 700;
 }
-.remote-stepper ol {
-  display: grid;
-  gap: 7px;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-.remote-stepper li {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  min-height: 58px;
-  padding: 0 13px;
-  border-radius: 13px;
-  color: var(--faint);
-  transition:
-    color 180ms ease,
-    background 180ms ease,
-    transform 180ms ease;
-}
-.remote-stepper li.active {
-  color: var(--text);
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgba(17, 32, 27, 0.04);
-  transform: translateX(2px);
-}
-.remote-stepper li.done {
-  color: var(--text);
-}
-.remote-stepper li strong {
-  font-size: var(--font-size-ui);
-  font-weight: 650;
-}
-.remote-step-number {
-  display: grid;
-  place-items: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  color: var(--muted);
-  font-size: var(--font-size-small);
-  font-weight: 700;
-  transition: all 180ms ease;
-}
-.remote-stepper li.active .remote-step-number {
-  border-color: var(--text);
-  background: var(--text);
-  color: var(--surface);
-}
-.remote-stepper li.done .remote-step-number {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-foreground);
-}
 .remote-dialog-main {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
 }
-.remote-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 30px 34px 10px;
-}
-.remote-dialog-header h2 {
-  margin: 0 0 8px;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.remote-dialog-header p {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--font-size-ui);
-  line-height: 1.6;
-}
 .remote-dialog-page {
   min-height: 0;
   overflow: auto;
-  padding: 14px 34px 24px;
+  padding: 18px;
 }
-.remote-methods {
+.remote-methods,
+.remote-host-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 12px;
   align-content: start;
 }
+.remote-method[aria-checked="true"] {
+  background: var(--muted-surface);
+  border-color: var(--accent);
+}
 .remote-method {
-  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--corner-md);
   display: grid;
   justify-items: start;
+  align-content: start;
+  gap: 8px;
+  height: auto;
+  min-width: 0;
   min-height: 190px;
-  padding: 24px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--surface);
+  padding: 20px;
+  white-space: normal;
   text-align: left;
-  transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease,
-    transform 180ms ease,
-    background 180ms ease;
-}
-.remote-method:hover {
-  border-color: var(--border-strong);
-  box-shadow: 0 10px 30px rgba(22, 53, 44, 0.08);
-  transform: translateY(-2px);
-}
-.remote-method.selected {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 28%, var(--surface));
-  box-shadow: 0 0 0 3px var(--ring);
 }
 .remote-method-icon {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 22px;
-  border: 1px solid var(--border);
-  border-radius: 15px;
-  background: var(--surface-subtle);
-  color: var(--muted);
-  transition: all 180ms ease;
-}
-.remote-method.selected .remote-method-icon {
-  border-color: var(--text);
-  background: var(--text);
-  color: var(--surface);
-}
-.remote-method > strong {
-  font-size: 17px;
-}
-.remote-method > small {
-  margin-top: 5px;
-  color: var(--muted);
-  font-size: var(--font-size-ui);
+  margin-bottom: 12px;
 }
 .remote-method-meta {
-  align-self: end;
-  margin-top: 18px;
-  color: var(--accent-strong);
-  font-size: var(--font-size-caption);
-  font-weight: 650;
+  margin-top: 12px;
 }
 .remote-config {
-  display: grid;
-  gap: 22px;
   max-width: 620px;
-  padding-top: 8px;
-}
-.remote-config label,
-.remote-browser label {
-  display: grid;
-  gap: 8px;
-}
-.remote-config label > span,
-.remote-browser label > span {
-  font-size: var(--font-size-ui);
-  font-weight: 650;
-}
-.remote-config input,
-.remote-config select,
-.remote-browser input {
-  width: 100%;
-  height: 46px;
-  padding: 0 13px;
-  border-radius: 11px;
-}
-.remote-config small,
-.remote-browser small {
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-  line-height: 1.5;
-}
-.remote-host-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 4px;
-}
-.remote-host-list button {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 54px;
-  padding: 8px 11px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--surface);
-  color: var(--muted);
-  text-align: left;
-  transition: all 150ms ease;
-}
-.remote-host-list button:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-subtle);
-}
-.remote-host-list button.selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-}
-.remote-host-list button span {
-  display: grid;
-  min-width: 0;
-}
-.remote-host-list button strong {
-  overflow: hidden;
-  color: var(--text);
-  font-size: var(--font-size-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.remote-host-list button small {
-  font-size: var(--font-size-caption);
-}
-.remote-security-note {
-  display: flex;
-  gap: 13px;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--accent-soft) 52%, var(--surface));
-  color: var(--accent-strong);
-}
-.remote-security-note svg {
-  flex: 0 0 auto;
-  margin-top: 1px;
-}
-.remote-security-note strong {
-  display: block;
-  font-size: var(--font-size-small);
-}
-.remote-security-note p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-  line-height: 1.55;
 }
 .remote-connecting {
   display: grid;
@@ -725,12 +592,6 @@ function previous() {
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
-.remote-spinner svg {
-  animation: spin 1.05s linear infinite;
-}
-.remote-inline-spinner {
-  animation: spin 1.05s linear infinite;
-}
 .remote-connecting h3 {
   margin: 0;
   font-size: 16px;
@@ -741,21 +602,6 @@ function previous() {
   color: var(--muted);
   font-size: var(--font-size-small);
   line-height: 1.6;
-}
-.remote-progress {
-  width: min(360px, 70%);
-  height: 4px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--muted-surface);
-}
-.remote-progress i {
-  display: block;
-  width: 38%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  animation: remote-progress 1.5s ease-in-out infinite;
 }
 .remote-browser {
   display: grid;
@@ -790,117 +636,34 @@ function previous() {
   gap: 9px;
 }
 .remote-folder-list {
+  display: grid;
+  align-content: start;
+  gap: 4px;
   min-height: 0;
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  background: var(--surface);
 }
-.remote-folder-list button {
+.remote-folder {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) auto;
-  align-items: center;
   gap: 7px;
   width: 100%;
+  height: auto;
   min-height: 46px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border);
   text-align: left;
-  transition:
-    background 140ms ease,
-    color 140ms ease;
-}
-.remote-folder-list button:last-of-type {
-  border-bottom: 0;
-}
-.remote-folder-list button:hover {
-  background: var(--surface-subtle);
-  color: var(--accent-strong);
-}
-.remote-folder-list button svg:last-child {
-  color: var(--faint);
-}
-.remote-folder-list button small {
-  justify-self: end;
-}
-.remote-empty {
-  margin: 0;
-  padding: 32px;
-  color: var(--muted);
-  font-size: var(--font-size-small);
-  text-align: center;
-}
-.remote-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 72px;
-  padding: 12px 34px 20px;
 }
 .remote-primary {
   min-width: 112px;
-  background: var(--text);
-  color: var(--surface);
-}
-.remote-primary:hover {
-  background: #050807;
-}
-.remote-primary:disabled {
-  background: var(--muted-surface);
-  color: var(--faint);
 }
 .wsl-dialog-error {
-  margin: 14px 0 0;
-  padding: 10px 12px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-  color: var(--danger);
-  font-size: var(--font-size-caption);
-}
-.remote-dialog-page > div {
-  animation: remote-page-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@keyframes remote-fade {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes remote-dialog-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 10px) scale(0.985);
-  }
-}
-@keyframes remote-page-in {
-  from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
-}
-@keyframes remote-progress {
-  0% {
-    transform: translateX(-110%);
-  }
-  55%,
-  100% {
-    transform: translateX(270%);
-  }
+  margin-top: 14px;
 }
 @media (max-width: 720px) {
-  .remote-dialog {
-    top: 20px;
-    grid-template-columns: 68px minmax(0, 1fr);
-    width: calc(100vw - 28px);
-    height: calc(100vh - 40px);
-  }
   .remote-stepper {
     padding: 22px 10px;
   }
   .remote-stepper-title {
     justify-content: center;
     margin: 0 0 22px;
-  }
-  .remote-stepper-title {
     font-size: 0;
   }
   .remote-stepper li {
@@ -908,19 +671,15 @@ function previous() {
     min-height: 50px;
     padding: 0;
   }
-  .remote-stepper li strong {
-    display: none;
+  .remote-step-title {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
   }
-  .remote-dialog-header {
-    padding: 24px 22px 8px;
-  }
-  .remote-dialog-page {
-    padding: 12px 22px 20px;
-  }
-  .remote-dialog-footer {
-    padding: 10px 22px 18px;
-  }
-  .remote-methods {
+  .remote-methods,
+  .remote-host-list {
     grid-template-columns: 1fr;
   }
   .remote-method {

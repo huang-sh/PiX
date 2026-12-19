@@ -170,6 +170,7 @@ test(
     mkdirSync(agentDir);
     const index = join(home, "index.md");
     writeFileSync(index, "archive page fixture");
+    const defaultTools = [...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), "write", "edit"].sort();
     const extension = join(home, "faux.mjs");
     writeFileSync(
       extension,
@@ -193,7 +194,7 @@ test(
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
-          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Unexpected active tool set: ' + names.join(','));
+          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(defaultTools)})) throw new Error('Unexpected active tool set: ' + names.join(','));
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
           if (!section?.includes('<project_memory>') || !section.includes(${JSON.stringify(JSON.stringify(index))})) throw new Error('Missing project memory section');
           return fauxAssistantMessage([fauxToolCall("read", { path: ${JSON.stringify(index)} })], { stopReason: "toolUse" });
@@ -206,7 +207,7 @@ test(
         fauxAssistantMessage([fauxToolCall("canvas_skill", { name: "canvas-editing" })], { stopReason: "toolUse" }),
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
-          const expected = ${JSON.stringify([...PIXIE_DEFAULT_TOOLS.map((tool) => tool.name), ...CANVAS_SKILLS.find((s) => s.name === "canvas-editing")!.actions.map(canvasToolName)].sort())};
+          const expected = ${JSON.stringify([...defaultTools, ...CANVAS_SKILLS.find((s) => s.name === "canvas-editing")!.actions.map(canvasToolName)].sort())};
           if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error('Skill activated incorrect tools: ' + names);
           const result = context.messages.findLast(m => m.role === 'toolResult');
           if (!JSON.stringify(result).includes('Drafts and direct session editing')) throw new Error('Skill instructions missing');
@@ -227,7 +228,7 @@ test(
         },
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name).sort();
-          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(PIXIE_DEFAULT_TOOLS.map((tool) => tool.name).sort())})) throw new Error('Auxiliary tools leaked into the next turn: ' + names);
+          if (JSON.stringify(names) !== JSON.stringify(${JSON.stringify(defaultTools)})) throw new Error('Auxiliary tools leaked into the next turn: ' + names);
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
           if (!section?.includes(${JSON.stringify(JSON.stringify(index))})) throw new Error('Lost startup memory');
           return fauxAssistantMessage('Core tools restored.');

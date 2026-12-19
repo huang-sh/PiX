@@ -66,7 +66,10 @@ if (verifyHmr) {
 }
 mkdirSync(join(testHome, ".pix", "agent"), { recursive: true });
 mkdirSync(join(testHome, ".pix"), { recursive: true });
-writeFileSync(join(testHome, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
+writeFileSync(
+  join(testHome, ".pix", "agent", "settings.json"),
+  JSON.stringify({ defaultProjectTrust: "always", conversationArchive: { enabled: false } }),
+);
 writeFileSync(
   join(testHome, ".pix", "gui.settings.json"),
   JSON.stringify({
@@ -174,7 +177,7 @@ async function verifyPromptFeedback(cdp) {
     editor.value = 'Remote immediate feedback check';
     editor.dispatchEvent(new Event('input', { bubbles: true }));
     return new Promise(resolve => queueMicrotask(() => {
-      document.querySelector('.draft-node .composer-submit').click(); resolve();
+      document.querySelector('.draft-node [data-action=composer-submit]').click(); resolve();
     }));
   })()`);
   await retry(async () => {
@@ -231,7 +234,7 @@ async function verifyPromptFeedback(cdp) {
       editor.dispatchEvent(new Event('input', { bubbles: true }));
     });
     return new Promise(resolve => queueMicrotask(() => {
-      surfaces.forEach(surface => surface.querySelector('.composer-submit').click());
+      surfaces.forEach(surface => surface.querySelector('[data-action=composer-submit]').click());
       queueMicrotask(() => {
         const frames = window.__pixPinnedHandoff = { active: true, samples: 0, missing: 0 };
         const sample = () => {
@@ -359,6 +362,21 @@ try {
   })()`);
   if (chrome.count !== 1 || chrome.height !== 40 || chrome.contentTop !== 40)
     throw new Error(`Window titlebar is not a single 40px layer: ${JSON.stringify(chrome)}`);
+  const activityIcons = await cdp.evaluate(`[...document.querySelectorAll('.activity-bar button')].map(button => {
+    const box = button.getBoundingClientRect();
+    const icon = button.querySelector('svg').getBoundingClientRect();
+    return { width: icon.width, height: icon.height, target: Math.min(box.width, box.height),
+      dx: icon.left + icon.width / 2 - box.left - box.width / 2,
+      dy: icon.top + icon.height / 2 - box.top - box.height / 2 };
+  })`);
+  if (
+    !activityIcons.length ||
+    activityIcons.some(
+      ({ width, height, target, dx, dy }) =>
+        width < 22 || height < 22 || target < 40 || Math.abs(dx) > 1 || Math.abs(dy) > 1,
+    )
+  )
+    throw new Error(`Activity icons are undersized or off center: ${JSON.stringify(activityIcons)}`);
   const workspacePicker = await cdp.evaluate(`(() => {
     const button = document.querySelector('[data-action=workspace-picker]');
     const rect = button?.getBoundingClientRect();
@@ -376,9 +394,13 @@ try {
     if (!actions.menu || actions.local !== 1 || actions.remote !== 1)
       throw new Error(`Unified workspace actions are missing: ${JSON.stringify(actions)}`);
   });
+  const remoteItem = await retry(() => cdp.hitPoint("[data-action=connect-wsl]"));
   const workspaceShot = await cdp.send("Page.captureScreenshot", { format: "png" });
   writeFileSync(join(artifacts, "workspace-picker.png"), Buffer.from(workspaceShot.data, "base64"));
-  await cdp.evaluate("document.querySelector('[data-action=connect-wsl]').click()");
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...remoteItem });
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await cdp.send("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...remoteItem });
+  }
   await retry(async () => {
     if (!(await cdp.evaluate("Boolean(document.querySelector('[data-wsl-dialog]'))")))
       throw new Error("WSL connection dialog did not open");
@@ -840,7 +862,7 @@ try {
         const value = await cdp.evaluate(`({
         dialog: Boolean(document.querySelector('[data-delete-dialog]')),
         danger: Boolean(document.querySelector('[data-delete-dialog] [data-action=delete-confirm]')),
-        body: document.querySelector('[data-delete-dialog] .confirm-body')?.textContent ?? ''
+        body: document.querySelector('[data-delete-dialog] [data-slot=alert-dialog-description]')?.textContent ?? ''
       })`);
         if (!value.dialog || !value.danger || !value.body.trim())
           throw new Error(`Session delete confirmation is not the in-app dialog: ${JSON.stringify(value)}`);
@@ -920,6 +942,87 @@ try {
             );
             if (Math.abs(width - storeWidth) > 5)
               throw new Error(`Pin width transition not settled: ${width} !== ${storeWidth}`);
+          });
+          // Zoom must leave room for the graph and preserve the pin's drag baseline.
+          try {
+            await cdp.send("Emulation.setDeviceMetricsOverride", {
+              width: 540,
+              height: 450,
+              deviceScaleFactor: 1,
+              mobile: false,
+            });
+            const press = async (selector) => {
+              const point = await retry(() => cdp.hitPoint(selector));
+              for (const type of ["mousePressed", "mouseReleased"])
+                await cdp.send("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+            };
+            await retry(async () => {
+              if (
+                !(await cdp.evaluate(`(() => {
+                const graph = document.querySelector("#graph-panel").getBoundingClientRect();
+                const controls = document.querySelector(".graph-controls").getBoundingClientRect();
+                return graph.width>100 && controls.left>=graph.left && controls.right<=graph.right &&
+                  document.querySelectorAll("[data-chat-switcher] button").length===2;
+              })()`))
+              )
+                throw new Error("Pinned chats crowded out the graph controls");
+            });
+            await press("[data-chat-switcher] button:last-child");
+            await retry(() => cdp.hitPoint("[data-action=chat-column-close]"));
+            await press("[data-chat-switcher] button:first-child");
+            await press(".chat-columns .chat:first-child .composer-collapsed");
+            await press(".chat-columns .chat:first-child .composer-worktree-trigger");
+            await retry(async () => {
+              if (!(await cdp.evaluate("!!document.querySelector('.composer-worktree-popover')")))
+                throw new Error("Branch settings click did not open its popover");
+            });
+            for (const type of ["keyDown", "keyUp"])
+              await cdp.send("Input.dispatchKeyEvent", {
+                type,
+                key: "Escape",
+                code: "Escape",
+                windowsVirtualKeyCode: 27,
+              });
+            await press(".chat-columns .chat:first-child .composer-head button");
+
+            // The outer splitter must leave space for both nested panes. Measure
+            // the editable text area with the result count present, not just its border.
+            const toolPreference = await cdp.evaluate("__pixTest.state().layout.widths.content");
+            const search = ".graph-controls button[aria-expanded]";
+            await press(search);
+            await retry(() => cdp.hitPoint("[data-action=graph-search-input]"));
+            await cdp.send("Input.insertText", { text: "panel" });
+            await press("[data-action=tool-panel]");
+            await retry(async () => {
+              const usable = await cdp.evaluate(`(() => {
+                const input = document.querySelector('[data-action=graph-search-input]');
+                const style = getComputedStyle(input);
+                const textWidth = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                const graph = document.querySelector("#graph-panel").getBoundingClientRect();
+                const controls = document.querySelector(".graph-controls").getBoundingClientRect();
+                return document.querySelector("#content-panel").clientWidth >= 190 &&
+                  document.querySelector("#chat-panel").clientWidth >= 150 && graph.width >= 110 &&
+                  controls.top >= graph.top && textWidth >= 65 && input.value === "panel" &&
+                  document.querySelector(".graph-search-count").textContent.trim().length > 0;
+              })()`);
+              if (!usable) throw new Error("Tools hid the canvas, chat or graph search text");
+            });
+            await press(search);
+            await press("[data-action=tool-panel]");
+            await retry(async () => {
+              if (await cdp.evaluate("document.querySelector('#content-panel').clientWidth"))
+                throw new Error("Tools did not close after narrow graph search");
+            });
+            if ((await cdp.evaluate("__pixTest.state().layout.widths.content")) !== toolPreference)
+              throw new Error("Zoom overwrote the preferred tool width");
+          } finally {
+            await cdp.send("Emulation.clearDeviceMetricsOverride");
+          }
+          await retry(async () => {
+            const restored = await cdp.evaluate(`!document.querySelector('[data-chat-switcher]') &&
+              Math.abs(document.querySelector('#chat-panel').getBoundingClientRect().width - ${storeWidth}) < 2 &&
+              __pixTest.state().layout.widths.chat === ${storeWidth}`);
+            if (!restored) throw new Error("Window resize changed the pinned chat width");
           });
           const handlePoint = () =>
             cdp.evaluate(`(() => {
@@ -1139,7 +1242,7 @@ try {
       await retry(async () => {
         const value = await cdp.evaluate(`({
         draft: Boolean(document.querySelector('.draft-node textarea')),
-        settings: Boolean(document.querySelector('button[aria-label="Draft model"]') && document.querySelector('button[aria-label="Draft thinking level"]')),
+        settings: Boolean(document.querySelector('button[data-composer-menu-trigger="model"]') && document.querySelector('button[data-composer-menu-trigger="thinking"]')),
         connected: Boolean(document.querySelector('.vue-flow__edge.draft-edge')),
         parentStable: !document.querySelector('.prompt-node textarea'),
         focused: document.activeElement === document.querySelector('.draft-node textarea'),
@@ -1180,7 +1283,7 @@ try {
         const selected = current.projection.nodes.find((node) => node.id === window.__pixTest.state().focusedNode)
           ?? current.projection.nodes.find((node) => node.id === current.projection.activeNodeId);
         // Chat panels also mount composers with this label; inspect the graph draft.
-        const draft = document.querySelector('.draft-node button[aria-label="Draft thinking level"]')?.textContent ?? "";
+        const draft = document.querySelector('.draft-node button[data-composer-menu-trigger="thinking"]')?.textContent ?? "";
         return {
           count: shown.length > 0 && shown.every(node => node.level !== undefined),
           mirrorsProjection: shown.every(node => expected.has(node.id) && node.level === expected.get(node.id)),
@@ -1365,7 +1468,9 @@ try {
       });
     }
     if (allowEmpty) {
-      await cdp.evaluate("document.querySelector('[data-directory-path=\"resources\"] > summary')?.click()");
+      await cdp.evaluate(
+        "document.querySelector('[data-directory-path=\"resources\"] > button[aria-expanded]')?.click()",
+      );
       await retry(async () => {
         if (!(await cdp.evaluate("Boolean(document.querySelector('[data-file-path=\"resources/icon.png\"]'))")))
           throw new Error("Workspace directory did not load its contents");
@@ -1538,21 +1643,28 @@ try {
       if ((await cdp.evaluate("document.querySelector('#content-panel').getBoundingClientRect().width")) > 1)
         throw new Error("Content panel is still collapsing before the paused-opening probe");
     });
-    await cdp.evaluate(
-      "document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').openTool('files')",
-    );
-    await retry(async () => {
-      const paused = await cdp.evaluate(`(() => {
+    // Catch the transition in the renderer. Polling from Node can miss the entire
+    // animation if the next CDP round trip takes longer than the opening.
+    await cdp.evaluate(`new Promise((resolve, reject) => {
       const panel = document.querySelector('#content-panel');
-      const animation = panel.getAnimations().find(item => item.transitionProperty === 'flex-basis' && item.playState === 'running');
-      const width = panel.getBoundingClientRect().width;
-      const target = window.__pixTest.state().layout.widths.content;
-      if (!animation || width <= 1 || width >= target - 1) return false;
-      animation.pause(); window.__pixPausedFileOpening = animation;
-      return true;
-    })()`);
-      if (!paused) throw new Error("Files opening transition has not reached an intermediate width");
-    });
+      const timeout = setTimeout(() => reject(new Error("Files opening transition never started")), 3000);
+      function pauseOpening(event) {
+        if (event.target !== panel || event.propertyName !== 'flex-basis') return;
+        panel.removeEventListener('transitionrun', pauseOpening);
+        clearTimeout(timeout);
+        const animation = panel.getAnimations().find(item => item.transitionProperty === 'flex-basis');
+        if (!animation) return reject(new Error("Files opening transition not found"));
+        animation.pause();
+        animation.currentTime = animation.effect.getComputedTiming().duration / 4;
+        window.__pixPausedFileOpening = animation;
+        const width = panel.getBoundingClientRect().width;
+        const target = window.__pixTest.state().layout.widths.content;
+        if (width <= 1 || width >= target - 1) return reject(new Error("Files not at intermediate width: " + width));
+        resolve(true);
+      }
+      panel.addEventListener('transitionrun', pauseOpening);
+      document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('layout').openTool('files');
+    })`);
     await new Promise((resolve) => setTimeout(resolve, 1700));
     if (await cdp.evaluate("Boolean(document.querySelector('.file-explorer'))"))
       throw new Error("Paused Files opening froze its intermediate width after the transition timeout");
@@ -1567,12 +1679,25 @@ try {
       }),
     );
     imagePreview = true;
-    await cdp.evaluate("document.querySelector('[data-action=add-tool-tab]').click()");
+    const addTool = await retry(() => cdp.hitPoint("[data-action=add-tool-tab]"));
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...addTool });
     await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('[data-tool-menu=terminal]'))")))
-        throw new Error("New tool tab menu did not open");
+      const visible = await cdp.evaluate(`(() => {
+        const trigger = document.querySelector('[data-action=add-tool-tab]');
+        const tooltip = document.getElementById(trigger.getAttribute('aria-describedby'));
+        const rect = tooltip?.closest('[data-slot=tooltip-content]')?.getBoundingClientRect();
+        return tooltip?.textContent === trigger.getAttribute('aria-label') && rect?.width > 0 &&
+          rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+      })()`);
+      if (!visible) throw new Error("New tool tab hint is missing or outside the window");
     });
-    await cdp.evaluate("document.querySelector('[data-tool-menu=terminal]').click()");
+    await cdp.screenshot(join(artifacts, "gui-tool-hint.png"));
+    await cdp.evaluate("document.querySelector('[data-action=add-tool-tab]').click()");
+    const terminalItem = await retry(() => cdp.hitPoint("[data-tool-menu=terminal]"));
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...terminalItem });
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await cdp.send("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...terminalItem });
+    }
     await retry(async () => {
       if (
         !(await cdp.evaluate(`(() => {
@@ -1673,17 +1798,51 @@ try {
     result.reopenLastTool = true;
     await cdp.evaluate("document.querySelector('[data-action=tool-panel]').click()");
     await retry(async () => {
-      if (!(await cdp.evaluate("window.__pixTest.state().layout.collapsed.content")))
+      // The composer moves until the tool panel finishes closing.
+      if (
+        !(await cdp.evaluate(`window.__pixTest.state().layout.collapsed.content &&
+          document.querySelector("#content-panel").getBoundingClientRect().width < 1`))
+      )
         throw new Error("Tool panel did not close before navigation");
     });
+    if (sessionState.current) {
+      // Invoke the real pointer target so overlays cannot silently steal the click.
+      await cdp.evaluate("document.querySelector('.branch-panel .composer-collapsed')?.click()");
+      const point = await retry(() => cdp.hitPoint(".branch-panel .composer-head button"));
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await cdp.send("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
+      }
+      await retry(() => cdp.hitPoint(".branch-panel .composer-collapsed"));
+    }
     const workbenchBeforeSettings = await cdp.evaluate(`({
     graphTransform: document.querySelector('.vue-flow__transformationpane')?.style.transform,
     contentClosed: window.__pixTest.state().layout.collapsed.content
   })`);
     await cdp.evaluate("window.__pixTest.settings()");
     await retry(async () => {
-      if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page .settings-card'))")))
+      if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page [data-slot=card]'))")))
         throw new Error("Settings page is blank");
+    });
+    await cdp.evaluate(`(() => {
+      const input = document.querySelector('.settings-nav-search input');
+      input.value = 'sessions';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await cdp.evaluate("document.querySelector('.settings-search-item').focus()");
+    for (const type of ["keyDown", "keyUp"]) {
+      await cdp.send("Input.dispatchKeyEvent", {
+        type,
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode: 13,
+        text: type === "keyDown" ? "\r" : "",
+      });
+    }
+    await retry(async () => {
+      if (
+        !(await cdp.evaluate("document.activeElement.matches('[data-settings-category=sessions][aria-current=page]')"))
+      )
+        throw new Error("Category search did not transfer keyboard focus to the selected item");
     });
     await cdp.evaluate("document.querySelector('[data-settings-category=models]').click()");
     await retry(async () => {
@@ -1732,6 +1891,31 @@ try {
         )
           throw new Error("API key save action did not enable");
       });
+      await cdp.evaluate(`(() => {
+        const input = document.querySelector('[data-provider-api-key=openai]');
+        input.focus();
+        input.setSelectionRange(3,8);
+      })()`);
+      try {
+        for (const width of [1100, 1101]) {
+          await cdp.send("Emulation.setDeviceMetricsOverride", {
+            width,
+            height: 720,
+            deviceScaleFactor: 1,
+            mobile: false,
+          });
+          await retry(async () => {
+            const editing = await cdp.evaluate(`(() => {
+              const input=document.querySelector('[data-provider-api-key=openai]');
+              return input && input===document.activeElement && input.value==='pix-gui-test-key' &&
+                input.selectionStart===3 && input.selectionEnd===8 && Boolean(input.closest('[data-slot=sheet-content]')) === (innerWidth <= 1100);
+            })()`);
+            if (!editing) throw new Error("Model inspector lost the selection or draft on resize");
+          });
+        }
+      } finally {
+        await cdp.send("Emulation.clearDeviceMetricsOverride");
+      }
       await cdp.evaluate(
         "document.querySelector('[data-provider-api-key=openai]').closest('form').querySelector('button').click()",
       );
@@ -1858,6 +2042,39 @@ try {
         );
         if (!fits) throw new Error("Model settings overflow in a narrow window");
       });
+      await cdp.evaluate(`(() => {
+        const trigger = document.querySelector('.provider-model-toggle');
+        if(trigger.getAttribute("aria-expanded")!=="true")trigger.click();
+      })()`);
+      await retry(async () => {
+        const visible = await cdp.evaluate(`(() => {
+          const sheet=document.querySelector('[data-slot=sheet-content]');
+          const panel=sheet?.querySelector('#model-details-panel');
+          const body=panel?.querySelector('.settings-inspector-body');
+          return !!body && body.clientHeight>0 && body.scrollWidth<=body.clientWidth+1 && panel.getBoundingClientRect().bottom<=innerHeight+1 && sheet.contains(document.activeElement);
+        })()`);
+        if (!visible) throw new Error("Narrow model sheet must fit and hold focus");
+      });
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+      });
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+      });
+      await retry(async () => {
+        if (
+          !(await cdp.evaluate(
+            "!document.querySelector('[data-slot=sheet-content]') && document.activeElement.matches('.provider-model-toggle')",
+          ))
+        )
+          throw new Error("Closing the model sheet should restore focus to the provider");
+      });
       screenshot = await cdp.send("Page.captureScreenshot", { format: "png" });
       writeFileSync(join(artifacts, "gui-settings-narrow.png"), Buffer.from(screenshot.data, "base64"));
 
@@ -1870,12 +2087,12 @@ try {
           mobile: false,
         });
         for (const [category, selectors] of [
-          ["general", ['[data-setting-path="language"] select', '[data-setting-path="enterToSend"] input']],
+          ["general", ['[data-setting-path="language"] select', '[data-setting-path="enterToSend"] [role=switch]']],
           [
             "appearance",
             [
               '[data-setting-path="density"] [role="radio"]',
-              '[data-setting-path="canvasDotGridSpacing"] input[type="range"]',
+              '[data-setting-path="canvasDotGridSpacing"] [role="slider"]',
             ],
           ],
         ]) {
@@ -1886,7 +2103,7 @@ try {
             if (!control) return false;
             control.scrollIntoView({ block: 'center', inline: 'nearest' });
             const { left, right, top, width, height } = control.getBoundingClientRect();
-            const card = control.closest('.settings-card').getBoundingClientRect();
+            const card = control.closest('[data-slot=card]').getBoundingClientRect();
             return left >= card.left && right <= card.right
               && control.contains(document.elementFromPoint(left + width / 2, top + height / 2));
           })`);
@@ -1912,6 +2129,26 @@ try {
     if (Math.abs(compactSettingHeight - 64) > 1)
       throw new Error(`Compact settings row should be 64px, got ${compactSettingHeight}px`);
     await cdp.evaluate("document.querySelector('[data-settings-category=appearance]').click()");
+    const spacing = '[data-setting-path="canvasDotGridSpacing"] [role=slider]';
+    const initialSpacing = await cdp.evaluate(
+      `Number(document.querySelector('${spacing}').getAttribute("aria-valuenow"))`,
+    );
+    for (const [key, code, expected] of [
+      ["ArrowRight", 39, initialSpacing + 1],
+      ["ArrowLeft", 37, initialSpacing],
+    ]) {
+      await cdp.evaluate(`document.querySelector('${spacing}').focus()`);
+      for (const type of ["keyDown", "keyUp"])
+        await cdp.send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code });
+      await retry(async () => {
+        const synced = await cdp.evaluate(
+          `document.querySelector('${spacing}').getAttribute("aria-valuenow") === "${expected}" && document.querySelector('[data-setting-path="canvasDotGridSpacing"] input[type=number]').valueAsNumber === ${expected}`,
+        );
+        const saved = JSON.parse(readFileSync(join(testHome, ".pix", "gui.settings.json"), "utf8"));
+        if (!synced || saved.canvasDotGridSpacing !== expected)
+          throw new Error(`Grid spacing was not saved after ${key}`);
+      });
+    }
     const themePreview = await cdp.evaluate(`(() => {
     const original = document.documentElement.dataset.theme;
     const preview = original === 'dark' ? 'light' : 'dark';
@@ -2009,30 +2246,53 @@ try {
     });
     await cdp.evaluate("document.querySelector('[data-skill=\"pix-gui-skill\"] [data-skill-manual]').click()");
     await retry(async () => {
-      if (!readFileSync(guiSkillFile, "utf8").includes("disable-model-invocation"))
-        throw new Error("Manual-only toggle was not written to the skill file");
+      const overrides = JSON.parse(readFileSync(join(testHome, ".pix", "skill-overrides.json"), "utf8"));
+      if (overrides[guiSkillFile] !== true) throw new Error("Canvas did not persist the manual-only preference");
+      if (readFileSync(guiSkillFile, "utf8").includes("disable-model-invocation"))
+        throw new Error("Canvas changed the shared skill file");
     });
-    const guiSkillRemove = "document.querySelector('[data-skill=\"pix-gui-skill\"] .ui-row-actions button:last-child')";
-    // The manual toggle clears its busy state only after loadSkills() returns,
-    // which trails the disk write the previous step polled. Wait for the button
-    // to leave :disabled before pressing, or the click arms nothing.
+    const guiSkillRemove = "document.querySelector('[data-skill=\"pix-gui-skill\"] .skill-action-delete')";
     await retry(async () => {
-      if (await cdp.evaluate(`${guiSkillRemove}?.disabled`))
-        throw new Error("Skill delete button still busy after the manual toggle");
+      const ready = await cdp.evaluate(
+        `(() => { const button = ${guiSkillRemove}; return Boolean(button && !button.disabled); })()`,
+      );
+      if (!ready) throw new Error("Skill delete button unavailable after the manual toggle");
     });
-    await cdp.evaluate(`${guiSkillRemove}.click()`);
+    const openSkillConfirmation = async () => {
+      await cdp.evaluate(
+        `(() => { const button = ${guiSkillRemove}; if (!button || button.disabled) throw new Error('Missing enabled skill delete'); button.click(); })()`,
+      );
+      await retry(async () => {
+        const target = await cdp.evaluate(
+          `(() => { const alert = document.querySelector('[role=alertdialog]'); return alert?.querySelector('[data-slot=alert-dialog-description]')?.textContent; })()`,
+        );
+        if (!target?.includes("pix-gui-skill")) throw new Error("Skill confirmation did not name the target");
+      });
+    };
+    await openSkillConfirmation();
+    await cdp.evaluate(
+      `(() => { const cancel = document.querySelector('[role=alertdialog] [data-slot=alert-dialog-cancel]'); if (!cancel) throw new Error('Missing confirmation Cancel'); cancel.click(); })()`,
+    );
     await retry(async () => {
-      if (!(await cdp.evaluate(`Boolean(${guiSkillRemove}?.classList.contains('is-arming'))`)))
-        throw new Error("Skill delete did not arm on the first press");
+      if (await cdp.evaluate("Boolean(document.querySelector('[role=alertdialog]'))"))
+        throw new Error("Skill confirmation Cancel did not close");
     });
-    await cdp.evaluate(`${guiSkillRemove}.click()`);
+    if (
+      !(await cdp.evaluate("Boolean(document.querySelector('[data-skill=\"pix-gui-skill\"]'))")) ||
+      !existsSync(guiSkillFile)
+    )
+      throw new Error("Cancel removed the fixture skill");
+    await openSkillConfirmation();
+    await cdp.evaluate(
+      `(() => { const action = document.querySelector('[role=alertdialog] [data-slot=alert-dialog-action]'); if (!action || action.disabled) throw new Error('Missing enabled confirmation Action'); action.click(); })()`,
+    );
     await retry(async () => {
       if (await cdp.evaluate("Boolean(document.querySelector('[data-skill=\"pix-gui-skill\"]'))"))
         throw new Error("Deleted skill is still listed");
     });
     if (existsSync(guiSkillDir)) throw new Error("Deleted skill directory is still on disk");
 
-    await cdp.evaluate("document.querySelector('.settings-page > aside > button').click()");
+    await cdp.evaluate("document.querySelector('.settings-page .settings-back').click()");
     await retry(async () => {
       if (!(await cdp.evaluate("Boolean(document.querySelector('.shell'))")))
         throw new Error("Settings page did not return to the workbench");
@@ -2059,12 +2319,20 @@ try {
       }
     })()`);
       await retry(async () => {
-        if (!(await cdp.evaluate(`Boolean(document.querySelector('.draft-node button[aria-label="Draft model"]'))`)))
+        if (
+          !(await cdp.evaluate(
+            `Boolean(document.querySelector('.draft-node button[data-composer-menu-trigger="model"]'))`,
+          ))
+        )
           throw new Error("Graph draft did not open after returning from settings");
       });
-      await cdp.evaluate(`document.querySelector('.draft-node button[aria-label="Draft model"]').click()`);
+      await cdp.evaluate(`document.querySelector('.draft-node button[data-composer-menu-trigger="model"]').click()`);
       await retry(async () => {
-        if (!(await cdp.evaluate(`Boolean(document.querySelector('.node-model-menu [data-model-provider=openai]'))`)))
+        if (
+          !(await cdp.evaluate(
+            `Boolean(document.querySelector('[data-composer-menu-content=model] [data-model-provider=openai]'))`,
+          ))
+        )
           throw new Error("Graph draft model picker did not include the provider configured in settings");
       });
       await cdp.evaluate(`(() => {
@@ -2072,7 +2340,7 @@ try {
       document.querySelector('.vue-flow__pane')?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     })()`);
       await retry(async () => {
-        if (await cdp.evaluate("Boolean(document.querySelector('.node-model-menu'))"))
+        if (await cdp.evaluate("Boolean(document.querySelector('[data-composer-menu-content=model]'))"))
           throw new Error("Draft model menu did not close");
       });
       result.graphPickerSynced = true;
@@ -2166,8 +2434,8 @@ try {
         const timing = await cdp.evaluate(`(() => {
         const timer = document.querySelector('.agent-process.live .process-tool .tool-duration');
         if (!timer) return null;
-        const row = timer.closest('summary'), input = row.querySelector('code');
-        return { text: timer.textContent, title: timer.title, fits: timer.getBoundingClientRect().right <= row.getBoundingClientRect().right,
+        const row = timer.closest('[data-slot=trace-collapsible-trigger]'), input = row.querySelector('code');
+        return { text: timer.textContent, title: timer.getAttribute('aria-label'), fits: timer.getBoundingClientRect().right <= row.getBoundingClientRect().right,
           noOverlap: input.getBoundingClientRect().right <= timer.getBoundingClientRect().left, clipped: input.scrollWidth > input.clientWidth };
       })()`);
         if (
@@ -2188,7 +2456,7 @@ try {
       await retry(async () => {
         const timing = await cdp.evaluate(`(() => {
         const timer = document.querySelector('.agent-process.live .process-tool .tool-duration');
-        return timer && { text: timer.textContent, title: timer.title };
+        return timer && { text: timer.textContent, title: timer.getAttribute('aria-label') };
       })()`);
         if (timing?.text !== "1.3s" || timing.title !== "Took 1.3s")
           throw new Error("Tool timer did not adopt its saved SDK duration: " + JSON.stringify(timing));

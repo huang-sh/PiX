@@ -178,7 +178,7 @@ describe("GraphPanel pending prompt", () => {
     const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "graph.png", { type: "image/png" });
     await wrapper.get(".draft-node textarea").trigger("paste", { clipboardData: { files: [file] } });
     await vi.waitFor(() => expect(wrapper.findAll(".composer-images img")).toHaveLength(1));
-    await wrapper.get(".draft-node .composer-submit").trigger("click");
+    await wrapper.get(".draft-node [data-action=composer-submit]").trigger("click");
     await vi.waitFor(() => expect(submit).toHaveBeenCalled());
     expect(submit.mock.calls[0]?.[4]).toEqual([{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }]);
     expect(wrapper.get(".draft-node").isVisible()).toBe(false);

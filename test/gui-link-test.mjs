@@ -220,6 +220,11 @@ async function retry(fn, timeout = 20_000) {
 
 let cdp;
 const result = {};
+async function pressKey(key, windowsVirtualKeyCode) {
+  const event = { key, code: key, windowsVirtualKeyCode };
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", ...event, text: key === "Enter" ? "\r" : "" });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+}
 async function checkDefaultAppMenu(point) {
   await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "right", clickCount: 1 });
   await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "right", clickCount: 1 });
@@ -234,13 +239,7 @@ async function checkDefaultAppMenu(point) {
     if (menu.text !== "Open with default app" || menu.disabled || !menu.visible)
       throw new Error(`Default app menu is unavailable: ${JSON.stringify(menu)}`);
   });
-  await cdp.send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    key: "Escape",
-    code: "Escape",
-    windowsVirtualKeyCode: 27,
-  });
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await pressKey("Escape", 27);
   await retry(async () => {
     if (await cdp.evaluate("Boolean(document.querySelector('[data-action=\"markdown-open-external\"]'))"))
       throw new Error("Link menu did not close with Escape");
@@ -360,6 +359,32 @@ try {
   result.linkOpenedInApp = true;
   result.probe = await cdp.evaluate("window.__linkProbe");
 
+  const address = "document.querySelector('.browser-bar input')";
+  const currentPage = "document.querySelector('webview.browser-frame').getAttribute('src')";
+  const draftUrl = linkUrl + "#test";
+  const editAddress = async () => {
+    await cdp.evaluate(`${address}.focus(); ${address}.select()`);
+    await cdp.send("Input.insertText", { text: draftUrl });
+  };
+  await editAddress();
+  if ((await cdp.evaluate(`${address}.value`)) !== draftUrl || (await cdp.evaluate(currentPage)) !== linkUrl)
+    throw new Error("Editing the address should not navigate until submitted");
+  await pressKey("Escape", 27);
+  if ((await cdp.evaluate(`${address}.value`)) !== linkUrl) throw new Error("Escape did not restore the current URL");
+  await editAddress();
+  await pressKey("Enter", 13);
+  await retry(async () => {
+    if ((await cdp.evaluate(currentPage)) !== draftUrl) throw new Error("Enter did not submit the edited address");
+  });
+  if (
+    !(await cdp.evaluate(
+      `${address}.getAttribute('aria-label') && document.querySelector('.browser-bar button[type=button]')?.getAttribute('aria-label')`,
+    ))
+  )
+    throw new Error("Browser address and external action must have accessible names");
+  result.addressBar = true;
+  await cdp.screenshot(join(artifacts, "gui-browser-address.png"));
+
   // Second turn: a relative link must open the project file in the Files tool.
   await cdp.evaluate(
     "document.querySelectorAll('.prompt-node')[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))",
@@ -400,12 +425,13 @@ try {
   await retry(async () => {
     const value = await cdp.evaluate(`({
       section: window.__pixTest.state().contentSection,
-      fileTab: Boolean(document.querySelector('[data-file-tab="README.md"]')),
-      fileTabActive: document.querySelector('[data-file-tab="README.md"]')?.classList.contains('active'),
+      fileTabActive: [...document.querySelectorAll('[data-file-tab]')].some(tab =>
+        tab.dataset.fileTab === ${JSON.stringify(join(project, "README.md"))} &&
+        tab.querySelector('[role=tab][aria-selected=true]')?.textContent.trim() === 'README.md'),
       preview: Boolean(document.querySelector('[data-markdown-preview]')),
       previewText: document.querySelector('[data-markdown-preview]')?.textContent?.slice(0, 60)
     })`);
-    if (value.section !== "files" || !value.fileTab || !value.fileTabActive || !value.preview)
+    if (value.section !== "files" || !value.fileTabActive || !value.preview)
       throw new Error(`Relative link did not open the file in the Files tool: ${JSON.stringify(value)}`);
     return value;
   });
@@ -461,8 +487,9 @@ try {
   await retry(async () => {
     const value = await cdp.evaluate(`({
       section: window.__pixTest.state().contentSection,
-      fileTab: Boolean(document.querySelector('[data-file-tab="My Notes.md"]')),
-      fileTabActive: document.querySelector('[data-file-tab="My Notes.md"]')?.classList.contains('active'),
+      fileTabActive: [...document.querySelectorAll('[data-file-tab]')].some(tab =>
+        tab.dataset.fileTab === ${JSON.stringify(join(project, "My Notes.md"))} &&
+        tab.querySelector('[role=tab][aria-selected=true]')?.textContent.trim() === 'My Notes.md'),
       selected: (() => {
         const editor = document.querySelector('.file-editor');
         return editor?.value.slice(editor.selectionStart, editor.selectionEnd);
@@ -476,13 +503,7 @@ try {
         return y >= 0 && y + parseFloat(style.lineHeight) <= editor.clientHeight;
       })()
     })`);
-    if (
-      value.section !== "files" ||
-      !value.fileTab ||
-      !value.fileTabActive ||
-      value.selected !== "Notes line 60" ||
-      !value.targetVisible
-    )
+    if (value.section !== "files" || !value.fileTabActive || value.selected !== "Notes line 60" || !value.targetVisible)
       throw new Error(`Absolute-path link did not open the file in the Files tool: ${JSON.stringify(value)}`);
     return value;
   });
@@ -508,15 +529,15 @@ try {
   // The settings toggle must exist, be reachable, and default to on.
   await cdp.evaluate("window.__pixTest.settings()");
   await retry(async () => {
-    if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page .settings-card'))")))
+    if (!(await cdp.evaluate("Boolean(document.querySelector('.settings-page [data-slot=card]'))")))
       throw new Error("Settings page is blank");
   });
   await cdp.evaluate("document.querySelector('[data-settings-category=general]').click()");
   await retry(async () => {
     const value = await cdp.evaluate(`(() => {
       const row = document.querySelector('[data-setting-path=openLinksInApp]');
-      const input = row?.querySelector('input[role=switch]');
-      return { row: Boolean(row), checked: input?.checked, label: row?.querySelector("strong")?.textContent.trim() };
+      const toggle = row?.querySelector('[role=switch]');
+      return { row: Boolean(row), checked: toggle?.getAttribute("aria-checked") === "true", label: row?.querySelector("label")?.textContent.trim() };
     })()`);
     if (!value.row || value.checked !== true)
       throw new Error(`openLinksInApp toggle missing or off: ${JSON.stringify(value)}`);

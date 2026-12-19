@@ -16,14 +16,16 @@
   --font-size-code: 13px;
   --line-height-body: 1.7;
   --line-height-code: 1.6;
-  --radius-xs: 5px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 12px;
+  --corner-xs: 5px;
+  --corner-sm: 6px;
+  --corner-md: 10px;
+  --corner-lg: 12px;
   /* One height for every standalone control, so a button lines up with the
      field beside it without a per-toolbar override. */
   --control-height: 36px;
   --control-height-sm: 32px;
+  --shadow-rest: 0 2px 6px color-mix(in srgb, var(--text) 5%, transparent);
+  --shadow-hover: 0 4px 12px color-mix(in srgb, var(--text) 8%, transparent);
   --focus-ring: 2px solid var(--accent);
   --focus-offset: 2px;
   font-family: var(--font-sans);

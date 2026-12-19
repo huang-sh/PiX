@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import {
   ChevronRight,
   CircleAlert,
@@ -13,10 +18,20 @@ import {
 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { RECOMMENDED_EXTENSIONS } from "../../../shared/extensions";
-import Button from "../../components/ui/Button.vue";
-import ConfirmButton from "../../components/ui/ConfirmButton.vue";
-import EmptyState from "../../components/ui/EmptyState.vue";
-import SearchField from "../../components/ui/SearchField.vue";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import SearchField from "../../components/SearchField.vue";
 import { useExtensionsContext } from "./settings-context";
 
 const { t } = useI18n();
@@ -50,71 +65,77 @@ const {
           :aria-label="t('settings.searchExtensions')"
           :placeholder="t('settings.searchExtensions')"
         />
-        <Button
-          variant="outline"
-          :title="t('settings.refreshExtensions')"
-          :disabled="extensionBusy"
-          @click="loadExtensions(true)"
-          ><RefreshCw :size="15" :class="{ spin: extensionBusy }" aria-hidden="true" /><span
-            class="settings-toolbar-label"
-            >{{ t(extensionBusy ? "settings.extensionRefreshing" : "settings.refreshExtensions") }}</span
-          ></Button
+        <ActionHint :label="t('settings.refreshExtensions')"
+          ><Button variant="outline" :disabled="extensionBusy" @click="loadExtensions(true)"
+            ><Spinner data-icon="inline-start" v-if="extensionBusy" /><RefreshCw
+              data-icon="inline-start"
+              v-else
+              aria-hidden="true"
+            /><span class="settings-toolbar-label">{{
+              t(extensionBusy ? "settings.extensionRefreshing" : "settings.refreshExtensions")
+            }}</span></Button
+          ></ActionHint
         >
       </div>
       <div class="extension-filter-bar">
-        <div class="ui-chips" role="group" :aria-label="t('settings.extensionFilterLabel')">
-          <button
+        <RadioGroup
+          class="flex w-auto flex-wrap items-center gap-1"
+          orientation="horizontal"
+          v-model="extensionScope"
+          :aria-label="t('settings.extensionFilterLabel')"
+        >
+          <RadioGroupItem
+            variant="segment"
             v-for="filter in extensionFilters"
             :key="filter.scope"
-            type="button"
             :data-extension-scope="filter.scope"
-            :aria-pressed="extensionScope === filter.scope"
-            @click="extensionScope = filter.scope"
+            :value="filter.scope"
           >
-            {{ t(`settings.extensionFilters.${filter.scope}`) }}<span class="ui-badge">{{ filter.count }}</span>
-          </button>
-        </div>
+            {{ t(`settings.extensionFilters.${filter.scope}`) }}<Badge variant="outline">{{ filter.count }}</Badge>
+          </RadioGroupItem>
+        </RadioGroup>
         <span class="extension-result-count" role="status">{{
           t("settings.extensionResults", { n: filteredExtensions.length })
         }}</span>
       </div>
     </div>
-    <div v-if="extensionError" class="ui-callout is-danger" role="alert">
+    <Alert v-if="extensionError" variant="destructive">
       <CircleAlert :size="18" />
       <div>
         <strong>{{ t("settings.extensionLoadError") }}</strong>
         <p>{{ extensionError }}</p>
-      </div>
-    </div>
-    <EmptyState
-      v-if="extensionBusy && !extensions.length"
-      class="extension-empty"
-      :title="t('settings.loadingExtensions')"
-      loading
-    />
-    <EmptyState
-      v-else-if="!extensions.length && !extensionError"
-      class="extension-empty"
-      :icon="Puzzle"
-      :title="t('settings.noExtensions')"
-      :description="t('settings.extensionEmptyHint')"
-    />
-    <EmptyState
-      v-else-if="extensions.length && !filteredExtensions.length"
-      class="extension-empty"
-      :icon="Search"
-      :title="t('settings.noMatchingExtensions')"
-      :description="t('settings.extensionSearchHint')"
+      </div></Alert
     >
-      <Button
-        variant="outline"
-        @click="
-          extensionQuery = '';
-          extensionScope = 'all';
-        "
-        >{{ t("settings.extensionResetFilters") }}</Button
-      >
-    </EmptyState>
+    <Empty v-if="extensionBusy && !extensions.length" class="extension-empty" role="status">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Spinner class="size-[18px]" aria-hidden="true" /></EmptyMedia>
+        <EmptyTitle>{{ t("settings.loadingExtensions") }}</EmptyTitle>
+      </EmptyHeader>
+    </Empty>
+    <Empty v-else-if="!extensions.length && !extensionError" class="extension-empty">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Puzzle :size="18" aria-hidden="true" /></EmptyMedia>
+        <EmptyTitle>{{ t("settings.noExtensions") }}</EmptyTitle>
+        <EmptyDescription>{{ t("settings.extensionEmptyHint") }}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+    <Empty v-else-if="extensions.length && !filteredExtensions.length" class="extension-empty">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Search :size="18" aria-hidden="true" /></EmptyMedia>
+        <EmptyTitle>{{ t("settings.noMatchingExtensions") }}</EmptyTitle>
+        <EmptyDescription>{{ t("settings.extensionSearchHint") }}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button
+          variant="outline"
+          @click="
+            extensionQuery = '';
+            extensionScope = 'all';
+          "
+          >{{ t("settings.extensionResetFilters") }}</Button
+        >
+      </EmptyContent>
+    </Empty>
     <div v-else-if="filteredExtensions.length" class="extension-grid">
       <article
         v-for="extension in filteredExtensions"
@@ -127,10 +148,10 @@ const {
         <header class="extension-item-header">
           <span class="extension-item-icon"><Puzzle :size="22" aria-hidden="true" /></span>
           <div class="extension-identity">
-            <h3 :title="extensionName(extension.path)">{{ extensionName(extension.path) }}</h3>
+            <h3 :aria-description="extensionName(extension.path)">{{ extensionName(extension.path) }}</h3>
             <span>{{ extension.source }}</span>
           </div>
-          <span class="ui-badge">{{ t(`settings.extensionFilters.${extension.scope}`) }}</span>
+          <Badge variant="outline">{{ t(`settings.extensionFilters.${extension.scope}`) }}</Badge>
         </header>
         <div class="extension-item-body">
           <p v-if="extension.bundled" class="extension-no-capabilities">{{ t("settings.extensionBundledNote") }}</p>
@@ -140,15 +161,17 @@ const {
             ><span><Terminal :size="13" />{{ t("settings.extensionCommands", { n: extension.commands.length }) }}</span>
           </div>
         </div>
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           class="extension-details"
           :aria-expanded="selectedExtension === extension"
           :aria-controls="selectedExtension === extension ? 'extension-details-panel' : undefined"
           @click="openExtensionDetails(extension, $event)"
         >
-          {{ t("settings.extensionDetails") }}<ChevronRight :size="15" />
-        </button>
+          {{ t("settings.extensionDetails") }}<ChevronRight data-icon="inline-end" />
+        </Button>
       </article>
     </div>
     <section class="extension-recommended" :aria-label="t('settings.recommendedTitle')">
@@ -171,25 +194,33 @@ const {
               <h3>{{ item.name }}</h3>
               <span>{{ item.source }}</span>
             </div>
-            <!-- Removing a package is destructive, so it takes a second press. -->
-            <ConfirmButton
-              v-if="extensionInstalled(item.name)"
-              variant="outline"
-              size="sm"
-              class="extension-install-button"
-              :label="t('settings.recommendedRemove')"
-              :confirm-label="t('settings.recommendedConfirmRemove')"
-              :disabled="!!packageBusySource"
-              @confirm="runPackageAction(item.source, 'removeExtension')"
-            >
-              <RefreshCw v-if="packageBusySource === item.source" :size="14" class="spin" aria-hidden="true" /><Trash2
-                v-else
-                :size="14"
-                aria-hidden="true"
-              />{{
-                t(packageBusySource === item.source ? "settings.recommendedRemoving" : "settings.recommendedRemove")
-              }}
-            </ConfirmButton>
+            <AlertDialog v-if="extensionInstalled(item.name)">
+              <AlertDialogTrigger as-child>
+                <Button variant="outline" size="sm" class="extension-install-button" :disabled="!!packageBusySource">
+                  <Spinner
+                    data-icon="inline-start"
+                    v-if="packageBusySource === item.source"
+                    aria-hidden="true"
+                  /><Trash2 data-icon="inline-start" v-else aria-hidden="true" />{{
+                    t(packageBusySource === item.source ? "settings.recommendedRemoving" : "settings.recommendedRemove")
+                  }}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>{{ t("settings.recommendedRemove") }}</AlertDialogTitle>
+                  <AlertDialogDescription>{{
+                    t("settings.confirmDeleteNamed", { name: item.name })
+                  }}</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{{ t("common.cancel") }}</AlertDialogCancel>
+                  <AlertDialogAction variant="destructive" @click="runPackageAction(item.source, 'removeExtension')">{{
+                    t("settings.recommendedRemove")
+                  }}</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <Button
               v-else
               size="sm"
@@ -197,9 +228,9 @@ const {
               :disabled="!!packageBusySource"
               @click="runPackageAction(item.source, 'installExtension')"
             >
-              <RefreshCw v-if="packageBusySource === item.source" :size="14" class="spin" aria-hidden="true" /><Download
+              <Spinner data-icon="inline-start" v-if="packageBusySource === item.source" aria-hidden="true" /><Download
+                data-icon="inline-start"
                 v-else
-                :size="14"
                 aria-hidden="true"
               />{{
                 t(packageBusySource === item.source ? "settings.recommendedInstalling" : "settings.recommendedInstall")
@@ -208,9 +239,9 @@ const {
           </header>
           <div class="extension-item-body">
             <p class="extension-summary">{{ t(`settings.recommended.${item.key}.description`) }}</p>
-            <p v-if="packageError?.source === item.source" class="extension-install-error" role="alert">
+            <Alert v-if="packageError?.source === item.source" class="mt-2" variant="destructive">
               {{ packageError.message }}
-            </p>
+            </Alert>
           </div>
         </article>
       </div>
@@ -237,7 +268,7 @@ const {
   color: var(--muted);
   font-size: var(--font-size-caption);
 }
-.extension-card .ui-callout {
+.extension-card [data-slot="alert"] {
   margin-bottom: 16px;
 }
 .extension-grid {
@@ -250,7 +281,7 @@ const {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--corner-lg);
   background: var(--surface);
   transition: border-color 140ms ease;
 }
@@ -270,19 +301,19 @@ const {
   width: 36px;
   height: 36px;
   border: 1px solid color-mix(in srgb, var(--accent) 15%, transparent);
-  border-radius: var(--radius-md);
+  border-radius: var(--corner-md);
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
 .extension-item[data-scope="user"] .extension-item-icon {
-  background: color-mix(in srgb, #758bcc 13%, var(--surface));
-  color: light-dark(#536da8, #a9b9e5);
-  border-color: color-mix(in srgb, #758bcc 20%, transparent);
+  background: var(--muted-surface);
+  color: var(--muted);
+  border-color: var(--border);
 }
 .extension-item[data-scope="temporary"] .extension-item-icon {
-  background: color-mix(in srgb, #b98b4b 13%, var(--surface));
-  color: light-dark(#976c30, #d7b888);
-  border-color: color-mix(in srgb, #b98b4b 20%, transparent);
+  background: color-mix(in srgb, var(--warn) 13%, var(--surface));
+  color: color-mix(in srgb, var(--warn) 70%, var(--text));
+  border-color: color-mix(in srgb, var(--warn) 20%, transparent);
 }
 .extension-identity {
   flex: 1;
@@ -380,13 +411,6 @@ const {
 .extension-install-button {
   align-self: flex-start;
   flex: 0 0 auto;
-}
-.extension-install-error {
-  margin: 10px 0 0;
-  color: var(--danger);
-  font-size: var(--font-size-small);
-  line-height: 1.6;
-  overflow-wrap: anywhere;
 }
 @container (max-width: 650px) {
   .extension-grid {

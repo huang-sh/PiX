@@ -176,6 +176,7 @@ export const en = {
     openProjectFirst: "Open a project to start a session.",
   },
   links: {
+    actions: "Link actions",
     copyAddress: "Copy address",
     fileNotFound: "File not found in this project: {path}",
     openFailed: "Could not open the link: {error}",
@@ -406,6 +407,7 @@ export const zhCN: typeof en = {
     openProjectFirst: "请先打开一个项目再创建会话。",
   },
   links: {
+    actions: "链接操作",
     copyAddress: "复制地址",
     fileNotFound: "项目中找不到该文件：{path}",
     openFailed: "无法打开链接：{error}",

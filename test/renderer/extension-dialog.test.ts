@@ -159,7 +159,9 @@ it("keeps browser sign-in nonmodal, collapses manual input, and dismisses it whe
     expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(document.querySelector(".dialog-overlay")).toBeNull();
     expect(document.activeElement).toBe(focused);
-    expect(document.querySelector<HTMLDetailsElement>("[data-oauth-notice] details")!.open).toBe(false);
+    expect(
+      document.querySelector<HTMLElement>("[data-oauth-notice] [data-slot=collapsible]")!.getAttribute("data-state"),
+    ).toBe("closed");
     expect(invoke.mock.calls.filter(([route]) => route === "ui.respond")).toHaveLength(0);
     // A pending sign-in must not hold unrelated interactive requests in the queue.
     emit({
@@ -200,8 +202,9 @@ it("submits manual OAuth fallback to its host and can cancel a subsequent sign-i
   const wrapper = mount(ExtensionDialogHost, { attachTo: document.body, global: { plugins: [createPinia(), i18n] } });
   try {
     await flushPromises();
-    const details = document.querySelector<HTMLDetailsElement>("[data-oauth-notice] details")!;
-    details.open = true;
+    const details = document.querySelector<HTMLElement>("[data-oauth-notice] [data-slot=collapsible]")!;
+    details.querySelector<HTMLButtonElement>("[data-slot=collapsible-trigger]")!.click();
+    await flushPromises();
     const form = details.querySelector("form")!;
     const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(true);
@@ -223,7 +226,9 @@ it("submits manual OAuth fallback to its host and can cancel a subsequent sign-i
     expect(document.querySelector("[data-oauth-notice]")).toBeNull();
     emit({ type: "ui.request", payload: { ...request, id: "oauth-cancel" } });
     await flushPromises();
-    expect(document.querySelector<HTMLDetailsElement>("[data-oauth-notice] details")!.open).toBe(false);
+    expect(
+      document.querySelector<HTMLElement>("[data-oauth-notice] [data-slot=collapsible]")!.getAttribute("data-state"),
+    ).toBe("closed");
     expect(document.querySelector<HTMLInputElement>("[data-oauth-notice] input")!.value).toBe("");
     document.querySelector<HTMLButtonElement>("[data-oauth-notice] > footer button")!.click();
     await flushPromises();

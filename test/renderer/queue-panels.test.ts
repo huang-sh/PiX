@@ -110,7 +110,7 @@ it("routes simultaneous pinned panels independently of the primary panel's selec
       [b, "next B"],
     ] as const) {
       await view.get(".prompt-composer textarea").setValue(text);
-      await view.get(".composer-submit").trigger("click");
+      await view.get("[data-action=composer-submit]").trigger("click");
       await flushPromises();
     }
     expect(invoke).toHaveBeenCalledWith("agent.control", {
@@ -160,7 +160,7 @@ it("routes simultaneous pinned panels independently of the primary panel's selec
       branchId: "branch-a",
       runId: "run-a",
     });
-    await b.get(".composer-stop").trigger("click");
+    await b.get("[data-action=composer-stop],[data-intent=stop]").trigger("click");
     await flushPromises();
     expect(invoke).toHaveBeenLastCalledWith("agent.control", {
       action: "branchAbort",
@@ -193,7 +193,7 @@ it("shows one shared branch queue in multiple panels while retaining separate dr
     await flushPromises();
     expect(primary.get(".composer-queue").text()).toContain("pending B");
     expect(pinned.get(".composer-queue").text()).toContain("shared edited A");
-    await pinned.get(".composer-stop").trigger("click");
+    await pinned.get("[data-action=composer-stop],[data-intent=stop]").trigger("click");
     await flushPromises();
     expect(invoke).toHaveBeenLastCalledWith("agent.control", {
       action: "branchAbort",
@@ -211,9 +211,9 @@ it("sends from an idle historical panel normally while another panel has a runni
     expect(panel().get(".composer-queue").text()).toContain("pending A");
     const history = panel("turn:root");
     expect(history.find(".composer-queue").exists()).toBe(false);
-    expect(history.find(".composer-stop").exists()).toBe(false);
+    expect(history.find("[data-action=composer-stop]").exists()).toBe(false);
     await history.get(".prompt-composer textarea").setValue("new branch from history");
-    await history.get(".composer-submit").trigger("click");
+    await history.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(invoke).toHaveBeenCalledWith(
       "agent.control",

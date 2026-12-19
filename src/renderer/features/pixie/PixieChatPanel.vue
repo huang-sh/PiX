@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { ArrowUpRight, GitBranch, LoaderCircle, PanelRight, Sparkles } from "@lucide/vue";
+import { vSpriteObstacle } from "./sprite-obstacles";
+import PixelPanel from "@/components/PixelPanel.vue";
+import UserMessage from "@/components/ai-elements/UserMessage.vue";
+import Conversation from "@/components/ai-elements/Conversation.vue";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
+import PanelResizeHandle from "@/components/PanelResizeHandle.vue";
+import { ArrowUpRight, GitBranch, PanelRight, Sparkles } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { promptRecall, withoutToolLabels } from "../../../shared/session";
 import type { BranchMessage, DelegationDestination, PromptImage, RuntimeModel } from "../../../shared/types";
-import CopyButton from "../../components/CopyButton.vue";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import LiveActivity from "../branch-context/LiveActivity.vue";
 import { useLayoutStore } from "../../stores/layout";
-import MessageImages from "../../components/MessageImages.vue";
 import PromptComposer from "../../components/PromptComposer.vue";
 import { useRunCommand } from "../../composables/useRunCommand";
 import { usePanelResize } from "../../composables/usePanelResize";
@@ -37,8 +43,9 @@ const previewAction = computed(() =>
   t(layout.pixiePreviewOpen ? "pixie.hideCanvasPreview" : "pixie.showCanvasPreview"),
 );
 const card = ref<HTMLElement>();
-const scroll = ref<HTMLElement>();
-const content = ref<HTMLElement>();
+const conversation = ref<InstanceType<typeof Conversation>>();
+const scroll = computed(() => conversation.value?.viewport);
+const content = computed(() => conversation.value?.content);
 const composer = ref<InstanceType<typeof PromptComposer>>();
 const following = ref(true);
 const expandedProcesses = ref(new Set<string>());
@@ -51,16 +58,8 @@ let lastScrollExtent = 0;
 let scrollbarPressed = false;
 let touchGesture: { startY: number; target: EventTarget | null } | undefined;
 
-const {
-  width: panelWidth,
-  minWidth,
-  maxWidth,
-  start: startResize,
-  move: moveResize,
-  finish: finishResize,
-  keyboard: resizeWithKeyboard,
-  reset: resetWidth,
-} = usePanelResize("pixie", () => props);
+const chatResize = usePanelResize("pixie", () => props);
+const panelWidth = chatResize.width;
 
 // Keep the transcript above the composer, including while a turn is running.
 const messages = computed(() => pixie.snapshot?.projection.messages ?? []);
@@ -161,8 +160,8 @@ async function showEarlierTurns() {
   if (root) lastScrollTop = root.scrollTop = top + root.scrollHeight - height;
 }
 
-function toggleProcess(id: string, event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open) expandedProcesses.value.add(id);
+function toggleProcess(id: string, open: boolean) {
+  if (open) expandedProcesses.value.add(id);
   else expandedProcesses.value.delete(id);
   scrollLatest();
 }
@@ -320,7 +319,8 @@ async function focusComposer() {
 // Escape returns to Canvas from chat after any open composer menu handles it.
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
-  if (document.querySelector('[data-state="open"]')) return;
+  if (document.querySelector(':is([role=menu], [role=listbox], [role=dialog], [role=alertdialog])[data-state="open"]'))
+    return;
   event.preventDefault();
   pixie.hide();
 }
@@ -335,7 +335,6 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
-  finishResize();
   resizeObserver?.disconnect();
   registerPixiePanel(undefined);
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
@@ -372,16 +371,10 @@ watch(
 );
 watch(visible, (shown) => {
   if (!shown) {
-    finishResize();
+    chatResize.setDragging(false);
     endTranscriptScroll();
   } else scrollLatest();
 });
-watch(
-  () => props.resizable,
-  (resizable) => {
-    if (!resizable) finishResize();
-  },
-);
 // A card opened while the session was still preparing shows a disabled input,
 // so the show-time focus landed nowhere; put the cursor in it once usable.
 watch(
@@ -413,91 +406,80 @@ watch(
 </script>
 
 <template>
-  <section
-    v-show="visible"
-    ref="card"
-    class="pixie-card"
-    :class="{ expanded }"
-    :style="{ flexBasis: `${panelWidth}px` }"
-    id="pixie-chat-panel"
-    role="complementary"
-    :aria-label="t('pixie.title')"
-    data-pixie-card
-    @keydown="onKeydown"
-  >
-    <div
-      v-if="resizable"
-      class="pixie-resize resize-handle"
-      role="separator"
-      tabindex="0"
-      aria-orientation="vertical"
-      :aria-label="t('pixie.resize')"
-      :aria-valuenow="panelWidth"
-      :aria-valuemin="minWidth"
-      :aria-valuemax="maxWidth"
-      :title="t('pixie.resizeHint')"
-      data-pixie-resize
-      @pointerdown.prevent="startResize"
-      @pointermove="moveResize"
-      @pointerup="finishResize"
-      @pointercancel="finishResize"
-      @lostpointercapture="finishResize"
-      @keydown="resizeWithKeyboard"
-      @dblclick="resetWidth"
-    />
-    <header class="panel-header pixie-header">
-      <span class="pixie-title"><Sparkles :size="14" /> {{ t("pixie.title") }}</span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        class="preview-toggle"
-        data-action="pixie-toggle-preview"
-        :title="previewAction"
-        :aria-label="previewAction"
-        :aria-expanded="layout.pixiePreviewOpen"
-        aria-controls="graph-panel"
-        @click="layout.setPixiePreviewOpen(!layout.pixiePreviewOpen)"
-        ><PanelRight :size="16" aria-hidden="true"
-      /></Button>
-      <PixieTaskList
-        :tasks="pixie.tasks"
-        :canvas-name="canvasName"
-        :conversation-id="pixie.snapshot?.session.id"
-        :loading="pixie.tasksLoading"
-        :error="pixie.tasksError"
-        @open="emit('openDelegation', $event)"
-        @retry="pixie.loadTasks()"
-      />
-    </header>
-
-    <!-- Streaming Markdown replaces descendants asynchronously. Disable
-         Chromium anchoring so it cannot fight our ResizeObserver follow. -->
-    <div
-      v-if="expanded"
-      ref="scroll"
-      class="pixie-messages"
-      style="overflow-anchor: none"
-      @scroll="updateFollow"
-      @wheel.passive="interruptWheel"
-      @touchstart.passive="startTouch"
-      @touchmove.passive="moveTouch"
-      @touchend.passive="endTouch"
-      @touchcancel.passive="endTouch"
-      @pointerdown.self="startTranscriptScroll"
-      @pointerup.self="endTranscriptScroll"
-      @pointercancel.self="endTranscriptScroll"
-      @keydown="interruptKeyboardScroll"
+  <PixelPanel id="pixie-chat-panel" :resize="chatResize"
+    ><section
+      v-show="visible"
+      ref="card"
+      class="pixie-card"
+      :class="{ expanded }"
+      :style="{ overflow: 'hidden', flexBasis: `${panelWidth}px` }"
+      id="pixie-chat-panel"
+      role="complementary"
+      :aria-label="t('pixie.title')"
+      data-pixie-card
+      @keydown="onKeydown"
     >
-      <div ref="content" class="pixie-messages-inner">
-        <button
+      <PanelResizeHandle
+        class="pixie-resize"
+        :resize="chatResize"
+        v-if="resizable"
+        :label="t('pixie.resize')"
+        :aria-description="t('pixie.resizeHint')"
+        data-pixie-resize
+      />
+      <header class="panel-header pixie-header">
+        <span class="pixie-title"><Sparkles :size="14" /> {{ t("pixie.title") }}</span>
+        <ActionHint :label="previewAction"
+          ><Button
+            type="button"
+            :variant="layout.pixiePreviewOpen ? 'secondary' : 'ghost'"
+            size="icon"
+            data-action="pixie-toggle-preview"
+            :aria-expanded="layout.pixiePreviewOpen"
+            aria-controls="graph-panel"
+            @click="layout.setPixiePreviewOpen(!layout.pixiePreviewOpen)"
+            ><PanelRight data-icon="inline-start" aria-hidden="true" /></Button
+        ></ActionHint>
+        <PixieTaskList
+          :tasks="pixie.tasks"
+          :canvas-name="canvasName"
+          :conversation-id="pixie.snapshot?.session.id"
+          :loading="pixie.tasksLoading"
+          :error="pixie.tasksError"
+          @open="emit('openDelegation', $event)"
+          @retry="pixie.loadTasks()"
+        />
+      </header>
+
+      <!-- Streaming Markdown replaces descendants asynchronously. Disable
+         Chromium anchoring so it cannot fight our ResizeObserver follow. -->
+      <Conversation
+        v-if="expanded"
+        ref="conversation"
+        content-class="pixie-messages-inner"
+        label="Pixie"
+        class="pixie-messages"
+        @scroll="updateFollow"
+        @wheel.passive="interruptWheel"
+        @touchstart.passive="startTouch"
+        @touchmove.passive="moveTouch"
+        @touchend.passive="endTouch"
+        @touchcancel.passive="endTouch"
+        @pointerdown.self="startTranscriptScroll"
+        @pointerup.self="endTranscriptScroll"
+        @pointercancel.self="endTranscriptScroll"
+        @keydown="interruptKeyboardScroll"
+      >
+        <Button
+          variant="ghost"
+          size="sm"
           v-if="messages.length >= visibleTurnCount * 2"
           type="button"
           class="load-earlier-turns"
           @click="showEarlierTurns"
         >
           {{ t("branch.loadEarlier") }}
-        </button>
+        </Button>
         <BranchHistory
           :view-key="historyKey"
           :turns="turns"
@@ -508,31 +490,29 @@ watch(
           @toggle="toggleProcess"
         >
           <template #after-turn="{ turn }">
-            <button
+            <ActionHint
               v-for="destination in destinations(turn)"
               :key="destination.taskId"
-              type="button"
-              class="delegation-link"
-              :data-pixie-delegation="destination.taskId"
-              :title="t('pixie.openDelegation', { canvas: canvasName(destination), task: destination.purpose })"
-              :aria-label="t('pixie.openDelegation', { canvas: canvasName(destination), task: destination.purpose })"
-              @click="emit('openDelegation', destination)"
-            >
-              <GitBranch :size="14" aria-hidden="true" />
-              <span class="delegation-canvas">{{ canvasName(destination) }}</span>
-              <span aria-hidden="true">›</span>
-              <span class="delegation-task">{{ destination.purpose }}</span>
-              <ArrowUpRight :size="13" aria-hidden="true" />
-            </button>
+              :label="t('pixie.openDelegation', { canvas: canvasName(destination), task: destination.purpose })"
+              ><Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                class="delegation-link"
+                :data-pixie-delegation="destination.taskId"
+                @click="emit('openDelegation', destination)"
+              >
+                <GitBranch data-icon="inline-start" aria-hidden="true" />
+                <span class="delegation-canvas">{{ canvasName(destination) }}</span>
+                <span aria-hidden="true">›</span>
+                <span class="delegation-task">{{ destination.purpose }}</span>
+                <ArrowUpRight data-icon="inline-end" aria-hidden="true" /> </Button
+            ></ActionHint>
           </template>
         </BranchHistory>
-        <article v-if="pixie.pending" class="branch-message user">
-          <p>{{ pixie.pending.text }}</p>
-          <MessageImages :images="pixie.pending.images" />
-          <CopyButton :text="pixie.pending.text" />
-        </article>
+        <UserMessage v-if="pixie.pending" :text="pixie.pending.text" :images="pixie.pending.images" />
         <div v-if="pixie.running && !activity" class="process-item waiting" role="status">
-          <LoaderCircle :size="14" class="spin" /> {{ t("branch.working") }}
+          <Spinner aria-hidden="true" class="size-[14px]" /> {{ t("branch.working") }}
         </div>
         <LiveActivity
           v-if="activity"
@@ -541,41 +521,49 @@ watch(
           :error-text="errorText"
           @change="scrollLatest"
         />
-      </div>
-    </div>
-    <div class="pixie-composer chat-composer">
-      <h1 v-if="!expanded && composerRunnable" class="pixie-start-heading">{{ t("pixie.startHeading") }}</h1>
-      <p v-if="pixie.snapshot?.toolWarning" class="pixie-hint" role="status">{{ pixie.snapshot.toolWarning }}</p>
-      <p v-if="pixie.error" class="pixie-error" role="alert">
-        <span>{{ pixie.error }}</span>
-        <button type="button" data-action="pixie-retry" @click="pixie.ensure()">{{ t("pixie.retry") }}</button>
-        <button
-          v-if="!pixie.models.length"
-          type="button"
-          data-action="pixie-configure"
-          @click="runCommand?.('settings')"
+      </Conversation>
+      <div class="pixie-composer chat-composer">
+        <h1 v-if="!expanded && composerRunnable" class="pixie-start-heading">{{ t("pixie.startHeading") }}</h1>
+        <Alert v-if="pixie.snapshot?.toolWarning" role="status">{{ pixie.snapshot.toolWarning }}</Alert>
+        <Alert
+          v-if="pixie.error"
+          class="flex max-h-[120px] min-h-0 flex-wrap items-start gap-2 overflow-y-auto"
+          variant="destructive"
         >
-          {{ t("pixie.configureModels") }}
-        </button>
-      </p>
-      <PromptComposer
-        ref="composer"
-        :draft-state="pixie.draft"
-        :history="promptHistory"
-        :runnable="composerRunnable"
-        :model="composerModel"
-        :thinking-level="composerThinking"
-        :models="pixie.models"
-        :placeholder="composerPlaceholder"
-        :commands="[]"
-        :running="pixie.running"
-        :on-model="selectModel"
-        :on-thinking="setThinking"
-        :on-submit="submitComposer"
-        :on-stop="() => pixie.stop()"
-      />
-    </div>
-  </section>
+          <span class="flex-[1_1_220px]">{{ pixie.error }}</span>
+          <Button variant="outline" size="sm" type="button" data-action="pixie-retry" @click="pixie.ensure()">{{
+            t("pixie.retry")
+          }}</Button>
+          <Button
+            variant="outline"
+            size="sm"
+            v-if="!pixie.models.length"
+            type="button"
+            data-action="pixie-configure"
+            @click="runCommand?.('settings')"
+          >
+            {{ t("pixie.configureModels") }}
+          </Button>
+        </Alert>
+        <PromptComposer
+          v-sprite-obstacle
+          ref="composer"
+          :draft-state="pixie.draft"
+          :history="promptHistory"
+          :runnable="composerRunnable"
+          :model="composerModel"
+          :thinking-level="composerThinking"
+          :models="pixie.models"
+          :placeholder="composerPlaceholder"
+          :commands="[]"
+          :running="pixie.running"
+          :on-model="selectModel"
+          :on-thinking="setThinking"
+          :on-submit="submitComposer"
+          :on-stop="() => pixie.stop()"
+        />
+      </div></section
+  ></PixelPanel>
 </template>
 
 <style scoped>
@@ -617,7 +605,8 @@ watch(
   --pixie-chat-surface: color-mix(in srgb, var(--surface) 72%, var(--surface-subtle));
   position: relative;
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 100%;
   flex-direction: column;
   min-width: 0;
   height: 100%;
@@ -626,12 +615,8 @@ watch(
   overflow: hidden;
 }
 .pixie-resize {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: 1px;
+  right: 0;
   z-index: 10;
-  cursor: col-resize;
-  touch-action: none;
 }
 .pixie-header {
   padding-inline: 12px;
@@ -647,22 +632,15 @@ watch(
   font-size: var(--font-size-ui);
   font-weight: 600;
 }
-.preview-toggle[aria-expanded="true"] {
-  color: var(--accent);
-  background: var(--muted-surface);
-}
-.pixie-messages {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
+:deep(.pixie-messages) {
   overscroll-behavior: contain;
   padding: 8px var(--pixie-gutter) 0;
 }
-.pixie-messages-inner {
+:deep(.pixie-messages-inner) {
   max-width: var(--pixie-reading-width);
   margin-inline: auto;
 }
-.pixie-messages :deep(.branch-history) {
+:deep(.pixie-messages .branch-history) {
   display: block;
 }
 .pixie-composer {
@@ -696,16 +674,6 @@ watch(
   text-align: center;
   text-wrap: balance;
 }
-.pixie-composer :deep(.prompt-composer) {
-  padding: 6px 9px 8px;
-  border-color: var(--border);
-  border-radius: 20px;
-  box-shadow: 0 2px 6px #0000000a;
-}
-.pixie-composer :deep(.prompt-composer:focus-within) {
-  border-color: color-mix(in srgb, var(--muted) 72%, var(--surface));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--border-strong) 28%, transparent);
-}
 .pixie-composer :deep(.prompt-composer textarea) {
   display: block;
   min-height: 40px;
@@ -721,73 +689,9 @@ watch(
     resize: none;
   }
 }
-.pixie-composer :deep(.prompt-composer > footer) {
-  min-height: 32px;
-  margin-top: 3px;
-  padding-top: 0;
-}
-.pixie-composer :deep(.composer-settings) {
-  gap: 4px;
-}
-.pixie-composer :deep(.composer-attach) {
-  border-radius: 50%;
-}
-.pixie-composer :deep(.node-footer-select) {
-  gap: 3px;
-  height: 27px;
-  padding-inline: 8px;
-  border-radius: 999px;
-  color: var(--muted);
-}
-.pixie-composer :deep(.node-footer-select:is(:hover, :focus-visible, [aria-expanded="true"])) {
-  background: var(--muted-surface);
-}
-.pixie-composer :deep(.node-thinking-select) {
-  flex: none;
-}
-.pixie-composer :deep(.node-thinking-select > svg:first-child) {
-  color: inherit;
-}
-.pixie-composer :deep(.node-footer-select > span) {
-  color: inherit;
-  font-weight: 500;
-}
-.pixie-composer :deep(.composer-submit) {
-  width: 32px;
-  height: 32px;
-}
-.pixie-composer :deep(.composer-submit:disabled) {
-  background: color-mix(in srgb, var(--text) 32%, var(--surface));
-  color: var(--surface);
-}
-.pixie-hint {
-  padding: 4px 6px;
-  color: var(--muted);
-}
-.pixie-error {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  min-height: 0;
-  max-height: 120px;
-  overflow-y: auto;
-  gap: 8px;
-  padding: 6px;
-  color: var(--danger);
-  font-size: var(--font-size-ui);
-}
-.pixie-error span {
-  flex: 1 1 220px;
-  overflow-wrap: anywhere;
-}
-.pixie-error button {
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--font-size-caption);
-  cursor: pointer;
-  white-space: nowrap;
+/* The Pixie composer runs a 32px send/stop control; the shared composer
+   defaults to 28px and reads this property. */
+.pixie-composer {
+  --composer-control-size: 32px;
 }
 </style>

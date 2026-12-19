@@ -56,7 +56,7 @@ describe("HistoryPanel", () => {
     wrapper = mount(HistoryPanel, {
       attachTo: document.body,
       // Render the teleported panel inline so wrapper queries reach it.
-      global: { plugins: [i18n], stubs: { teleport: true } },
+      global: { plugins: [i18n], stubs: { DialogPortal: { template: "<slot />" } } },
     });
   }
 
@@ -64,7 +64,7 @@ describe("HistoryPanel", () => {
     h = await boot();
     h.togglePanel();
     mountPanel();
-    expect(wrapper.get(".history-panel-empty").text()).toBe(i18n.global.t("history.panel.empty"));
+    expect(wrapper.get("[data-slot=empty]").text()).toBe(i18n.global.t("history.panel.empty"));
   });
 
   it("lists entries newest-first", async () => {
@@ -245,7 +245,7 @@ describe("HistoryPanel", () => {
     h.togglePanel();
     mountPanel();
 
-    await wrapper.get(".history-panel-close").trigger("click");
+    await wrapper.get("[data-history-close]").trigger("click");
     expect(h.history.panelOpen).toBe(false);
   });
 

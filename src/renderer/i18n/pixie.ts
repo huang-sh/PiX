@@ -31,7 +31,7 @@ export const en = {
     startHeading: "What should Pixie work on?",
     preparing: "Preparing Pixie…",
     retryHint: "Pixie failed to start",
-    newSession: "New conversation",
+    newSession: "New chat",
     history: "Conversations",
     historyEmpty: "No saved conversations yet",
     historyLoading: "Loading conversations…",

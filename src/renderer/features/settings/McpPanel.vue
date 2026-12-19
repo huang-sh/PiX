@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
+import { Alert } from "@/components/ui/alert";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import Disclosure from "@/components/Disclosure.vue";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RefreshCw } from "@lucide/vue";
 import type { McpConfigBundle, McpConnectionTest, McpScope } from "../../../shared/mcp";
 import { desktop } from "../../api";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { useWorkspaceStore } from "../../stores/workspace";
 
 const { t } = useI18n();
@@ -130,111 +138,132 @@ watch(
 <template>
   <div class="settings-stack mcp-panel">
     <p class="settings-hint">{{ t("settings.mcp.description") }}</p>
-    <section class="settings-card mcp-config">
-      <header class="mcp-toolbar">
-        <div class="mcp-scopes" :aria-label="t('settings.mcp.scope')">
-          <Button
+    <Card class="mcp-config">
+      <CardHeader class="mcp-toolbar px-0"
+        ><CardTitle class="sr-only">{{ t("settings.mcp.description") }}</CardTitle>
+        <RadioGroup
+          v-model="scope"
+          variant="segmented"
+          class="mcp-scopes"
+          orientation="horizontal"
+          :aria-label="t('settings.mcp.scope')"
+        >
+          <RadioGroupItem
+            variant="segment"
+            :value="target"
             v-for="target in ['global', 'project'] as const"
             :key="target"
-            :variant="scope === target ? 'default' : 'outline'"
-            size="sm"
             :disabled="!!busy || (target === 'project' && !bundle?.project)"
-            :aria-pressed="scope === target"
-            @click="scope = target"
           >
             {{ t(`settings.scopeBadges.${target}`) }}
-          </Button>
-        </div>
+          </RadioGroupItem>
+        </RadioGroup>
         <Button variant="ghost" size="sm" :disabled="!!busy || anyDirty" @click="load">
-          <RefreshCw :size="14" />{{ t("settings.mcp.refresh") }}
-        </Button>
-      </header>
-      <template v-if="file">
-        <label for="mcp-config-text" class="mcp-path">{{ file.path }}</label>
-        <textarea
-          id="mcp-config-text"
-          v-model="drafts[scope]"
-          spellcheck="false"
-          :disabled="!!busy"
-          :aria-label="t('settings.mcp.config')"
-        />
-        <div class="mcp-toolbar">
-          <p class="settings-hint">{{ t("settings.mcp.applyHint") }}</p>
-          <Button :disabled="!!busy || !dirty" @click="save">
-            {{ t(busy === "save" ? "settings.saving" : "settings.mcp.save") }}
-          </Button>
-        </div>
-        <Button v-if="dirty" variant="ghost" size="sm" :disabled="!!busy" @click="drafts[scope] = file.text">
-          {{ t("settings.mcp.discard") }}
-        </Button>
-      </template>
-      <p v-else-if="busy" class="settings-hint">{{ t("settings.mcp.loading") }}</p>
-      <details>
-        <summary>{{ t("settings.mcp.example") }}</summary>
-        <pre>{{ example }}</pre>
-        <p class="settings-hint">{{ t("settings.mcp.exampleHint") }}</p>
-      </details>
-    </section>
-    <p v-if="error" class="mcp-error" role="alert">{{ error }}</p>
-    <p v-if="message" class="mcp-message" role="status">{{ message }}</p>
-    <p v-for="issue in bundle?.errors" :key="issue" class="mcp-error">{{ issue }}</p>
-    <section class="settings-card mcp-servers">
-      <h2>{{ t("settings.mcp.servers") }}</h2>
-      <p class="settings-hint">{{ t("settings.mcp.testHint") }}</p>
-      <p v-if="bundle && !bundle.servers.length" class="settings-hint">{{ t("settings.mcp.empty") }}</p>
-      <article v-for="server in rows" :key="server.name" class="mcp-server">
-        <div class="mcp-toolbar">
-          <div>
-            <h3>{{ server.name }}</h3>
-            <p class="settings-hint">
-              {{ server.transport }} · {{ server.exposure }} · {{ t(`settings.scopeBadges.${server.scope}`) }}
-            </p>
-            <p v-if="!server.enabled" class="settings-hint">{{ t("settings.mcp.disabled") }}</p>
-          </div>
-          <div class="mcp-actions">
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="!!busy || !server.enabled || dirty"
-              @click="run(server.name, 'test')"
-            >
-              {{ t(busy === `test:${server.name}` ? "settings.mcp.testing" : "settings.mcp.test") }}
+          <RefreshCw data-icon="inline-start" />{{ t("settings.mcp.refresh") }}
+        </Button> </CardHeader
+      ><CardContent class="px-0">
+        <template v-if="file">
+          <Field class="gap-0" :data-disabled="!!busy">
+            <FieldLabel for="mcp-config-text" class="mcp-path">{{ file.path }}</FieldLabel>
+            <Textarea
+              id="mcp-config-text"
+              v-model="drafts[scope]"
+              class="field-sizing-fixed"
+              spellcheck="false"
+              :disabled="!!busy"
+              :aria-label="t('settings.mcp.config')"
+              aria-describedby="mcp-config-hint"
+            />
+          </Field>
+          <div class="mcp-toolbar">
+            <FieldDescription id="mcp-config-hint">{{ t("settings.mcp.applyHint") }}</FieldDescription>
+            <Button :disabled="!!busy || !dirty" @click="save">
+              {{ t(busy === "save" ? "settings.saving" : "settings.mcp.save") }}
             </Button>
-            <template v-if="server.oauth">
+          </div>
+          <Button v-if="dirty" variant="ghost" size="sm" :disabled="!!busy" @click="drafts[scope] = file.text">
+            {{ t("settings.mcp.discard") }}
+          </Button>
+        </template>
+        <p v-else-if="busy" class="settings-hint">{{ t("settings.mcp.loading") }}</p>
+        <Disclosure class="mt-3" :label="t('settings.mcp.example')">
+          <CodeBlock size="sm"
+            ><CodeBlockContent wrap>{{ example }}</CodeBlockContent></CodeBlock
+          >
+          <p class="settings-hint">{{ t("settings.mcp.exampleHint") }}</p>
+        </Disclosure>
+      </CardContent></Card
+    >
+    <Alert v-if="error" class="whitespace-pre-wrap" data-mcp-error variant="destructive">{{ error }}</Alert>
+    <p v-if="message" class="mcp-message" role="status">{{ message }}</p>
+    <Alert v-for="issue in bundle?.errors" :key="issue" class="whitespace-pre-wrap" variant="destructive">{{
+      issue
+    }}</Alert>
+    <Card class="mcp-servers">
+      <CardHeader class="px-0"
+        ><CardTitle role="heading" aria-level="2">{{ t("settings.mcp.servers") }}</CardTitle
+        ><CardDescription>{{ t("settings.mcp.testHint") }}</CardDescription></CardHeader
+      ><CardContent class="px-0">
+        <Empty v-if="bundle && !bundle.servers.length" variant="plain" role="status"
+          ><EmptyDescription>{{ t("settings.mcp.empty") }}</EmptyDescription></Empty
+        >
+        <article v-for="server in rows" :key="server.name" class="mcp-server">
+          <div class="mcp-toolbar">
+            <div>
+              <h3>{{ server.name }}</h3>
+              <p class="settings-hint">
+                {{ server.transport }} · {{ server.exposure }} · {{ t(`settings.scopeBadges.${server.scope}`) }}
+              </p>
+              <p v-if="!server.enabled" class="settings-hint">{{ t("settings.mcp.disabled") }}</p>
+            </div>
+            <div class="mcp-actions">
               <Button
                 variant="outline"
                 size="sm"
                 :disabled="!!busy || !server.enabled || dirty"
-                @click="run(server.name, 'login')"
+                @click="run(server.name, 'test')"
               >
-                {{ t("settings.mcp.signIn") }}
+                {{ t(busy === `test:${server.name}` ? "settings.mcp.testing" : "settings.mcp.test") }}
               </Button>
-              <Button variant="ghost" size="sm" :disabled="!!busy || dirty" @click="run(server.name, 'logout')">
-                {{ t("settings.mcp.signOut") }}
-              </Button>
-            </template>
+              <template v-if="server.oauth">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  :disabled="!!busy || !server.enabled || dirty"
+                  @click="run(server.name, 'login')"
+                >
+                  {{ t("settings.mcp.signIn") }}
+                </Button>
+                <Button variant="ghost" size="sm" :disabled="!!busy || dirty" @click="run(server.name, 'logout')">
+                  {{ t("settings.mcp.signOut") }}
+                </Button>
+              </template>
+            </div>
           </div>
-        </div>
-        <template v-if="server.result">
-          <p role="status">{{ t(`settings.mcp.results.${server.result.kind}`) }}</p>
-          <template v-if="server.result?.kind === 'connected'">
-            <p class="settings-hint">{{ t("settings.mcp.toolCount", { n: server.result.tools.length }) }}</p>
-            <details v-if="server.result.tools.length">
-              <summary>{{ t("settings.mcp.tools") }}</summary>
-              <ul>
-                <li v-for="tool in server.result.tools" :key="tool.name">
-                  <code>{{ tool.name }}</code>
-                  <p>{{ tool.description }}</p>
-                </li>
-              </ul>
-            </details>
+          <template v-if="server.result">
+            <p role="status">{{ t(`settings.mcp.results.${server.result.kind}`) }}</p>
+            <template v-if="server.result?.kind === 'connected'">
+              <p class="settings-hint">{{ t("settings.mcp.toolCount", { n: server.result.tools.length }) }}</p>
+              <Disclosure class="mt-3" v-if="server.result.tools.length" :label="t('settings.mcp.tools')">
+                <ul>
+                  <li v-for="tool in server.result.tools" :key="tool.name">
+                    <code>{{ tool.name }}</code>
+                    <p>{{ tool.description }}</p>
+                  </li>
+                </ul>
+              </Disclosure>
+            </template>
+            <Alert
+              v-else-if="server.result?.kind === 'failed' || server.result?.kind === 'needs-auth'"
+              class="whitespace-pre-wrap"
+              variant="destructive"
+            >
+              {{ server.result.message }}
+            </Alert>
           </template>
-          <p v-else-if="server.result?.kind === 'failed' || server.result?.kind === 'needs-auth'" class="mcp-error">
-            {{ server.result.message }}
-          </p>
-        </template>
-      </article>
-    </section>
+        </article>
+      </CardContent></Card
+    >
   </div>
 </template>
 
@@ -266,10 +295,6 @@ textarea {
   width: 100%;
   min-height: 280px;
   resize: vertical;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
   font-family: var(--font-mono);
   font-size: var(--font-size-small);
   line-height: 1.6;
@@ -278,19 +303,6 @@ textarea {
 .mcp-toolbar > p {
   flex: 1;
   min-width: 200px;
-}
-details {
-  margin-top: 12px;
-}
-summary {
-  cursor: pointer;
-  font-size: var(--font-size-small);
-}
-pre {
-  overflow: auto;
-  padding: 12px;
-  background: var(--muted-surface);
-  border-radius: var(--radius-md);
 }
 .mcp-server {
   padding-top: 16px;
@@ -301,11 +313,6 @@ h2,
 h3 {
   margin: 0;
   font-size: var(--font-size-body);
-}
-.mcp-error {
-  color: var(--danger);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .mcp-message {
   color: var(--success);

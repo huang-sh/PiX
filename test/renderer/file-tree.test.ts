@@ -87,14 +87,14 @@ describe("file tree filtering", () => {
     try {
       await flushPromises();
       const directory = wrapper.get('[data-directory-path="src"]');
-      (directory.element as HTMLDetailsElement).open = true;
-      await directory.trigger("toggle");
+      const trigger = directory.get("button[aria-expanded]");
+      await trigger.trigger("click");
       children = [{ name: "new.ts", path: "src/new.ts", kind: "file" }];
       await vi.advanceTimersByTimeAsync(2000);
       await flushPromises();
       expect(wrapper.find('[data-file-path="src/new.ts"]').exists()).toBe(true);
       expect(wrapper.find('[data-file-path="src/old.ts"]').exists()).toBe(false);
-      expect((directory.element as HTMLDetailsElement).open).toBe(true);
+      expect(trigger.attributes("aria-expanded")).toBe("true");
       expect(invoke).not.toHaveBeenCalledWith("workspace.tree", { path: "unopened" });
 
       invoke.mockClear();
@@ -173,6 +173,7 @@ describe("file tree context menu", () => {
 
   it("opens only the nested row's menu, not the ancestor directory's", async () => {
     const wrapper = mountTree({});
+    await wrapper.get('[data-directory-path="src"] > button[aria-expanded]').trigger("click");
     await wrapper.get('[data-file-path="src/app.ts"]').trigger("contextmenu", { button: 2 });
     await vi.waitFor(() => expect(document.querySelectorAll('[data-action="tree-copy-path"]')).toHaveLength(1));
     wrapper.unmount();

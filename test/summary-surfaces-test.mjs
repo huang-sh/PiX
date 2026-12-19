@@ -366,7 +366,7 @@ try {
   await screenshot("project-index");
   await evaluate("window.__pixTest.settings()");
   await click('document.querySelector("[data-settings-category=general]")');
-  await click('document.querySelector("[data-setting-path=openLinksInApp] input")');
+  await click('document.querySelector("[data-setting-path=openLinksInApp] [role=switch]")');
   await until(
     () => evaluate('window.pix.invoke("settings.get").then(s => s.app.openLinksInApp === false)'),
     "chat link routing disabled",

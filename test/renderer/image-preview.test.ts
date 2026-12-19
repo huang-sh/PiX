@@ -1,3 +1,4 @@
+import { ResizeObserverStub } from "./dom";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, ref } from "vue";
@@ -13,6 +14,7 @@ const mounted: VueWrapper[] = [];
 
 describe("image preview", () => {
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     setActivePinia(createPinia());
     i18n.global.locale.value = "en";
     mounted.push(mount(ImagePreview, { attachTo: document.body, global: { plugins: [i18n] } }));

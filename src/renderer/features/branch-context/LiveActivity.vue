@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { Brain, ChevronRight, LoaderCircle, Terminal } from "@lucide/vue";
+import Reasoning from "@/components/ai-elements/Reasoning.vue";
+import Tool from "@/components/ai-elements/Tool.vue";
+import { Trace } from "@/components/ui/trace";
+import { Message, MessageContent, MessageFooter } from "@/components/ui/message";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Button } from "@/components/ui/button";
+import { ChevronRight } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AgentActivity } from "../../../shared/types";
@@ -16,7 +24,7 @@ const props = defineProps<{
 const emit = defineEmits<{ change: [] }>();
 const { t } = useI18n();
 const liveTextLimit = ref(32768);
-const expandedLiveTools = ref(new Set<string>());
+
 const liveOutputClipped = computed(() =>
   props.activity.items.some(
     (item) => item.status === "running" && Math.max(item.text.length, item.thinking?.length ?? 0) > liveTextLimit.value,
@@ -27,79 +35,74 @@ watch(
   () => props.viewKey,
   () => {
     liveTextLimit.value = 32768;
-    expandedLiveTools.value.clear();
   },
 );
-function toggleLiveTool(id: string, event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open) expandedLiveTools.value.add(id);
-  else expandedLiveTools.value.delete(id);
-  emit("change");
-}
 </script>
 
 <template>
-  <details class="agent-process live" :open="activity.active" @toggle="emit('change')">
-    <summary>
-      <LoaderCircle :size="14" class="spin" />
+  <Collapsible class="agent-process live" :default-open="activity.active" :key="viewKey" @update:open="emit('change')">
+    <CollapsibleTrigger class="w-full text-left">
+      <Spinner aria-hidden="true" class="size-[14px]" />
       {{ activity.pass > 1 ? t("branch.workingPass", { n: activity.pass }) : t("branch.working") }}
-      <ChevronRight class="disclosure" :size="13" />
-    </summary>
-    <div class="process-items">
-      <button v-if="liveOutputClipped" type="button" class="load-earlier-turns" @click="liveTextLimit *= 2">
-        {{ t("branch.liveOutputTail", { n: liveTextLimit }) }}
-      </button>
-      <template v-for="item in activity.items" :key="item.id">
-        <details
-          v-if="item.thinking"
-          class="process-item process-thinking"
-          :open="item.status === 'running'"
-          @toggle="emit('change')"
+      <ChevronRight class="disclosure" :size="13" /> </CollapsibleTrigger
+    ><CollapsibleContent>
+      <Trace class="process-items">
+        <Button
+          variant="ghost"
+          size="sm"
+          v-if="liveOutputClipped"
+          type="button"
+          class="load-earlier-turns"
+          @click="liveTextLimit *= 2"
         >
-          <summary>
-            <Brain :size="13" /><strong>{{ t("branch.thinking") }}</strong>
-          </summary>
-          <p>{{ item.status === "running" ? liveText(item.thinking) : item.thinking }}</p>
-        </details>
-        <details
-          v-if="item.kind === 'tool'"
-          class="process-item process-tool"
-          :class="[item.status, { 'nested-tool': item.parentToolCallId }]"
-          :data-parent-tool-call="item.parentToolCallId"
-          :open="item.status === 'running'"
-          @toggle="toggleLiveTool(item.id, $event)"
-        >
-          <summary>
-            <LoaderCircle v-if="item.status === 'running'" :size="13" class="spin" />
-            <Terminal v-else :size="13" />
-            <strong>{{ item.title }}</strong>
-            <code v-if="item.input" :title="item.input">{{ item.input }}</code>
-            <ToolDuration
-              :running="activity.active && item.status === 'running'"
-              :started-at="item.timestamp"
-              :duration-ms="item.durationMs"
-            />
-          </summary>
-          <pre v-if="item.status === 'running' || expandedLiveTools.has(item.id)">{{
-            (item.status === "running" ? liveText(item.text) : item.text) ||
-            (item.status === "running" ? t("branch.running") : t("common.noOutput"))
-          }}</pre>
-          <MessageImages v-if="item.status === 'running' || expandedLiveTools.has(item.id)" :images="item.images" />
-        </details>
-        <div v-else-if="item.text" class="process-item assistant">
-          <MarkdownRenderer
-            :content="item.status === 'running' ? liveText(item.text) : item.text"
-            :custom-id="`${viewKey}:${item.id}`"
-            :streaming="item.status === 'running'"
+          {{ t("branch.liveOutputTail", { n: liveTextLimit }) }}
+        </Button>
+        <template v-for="item in activity.items" :key="`${item.id}:${item.status === 'running'}`">
+          <Reasoning
+            v-if="item.thinking"
+            :is-streaming="item.status === 'running'"
+            @update:open="emit('change')"
+            :content="item.status === 'running' ? liveText(item.thinking) : item.thinking"
           />
-          <CopyButton :text="item.text" />
+          <Tool
+            v-if="item.kind === 'tool'"
+            :class="[item.status, { 'nested-tool': item.parentToolCallId }]"
+            :data-parent-tool-call="item.parentToolCallId"
+            :default-open="item.status === 'running'"
+            @update:open="emit('change')"
+            :title="item.title || t('branch.tool')"
+            :input="item.input"
+            :state="item.status"
+            :output="
+              (item.status === 'running' ? liveText(item.text) : item.text) ||
+              (item.status === 'running' ? t('branch.running') : t('common.noOutput'))
+            "
+          >
+            <template #duration
+              ><ToolDuration
+                :running="activity.active && item.status === 'running'"
+                :started-at="item.timestamp"
+                :duration-ms="item.durationMs"
+            /></template>
+            <MessageImages :images="item.images" />
+          </Tool>
+          <Message as="article" v-else-if="item.text" class="process-item assistant"
+            ><MessageContent class="gap-1">
+              <MarkdownRenderer
+                :content="item.status === 'running' ? liveText(item.text) : item.text"
+                :custom-id="`${viewKey}:${item.id}`"
+                :streaming="item.status === 'running'" />
+              <MessageFooter class="gap-1 px-0"><CopyButton :text="item.text" /></MessageFooter></MessageContent
+          ></Message>
+          <Alert v-if="item.kind === 'assistant' && item.status === 'error'" variant="destructive">
+            {{ errorText(item) }}</Alert
+          >
+        </template>
+        <div v-if="!activity.items.length" class="process-item waiting flex items-center gap-1.5" role="status">
+          <Spinner />
+          {{ t("branch.waiting") }}
         </div>
-        <div v-if="item.kind === 'assistant' && item.status === 'error'" class="process-item error">
-          {{ errorText(item) }}
-        </div>
-      </template>
-      <div v-if="!activity.items.length" class="process-item waiting">
-        {{ t("branch.waiting") }}
-      </div>
-    </div>
-  </details>
+      </Trace>
+    </CollapsibleContent></Collapsible
+  >
 </template>

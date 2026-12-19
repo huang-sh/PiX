@@ -21,7 +21,7 @@ it("updates elapsed time locally, freezes at the SDK duration and releases its t
     expect(wrapper.get("span").attributes("aria-label")).toBe("Elapsed 2.0s");
     await wrapper.setProps({ running: false, durationMs: 1234 });
     expect(wrapper.text()).toBe("1.2s");
-    expect(wrapper.get("span").attributes("title")).toBe("Took 1.2s");
+    expect(wrapper.get("span").attributes("aria-label")).toBe("Took 1.2s");
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(5000);
     await nextTick();
@@ -45,7 +45,7 @@ it("hides unknown or invalid durations, handles zero and localizes completed tim
     expect(wrapper.find("span").exists()).toBe(false);
     await wrapper.setProps({ running: false, durationMs: 0 });
     expect(wrapper.text()).toBe("0 毫秒");
-    expect(wrapper.get("span").attributes("title")).toBe("耗时 0 毫秒");
+    expect(wrapper.get("span").attributes("aria-label")).toBe("耗时 0 毫秒");
     await wrapper.setProps({ durationMs: 61500 });
     expect(wrapper.text()).toBe("1 分钟 1 秒");
     for (const durationMs of [undefined, -1, NaN, Infinity]) {

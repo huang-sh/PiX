@@ -32,7 +32,10 @@ mkdirSync(join(testHome, ".pix", "agent"), { recursive: true });
 mkdirSync(join(testHome, ".pix"), { recursive: true });
 process.env.PIX_HOME = testHome;
 process.env.PI_CODING_AGENT_DIR = join(testHome, ".pix", "agent");
-writeFileSync(join(testHome, ".pix", "agent", "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
+writeFileSync(
+  join(testHome, ".pix", "agent", "settings.json"),
+  JSON.stringify({ defaultProjectTrust: "always", conversationArchive: { enabled: false } }),
+);
 writeFileSync(
   join(testHome, ".pix", "gui.settings.json"),
   JSON.stringify({
@@ -190,7 +193,7 @@ try {
     const value = await cdp.evaluate(`(() => {
       const view = document.querySelector('.file-diff');
       if (!view || !view.querySelector('.added')) return null;
-      return { added: view.innerText, tab: document.querySelector('.workspace-tabs .active')?.innerText ?? '' };
+      return { added: view.innerText, tab: document.querySelector('.workspace-tabs [aria-selected=true]')?.innerText ?? '' };
     })()`);
     if (!value) throw new Error(`The saved diff did not open\n${stderr.slice(-1200)}`);
     return value;
@@ -258,6 +261,11 @@ try {
   await cdp
     .send("Page.captureScreenshot")
     .then((shot) => writeFileSync(join(artifacts, "file-changes-dark.png"), Buffer.from(shot.data, "base64")));
+
+  await cdp.evaluate(
+    "document.querySelector('.workspace-tabs [aria-selected=true]').parentElement.querySelector('.tool-tab-close').click()",
+  );
+  await waitFor("!document.querySelector('.file-diff')", "the active diff tab to close");
 
   console.log(
     JSON.stringify(

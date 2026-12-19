@@ -1,6 +1,6 @@
 .app-frame {
   display: grid;
-  grid-template-rows: 40px minmax(0, 1fr);
+  grid-template-rows: 40px auto minmax(0, 1fr);
   width: 100%;
   height: 100%;
 }
@@ -55,7 +55,7 @@
   width: 3px;
 }
 .session-flow,
-.welcome,
+[data-welcome],
 .graph-empty {
   background: radial-gradient(
       circle,
@@ -64,6 +64,6 @@
     )
     0 0 / var(--dot-grid-size, 24px) var(--dot-grid-size, 24px) var(--surface-subtle);
 }
-html[data-dot-grid="off"] :is(.session-flow, .welcome, .graph-empty) {
+html[data-dot-grid="off"] :is(.session-flow, [data-welcome], .graph-empty) {
   background-image: none;
 }

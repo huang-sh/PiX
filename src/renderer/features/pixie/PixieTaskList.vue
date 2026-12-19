@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { ItemGroup, Item } from "@/components/ui/item";
+import { Alert } from "@/components/ui/alert";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
 import {
   ChevronRight,
   CircleAlert,
@@ -8,12 +14,11 @@ import {
   CircleSlash,
   Clock,
   ListChecks,
-  LoaderCircle,
 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { DelegationDestination, PixieTaskRow } from "../../../shared/types";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 
 const props = defineProps<{
   tasks: readonly PixieTaskRow[];
@@ -30,7 +35,7 @@ const manualOpen = ref<boolean>();
 
 const statusIcons = {
   queued: Clock,
-  running: LoaderCircle,
+  running: Spinner,
   completed: CircleCheck,
   failed: CircleAlert,
   interrupted: CirclePause,
@@ -99,107 +104,95 @@ function close(event: KeyboardEvent) {
 </script>
 
 <template>
-  <Button
-    ref="toggle"
-    type="button"
-    variant="ghost"
-    size="icon"
-    class="tasks-toggle"
-    data-action="pixie-tasks"
-    :aria-expanded="open"
-    aria-controls="pixie-tasks"
-    :aria-label="t('pixie.nodes')"
-    :title="t('pixie.nodes')"
-    @click="manualOpen = !open"
-    @keydown.esc="close"
-    ><ListChecks :size="16" aria-hidden="true"
-  /></Button>
-  <nav
-    v-show="open"
-    id="pixie-tasks"
-    class="pixie-tasks-card"
-    aria-labelledby="pixie-tasks-title"
-    data-pixie-tasks
-    @keydown.esc="close"
-  >
-    <header class="tasks-card-header">
-      <strong id="pixie-tasks-title">{{ t("pixie.nodes") }}</strong>
-    </header>
-    <div class="tasks-card-body">
-      <div v-if="error" class="tasks-list-message tasks-list-error" role="alert">
-        <p :title="error">{{ t("pixie.nodesLoadFailed") }}</p>
-        <Button
+  <Popover :open="open" @update:open="manualOpen = $event"
+    ><PopoverTrigger as-child
+      ><ActionHint :label="t('pixie.nodes')"
+        ><Button
+          v-bind="$attrs"
+          ref="toggle"
           type="button"
-          size="sm"
-          variant="outline"
-          data-action="pixie-tasks-retry"
-          :disabled="loading"
-          @click="emit('retry')"
-          >{{ t("pixie.retry") }}</Button
-        >
-      </div>
-      <p v-else-if="!rows.length" class="tasks-list-message" role="status">
-        {{ t(loading ? "pixie.nodesLoading" : "pixie.nodesEmpty") }}
-      </p>
-      <ul v-if="rows.length" class="tasks-list">
-        <li v-for="row in rows" :key="row.key">
-          <button
+          :variant="open ? 'secondary' : 'ghost'"
+          size="icon"
+          data-action="pixie-tasks"
+          :aria-expanded="open"
+          @keydown.esc="close"
+          ><ListChecks data-icon="inline-start" aria-hidden="true" /></Button
+      ></ActionHint>
+    </PopoverTrigger>
+    <PopoverContent
+      inline
+      align="end"
+      :side-offset="12"
+      :collision-padding="10"
+      update-position-strategy="always"
+      @open-auto-focus.prevent
+      @close-auto-focus.prevent
+      @interact-outside.prevent
+      class="pixie-tasks-card"
+      aria-labelledby="pixie-tasks-title"
+      data-pixie-tasks
+      @keydown.esc="close"
+    >
+      <header class="tasks-card-header">
+        <strong id="pixie-tasks-title">{{ t("pixie.nodes") }}</strong>
+      </header>
+      <div class="tasks-card-body">
+        <Alert v-if="error" class="flex items-center justify-between gap-2" variant="destructive">
+          <p :aria-description="error">{{ t("pixie.nodesLoadFailed") }}</p>
+          <Button
             type="button"
-            class="pixie-canvas-row focus-ring-inside"
-            :title="row.delegations"
-            :data-pixie-task="row.destination.taskId"
-            :data-task-state="row.state"
-            @click="emit('open', row.destination)"
+            size="sm"
+            variant="outline"
+            data-action="pixie-tasks-retry"
+            :disabled="loading"
+            @click="emit('retry')"
+            >{{ t("pixie.retry") }}</Button
           >
-            <component
-              :is="statusIcons[row.state]"
-              :size="15"
-              class="task-status-icon"
-              :class="{ spin: row.state === 'running' }"
-              aria-hidden="true"
-            />
-            <span class="task-copy">
-              <strong>{{ row.name }}</strong>
-              <small
-                >{{ t(`pixie.taskState.${row.state}`)
-                }}<template v-if="row.count > 1">
-                  · {{ t("pixie.nodeCount", { n: row.count }, row.count) }}</template
-                ></small
+        </Alert>
+        <Empty v-else-if="!rows.length" variant="plain" role="status"
+          ><EmptyDescription>{{ t(loading ? "pixie.nodesLoading" : "pixie.nodesEmpty") }}</EmptyDescription></Empty
+        >
+        <ItemGroup as="ul" v-if="rows.length" class="tasks-list">
+          <Item as="li" size="xs" class="p-0" v-for="row in rows" :key="row.key">
+            <ActionHint :description="row.delegations"
+              ><Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                class="pixie-canvas-row focus-ring-inside"
+                :data-pixie-task="row.destination.taskId"
+                :data-task-state="row.state"
+                @click="emit('open', row.destination)"
               >
-            </span>
-            <ChevronRight :size="13" class="task-arrow" aria-hidden="true" />
-          </button>
-        </li>
-      </ul>
-    </div>
-  </nav>
+                <component
+                  data-icon="inline-start"
+                  :is="statusIcons[row.state]"
+                  class="task-status-icon"
+                  aria-hidden="true"
+                />
+                <span class="task-copy">
+                  <strong>{{ row.name }}</strong>
+                  <small
+                    >{{ t(`pixie.taskState.${row.state}`)
+                    }}<template v-if="row.count > 1">
+                      · {{ t("pixie.nodeCount", { n: row.count }, row.count) }}</template
+                    ></small
+                  >
+                </span>
+                <ChevronRight data-icon="inline-end" class="task-arrow" aria-hidden="true" /> </Button
+            ></ActionHint> </Item
+        ></ItemGroup>
+      </div> </PopoverContent
+  ></Popover>
 </template>
 
 <style scoped>
-.tasks-toggle {
-  flex: none;
-}
-.tasks-toggle[aria-expanded="true"] {
-  color: var(--accent);
-  background: var(--muted-surface);
-}
 .pixie-tasks-card {
-  position: absolute;
-  top: calc(var(--panel-header-height) + 10px);
-  right: 10px;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  width: min(280px, calc(100% - 20px));
-  max-height: min(248px, calc(100% - var(--panel-header-height) - 20px));
+  width: min(280px, var(--reka-popover-content-available-width));
+  max-height: min(248px, var(--reka-popover-content-available-height));
   padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  gap: 0;
   overflow: hidden;
-  background: var(--surface);
-  box-shadow: var(--shadow);
 }
 .tasks-card-header {
   flex: none;
@@ -214,6 +207,7 @@ function close(event: KeyboardEvent) {
   overscroll-behavior: contain;
 }
 .tasks-list {
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -255,18 +249,6 @@ function close(event: KeyboardEvent) {
   color: var(--accent);
 }
 [data-task-state="failed"] :is(.task-status-icon, small) {
-  color: var(--danger);
-}
-.tasks-list-message {
-  margin: 7px 8px 8px;
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-}
-.tasks-list-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   color: var(--danger);
 }
 </style>

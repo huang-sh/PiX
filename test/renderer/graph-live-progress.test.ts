@@ -108,7 +108,7 @@ it("keeps the selected model and submission time visible while a new run compact
       global: { plugins: [pinia, i18n], stubs: { VueFlow: true, Handle: true } },
     });
     chat = mount(BranchContextPanel, { global: { plugins: [pinia, i18n], stubs: { VueFlow: true, Handle: true } } });
-    expect(card.get(".node-label").text()).toContain("architect · Foundational Thinking");
+    expect(card.get("[data-slot=badge][aria-description]").text()).toContain("architect · Foundational Thinking");
     expect(card.get(".node-model-value").text()).toContain("New model");
     expect(card.get(".node-thinking-value").text()).toContain("high");
     expect(card.get("time").text()).not.toContain("NaN");
@@ -221,7 +221,7 @@ it("keeps one separate compaction bubble through admission, execution and restor
     await nextTick();
     expect(chat.findAll(".compaction-bubble")).toHaveLength(1);
     expect(chat.get(".compaction-bubble").attributes("data-status")).toBe("complete");
-    expect(chat.get(".compaction-bubble summary").text()).toContain("2m 12s");
+    expect(chat.get(".compaction-bubble [data-slot=collapsible-trigger]").text()).toContain("2m 12s");
     expect(chat.find(".compaction-details").exists()).toBe(false);
     expect(chat.get(".process-item.waiting").text()).toBe("Running…");
     saved.graph!.revision = 4;
@@ -232,8 +232,7 @@ it("keeps one separate compaction bubble through admission, execution and restor
     expect(chat.findAll(".compaction-bubble")).toHaveLength(1);
     expect(chat.find(".process-item.waiting").exists()).toBe(false);
     const bubble = chat.get(".compaction-bubble");
-    (bubble.element as HTMLDetailsElement).open = true;
-    await bubble.trigger("toggle");
+    await bubble.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(chat.get(".compaction-details").text()).toContain("275,761");
     expect(chat.get(".compaction-details").text()).toContain("≈4,000");
     expect(chat.get(".compaction-details").text()).toContain("Earlier history summary.");

@@ -3,6 +3,7 @@ import { acceptDomainUpdate } from "./registry";
 export const en = {
   remote: {
     sidebarTitle: "Remote connection",
+    connectionProgress: "Connection progress",
     step1: "Connection type",
     step2: "Configuration",
     step3: "Connecting",
@@ -69,6 +70,7 @@ export const en = {
 export const zhCN: typeof en = {
   remote: {
     sidebarTitle: "远程连接",
+    connectionProgress: "连接进度",
     step1: "连接类型",
     step2: "配置",
     step3: "连接中",

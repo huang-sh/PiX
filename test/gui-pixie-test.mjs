@@ -331,11 +331,11 @@ const openSpriteToggle = async (cdp) => {
   });
   await cdp.evaluate(`document.querySelector('[data-settings-category="pixie"]').click()`);
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-setting-path="pixie.sprite"] input'))`)))
+    if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-setting-path="pixie.sprite"] [role=switch]'))`)))
       throw new Error("sprite toggle row missing");
   });
   return cdp.evaluate(`(() => {
-    const r = document.querySelector('[data-setting-path="pixie.sprite"] input').getBoundingClientRect();
+    const r = document.querySelector('[data-setting-path="pixie.sprite"] [role=switch]').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
 };
@@ -389,6 +389,21 @@ try {
   });
   const chatOnly = await expectPrimaryChat(cdp, 1600, false, false);
   results.previewDefaultsClosed = true;
+  const footer = await cdp.evaluate(`(() => {
+    const composer = document.querySelector('[data-pixie-card] .prompt-composer');
+    const box = composer.getBoundingClientRect();
+    const send = composer.querySelector('[data-action=composer-submit]').getBoundingClientRect();
+    const model = composer.querySelector('[data-composer-menu-trigger="model"] span').getBoundingClientRect();
+    const thinking = composer.querySelector('[data-composer-menu-trigger="thinking"]').getBoundingClientRect();
+    return {
+      bottom: box.bottom - send.bottom, right: box.right - send.right, size: send.height,
+      modelGap: thinking.left - model.right, thinkingGap: send.left - thinking.right,
+    };
+  })()`);
+  if (footer.size < 32 || footer.bottom < 4 || footer.bottom > 6 || Math.abs(footer.bottom - footer.right) > 1)
+    throw new Error(`Unexpected Pixie send button spacing: ${JSON.stringify(footer)}`);
+  if (footer.modelGap < 0 || footer.modelGap > 40 || footer.thinkingGap < 0 || footer.thinkingGap > 12)
+    throw new Error(`Pixie model and thinking menus should sit together next to send: ${JSON.stringify(footer)}`);
   await cdp.shot("gui-pixie-chat-only.png");
   await clickPreviewToggle(cdp);
   const wide = await expectPrimaryChat(cdp, 1600, false);
@@ -419,6 +434,14 @@ try {
     mobile: false,
   });
   await checkFloatingTaskList(cdp, await expectPrimaryChat(cdp, 1080, true));
+  const sessionActionsFit = await cdp.evaluate(`(() => {
+    const add = document.querySelector('[data-action="pixie-new-session"]');
+    const collapse = document.querySelector('[data-action="pixie-collapse-sessions"]');
+    const label = add.querySelector('span');
+    return label.scrollWidth <= label.clientWidth + 1
+      && add.getBoundingClientRect().right <= collapse.getBoundingClientRect().left;
+  })()`);
+  if (!sessionActionsFit) throw new Error("Pixie new chat label is clipped or overlaps the collapse button");
   await cdp.shot("gui-pixie-workbench-narrow.png");
   await expectPrimaryChat(cdp, 1080, false);
   results.primaryChatNarrow = true;
@@ -441,9 +464,9 @@ try {
     const handle = document.querySelector('[data-pixie-resize]');
     const r = handle.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2,
-      min: Number(handle.getAttribute('aria-valuemin')), max: Number(handle.getAttribute('aria-valuemax')) };
+      min: Number(handle.getAttribute('aria-valuemin')), max: Number(handle.getAttribute('aria-valuemax')), now:Number(handle.getAttribute('aria-valuenow')) };
   })()`);
-  const direction = resizeHandle.max - originalCard.width >= originalCard.width - resizeHandle.min ? 1 : -1;
+  const direction = resizeHandle.max - resizeHandle.now >= resizeHandle.now - resizeHandle.min ? 1 : -1;
   const dragBy = direction * 40;
   await cdp.mouse("mouseMoved", resizeHandle.x, resizeHandle.y);
   await cdp.mouse("mousePressed", resizeHandle.x, resizeHandle.y, { buttons: 1 });
@@ -496,8 +519,7 @@ try {
   await cdp.mouse("mouseMoved", center.x + 120, center.y - 80, { buttons: 1 });
   await cdp.mouse("mouseReleased", center.x + 120, center.y - 80);
   await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-sprite]").style.left)`)))
-      throw new Error("not pinned");
+    if (Math.abs((await spriteCenter(cdp)).y - (center.y - 80)) > 2) throw new Error("not pinned");
   });
   if (await cardVisible(cdp)) throw new Error("drag opened the card");
   results.dragPins = true;
@@ -557,7 +579,11 @@ try {
   if (await spriteRect(cdp)) throw new Error("sprite overlays its settings");
   await cdp.click(box.x, box.y);
   await retry(async () => {
-    if (await cdp.evaluate(`document.querySelector('[data-setting-path="pixie.sprite"] input').checked`))
+    if (
+      await cdp.evaluate(
+        `document.querySelector('[data-setting-path="pixie.sprite"] [role=switch]').getAttribute('aria-checked') === 'true'`,
+      )
+    )
       throw new Error("sprite toggle stayed on");
   });
   await cdp.evaluate(`document.querySelector('.settings-back').click()`);
@@ -571,7 +597,9 @@ try {
   await cdp.click(enableBox.x, enableBox.y);
   await retry(async () => {
     if (
-      !(await cdp.evaluate(`document.querySelector('[data-setting-path="pixie.sprite"] input').checked`)) ||
+      !(await cdp.evaluate(
+        `document.querySelector('[data-setting-path="pixie.sprite"] [role=switch]').getAttribute('aria-checked') === 'true'`,
+      )) ||
       (await spriteRect(cdp))
     )
       throw new Error("sprite was not enabled or is visible over settings");
@@ -595,16 +623,9 @@ try {
   // to the Pixie category.
   const menuAt = await spriteCenter(cdp);
   await cdp.rightClick(menuAt.x, menuAt.y);
-  await retry(async () => {
-    if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-menu]"))`)))
-      throw new Error("menu did not open");
-  });
+  const settingsItem = await retry(() => cdp.hitPoint('[data-action="pixie-menu-settings"]'));
   results.menuOpens = true;
   await cdp.shot("gui-pixie-menu.png");
-  const settingsItem = await cdp.evaluate(`(() => {
-    const r = document.querySelector('[data-action="pixie-menu-settings"]').getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  })()`);
   await cdp.click(settingsItem.x, settingsItem.y);
   await retry(async () => {
     if (!(await cdp.evaluate(`Boolean(document.querySelector("[data-pixie-settings]"))`)))
@@ -706,7 +727,7 @@ try {
     await retry(async () => {
       const list = await second.cdp.evaluate(`(() => {
         const card = document.querySelector('#pixie-chat-panel [data-pixie-tasks]');
-        return { visible: card?.checkVisibility(), rows: card?.querySelectorAll('[data-pixie-task]').length };
+        return { visible: card?.checkVisibility(), rows: card?.querySelectorAll('[data-pixie-task]').length ?? 0 };
       })()`);
       if (list.visible || list.rows !== 0)
         throw new Error(
@@ -742,17 +763,15 @@ try {
         const card = document.querySelector('[data-pixie-tasks]');
         const row = card?.querySelector('[data-pixie-task]');
         const current = document.querySelector('.pixie-session[aria-current="true"]');
-        return { visible: card?.checkVisibility(), label: toggle?.getAttribute('aria-label'),
-          title: toggle?.getAttribute('title'), heading: card?.querySelector('#pixie-tasks-title')?.textContent?.trim(),
+        return { visible: card?.checkVisibility(), label: toggle?.getAttribute('aria-label'), heading: card?.querySelector('#pixie-tasks-title')?.textContent?.trim(),
           rowText: row?.textContent?.replace(/\\s+/g, ' ').trim(), rows: card?.querySelectorAll('[data-pixie-task]').length,
           sessionMeta: current?.querySelector('.conversation-meta-text')?.textContent?.trim() ?? '',
-          sessionMetaTitle: current?.querySelector('.conversation-meta')?.getAttribute('title') ?? '',
+          sessionMetaTitle: current?.querySelector('.conversation-meta')?.getAttribute('aria-description') ?? '',
           conversationId: current?.getAttribute('data-conversation') };
       })()`);
       if (
         !value.visible ||
         value.label !== "Nodes" ||
-        value.title !== "Nodes" ||
         value.heading !== "Nodes" ||
         value.rows !== 1 ||
         !value.rowText?.includes("Completed · 2 nodes") ||
@@ -974,8 +993,7 @@ try {
         const h = header.getBoundingClientRect(), e = expand.getBoundingClientRect(), c = close.getBoundingClientRect();
         const closeHit = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
         return { headerRight: h.right, expandRight: e.right, closeLeft: c.left, closeRight: c.right,
-          closeReachable: close.contains(closeHit), closeLabel: close.getAttribute('aria-label'),
-          closeTitle: close.getAttribute('title') };
+          closeReachable: close.contains(closeHit), closeLabel: close.getAttribute('aria-label') };
       })()`);
     const widePreviewBeforeClose = await pixieColumns(second.cdp);
     const wideHeader = await previewHeaderActions();
@@ -983,8 +1001,7 @@ try {
       !wideHeader?.closeReachable ||
       wideHeader.closeLeft < wideHeader.expandRight - 1 ||
       Math.abs(wideHeader.headerRight - wideHeader.closeRight) > 12 ||
-      wideHeader.closeLabel !== "Close canvas preview" ||
-      wideHeader.closeTitle !== wideHeader.closeLabel
+      wideHeader.closeLabel !== "Close canvas preview"
     )
       throw new Error(`The preview close button was not beside expand at the top right: ${JSON.stringify(wideHeader)}`);
     await clickSessionAction("pixie-close-canvas-preview");
@@ -1340,7 +1357,7 @@ try {
     await second.cdp.shot("gui-pixie-small-error.png");
     const small = await second.cdp.evaluate(`(() => {
       const card=document.querySelector('[data-pixie-card]');
-      const box=card.getBoundingClientRect(), send=card.querySelector('.composer-submit').getBoundingClientRect();
+      const box=card.getBoundingClientRect(), send=card.querySelector('[data-action=composer-submit]').getBoundingClientRect();
       return { height:box.height, bottom:box.bottom, sendBottom:send.bottom, sendTop:send.top };
     })()`);
     if (small.sendBottom > small.bottom || small.sendTop < 0)
@@ -1354,7 +1371,7 @@ try {
     const tallInput = await second.cdp.evaluate(`(() => {
       const card=document.querySelector('[data-pixie-card]'), composer=card.querySelector('.pixie-composer');
       composer.scrollTop=composer.scrollHeight;
-      const box=card.getBoundingClientRect(), send=card.querySelector('.composer-submit').getBoundingClientRect();
+      const box=card.getBoundingClientRect(), send=card.querySelector('[data-action=composer-submit]').getBoundingClientRect();
       return { bottom:box.bottom, sendBottom:send.bottom, scroll:composer.scrollTop };
     })()`);
     if (tallInput.sendBottom > tallInput.bottom)

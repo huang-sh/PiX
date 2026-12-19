@@ -1,6 +1,10 @@
 <script setup lang="ts">
+import { Spinner } from "@/components/ui/spinner";
+import { Alert } from "@/components/ui/alert";
+import ActionHint from "@/components/ActionHint.vue";
+import { Button } from "@/components/ui/button";
 import { X, ZoomIn, ZoomOut } from "@lucide/vue";
-import { DialogClose, DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
+import { DialogClose, DialogContent, Dialog, DialogTitle } from "@/components/ui/dialog";
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useLayoutStore } from "../stores/layout";
@@ -25,77 +29,52 @@ function restoreFocus(event: Event) {
 </script>
 
 <template>
-  <DialogRoot :open="!!layout.imagePreview" @update:open="!$event && (layout.imagePreview = undefined)">
-    <DialogPortal>
-      <DialogOverlay class="image-viewer-overlay" data-image-preview-overlay @click="layout.imagePreview = undefined" />
-      <DialogContent
-        class="image-viewer"
-        data-image-preview
-        :aria-describedby="undefined"
-        @close-auto-focus="restoreFocus"
-      >
-        <header>
-          <DialogTitle>{{ t("draft.imagePreview") }} · {{ layout.imagePreview?.alt }}</DialogTitle>
-          <button
+  <Dialog :open="!!layout.imagePreview" @update:open="!$event && (layout.imagePreview = undefined)">
+    <DialogContent
+      :show-close-button="false"
+      size="preview"
+      @overlay-click="layout.imagePreview = undefined"
+      class="image-viewer z-preview-content h-[90vh] w-[94vw] min-w-0 p-3"
+      data-image-preview
+      :aria-describedby="undefined"
+      @close-auto-focus="restoreFocus"
+    >
+      <header>
+        <DialogTitle>{{ t("draft.imagePreview") }} · {{ layout.imagePreview?.alt }}</DialogTitle>
+        <ActionHint :label="t(zoomed ? 'draft.imageFit' : 'draft.imageActualSize')"
+          ><Button
+            variant="ghost"
+            size="icon-lg"
             type="button"
             data-image-preview-zoom
             :aria-pressed="zoomed"
-            :aria-label="t(zoomed ? 'draft.imageFit' : 'draft.imageActualSize')"
-            :title="t(zoomed ? 'draft.imageFit' : 'draft.imageActualSize')"
             @click="zoomed = !zoomed"
           >
-            <ZoomOut v-if="zoomed" :size="19" /><ZoomIn v-else :size="19" />
-          </button>
-          <DialogClose as-child
-            ><button
-              type="button"
-              data-image-preview-close
-              :aria-label="t('draft.closeImagePreview')"
-              :title="t('draft.closeImagePreview')"
-            >
-              <X :size="21" /></button
-          ></DialogClose>
-        </header>
-        <div class="image-viewer-stage" :class="{ 'is-zoomed': zoomed }" @click.self="layout.imagePreview = undefined">
-          <p v-if="layout.imagePreview?.error" role="alert">{{ layout.imagePreview.error }}</p>
-          <p v-else-if="!layout.imagePreview?.src" role="status">{{ t("draft.imagesReading") }}</p>
-          <img
-            v-else-if="layout.imagePreview"
-            :src="layout.imagePreview.src"
-            :alt="layout.imagePreview.alt"
-            draggable="false"
-          />
-        </div>
-      </DialogContent>
-    </DialogPortal>
-  </DialogRoot>
+            <ZoomOut data-icon="inline-start" v-if="zoomed" /><ZoomIn data-icon="inline-start" v-else /> </Button
+        ></ActionHint>
+        <ActionHint :label="t('draft.closeImagePreview')"
+          ><DialogClose as-child
+            ><Button variant="ghost" size="icon-lg" type="button" data-image-preview-close>
+              <X data-icon="inline-start" /></Button></DialogClose
+        ></ActionHint>
+      </header>
+      <div class="image-viewer-stage" :class="{ 'is-zoomed': zoomed }" @click.self="layout.imagePreview = undefined">
+        <Alert v-if="layout.imagePreview?.error" variant="destructive">{{ layout.imagePreview.error }}</Alert>
+        <p v-else-if="!layout.imagePreview?.src" class="flex items-center gap-2" role="status">
+          <Spinner />{{ t("draft.imagesReading") }}
+        </p>
+        <img
+          v-else-if="layout.imagePreview"
+          :src="layout.imagePreview.src"
+          :alt="layout.imagePreview.alt"
+          draggable="false"
+        />
+      </div>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <style scoped>
-.image-viewer-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 500;
-  background: rgb(0 0 0 / 78%);
-}
-.image-viewer {
-  position: fixed;
-  z-index: 501;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 94vw;
-  height: 90vh;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid #ffffff30;
-  border-radius: 12px;
-  background: #181b1e;
-  color: #fff;
-  box-shadow: 0 20px 80px #0008;
-}
 header {
   display: flex;
   align-items: center;
@@ -107,17 +86,6 @@ header h2 {
   margin: 0;
   font-size: 14px;
   font-weight: 500;
-}
-header button {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-}
-header button:hover {
-  background: #ffffff20;
 }
 .image-viewer-stage {
   flex: 1;

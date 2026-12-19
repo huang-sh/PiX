@@ -1,6 +1,18 @@
 <script setup lang="ts">
+import { Spinner } from "@/components/ui/spinner";
+import { Badge } from "@/components/ui/badge";
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import ActionHint from "@/components/ActionHint.vue";
+import { Pagination, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
+import { Table, TableHead, TableBody, TableHeader, TableRow, TableCell } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Card, CardContent } from "@/components/ui/card";
 import { Bot, ChevronDown, ChevronLeft, ChevronRight, FileText, Network, RefreshCw } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { defineAsyncComponent, computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   UsageAgent,
@@ -18,11 +30,12 @@ import {
   USAGE_UNASSIGNED_PROJECT,
 } from "../../../shared/usage";
 import { desktop } from "../../api";
-import Button from "../../components/ui/Button.vue";
-import SearchField from "../../components/ui/SearchField.vue";
-import SelectField from "../../components/ui/SelectField.vue";
+import { Button } from "@/components/ui/button";
+import SearchField from "../../components/SearchField.vue";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useNoticeStore } from "../../stores/notice";
 import { useSettingsStore } from "../../stores/settings";
+import { Input } from "@/components/ui/input";
 
 const { t, locale } = useI18n();
 const notice = useNoticeStore();
@@ -127,9 +140,14 @@ const activeDay = computed(
   () => overview.value?.days.find((day) => day.day === selectedDay.value) ?? overview.value?.days.at(-1),
 );
 const dayValue = (day: UsageDayRow) => (trendMetric.value === "cost" ? day.cost : day.tokens);
-const maxDayValue = computed(() => Math.max(0.000001, ...(overview.value?.days.map(dayValue) ?? [])));
-const barHeight = (day: UsageDayRow) =>
-  dayValue(day) <= 0 ? "2px" : `${Math.max(3, (dayValue(day) / maxDayValue.value) * 100)}%`;
+const UsageChart = defineAsyncComponent(() => import("./UsageChart.vue"));
+const chartDays = computed(
+  () =>
+    overview.value?.days.map((day) => ({
+      day: day.day,
+      value: day.usageUnavailable ? null : dayValue(day),
+    })) ?? [],
+);
 const fmtDay = (day: string) =>
   new Date(`${day}T00:00:00`).toLocaleDateString(locale.value, { month: "short", day: "numeric" });
 const dayTitle = (day: UsageDayRow) =>
@@ -161,9 +179,9 @@ const filteredSessions = computed(() => {
       !text || [row.name, row.firstMessage, row.path, row.project?.name].join(" ").toLocaleLowerCase().includes(text),
   );
 });
-const sessionPages = computed(() => Math.max(1, Math.ceil(filteredSessions.value.length / 10)));
+const pageSize = 10;
 const visibleSessions = computed(() =>
-  filteredSessions.value.slice((sessionPage.value - 1) * 10, sessionPage.value * 10),
+  filteredSessions.value.slice((sessionPage.value - 1) * pageSize, sessionPage.value * pageSize),
 );
 watch([sessionSearch, overview], () => {
   sessionPage.value = 1;
@@ -174,14 +192,6 @@ function selectProject(id: string) {
 }
 function selectSession(key: string) {
   sessionFilter.value = key;
-}
-const detailTabs = ref<HTMLElement>();
-async function moveTab(delta: number) {
-  const options = detailOptions;
-  detail.value =
-    options[(options.findIndex((option) => option === detail.value) + delta + options.length) % options.length]!;
-  await nextTick();
-  detailTabs.value?.querySelector<HTMLButtonElement>(`[data-usage-detail="${detail.value}"]`)?.focus();
 }
 const sources = {
   canvas: { label: "agentCanvas", icon: Network },
@@ -225,7 +235,7 @@ const summaryUnreported = computed(
 const query = ref("");
 const status = ref("all");
 const page = ref(1);
-const pageSize = 10;
+
 const expandedRecord = ref<string>();
 const filteredRecords = computed(() => {
   const text = query.value.trim().toLocaleLowerCase();
@@ -236,8 +246,11 @@ const filteredRecords = computed(() => {
         [row.sessionName, row.sessionPath, row.model, row.project?.name].join(" ").toLocaleLowerCase().includes(text)),
   );
 });
-const pageCount = computed(() => Math.max(1, Math.ceil(filteredRecords.value.length / pageSize)));
+
 const pageRecords = computed(() => filteredRecords.value.slice((page.value - 1) * pageSize, page.value * pageSize));
+watch(page, () => {
+  expandedRecord.value = undefined;
+});
 watch([query, status, summaryRecords], () => {
   page.value = 1;
   expandedRecord.value = undefined;
@@ -279,629 +292,675 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 </script>
 
 <template>
-  <section class="settings-card usage-panel" :aria-busy="loading" data-usage-settings>
-    <div class="usage-filter-bar">
-      <div class="settings-toolbar usage-toolbar">
-        <div class="usage-ranges" role="group" :aria-label="t('settings.usage.period')">
-          <button
-            v-for="option in USAGE_RANGES"
-            :key="option"
-            type="button"
-            :class="{ active: range === option }"
-            :aria-pressed="range === option"
-            :data-usage-range="option"
-            @click="range = option"
+  <Card class="usage-panel" :aria-busy="loading" data-usage-settings
+    ><CardContent class="contents">
+      <div class="usage-filter-bar">
+        <div class="settings-toolbar usage-toolbar">
+          <RadioGroup
+            v-model="range"
+            variant="segmented"
+            orientation="horizontal"
+            :aria-label="t('settings.usage.period')"
           >
-            {{ t(rangeLabels[option]) }}
-          </button>
-        </div>
-        <div class="usage-toolbar-right">
-          <Button variant="ghost" size="sm" data-usage-reset @click="resetFilters">{{
-            t("settings.usage.clearFilters")
-          }}</Button>
-          <Button
-            variant="outline"
-            size="sm"
-            :disabled="loading || !!filterError"
-            data-action="usage-refresh"
-            @click="load"
-          >
-            <RefreshCw :size="14" :class="{ spin: loading }" />
-            {{ t(loading ? "settings.usage.refreshing" : "settings.usage.refresh") }}
-          </Button>
-        </div>
-      </div>
-      <div v-if="range === 'custom'" class="usage-custom-dates">
-        <label>{{ t("settings.usage.fromDate") }}<input v-model="from" type="date" :max="to" data-usage-from /></label>
-        <label>{{ t("settings.usage.toDate") }}<input v-model="to" type="date" :min="from" data-usage-to /></label>
-      </div>
-      <div class="usage-filters">
-        <label
-          >{{ t("settings.usage.colProject") }}
-          <SelectField v-model="projectFilter" data-usage-project>
-            <option value="">{{ t("settings.usage.scopeAll") }}</option>
-            <option
-              v-for="project in choices?.projects ?? []"
-              :key="project.id"
-              :value="project.id"
-              :title="project.path"
+            <RadioGroupItem
+              variant="segment"
+              :value="option"
+              v-for="option in USAGE_RANGES"
+              :key="option"
+              :data-usage-range="option"
             >
-              {{ projectName(project) }}
-            </option>
-          </SelectField>
-        </label>
-        <label
-          >Session
-          <SelectField v-model="sessionFilter" data-usage-session>
-            <option value="">{{ t("settings.usage.allSessions") }}</option>
-            <option v-for="session in sessionChoices" :key="session.key" :value="session.key" :title="session.path">
-              {{ session.name }} · {{ session.path.split(/[/\\]/).at(-1) }}
-            </option>
-          </SelectField>
-        </label>
-        <label
-          >{{ t("settings.usage.usageType") }}
-          <SelectField v-model="sourceFilter" data-usage-source>
-            <option v-for="value in ['all', 'canvas', 'pixie', 'summary'] as const" :key="value" :value="value">
-              {{ t(`settings.usage.${sourceLabels[value]}`) }}
-            </option>
-          </SelectField>
-        </label>
-      </div>
-    </div>
-
-    <p v-if="error || filterError" class="usage-feedback" role="alert">{{ filterError || error }}</p>
-    <p
-      v-else-if="overview && !overview.sessionCount && !overview.summaries?.requests"
-      class="usage-feedback"
-      role="status"
-    >
-      {{ t("settings.usage.empty") }}
-    </p>
-
-    <template v-if="overview && !filterError">
-      <div class="usage-headline">
-        <div class="usage-card-cost">
-          <small
-            >{{ range === "custom" ? `${from} – ${to}` : t(rangeLabels[range]) }} ·
-            {{ t(`settings.usage.${sourceLabels[sourceFilter]}`) }} · {{ t("settings.usage.cost") }}</small
-          >
-          <strong>{{ fmtCost(overview.totals.cost, overview.usageUnavailable) }}</strong>
-          <span
-            >{{ t("settings.usage.todayCost") }}
-            <b>{{ fmtCost(overview.today.cost, overview.todayUsageUnavailable) }}</b></span
-          >
-          <em v-if="overview.estimatedCost > 0" class="usage-est-note">{{
-            t("settings.usage.includesEstimated", { v: fmtCost(overview.estimatedCost) })
-          }}</em>
-        </div>
-        <dl class="usage-total-metrics">
-          <div v-for="key in ['input', 'output', 'cacheRead', 'cacheWrite'] as const" :key="key">
-            <dt>{{ t(`settings.usage.${key === "input" ? "tokensIn" : key === "output" ? "tokensOut" : key}`) }}</dt>
-            <dd
-              :title="
-                overview.usageUnavailable ? t('settings.usage.unreported') : overview.totals[key].toLocaleString()
-              "
+              {{ t(rangeLabels[option]) }}
+            </RadioGroupItem>
+          </RadioGroup>
+          <div class="usage-toolbar-right">
+            <Button variant="ghost" size="sm" data-usage-reset @click="resetFilters">{{
+              t("settings.usage.clearFilters")
+            }}</Button>
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="loading || !!filterError"
+              data-action="usage-refresh"
+              @click="load"
             >
-              {{ fmtTokens(overview.totals[key], overview.usageUnavailable) }}
-            </dd>
+              <Spinner data-icon="inline-start" v-if="loading" /><RefreshCw
+                data-icon="inline-start"
+                v-else
+                aria-hidden="true"
+              />
+              {{ t(loading ? "settings.usage.refreshing" : "settings.usage.refresh") }}
+            </Button>
           </div>
-        </dl>
-      </div>
-
-      <p v-if="overview.summaries?.unavailable" class="usage-note" role="status" data-usage-unavailable>
-        {{ t("settings.usage.unavailableHint", { n: overview.summaries.unavailable }) }}
-      </p>
-
-      <div class="usage-analysis">
-        <div class="usage-sources usage-surface">
-          <div class="usage-section-heading">
-            <h3>{{ t("settings.usage.agentsTitle") }}</h3>
-            <span>{{ t(costShares ? "settings.usage.costShare" : "settings.usage.tokenShare") }}</span>
-          </div>
-          <div
-            v-for="row in sourceRows"
-            :key="row.agent"
-            class="usage-source"
-            :class="{ selected: sourceFilter === row.agent }"
-            :data-usage-source-row="row.agent"
-            :data-usage-agent="row.agent === 'summary' ? undefined : row.agent"
-          >
-            <div class="usage-source-actions">
-              <button
-                class="usage-source-select"
-                :data-usage-source-select="row.agent"
-                :aria-pressed="sourceFilter === row.agent"
-                @click="sourceFilter = sourceFilter === row.agent ? 'all' : row.agent"
+        </div>
+        <div v-if="range === 'custom'" class="usage-custom-dates">
+          <Field class="min-w-0 gap-1.5"
+            ><FieldLabel class="text-xs" for="usage-from">{{ t("settings.usage.fromDate") }}</FieldLabel
+            ><Input id="usage-from" v-model="from" type="date" :max="to" data-usage-from
+          /></Field>
+          <Field class="min-w-0 gap-1.5"
+            ><FieldLabel class="text-xs" for="usage-to">{{ t("settings.usage.toDate") }}</FieldLabel
+            ><Input id="usage-to" v-model="to" type="date" :min="from" data-usage-to
+          /></Field>
+        </div>
+        <FieldGroup class="usage-filters">
+          <Field class="min-w-0 gap-1.5"
+            ><FieldLabel class="text-xs" for="usage-projectFilter">{{ t("settings.usage.colProject") }}</FieldLabel
+            ><NativeSelect id="usage-projectFilter" class="w-full" v-model="projectFilter" data-usage-project>
+              <NativeSelectOption value="">{{ t("settings.usage.scopeAll") }}</NativeSelectOption>
+              <NativeSelectOption
+                v-for="project in choices?.projects ?? []"
+                :key="project.id"
+                :value="project.id"
+                :title="project.path"
               >
-                <span class="usage-source-icon"><component :is="sources[row.agent].icon" :size="17" /></span>
-                <span class="usage-agent-name">
-                  <strong>{{ t(`settings.usage.${sources[row.agent].label}`) }}</strong>
-                  <small
-                    >{{
-                      row.agent === "summary"
-                        ? t("settings.usage.requestCount", { n: overview.summaries?.requests ?? 0 })
-                        : t("settings.usage.sessionCount", { n: row.sessions })
-                    }}
-                    · {{ fmtTokens(usageTokens(row.usage), row.usageUnavailable) }} tokens</small
-                  >
-                </span>
-                <span class="usage-agent-amount">
-                  <strong
-                    >{{ fmtCost(row.usage.cost, row.usageUnavailable)
-                    }}<em
-                      v-if="row.estimatedCost > 0"
-                      class="usage-est-mark"
-                      :title="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
-                      >≈</em
-                    ></strong
-                  >
-                  <small>{{ row.usageUnavailable ? "—" : fmtPercent(sourceShare(row)) }}</small>
-                </span>
-              </button>
-              <button
-                class="usage-agent-toggle"
-                :data-agent-toggle="row.agent"
-                :aria-label="`${t(`settings.usage.${sources[row.agent].label}`)} · ${t('settings.usage.details')}`"
-                :aria-expanded="expandedAgent === row.agent"
-                :aria-controls="`usage-agent-${row.agent}`"
-                @click="expandedAgent = expandedAgent === row.agent ? undefined : row.agent"
+                {{ projectName(project) }}
+              </NativeSelectOption>
+            </NativeSelect>
+          </Field>
+          <Field class="min-w-0 gap-1.5"
+            ><FieldLabel class="text-xs" for="usage-sessionFilter">Session</FieldLabel
+            ><NativeSelect id="usage-sessionFilter" class="w-full" v-model="sessionFilter" data-usage-session>
+              <NativeSelectOption value="">{{ t("settings.usage.allSessions") }}</NativeSelectOption>
+              <NativeSelectOption
+                v-for="session in sessionChoices"
+                :key="session.key"
+                :value="session.key"
+                :title="session.path"
               >
-                <ChevronDown :size="14" :class="{ rotated: expandedAgent === row.agent }" />
-              </button>
-            </div>
-            <dl v-if="expandedAgent === row.agent" :id="`usage-agent-${row.agent}`" class="usage-agent-details">
-              <div v-for="key in ['input', 'output', 'cacheRead', 'cacheWrite'] as const" :key="key">
-                <dt>
-                  {{ t(`settings.usage.${key === "input" ? "tokensIn" : key === "output" ? "tokensOut" : key}`) }}
-                </dt>
-                <dd>{{ row.usageUnavailable ? "—" : row.usage[key].toLocaleString() }}</dd>
-              </div>
-            </dl>
-          </div>
-          <p class="usage-note">{{ t("settings.usage.sourcesHint") }}</p>
-        </div>
-        <div class="usage-trend usage-surface">
-          <div class="usage-section-heading">
-            <h3>{{ t("settings.usage.dailyTitle") }}</h3>
-            <div class="usage-switch" role="group" :aria-label="t('settings.usage.dailyTitle')">
-              <button
-                v-for="metric in ['cost', 'tokens'] as const"
-                :key="metric"
-                :data-trend-metric="metric"
-                :aria-pressed="trendMetric === metric"
-                @click="trendMetric = metric"
+                {{ session.name }} · {{ session.path.split(/[/\\]/).at(-1) }}
+              </NativeSelectOption>
+            </NativeSelect>
+          </Field>
+          <Field class="min-w-0 gap-1.5"
+            ><FieldLabel class="text-xs" for="usage-sourceFilter">{{ t("settings.usage.usageType") }}</FieldLabel
+            ><NativeSelect id="usage-sourceFilter" class="w-full" v-model="sourceFilter" data-usage-source>
+              <NativeSelectOption
+                v-for="value in ['all', 'canvas', 'pixie', 'summary'] as const"
+                :key="value"
+                :value="value"
               >
-                {{ metric === "cost" ? t("settings.usage.cost") : "Tokens" }}
-              </button>
-            </div>
-          </div>
-          <div class="usage-trend-readout">
-            <template v-if="activeDay"
-              ><strong>{{
-                trendMetric === "cost"
-                  ? fmtCost(activeDay.cost, activeDay.usageUnavailable)
-                  : fmtTokens(activeDay.tokens, activeDay.usageUnavailable)
-              }}</strong
-              ><span>{{ fmtDay(activeDay.day) }}</span
-              ><small
-                >{{
-                  trendMetric === "cost"
-                    ? `${fmtTokens(activeDay.tokens, activeDay.usageUnavailable)} tokens`
-                    : fmtCost(activeDay.cost, activeDay.usageUnavailable)
-                }}<template v-if="activeDay.estimatedCost > 0">
-                  · ≈{{ fmtCost(activeDay.estimatedCost) }}</template
-                ></small
-              ></template
-            >
-          </div>
-          <div ref="trendChart" class="usage-chart" :aria-label="t('settings.usage.dailyCostBars')">
-            <button
-              v-for="day in overview.days"
-              :key="day.day"
-              class="usage-bar-col"
-              :data-usage-day="day.day"
-              :aria-label="dayTitle(day)"
-              :aria-pressed="activeDay?.day === day.day"
-              :tabindex="activeDay?.day === day.day ? 0 : -1"
-              :title="dayTitle(day)"
-              @focus="selectedDay = day.day"
-              @mouseenter="selectedDay = day.day"
-              @click="selectedDay = day.day"
-              @keydown.left.prevent="moveDay(-1)"
-              @keydown.right.prevent="moveDay(1)"
-            >
-              <span v-if="!day.usageUnavailable" class="usage-bar" :style="{ height: barHeight(day) }"></span>
-            </button>
-          </div>
-          <div class="usage-chart-axis">
-            <span>{{ overview.days[0] ? fmtDay(overview.days[0].day) : "—" }}</span><span>{{
-              overview.days.length > 1 ? fmtDay(overview.days.at(-1)!.day) : ""
-            }}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="usage-detail-section">
-        <div ref="detailTabs" class="usage-detail-tabs" role="tablist" :aria-label="t('settings.usage.details')">
-          <button
-            v-for="option in detailOptions"
-            :id="`usage-tab-${option}`"
-            :key="option"
-            role="tab"
-            :data-usage-detail="option"
-            :aria-selected="detail === option"
-            :tabindex="detail === option ? 0 : -1"
-            :aria-controls="`usage-detail-${option}`"
-            @click="detail = option"
-            @keydown.right.prevent="moveTab(1)"
-            @keydown.left.prevent="moveTab(-1)"
-          >
-            {{ t(`settings.usage.${detailLabels[option]}`)
-            }}<span v-if="option === 'summaries'">{{ overview.summaries?.requests ?? 0 }}</span>
-          </button>
-        </div>
-        <div
-          :id="`usage-detail-${detail}`"
-          role="tabpanel"
-          :aria-labelledby="`usage-tab-${detail}`"
-          class="usage-detail-panel"
+                {{ t(`settings.usage.${sourceLabels[value]}`) }}
+              </NativeSelectOption>
+            </NativeSelect>
+          </Field></FieldGroup
         >
-          <div v-if="detail === 'models'" class="usage-block">
-            <div class="usage-table-scroll">
-              <table class="usage-table">
-                <thead>
-                  <tr>
-                    <th>{{ t("settings.usage.colModel") }}</th>
-                    <th>{{ t("settings.usage.colTokensIn") }}</th>
-                    <th>{{ t("settings.usage.colTokensOut") }}</th>
-                    <th>{{ t("settings.usage.colCacheR") }}</th>
-                    <th>{{ t("settings.usage.colCacheW") }}</th>
-                    <th>{{ t("settings.usage.colCost") }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="row in overview.models" :key="row.model">
-                    <td class="usage-model">
+      </div>
+
+      <Alert v-if="error || filterError" variant="destructive">{{ filterError || error }}</Alert>
+      <Empty
+        v-else-if="overview && !overview.sessionCount && !overview.summaries?.requests"
+        variant="plain"
+        role="status"
+        ><EmptyDescription>{{ t("settings.usage.empty") }}</EmptyDescription></Empty
+      >
+
+      <template v-if="overview && !filterError">
+        <div class="usage-headline">
+          <div class="usage-card-cost">
+            <small
+              >{{ range === "custom" ? `${from} – ${to}` : t(rangeLabels[range]) }} ·
+              {{ t(`settings.usage.${sourceLabels[sourceFilter]}`) }} · {{ t("settings.usage.cost") }}</small
+            >
+            <strong>{{ fmtCost(overview.totals.cost, overview.usageUnavailable) }}</strong>
+            <span
+              >{{ t("settings.usage.todayCost") }}
+              <b>{{ fmtCost(overview.today.cost, overview.todayUsageUnavailable) }}</b></span
+            >
+            <em v-if="overview.estimatedCost > 0" class="usage-est-note">{{
+              t("settings.usage.includesEstimated", { v: fmtCost(overview.estimatedCost) })
+            }}</em>
+          </div>
+          <dl class="usage-total-metrics">
+            <div v-for="key in ['input', 'output', 'cacheRead', 'cacheWrite'] as const" :key="key">
+              <dt>{{ t(`settings.usage.${key === "input" ? "tokensIn" : key === "output" ? "tokensOut" : key}`) }}</dt>
+              <ActionHint
+                :description="
+                  overview.usageUnavailable ? t('settings.usage.unreported') : overview.totals[key].toLocaleString()
+                "
+              >
+                <dd tabindex="0">{{ fmtTokens(overview.totals[key], overview.usageUnavailable) }}</dd></ActionHint
+              >
+            </div>
+          </dl>
+        </div>
+
+        <p v-if="overview.summaries?.unavailable" class="usage-note" role="status" data-usage-unavailable>
+          {{ t("settings.usage.unavailableHint", { n: overview.summaries.unavailable }) }}
+        </p>
+
+        <div class="usage-analysis">
+          <div class="usage-sources usage-surface">
+            <div class="usage-section-heading">
+              <h3>{{ t("settings.usage.agentsTitle") }}</h3>
+              <span>{{ t(costShares ? "settings.usage.costShare" : "settings.usage.tokenShare") }}</span>
+            </div>
+            <Collapsible
+              :open="expandedAgent === row.agent"
+              @update:open="expandedAgent = $event ? row.agent : undefined"
+              v-for="row in sourceRows"
+              :key="row.agent"
+              class="usage-source"
+              :class="{ selected: sourceFilter === row.agent }"
+              :data-usage-source-row="row.agent"
+              :data-usage-agent="row.agent === 'summary' ? undefined : row.agent"
+            >
+              <div class="usage-source-actions">
+                <Button
+                  variant="ghost"
+                  class="usage-source-select h-auto"
+                  :data-usage-source-select="row.agent"
+                  :aria-pressed="sourceFilter === row.agent"
+                  @click="sourceFilter = sourceFilter === row.agent ? 'all' : row.agent"
+                >
+                  <span class="usage-source-icon"
+                    ><component :is="sources[row.agent].icon" data-icon="inline-start" aria-hidden="true"
+                  /></span>
+                  <span class="usage-agent-name">
+                    <strong>{{ t(`settings.usage.${sources[row.agent].label}`) }}</strong>
+                    <small
+                      >{{
+                        row.agent === "summary"
+                          ? t("settings.usage.requestCount", { n: overview.summaries?.requests ?? 0 })
+                          : t("settings.usage.sessionCount", { n: row.sessions })
+                      }}
+                      · {{ fmtTokens(usageTokens(row.usage), row.usageUnavailable) }} tokens</small
+                    >
+                  </span>
+                  <span class="usage-agent-amount">
+                    <strong
+                      >{{ fmtCost(row.usage.cost, row.usageUnavailable)
+                      }}<em
+                        v-if="row.estimatedCost > 0"
+                        class="usage-est-mark"
+                        :aria-description="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
+                        >≈</em
+                      ></strong
+                    >
+                    <small>{{ row.usageUnavailable ? "—" : fmtPercent(sourceShare(row)) }}</small>
+                  </span>
+                </Button>
+                <CollapsibleTrigger as-child
+                  ><Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="usage-agent-toggle"
+                    :data-agent-toggle="row.agent"
+                    :aria-label="`${t(`settings.usage.${sources[row.agent].label}`)} · ${t('settings.usage.details')}`"
+                  >
+                    <ChevronDown data-icon="inline-end" :class="{ rotated: expandedAgent === row.agent }" /> </Button
+                ></CollapsibleTrigger>
+              </div>
+              <CollapsibleContent
+                ><dl class="usage-agent-details">
+                  <div v-for="key in ['input', 'output', 'cacheRead', 'cacheWrite'] as const" :key="key">
+                    <dt>
+                      {{ t(`settings.usage.${key === "input" ? "tokensIn" : key === "output" ? "tokensOut" : key}`) }}
+                    </dt>
+                    <dd>{{ row.usageUnavailable ? "—" : row.usage[key].toLocaleString() }}</dd>
+                  </div>
+                </dl></CollapsibleContent
+              >
+            </Collapsible>
+            <p class="usage-note">{{ t("settings.usage.sourcesHint") }}</p>
+          </div>
+          <div class="usage-trend usage-surface">
+            <div class="usage-section-heading">
+              <h3>{{ t("settings.usage.dailyTitle") }}</h3>
+              <RadioGroup
+                v-model="trendMetric"
+                variant="segmented"
+                orientation="horizontal"
+                :aria-label="t('settings.usage.dailyTitle')"
+              >
+                <RadioGroupItem
+                  variant="segment"
+                  :value="metric"
+                  v-for="metric in ['cost', 'tokens'] as const"
+                  :key="metric"
+                  :data-trend-metric="metric"
+                >
+                  {{ metric === "cost" ? t("settings.usage.cost") : "Tokens" }}
+                </RadioGroupItem>
+              </RadioGroup>
+            </div>
+            <div class="usage-trend-readout">
+              <template v-if="activeDay"
+                ><strong>{{
+                  trendMetric === "cost"
+                    ? fmtCost(activeDay.cost, activeDay.usageUnavailable)
+                    : fmtTokens(activeDay.tokens, activeDay.usageUnavailable)
+                }}</strong
+                ><span>{{ fmtDay(activeDay.day) }}</span
+                ><small
+                  >{{
+                    trendMetric === "cost"
+                      ? `${fmtTokens(activeDay.tokens, activeDay.usageUnavailable)} tokens`
+                      : fmtCost(activeDay.cost, activeDay.usageUnavailable)
+                  }}<template v-if="activeDay.estimatedCost > 0">
+                    · ≈{{ fmtCost(activeDay.estimatedCost) }}</template
+                  ></small
+                ></template
+              >
+            </div>
+            <div ref="trendChart" class="usage-chart" :aria-label="t('settings.usage.dailyCostBars')">
+              <UsageChart
+                v-if="chartDays.some((day) => day.value !== null)"
+                :days="chartDays"
+                :active="activeDay?.day"
+              />
+              <ActionHint v-for="day in overview.days" :key="day.day" :label="dayTitle(day)"
+                ><Button
+                  variant="ghost"
+                  size="sm"
+                  class="usage-bar-col h-full"
+                  :data-usage-day="day.day"
+                  :aria-pressed="activeDay?.day === day.day"
+                  :tabindex="activeDay?.day === day.day ? 0 : -1"
+                  @focus="selectedDay = day.day"
+                  @mouseenter="selectedDay = day.day"
+                  @click="selectedDay = day.day"
+                  @keydown.left.prevent="moveDay(-1)"
+                  @keydown.right.prevent="moveDay(1)"
+                >
+                </Button
+              ></ActionHint>
+            </div>
+            <div class="usage-chart-axis">
+              <span>{{ overview.days[0] ? fmtDay(overview.days[0].day) : "—" }}</span><span>{{
+                overview.days.length > 1 ? fmtDay(overview.days.at(-1)!.day) : ""
+              }}</span>
+            </div>
+          </div>
+        </div>
+
+        <Tabs v-model="detail" class="min-w-0 gap-0">
+          <TabsList variant="line" class="usage-detail-tabs" :aria-label="t('settings.usage.details')">
+            <TabsTrigger
+              v-for="option in detailOptions"
+              :key="option"
+              :value="option"
+              :data-usage-detail="option"
+              @click="detail = option"
+            >
+              {{ t(`settings.usage.${detailLabels[option]}`)
+              }}<span v-if="option === 'summaries'">{{ overview.summaries?.requests ?? 0 }}</span>
+            </TabsTrigger></TabsList
+          >
+          <TabsContent :key="detail" :value="detail" class="usage-detail-panel">
+            <div v-if="detail === 'models'" class="usage-block">
+              <Table class="usage-table">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{{ t("settings.usage.colModel") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colTokensIn") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colTokensOut") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colCacheR") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colCacheW") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colCost") }}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow v-for="row in overview.models" :key="row.model">
+                    <TableCell class="usage-model">
                       {{ row.model }}
-                      <button
-                        type="button"
-                        class="usage-sub"
-                        :class="{ on: unbilled.has(providerOf(row.model)) }"
-                        :title="t('settings.usage.subMarkTitle')"
-                        :data-usage-sub="providerOf(row.model)"
-                        @click="toggleBilling(providerOf(row.model))"
+                      <ActionHint :label="t('settings.usage.subMarkTitle')"
+                        ><Button
+                          type="button"
+                          :variant="unbilled.has(providerOf(row.model)) ? 'secondary' : 'outline'"
+                          size="xs"
+                          class="usage-sub h-auto"
+                          :data-usage-sub="providerOf(row.model)"
+                          @click="toggleBilling(providerOf(row.model))"
+                        >
+                          {{ t("settings.usage.subMark") }}
+                        </Button></ActionHint
                       >
-                        {{ t("settings.usage.subMark") }}
-                      </button>
-                    </td>
-                    <td>{{ fmtTokens(row.usage.input, row.usageUnavailable) }}</td>
-                    <td>{{ fmtTokens(row.usage.output, row.usageUnavailable) }}</td>
-                    <td>{{ fmtTokens(row.usage.cacheRead, row.usageUnavailable) }}</td>
-                    <td>{{ fmtTokens(row.usage.cacheWrite, row.usageUnavailable) }}</td>
-                    <td>
+                    </TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.input, row.usageUnavailable) }}</TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.output, row.usageUnavailable) }}</TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.cacheRead, row.usageUnavailable) }}</TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.cacheWrite, row.usageUnavailable) }}</TableCell>
+                    <TableCell>
                       <template v-if="unbilled.has(providerOf(row.model))">—</template>
                       <template v-else>
                         {{ fmtCost(row.usage.cost, row.usageUnavailable)
                         }}<em
                           v-if="row.estimatedCost > 0"
                           class="usage-est-mark"
-                          :title="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
+                          :aria-description="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
                           >≈</em
                         >
                       </template>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
             </div>
-          </div>
 
-          <div v-if="detail === 'projects'" class="usage-block">
-            <div class="usage-table-scroll">
-              <table class="usage-table">
-                <thead>
-                  <tr>
-                    <th>{{ t("settings.usage.colProject") }}</th>
-                    <th>{{ t("settings.usage.sessions") }}</th>
-                    <th>Tokens</th>
-                    <th>{{ t("settings.usage.colTokensIn") }}</th>
-                    <th>{{ t("settings.usage.colTokensOut") }}</th>
-                    <th>{{ t("settings.usage.colCost") }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="row in overview.projects" :key="row.id">
-                    <td class="usage-model" :title="row.path">
-                      <button class="usage-drill" :data-usage-project-row="row.id" @click="selectProject(row.id)">
-                        {{ projectName(row) }}
-                      </button>
-                    </td>
-                    <td>{{ row.sessions }}</td>
-                    <td>{{ fmtTokens(usageTokens(row.usage), row.usageUnavailable) }}</td>
-                    <td>{{ fmtTokens(row.usage.input, row.usageUnavailable) }}</td>
-                    <td>{{ fmtTokens(row.usage.output, row.usageUnavailable) }}</td>
-                    <td>
+            <div v-if="detail === 'projects'" class="usage-block">
+              <Table class="usage-table">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{{ t("settings.usage.colProject") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.sessions") }}</TableHead>
+                    <TableHead>Tokens</TableHead>
+                    <TableHead>{{ t("settings.usage.colTokensIn") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colTokensOut") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colCost") }}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow v-for="row in overview.projects" :key="row.id">
+                    <TableCell class="usage-model" :aria-description="row.path">
+                      <Button
+                        variant="link"
+                        size="xs"
+                        class="usage-drill h-auto"
+                        :data-usage-project-row="row.id"
+                        @click="selectProject(row.id)"
+                      >
+                        <span class="truncate">{{ projectName(row) }}</span>
+                      </Button>
+                    </TableCell>
+                    <TableCell>{{ row.sessions }}</TableCell>
+                    <TableCell>{{ fmtTokens(usageTokens(row.usage), row.usageUnavailable) }}</TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.input, row.usageUnavailable) }}</TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.output, row.usageUnavailable) }}</TableCell>
+                    <TableCell>
                       {{ fmtCost(row.usage.cost, row.usageUnavailable)
                       }}<em
                         v-if="row.estimatedCost > 0"
                         class="usage-est-mark"
-                        :title="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
+                        :aria-description="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
                         >≈</em
                       >
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
             </div>
-          </div>
 
-          <div v-if="detail === 'sessions'" class="usage-block">
-            <SearchField
-              v-model="sessionSearch"
-              class="usage-search"
-              :placeholder="t('settings.usage.searchSessions')"
-              :aria-label="t('settings.usage.searchSessions')"
-              data-usage-session-search
-            />
-            <div class="usage-table-scroll">
-              <table class="usage-table usage-session-table">
-                <thead>
-                  <tr>
-                    <th>Session</th>
-                    <th>{{ t("settings.usage.colProject") }}</th>
-                    <th>Agent</th>
-                    <th>Tokens</th>
-                    <th>{{ t("settings.usage.colTokensIn") }}</th>
-                    <th>{{ t("settings.usage.colTokensOut") }}</th>
-                    <th>{{ t("settings.usage.colCost") }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="row in visibleSessions" :key="row.key">
-                    <td class="usage-model" :title="row.path">
-                      <button class="usage-drill" :data-usage-session-row="row.key" @click="selectSession(row.key)">
-                        {{ row.name || row.firstMessage || row.path.split(/[/\\]/).at(-1) }}
-                      </button>
-                    </td>
-                    <td>{{ row.project?.name || t("settings.usage.unassignedProject") }}</td>
-                    <td>{{ t(row.agent === "pixie" ? "settings.usage.agentPixie" : "settings.usage.agentCanvas") }}</td>
-                    <td>{{ fmtTokens(usageTokens(row.usage), row.usageUnavailable) }}</td>
-                    <td>{{ fmtTokens(row.usage.input, row.usageUnavailable) }}</td>
-                    <td>{{ fmtTokens(row.usage.output, row.usageUnavailable) }}</td>
-                    <td>
+            <div v-if="detail === 'sessions'" class="usage-block">
+              <SearchField
+                v-model="sessionSearch"
+                class="usage-search"
+                :placeholder="t('settings.usage.searchSessions')"
+                :aria-label="t('settings.usage.searchSessions')"
+                data-usage-session-search
+              />
+              <Table class="usage-table usage-session-table">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Session</TableHead>
+                    <TableHead>{{ t("settings.usage.colProject") }}</TableHead>
+                    <TableHead>Agent</TableHead>
+                    <TableHead>Tokens</TableHead>
+                    <TableHead>{{ t("settings.usage.colTokensIn") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colTokensOut") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colCost") }}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  <TableRow v-for="row in visibleSessions" :key="row.key">
+                    <TableCell class="usage-model" :aria-description="row.path">
+                      <Button
+                        variant="link"
+                        size="xs"
+                        class="usage-drill h-auto"
+                        :data-usage-session-row="row.key"
+                        @click="selectSession(row.key)"
+                      >
+                        <span class="truncate">{{
+                          row.name || row.firstMessage || row.path.split(/[/\\]/).at(-1)
+                        }}</span>
+                      </Button>
+                    </TableCell>
+                    <TableCell>{{ row.project?.name || t("settings.usage.unassignedProject") }}</TableCell>
+                    <TableCell>{{
+                      t(row.agent === "pixie" ? "settings.usage.agentPixie" : "settings.usage.agentCanvas")
+                    }}</TableCell>
+                    <TableCell>{{ fmtTokens(usageTokens(row.usage), row.usageUnavailable) }}</TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.input, row.usageUnavailable) }}</TableCell>
+                    <TableCell>{{ fmtTokens(row.usage.output, row.usageUnavailable) }}</TableCell>
+                    <TableCell>
                       {{ fmtCost(row.usage.cost, row.usageUnavailable)
                       }}<em
                         v-if="row.estimatedCost > 0"
                         class="usage-est-mark"
-                        :title="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
+                        :aria-description="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
                         >≈</em
                       >
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p v-if="!filteredSessions.length" class="usage-feedback">{{ t("settings.usage.noMatches") }}</p>
-            <div class="usage-pagination">
-              <span>{{ t("settings.usage.sessionCount", { n: filteredSessions.length }) }}</span>
-              <div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  :aria-label="t('settings.usage.previousPage')"
-                  :disabled="sessionPage === 1"
-                  data-usage-session-prev
-                  @click="sessionPage--"
-                  ><ChevronLeft :size="16"
-                /></Button>
-                <span>{{ sessionPage }} / {{ sessionPages }}</span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  :aria-label="t('settings.usage.nextPage')"
-                  :disabled="sessionPage === sessionPages"
-                  data-usage-session-next
-                  @click="sessionPage++"
-                  ><ChevronRight :size="16"
-                /></Button>
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+              <Empty v-if="!filteredSessions.length" variant="plain" role="status"
+                ><EmptyDescription>{{ t("settings.usage.noMatches") }}</EmptyDescription></Empty
+              >
+              <div class="usage-pagination">
+                <span>{{ t("settings.usage.sessionCount", { n: filteredSessions.length }) }}</span>
+                <Pagination
+                  v-slot="{ pageCount }"
+                  v-model:page="sessionPage"
+                  :total="filteredSessions.length"
+                  :items-per-page="pageSize"
+                  class="m-0 w-auto items-center gap-2"
+                  :aria-label="t('settings.usage.sessionsTitle')"
+                >
+                  <PaginationPrevious size="icon" :aria-label="t('settings.usage.previousPage')" data-usage-session-prev
+                    ><ChevronLeft
+                  /></PaginationPrevious>
+                  <span class="tabular-nums">{{ sessionPage }} / {{ pageCount }}</span>
+                  <PaginationNext size="icon" :aria-label="t('settings.usage.nextPage')" data-usage-session-next
+                    ><ChevronRight
+                  /></PaginationNext>
+                </Pagination>
               </div>
             </div>
-          </div>
 
-          <div v-if="detail === 'summaries'" class="usage-block usage-summary-history" data-summary-history>
-            <div class="usage-summary-totals">
-              <div>
-                <small>{{ t("settings.usage.cost") }}</small><strong data-summary-cost
-                  >{{ summaryUnreported ? "—" : fmtCost(summaryUsage.cost)
-                  }}<em
-                    v-if="overview.summaries?.estimatedCost"
-                    class="usage-est-mark"
-                    :title="t('settings.usage.estimatedTip', { v: fmtCost(overview.summaries.estimatedCost) })"
-                    >≈</em
-                  ></strong
+            <div v-if="detail === 'summaries'" class="usage-block usage-summary-history" data-summary-history>
+              <div class="usage-summary-totals">
+                <div>
+                  <small>{{ t("settings.usage.cost") }}</small><strong data-summary-cost
+                    >{{ summaryUnreported ? "—" : fmtCost(summaryUsage.cost)
+                    }}<em
+                      v-if="overview.summaries?.estimatedCost"
+                      class="usage-est-mark"
+                      :aria-description="
+                        t('settings.usage.estimatedTip', { v: fmtCost(overview.summaries.estimatedCost) })
+                      "
+                      >≈</em
+                    ></strong
+                  >
+                </div>
+                <div>
+                  <small>{{ t("settings.usage.tokensIn") }}</small><strong>{{
+                    summaryUnreported ? "—" : fmtTokens(summaryUsage.input)
+                  }}</strong>
+                </div>
+                <div>
+                  <small>{{ t("settings.usage.tokensOut") }}</small><strong>{{
+                    summaryUnreported ? "—" : fmtTokens(summaryUsage.output)
+                  }}</strong>
+                </div>
+                <div>
+                  <small>{{ t("settings.usage.requests") }}</small><strong>{{
+                    overview.summaries?.requests ?? 0
+                  }}</strong>
+                </div>
+              </div>
+              <p class="usage-note">
+                {{ t("settings.usage.summaryIncluded") }}
+                <template v-if="overview.summaries?.unavailable">{{
+                  t("settings.usage.unavailableHint", { n: overview.summaries.unavailable })
+                }}</template>
+              </p>
+              <div class="usage-record-filters">
+                <SearchField
+                  v-model="query"
+                  class="usage-search"
+                  :placeholder="t('settings.usage.searchRecords')"
+                  :aria-label="t('settings.usage.searchRecords')"
+                  data-summary-search
+                />
+                <NativeSelect
+                  class="w-full"
+                  v-model="status"
+                  :aria-label="t('settings.usage.status')"
+                  data-summary-status
+                  ><NativeSelectOption value="all">{{ t("settings.usage.allStatuses") }}</NativeSelectOption>
+                  <NativeSelectOption v-for="value in ['completed', 'error', 'aborted']" :key="value" :value="value">
+                    {{ t(`settings.usage.summaryStatus.${value}`) }}
+                  </NativeSelectOption>
+                  <NativeSelectOption value="unreported">{{
+                    t("settings.usage.unreported")
+                  }}</NativeSelectOption></NativeSelect
                 >
               </div>
-              <div>
-                <small>{{ t("settings.usage.tokensIn") }}</small><strong>{{
-                  summaryUnreported ? "—" : fmtTokens(summaryUsage.input)
-                }}</strong>
-              </div>
-              <div>
-                <small>{{ t("settings.usage.tokensOut") }}</small><strong>{{
-                  summaryUnreported ? "—" : fmtTokens(summaryUsage.output)
-                }}</strong>
-              </div>
-              <div>
-                <small>{{ t("settings.usage.requests") }}</small><strong>{{
-                  overview.summaries?.requests ?? 0
-                }}</strong>
-              </div>
-            </div>
-            <p class="usage-note">
-              {{ t("settings.usage.summaryIncluded") }}
-              <template v-if="overview.summaries?.unavailable">{{
-                t("settings.usage.unavailableHint", { n: overview.summaries.unavailable })
-              }}</template>
-            </p>
-            <div class="usage-record-filters">
-              <SearchField
-                v-model="query"
-                class="usage-search"
-                :placeholder="t('settings.usage.searchRecords')"
-                :aria-label="t('settings.usage.searchRecords')"
-                data-summary-search
-              />
-              <SelectField v-model="status" :aria-label="t('settings.usage.status')" data-summary-status
-                ><option value="all">{{ t("settings.usage.allStatuses") }}</option>
-                <option v-for="value in ['completed', 'error', 'aborted']" :key="value" :value="value">
-                  {{ t(`settings.usage.summaryStatus.${value}`) }}
-                </option>
-                <option value="unreported">{{ t("settings.usage.unreported") }}</option></SelectField
+              <Empty v-if="!summaryRecords.length" variant="plain" role="status"
+                ><EmptyDescription>{{ t("settings.usage.summaryEmpty") }}</EmptyDescription></Empty
               >
-            </div>
-            <p v-if="!summaryRecords.length" class="usage-feedback">{{ t("settings.usage.summaryEmpty") }}</p>
-            <div v-else-if="!filteredRecords.length" class="usage-no-matches">
-              <p>{{ t("settings.usage.noMatches") }}</p>
-              <Button
-                variant="ghost"
-                size="sm"
-                data-summary-clear
-                @click="
-                  query = '';
-                  status = 'all';
-                "
-                >{{ t("settings.usage.clearFilters") }}</Button
-              >
-            </div>
-            <div v-else class="usage-table-scroll">
-              <table class="usage-table usage-record-table">
-                <thead>
-                  <tr>
-                    <th>{{ t("settings.usage.summarySource") }}</th>
-                    <th>{{ t("settings.usage.colModel") }}</th>
-                    <th>Tokens</th>
-                    <th>{{ t("settings.usage.colCost") }}</th>
-                    <th>{{ t("settings.usage.status") }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <template v-for="row in pageRecords" :key="row.id">
-                    <tr data-summary-record>
-                      <td class="usage-record-source">
-                        <button
-                          class="usage-record-toggle"
-                          :aria-expanded="expandedRecord === row.id"
-                          :aria-controls="`usage-record-${row.id}`"
-                          @click="expandedRecord = expandedRecord === row.id ? undefined : row.id"
+              <Empty v-else-if="!filteredRecords.length" variant="plain"
+                ><EmptyDescription>{{ t("settings.usage.noMatches") }}</EmptyDescription>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-summary-clear
+                  @click="
+                    query = '';
+                    status = 'all';
+                  "
+                  >{{ t("settings.usage.clearFilters") }}</Button
+                >
+              </Empty>
+              <Table v-else class="usage-table usage-record-table">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{{ t("settings.usage.summarySource") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.colModel") }}</TableHead>
+                    <TableHead>Tokens</TableHead>
+                    <TableHead>{{ t("settings.usage.colCost") }}</TableHead>
+                    <TableHead>{{ t("settings.usage.status") }}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <Collapsible
+                  as-child
+                  v-for="row in pageRecords"
+                  :key="row.id"
+                  :open="expandedRecord === row.id"
+                  @update:open="expandedRecord = $event ? row.id : undefined"
+                  ><TableBody>
+                    <TableRow data-summary-record>
+                      <TableCell class="usage-record-source">
+                        <CollapsibleTrigger as-child
+                          ><Button variant="ghost" class="usage-record-toggle h-auto">
+                            <ChevronRight
+                              data-icon="inline-start"
+                              :class="{ rotated: expandedRecord === row.id }"
+                            /><span
+                              ><strong :aria-description="row.sessionPath">{{ row.sessionName }}</strong
+                              ><small
+                                >{{ fmtTime(row.timestamp) }} ·
+                                {{
+                                  t(
+                                    row.scope === "session"
+                                      ? "settings.usage.sessionSummary"
+                                      : "settings.usage.intervalSummary",
+                                  )
+                                }}</small
+                              ></span
+                            >
+                          </Button></CollapsibleTrigger
                         >
-                          <ChevronRight :size="14" :class="{ rotated: expandedRecord === row.id }" /><span
-                            ><strong :title="row.sessionPath">{{ row.sessionName }}</strong
-                            ><small
-                              >{{ fmtTime(row.timestamp) }} ·
-                              {{
-                                t(
-                                  row.scope === "session"
-                                    ? "settings.usage.sessionSummary"
-                                    : "settings.usage.intervalSummary",
-                                )
-                              }}</small
-                            ></span
-                          >
-                        </button>
-                      </td>
-                      <td class="usage-model" :title="row.model">{{ row.model }}</td>
-                      <td>{{ row.reported ? fmtTokens(usageTokens(row.usage)) : "—" }}</td>
-                      <td>
+                      </TableCell>
+                      <TableCell class="usage-model" :aria-description="row.model">{{ row.model }}</TableCell>
+                      <TableCell>{{ row.reported ? fmtTokens(usageTokens(row.usage)) : "—" }}</TableCell>
+                      <TableCell>
                         {{ row.reported ? fmtCost(row.usage.cost) : "—"
                         }}<em
                           v-if="row.estimatedCost > 0"
                           class="usage-est-mark"
-                          :title="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
+                          :aria-description="t('settings.usage.estimatedTip', { v: fmtCost(row.estimatedCost) })"
                           >≈</em
                         >
-                      </td>
-                      <td>
-                        <span class="usage-status" :data-status="row.status">{{
-                          t(`settings.usage.summaryStatus.${row.status}`)
-                        }}</span><small v-if="!row.reported" class="usage-unreported">{{
-                          t("settings.usage.unreported")
-                        }}</small>
-                      </td>
-                    </tr>
-                    <tr v-if="expandedRecord === row.id" :id="`usage-record-${row.id}`" class="usage-record-expanded">
-                      <td colspan="5">
-                        <dl>
-                          <div v-for="key in ['input', 'output', 'cacheRead', 'cacheWrite'] as const" :key="key">
-                            <dt>
-                              {{
-                                t(
-                                  `settings.usage.${key === "input" ? "tokensIn" : key === "output" ? "tokensOut" : key}`,
-                                )
-                              }}
-                            </dt>
-                            <dd>{{ row.reported ? row.usage[key].toLocaleString() : "—" }}</dd>
-                          </div>
-                        </dl>
-                        <p v-if="row.project">{{ row.project.name }}</p>
-                        <code>{{ row.sessionPath }}</code><small>{{
-                          new Date(row.timestamp).toLocaleString(locale)
-                        }}</small>
-                      </td>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-            <div v-if="summaryRecords.length" class="usage-pagination">
-              <span
-                >{{
-                  t("settings.usage.recordWindow", {
-                    n: summaryRecords.length,
-                    total: overview.summaries?.requests ?? 0,
-                  })
-                }}<template v-if="query || status !== 'all'">
-                  · {{ t("settings.usage.matches", { n: filteredRecords.length }) }}</template
-                ></span
-              >
-              <div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  :aria-label="t('settings.usage.previousPage')"
-                  :disabled="page === 1"
-                  data-summary-prev
-                  @click="
-                    page--;
-                    expandedRecord = undefined;
-                  "
-                  ><ChevronLeft :size="16" /></Button
-                ><span>{{ page }} / {{ pageCount }}</span
-                ><Button
-                  variant="ghost"
-                  size="icon"
-                  :aria-label="t('settings.usage.nextPage')"
-                  :disabled="page === pageCount"
-                  data-summary-next
-                  @click="
-                    page++;
-                    expandedRecord = undefined;
-                  "
-                  ><ChevronRight :size="16"
-                /></Button>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          :variant="row.status === 'error' ? 'destructive' : 'secondary'"
+                          class="usage-status"
+                          :data-status="row.status"
+                          >{{ t(`settings.usage.summaryStatus.${row.status}`) }}</Badge><small
+                          v-if="!row.reported"
+                          class="usage-unreported"
+                          >{{ t("settings.usage.unreported") }}</small
+                        >
+                      </TableCell>
+                    </TableRow>
+                    <CollapsibleContent as-child
+                      ><TableRow class="usage-record-expanded">
+                        <TableCell colspan="5">
+                          <dl>
+                            <div v-for="key in ['input', 'output', 'cacheRead', 'cacheWrite'] as const" :key="key">
+                              <dt>
+                                {{
+                                  t(
+                                    `settings.usage.${key === "input" ? "tokensIn" : key === "output" ? "tokensOut" : key}`,
+                                  )
+                                }}
+                              </dt>
+                              <dd>{{ row.reported ? row.usage[key].toLocaleString() : "—" }}</dd>
+                            </div>
+                          </dl>
+                          <p v-if="row.project">{{ row.project.name }}</p>
+                          <code>{{ row.sessionPath }}</code><small>{{
+                            new Date(row.timestamp).toLocaleString(locale)
+                          }}</small>
+                        </TableCell>
+                      </TableRow></CollapsibleContent
+                    >
+                  </TableBody></Collapsible
+                >
+              </Table>
+              <div v-if="summaryRecords.length" class="usage-pagination">
+                <span
+                  >{{
+                    t("settings.usage.recordWindow", {
+                      n: summaryRecords.length,
+                      total: overview.summaries?.requests ?? 0,
+                    })
+                  }}<template v-if="query || status !== 'all'">
+                    · {{ t("settings.usage.matches", { n: filteredRecords.length }) }}</template
+                  ></span
+                >
+                <Pagination
+                  v-slot="{ pageCount }"
+                  v-model:page="page"
+                  :total="filteredRecords.length"
+                  :items-per-page="pageSize"
+                  class="m-0 w-auto items-center gap-2"
+                  :aria-label="t('settings.usage.summaryHistory')"
+                >
+                  <PaginationPrevious size="icon" :aria-label="t('settings.usage.previousPage')" data-summary-prev
+                    ><ChevronLeft
+                  /></PaginationPrevious>
+                  <span class="tabular-nums">{{ page }} / {{ pageCount }}</span>
+                  <PaginationNext size="icon" :aria-label="t('settings.usage.nextPage')" data-summary-next
+                    ><ChevronRight
+                  /></PaginationNext>
+                </Pagination>
               </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <p class="usage-note">{{ t("settings.usage.costSourceNote") }}</p>
-    </template>
-  </section>
+            </div> </TabsContent
+        ></Tabs>
+        <p class="usage-note">{{ t("settings.usage.costSourceNote") }}</p>
+      </template>
+    </CardContent></Card
+  >
 </template>
 
 <style scoped>
 .usage-panel {
   container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 24px;
   padding: 0 18px 18px;
@@ -916,33 +975,14 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   border-bottom: 1px solid var(--border);
 }
 .usage-toolbar {
+  padding: 16px 16px 12px;
   justify-content: space-between;
 }
 .usage-filters {
   display: grid;
-  grid-template-columns: 1fr 1.6fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr);
   gap: 12px;
   padding: 0 16px 16px;
-}
-.usage-filters label,
-.usage-custom-dates label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 11px;
-}
-.usage-filters select,
-.usage-custom-dates input {
-  min-width: 0;
-  width: 100%;
-  height: var(--control-height);
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  color: var(--text);
-  background-color: var(--surface);
-  font-size: 12px;
 }
 .usage-custom-dates {
   display: flex;
@@ -950,19 +990,12 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   padding: 0 16px 16px;
 }
 .usage-drill {
-  border: 0;
   padding: 0;
-  background: transparent;
-  color: var(--accent-strong, var(--accent));
-  cursor: pointer;
   text-align: left;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: middle;
-}
-.usage-drill:hover {
-  text-decoration: underline;
 }
 .usage-session-table {
   min-width: 650px;
@@ -972,33 +1005,6 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-.usage-ranges,
-.usage-switch {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.usage-ranges button,
-.usage-switch button {
-  padding: 5px 10px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.usage-ranges button.active,
-.usage-switch button[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-strong, var(--accent));
-}
-.usage-panel button:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 .usage-headline {
   display: grid;
@@ -1083,7 +1089,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   background: color-mix(in srgb, var(--source-color) 7%, transparent);
 }
 .usage-source[data-usage-source-row="summary"] {
-  --source-color: #279878;
+  --source-color: var(--success);
 }
 .usage-source-actions {
   display: grid;
@@ -1092,7 +1098,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   gap: 3px;
 }
 .usage-source[data-usage-agent="pixie"] {
-  --source-color: #9470db;
+  --source-color: var(--running);
 }
 .usage-source + .usage-source {
   border-top: 1px solid var(--border);
@@ -1104,27 +1110,13 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   gap: 10px;
   align-items: center;
   padding: 13px 0;
-  border: 0;
-  background: transparent;
   text-align: left;
-  color: var(--text);
-  cursor: pointer;
 }
 .usage-agent-toggle {
   display: grid;
   place-items: center;
   width: 28px;
   height: 32px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-}
-.usage-agent-toggle:hover {
-  background: var(--muted-surface);
-}
-.usage-source-select:hover .usage-agent-name strong {
-  color: var(--source-color);
 }
 .usage-source-icon {
   display: grid;
@@ -1197,15 +1189,6 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   font-style: normal;
   cursor: help;
 }
-.usage-switch {
-  padding: 2px;
-  border: 0;
-  background: var(--muted-surface);
-}
-.usage-switch button {
-  font-size: 11px;
-  padding: 3px 8px;
-}
 .usage-trend-readout {
   display: flex;
   align-items: baseline;
@@ -1228,14 +1211,15 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   margin-left: auto;
 }
 .usage-chart {
+  position: relative;
   display: flex;
   height: 94px;
-  gap: 3px;
   align-items: stretch;
   border-bottom: 1px solid var(--border);
   margin-top: 6px;
 }
 .usage-bar-col {
+  position: relative;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1246,17 +1230,6 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   background: transparent;
   cursor: pointer;
 }
-.usage-bar {
-  display: block;
-  width: 100%;
-  max-width: 24px;
-  border-radius: 3px 3px 0 0;
-  background: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.usage-bar-col[aria-pressed="true"] .usage-bar,
-.usage-bar-col:hover .usage-bar {
-  background: var(--accent);
-}
 .usage-chart-axis {
   display: flex;
   justify-content: space-between;
@@ -1264,29 +1237,15 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   color: var(--muted);
   font-size: 10px;
 }
-.usage-detail-section {
-  min-width: 0;
-}
 .usage-detail-tabs {
-  display: flex;
-  gap: 22px;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  overflow-x: auto;
   border-bottom: 1px solid var(--border);
 }
 .usage-detail-tabs button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  padding: 0 0 11px;
-  font-size: 13px;
-  color: var(--muted);
-  cursor: pointer;
-}
-.usage-detail-tabs button[aria-selected="true"] {
-  color: var(--accent-strong, var(--accent));
-  border-bottom-color: var(--accent);
+  flex: none;
 }
 .usage-detail-tabs button span {
   padding: 1px 5px;
@@ -1301,6 +1260,7 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 }
 .usage-block {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -1332,44 +1292,11 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
 .usage-search {
   flex: 1 1 200px;
 }
-.usage-record-filters select {
-  height: var(--control-height);
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background-color: var(--surface);
-  color: var(--text);
-  font-size: 12px;
-}
-.usage-table-scroll {
-  min-width: 0;
-  overflow-x: auto;
-}
 .usage-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.usage-table th {
-  padding: 8px 10px;
-  text-align: right;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-.usage-table td {
-  padding: 11px 10px;
-  border-bottom: 1px solid var(--border);
-  text-align: right;
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.usage-table th:first-child,
-.usage-table td:first-child {
-  text-align: left;
-  padding-left: 0;
+.usage-table :is(th, td):not(:first-child) {
+  text-align: right;
 }
 .usage-model {
   font-family: var(--font-mono, monospace);
@@ -1388,13 +1315,10 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   display: flex;
   width: 100%;
   align-items: center;
+  justify-content: flex-start;
   text-align: left;
   gap: 6px;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
 }
 .usage-record-toggle > span {
   min-width: 0;
@@ -1451,25 +1375,6 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   color: var(--muted);
   margin-top: 6px;
 }
-.usage-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-}
-.usage-status::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  background: #279878;
-  border-radius: 50%;
-}
-.usage-status[data-status="error"]::before {
-  background: var(--danger, #c05050);
-}
-.usage-status[data-status="aborted"]::before {
-  background: var(--muted);
-}
 .usage-unreported {
   display: block;
   color: var(--muted);
@@ -1485,37 +1390,8 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   font-size: 11px;
   color: var(--muted);
 }
-.usage-pagination > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.usage-feedback,
-.usage-no-matches {
-  color: var(--muted);
-  font-size: 12px;
-  text-align: center;
-  padding: 24px 0;
-}
 .usage-sub {
   margin-left: 7px;
-  padding: 1px 7px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 10px;
-  font-family: inherit;
-  cursor: pointer;
-}
-.usage-sub:hover {
-  border-color: var(--accent);
-  color: var(--text);
-}
-.usage-sub.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-strong, var(--accent));
 }
 @container (max-width: 720px) {
   .usage-analysis {
@@ -1542,9 +1418,6 @@ watch([range, projectFilter, sessionFilter, sourceFilter, from, to], load);
   }
   .usage-summary-totals {
     grid-template-columns: 1fr 1fr;
-  }
-  .usage-detail-tabs {
-    gap: 14px;
   }
 }
 </style>

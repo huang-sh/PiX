@@ -59,7 +59,7 @@ describe("image prompts", () => {
     });
     expect(next.get<HTMLTextAreaElement>("textarea").element.value).toBe("keep this draft");
     expect(next.findAll(".composer-images img")).toHaveLength(1);
-    await next.get(".composer-submit").trigger("click");
+    await next.get("[data-action=composer-submit]").trigger("click");
     expect(draftState.busy).toBe(true);
     next.unmount();
     reject(new Error("offline while outside viewport"));
@@ -76,7 +76,7 @@ describe("image prompts", () => {
     await picker.trigger("change");
     await vi.waitFor(() => expect(wrapper.findAll(".composer-images img")).toHaveLength(1));
     expect(wrapper.get(".composer-images img").attributes("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
-    await wrapper.get(".composer-submit").trigger("click");
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(onSubmit).toHaveBeenCalledWith("", [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }]);
     expect(wrapper.find(".composer-images").exists()).toBe(false);
@@ -88,17 +88,17 @@ describe("image prompts", () => {
     await wrapper.get("textarea").setValue("describe this");
     await wrapper.get("textarea").trigger("paste", { clipboardData: { files: [png()] } });
     await vi.waitFor(() => expect(wrapper.findAll(".composer-images img")).toHaveLength(1));
-    await wrapper.get(".composer-submit").trigger("click");
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     await flushPromises();
     expect(wrapper.get("[role=alert]").text()).toBe("offline");
     expect(wrapper.get<HTMLTextAreaElement>("textarea").element.value).toBe("describe this");
     expect(wrapper.findAll(".composer-images img")).toHaveLength(1);
     await wrapper.setProps({ model: { ...vision, id: "text-only", input: ["text"] } });
-    expect(wrapper.get(".composer-submit").attributes("disabled")).toBeDefined();
-    await wrapper.get(".composer-submit").trigger("click");
+    expect(wrapper.get("[data-action=composer-submit]").attributes("disabled")).toBeDefined();
+    await wrapper.get("[data-action=composer-submit]").trigger("click");
     expect(onSubmit).toHaveBeenCalledTimes(1);
     await wrapper.get(".composer-image-remove").trigger("click");
-    expect(wrapper.get(".composer-submit").attributes("disabled")).toBeUndefined();
+    expect(wrapper.get("[data-action=composer-submit]").attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 

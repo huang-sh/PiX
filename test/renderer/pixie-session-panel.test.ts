@@ -1,3 +1,4 @@
+import { inSplitter, measureSplitter, mouse } from "./splitter";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -43,7 +44,8 @@ async function panel(rows: SessionSummary[]) {
   const resize = usePanelResize("pixieSession", () => ({ minWidth: 184, maxWidth: 600, defaultWidth: 220 }), {
     collapsible: true,
   });
-  const wrapper = mount(PixieSessionPanel, {
+  measureSplitter(220);
+  const wrapper = mount(inSplitter(PixieSessionPanel), {
     attachTo: document.body,
     props: { resize },
     global: { plugins: [pinia, i18n] },
@@ -94,9 +96,11 @@ it("lists the project's conversations with pinned ones on top and other projects
   const elsewhere = rows(wrapper)[3]!;
   expect(elsewhere.get(".conversation-meta-text").text()).toBe("elsewhere");
   expect(elsewhere.get(".conversation-foreign").exists()).toBe(true);
-  expect(elsewhere.attributes("title")).toBe(`elsewhere prompt\n${i18n.global.t("pixie.foreignConversation")}`);
+  expect(elsewhere.attributes("aria-description")).toBe(
+    `elsewhere prompt\n${i18n.global.t("pixie.foreignConversation")}`,
+  );
   expect(rows(wrapper)[1]!.get(".conversation-title-text").text()).toBe("newer prompt");
-  expect(rows(wrapper)[1]!.attributes("title")).toBe("newer prompt");
+  expect(rows(wrapper)[1]!.attributes("aria-description")).toBe("newer prompt");
 
   // The open conversation stays in the main list wherever it was recorded.
   const switchSession = vi.spyOn(pixie, "switchSession").mockResolvedValue();
@@ -135,12 +139,12 @@ it("shows task status without a task count and marks which conversation is answe
     quiet = byId("quiet");
   expect(running.get(".conversation-task-running").exists()).toBe(true);
   expect(running.find(".conversation-meta-text").exists()).toBe(false);
-  expect(running.get(".conversation-meta").attributes("title")).toBe("1 running");
+  expect(running.get(".conversation-meta").attributes("aria-description")).toBe("1 running");
   expect(failed.get(".conversation-attention").exists()).toBe(true);
   expect(failed.find(".conversation-meta-text").exists()).toBe(false);
-  expect(failed.get(".conversation-meta").attributes("title")).toBe("1 needs a look");
+  expect(failed.get(".conversation-meta").attributes("aria-description")).toBe("1 needs a look");
   expect(byId("single").find(".conversation-meta-text").exists()).toBe(false);
-  expect(byId("single").get(".conversation-meta").attributes("title")).toBe("1 needs a look");
+  expect(byId("single").get(".conversation-meta").attributes("aria-description")).toBe("1 needs a look");
   expect(quiet.find(".conversation-meta-text").exists()).toBe(false);
   expect(quiet.get("time").text()).toBe(i18n.global.t("time.now"));
   expect(wrapper.find(".conversation-running").exists()).toBe(false);
@@ -165,7 +169,9 @@ it("renames, pins, archives, reveals, copies and deletes from a row's context me
   expect(target.findAll("button")).toHaveLength(0);
 
   await choose(target, "rename");
-  expect(wrapper.emitted("renameConversation")).toEqual([["/sessions/plans.jsonl", "Plans"]]);
+  expect(wrapper.getComponent(PixieSessionPanel).emitted("renameConversation")).toEqual([
+    ["/sessions/plans.jsonl", "Plans"],
+  ]);
 
   await choose(target, "pin");
   expect(window.pix!.invoke).toHaveBeenCalledWith("library.pin", { path: "/sessions/plans.jsonl", pinned: true });
@@ -184,7 +190,7 @@ it("renames, pins, archives, reveals, copies and deletes from a row's context me
   expect(useNoticeStore().notice?.message).toBe(i18n.global.t("common.copied"));
 
   await choose(target, "delete");
-  expect(wrapper.emitted("removeConversation")).toEqual([[plans]]);
+  expect(wrapper.getComponent(PixieSessionPanel).emitted("removeConversation")).toEqual([[plans]]);
   expect(document.querySelector("[data-pixie-menu]")).toBeNull();
 });
 
@@ -205,21 +211,13 @@ it("collapses to zero by dragging or clicking, restores its width, and keeps ses
   const { wrapper, pixie } = await panel([row("one"), row("two")]);
   const aside = wrapper.get("#pixie-session-panel");
   const handle = wrapper.get("[data-pixie-session-resize]");
-  (handle.element as HTMLElement).setPointerCapture = vi.fn();
-
-  for (const [type, clientX] of [
-    ["pointerdown", 220],
-    ["pointermove", 40],
-    ["pointerup", 40],
-  ] as const) {
-    const event = new MouseEvent(type, { button: 0, clientX, bubbles: true });
-    Object.defineProperty(event, "pointerId", { value: 1 });
-    handle.element.dispatchEvent(event);
-  }
+  mouse(handle.element, "mousedown", 220);
+  mouse(handle.element, "mousemove", 40);
+  mouse(handle.element, "mouseup", 40);
   await flushPromises();
   expect(aside.attributes("style")).toContain("width: 0px");
   expect(aside.attributes("data-collapsed")).toBe("true");
-  expect(handle.attributes("aria-valuenow")).toBe("0");
+  expect(handle.attributes("aria-valuetext")).toBe("0px");
   expect(wrapper.get(".conversation-content").attributes("style")).toContain("display: none");
 
   await wrapper.get('[data-action="pixie-expand-sessions"]').trigger("click");
@@ -232,22 +230,31 @@ it("collapses to zero by dragging or clicking, restores its width, and keeps ses
   await wrapper.get('[data-action="pixie-collapse-sessions"]').trigger("click");
   expect(aside.attributes("style")).toContain("width: 0px");
   await handle.trigger("keydown", { key: "ArrowRight" });
-  expect(handle.attributes("aria-valuenow")).toBe("230");
+  expect(handle.attributes("aria-valuetext")).toBe("230px");
+});
+
+it("reopens the collapsed edge after crossing half the minimum and starts the next drag at the displayed width", async () => {
+  const { wrapper } = await panel([row("plans")]);
+  const handle = wrapper.get("[data-pixie-session-resize]");
+  await handle.trigger("keydown", { key: "Home" });
+  mouse(handle.element, "mousedown", 220);
+  mouse(handle.element, "mousemove", 340);
+  mouse(handle.element, "mouseup", 340);
+  await flushPromises();
+  expect(handle.attributes("aria-valuetext")).toBe("184px");
+  mouse(handle.element, "mousedown", 220);
+  mouse(handle.element, "mousemove", 256);
+  mouse(handle.element, "mouseup", 256);
+  await flushPromises();
+  expect(handle.attributes("aria-valuetext")).toBe("220px");
 });
 
 it("resizes with the pointer and the keyboard, and a double click restores the default", async () => {
   const { wrapper } = await panel([row("plans")]);
   const handle = wrapper.get("[data-pixie-session-resize]");
-  (handle.element as HTMLElement).setPointerCapture = vi.fn();
-  for (const [type, clientX] of [
-    ["pointerdown", 220],
-    ["pointermove", 300],
-    ["pointerup", 300],
-  ] as const) {
-    const event = new MouseEvent(type, { button: 0, clientX, bubbles: true });
-    Object.defineProperty(event, "pointerId", { value: 1 });
-    handle.element.dispatchEvent(event);
-  }
+  mouse(handle.element, "mousedown", 220);
+  mouse(handle.element, "mousemove", 300);
+  mouse(handle.element, "mouseup", 300);
   await flushPromises();
   expect(wrapper.get("#pixie-session-panel").attributes("style")).toContain("width: 300px");
   expect(window.pix!.invoke).toHaveBeenCalledWith(
@@ -259,18 +266,18 @@ it("resizes with the pointer and the keyboard, and a double click restores the d
     }),
   );
   await handle.trigger("keydown", { key: "ArrowLeft" });
-  expect(handle.attributes("aria-valuenow")).toBe("290");
+  expect(handle.attributes("aria-valuetext")).toBe("290px");
   await handle.trigger("keydown", { key: "End" });
-  expect(handle.attributes("aria-valuenow")).toBe("600");
+  expect(handle.attributes("aria-valuetext")).toBe("600px");
   // A drag release must not pass for a double click.
   await handle.trigger("dblclick");
-  expect(handle.attributes("aria-valuenow")).toBe("600");
+  expect(handle.attributes("aria-valuetext")).toBe("600px");
 
   for (let click = 0; click < 2; click++) {
-    handle.element.dispatchEvent(new MouseEvent("pointerdown", { button: 0 }));
-    handle.element.dispatchEvent(new MouseEvent("pointerup", { button: 0 }));
+    mouse(handle.element, "mousedown", 220);
+    mouse(handle.element, "mouseup", 220);
   }
   await handle.trigger("dblclick");
   await flushPromises();
-  expect(handle.attributes("aria-valuenow")).toBe("220");
+  expect(handle.attributes("aria-valuetext")).toBe("220px");
 });

@@ -217,14 +217,17 @@ it("keeps pre-steer tool output out of the steered message's live view", async (
     await flushPromises();
     const turns = wrapper.findAll(".chat-turn");
     expect(turns.length).toBe(2);
-    turns[0]!.get("details.agent-process").element.open = true; // history rows render only inside an open disclosure
-    await turns[0]!.get("details.agent-process").trigger("toggle");
+    await turns[0]!.get(".agent-process").get("[data-slot=collapsible-trigger]").trigger("click");
     await nextTick();
-    expect(turns[0]!.findAll(".process-tool strong").map((row) => row.text())).toEqual(["toolA", "toolB", "toolC"]);
+    expect(turns[0]!.findAll(".process-tool [data-slot=trace-title]").map((row) => row.text())).toEqual([
+      "toolA",
+      "toolB",
+      "toolC",
+    ]);
     // The steered turn shows only the live view, which must hold post-steer tools alone.
-    expect(turns[1]!.find("details.agent-process").exists()).toBe(false);
-    const live = wrapper.get("details.agent-process.live");
-    expect(live.findAll(".process-tool strong").map((row) => row.text())).toEqual(["toolD"]);
+    expect(turns[1]!.find(".agent-process").exists()).toBe(false);
+    const live = wrapper.get(".agent-process.live");
+    expect(live.findAll(".process-tool [data-slot=trace-title]").map((row) => row.text())).toEqual(["toolD"]);
     // The reducer kept only the post-steer items in the live activity.
     expect(session.branchActivities.main!.activity!.items.map((item) => (item as { title?: string }).title)).toEqual([
       "toolD",

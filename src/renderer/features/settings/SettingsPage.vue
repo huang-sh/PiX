@@ -1,4 +1,23 @@
 <script setup lang="ts">
+import { ResizablePanelGroup, ResizablePanel } from "@/components/ui/resizable";
+import PixelPanel from "@/components/PixelPanel.vue";
+import { useMediaQuery } from "@vueuse/core";
+import {
+  Sidebar,
+  SidebarHeader,
+  SidebarContent,
+  SidebarMenuButton,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarMenu,
+  SidebarMenuItem,
+} from "@/components/ui/sidebar";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Badge } from "@/components/ui/badge";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
+import { useSidebarResize } from "@/composables/usePanelResize";
+import PanelResizeHandle from "@/components/PanelResizeHandle.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import {
   ArrowLeft,
@@ -13,7 +32,6 @@ import {
   MonitorUp,
   Palette,
   Puzzle,
-  RefreshCw,
   Plug,
   SlidersHorizontal,
   Sparkles,
@@ -22,8 +40,8 @@ import {
   Wrench,
 } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
-import SearchField from "../../components/ui/SearchField.vue";
+import { Button } from "@/components/ui/button";
+import SearchField from "../../components/SearchField.vue";
 import AboutPage from "./AboutPage.vue";
 import KeyboardShortcuts from "./KeyboardShortcuts.vue";
 import ExtensionsPanel from "./ExtensionsPanel.vue";
@@ -81,9 +99,17 @@ provide(settingsInspectorKey, { close: closeDetailsPanel, registerCloseButton: i
 const { draft, searchableRows, saveStatus, highlightSetting, highlightedPath, pendingEdits, flushPendingEdits } =
   draftCtx;
 const { selectedProvider } = modelCtx;
+const narrow = useMediaQuery("(max-width: 1100px)");
 const { skills } = skillCtx;
 const { extensions, selectedExtension } = extensionCtx;
 
+const inspector = computed(() =>
+  layout.settingsCategory === "extensions" && selectedExtension.value
+    ? ExtensionInspector
+    : layout.settingsCategory === "models" && selectedProvider.value
+      ? ModelInspector
+      : undefined,
+);
 const shortcutsPage = ref<InstanceType<typeof KeyboardShortcuts>>();
 const mainEl = ref<HTMLElement>();
 const searchField = ref<InstanceType<typeof SearchField>>();
@@ -101,40 +127,39 @@ function closeDetailsPanel() {
   modelCtx.expandedProvider.value = "";
   modelCtx.editingProvider.value = "";
   extensionCtx.selectedExtensionPath.value = "";
-  inspectorFocus.restore();
+  if (!narrow.value) inspectorFocus.restore();
 }
 
-// The category sidebar resizes like the workbench navigator: drag the edge or
-// arrow keys, clamped, persisted with the rest of the GUI layout.
-const SETTINGS_SIDEBAR_MIN = 210,
-  SETTINGS_SIDEBAR_MAX = 420;
-let sidebarDrag: { id: number; x: number; width: number } | undefined;
-function clampSidebarWidth(width: number) {
-  return Math.min(SETTINGS_SIDEBAR_MAX, Math.max(SETTINGS_SIDEBAR_MIN, width));
-}
-function startSidebarResize(event: PointerEvent) {
-  if (event.button !== 0) return;
-  sidebarDrag = { id: event.pointerId, x: event.clientX, width: layout.layout.widths.settings };
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-}
-function moveSidebarResize(event: PointerEvent) {
-  if (!sidebarDrag || event.pointerId !== sidebarDrag.id) return;
-  layout.layout.widths.settings = clampSidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
-}
-function finishSidebarResize() {
-  if (!sidebarDrag) return;
-  sidebarDrag = undefined;
-  void layout.save();
-}
-function resizeSidebarWithKeyboard(event: KeyboardEvent) {
-  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-  event.preventDefault();
-  layout.layout.widths.settings = Math.round(
-    clampSidebarWidth(layout.layout.widths.settings + (event.key === "ArrowLeft" ? -10 : 10)),
-  );
-  void layout.save();
+// Sheet and inline details render the same controls in the same order. Keep
+// the editing position through a remount without copying the field value.
+let resumeInspector: (() => void) | undefined;
+watch(narrow, (inSheet) => {
+  resumeInspector = undefined;
+  const active = document.activeElement;
+  const panel = active?.closest(".settings-inspector");
+  if (!panel || !(active instanceof HTMLElement)) return;
+  const controls = "button, input, [tabindex]";
+  const index = Array.from(panel.querySelectorAll(controls)).indexOf(active);
+  if (index < 0) return;
+  const start = active instanceof HTMLInputElement ? active.selectionStart : null;
+  const end = active instanceof HTMLInputElement ? active.selectionEnd : null;
+  const id = panel.id;
+  resumeInspector = () => {
+    const target = document.getElementById(id)?.querySelectorAll<HTMLElement>(controls)[index];
+    target?.focus();
+    if (target instanceof HTMLInputElement && start !== null && end !== null) target.setSelectionRange(start, end);
+  };
+  if (!inSheet) void nextTick(resumeInspectorFocus);
+});
+function resumeInspectorFocus(event?: Event) {
+  if (!resumeInspector) return;
+  event?.preventDefault();
+  resumeInspector();
+  resumeInspector = undefined;
 }
 
+const sidebarResize = useSidebarResize("settings");
+const sidebarWidth = sidebarResize.width;
 type CategoryEntry = readonly [string, string, typeof SlidersHorizontal];
 
 const categoryMap = computed<Record<string, CategoryEntry>>(() => ({
@@ -214,7 +239,9 @@ async function selectSearchResult(item: { category: string; path: string }) {
   if (item.path) highlightSetting(item.category, item.path);
   else layout.settingsCategory = item.category;
   await nextTick();
-  if (item.path) {
+  if (!item.path) {
+    mainEl.value?.parentElement?.querySelector<HTMLElement>('[data-settings-category][aria-current="page"]')?.focus();
+  } else {
     const target = mainEl.value?.querySelector<HTMLElement>(`[data-setting-path="${CSS.escape(item.path)}"]`);
     target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
     target?.querySelector<HTMLElement>("input, select, button")?.focus({ preventScroll: true });
@@ -250,143 +277,150 @@ watch(
 </script>
 
 <template>
-  <div
-    class="settings-page"
-    :class="{
-      'has-details-panel':
-        (layout.settingsCategory === 'extensions' && selectedExtension) ||
-        (layout.settingsCategory === 'models' && selectedProvider),
-    }"
-    :style="{ '--settings-sidebar-width': `${layout.layout.widths.settings}px` }"
-    v-if="draft"
-  >
-    <aside>
-      <Button variant="ghost" class="settings-back" @click="close">
-        <ArrowLeft :size="15" />{{ t("settings.back") }}
-      </Button>
-      <SearchField
-        ref="searchField"
-        v-model="navQuery"
-        class="settings-nav-search"
-        :placeholder="t('settings.searchPlaceholder')"
-        :aria-label="t('settings.searchSettings')"
-        @keydown.enter.prevent="searchResults[0] && selectSearchResult(searchResults[0])"
-      />
+  <ResizablePanelGroup id="pix-settings" direction="horizontal" as-child v-if="draft"
+    ><div
+      style="display: grid"
+      class="settings-page"
+      :class="{ 'has-details-panel': inspector && !narrow }"
+      :style="{ '--settings-sidebar-width': `${sidebarWidth}px` }"
+    >
+      <PixelPanel :resize="sidebarResize"
+        ><Sidebar>
+          <SidebarHeader class="p-0"
+            ><Button variant="ghost" class="settings-back" @click="close">
+              <ArrowLeft data-icon="inline-start" />{{ t("settings.back") }}
+            </Button>
+            <SearchField
+              ref="searchField"
+              v-model="navQuery"
+              class="settings-nav-search mx-0.5 mb-1.5"
+              :placeholder="t('settings.searchPlaceholder')"
+              :aria-label="t('settings.searchSettings')"
+              @keydown.enter.prevent="searchResults[0] && selectSearchResult(searchResults[0])"
+            /> </SidebarHeader
+          ><SidebarContent v-if="navQuery.trim()" class="gap-0.5 py-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              class="settings-search-item h-auto justify-start gap-2 py-2 text-left"
+              v-for="item in searchResults"
+              :key="item.key"
+              type="button"
+              @click="selectSearchResult(item)"
+            >
+              <component data-icon="inline-start" :is="item.icon" aria-hidden="true" />
+              <span class="flex min-w-0 flex-col gap-0.5">
+                <strong class="truncate">{{ item.label }}</strong>
+                <small v-if="item.path" class="truncate">{{ item.categoryLabel }}</small>
+              </span>
+            </Button>
+            <Empty v-if="!searchResults.length" variant="plain" role="status"
+              ><EmptyDescription>{{ t("settings.searchNoResults") }}</EmptyDescription></Empty
+            >
+          </SidebarContent>
 
-      <div v-if="navQuery.trim()" class="settings-search-results">
-        <button
-          v-for="item in searchResults"
-          :key="item.key"
-          type="button"
-          class="settings-search-item"
-          @click="selectSearchResult(item)"
-        >
-          <component :is="item.icon" :size="15" aria-hidden="true" />
-          <span>
-            <strong>{{ item.label }}</strong>
-            <small v-if="item.path">{{ item.categoryLabel }}</small>
-          </span>
-        </button>
-        <p v-if="!searchResults.length" class="settings-search-empty">{{ t("settings.searchNoResults") }}</p>
-      </div>
-
-      <nav v-show="!navQuery.trim()">
-        <div v-for="group in categoryGroups" :key="group.id" class="settings-nav-group">
-          <span class="ui-eyebrow settings-nav-label">{{ t(`settings.navGroups.${group.id}`) }}</span>
-          <button
-            v-for="category in group.items"
-            :key="category[0]"
-            type="button"
-            :data-settings-category="category[0]"
-            :class="{ active: layout.settingsCategory === category[0] }"
-            @click="layout.settingsCategory = category[0]"
+          <SidebarContent v-show="!navQuery.trim()" class="py-1"
+            ><nav class="flex flex-col gap-3 max-[750px]:gap-2">
+              <SidebarGroup v-for="group in categoryGroups" :key="group.id" class="settings-nav-group p-0">
+                <SidebarGroupLabel class="ui-eyebrow settings-nav-label h-auto">{{
+                  t(`settings.navGroups.${group.id}`)
+                }}</SidebarGroupLabel><SidebarMenu class="gap-0.5"
+                  ><SidebarMenuItem v-for="category in group.items" :key="category[0]">
+                    <SidebarMenuButton
+                      :is-active="layout.settingsCategory === category[0]"
+                      class="min-h-control-sm"
+                      type="button"
+                      :data-settings-category="category[0]"
+                      :aria-current="layout.settingsCategory === category[0] ? 'page' : undefined"
+                      @click="layout.settingsCategory = category[0]"
+                    >
+                      <component data-icon="inline-start" :is="category[2]" aria-hidden="true" />
+                      {{ category[1] }}
+                    </SidebarMenuButton></SidebarMenuItem
+                  ></SidebarMenu
+                >
+              </SidebarGroup>
+            </nav></SidebarContent
           >
-            <component :is="category[2]" :size="16" aria-hidden="true" />
-            {{ category[1] }}
-          </button>
-        </div>
-      </nav>
-      <div
-        class="settings-resize resize-handle"
-        role="separator"
-        tabindex="0"
-        aria-orientation="vertical"
-        :aria-label="t('settings.resizeNav')"
-        :aria-valuenow="layout.layout.widths.settings"
-        :aria-valuemin="SETTINGS_SIDEBAR_MIN"
-        :aria-valuemax="SETTINGS_SIDEBAR_MAX"
-        @pointerdown.prevent="startSidebarResize"
-        @pointermove="moveSidebarResize"
-        @pointerup="finishSidebarResize"
-        @lostpointercapture="finishSidebarResize"
-        @keydown="resizeSidebarWithKeyboard"
-      />
-    </aside>
+          <PanelResizeHandle
+            class="settings-resize"
+            :resize="sidebarResize"
+            :label="t('settings.resizeNav')"
+          /> </Sidebar
+      ></PixelPanel>
 
-    <main ref="mainEl" :class="{ 'is-about': isAbout }" :aria-label="isAbout ? activeCategory?.[1] : undefined">
-      <header v-if="!isAbout">
-        <div>
-          <h1>{{ activeCategory?.[1] }}</h1>
-          <p>{{ categoryDescription }}</p>
-        </div>
-        <div
-          v-if="settingsStore.themeSaving || saveStatus !== 'idle' || pendingEdits.size"
-          class="settings-save-pill"
-          :class="{ 'is-saved': !settingsStore.themeSaving && !pendingEdits.size && saveStatus === 'saved' }"
-          role="status"
+      <ResizablePanel as-child :order="2" :min-size="0"
+        ><main
+          style="overflow: auto"
+          ref="mainEl"
+          :class="{ 'is-about': isAbout }"
+          :aria-label="isAbout ? activeCategory?.[1] : undefined"
         >
-          <RefreshCw
-            v-if="settingsStore.themeSaving || saveStatus === 'saving'"
-            :size="12"
-            class="spin"
-            aria-hidden="true"
-          />
-          <Check v-else-if="!pendingEdits.size" :size="12" aria-hidden="true" />
-          <span>{{
-            t(
-              settingsStore.themeSaving || saveStatus === "saving"
-                ? "settings.saveStatus.saving"
-                : pendingEdits.size
-                  ? "settings.saveStatus.pending"
-                  : "settings.saveStatus.saved",
-            )
-          }}</span>
-        </div>
-      </header>
+          <header v-if="!isAbout">
+            <div>
+              <h1>{{ activeCategory?.[1] }}</h1>
+              <p>{{ categoryDescription }}</p>
+            </div>
+            <Badge
+              variant="outline"
+              v-if="settingsStore.themeSaving || saveStatus !== 'idle' || pendingEdits.size"
+              class="settings-save-pill"
+              :class="{ 'is-saved': !settingsStore.themeSaving && !pendingEdits.size && saveStatus === 'saved' }"
+              role="status"
+            >
+              <Spinner
+                v-if="settingsStore.themeSaving || saveStatus === 'saving'"
+                class="size-[12px]"
+                aria-hidden="true"
+              />
+              <Check v-else-if="!pendingEdits.size" :size="12" aria-hidden="true" />
+              <span>{{
+                t(
+                  settingsStore.themeSaving || saveStatus === "saving"
+                    ? "settings.saveStatus.saving"
+                    : pendingEdits.size
+                      ? "settings.saveStatus.pending"
+                      : "settings.saveStatus.saved",
+                )
+              }}</span>
+            </Badge>
+          </header>
 
-      <KeyboardShortcuts
-        ref="shortcutsPage"
-        :highlighted-path="highlightedPath"
-        v-show="layout.settingsCategory === 'shortcuts'"
-      />
-      <ModelsPanel v-if="layout.settingsCategory === 'models'" />
-      <McpPanel v-else-if="layout.settingsCategory === 'mcp'" />
-      <SkillsPanel v-else-if="layout.settingsCategory === 'skills'" />
-      <PixiePanel v-else-if="layout.settingsCategory === 'pixie'" :highlighted-path="highlightedPath" />
-      <UsageSettingsPanel v-else-if="layout.settingsCategory === 'usage'" :highlighted-path="highlightedPath" />
-      <RemotePanel v-else-if="layout.settingsCategory === 'remote'" />
-      <ExtensionsPanel v-else-if="layout.settingsCategory === 'extensions'" />
-      <AboutPage v-else-if="isAbout" />
-      <SettingsRowsPanel v-else-if="layout.settingsCategory !== 'shortcuts'" />
-    </main>
-    <ModelInspector v-if="layout.settingsCategory === 'models'" />
-    <ExtensionInspector v-if="layout.settingsCategory === 'extensions'" />
-  </div>
+          <KeyboardShortcuts
+            ref="shortcutsPage"
+            :highlighted-path="highlightedPath"
+            v-show="layout.settingsCategory === 'shortcuts'"
+          />
+          <ModelsPanel v-if="layout.settingsCategory === 'models'" />
+          <McpPanel v-else-if="layout.settingsCategory === 'mcp'" />
+          <SkillsPanel v-else-if="layout.settingsCategory === 'skills'" />
+          <PixiePanel v-else-if="layout.settingsCategory === 'pixie'" :highlighted-path="highlightedPath" />
+          <UsageSettingsPanel v-else-if="layout.settingsCategory === 'usage'" :highlighted-path="highlightedPath" />
+          <RemotePanel v-else-if="layout.settingsCategory === 'remote'" />
+          <ExtensionsPanel v-else-if="layout.settingsCategory === 'extensions'" />
+          <AboutPage v-else-if="isAbout" />
+          <SettingsRowsPanel v-else-if="layout.settingsCategory !== 'shortcuts'" /></main
+      ></ResizablePanel>
+      <Sheet v-if="narrow && inspector" :open="true" @update:open="!$event && closeDetailsPanel()">
+        <SheetContent
+          :show-close-button="false"
+          :aria-describedby="undefined"
+          class="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[440px]"
+          @open-auto-focus="resumeInspectorFocus"
+          @close-auto-focus.prevent="!inspector && inspectorFocus.restore()"
+        >
+          <SheetTitle class="sr-only">{{ activeCategory?.[1] }}</SheetTitle>
+          <component :is="inspector" />
+        </SheetContent>
+      </Sheet>
+      <component v-else-if="inspector" :is="inspector" /></div
+  ></ResizablePanelGroup>
 </template>
 
 <style scoped>
-.settings-back {
-  justify-content: flex-start;
-  color: var(--muted);
-}
-.settings-back:hover {
-  color: var(--text);
-}
-
 .settings-page {
-  --settings-section-gap: 18px;
+  --settings-section-gap: 20px;
   --settings-nav-width: var(--settings-sidebar-width, 260px);
-  display: grid;
   grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
   width: 100%;
   height: 100%;
@@ -394,132 +428,18 @@ watch(
 }
 .settings-page > aside {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
   padding: 12px 10px;
   border-right: 1px solid var(--border);
-  background: var(--navigator);
-}
-.settings-page > aside > .settings-resize {
-  position: absolute;
-  top: 0;
-  right: -1px;
-  bottom: 0;
-  width: 1px;
-  touch-action: none;
-}
-
-.settings-nav-search {
-  margin: 8px 2px 6px;
-  background: var(--surface);
-}
-
-.settings-search-results {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px 0;
-}
-.settings-search-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  text-align: left;
-  transition: background-color 120ms ease;
-}
-.settings-search-item:hover {
-  background: var(--surface);
-}
-.settings-search-item > svg {
-  flex: 0 0 auto;
-  color: var(--muted);
-}
-.settings-search-item > span {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 1px;
-}
-.settings-search-item strong {
-  overflow: hidden;
-  font-size: var(--font-size-small);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.settings-search-item small {
-  color: var(--faint);
-  font-size: var(--font-size-micro);
-}
-.settings-search-empty {
-  padding: 24px 10px;
-  color: var(--faint);
-  font-size: var(--font-size-small);
-  text-align: center;
-}
-
-.settings-page > aside > nav {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 4px 0;
-}
-.settings-nav-group {
-  display: grid;
-  gap: 2px;
 }
 .settings-nav-label {
   padding: 4px 10px 2px;
 }
-.settings-nav-group > button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: var(--font-size-small);
-  font-weight: 500;
-  text-align: left;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
-}
-.settings-nav-group > button svg {
-  flex: 0 0 auto;
-}
-.settings-nav-group > button:hover {
-  background: color-mix(in srgb, var(--surface) 65%, transparent);
-  color: var(--text);
-}
-.settings-nav-group > button.active {
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-}
-.settings-nav-group > button.active svg {
-  color: var(--accent-strong);
-}
-
 .settings-page > main {
   container: settings-content / inline-size;
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: 28px clamp(24px, 4vw, 56px) 88px;
+  padding: 32px clamp(24px, 4vw, 56px) 64px;
 }
 .settings-page > main.is-about {
   display: flex;
@@ -528,7 +448,7 @@ watch(
   padding-block: 24px clamp(24px, 10vh, 112px);
 }
 .settings-page > main > * {
-  max-width: 1080px;
+  max-width: 960px;
   margin-inline: auto;
 }
 .settings-page > main > header {
@@ -554,20 +474,6 @@ watch(
   font-size: var(--font-size-small);
   line-height: 1.5;
 }
-.settings-save-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
 .settings-save-pill.is-saved {
   border-color: color-mix(in srgb, var(--success) 30%, var(--border));
   color: var(--success);
@@ -590,18 +496,6 @@ watch(
   border-left: 1px solid var(--border);
   background: var(--surface);
 }
-@media (max-width: 1100px) {
-  .settings-page.has-details-panel {
-    grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
-  }
-  .settings-page > .settings-inspector {
-    position: absolute;
-    inset: 0 0 0 auto;
-    z-index: 50;
-    width: min(440px, 100%);
-    box-shadow: -12px 0 32px rgba(14, 38, 31, 0.14);
-  }
-}
 @media (max-width: 1180px) {
   .settings-page {
     --settings-nav-width: min(var(--settings-sidebar-width, 260px), 27%);
@@ -622,7 +516,7 @@ watch(
     display: none;
   }
   .settings-back,
-  .settings-nav-group > button {
+  .settings-nav-group [data-settings-category] {
     height: auto;
     min-height: 34px;
     padding: 6px;
@@ -633,18 +527,12 @@ watch(
   .settings-back {
     text-align: left;
   }
-  .settings-back > svg,
-  .settings-nav-search > svg {
-    flex: none;
-  }
-  .settings-page > aside > nav {
-    gap: 8px;
-  }
   .settings-nav-label {
     padding-inline: 6px;
     overflow-wrap: anywhere;
   }
-  .settings-search-item strong {
+  .settings-search-item strong,
+  .settings-search-item small {
     white-space: normal;
     overflow-wrap: anywhere;
   }

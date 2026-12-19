@@ -1,21 +1,57 @@
 <script setup lang="ts">
+import ActionHint from "@/components/ActionHint.vue";
+import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { ChevronDown, Folder, MessageSquare, MonitorUp, PanelLeft, PanelRight, Unplug } from "@lucide/vue";
-import { ref } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useLayoutStore } from "../../stores/layout";
 import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
 import { formatShortcut, shortcutBindings, type ShortcutId } from "../../../shared/shortcuts";
 import { isMac } from "../../keyboard-shortcuts";
 
-const emit = defineEmits<{ pickProject: []; connectRemote: []; disconnectRemote: [] }>();
+const emit = defineEmits<{
+  pickProject: [];
+  connectRemote: [];
+  disconnectRemote: [];
+  workspaceMenuOpenChange: [open: boolean];
+}>();
 
 const layout = useLayoutStore();
 const settings = useSettingsStore();
 const workspace = useWorkspaceStore();
 const { t } = useI18n();
 const workspaceMenuOpen = ref(false);
+let handingOff = false;
+watch(
+  workspaceMenuOpen,
+  (open) => {
+    if (open) handingOff = false;
+    emit("workspaceMenuOpenChange", open);
+  },
+  { flush: "sync" },
+);
+onBeforeUnmount(() => {
+  if (workspaceMenuOpen.value) emit("workspaceMenuOpenChange", false);
+});
+function closeAutoFocus(event: Event) {
+  if (handingOff) event.preventDefault();
+}
+function closeMenuOnEscape(event: KeyboardEvent) {
+  if (!workspaceMenuOpen.value) return;
+  event.stopPropagation();
+  workspaceMenuOpen.value = false;
+}
 // Runtime binding (not a static src, which transformAssetUrls would compile):
 // relative to the document URL, so the logo also loads over the built page's
 // file:// base where an absolute /icon.png would point at the drive root.
@@ -28,135 +64,166 @@ function shortcutTitle(label: string, id: ShortcutId) {
 }
 
 function chooseLocal() {
+  handingOff = true;
   workspaceMenuOpen.value = false;
   emit("pickProject");
 }
 
 function chooseRemote() {
+  handingOff = true;
   workspaceMenuOpen.value = false;
   emit("connectRemote");
 }
 
 function disconnectRemote() {
+  handingOff = true;
   workspaceMenuOpen.value = false;
   emit("disconnectRemote");
 }
 </script>
 
 <template>
-  <header class="app-titlebar">
-    <div class="app-titlebar-side app-titlebar-left">
-      <span class="window-controls-spacer left" />
-      <span class="app-titlebar-brand"><img :src="logoSrc" alt="" /></span>
-    </div>
-
-    <div class="app-titlebar-workspace">
-      <button
-        class="app-titlebar-project"
-        data-action="workspace-picker"
-        type="button"
-        :title="workspace.project?.path"
-        :aria-expanded="workspaceMenuOpen"
-        @click="workspaceMenuOpen = !workspaceMenuOpen"
-      >
-        <Folder :size="16" />
-        <span>{{ workspace.project?.name ?? t("titlebar.chooseWorkspace") }}</span>
-        <em v-if="workspace.project?.remote?.kind === 'wsl'">WSL · {{ workspace.project.remote.distro }}</em>
-        <em v-else-if="workspace.project?.remote?.kind === 'ssh'">SSH · {{ workspace.project.remote.host }}</em>
-        <ChevronDown class="app-titlebar-project-chevron" :size="14" />
-      </button>
-
-      <button
-        v-if="workspaceMenuOpen"
-        class="workspace-picker-backdrop"
-        type="button"
-        :aria-label="t('titlebar.closeMenu')"
-        @click="workspaceMenuOpen = false"
-      />
-      <div v-if="workspaceMenuOpen" class="workspace-picker" data-workspace-picker role="menu">
-        <div class="workspace-picker-current">
-          <Folder :size="18" />
-          <div>
-            <strong>{{ workspace.project?.name ?? t("titlebar.noWorkspace") }}</strong>
-            <span>{{ workspace.project?.path ?? t("titlebar.chooseHint") }}</span>
-          </div>
-        </div>
-        <div class="workspace-picker-options">
-          <button data-action="open-local-project" type="button" role="menuitem" @click="chooseLocal">
-            <Folder :size="18" />
-            <span
-              ><strong>{{ t("titlebar.localFolder") }}</strong
-              ><small>{{ t("titlebar.localFolderHint") }}</small></span
-            >
-          </button>
-          <button data-action="connect-wsl" type="button" role="menuitem" @click="chooseRemote">
-            <MonitorUp :size="18" />
-            <span
-              ><strong>{{
-                workspace.project?.remote ? t("titlebar.changeRemote") : t("titlebar.remoteWorkspace")
-              }}</strong
-              ><small>{{ t("titlebar.remoteHint") }}</small></span
-            >
-          </button>
-        </div>
-        <button
-          v-if="workspace.project?.remote"
-          class="workspace-picker-disconnect"
-          data-action="disconnect-wsl"
-          type="button"
-          role="menuitem"
-          @click="disconnectRemote"
-        >
-          <Unplug :size="16" />
-          {{ t("titlebar.disconnect", { kind: workspace.project.remote.kind.toUpperCase() }) }}
-        </button>
+  <TooltipProvider :delay-duration="400"
+    ><header class="app-titlebar" @keydown.esc="closeMenuOnEscape">
+      <div class="app-titlebar-side app-titlebar-left">
+        <span class="window-controls-spacer left" />
+        <span class="app-titlebar-brand"><img :src="logoSrc" alt="" /></span>
       </div>
-    </div>
 
-    <div class="app-titlebar-side app-titlebar-right">
-      <template v-if="layout.screen === 'workbench'">
-        <Button
-          v-if="layout.mode === 'canvas'"
-          data-action="navigator-panel"
-          :class="!layout.layout.collapsed.navigator ? 'active' : ''"
-          variant="ghost"
-          size="icon"
-          :disabled="!layout.hydrated"
-          :title="shortcutTitle('titlebar.toggleNavigator', 'navigator')"
-          :aria-label="t('titlebar.toggleNavigator')"
-          :aria-expanded="!layout.layout.collapsed.navigator"
-          aria-controls="navigator-panel"
-          @click="layout.toggle('navigator')"
-        >
-          <PanelLeft :size="17" />
-        </Button>
-        <Button
-          v-if="layout.mode === 'canvas' || layout.pixiePreviewOpen"
-          data-action="chat-panel"
-          :class="!layout.chatCollapsed ? 'active' : ''"
-          variant="ghost"
-          size="icon"
-          :title="t('titlebar.toggleBranchContext')"
-          :aria-expanded="!layout.chatCollapsed"
-          @click="layout.toggle('chat')"
-        >
-          <MessageSquare :size="17" />
-        </Button>
-        <Button
-          data-action="tool-panel"
-          :class="!layout.layout.collapsed.content ? 'active' : ''"
-          variant="ghost"
-          size="icon"
-          :title="shortcutTitle('titlebar.toggleTools', 'tools')"
-          :aria-expanded="!layout.layout.collapsed.content"
-          @click="layout.toggle('content')"
-        >
-          <PanelRight :size="17" />
-        </Button>
-      </template>
-      <span class="window-controls-spacer right" />
-    </div>
-  </header>
+      <div class="app-titlebar-workspace">
+        <DropdownMenu v-model:open="workspaceMenuOpen" :modal="false">
+          <DropdownMenuTrigger as-child
+            ><ActionHint
+              show-on-focus
+              side="bottom"
+              :description="workspaceMenuOpen ? undefined : workspace.project?.path"
+              ><Button
+                variant="ghost"
+                size="sm"
+                class="app-titlebar-project"
+                data-action="workspace-picker"
+                type="button"
+              >
+                <Folder data-icon="inline-start" />
+                <span>{{ workspace.project?.name ?? t("titlebar.chooseWorkspace") }}</span>
+                <em v-if="workspace.project?.remote?.kind === 'wsl'">WSL · {{ workspace.project.remote.distro }}</em>
+                <em v-else-if="workspace.project?.remote?.kind === 'ssh'">SSH · {{ workspace.project.remote.host }}</em>
+                <ChevronDown data-icon="inline-end" class="app-titlebar-project-chevron" /> </Button></ActionHint
+          ></DropdownMenuTrigger>
+          <DropdownMenuContent
+            data-workspace-picker
+            @close-auto-focus="closeAutoFocus"
+            @keydown.esc="closeMenuOnEscape"
+            align="center"
+            :side-offset="8"
+            :collision-padding="12"
+            class="w-[min(390px,calc(100vw-24px))]"
+          >
+            <DropdownMenuGroup>
+              <DropdownMenuLabel class="flex items-center gap-2.5 p-3">
+                <Folder class="shrink-0" />
+                <span class="flex min-w-0 flex-col gap-1">
+                  <strong class="truncate text-foreground">{{
+                    workspace.project?.name ?? t("titlebar.noWorkspace")
+                  }}</strong>
+                  <span class="truncate">{{ workspace.project?.path ?? t("titlebar.chooseHint") }}</span>
+                </span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-action="open-local-project"
+                :text-value="t('titlebar.localFolder')"
+                class="items-start gap-2.5 p-3"
+                @select="chooseLocal"
+              >
+                <Folder />
+                <span class="flex min-w-0 flex-col gap-1"
+                  ><strong>{{ t("titlebar.localFolder") }}</strong
+                  ><small class="text-muted-foreground">{{ t("titlebar.localFolderHint") }}</small></span
+                >
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                data-action="connect-wsl"
+                :text-value="t(workspace.project?.remote ? 'titlebar.changeRemote' : 'titlebar.remoteWorkspace')"
+                class="items-start gap-2.5 p-3"
+                @select="chooseRemote"
+              >
+                <MonitorUp />
+                <span class="flex min-w-0 flex-col gap-1"
+                  ><strong>{{
+                    workspace.project?.remote ? t("titlebar.changeRemote") : t("titlebar.remoteWorkspace")
+                  }}</strong
+                  ><small class="text-muted-foreground">{{ t("titlebar.remoteHint") }}</small></span
+                >
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="workspace.project?.remote"
+                data-action="disconnect-wsl"
+                variant="destructive"
+                class="gap-2.5 p-3"
+                @select="disconnectRemote"
+              >
+                <Unplug />{{ t("titlebar.disconnect", { kind: workspace.project.remote.kind.toUpperCase() }) }}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <div class="app-titlebar-side app-titlebar-right">
+        <template v-if="layout.screen === 'workbench'">
+          <Tooltip v-if="layout.mode === 'canvas'"
+            ><TooltipTrigger as-child
+              ><Button
+                data-action="navigator-panel"
+                :class="!layout.layout.collapsed.navigator ? 'active' : ''"
+                variant="ghost"
+                size="icon"
+                :disabled="!layout.hydrated"
+                :aria-label="t('titlebar.toggleNavigator')"
+                :aria-expanded="!layout.layout.collapsed.navigator"
+                aria-controls="navigator-panel"
+                @click="layout.toggle('navigator')"
+              >
+                <PanelLeft data-icon="inline-start" /> </Button></TooltipTrigger
+            ><TooltipContent side="bottom">{{
+              shortcutTitle("titlebar.toggleNavigator", "navigator")
+            }}</TooltipContent></Tooltip
+          >
+          <Tooltip v-if="layout.mode === 'canvas' || layout.pixiePreviewOpen"
+            ><TooltipTrigger as-child
+              ><Button
+                data-action="chat-panel"
+                :class="!layout.chatCollapsed ? 'active' : ''"
+                variant="ghost"
+                size="icon"
+                :aria-label="t('titlebar.toggleBranchContext')"
+                :aria-expanded="!layout.chatCollapsed"
+                @click="layout.toggle('chat')"
+              >
+                <MessageSquare data-icon="inline-start" /> </Button></TooltipTrigger
+            ><TooltipContent side="bottom">{{ t("titlebar.toggleBranchContext") }}</TooltipContent></Tooltip
+          >
+          <Tooltip
+            ><TooltipTrigger as-child
+              ><Button
+                data-action="tool-panel"
+                :class="!layout.layout.collapsed.content ? 'active' : ''"
+                variant="ghost"
+                size="icon"
+                :aria-label="shortcutTitle('titlebar.toggleTools', 'tools')"
+                :aria-expanded="!layout.layout.collapsed.content"
+                @click="layout.toggle('content')"
+              >
+                <PanelRight data-icon="inline-start" /> </Button></TooltipTrigger
+            ><TooltipContent side="bottom">{{
+              shortcutTitle("titlebar.toggleTools", "tools")
+            }}</TooltipContent></Tooltip
+          >
+        </template>
+        <span class="window-controls-spacer right" />
+      </div></header
+  ></TooltipProvider>
 </template>
 
 <style scoped>
@@ -232,123 +299,5 @@ function disconnectRemote() {
 }
 .app-titlebar-project[aria-expanded="true"] .app-titlebar-project-chevron {
   transform: rotate(180deg);
-}
-.workspace-picker-backdrop {
-  position: fixed;
-  z-index: 1;
-  inset: 40px 0 0;
-  width: 100vw;
-  height: calc(100vh - 40px);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: default;
-}
-.workspace-picker {
-  position: absolute;
-  z-index: 2;
-  top: 35px;
-  left: 50%;
-  width: min(390px, calc(100vw - 24px));
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  transform: translateX(-50%);
-  animation: workspace-picker-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.workspace-picker-current {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 10px 11px 12px;
-  border-bottom: 1px solid var(--border);
-}
-.workspace-picker-current > svg {
-  flex: 0 0 auto;
-  color: var(--accent-strong);
-}
-.workspace-picker-current div,
-.workspace-picker-options button span {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  text-align: left;
-}
-.workspace-picker-current strong,
-.workspace-picker-current span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workspace-picker-current strong {
-  font-size: var(--font-size-ui);
-}
-.workspace-picker-current span {
-  margin-top: 2px;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-}
-.workspace-picker-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 7px;
-  padding-top: 8px;
-}
-.workspace-picker-options button {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  min-width: 0;
-  padding: 11px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: var(--surface-subtle);
-}
-.workspace-picker-options button:hover {
-  border-color: var(--border-strong);
-  background: var(--muted-surface);
-}
-.workspace-picker-options button > svg {
-  flex: 0 0 auto;
-  margin-top: 1px;
-}
-.workspace-picker-options strong {
-  font-size: var(--font-size-small);
-}
-.workspace-picker-options small {
-  margin-top: 4px;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-  line-height: 1.35;
-}
-.workspace-picker-disconnect {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  margin-top: 8px;
-  padding: 8px 11px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-}
-.workspace-picker-disconnect:hover {
-  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-  color: var(--danger);
-}
-@keyframes workspace-picker-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -5px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
-  }
 }
 </style>

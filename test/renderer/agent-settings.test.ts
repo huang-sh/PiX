@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, expect, it, vi } from "vitest";
 import SettingsPage from "../../src/renderer/features/settings/SettingsPage.vue";
@@ -10,6 +10,12 @@ import { useSettingsStore } from "../../src/renderer/stores/settings";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { SETTINGS_RELOAD_QUIET_MS } from "../../src/renderer/stores/session-submission";
 import type { SessionSnapshot, SettingsBundle } from "../../src/shared/types";
+
+// The generated switch is a button with role=switch: set it by desired state.
+async function setSwitch(el: DOMWrapper<Element>, desired: boolean) {
+  if ((el.attributes("aria-checked") === "true") !== desired) await el.trigger("click");
+  await flushPromises();
+}
 
 enableAutoUnmount(afterEach);
 afterEach(() => vi.restoreAllMocks());
@@ -68,7 +74,7 @@ it("saves queue and connection settings while preserving an unsaved prompt acros
   await switchTab("connection");
   await wrapper.get('[data-setting-path="transport"] select').setValue("websocket");
   await flushPromises();
-  await wrapper.get('[data-setting-path="retry.enabled"] input').setValue(false);
+  await setSwitch(wrapper.get('[data-setting-path="retry.enabled"] [role=switch]'), false);
   await flushPromises();
   expect(stored.piGlobal.transport).toBe("websocket");
   expect(stored.piGlobal.retry?.enabled).toBe(false);
@@ -127,7 +133,18 @@ it.each(["no session", "idle", "streaming"])(
           if (route === "settings.get") return structuredClone(stored);
           if (route === "agent.control") {
             if (input.action === "getSkills")
-              return [{ name: "sample-style", outputStyle: true, disableModelInvocation: false }];
+              return [
+                {
+                  name: "sample-style",
+                  path: "/skills/sample-style/SKILL.md",
+                  description: "Style",
+                  source: "user",
+                  scope: "user",
+                  editable: true,
+                  outputStyle: true,
+                  disableModelInvocation: false,
+                },
+              ];
             if (input.action === "reload") {
               runtimeStyle = stored.piGlobal.outputStyle;
               return {};

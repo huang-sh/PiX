@@ -1,12 +1,20 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronUp, LoaderCircle, MessageSquare, MessageSquarePlus, Square, X } from "@lucide/vue";
+import { vSpriteObstacle } from "../pixie/sprite-obstacles";
+import PromptInputSubmit from "@/components/ai-elements/PromptInputSubmit.vue";
+import UserMessage from "@/components/ai-elements/UserMessage.vue";
+import Conversation from "@/components/ai-elements/Conversation.vue";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
+import Disclosure from "@/components/Disclosure.vue";
+import { Button } from "@/components/ui/button";
+import { ChevronDown, ChevronUp, MessageSquare, MessageSquarePlus, X } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { promptRecall, sessionEntryIndex, withoutToolLabels } from "../../../shared/session";
 import type { AgentActivity, BranchMessage, PromptImage, RuntimeModel } from "../../../shared/types";
 import type { CompactionRecord } from "../../../shared/run-timing";
-import MessageImages from "../../components/MessageImages.vue";
-import CopyButton from "../../components/CopyButton.vue";
 import GitBranchPicker from "../../components/GitBranchPicker.vue";
 import BranchHistory, { type HistoryTurn as Turn } from "./BranchHistory.vue";
 import LiveActivity from "./LiveActivity.vue";
@@ -62,8 +70,9 @@ const activity = shallowRef<AgentActivity>();
 let activityFrame: number | undefined;
 const { submitDraft } = useDraftSubmit();
 const { t } = useI18n();
-const scroll = ref<HTMLElement>();
-const content = ref<HTMLElement>();
+const conversation = ref<InstanceType<typeof Conversation>>();
+const scroll = computed(() => conversation.value?.viewport);
+const content = computed(() => conversation.value?.content);
 const followingOutput = ref(true);
 const expandedProcesses = ref(new Set<string>());
 const visibleTurnCount = ref(40);
@@ -512,7 +521,7 @@ function scrollLatest() {
     if (!root || version !== viewVersion) return;
     root
       .querySelectorAll<HTMLElement>(
-        ".agent-process.live .process-items, .agent-process.live .process-tool[open] > pre",
+        ".agent-process.live .process-items, .agent-process.live .process-tool[data-state=open] [data-slot=code-block-content]",
       )
       .forEach((element) => (element.scrollTop = element.scrollHeight));
     let requeue = false;
@@ -605,9 +614,9 @@ watch(
   { immediate: true },
 );
 
-function toggleProcess(id: string, event: Event, viewKey: string) {
+function toggleProcess(id: string, open: boolean, viewKey: string) {
   if (viewKey !== historyKey.value) return;
-  const open = (event.currentTarget as HTMLDetailsElement).open;
+
   if (open) expandedProcesses.value.add(id);
   else expandedProcesses.value.delete(id);
 }
@@ -668,118 +677,133 @@ onBeforeUnmount(() => {
         <small>{{ panelNode?.title ?? t("branch.noNodeSelected") }}</small>
       </span>
       <GitBranchPicker />
-      <button
-        type="button"
-        class="branch-close"
-        :data-action="nodeId ? 'chat-column-close' : 'chat-panel-close'"
-        :aria-label="nodeId ? t('branch.closePanel') : t('branch.closeChat')"
-        :title="nodeId ? t('branch.closePanel') : t('branch.closeChat')"
-        @click="nodeId ? layout.closeChatColumn(nodeId) : layout.setCollapsed('chat', true)"
-      >
-        <X :size="14" />
-      </button>
-    </header>
-    <div v-if="selectedRun?.error" class="graph-storage-state" role="status">
-      <small>{{ selectedRun.error }}</small>
-    </div>
-    <div v-if="session.current?.graph?.storageError" class="graph-storage-state" role="status">
-      {{ t("graph.storageNotice") }}
-      <small>{{ session.current.graph.storageError }}</small>
-    </div>
-
-    <div ref="scroll" class="branch-messages" @scroll="updateScrollFollow">
-      <div ref="content" class="branch-messages-inner">
-        <details v-if="session.current?.graph?.recoveredInputs?.length" class="graph-storage-state">
-          <summary>{{ t("graph.recoveredInputs") }}</summary>
-          <small>{{ t("graph.recoveredInputsHint") }}</small>
-          <article
-            v-for="input in session.current.graph.recoveredInputs"
-            :key="input.requestId"
-            class="branch-message user"
-          >
-            <p>{{ input.text }}</p>
-            <MessageImages :images="input.images" />
-            <CopyButton :text="input.text" />
-          </article>
-        </details>
-        <!-- Older history pages in as the user scrolls to the top; this row only
-         marks the (remote-slow) fetch in flight. -->
-        <p v-if="history.hasEarlier && loadingEarlier" class="load-earlier-status" role="status">
-          {{ t("branch.loadingEarlier") }}
-        </p>
-        <!-- A panel too short to scroll (a failed fetch or stale response)
-         has no top to reach; retrying is its only way forward. -->
-        <button
-          v-else-if="history.hasEarlier && !historyScrollable"
+      <ActionHint :label="nodeId ? t('branch.closePanel') : t('branch.closeChat')"
+        ><Button
+          variant="ghost"
+          size="icon-xs"
           type="button"
-          class="load-earlier-status"
-          @click="showEarlierTurns()"
+          class="branch-close ml-1"
+          :data-action="nodeId ? 'chat-column-close' : 'chat-panel-close'"
+          @click="nodeId ? layout.closeChatColumn(nodeId) : layout.setCollapsed('chat', true)"
         >
-          {{ t("branch.retryEarlier") }}
-        </button>
-        <!-- Keep a few recently viewed histories mounted: switching back should
+          <X data-icon="inline-start" /> </Button
+      ></ActionHint>
+    </header>
+    <Alert v-if="selectedRun?.error" role="status" variant="destructive"
+      ><AlertDescription>{{ selectedRun.error }}</AlertDescription></Alert
+    >
+    <Alert v-if="session.current?.graph?.storageError" role="status" variant="destructive">
+      <AlertTitle>{{ t("graph.storageNotice") }}</AlertTitle>
+      <AlertDescription>{{ session.current.graph.storageError }}</AlertDescription>
+    </Alert>
+    <Conversation
+      ref="conversation"
+      content-class="branch-messages-inner"
+      :label="t('branch.conversation')"
+      class="branch-messages"
+      @scroll="updateScrollFollow"
+    >
+      <Disclosure
+        v-if="session.current?.graph?.recoveredInputs?.length"
+        class="graph-storage-state"
+        :label="t('graph.recoveredInputs')"
+      >
+        <small>{{ t("graph.recoveredInputsHint") }}</small>
+        <UserMessage
+          v-for="input in session.current.graph.recoveredInputs"
+          :key="input.requestId"
+          :text="input.text"
+          :images="input.images"
+        />
+      </Disclosure>
+      <!-- Older history pages in as the user scrolls to the top; this row only
+         marks the (remote-slow) fetch in flight. -->
+      <p
+        v-if="history.hasEarlier && loadingEarlier"
+        class="load-earlier-status flex items-center justify-center gap-1.5"
+        role="status"
+      >
+        <Spinner />
+        {{ t("branch.loadingEarlier") }}
+      </p>
+      <!-- A panel too short to scroll (a failed fetch or stale response)
+         has no top to reach; retrying is its only way forward. -->
+      <Button
+        variant="ghost"
+        size="sm"
+        v-else-if="history.hasEarlier && !historyScrollable"
+        type="button"
+        class="load-earlier-status w-full"
+        @click="showEarlierTurns()"
+      >
+        {{ t("branch.retryEarlier") }}
+      </Button>
+      <!-- Keep a few recently viewed histories mounted: switching back should
            not parse and mount all their Markdown again. Inactive views receive
            no live session updates; the cache is bounded independently of nodes. -->
-        <KeepAlive :key="readingScope" :max="4">
-          <BranchHistory
-            :key="historyKey"
-            :view-key="historyKey"
-            :turns="visibleTurns"
-            :session-path="session.current?.session.path"
-            :process-messages="processMessages"
-            :expanded-processes="expandedProcesses"
-            :duration="duration"
-            :error-text="errorText"
-            @toggle="toggleProcess"
-          />
-        </KeepAlive>
-
-        <div
-          v-if="
-            selectedRun?.status === 'running' &&
-            !showingActivity &&
-            !liveCompactions?.some((item) => item.status === 'running')
-          "
-          class="process-item waiting"
-          role="status"
-        >
-          <LoaderCircle :size="14" class="spin" /> {{ t("branch.running") }}
-        </div>
-
-        <LiveActivity
-          v-if="showingActivity && activity"
+      <KeepAlive :key="readingScope" :max="4">
+        <BranchHistory
           :key="historyKey"
-          :activity="activity"
           :view-key="historyKey"
+          :turns="visibleTurns"
+          :session-path="session.current?.session.path"
+          :process-messages="processMessages"
+          :expanded-processes="expandedProcesses"
+          :duration="duration"
           :error-text="errorText"
-          @change="scrollLatest"
+          @toggle="toggleProcess"
         />
+      </KeepAlive>
 
-        <p v-if="!turns.length && !showingActivity" class="empty-copy">
-          {{ t("branch.selectNode") }}
-        </p>
+      <div
+        v-if="
+          selectedRun?.status === 'running' &&
+          !showingActivity &&
+          !liveCompactions?.some((item) => item.status === 'running')
+        "
+        class="process-item waiting"
+        role="status"
+      >
+        <Spinner aria-hidden="true" class="size-[14px]" /> {{ t("branch.running") }}
       </div>
-    </div>
 
-    <footer v-if="session.current" class="chat-composer">
+      <LiveActivity
+        v-if="showingActivity && activity"
+        :key="historyKey"
+        :activity="activity"
+        :view-key="historyKey"
+        :error-text="errorText"
+        @change="scrollLatest"
+      />
+
+      <Empty v-if="!turns.length && !showingActivity" variant="plain" role="status"
+        ><EmptyDescription>{{ t("branch.selectNode") }}</EmptyDescription></Empty
+      >
+    </Conversation>
+
+    <footer v-if="session.current" v-sprite-obstacle class="chat-composer">
       <div v-if="!composerState.open" class="composer-bar">
-        <button type="button" class="composer-collapsed" :title="composerTarget" @click="openComposer">
-          <MessageSquarePlus :size="14" />
-          <span>{{ composerTarget }}</span>
-          <ChevronUp :size="14" />
-        </button>
+        <ActionHint :description="composerTarget"
+          ><Button
+            variant="outline"
+            type="button"
+            class="composer-collapsed min-h-[44px] min-w-0 flex-1 gap-2 text-left"
+            @click="openComposer"
+          >
+            <MessageSquarePlus data-icon="inline-start" />
+            <span class="min-w-0 flex-1 truncate">{{ composerTarget }}</span>
+            <ChevronUp data-icon="inline-end" /> </Button
+        ></ActionHint>
         <!-- Collapsed form of the send button: stopping stays on the composer,
              reachable even when a run was started from the graph draft node. -->
-        <button
-          v-if="composerRunning"
-          type="button"
-          class="composer-collapsed-stop"
-          :aria-label="t('graph.stopBranch')"
-          :title="t('graph.stopBranch')"
-          @click="stopComposer"
-        >
-          <Square :size="12" :stroke-width="0" fill="currentColor" />
-        </button>
+        <ActionHint v-if="composerRunning" :label="t('graph.stopBranch')"
+          ><PromptInputSubmit
+            type="button"
+            status="streaming"
+            data-action="composer-stop"
+            data-collapsed="true"
+            @click="stopComposer"
+        /></ActionHint>
       </div>
       <div v-else class="composer-expanded">
         <PromptComposer
@@ -805,14 +829,10 @@ onBeforeUnmount(() => {
         >
           <template #header>
             <div class="composer-head">
-              <button
-                type="button"
-                :title="t('branch.composerClose')"
-                :aria-label="t('branch.composerClose')"
-                @click="closeComposer"
-              >
-                <ChevronDown :size="14" />
-              </button>
+              <ActionHint :label="t('branch.composerClose')"
+                ><Button variant="ghost" size="icon-xs" type="button" @click="closeComposer">
+                  <ChevronDown data-icon="inline-start" /> </Button
+              ></ActionHint>
             </div>
           </template>
         </PromptComposer>
@@ -825,24 +845,6 @@ onBeforeUnmount(() => {
 .branch-panel {
   background: var(--context);
 }
-.branch-close {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  margin-left: 4px;
-  border: none;
-  border-radius: 6px;
-  color: var(--faint);
-  background: transparent;
-  cursor: pointer;
-}
-.branch-close:hover,
-.branch-close:focus-visible {
-  color: var(--text);
-  background: color-mix(in srgb, var(--text) 8%, transparent);
-}
 .graph-storage-state {
   padding: 6px 16px;
   color: var(--faint);
@@ -851,11 +853,6 @@ onBeforeUnmount(() => {
 .graph-storage-state small {
   display: block;
   overflow-wrap: anywhere;
-}
-.graph-storage-state button {
-  margin-left: 8px;
-  color: var(--accent);
-  cursor: pointer;
 }
 .branch-panel .panel-header {
   background: var(--context);
@@ -872,11 +869,7 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.branch-messages {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overflow-anchor: none;
+:deep(.branch-messages) {
   padding: 18px 10px 96px;
 }
 .load-earlier-status {
@@ -885,72 +878,13 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-caption);
   text-align: center;
 }
-button.load-earlier-status {
-  width: 100%;
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
-button.load-earlier-status:hover {
-  color: var(--muted);
-}
-.branch-messages:has(.agent-process.live[open]) {
+:deep(.branch-messages:has(.agent-process.live[data-state="open"])) {
   padding-bottom: max(96px, 32vh);
-}
-/* Content wrapper observed by ResizeObserver: typewriter/smooth-streaming growth
-   re-pins the bottom while following, keeping .branch-messages the scroll root. */
-.branch-messages-inner {
-  display: block;
 }
 .composer-bar {
   display: flex;
   gap: 8px;
   width: 100%;
-}
-.composer-collapsed {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--font-size-ui);
-  text-align: left;
-  box-shadow: 0 2px 6px rgba(28, 36, 48, 0.03);
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease,
-    color 140ms ease;
-}
-.composer-collapsed:hover,
-.composer-collapsed:focus-visible {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--ring);
-  color: var(--text);
-}
-.composer-collapsed > svg:first-child {
-  flex: 0 0 auto;
-  color: var(--accent);
-}
-.composer-collapsed > span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-collapsed > svg:last-child {
-  flex: 0 0 auto;
-  color: var(--faint);
-}
-.composer-collapsed-stop {
-  align-self: center;
 }
 .composer-expanded {
   position: relative;
@@ -960,17 +894,5 @@ button.load-earlier-status:hover {
   z-index: 2;
   top: 9px;
   right: 9px;
-}
-.composer-head button {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  color: var(--faint);
-}
-.composer-head button:hover {
-  background: var(--muted-surface);
-  color: var(--text);
 }
 </style>

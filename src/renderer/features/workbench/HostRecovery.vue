@@ -1,15 +1,29 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
+import { Spinner } from "@/components/ui/spinner";
+import {
+  AlertDialogTrigger,
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogAction,
+  AlertDialogCancel,
+} from "@/components/ui/alert-dialog";
+import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
+import Disclosure from "@/components/Disclosure.vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RefreshCw, Server, TriangleAlert } from "@lucide/vue";
+import { RefreshCw, Server } from "@lucide/vue";
 import type { HostConnectionState } from "../../../shared/host-protocol";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 
 const props = defineProps<{ state: HostConnectionState; busy: boolean }>();
 const emit = defineEmits<{ retry: []; restart: [id: string]; logs: []; quit: [] }>();
 const { t } = useI18n();
 const confirming = ref(false);
-const cancelButton = ref<HTMLButtonElement>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 const hasWork = computed(() => {
   const host = props.state.host;
@@ -43,11 +57,6 @@ watch(
   },
 );
 onBeforeUnmount(() => clearTimeout(timer));
-async function confirmRestart() {
-  confirming.value = true;
-  await nextTick();
-  cancelButton.value?.focus();
-}
 function restart() {
   if (props.busy || !props.state.host?.verified) return;
   emit("restart", props.state.host.id);
@@ -56,115 +65,107 @@ function restart() {
 
 <template>
   <section class="host-recovery" data-host-recovery aria-labelledby="host-recovery-title">
-    <div class="host-recovery-card">
-      <div class="host-recovery-icon"><Server :size="26" /></div>
-      <p class="host-recovery-eyebrow">PiX {{ state.version }}</p>
-      <h1 id="host-recovery-title">{{ t("hostRecovery.title") }}</h1>
-      <p class="host-recovery-description">{{ t(reason) }}</p>
-      <dl v-if="state.host" class="host-recovery-status" aria-live="polite">
-        <div>
-          <dt>{{ t("hostRecovery.backgroundVersion") }}</dt>
-          <dd>{{ state.host.version }}</dd>
-        </div>
-        <div v-if="state.host.running !== undefined">
-          <dt>{{ t("hostRecovery.runningTasks") }}</dt>
-          <dd>{{ state.host.running }}</dd>
-        </div>
-        <div v-if="state.host.remoteRunning">
-          <dt>{{ t("hostRecovery.remoteRunningTasks") }}</dt>
-          <dd>{{ state.host.remoteRunning }}</dd>
-        </div>
-        <div v-if="state.host.pending">
-          <dt>{{ t("hostRecovery.pendingTasks") }}</dt>
-          <dd>{{ t("hostRecovery.yes") }}</dd>
-        </div>
-        <div v-if="state.host.commands">
-          <dt>{{ t("hostRecovery.commands") }}</dt>
-          <dd>{{ state.host.commands }}</dd>
-        </div>
-        <div v-if="state.host.terminals">
-          <dt>{{ t("hostRecovery.terminals") }}</dt>
-          <dd>{{ state.host.terminals }}</dd>
-        </div>
-        <div v-if="state.host.terminalUnknown">
-          <dt>{{ t("hostRecovery.terminalUnknown") }}</dt>
-          <dd>{{ state.host.terminalUnknown }}</dd>
-        </div>
-        <div v-if="state.host.remoteUnknown">
-          <dt>{{ t("hostRecovery.remoteUnknown") }}</dt>
-          <dd>{{ state.host.remoteUnknown }}</dd>
-        </div>
-        <div v-if="state.host.clients !== undefined">
-          <dt>{{ t("hostRecovery.otherClients") }}</dt>
-          <dd>{{ state.host.clients }}</dd>
-        </div>
-        <div v-if="state.host.remoteConnections !== undefined">
-          <dt>{{ t("hostRecovery.remoteConnections") }}</dt>
-          <dd>{{ state.host.remoteConnections }}</dd>
-        </div>
-      </dl>
-      <template v-if="!confirming">
+    <Card class="my-auto w-full max-w-[520px] shrink-0 p-6">
+      <CardHeader class="block px-0"
+        ><div class="host-recovery-icon"><Server :size="26" /></div>
+        <p class="host-recovery-eyebrow">PiX {{ state.version }}</p>
+        <CardTitle id="host-recovery-title" role="heading" aria-level="1">{{ t("hostRecovery.title") }}</CardTitle>
+        <CardDescription class="host-recovery-description">{{ t(reason) }}</CardDescription></CardHeader
+      ><CardContent class="px-0">
+        <dl v-if="state.host" class="host-recovery-status mb-5 rounded-lg bg-muted px-4 py-3" aria-live="polite">
+          <div>
+            <dt>{{ t("hostRecovery.backgroundVersion") }}</dt>
+            <dd>{{ state.host.version }}</dd>
+          </div>
+          <div v-if="state.host.running !== undefined">
+            <dt>{{ t("hostRecovery.runningTasks") }}</dt>
+            <dd>{{ state.host.running }}</dd>
+          </div>
+          <div v-if="state.host.remoteRunning">
+            <dt>{{ t("hostRecovery.remoteRunningTasks") }}</dt>
+            <dd>{{ state.host.remoteRunning }}</dd>
+          </div>
+          <div v-if="state.host.pending">
+            <dt>{{ t("hostRecovery.pendingTasks") }}</dt>
+            <dd>{{ t("hostRecovery.yes") }}</dd>
+          </div>
+          <div v-if="state.host.commands">
+            <dt>{{ t("hostRecovery.commands") }}</dt>
+            <dd>{{ state.host.commands }}</dd>
+          </div>
+          <div v-if="state.host.terminals">
+            <dt>{{ t("hostRecovery.terminals") }}</dt>
+            <dd>{{ state.host.terminals }}</dd>
+          </div>
+          <div v-if="state.host.terminalUnknown">
+            <dt>{{ t("hostRecovery.terminalUnknown") }}</dt>
+            <dd>{{ state.host.terminalUnknown }}</dd>
+          </div>
+          <div v-if="state.host.remoteUnknown">
+            <dt>{{ t("hostRecovery.remoteUnknown") }}</dt>
+            <dd>{{ state.host.remoteUnknown }}</dd>
+          </div>
+          <div v-if="state.host.clients !== undefined">
+            <dt>{{ t("hostRecovery.otherClients") }}</dt>
+            <dd>{{ state.host.clients }}</dd>
+          </div>
+          <div v-if="state.host.remoteConnections !== undefined">
+            <dt>{{ t("hostRecovery.remoteConnections") }}</dt>
+            <dd>{{ state.host.remoteConnections }}</dd>
+          </div>
+        </dl>
+
         <p class="host-recovery-hint">
           {{ t(state.host?.verified ? "hostRecovery.autoRetry" : "hostRecovery.unverifiedHint") }}
         </p>
         <div class="host-recovery-actions">
           <Button data-action="host-retry" :disabled="busy" @click="emit('retry')"
-            ><RefreshCw :size="15" :class="{ spin: busy }" />{{
-              t(busy ? "hostRecovery.connecting" : "hostRecovery.retry")
-            }}</Button
+            ><Spinner data-icon="inline-start" v-if="busy" /><RefreshCw
+              data-icon="inline-start"
+              v-else
+              aria-hidden="true"
+            />{{ t(busy ? "hostRecovery.connecting" : "hostRecovery.retry") }}</Button
           >
-          <Button
-            data-action="host-force"
-            variant="outline"
-            :disabled="busy || !state.host?.verified"
-            @click="confirmRestart"
-            >{{ t(hasWork ? "hostRecovery.restart" : "hostRecovery.idleRestart") }}</Button
-          >
+          <AlertDialog :key="state.host?.id" v-model:open="confirming"
+            ><AlertDialogTrigger as-child
+              ><Button data-action="host-force" variant="outline" :disabled="busy || !state.host?.verified">{{
+                t(hasWork ? "hostRecovery.restart" : "hostRecovery.idleRestart")
+              }}</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{{
+                  t(hasWork ? "hostRecovery.confirmTitle" : "hostRecovery.idleConfirmTitle")
+                }}</AlertDialogTitle>
+                <AlertDialogDescription class="whitespace-pre-line">{{
+                  t(hasWork ? "hostRecovery.confirmBody" : "hostRecovery.idleConfirmBody")
+                }}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel data-action="host-force-cancel">{{ t("common.cancel") }}</AlertDialogCancel>
+                <AlertDialogAction
+                  data-action="host-force-confirm"
+                  variant="destructive"
+                  :disabled="busy || !state.host?.verified"
+                  @click="restart"
+                  >{{
+                    t(hasWork ? "hostRecovery.confirmRestart" : "hostRecovery.idleConfirmRestart")
+                  }}</AlertDialogAction
+                >
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
-      </template>
-      <div
-        v-else
-        class="host-recovery-confirm"
-        role="alertdialog"
-        aria-labelledby="host-force-title"
-        aria-describedby="host-force-description"
-        @keydown.esc="!busy && (confirming = false)"
-      >
-        <h2 id="host-force-title">
-          <TriangleAlert :size="18" />{{ t(hasWork ? "hostRecovery.confirmTitle" : "hostRecovery.idleConfirmTitle") }}
-        </h2>
-        <p id="host-force-description">
-          {{ t(hasWork ? "hostRecovery.confirmBody" : "hostRecovery.idleConfirmBody") }}
-        </p>
-        <div class="host-recovery-actions">
-          <Button
-            :ref="(element) => (cancelButton = (element as ComponentPublicInstance | null)?.$el)"
-            variant="outline"
-            data-action="host-force-cancel"
-            :disabled="busy"
-            @click="confirming = false"
-            >{{ t("common.cancel") }}</Button
+        <Disclosure v-if="state.error" class="host-recovery-details" :label="t('hostRecovery.details')">
+          <CodeBlock size="sm" variant="destructive" class="mt-2"
+            ><CodeBlockContent wrap class="max-h-32">{{ state.error }}</CodeBlockContent></CodeBlock
           >
-          <Button data-action="host-force-confirm" variant="danger" :disabled="busy" @click="restart">{{
-            t(
-              busy
-                ? "hostRecovery.restarting"
-                : hasWork
-                  ? "hostRecovery.confirmRestart"
-                  : "hostRecovery.idleConfirmRestart",
-            )
-          }}</Button>
-        </div>
-      </div>
-      <details v-if="state.error" class="host-recovery-details">
-        <summary>{{ t("hostRecovery.details") }}</summary>
-        <pre>{{ state.error }}</pre>
-      </details>
-      <footer class="host-recovery-footer">
+        </Disclosure> </CardContent
+      ><CardFooter class="host-recovery-footer border-0 bg-transparent p-0">
         <Button variant="ghost" data-action="host-logs" @click="emit('logs')">{{ t("hostRecovery.logs") }}</Button>
         <Button variant="ghost" data-action="host-quit" @click="emit('quit')">{{ t("hostRecovery.quit") }}</Button>
-      </footer>
-    </div>
+      </CardFooter>
+    </Card>
   </section>
 </template>
 
@@ -179,11 +180,6 @@ function restart() {
   padding: 48px 24px;
   background: var(--background);
   color: var(--text);
-}
-.host-recovery-card {
-  width: min(100%, 520px);
-  margin: auto 0;
-  flex-shrink: 0;
 }
 .host-recovery-icon {
   display: grid;
@@ -201,7 +197,7 @@ function restart() {
   font-size: 12px;
   margin: 0 0 8px;
 }
-h1 {
+#host-recovery-title {
   font-size: 24px;
   font-weight: 600;
   margin: 0 0 12px;
@@ -213,13 +209,6 @@ h1 {
   font-size: 14px;
   line-height: 1.7;
   margin: 0 0 24px;
-}
-.host-recovery-status {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 18px;
-  margin: 0 0 20px;
 }
 .host-recovery-status > div {
   display: flex;
@@ -241,49 +230,14 @@ dd {
   align-items: center;
   gap: 10px;
 }
-.host-recovery-confirm {
-  border: 1px solid var(--danger);
-  border-radius: 12px;
-  padding: 18px;
-}
-h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  margin: 0 0 12px;
-  font-weight: 600;
-}
-.host-recovery-confirm p {
-  font-size: 13px;
-  line-height: 1.75;
-  margin: 0 0 18px;
-  color: var(--muted);
-  white-space: pre-line;
-}
 .host-recovery-details {
   margin-top: 24px;
   color: var(--muted);
   font-size: 12px;
 }
-.host-recovery-details summary {
-  cursor: pointer;
-}
-.host-recovery-details pre {
-  max-height: 120px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin-top: 10px;
-}
 .host-recovery-footer {
   display: flex;
   gap: 4px;
   margin: 24px 0 0 -12px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .host-recovery button .spin {
-    animation: none;
-  }
 }
 </style>

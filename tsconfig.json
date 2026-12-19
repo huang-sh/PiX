@@ -13,6 +13,12 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
     "sourceMap": true,
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    // The shadcn-vue CLI resolves components.json aliases against this root file.
+    // No main, host, or server code imports "@/"; the mapping only names the
+    // renderer root for the CLI.
+    "paths": {
+      "@/*": ["./src/renderer/*"]
+    }
   }
 }

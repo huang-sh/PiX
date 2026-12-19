@@ -1,13 +1,20 @@
 <script setup lang="ts">
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
+import ActionHint from "@/components/ActionHint.vue";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { computed, nextTick, ref, watch } from "vue";
-import { Pencil, RefreshCw, RotateCcw, ScrollText } from "@lucide/vue";
+import { Pencil, RefreshCw, RotateCcw } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { PromptCustomization, SystemPromptPreview } from "../../../shared/types";
-import Button from "../../components/ui/Button.vue";
-import EmptyState from "../../components/ui/EmptyState.vue";
-import SelectField from "../../components/ui/SelectField.vue";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
+import { Textarea } from "@/components/ui/textarea";
 
 const { t, te } = useI18n();
 const settings = useSettingsStore();
@@ -182,17 +189,16 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
         <h2>{{ t("settings.promptTitle") }}</h2>
         <p>{{ t("settings.promptHint") }}</p>
       </div>
-      <Button
-        variant="outline"
-        size="icon"
-        :title="t('settings.promptRefresh')"
-        :disabled="loading || saving"
-        @click="loadPreview"
-      >
-        <RefreshCw :size="15" :class="{ spin: loading }" />
-      </Button>
+      <ActionHint :label="t('settings.promptRefresh')"
+        ><Button variant="outline" size="icon" :disabled="loading || saving" @click="loadPreview">
+          <Spinner data-icon="inline-start" v-if="loading" /><RefreshCw
+            data-icon="inline-start"
+            v-else
+            aria-hidden="true"
+          /> </Button
+      ></ActionHint>
     </header>
-    <p v-if="error && !editing" class="ui-callout is-danger" role="alert">{{ error }}</p>
+    <Alert v-if="error && !editing" variant="destructive">{{ error }}</Alert>
     <p v-if="!error && !session.current" class="prompt-note" data-prompt-no-session>
       {{ t("settings.promptPreviewFresh") }}
     </p>
@@ -208,47 +214,38 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
       <article v-for="name in EDITABLE" :key="name" class="prompt-block" :data-prompt-block="name">
         <header>
           <strong>{{ sectionLabel(name) }}</strong>
-          <span v-if="customization[name]" class="ui-badge is-accent">{{ t("settings.promptCustomized") }}</span>
-          <span v-else class="ui-badge">{{ t("settings.promptDynamic") }}</span>
+          <Badge variant="secondary" v-if="customization[name]">{{ t("settings.promptCustomized") }}</Badge>
+          <Badge variant="outline" v-else>{{ t("settings.promptDynamic") }}</Badge>
           <span class="prompt-block-actions">
-            <Button
-              v-if="!editing"
-              variant="ghost"
-              size="icon"
-              :title="t('settings.promptCustomize')"
-              :disabled="saving"
-              @click="startEdit(name)"
-              ><Pencil :size="13"
-            /></Button>
-            <Button
-              v-if="customization[name]"
-              variant="ghost"
-              size="icon"
-              :title="t('settings.promptReset')"
-              :disabled="saving"
-              @click="resetSection(name)"
-              ><RotateCcw :size="13"
-            /></Button>
+            <ActionHint v-if="!editing" :label="t('settings.promptCustomize')"
+              ><Button variant="ghost" size="icon" :disabled="saving" @click="startEdit(name)"
+                ><Pencil data-icon="inline-start" /></Button
+            ></ActionHint>
+            <ActionHint v-if="customization[name]" :label="t('settings.promptReset')"
+              ><Button variant="ghost" size="icon" :disabled="saving" @click="resetSection(name)"
+                ><RotateCcw data-icon="inline-start" /></Button
+            ></ActionHint>
           </span>
         </header>
-        <label v-if="name === 'preamble'" class="prompt-persona-picker">
+        <Label v-if="name === 'preamble'" class="prompt-persona-picker grid gap-1.5 text-xs">
           <span>{{ t("settings.promptChoosePersona") }}</span>
-          <SelectField
+          <NativeSelect
+            class="w-full"
             data-prompt-persona
             :model-value="selectedPersona"
             :disabled="saving || !!(editing && editing !== 'preamble')"
             @change="choosePersona"
           >
-            <option value="">{{ t("settings.promptDefaultPersona") }}</option>
-            <option v-if="selectedPersona === 'custom'" value="custom" disabled>
+            <NativeSelectOption value="">{{ t("settings.promptDefaultPersona") }}</NativeSelectOption>
+            <NativeSelectOption v-if="selectedPersona === 'custom'" value="custom" disabled>
               {{ t("settings.promptCustomPersona") }}
-            </option>
-            <option v-for="persona in personas" :key="persona.name" :value="`persona:${persona.name}`">
+            </NativeSelectOption>
+            <NativeSelectOption v-for="persona in personas" :key="persona.name" :value="`persona:${persona.name}`">
               {{ persona.name }}
-            </option>
-          </SelectField>
+            </NativeSelectOption>
+          </NativeSelect>
           <small>{{ t("settings.promptChoosePersonaHint") }}</small>
-        </label>
+        </Label>
         <form
           v-if="editing === name"
           class="prompt-editor"
@@ -256,11 +253,13 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
           :aria-busy="saving"
           @submit.prevent="saveEdit"
         >
-          <label>
-            <span>{{ t("settings.promptEditing", { section: sectionLabel(name) }) }}</span>
-            <textarea v-model="editText" data-prompt-editor-text rows="10" :disabled="saving" />
-          </label>
-          <p v-if="error" class="ui-callout is-danger" role="alert">{{ error }}</p>
+          <Field :data-disabled="saving"
+            ><FieldLabel for="system-prompt">{{
+              t("settings.promptEditing", { section: sectionLabel(name) })
+            }}</FieldLabel
+            ><Textarea id="system-prompt" v-model="editText" data-prompt-editor-text rows="10" :disabled="saving" />
+          </Field>
+          <Alert v-if="error" variant="destructive">{{ error }}</Alert>
           <footer>
             <Button variant="outline" size="sm" type="button" :disabled="saving" @click="editing = null">{{
               t("common.cancel")
@@ -283,12 +282,17 @@ const contentOf = (name: "preamble" | "rules" | "docs") =>
       >
         <header>
           <strong>{{ sectionLabel(section.name) }}</strong>
-          <span class="ui-badge">{{ t("settings.promptDynamic") }}</span>
+          <Badge variant="outline">{{ t("settings.promptDynamic") }}</Badge>
         </header>
         <pre>{{ section.content }}</pre>
         <small v-if="DYNAMIC_HINT[section.name]">{{ t(`settings.${DYNAMIC_HINT[section.name]}`) }}</small>
       </article>
     </template>
-    <EmptyState v-if="!preview && loading" :icon="ScrollText" :title="t('settings.promptLoading')" loading />
+    <Empty v-if="!preview && loading" role="status">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Spinner class="size-[18px]" aria-hidden="true" /></EmptyMedia>
+        <EmptyTitle>{{ t("settings.promptLoading") }}</EmptyTitle>
+      </EmptyHeader>
+    </Empty>
   </div>
 </template>

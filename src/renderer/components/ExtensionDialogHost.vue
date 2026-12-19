@@ -1,12 +1,25 @@
 <script setup lang="ts">
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+
+import { Spinner } from "@/components/ui/spinner";
+import Disclosure from "@/components/Disclosure.vue";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Input } from "@/components/ui/input";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { LoaderCircle } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { DesktopEvent, ExtensionDialog } from "../../shared/types";
 import { desktop } from "../api";
 import { useNoticeStore } from "../stores/notice";
-import Button from "./ui/Button.vue";
-import Dialog from "./ui/Dialog.vue";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import MarkdownRenderer from "./MarkdownRenderer.vue";
 
 const { t } = useI18n();
@@ -108,126 +121,86 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- Dismissing by any route answers the extension with a cancel. -->
-  <Dialog
-    v-if="current"
-    size="sm"
-    :title="current.title"
-    :description="current.source"
-    data-extension-dialog
-    close-on-outside
-    @cancel="respond(true)"
-  >
-    <MarkdownRenderer v-if="current.message" :content="current.message" :custom-id="current.id" />
-    <form @submit.prevent="respond()">
-      <select v-if="current.kind === 'select'" v-model="answer" :aria-label="current.title">
-        <option v-for="option in current.options" :key="option" :value="option">{{ option }}</option>
-      </select>
-      <input
-        v-else-if="current.kind === 'input'"
-        v-model="answer"
-        :placeholder="current.placeholder"
-        :aria-label="current.title"
-        autocomplete="off"
-      />
-    </form>
-    <template #footer>
-      <Button type="button" variant="ghost" :disabled="busy" @click="respond(true)">{{ t("common.cancel") }}</Button>
-      <Button type="button" :disabled="busy" @click="respond()">{{ t("common.continue") }}</Button>
-    </template>
-  </Dialog>
-  <section v-if="oauth" :key="oauth.id" class="oauth-notice" data-oauth-notice :aria-label="t('oauth.waiting')">
-    <div class="oauth-status" role="status">
-      <LoaderCircle class="spin" :size="18" aria-hidden="true" />
-      <div>
-        <strong>{{ t("oauth.waiting") }}</strong><span>{{ oauth.source }}</span>
-      </div>
-    </div>
-    <p>{{ t("oauth.browserHint") }}</p>
-    <details>
-      <summary>{{ t("oauth.manualFallback") }}</summary>
-      <form @submit.prevent="oauthAnswer.trim() && respond(false, oauth, oauthAnswer.trim())">
-        <p>{{ t("oauth.manualHint") }}</p>
-        <p v-if="oauth.placeholder">{{ t("oauth.manualAddressHint", { url: oauth.placeholder }) }}</p>
-        <label :for="`oauth-answer-${oauth.id}`">{{ t("oauth.redirectUrl") }}</label>
-        <input
-          :id="`oauth-answer-${oauth.id}`"
-          v-model="oauthAnswer"
-          :placeholder="oauth.placeholder ? `${oauth.placeholder}?code=…&state=…&client_id=…` : undefined"
-          autocomplete="off"
-          :disabled="busy"
+  <Dialog v-if="current" :open="true" @update:open="!$event && respond(true)">
+    <DialogContent
+      size="sm"
+      data-extension-dialog
+      :close-disabled="busy"
+      @escape-key-down="busy && $event.preventDefault()"
+      @interact-outside="busy && $event.preventDefault()"
+    >
+      <DialogHeader>
+        <DialogTitle>{{ current.title }}</DialogTitle>
+        <DialogDescription>{{ current.source }}</DialogDescription>
+      </DialogHeader>
+      <div class="dialog-body">
+        <MarkdownRenderer
+          v-if="current.message"
+          :content="current.message"
+          :custom-id="current.id"
+          link-menu-portal="local"
         />
-        <footer>
+        <form v-if="current.kind === 'select' || current.kind === 'input'" @submit.prevent="respond()">
+          <Field>
+            <NativeSelect class="w-full" v-if="current.kind === 'select'" v-model="answer" :aria-label="current.title">
+              <NativeSelectOption v-for="option in current.options" :key="option" :value="option">{{
+                option
+              }}</NativeSelectOption>
+            </NativeSelect>
+            <Input
+              v-else
+              v-model="answer"
+              :placeholder="current.placeholder"
+              :aria-label="current.title"
+              autocomplete="off"
+            />
+          </Field>
+        </form>
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="ghost" :disabled="busy" @click="respond(true)">{{ t("common.cancel") }}</Button>
+        <Button type="button" :disabled="busy" @click="respond()">{{ t("common.continue") }}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+  <Alert
+    v-if="oauth"
+    :key="oauth.id"
+    role="status"
+    class="fixed right-4 bottom-4 z-menu max-h-[calc(100vh-80px)] w-[min(380px,calc(100vw-32px))] gap-3 overflow-auto p-4 shadow-lg"
+    data-oauth-notice
+    :aria-label="t('oauth.waiting')"
+  >
+    <AlertTitle class="flex items-center gap-2"><Spinner aria-hidden="true" />{{ t("oauth.waiting") }}</AlertTitle>
+    <AlertDescription
+      ><p>{{ oauth.source }}</p>
+      <p>{{ t("oauth.browserHint") }}</p></AlertDescription
+    >
+    <Disclosure :label="t('oauth.manualFallback')">
+      <form @submit.prevent="oauthAnswer.trim() && respond(false, oauth, oauthAnswer.trim())">
+        <Field class="gap-1.5"
+          ><FieldDescription>{{ t("oauth.manualHint") }}</FieldDescription>
+          <FieldDescription v-if="oauth.placeholder">{{
+            t("oauth.manualAddressHint", { url: oauth.placeholder })
+          }}</FieldDescription>
+          <FieldLabel :for="`oauth-answer-${oauth.id}`">{{ t("oauth.redirectUrl") }}</FieldLabel>
+          <Input
+            :id="`oauth-answer-${oauth.id}`"
+            v-model="oauthAnswer"
+            :placeholder="oauth.placeholder ? `${oauth.placeholder}?code=…&state=…&client_id=…` : undefined"
+            autocomplete="off"
+            :disabled="busy"
+          />
+        </Field>
+        <footer class="mt-3 flex justify-end">
           <Button type="submit" size="sm" :disabled="busy || !oauthAnswer.trim()">{{ t("common.continue") }}</Button>
         </footer>
       </form>
-    </details>
-    <footer>
+    </Disclosure>
+    <footer class="flex justify-end">
       <Button type="button" variant="ghost" size="sm" :disabled="busy" @click="respond(true, oauth)">{{
         t("oauth.cancel")
       }}</Button>
     </footer>
-  </section>
+  </Alert>
 </template>
-
-<style scoped>
-.oauth-notice {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 140;
-  width: min(380px, calc(100vw - 32px));
-  max-height: calc(100vh - 80px);
-  overflow: auto;
-  padding: 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.oauth-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.oauth-status > svg {
-  flex-shrink: 0;
-  color: var(--accent);
-}
-.oauth-status > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.oauth-status span {
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-  overflow-wrap: anywhere;
-}
-.oauth-notice p {
-  margin: 12px 0;
-  color: var(--muted);
-  font-size: var(--font-size-small);
-  line-height: 1.6;
-}
-.oauth-notice summary {
-  cursor: pointer;
-  color: var(--text);
-  font-size: var(--font-size-small);
-}
-.oauth-notice label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: var(--font-size-small);
-}
-.oauth-notice input {
-  width: 100%;
-  height: var(--control-height);
-  padding: 0 11px;
-}
-.oauth-notice footer {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
-}
-</style>

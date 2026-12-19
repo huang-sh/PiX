@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from "reka-ui";
+import { useElementSize } from "@vueuse/core";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import PixelPanel from "@/components/PixelPanel.vue";
+import { Empty, EmptyDescription } from "@/components/ui/empty";
+import ActionHint from "@/components/ActionHint.vue";
+import PanelResizeHandle from "@/components/PanelResizeHandle.vue";
+import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@/components/ui/resizable";
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Maximize2, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import type { DelegationDestination, PanelId, ProjectGroup, SessionSummary } from "../../../shared/types";
-import Button from "../../components/ui/Button.vue";
+import { Button } from "@/components/ui/button";
 import BranchContextPanel from "../branch-context/BranchContextPanel.vue";
 import GraphPanel from "../graph/GraphPanel.vue";
 import SessionNavigator from "../navigator/SessionNavigator.vue";
@@ -20,7 +26,7 @@ import {
   type PanelSettleTarget,
 } from "../../lib/frame";
 import { equalSplitWidth } from "../../lib/split";
-import { usePanelResize } from "../../composables/usePanelResize";
+import { usePanelResize, useSidebarResize } from "../../composables/usePanelResize";
 import { usePixieStore } from "../../stores/pixie";
 import { useLayoutStore } from "../../stores/layout";
 import { useSessionStore } from "../../stores/session";
@@ -65,22 +71,32 @@ const sessionResize = usePanelResize(
 );
 const pixieSessionWidth = sessionResize.width;
 const navigatorCollapsed = computed(() => pixie.visible || layout.layout.collapsed.navigator);
-const navigatorWidth = computed(() => Math.min(420, Math.max(210, layout.layout.widths.navigator)));
+const navigatorResize = useSidebarResize("navigator");
+const navigatorWidth = navigatorResize.width;
 const pixieMainWidth = computed(() => shellWidth.value - pixieSessionWidth.value);
 const pixiePreviewHidden = computed(() => pixie.visible && !layout.pixiePreviewOpen);
 const pixiePreviewReserve = computed(() => (layout.pixiePreviewOpen ? PIXIE_CANVAS_MIN_WIDTH : 0));
-const toolMinWidth = computed(() => (pixie.visible ? PIXIE_TOOLS_MIN_WIDTH : 300));
-const toolMaxWidth = computed(() =>
-  pixie.visible
-    ? Math.max(toolMinWidth.value, pixieMainWidth.value - PIXIE_CHAT_MIN_WIDTH - pixiePreviewReserve.value - 1)
-    : undefined,
-);
+const GRAPH_MIN_PERCENT = 24;
+const GRAPH_MIN_WIDTH = 120;
+const CHAT_MIN_WIDTH = 310;
+const workbenchGroup = ref<{ $el: HTMLElement }>();
+const { width: workbenchWidth } = useElementSize(() => workbenchGroup.value?.$el);
+const toolMaxWidth = computed(() => {
+  if (pixie.visible)
+    return Math.max(PIXIE_TOOLS_MIN_WIDTH, pixieMainWidth.value - PIXIE_CHAT_MIN_WIDTH - pixiePreviewReserve.value - 1);
+  const width = Math.floor(workbenchWidth.value);
+  if (!width) return undefined;
+  // Leave room for the graph controls and one editor, including splitter handles.
+  // At high zoom share the remaining space with the tools instead of hiding either pane.
+  const reserve = GRAPH_MIN_WIDTH + (layout.chatCollapsed ? 0 : CHAT_MIN_WIDTH + 1);
+  return Math.max(Math.min(200, Math.floor(width * 0.4)), width - reserve - 1);
+});
+const toolMinWidth = computed(() => (pixie.visible ? PIXIE_TOOLS_MIN_WIDTH : Math.min(300, toolMaxWidth.value ?? 300)));
 const pixieToolPreference = ref<number>();
-const toolWidth = computed(() =>
-  toolMaxWidth.value === undefined
-    ? layout.layout.widths.content
-    : Math.min(toolMaxWidth.value, Math.max(toolMinWidth.value, pixieToolPreference.value ?? 260)),
-);
+const toolWidth = computed(() => {
+  const preferred = pixie.visible ? (pixieToolPreference.value ?? 260) : layout.layout.widths.content;
+  return Math.min(toolMaxWidth.value ?? Infinity, Math.max(toolMinWidth.value, preferred));
+});
 const pixieWorkAreaWidth = computed(() => pixieMainWidth.value - (toolsOpen.value ? toolWidth.value + 1 : 0));
 const pixiePreviewWidth = computed(() =>
   Math.min(400, Math.max(PIXIE_CANVAS_MIN_WIDTH, Math.round(pixieWorkAreaWidth.value * 0.35))),
@@ -90,27 +106,56 @@ const pixieChatMinWidth = computed(() => (pixiePreviewHidden.value ? pixieChatMa
 const pixieChatDefaultWidth = computed(() =>
   layout.pixiePreviewOpen ? pixieWorkAreaWidth.value - pixiePreviewWidth.value : pixieWorkAreaWidth.value,
 );
+// Automatic constraints leave the preferred chat width intact. The group can be
+// narrower temporarily (zoom, tools, pinned navigator or restored settings).
+const primaryGroup = ref<{ $el: HTMLElement }>();
+const { width: primaryWidth } = useElementSize(() => primaryGroup.value?.$el);
+const chatCapacity = computed(() => {
+  const width = primaryWidth.value;
+  if (!width) return Infinity;
+  const graph = Math.max((width * GRAPH_MIN_PERCENT) / 100, Math.min(GRAPH_MIN_WIDTH, width / 2));
+  return Math.max(0, Math.floor(width - graph) - 1);
+});
+const chatWidth = computed(() => Math.min(layout.layout.widths.chat, chatCapacity.value));
+
+const columns = ref<HTMLElement>();
+const { width: columnsWidth } = useElementSize(columns);
+const compactChat = computed(
+  () =>
+    !pixie.visible &&
+    layout.chatColumns.length > 0 &&
+    columnsWidth.value > 0 &&
+    columnsWidth.value < CHAT_MIN_WIDTH * (layout.chatColumns.length + 1),
+);
+function selectColumn(value: unknown) {
+  if (value === 0) layout.activeChatColumn = null;
+  else if (typeof value === "string") layout.activeChatColumn = value;
+}
+watch(
+  () => session.focusedNode,
+  () => {
+    layout.activeChatColumn = null;
+  },
+);
+
 const chatPanel = ref<PanelHandle>();
 const contentPanel = ref<PanelHandle>();
 const saveTimer = ref<ReturnType<typeof setTimeout>>();
 let navigatorHideTimer: ReturnType<typeof setTimeout> | undefined;
 let navigatorHovered = false;
 let navigatorMenus = 0;
-let navigatorDrag: { id: number; x: number; width: number } | undefined;
 let navigatorProtectedUntil = 0;
 let restoringLayout = true;
-let panelReconcilePhase: "settling" | "applying" | undefined;
+let reconcilingPanels = false;
 let reconcileRequested = false;
-// The width the splitter itself is at: its own drags report through resized(),
-// so only a store-driven width (restore, pin, close) has to be pushed back —
-// otherwise the next drag resumes from a stale baseline and jumps.
+// Track the applied pixel width separately from the preferred width.
 let syncedChatWidth = -1;
 
 function sync(panel: PanelId, handle?: PanelHandle) {
   if (!handle) return;
   if (layout.layout.collapsed[panel] || (panel === "chat" && pixie.visible)) handle.collapse();
   else {
-    const width = panel === "content" ? toolWidth.value : layout.layout.widths[panel];
+    const width = panel === "content" ? toolWidth.value : chatWidth.value;
     handle.expand();
     // Pixel panels may initially measure before the parent has its final size.
     handle.resize(width);
@@ -122,7 +167,7 @@ function sync(panel: PanelId, handle?: PanelHandle) {
 // must reach the splitter too: its drag baseline is its own layout, not the
 // rendered flex-basis, so a stale copy makes the first drag jump.
 function reconcileChatWidth() {
-  if (layout.layout.widths.chat !== syncedChatWidth) sync("chat", chatPanel.value);
+  if (chatWidth.value !== syncedChatWidth) sync("chat", chatPanel.value);
 }
 
 let keyboardResize: { panel: PanelId; event: KeyboardEvent } | undefined;
@@ -138,13 +183,17 @@ function splitKeyboardResize(panel: PanelId, event: KeyboardEvent) {
 function userResizing(panel: PanelId) {
   return (
     (keyboardResize?.panel === panel && keyboardResize.event.eventPhase !== Event.NONE) ||
-    !!shell.value?.querySelector('[data-resize-handle-active="pointer"]')
+    !!shell.value?.querySelector(
+      panel === "chat"
+        ? '[data-panel-group-id="pix-primary"] > [data-resize-handle-active="pointer"]'
+        : '[data-panel-group-id="pix-workbench"] > [data-resize-handle-active="pointer"]',
+    )
   );
 }
 
 function resized(panel: PanelId, size: number) {
   if (restoringLayout || (panel === "chat" && pixie.visible)) return;
-  if ((pixie.visible || panelReconcilePhase === "settling") && !userResizing(panel)) return;
+  if (!userResizing(panel)) return;
   if (size <= 0) return;
   const width = Math.round(size);
   if (width <= 0) return;
@@ -162,8 +211,9 @@ function resized(panel: PanelId, size: number) {
 }
 
 function panelState(panel: PanelId, collapsed: boolean) {
-  if (restoringLayout || (panel === "chat" && pixie.visible)) return;
-  if ((pixie.visible || panelReconcilePhase === "settling") && !userResizing(panel)) return;
+  // Constraint changes can also emit expand/collapse. Only handle gestures
+  // should change the store; buttons already update it before sync().
+  if (restoringLayout || (panel === "chat" && pixie.visible) || !userResizing(panel)) return;
   if (layout.layout.collapsed[panel] !== collapsed) void layout.setCollapsed(panel, collapsed);
 }
 
@@ -178,7 +228,12 @@ function panelGlide(panel: PanelId) {
   const animating = ref(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   function arm() {
-    if (!shell.value?.querySelector('[data-resize-handle-active="pointer"]')) return;
+    if (
+      !shell.value?.querySelector(
+        ':is([data-panel-group-id="pix-primary"],[data-panel-group-id="pix-workbench"]) > [data-resize-handle-active="pointer"]',
+      )
+    )
+      return;
     animating.value = true;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
@@ -204,7 +259,7 @@ function panelGlide(panel: PanelId) {
     },
     style: computed(() => ({
       flexGrow: 0,
-      flexBasis: `${layout.layout.collapsed[panel] ? 0 : panel === "content" ? toolWidth.value : layout.layout.widths[panel]}px`,
+      flexBasis: `${layout.layout.collapsed[panel] ? 0 : panel === "content" ? toolWidth.value : chatWidth.value}px`,
       ...(animating.value ? { transition: GLIDE_TRANSITION } : {}),
     })),
   };
@@ -226,7 +281,7 @@ function navigatorBusy() {
   return (
     navigatorHovered ||
     navigatorMenus > 0 ||
-    !!navigatorDrag ||
+    navigatorResize.dragging.value ||
     !!(
       focused &&
       navigatorElement.value?.contains(focused) &&
@@ -258,7 +313,7 @@ function navigatorMenuChanged(open: boolean) {
 }
 
 function outsideNavigator(event: PointerEvent) {
-  if (navigatorCollapsed.value || layout.layout.navigatorPinned || navigatorDrag) return;
+  if (navigatorCollapsed.value || layout.layout.navigatorPinned || navigatorResize.dragging.value) return;
   const target = event.target;
   if (
     !(target instanceof Element) ||
@@ -270,36 +325,14 @@ function outsideNavigator(event: PointerEvent) {
   void layout.setCollapsed("navigator", true);
 }
 
-function startNavigatorResize(event: PointerEvent) {
-  if (event.button !== 0) return;
-  navigatorDrag = { id: event.pointerId, x: event.clientX, width: navigatorWidth.value };
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  cancelNavigatorHide();
-}
-
-function resizeNavigator(event: PointerEvent) {
-  if (!navigatorDrag || event.pointerId !== navigatorDrag.id) return;
-  layout.layout.widths.navigator = Math.min(420, Math.max(210, navigatorDrag.width + event.clientX - navigatorDrag.x));
-}
-
-function finishNavigatorResize() {
-  if (!navigatorDrag) return;
-  navigatorDrag = undefined;
-  void layout.save();
-  scheduleNavigatorHide();
-}
-
-function resizeNavigatorWithKeyboard(event: KeyboardEvent) {
-  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-  event.preventDefault();
-  void layout.setWidth(
-    "navigator",
-    Math.min(420, Math.max(210, navigatorWidth.value + (event.key === "ArrowLeft" ? -10 : 10))),
-  );
-}
-
-// Shared by the chat panel's :min-size and the equal-split clamp below.
-const CHAT_MIN_WIDTH = 310;
+watch(
+  navigatorResize.dragging,
+  (dragging) => {
+    if (dragging) cancelNavigatorHide();
+    else scheduleNavigatorHide();
+  },
+  { flush: "sync" },
+);
 
 // The handle fires click after every drag release, and the OS folds two quick
 // releases into a dblclick even when both were small drags. Track each press's
@@ -394,12 +427,9 @@ watch(
   () => layout.layout.collapsed.chat,
   () => sync("chat", chatPanel.value),
 );
-watch(
-  () => layout.layout.widths.chat,
-  () => {
-    if (!restoringLayout) reconcileChatWidth();
-  },
-);
+watch(chatWidth, () => {
+  if (!restoringLayout) reconcileChatWidth();
+});
 watch(
   () => layout.layout.collapsed.content,
   () => sync("content", contentPanel.value),
@@ -408,6 +438,7 @@ watch(
   toolMaxWidth,
   () => {
     if (pixie.visible) void reconcilePanels();
+    else if (!restoringLayout) sync("content", contentPanel.value);
   },
   { flush: "post" },
 );
@@ -422,13 +453,13 @@ watch(
 let disposed = false;
 async function reconcilePanels() {
   if (restoringLayout) return;
-  if (panelReconcilePhase) {
+  if (reconcilingPanels) {
     reconcileRequested = true;
     return;
   }
   const group = shell.value?.querySelector('[data-panel-group-id="pix-primary"]');
   if (!group) return;
-  panelReconcilePhase = "settling";
+  reconcilingPanels = true;
   reconcileRequested = false;
   try {
     // The shell is measured before nested splitter groups. Wait for their
@@ -449,14 +480,12 @@ async function reconcilePanels() {
     if (disposed || !shell.value?.clientWidth) return;
     // Reka retains the old percentages when KeepAlive detaches the groups.
     // Reapply pixel widths from the outside in before the next user resize.
-    // Final constraints are real: a window narrowed in Settings may no
-    // longer fit the old widths, so accept the splitter's clamped sizes now.
-    panelReconcilePhase = "applying";
+    // Chat keeps its preferred width even when only a smaller slot fits.
     sync("content", contentPanel.value);
     sync("chat", chatPanel.value);
     await nextTick();
   } finally {
-    panelReconcilePhase = undefined;
+    reconcilingPanels = false;
     // Coalesce switches that arrived during the previous measurement.
     if (reconcileRequested && !disposed && shell.value?.clientWidth) void reconcilePanels();
   }
@@ -474,9 +503,6 @@ onActivated(() => {
 onMounted(() => {
   if (shell.value) shellObserver?.observe(shell.value);
   document.addEventListener("pointerdown", outsideNavigator, true);
-  document.addEventListener("pointermove", resizeNavigator);
-  document.addEventListener("pointerup", finishNavigatorResize);
-  document.addEventListener("pointercancel", finishNavigatorResize);
 });
 onBeforeUnmount(() => {
   disposed = true;
@@ -484,9 +510,6 @@ onBeforeUnmount(() => {
   cancelNavigatorHide();
   if (saveTimer.value) clearTimeout(saveTimer.value);
   document.removeEventListener("pointerdown", outsideNavigator, true);
-  document.removeEventListener("pointermove", resizeNavigator);
-  document.removeEventListener("pointerup", finishNavigatorResize);
-  document.removeEventListener("pointercancel", finishNavigatorResize);
 });
 
 // Panel restore is driven by render events, not fixed waits: wait for the
@@ -501,12 +524,7 @@ function restoreTargets(): PanelSettleTarget[] {
       targets.push({
         element,
         collapsed: panel === "navigator" ? navigatorCollapsed.value : layout.layout.collapsed[panel],
-        width:
-          panel === "navigator"
-            ? navigatorWidth.value
-            : panel === "content"
-              ? toolWidth.value
-              : layout.layout.widths[panel],
+        width: panel === "navigator" ? navigatorWidth.value : panel === "content" ? toolWidth.value : chatWidth.value,
       });
     }
   }
@@ -534,194 +552,237 @@ watch(
 </script>
 
 <template>
-  <div ref="shell" class="shell" :data-mode="layout.mode" :class="{ 'panels-ready': layout.panelsSettled }">
-    <PixieSessionPanel
-      v-if="pixie.visible"
-      class="pixie-session-sidebar"
-      :resize="sessionResize"
-      @rename-conversation="(path, current) => emit('renameConversation', path, current)"
-      @remove-conversation="emit('removeConversation', $event)"
-    />
-    <div class="canvas-region">
-      <Transition name="navigator" :css="layout.panelsSettled && !pixie.visible">
-        <div
-          id="navigator-panel"
-          ref="navigatorElement"
-          v-show="!navigatorCollapsed"
-          class="navigator-container"
-          :data-state="navigatorCollapsed ? 'collapsed' : 'expanded'"
-          :class="{ floating: !layout.layout.navigatorPinned }"
-          :style="{ width: `${navigatorWidth}px`, '--navigator-width': `${navigatorWidth}px` }"
-          :inert="navigatorCollapsed"
-          @mouseenter="navigatorHover(true)"
-          @mouseleave="navigatorHover(false)"
-          @focusin="cancelNavigatorHide"
-          @focusout="nextTick(scheduleNavigatorHide)"
-        >
-          <KeepAlive>
-            <SessionNavigator
-              v-if="!pixie.visible"
-              class="navigator"
-              @menu-open-change="navigatorMenuChanged"
-              @pick-project="$emit('pickProject')"
-              @activate-project="emit('activateProject', $event)"
-              @create-project-session="emit('createProjectSession', $event)"
-              @open-project-session="openProjectSession"
-              @rename="renameSession"
-              @remove-project-session="removeProjectSession"
-              @forget-project="emit('forgetProject', $event)"
-            />
-          </KeepAlive>
-          <div
-            v-if="!pixie.visible"
-            class="navigator-resize resize-handle"
-            role="separator"
-            tabindex="0"
-            aria-orientation="vertical"
-            :aria-label="t('titlebar.resizeNavigator')"
-            :aria-valuenow="navigatorWidth"
-            :aria-valuemin="210"
-            :aria-valuemax="420"
-            @pointerdown.prevent="startNavigatorResize"
-            @lostpointercapture="finishNavigatorResize"
-            @keydown="resizeNavigatorWithKeyboard"
-          />
-        </div>
-      </Transition>
-      <!-- Render pixel widths directly: the splitter's rounded flex ratios and
-           handle space otherwise change right-panel widths when the group resizes. -->
-      <SplitterGroup id="pix-workbench" direction="horizontal" class="workbench-splitter">
-        <SplitterPanel
-          id="primary-panels"
-          :class="{ 'pixie-work-area': pixie.visible }"
-          :style="pixie.visible ? { flexGrow: 1 } : undefined"
-          :order="1"
-        >
-          <PixieChatPanel
-            :default-width="pixieChatDefaultWidth"
-            :min-width="pixieChatMinWidth"
-            :max-width="pixieChatMaxWidth"
-            :resizable="layout.pixiePreviewOpen"
-            @open-delegation="emit('openDelegation', $event)"
-          />
-          <!-- Keep a measured graph surface available to canvas tools while the preview is hidden. -->
-          <SplitterGroup
-            id="pix-primary"
-            direction="horizontal"
-            class="workbench-splitter canvas-panels"
-            :class="{ 'pixie-preview-hidden': pixiePreviewHidden }"
-            :style="pixiePreviewHidden ? { width: `${pixiePreviewWidth}px` } : undefined"
-            :inert="pixiePreviewHidden"
-          >
-            <SplitterPanel
-              id="graph-panel"
-              :class="{ 'pixie-canvas-preview': pixie.visible }"
-              :style="pixie.visible ? { flexGrow: 1 } : undefined"
-              :data-pixie-preview="pixie.visible && layout.pixiePreviewOpen ? '' : undefined"
-              :order="2"
-              :min-size="24"
-            >
-              <div v-if="pixie.visible && layout.pixiePreviewOpen" class="panel-header pixie-canvas-header">
-                <strong>{{ t("pixie.canvasPreview") }}</strong>
-                <Button
-                  v-if="session.current"
-                  data-action="pixie-expand-canvas"
-                  variant="ghost"
-                  size="icon"
-                  :aria-label="t('pixie.expandCanvas')"
-                  :title="t('pixie.expandCanvas')"
-                  @click="pixie.hide()"
-                >
-                  <Maximize2 :size="15" aria-hidden="true" />
-                </Button>
-                <Button
-                  data-action="pixie-close-canvas-preview"
-                  variant="ghost"
-                  size="icon"
-                  :aria-label="t('pixie.closeCanvasPreview')"
-                  :title="t('pixie.closeCanvasPreview')"
-                  @click="layout.setPixiePreviewOpen(false)"
-                >
-                  <X :size="15" aria-hidden="true" />
-                </Button>
-              </div>
-              <WelcomeScreen v-if="!workspace.project && !pixie.visible" @open-project="$emit('pickProject')" />
-              <p v-if="!workspace.project && pixie.visible && layout.pixiePreviewOpen" class="pixie-canvas-empty">
-                {{ t("pixie.canvasPreviewEmpty") }}
-              </p>
-              <GraphPanel v-show="workspace.project" class="graph" @new-session="$emit('newSession')" />
-            </SplitterPanel>
-            <SplitterResizeHandle
-              class="resize-handle"
-              :class="{ 'is-hidden': pixie.visible || layout.chatCollapsed }"
-              :inert="pixie.visible || layout.chatCollapsed"
-              :aria-label="t('titlebar.resizeChatSplit')"
-              :title="t('titlebar.resetChatSplit')"
-              @pointerdown="splitGestureDown"
-              @pointermove="splitGestureMove"
-              @pointerup="splitGestureUp"
-              @pointercancel="splitGestureUp"
-              @dblclick="resetChatSplit"
-              @keydown.capture="splitKeyboardResize('chat', $event)"
-            />
-
-            <SplitterPanel
-              id="chat-panel"
-              ref="chatPanel"
-              :style="chatPanelStyle"
-              :class="{ 'branch-overlay': pixie.visible }"
-              :data-open="!layout.chatCollapsed"
-              :inert="layout.chatCollapsed"
-              :order="3"
-              collapsible
-              :collapsed-size="0"
-              size-unit="px"
-              :default-size="layout.layout.widths.chat"
-              :min-size="CHAT_MIN_WIDTH"
-              @resize="resized('chat', $event)"
-              @collapse="chatGlide.collapsed"
-              @expand="chatGlide.expanded"
-            >
-              <div class="chat-columns">
-                <BranchContextPanel class="chat" />
-                <BranchContextPanel
-                  v-for="id in layout.chatColumns"
-                  v-show="!pixie.visible"
-                  :key="id"
-                  :node-id="id"
-                  class="chat"
+  <ResizablePanelGroup id="pix-sessions" direction="horizontal" as-child
+    ><div
+      ref="shell"
+      style="overflow: clip"
+      class="shell"
+      :data-mode="layout.mode"
+      :class="{ 'panels-ready': layout.panelsSettled }"
+    >
+      <PixieSessionPanel
+        v-if="pixie.visible"
+        class="pixie-session-sidebar"
+        :resize="sessionResize"
+        @rename-conversation="(path, current) => emit('renameConversation', path, current)"
+        @remove-conversation="emit('removeConversation', $event)"
+      />
+      <ResizablePanel class="canvas-region" :min-size="0" :order="2" :style="{ flexGrow: 1 }"
+        ><ResizablePanelGroup id="pix-navigation" direction="horizontal">
+          <Transition name="navigator" :css="layout.panelsSettled && !pixie.visible"
+            ><PixelPanel id="navigator-panel" :resize="navigatorResize">
+              <div
+                id="navigator-panel"
+                ref="navigatorElement"
+                v-show="!navigatorCollapsed"
+                class="navigator-container"
+                :data-state="navigatorCollapsed ? 'collapsed' : 'expanded'"
+                :class="{ floating: !layout.layout.navigatorPinned }"
+                :style="{ width: `${navigatorWidth}px`, '--navigator-width': `${navigatorWidth}px` }"
+                :inert="navigatorCollapsed"
+                @mouseenter="navigatorHover(true)"
+                @mouseleave="navigatorHover(false)"
+                @focusin="cancelNavigatorHide"
+                @focusout="nextTick(scheduleNavigatorHide)"
+              >
+                <KeepAlive>
+                  <SessionNavigator
+                    v-if="!pixie.visible"
+                    class="navigator"
+                    @menu-open-change="navigatorMenuChanged"
+                    @pick-project="$emit('pickProject')"
+                    @activate-project="emit('activateProject', $event)"
+                    @create-project-session="emit('createProjectSession', $event)"
+                    @open-project-session="openProjectSession"
+                    @rename="renameSession"
+                    @remove-project-session="removeProjectSession"
+                    @forget-project="emit('forgetProject', $event)"
+                  />
+                </KeepAlive>
+                <PanelResizeHandle
+                  class="navigator-resize"
+                  :resize="navigatorResize"
+                  v-if="!pixie.visible"
+                  :label="t('titlebar.resizeNavigator')"
                 />
-              </div>
-            </SplitterPanel>
-          </SplitterGroup>
-        </SplitterPanel>
-        <SplitterResizeHandle
-          class="resize-handle"
-          :class="{ 'is-hidden': layout.layout.collapsed.content }"
-          @keydown.capture="splitKeyboardResize('content', $event)"
-        />
+              </div> </PixelPanel></Transition
+          ><ResizablePanel :min-size="0" :order="2" class="min-w-0" :style="{ flexGrow: 1 }">
+            <!-- Render pixel widths directly: the splitter's rounded flex ratios and
+           handle space otherwise change right-panel widths when the group resizes. -->
+            <ResizablePanelGroup
+              ref="workbenchGroup"
+              id="pix-workbench"
+              direction="horizontal"
+              class="workbench-splitter"
+            >
+              <ResizablePanel
+                id="primary-panels"
+                :class="{ 'pixie-work-area': pixie.visible }"
+                :style="{ flexGrow: 1 }"
+                :order="1"
+              >
+                <ResizablePanelGroup id="pix-conversation" direction="horizontal"
+                  ><PixieChatPanel
+                    :default-width="pixieChatDefaultWidth"
+                    :min-width="pixieChatMinWidth"
+                    :max-width="pixieChatMaxWidth"
+                    :resizable="layout.pixiePreviewOpen"
+                    @open-delegation="emit('openDelegation', $event)" />
+                  <ResizablePanel :min-size="0" :order="2" class="min-w-0" :style="{ flexGrow: 1 }">
+                    <!-- Keep a measured graph surface available to canvas tools while the preview is hidden. -->
+                    <ResizablePanelGroup
+                      id="pix-primary"
+                      ref="primaryGroup"
+                      direction="horizontal"
+                      class="workbench-splitter canvas-panels"
+                      :class="{ 'pixie-preview-hidden': pixiePreviewHidden }"
+                      :style="pixiePreviewHidden ? { width: `${pixiePreviewWidth}px` } : undefined"
+                      :inert="pixiePreviewHidden"
+                    >
+                      <ResizablePanel
+                        id="graph-panel"
+                        :class="{ 'pixie-canvas-preview': pixie.visible }"
+                        :style="{ flexGrow: 1 }"
+                        :data-pixie-preview="pixie.visible && layout.pixiePreviewOpen ? '' : undefined"
+                        :order="2"
+                        :min-size="GRAPH_MIN_PERCENT"
+                      >
+                        <div v-if="pixie.visible && layout.pixiePreviewOpen" class="panel-header pixie-canvas-header">
+                          <strong>{{ t("pixie.canvasPreview") }}</strong>
+                          <ActionHint v-if="session.current" :label="t('pixie.expandCanvas')"
+                            ><Button
+                              data-action="pixie-expand-canvas"
+                              variant="ghost"
+                              size="icon"
+                              @click="pixie.hide()"
+                            >
+                              <Maximize2 data-icon="inline-start" aria-hidden="true" /> </Button
+                          ></ActionHint>
+                          <ActionHint :label="t('pixie.closeCanvasPreview')"
+                            ><Button
+                              data-action="pixie-close-canvas-preview"
+                              variant="ghost"
+                              size="icon"
+                              @click="layout.setPixiePreviewOpen(false)"
+                            >
+                              <X data-icon="inline-start" aria-hidden="true" /> </Button
+                          ></ActionHint>
+                        </div>
+                        <WelcomeScreen
+                          v-if="!workspace.project && !pixie.visible"
+                          @open-project="$emit('pickProject')"
+                        />
+                        <Empty
+                          v-if="!workspace.project && pixie.visible && layout.pixiePreviewOpen"
+                          class="pixie-canvas-empty flex-1"
+                          variant="plain"
+                          role="status"
+                          ><EmptyDescription>{{ t("pixie.canvasPreviewEmpty") }}</EmptyDescription></Empty
+                        >
+                        <GraphPanel v-show="workspace.project" class="graph" @new-session="$emit('newSession')" />
+                      </ResizablePanel>
+                      <ResizableHandle
+                        class="resize-handle"
+                        :class="{ 'is-hidden': pixie.visible || layout.chatCollapsed }"
+                        :inert="pixie.visible || layout.chatCollapsed"
+                        :aria-label="t('titlebar.resizeChatSplit')"
+                        :aria-description="t('titlebar.resetChatSplit')"
+                        @pointerdown="splitGestureDown"
+                        @pointermove="splitGestureMove"
+                        @pointerup="splitGestureUp"
+                        @pointercancel="splitGestureUp"
+                        @dblclick="resetChatSplit"
+                        @keydown.capture="splitKeyboardResize('chat', $event)"
+                      />
 
-        <SplitterPanel
-          id="content-panel"
-          ref="contentPanel"
-          :style="contentPanelStyle"
-          :inert="layout.layout.collapsed.content"
-          :order="2"
-          collapsible
-          :collapsed-size="0"
-          size-unit="px"
-          :default-size="layout.layout.widths.content"
-          :min-size="toolMinWidth"
-          :max-size="toolMaxWidth"
-          @resize="resized('content', $event)"
-          @collapse="contentGlide.collapsed"
-          @expand="contentGlide.expanded"
-        >
-          <ToolPanel class="content" />
-        </SplitterPanel>
-      </SplitterGroup>
-    </div>
-  </div>
+                      <ResizablePanel
+                        id="chat-panel"
+                        ref="chatPanel"
+                        :style="chatPanelStyle"
+                        :class="{ 'branch-overlay': pixie.visible }"
+                        :data-open="!layout.chatCollapsed"
+                        :inert="layout.chatCollapsed"
+                        :order="3"
+                        collapsible
+                        :collapsed-size="0"
+                        size-unit="px"
+                        :default-size="layout.layout.collapsed.chat || pixie.visible ? 0 : chatWidth"
+                        :min-size="Math.min(CHAT_MIN_WIDTH, chatCapacity)"
+                        @resize="resized('chat', $event)"
+                        @collapse="chatGlide.collapsed"
+                        @expand="chatGlide.expanded"
+                      >
+                        <div ref="columns" class="flex h-full min-w-0 flex-col">
+                          <ToggleGroup
+                            v-if="compactChat"
+                            type="single"
+                            orientation="horizontal"
+                            variant="outline"
+                            size="sm"
+                            class="w-full shrink-0 p-1"
+                            data-chat-switcher
+                            :aria-label="t('branch.conversation')"
+                            :model-value="layout.activeChatColumn ?? 0"
+                            @update:model-value="selectColumn"
+                          >
+                            <ToggleGroupItem class="min-w-0 flex-1" :value="0">{{
+                              t("branch.currentColumn")
+                            }}</ToggleGroupItem>
+                            <ToggleGroupItem
+                              v-for="(id, index) in layout.chatColumns"
+                              :key="id"
+                              class="min-w-0 flex-1"
+                              :value="id"
+                              :aria-description="session.nodeFor(id)?.title"
+                            >
+                              {{ t("branch.pinnedColumn", { n: index + 1 }) }}
+                            </ToggleGroupItem>
+                          </ToggleGroup>
+                          <div class="chat-columns" :class="{ 'is-compact': compactChat }">
+                            <BranchContextPanel
+                              class="chat"
+                              v-show="!compactChat || layout.activeChatColumn === null"
+                              @focusin="layout.activeChatColumn = null"
+                            />
+                            <BranchContextPanel
+                              v-for="id in layout.chatColumns"
+                              v-show="!pixie.visible && (!compactChat || layout.activeChatColumn === id)"
+                              @focusin="layout.activeChatColumn = id"
+                              :key="id"
+                              :node-id="id"
+                              class="chat"
+                            />
+                          </div>
+                        </div>
+                      </ResizablePanel> </ResizablePanelGroup></ResizablePanel
+                ></ResizablePanelGroup>
+              </ResizablePanel>
+              <ResizableHandle
+                class="resize-handle"
+                :class="{ 'is-hidden': layout.layout.collapsed.content }"
+                @keydown.capture="splitKeyboardResize('content', $event)"
+              />
+
+              <ResizablePanel
+                id="content-panel"
+                ref="contentPanel"
+                :style="contentPanelStyle"
+                :inert="layout.layout.collapsed.content"
+                :order="2"
+                collapsible
+                :collapsed-size="0"
+                size-unit="px"
+                :default-size="toolsOpen ? toolWidth : 0"
+                :min-size="toolMinWidth"
+                :max-size="toolMaxWidth"
+                @resize="resized('content', $event)"
+                @collapse="contentGlide.collapsed"
+                @expand="contentGlide.expanded"
+              >
+                <ToolPanel class="content" />
+              </ResizablePanel> </ResizablePanelGroup></ResizablePanel></ResizablePanelGroup
+      ></ResizablePanel></div
+  ></ResizablePanelGroup>
 </template>
 
 <style scoped>
@@ -742,16 +803,11 @@ watch(
 .shell {
   display: flex;
   position: relative;
-  overflow: clip;
   background: var(--surface);
 }
 .canvas-region {
   position: relative;
   display: flex;
-  flex: 1;
-  min-width: 0;
-}
-.canvas-region > .workbench-splitter {
   flex: 1;
   min-width: 0;
 }
@@ -765,11 +821,7 @@ watch(
   display: flex;
   position: relative;
 }
-.pixie-work-area > .canvas-panels {
-  flex: 1;
-  min-width: 0;
-}
-.pixie-work-area > .pixie-preview-hidden {
+.pixie-work-area .pixie-preview-hidden {
   position: absolute;
   inset: var(--panel-header-height) 0 0 auto;
   height: auto;
@@ -791,7 +843,7 @@ watch(
   color: var(--muted);
   font-weight: 600;
 }
-.pixie-canvas-preview > :deep(:is(.graph, .welcome)) {
+.pixie-canvas-preview > :deep(:is(.graph, [data-welcome])) {
   flex: 1 1 0;
   min-height: 0;
 }
@@ -814,7 +866,7 @@ watch(
   max-width: 420px;
   background: var(--surface);
   border-left: 1px solid var(--border);
-  box-shadow: -8px 0 24px #0002;
+  box-shadow: var(--shadow);
   opacity: 1;
 }
 .shell #chat-panel.branch-overlay[data-open="false"] {
@@ -831,15 +883,7 @@ watch(
   position: absolute;
   inset: 0 auto 0 0;
   z-index: 30;
-  box-shadow: 8px 0 24px #0002;
-}
-.navigator-container > .navigator-resize {
-  position: absolute;
-  top: 0;
-  right: -1px;
-  bottom: 0;
-  width: 1px;
-  touch-action: none;
+  box-shadow: var(--shadow);
 }
 .navigator-enter-active,
 .navigator-leave-active {
@@ -883,12 +927,10 @@ watch(
 .shell:has([data-resize-handle-active="pointer"], [data-resize-handle]:focus-visible) #content-panel {
   transition: none;
 }
-/* The chat slot holds the selection-following column plus up to two pinned
-   columns; equal widths, no per-column resize. */
+/* Switching columns keeps the hidden editors and their drafts mounted. */
 .chat-columns {
   display: flex;
-  width: 100%;
-  height: 100%;
+  flex: 1;
   min-width: 0;
   min-height: 0;
 }
@@ -896,7 +938,7 @@ watch(
   flex: 1 1 0;
   min-width: 0;
 }
-.chat-columns > .chat + .chat {
+.chat-columns:not(.is-compact) > .chat + .chat {
   border-left: 1px solid var(--border);
 }
 </style>

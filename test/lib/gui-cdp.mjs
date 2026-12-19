@@ -69,6 +69,20 @@ export class Cdp extends EventEmitter {
     return result.result?.value;
   }
 
+  // Floating menus are mounted before their positioning and entry animation finish.
+  async hitPoint(selector) {
+    return this.evaluate(`(() => {
+      const item = document.querySelector(${JSON.stringify(selector)});
+      if (!item || item.matches(':disabled, [aria-disabled=true]')) throw new Error('Target unavailable: ' + ${JSON.stringify(selector)});
+      const rect = item.getBoundingClientRect();
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      if (!rect.width || !rect.height || !item.contains(document.elementFromPoint(x,y)) ||
+          item.closest('[role=menu]')?.getAnimations().some(a => a.pending || a.playState === 'running'))
+        throw new Error('Target not ready: ' + ${JSON.stringify(selector)});
+      return { x, y };
+    })()`);
+  }
+
   async screenshot(path) {
     const { data } = await this.send("Page.captureScreenshot", { format: "png" });
     writeFileSync(path, Buffer.from(data, "base64"));

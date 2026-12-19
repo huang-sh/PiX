@@ -16,7 +16,7 @@ const label = computed(() => t(props.status === "excluded" ? "branch.contextExcl
     :data-context-status="status"
     role="img"
     tabindex="0"
-    :title="label"
+    data-hint-label
     :aria-label="label"
   >
     <CircleMinus v-if="status === 'excluded'" :size="13" aria-hidden="true" />

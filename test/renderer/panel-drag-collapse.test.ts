@@ -60,7 +60,7 @@ describe.each([
     // collapse can land.
     layout.layout.collapsed.chat = false;
     layout.layout.collapsed.content = false;
-    // SplitterPanel stubs declare the reka events and carry collapse/expand/
+    // ResizablePanel stubs declare the reka events and carry collapse/expand/
     // resize for store-driven syncs; the group stub mirrors reka's real DOM
     // contract (id becomes data-panel-group-id, never an id attribute).
     wrapper = mount(Workbench, {
@@ -68,13 +68,13 @@ describe.each([
       global: {
         plugins: [pinia, i18n],
         stubs: {
-          SplitterGroup: { props: ["id"], template: '<div :data-panel-group-id="id"><slot /></div>' },
-          SplitterPanel: {
+          ResizablePanelGroup: { props: ["id"], template: '<div :data-panel-group-id="id"><slot /></div>' },
+          ResizablePanel: {
             emits: ["collapse", "expand", "resize"],
             template: "<div><slot /></div>",
             methods: { collapse() {}, expand() {}, resize() {} },
           },
-          SplitterResizeHandle: { template: "<div />" },
+          ResizableHandle: { template: "<div />" },
           GraphPanel: true,
           ToolPanel: true,
           BranchContextPanel: true,
@@ -89,15 +89,20 @@ describe.each([
     return wrapper!.findComponent(`#${elementId}`);
   }
 
+  function activateHandle(input: "pointer" | "keyboard") {
+    const group = panel === "chat" ? "pix-primary" : "pix-workbench";
+    const handle = wrapper!.get(`[data-panel-group-id="${group}"] > .resize-handle`);
+    handle.element.setAttribute("data-resize-handle-active", input);
+    return handle;
+  }
+
   const panelElement = () => wrapper!.find(`#${elementId}`).element as HTMLElement;
 
   it("animates a collapse that lands mid-drag and clears the style afterwards", async () => {
     await mountWorkbench();
     vi.useFakeTimers();
     // Simulate an active handle drag, like reka marks it while the pointer is down.
-    document
-      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
-      .setAttribute("data-resize-handle-active", "pointer");
+    activateHandle("pointer");
     const layout = useLayoutStore();
 
     panelComponent().vm.$emit("collapse");
@@ -116,20 +121,23 @@ describe.each([
     await mountWorkbench();
     const layout = useLayoutStore();
 
+    await layout.setCollapsed(panel, true);
     panelComponent().vm.$emit("collapse");
     await nextTick();
 
-    expect(layout.layout.collapsed[panel]).toBe(true);
+    expect(panelElement().style.flexBasis).toBe("0px");
     expect(panelElement().style.transition).toBe("");
   });
 
   it("does not treat a focused keyboard handle as a pointer drag", async () => {
     await mountWorkbench();
-    document
-      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
-      .setAttribute("data-resize-handle-active", "keyboard");
+    const handle = activateHandle("keyboard");
+    // Focus alone is not a resize. Reka emits collapse during the key event.
     panelComponent().vm.$emit("collapse");
     await nextTick();
+    expect(useLayoutStore().layout.collapsed[panel]).toBe(false);
+    handle.element.addEventListener("keydown", () => panelComponent().vm.$emit("collapse"), { once: true });
+    await handle.trigger("keydown", { key: "End" });
     expect(useLayoutStore().layout.collapsed[panel]).toBe(true);
     expect(panelElement().style.transition).toBe("");
   });
@@ -137,9 +145,7 @@ describe.each([
   it("a reverse drag landing in the arm window disarms the glide immediately", async () => {
     await mountWorkbench();
     vi.useFakeTimers();
-    document
-      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
-      .setAttribute("data-resize-handle-active", "pointer");
+    activateHandle("pointer");
     const layout = useLayoutStore();
 
     panelComponent().vm.$emit("collapse");
@@ -155,9 +161,7 @@ describe.each([
   it("re-arming on repeated crossings reschedules instead of stacking timers", async () => {
     await mountWorkbench();
     vi.useFakeTimers();
-    document
-      .querySelector('[data-panel-group-id="pix-primary"] .resize-handle')!
-      .setAttribute("data-resize-handle-active", "pointer");
+    activateHandle("pointer");
     const layout = useLayoutStore();
 
     panelComponent().vm.$emit("collapse");
@@ -257,6 +261,34 @@ describe("Canvas keyboard resizing with real Reka splitters", () => {
       expect(saves.at(-1)?.[1]).toMatchObject({ layout: { widths: { [panel]: layout.layout.widths[panel] } } });
     },
   );
+
+  it("does not persist tools shrinking to fit the workbench", async () => {
+    const layout = await mountRealSplitters();
+    const before = layout.layout.widths.content;
+    wrapper!.findComponent("#content-panel").vm.$emit("resize", 240);
+    await nextTick();
+    expect(layout.layout.widths.content).toBe(before);
+    expect(wrapper!.get<HTMLElement>("#content-panel").element.style.flexBasis).toBe(`${before}px`);
+    await layout.setCollapsed("content", true);
+    wrapper!.findComponent("#content-panel").vm.$emit("expand");
+    await nextTick();
+    expect(layout.layout.collapsed.content).toBe(true);
+  });
+
+  it("keeps automatic chat constraints out of the pinned width preference", async () => {
+    const layout = await mountRealSplitters();
+    const before = layout.layout.widths.chat;
+    await layout.openChatColumn("turn:pinned");
+    const pinned = layout.layout.widths.chat;
+    const chat = wrapper!.findComponent("#chat-panel");
+    chat.vm.$emit("resize", 374);
+    chat.vm.$emit("collapse");
+    await nextTick();
+    expect(layout.layout.widths.chat).toBe(pinned);
+    expect(layout.layout.collapsed.chat).toBe(false);
+    layout.closeChatColumn("turn:pinned");
+    expect(layout.layout.widths.chat).toBe(before);
+  });
 
   it("preserves the preferred tools width on automatic or focus-only resizes in Pixie", async () => {
     const layout = await mountRealSplitters();

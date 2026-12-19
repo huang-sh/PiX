@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { PopoverContent, PopoverRoot } from "reka-ui";
+import { Command, CommandGroup, CommandItem, CommandList, CommandEmpty } from "@/components/ui/command";
+import { Badge } from "@/components/ui/badge";
+
+import { PopoverContent, Popover } from "@/components/ui/popover";
 import { ref, watch } from "vue";
 import type { RuntimeCommand } from "../../shared/types";
 
 const props = defineProps<{
+  listId: string;
   commands: RuntimeCommand[];
   activeIndex: number;
   anchor: HTMLElement | null;
@@ -39,62 +43,70 @@ function badge(command: RuntimeCommand) {
 </script>
 
 <template>
-  <PopoverRoot v-if="anchor" :open="true">
-    <Teleport to="body">
-      <PopoverContent
-        as-child
-        id="slash-menu-listbox"
-        :reference="anchor"
-        side="top"
-        align="start"
-        :side-offset="6"
-        :collision-padding="8"
-        update-position-strategy="always"
-        role="listbox"
-        :aria-label="label"
-        @open-auto-focus.prevent
-        @close-auto-focus.prevent
-        @interact-outside.prevent
-        @mousedown.prevent
-      >
-        <div class="slash-menu">
-          <div ref="scrollEl" class="slash-menu-scroll">
-            <button
-              v-for="(command, index) in commands"
-              :id="`slash-option-${index}`"
-              :key="`${command.source}:${command.name}`"
-              type="button"
-              role="option"
-              class="menu-item slash-item"
-              :data-index="index"
-              :data-highlighted="index === activeIndex ? '' : undefined"
-              :aria-selected="index === activeIndex"
-              @mousemove="emit('hover', index)"
-              @click="emit('select', index)"
+  <Popover v-if="anchor" :open="true">
+    <PopoverContent
+      as-child
+      :reference="anchor"
+      side="top"
+      align="start"
+      :side-offset="6"
+      :collision-padding="8"
+      update-position-strategy="always"
+      role="presentation"
+      @open-auto-focus.prevent
+      @close-auto-focus.prevent
+      @interact-outside.prevent
+      @mousedown.prevent
+    >
+      <div class="slash-menu" ref="scrollEl">
+        <Command
+          :model-value="activeIndex"
+          :highlight-on-hover="false"
+          keep-focus-on-value-change
+          class="h-auto min-h-0 p-0"
+        >
+          <CommandList :id="listId" tabindex="-1" :aria-label="label" class="slash-menu-scroll">
+            <CommandGroup v-if="commands.length" class="p-0"
+              ><CommandItem
+                as-child
+                :value="index"
+                v-for="(command, index) in commands"
+                :id="`${listId}-${index}`"
+                :key="`${command.source}:${command.name}`"
+                class="slash-item"
+                :data-index="index"
+                @mousemove="emit('hover', index)"
+                @select.prevent="emit('select', index)"
+              >
+                <div tabindex="-1">
+                  <span class="slash-name truncate text-foreground">/{{ command.name }}</span>
+                  <span class="slash-desc min-w-0 flex-1 truncate text-left text-muted-foreground">{{
+                    describe(command)
+                  }}</span>
+                  <span v-if="command.argumentHint" class="slash-hint max-w-1/3 truncate text-muted-foreground">{{
+                    command.argumentHint
+                  }}</span>
+                  <Badge v-if="badge(command)" variant="outline" class="uppercase">{{ badge(command) }}</Badge>
+                </div></CommandItem
+              ></CommandGroup
             >
-              <span class="slash-name">/{{ command.name }}</span>
-              <span class="slash-desc">{{ describe(command) }}</span>
-              <span v-if="command.argumentHint" class="slash-hint">{{ command.argumentHint }}</span>
-              <span v-if="badge(command)" class="slash-badge">{{ badge(command) }}</span>
-            </button>
-            <p v-if="!commands.length" class="slash-empty">{{ emptyLabel }}</p>
-          </div>
-        </div>
-      </PopoverContent>
-    </Teleport>
-  </PopoverRoot>
+            <CommandEmpty v-if="!commands.length" class="py-2 text-muted-foreground">{{ emptyLabel }}</CommandEmpty>
+          </CommandList></Command
+        >
+      </div>
+    </PopoverContent>
+  </Popover>
 </template>
 
 <style scoped>
 .slash-menu {
-  z-index: 140;
   display: flex;
   flex-direction: column;
   width: min(clamp(240px, var(--reka-popover-trigger-width), 460px), var(--reka-popover-content-available-width));
   max-height: min(280px, var(--reka-popover-content-available-height));
   padding: 5px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--corner-lg);
   background: var(--surface);
   box-shadow: var(--shadow);
   animation: menu-in 130ms ease-out;
@@ -106,42 +118,16 @@ function badge(command: RuntimeCommand) {
   gap: 1px;
   overflow: auto;
 }
+.slash-item[aria-selected="true"] {
+  background: var(--accent-soft);
+}
 .slash-item {
   flex-shrink: 0;
   justify-content: flex-start;
   gap: 8px;
 }
-.slash-name {
-  color: var(--text);
-  white-space: nowrap;
-}
-.slash-desc {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--font-size-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.slash-desc,
 .slash-hint {
-  color: var(--faint);
   font-size: var(--font-size-caption);
-  white-space: nowrap;
-}
-.slash-badge {
-  padding: 1px 5px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  color: var(--faint);
-  font-size: var(--font-size-caption);
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.slash-empty {
-  padding: 8px 9px;
-  margin: 0;
-  color: var(--faint);
-  font-size: var(--font-size-small);
 }
 </style>

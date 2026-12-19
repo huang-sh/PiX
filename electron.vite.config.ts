@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { isAbsolute, resolve } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "electron-vite";
 
@@ -40,7 +41,11 @@ export default defineConfig({
   renderer: {
     root: resolve("src/renderer"),
     publicDir: resolve("resources"),
-    plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === "webview" } } })],
+    plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === "webview" } } }), tailwindcss()],
+    resolve: {
+      // Resolves "@/..." for renderer imports; tsconfig.json and tsconfig.app.json declare it.
+      alias: { "@": resolve("src/renderer") },
+    },
     build: {
       rollupOptions: { input: resolve("src/renderer/index.html") },
     },

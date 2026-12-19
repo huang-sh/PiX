@@ -25,7 +25,7 @@ const label = computed(() => t(props.running ? "branch.toolElapsed" : "branch.to
 </script>
 
 <template>
-  <span v-if="duration" class="tool-duration" :title="label" :aria-label="label">{{ duration }}</span>
+  <span v-if="duration" class="tool-duration" data-hint-label :aria-label="label">{{ duration }}</span>
 </template>
 
 <style scoped>

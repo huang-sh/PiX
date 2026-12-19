@@ -188,18 +188,18 @@ describe("PromptNode branch action", () => {
       global: { plugins: [i18n], stubs: { Handle: true, Teleport: true, MarkdownRenderer: true } },
     });
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(`${branch} · ${commit.slice(0, 7)}`);
-    expect(wrapper.get('[data-node-info="branch"]').attributes("title")).toContain(commit);
+    expect(wrapper.get('[data-node-info="branch"]').attributes("aria-description")).toContain(commit);
     useSettingsStore().settings!.app.nodeCardShowCommit = false;
     await flushPromises();
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(branch);
     expect(wrapper.find(".node-git-commit").exists()).toBe(false);
-    expect(wrapper.get('[data-node-info="branch"]').attributes("title")).toContain(commit);
+    expect(wrapper.get('[data-node-info="branch"]').attributes("aria-description")).toContain(commit);
     useSettingsStore().settings!.app.nodeCardShowCommit = true;
     await flushPromises();
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(`${branch} · ${commit.slice(0, 7)}`);
     await wrapper.setProps({ data: { ...data, node: { ...data.node, gitBranch: branch } } });
     expect(wrapper.get('[data-node-info="branch"]').text()).toBe(branch);
-    expect(wrapper.get('[data-node-info="branch"]').attributes("title")).toContain(branch);
+    expect(wrapper.get('[data-node-info="branch"]').attributes("aria-description")).toContain(branch);
     await wrapper.setProps({ data: { ...data, node: { ...data.node } } });
     expect(wrapper.find('[data-node-info="branch"]').exists()).toBe(false);
     wrapper.unmount();
@@ -253,11 +253,11 @@ describe("PromptNode branch action", () => {
     expect(wrapper.get(".prompt-node").classes()).not.toContain("selected");
 
     expect(add.attributes("aria-disabled")).toBe("true");
-    expect(add.attributes("title")).toBe("等待完成或先停止当前任务");
+    expect(add.attributes("aria-description")).toBe("等待完成或先停止当前任务");
     expect(wrapper.get(".node-context-value").text()).toContain("32%128K");
     expect(wrapper.get(".node-model-value").text()).toContain("OpenAI / GPT-5.4");
     expect(wrapper.get(".node-thinking-value").text()).toContain("high");
-    expect(wrapper.find(".node-footer button").exists()).toBe(false);
+    expect(wrapper.get(".node-footer").element.tagName).toBe("BUTTON");
     expect(wrapper.find(".node-footer select").exists()).toBe(false);
     await add.trigger("click");
     await wrapper.get('[data-direction="up"]').trigger("click");
@@ -391,9 +391,9 @@ describe("PromptNode branch action", () => {
       attachTo: document.body,
     });
     expect(menu.get(".composer-settings").element.parentElement).toBe(menu.get(".prompt-composer > footer").element);
-    expect(menu.get(".composer-submit").text()).toBe("");
-    expect(menu.get(".node-model-select").attributes("disabled")).toBeUndefined();
-    await menu.get(".node-model-select").trigger("click");
+    expect(menu.get("[data-action=composer-submit]").text()).toBe("");
+    expect(menu.get('[data-composer-menu-trigger="model"]').attributes("disabled")).toBeUndefined();
+    await menu.get('[data-composer-menu-trigger="model"]').trigger("click");
     await flushPromises();
 
     expect([...document.querySelectorAll("[data-model-provider]")].map((item) => item.textContent)).toEqual([
@@ -409,7 +409,7 @@ describe("PromptNode branch action", () => {
     (document.querySelector('[data-model-id="gpt-5.4-mini"]') as HTMLElement).click();
     await flushPromises();
     expect(onModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "openai", id: "gpt-5.4-mini" }));
-    await menu.get('button[aria-label="Draft thinking level"]').trigger("click");
+    await menu.get('button[data-composer-menu-trigger="thinking"]').trigger("click");
     await flushPromises();
     expect(
       [...document.querySelectorAll("[data-thinking-level]")].map((item) => item.getAttribute("data-thinking-level")),

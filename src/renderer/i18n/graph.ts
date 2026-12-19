@@ -105,6 +105,9 @@ export const en = {
   },
   draft: {
     title: "Draft",
+    modelMenu: "Draft model",
+    thinkingMenu: "Draft thinking level",
+    personaMenu: "Draft persona",
     worktree: "New Git worktree",
     branch: "Branch",
     worktreeOptions: "Branch settings",
@@ -161,6 +164,9 @@ export const en = {
     personaNone: "No agent prompts — create them in Settings → Agent",
   },
   branch: {
+    conversation: "Conversation",
+    currentColumn: "Current",
+    pinnedColumn: "Pinned {n}",
     noNodeSelected: "No graph node selected",
     worked: "Worked {duration} · 1 step | Worked {duration} · {n} steps",
     thinking: "Thinking",
@@ -303,6 +309,9 @@ export const zhCN: typeof en = {
   },
   draft: {
     title: "草稿",
+    modelMenu: "草稿模型",
+    thinkingMenu: "草稿思考级别",
+    personaMenu: "草稿人设",
     worktree: "新建 Git worktree",
     branch: "分支",
     worktreeOptions: "分支设置",
@@ -359,6 +368,9 @@ export const zhCN: typeof en = {
     personaNone: "还没有 Agent 提示词——去 设置 → Agent 创建",
   },
   branch: {
+    conversation: "对话",
+    currentColumn: "当前",
+    pinnedColumn: "固定 {n}",
     noNodeSelected: "未选中图节点",
     worked: "耗时 {duration} · {n} 步",
     thinking: "思考",
