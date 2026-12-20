@@ -23,6 +23,7 @@ import {
   type PixieTaskHost,
   type PixieTaskSource,
 } from "../src/core/pixie/pixie-tasks.js";
+import { setDebugLogEnabled } from "../src/core/debug-log.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import {
   canonicalPath,
@@ -1967,6 +1968,18 @@ test("an unresolved model after session replacement is resolved to the default b
     () => {},
     () => ({ defaultModel: "faux/lifecycle-test" }),
   );
+  // Turn timing logs are asynchronous and can race removal of this short-lived profile on Windows.
+  setDebugLogEnabled(false);
+  t.after(async () => {
+    try {
+      await runtime.close();
+    } finally {
+      setDebugLogEnabled(true);
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   let finish: (value: SessionSnapshot) => void;
   t.mock.method(
     runtime as any,
@@ -2027,11 +2040,6 @@ test("an unresolved model after session replacement is resolved to the default b
     "exactly the caller's model is set",
   );
   assert.ok(prompt > setModel);
-
-  await runtime.close();
-  if (previous === undefined) delete process.env.PIX_HOME;
-  else process.env.PIX_HOME = previous;
-  rmSync(dir, { recursive: true, force: true });
 });
 
 test(
