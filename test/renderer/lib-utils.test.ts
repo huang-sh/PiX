@@ -5,7 +5,7 @@ import { cn } from "../../src/renderer/lib/utils";
 // caller's class through this `cn`. The base table knows Tailwind's own scales
 // but not PiX's, so these cases are the ones that silently shipped two classes
 // and let stylesheet order decide:
-//   - `h-control` / `h-control-sm`, PiX's 36px and 32px control heights.
+//   - PiX's small, default and large control heights.
 //   - `z-<token>`, the overlay ladder declared as `--z-index-*`.
 describe("cn merge table", () => {
   it("keeps standard Tailwind conflicts working", () => {
@@ -20,6 +20,8 @@ describe("cn merge table", () => {
     expect(cn("h-control", "h-9")).toBe("h-9");
     expect(cn("h-9", "h-control")).toBe("h-control");
     expect(cn("h-control", "h-control-sm")).toBe("h-control-sm");
+    expect(cn("h-control-sm", "h-control-lg")).toBe("h-control-lg");
+    expect(cn("h-control-lg", "h-control")).toBe("h-control");
     expect(cn("h-control", "h-[40px]")).toBe("h-[40px]");
     expect(cn("size-control-sm", "size-control")).toBe("size-control");
   });

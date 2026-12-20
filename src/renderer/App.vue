@@ -327,7 +327,7 @@ function keydown(event: KeyboardEvent) {
         void layout.openTool("terminal");
         break;
       case "navigator":
-        if (!pixie.visible) void layout.toggle("navigator");
+        void layout.toggleSessionPanel();
         break;
       case "tools":
         void layout.toggle("content");

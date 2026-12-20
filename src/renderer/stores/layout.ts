@@ -31,6 +31,7 @@ export const useLayoutStore = defineStore("layout", {
     pixiePreviewOpen: false,
     pixiePreviewMinimap: false,
     pixieBranchCollapsed: true,
+    pixieSessionCollapsed: false,
     settingsCategory: "general",
     layout: defaultLayout(),
     contentSection: "home" as ContentSection,
@@ -150,6 +151,10 @@ export const useLayoutStore = defineStore("layout", {
     async setActivityBarPinned(pinned: boolean) {
       this.layout.activityBarPinned = pinned;
       await this.save();
+    },
+    toggleSessionPanel() {
+      if (this.mode === "pixie") this.pixieSessionCollapsed = !this.pixieSessionCollapsed;
+      else return this.toggle("navigator");
     },
     async toggleNavigatorPinned() {
       this.layout.navigatorPinned = !this.layout.navigatorPinned;

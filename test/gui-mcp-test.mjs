@@ -24,6 +24,7 @@ const { child, stop } = launchElectron(root, {
     ELECTRON_RUN_AS_NODE: "",
     ELECTRON_RENDERER_URL: "",
     PIX_HOME: home,
+    PIX_HOST_LINGER_MS: "1000",
     PIX_PROJECT: project,
     PI_OFFLINE: "1",
     ELECTRON_DISABLE_SECURITY_WARNINGS: "true",
@@ -79,6 +80,23 @@ try {
   await until(() => cdp.evaluate("Boolean(document.querySelector('[data-settings-category=mcp]'))"));
   await cdp.evaluate("document.querySelector('[data-settings-category=mcp]').click()");
   await until(() => cdp.evaluate("Boolean(document.querySelector('#mcp-config-text:not(:disabled)'))"));
+  // The built-in driver must be available before any user configuration is saved.
+  assert.equal(await cdp.evaluate("document.querySelector('.mcp-server h3')?.textContent"), "cua-driver");
+  await button(".mcp-server", "Test connection");
+  await until(() => cdp.evaluate("Boolean(document.querySelector('.mcp-server [role=status]'))"));
+  assert.match(
+    await cdp.evaluate("document.querySelector('.mcp-server [role=status]').textContent"),
+    /Connection succeeded/,
+  );
+  await cdp.evaluate("document.querySelector('.mcp-server [data-slot=collapsible-trigger]').click()");
+  await until(() =>
+    cdp.evaluate(
+      "[...document.querySelectorAll('.mcp-server code')].some(tool => tool.textContent === 'get_window_state')",
+    ),
+  );
+  await cdp.evaluate("document.querySelector('.mcp-server').scrollIntoView({block:'start'})");
+  await cdp.screenshot(join(home, "mcp-builtin.png"));
+
   const record = join(home, "mcp-processes.jsonl");
   const config = {
     mcpServers: {
@@ -137,6 +155,7 @@ try {
     JSON.stringify(
       {
         passed: [
+          "built-in cua-driver connection and tool discovery",
           "global save",
           "real stdio probe",
           "tool list",
@@ -145,7 +164,7 @@ try {
           "project override",
           "concurrent edit refusal",
         ],
-        screenshots: [join(home, "mcp-global.png"), join(home, "mcp-project.png")],
+        screenshots: [join(home, "mcp-builtin.png"), join(home, "mcp-global.png"), join(home, "mcp-project.png")],
       },
       null,
       2,

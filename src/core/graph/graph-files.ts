@@ -266,6 +266,7 @@ const canonicalClones = new WeakMap<RawSessionEntry, RawSessionEntry>();
 export class GraphFiles {
   readonly dir: string;
   readonly records = new Map<string, BranchRecord>();
+  readonly pendingOrigins = new Map<string, () => BranchRecord | undefined>();
   leafId: string | null = null;
   hasSavedLeaf = false;
   private locked = false;
@@ -493,7 +494,7 @@ export class GraphFiles {
     if (this.locked) rmSync(join(this.dir, "owner.json"), { force: true });
     this.locked = false;
   }
-  load({ readOnly = false }: { readOnly?: boolean } = {}) {
+  load({ readOnly = false, lazyBranchBytes = Infinity }: { readOnly?: boolean; lazyBranchBytes?: number } = {}) {
     if (readOnly && !existsSync(this.dir)) return;
     if (!readOnly) this.finishDeletion();
     const cursor = join(this.dir, "cursor.json");
@@ -509,39 +510,41 @@ export class GraphFiles {
     }
     this.unavailableBranchMetadata.length = 0;
     const origins = new Set<string>();
-    for (const name of readdirSync(this.dir)) {
+    const files = readdirSync(this.dir);
+    for (const name of files) {
       if (/\.jsonl\.origin\.json(?:\.bak)?$/.test(name)) origins.add(name.replace(/\.bak$/, ""));
       // A source/checkpoint without its origin still represents a branch. It
       // must not disappear from exports just because load cannot identify it.
       if (/^[a-zA-Z0-9-]+\.jsonl(?:\.checkpoint)?$/.test(name) && !/^main-(?:damaged|legacy)-/.test(name))
         origins.add(`${name.replace(/\.checkpoint$/, "")}.origin.json`);
     }
+    // A branch's origin embeds its entire inherited transcript. Budget it
+    // alongside the source before opening either file.
+    let bytes = 0;
+    if (Number.isFinite(lazyBranchBytes)) {
+      for (const name of origins) {
+        for (const file of [name, name.slice(0, -".origin.json".length)]) {
+          try {
+            bytes += statSync(join(this.dir, file)).size;
+          } catch {
+            // The normal reader still handles missing sources and backups.
+          }
+        }
+        if (bytes > lazyBranchBytes) break;
+      }
+    }
     const history = new BranchHistory();
+    this.pendingOrigins.clear();
     for (const name of origins) {
-      let record: BranchRecord;
-      try {
-        record = this.readOrigin(name, readOnly, history);
-      } catch {
-        this.unavailableBranchMetadata.push(name);
-        this.recoveryMessages.push(`Branch metadata unavailable; original session retained: ${name}`);
-        continue;
-      }
-      if (!readOnly && record.status === "prepared" && !existsSync(this.path(record.id))) {
-        const initial = encodeSession({ header: record.header, entries: record.baseline });
-        durableWrite(this.path(record.id), initial);
-        durableWrite(this.checkpointPath(record.id), initial);
-      }
-      const interrupted = !readOnly && (record.status === "prepared" || record.status === "running");
-      if (interrupted) {
-        record.status = "interrupted";
-        record.error = "Execution interrupted; saved input retained. No tools were automatically replayed.";
-      }
-      this.records.set(record.id, record);
-      if (interrupted) this.save(record);
+      if (bytes > lazyBranchBytes)
+        this.pendingOrigins.set(name.slice(0, -".jsonl.origin.json".length), () =>
+          this.loadOrigin(name, readOnly, history),
+        );
+      else this.loadOrigin(name, readOnly, history);
     }
     // Durable intent is written before calling Pi. Keep interrupted input visible
     // after restart, including failures before Pi appended its first user message.
-    for (const name of readdirSync(this.dir).filter((n) => /^request-[a-zA-Z0-9-]+\.json$/.test(n))) {
+    for (const name of files.filter((n) => /^request-[a-zA-Z0-9-]+\.json$/.test(n))) {
       try {
         const input = this.readJson(join(this.dir, name), readOnly);
         const uncommitted =
@@ -559,6 +562,29 @@ export class GraphFiles {
         this.recoveryMessages.push(`Saved input unavailable; original retained: ${name}`);
       }
     }
+  }
+  private loadOrigin(name: string, readOnly: boolean, history: BranchHistory) {
+    let record: BranchRecord;
+    try {
+      record = this.readOrigin(name, readOnly, history);
+    } catch {
+      this.unavailableBranchMetadata.push(name);
+      this.recoveryMessages.push(`Branch metadata unavailable; original session retained: ${name}`);
+      return;
+    }
+    if (!readOnly && record.status === "prepared" && !existsSync(this.path(record.id))) {
+      const initial = encodeSession({ header: record.header, entries: record.baseline });
+      durableWrite(this.path(record.id), initial);
+      durableWrite(this.checkpointPath(record.id), initial);
+    }
+    const interrupted = !readOnly && (record.status === "prepared" || record.status === "running");
+    if (interrupted) {
+      record.status = "interrupted";
+      record.error = "Execution interrupted; saved input retained. No tools were automatically replayed.";
+    }
+    this.records.set(record.id, record);
+    if (interrupted) this.save(record);
+    return record;
   }
   save(record: BranchRecord) {
     this.saveJson(this.origin(record.id), record);

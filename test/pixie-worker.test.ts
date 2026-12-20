@@ -144,6 +144,29 @@ function fixture(
   return { home, agentDir, cwd, rpc, start, state, project, sessionFile };
 }
 
+test("Pixie switches to a large transcript without splitting UTF-8 or losing subsequent replies", async (t) => {
+  const f = fixture(t);
+  const file = f.sessionFile(f.cwd, true);
+  const text = "汉字🌙\u2028\u2029".repeat(100_000);
+  appendFileSync(
+    file,
+    JSON.stringify({
+      type: "custom",
+      customType: "fixture",
+      id: "large",
+      parentId: "user",
+      timestamp: new Date().toISOString(),
+      data: text,
+    }) + "\n",
+  );
+  await f.start();
+  await f.rpc.request({ type: "switch_session", sessionPath: file });
+  const [history, state] = await Promise.all([f.rpc.request({ type: "get_entries" }), f.state()]);
+  const entries = (history as { entries: Array<{ id: string; data?: string }> }).entries;
+  assert.equal(entries.find((entry) => entry.id === "large")?.data, text);
+  assert.equal(state.model.id, "first");
+});
+
 test("concurrent Pixie stops wait for the worker and its pipes to close", async (t) => {
   const f = fixture(t);
   await f.start();

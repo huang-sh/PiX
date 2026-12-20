@@ -6,17 +6,7 @@ import { Empty, EmptyDescription } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import ActionHint from "@/components/ActionHint.vue";
 import PanelResizeHandle from "@/components/PanelResizeHandle.vue";
-import {
-  Archive,
-  ArchiveRestore,
-  ChevronRight,
-  CircleAlert,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Star,
-  TriangleAlert,
-} from "@lucide/vue";
+import { Archive, ArchiveRestore, ChevronRight, CircleAlert, Plus, Star, TriangleAlert } from "@lucide/vue";
 import {
   ContextMenuContent,
   ContextMenuGroup,
@@ -45,7 +35,7 @@ const { t } = useI18n();
 const changing = ref(false);
 const newSessionBusy = computed(() => changing.value || pixie.running);
 const current = computed(() => pixie.snapshot?.session);
-const { width: panelWidth, collapsed, collapse, expand } = props.resize;
+const { width: panelWidth, expandedWidth, collapsed } = props.resize;
 
 const sessions = computed(() => {
   const snapshot = pixie.snapshot;
@@ -166,42 +156,18 @@ function copy(value: string) {
         :aria-description="t('pixie.resizeSessionsHint')"
         data-pixie-session-resize
       />
-      <ActionHint v-if="collapsed" :label="t('pixie.expandSessions')"
-        ><Button
+      <div class="conversation-content" :style="{ width: `${expandedWidth}px` }" :inert="collapsed || undefined">
+        <Button
           type="button"
           variant="outline"
-          size="icon"
-          class="conversation-expand shadow-md"
-          data-action="pixie-expand-sessions"
-          @click="expand"
+          class="new-conversation"
+          data-action="pixie-new-session"
+          :disabled="newSessionBusy"
+          @click="changeSession()"
         >
-          <PanelLeftOpen data-icon="inline-start" aria-hidden="true" /> </Button
-      ></ActionHint>
-      <div v-show="!collapsed" class="conversation-content" :inert="collapsed">
-        <div class="conversation-actions">
-          <Button
-            type="button"
-            variant="outline"
-            class="new-conversation"
-            data-action="pixie-new-session"
-            :disabled="newSessionBusy"
-            @click="changeSession()"
-          >
-            <Plus data-icon="inline-start" aria-hidden="true" />
-            <span class="truncate">{{ t("pixie.newSession") }}</span>
-          </Button>
-          <ActionHint :label="t('pixie.collapseSessions')"
-            ><Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              class="conversation-collapse"
-              data-action="pixie-collapse-sessions"
-              @click="collapse"
-            >
-              <PanelLeftClose data-icon="inline-start" aria-hidden="true" /> </Button
-          ></ActionHint>
-        </div>
+          <Plus data-icon="inline-start" aria-hidden="true" />
+          <span class="truncate">{{ t("pixie.newSession") }}</span>
+        </Button>
         <nav class="conversation-history" data-pixie-sessions aria-labelledby="pixie-conversations-title">
           <h2 id="pixie-conversations-title">{{ t("pixie.history") }}</h2>
           <div class="conversation-list">
@@ -363,45 +329,42 @@ function copy(value: string) {
   position: relative;
   flex: 0 0 auto;
   overflow: visible;
-  background: var(--navigator);
 }
-.pixie-conversations.is-collapsed {
-  background: transparent;
-}
+/* Slide the list as a whole so titles never reflow during a toggle. */
 .conversation-content {
+  position: absolute;
+  inset: 0 0 0 auto;
   display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
   flex-direction: column;
   overflow: hidden;
+  background: var(--navigator);
+  transition:
+    opacity var(--session-fade, 0s),
+    visibility var(--session-fade, 0s);
 }
-.conversation-expand {
-  position: absolute;
-  z-index: 30;
-  top: 8px;
-  left: 8px;
+.conversation-content[inert] {
+  opacity: 0;
+  visibility: hidden;
 }
 .session-resize {
   right: 0;
   z-index: 10;
 }
-/* At zero width the right edge otherwise sits just outside the clipped shell.
-   Keep the handle's full 9px hit target inside the chat without taking layout
-   space; the expand button remains above it at the top of the column. */
+/* Keep the drag target inside chat without drawing a second activity bar border. */
 .pixie-conversations.is-collapsed .session-resize {
-  transform: translateX(6px);
+  right: -9px;
+  width: 9px;
+  background: transparent;
 }
-.conversation-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  padding: 12px 7px 14px;
+.pixie-conversations.is-collapsed .session-resize::after {
+  content: none;
+}
+.pixie-conversations.is-collapsed .session-resize:is(:hover, :focus-visible) {
+  box-shadow: inset 2px 0 var(--accent);
 }
 .new-conversation {
+  margin: 12px 7px 14px;
   justify-content: flex-start;
-  flex: 1;
   min-width: 0;
   gap: 5px;
   padding-inline: 6px;

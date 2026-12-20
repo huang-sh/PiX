@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import ActionHint from "@/components/ActionHint.vue";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
-import { ChevronDown, Folder, MessageSquare, MonitorUp, PanelLeft, PanelRight, Unplug } from "@lucide/vue";
-import { onBeforeUnmount, ref, watch } from "vue";
+import {
+  ChevronDown,
+  Folder,
+  MessageSquare,
+  MonitorUp,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRight,
+  Unplug,
+} from "@lucide/vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +41,12 @@ const settings = useSettingsStore();
 const workspace = useWorkspaceStore();
 const { t } = useI18n();
 const workspaceMenuOpen = ref(false);
+const sessionsCollapsed = computed(() =>
+  layout.mode === "pixie" ? layout.pixieSessionCollapsed : layout.layout.collapsed.navigator,
+);
+const navigatorAction = computed(() =>
+  sessionsCollapsed.value ? "titlebar.expandNavigator" : "titlebar.collapseNavigator",
+);
 let handingOff = false;
 watch(
   workspaceMenuOpen,
@@ -88,6 +103,29 @@ function disconnectRemote() {
       <div class="app-titlebar-side app-titlebar-left">
         <span class="window-controls-spacer left" />
         <span class="app-titlebar-brand"><img :src="logoSrc" alt="" /></span>
+        <Tooltip v-if="layout.screen === 'workbench'"
+          ><TooltipTrigger as-child
+            ><Button
+              :data-action="
+                layout.mode === 'canvas'
+                  ? 'navigator-panel'
+                  : sessionsCollapsed
+                    ? 'pixie-expand-sessions'
+                    : 'pixie-collapse-sessions'
+              "
+              class="ml-1.5"
+              variant="ghost"
+              size="icon"
+              :disabled="!layout.hydrated"
+              :aria-label="t(navigatorAction)"
+              :aria-expanded="!sessionsCollapsed"
+              :aria-controls="layout.mode === 'pixie' ? 'pixie-session-panel' : 'navigator-panel'"
+              @click="layout.toggleSessionPanel()"
+            >
+              <PanelLeftOpen v-if="sessionsCollapsed" data-icon="inline-start" />
+              <PanelLeftClose v-else data-icon="inline-start" /> </Button></TooltipTrigger
+          ><TooltipContent side="bottom">{{ shortcutTitle(navigatorAction, "navigator") }}</TooltipContent></Tooltip
+        >
       </div>
 
       <div class="app-titlebar-workspace">
@@ -172,29 +210,10 @@ function disconnectRemote() {
 
       <div class="app-titlebar-side app-titlebar-right">
         <template v-if="layout.screen === 'workbench'">
-          <Tooltip v-if="layout.mode === 'canvas'"
-            ><TooltipTrigger as-child
-              ><Button
-                data-action="navigator-panel"
-                :class="!layout.layout.collapsed.navigator ? 'active' : ''"
-                variant="ghost"
-                size="icon"
-                :disabled="!layout.hydrated"
-                :aria-label="t('titlebar.toggleNavigator')"
-                :aria-expanded="!layout.layout.collapsed.navigator"
-                aria-controls="navigator-panel"
-                @click="layout.toggle('navigator')"
-              >
-                <PanelLeft data-icon="inline-start" /> </Button></TooltipTrigger
-            ><TooltipContent side="bottom">{{
-              shortcutTitle("titlebar.toggleNavigator", "navigator")
-            }}</TooltipContent></Tooltip
-          >
           <Tooltip v-if="layout.mode === 'canvas' || layout.pixiePreviewOpen"
             ><TooltipTrigger as-child
               ><Button
                 data-action="chat-panel"
-                :class="!layout.chatCollapsed ? 'active' : ''"
                 variant="ghost"
                 size="icon"
                 :aria-label="t('titlebar.toggleBranchContext')"
@@ -208,7 +227,6 @@ function disconnectRemote() {
             ><TooltipTrigger as-child
               ><Button
                 data-action="tool-panel"
-                :class="!layout.layout.collapsed.content ? 'active' : ''"
                 variant="ghost"
                 size="icon"
                 :aria-label="shortcutTitle('titlebar.toggleTools', 'tools')"
@@ -240,7 +258,7 @@ function disconnectRemote() {
 .app-titlebar-right {
   justify-content: flex-end;
 }
-.app-titlebar-side > button.active {
+.app-titlebar-side > button[aria-expanded="true"] {
   background: var(--muted-surface);
   color: var(--text);
 }

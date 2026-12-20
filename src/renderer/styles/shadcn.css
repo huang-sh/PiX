@@ -97,6 +97,7 @@
 
   --spacing-control: var(--control-height);
   --spacing-control-sm: var(--control-height-sm);
+  --spacing-control-lg: var(--control-height-lg);
 }
 
 /* Overlay stacking above the titlebar (z 100), where Tailwind's default `z-50`

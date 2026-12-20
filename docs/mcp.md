@@ -25,7 +25,7 @@ An entry named `cua-driver` in the global or trusted project's `mcp.json` takes 
 
 Overriding the bundled server also hides its built-in skill. Remove the entry to restore both. After either change, send `/reload` in the idle session, then `/mcp` to check its status. The standalone `pix mcp list` command lists only servers defined in configuration files.
 
-When running from source, `npm run dev` prepares the driver automatically. For a manual local build, run `npm run prepare:cua-driver` before `npm run build`.
+Both `npm run dev` and `npm run build` prepare the driver for the local platform automatically. The first run needs network access to download the pinned release and notices unless they are already cached. Server-only builds skip this step.
 
 ## Add a server
 

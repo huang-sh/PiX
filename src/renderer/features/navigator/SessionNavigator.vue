@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { Sidebar, SidebarContent, SidebarHeader, SidebarFooter } from "@/components/ui/sidebar";
+import { Sidebar, SidebarContent, SidebarHeader } from "@/components/ui/sidebar";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
-import { Toggle } from "@/components/ui/toggle";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
@@ -349,12 +348,6 @@ async function revealSession(record: ProjectGroup, path: string) {
         >
       </nav></SidebarContent
     >
-
-    <SidebarFooter class="navigator-footer">
-      <Toggle data-action="navigator-show-archived" class="w-full justify-start" v-model="session.showArchived">
-        <Archive data-icon="inline-start" />{{ t(session.showArchived ? "nav.hideArchived" : "nav.showArchived") }}
-      </Toggle>
-    </SidebarFooter>
   </Sidebar>
 </template>
 
@@ -508,11 +501,5 @@ async function revealSession(record: ProjectGroup, path: string) {
 }
 .session-item.archived strong {
   color: var(--muted);
-}
-.navigator-footer {
-  display: grid;
-  gap: 2px;
-  padding: 8px;
-  border-top: 1px solid var(--border);
 }
 </style>

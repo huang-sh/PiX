@@ -436,12 +436,16 @@ try {
   await checkFloatingTaskList(cdp, await expectPrimaryChat(cdp, 1080, true));
   const sessionActionsFit = await cdp.evaluate(`(() => {
     const add = document.querySelector('[data-action="pixie-new-session"]');
-    const collapse = document.querySelector('[data-action="pixie-collapse-sessions"]');
+    const collapse = document.querySelector('.app-titlebar-left [data-action="pixie-collapse-sessions"]');
+    const panel = document.querySelector('#pixie-session-panel');
     const label = add.querySelector('span');
     return label.scrollWidth <= label.clientWidth + 1
-      && add.getBoundingClientRect().right <= collapse.getBoundingClientRect().left;
+      && collapse?.getAttribute('aria-controls') === panel.id
+      && collapse.getBoundingClientRect().bottom <= add.getBoundingClientRect().top
+      && add.getBoundingClientRect().right <= panel.getBoundingClientRect().right;
   })()`);
-  if (!sessionActionsFit) throw new Error("Pixie new chat label is clipped or overlaps the collapse button");
+  if (!sessionActionsFit)
+    throw new Error("Pixie new chat label is clipped or the session toggle is outside the left title bar");
   await cdp.shot("gui-pixie-workbench-narrow.png");
   await expectPrimaryChat(cdp, 1080, false);
   results.primaryChatNarrow = true;
@@ -818,15 +822,16 @@ try {
         const panel = document.querySelector('#pixie-session-panel').getBoundingClientRect();
         const canvas = document.querySelector('.canvas-region').getBoundingClientRect();
         const shell = document.querySelector('.shell').getBoundingClientRect();
+        const chatLeft = document.querySelector('#pixie-chat-panel').getBoundingClientRect().left;
         const handleElement = document.querySelector('[data-pixie-session-resize]');
         const handle = handleElement.getBoundingClientRect();
         const x = handle.left + handle.width / 2, y = handle.top + handle.height / 2;
         const hit = document.elementFromPoint(x, y);
         return { viewport: innerWidth, panel: panel.width, canvas: canvas.width,
-          shellLeft: shell.left, shellRight: shell.right, handleLeft: handle.left, handleRight: handle.right,
+          chatLeft, shellLeft: shell.left, handleLeft: handle.left,
           handleX: x, handleY: y, handleReachable: hit === handleElement || handleElement.contains(hit),
-          expandVisible: document.querySelector('[data-action="pixie-expand-sessions"]')?.checkVisibility() === true,
-          contentVisible: document.querySelector('.conversation-content')?.checkVisibility() === true,
+          expandVisible: document.querySelector('.app-titlebar-left [data-action="pixie-expand-sessions"]')?.checkVisibility() === true,
+          contentVisible: document.querySelector('.conversation-content')?.checkVisibility({ visibilityProperty: true }) === true,
           rows: document.querySelectorAll('.pixie-session').length,
           current: document.querySelector('.pixie-session[aria-current="true"]')?.getAttribute('data-conversation') };
       })()`);
@@ -848,8 +853,8 @@ try {
           !value.expandVisible ||
           value.contentVisible ||
           value.canvas < before.canvas + before.panel - 2 ||
-          value.handleLeft < value.shellLeft ||
-          value.handleRight > value.shellRight ||
+          Math.abs(value.chatLeft - value.shellLeft) > 0.5 ||
+          Math.abs(value.handleLeft - value.chatLeft) > 0.5 ||
           !value.handleReachable
         )
           throw new Error(`Conversation edge was not usable at zero width: ${JSON.stringify({ before, value })}`);
@@ -885,9 +890,21 @@ try {
       return value;
     });
 
+    // Record real transitions even when the automation driver returns after the last frame.
+    await second.cdp.evaluate(`(() => {
+      const panel = document.querySelector('#pixie-session-panel');
+      window.pixieSessionSlides = [];
+      panel.addEventListener('transitionrun', function record(event) {
+        if (event.target !== panel || event.propertyName !== 'width') return;
+        window.pixieSessionSlides.push(panel.dataset.collapsed);
+        if (window.pixieSessionSlides.length === 2) panel.removeEventListener('transitionrun', record);
+      });
+    })()`);
     await clickSessionAction("pixie-collapse-sessions");
     await retry(async () => {
-      if ((await sessionGeometry()).panel > 0.5) throw new Error("Collapse button left conversation width behind");
+      const value = await sessionGeometry();
+      if (value.panel > 0.5 || Math.abs(value.handleLeft - value.chatLeft) > 0.5)
+        throw new Error(`Collapse button left a conversation divider inside chat: ${JSON.stringify(value)}`);
     });
     await clickSessionAction("pixie-expand-sessions");
     const buttonRestored = await retry(async () => {
@@ -896,6 +913,11 @@ try {
         throw new Error(`Collapse button did not preserve width and selection: ${JSON.stringify(value)}`);
       return value;
     });
+
+    const slides = await second.cdp.evaluate(
+      `matchMedia('(prefers-reduced-motion: reduce)').matches || window.pixieSessionSlides.join() === 'true,false'`,
+    );
+    if (!slides) throw new Error("Pixie session panel did not slide both closed and open");
 
     await second.cdp.evaluate(`document.querySelector('[data-pixie-session-resize]').focus()`);
     await second.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Home", code: "Home" });

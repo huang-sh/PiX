@@ -1,6 +1,7 @@
 import { validateNodeLabel } from "../../shared/node-label.js";
 import { refreshesSessionSnapshot } from "../session/agent-event-forwarder.js";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { GitService, type GitWorktreePlan } from "../git-service.js";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -289,8 +290,7 @@ export class GraphRuntime {
     const graph = new GraphFiles(path);
     graph.acquire();
     try {
-      graph.load();
-      this.storageError = graph.recoveryMessages.join("; ") || undefined;
+      graph.load({ lazyBranchBytes: this.lazyBranchBytes });
       const pi = await this.main.pi();
       // Parse the main file once, through the same SDK manager openAt will run
       // on: validate its entries in place instead of a second strict parse of
@@ -330,16 +330,15 @@ export class GraphRuntime {
       this.graph = graph;
       await this.main.openAt(path, leaf, manager);
       if (recovery) this.main.runtime.session.setActiveToolsByName(recovery.tools);
-      for (const record of graph.records.values()) this.workers.set(record.id, { pi: this.child(record) });
-      // Small graphs load every branch eagerly as before; a large one returns
-      // its main line first and streams branch transcripts in afterwards, so
-      // big opens stop gating the first snapshot on every branch file.
-      if (this.branchBytes(graph) > this.lazyBranchBytes) void this.hydrateBranches(graph);
-      else for (const record of graph.records.values()) this.hydrate(record, true);
-      this.storageError = graph.recoveryMessages.join("; ") || undefined;
+      for (const record of graph.records.values()) {
+        this.workers.set(record.id, { pi: this.child(record) });
+        this.hydrate(record, true);
+      }
+      this.storageError = undefined;
       this.writeFailure = undefined;
       this.deletionRecovery = undefined;
-      if (graph.records.size || entries.some((entry) => entry.type === "message")) this.scheduleArchive();
+      if (graph.pendingOrigins.size) void this.hydrateBranches(graph);
+      else if (graph.records.size || entries.some((entry) => entry.type === "message")) this.scheduleArchive();
       return this.snapshot();
     } catch (error) {
       await this.main.close().catch(() => {});
@@ -355,18 +354,18 @@ export class GraphRuntime {
       return this.openInternal(await this.main.createSessionFile(sessionName));
     });
   }
-  /** Branch transcripts beyond this total size load lazily after the open snapshot. */
   private lazyBranchBytes = 4 << 20;
-  private branchBytes(graph: GraphFiles) {
-    let total = 0;
-    for (const record of graph.records.values()) {
-      try {
-        total += statSync(graph.path(record.id)).size;
-      } catch {
-        /* missing source */
-      }
-    }
-    return total;
+  private loadRecord(graph: GraphFiles, id: string) {
+    const load = graph.pendingOrigins.get(id);
+    if (!load) return graph.records.get(id);
+    graph.pendingOrigins.delete(id);
+    const record = this.persist(load);
+    if (record) this.workers.set(id, { pi: this.child(record) });
+    return record;
+  }
+  /** Writes, exports and indexing must see every fork and recovery error. */
+  private loadOrigins(graph: GraphFiles) {
+    for (const id of graph.pendingOrigins.keys()) this.loadRecord(graph, id);
   }
   /** Reads an idle branch transcript once, on demand. Running branches get
    * their snapshot from their own event stream; a failed read never retries. */
@@ -393,18 +392,31 @@ export class GraphRuntime {
     if (!silent) this.notify();
     return true;
   }
-  /** Fills in lazy branch transcripts one at a time, yielding between reads. */
+  /** Yield between branches so switching away cancels the remaining reads. */
   private async hydrateBranches(graph: GraphFiles) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    while (this.graph === graph && !this.stopping) {
-      const pending = [...graph.records.values()].find((record) => {
-        const worker = this.workers.get(record.id);
-        return worker && !worker.snapshot && !worker.work && !worker.loadFailed;
-      });
-      if (!pending) return;
-      this.hydrate(pending);
-      await new Promise<void>((resolve) => setImmediate(resolve));
+    // A prompt or export can read the remaining metadata while we yield.
+    // Keep the initial IDs so their transcripts still join the canvas.
+    const ids = [...graph.pendingOrigins.keys()];
+    let index = 0;
+    while (index < ids.length) {
+      // Leave time for IPC round trips between synchronous reads. A chain of
+      // immediates otherwise blocks each request behind another large branch.
+      await delay(8);
+      if (this.graph !== graph || this.stopping || this.deleting || this.writeFailure) return;
+      try {
+        const deadline = performance.now() + 8;
+        let changed = false;
+        do {
+          const record = this.loadRecord(graph, ids[index++]!);
+          if (!record || this.hydrate(record, true)) changed = true;
+        } while (index < ids.length && performance.now() < deadline);
+        if (changed) this.notify();
+      } catch (error) {
+        if (!this.writeFailure) this.failStorage(error);
+        return;
+      }
     }
+    this.scheduleArchive();
   }
   /** SDK fork semantics without moving the runtime other clients are using. */
   copySession(entryId?: string): Promise<string> {
@@ -507,7 +519,7 @@ export class GraphRuntime {
   }
   private entryOwner(entryId: string) {
     const separator = entryId.indexOf(":");
-    return separator > 0 ? this.graph?.records.get(entryId.slice(0, separator)) : undefined;
+    return separator > 0 && this.graph ? this.loadRecord(this.graph, entryId.slice(0, separator)) : undefined;
   }
   branchWindow(leafId: string | null, limit: number, byteLimit = SNAPSHOT_WINDOW_BYTES) {
     // Branch transcripts arrive lazily; the merged canonical entries carry both
@@ -723,9 +735,9 @@ export class GraphRuntime {
         id: this.graph.main,
         epoch: this.epoch,
         revision: ++this.revision,
-        branchCount: this.graph.records.size,
+        branchCount: this.graph.records.size + this.graph.pendingOrigins.size,
         runs,
-        storageError: this.storageError,
+        storageError: this.storageError || this.graph.recoveryMessages.join("; ") || undefined,
         recoveredInputs: [...this.graph.recoveredInputs],
       },
     };
@@ -972,6 +984,7 @@ export class GraphRuntime {
       this.main.runtime.session.isBashRunning
     )
       throw new Error("Stop running tasks before deleting a node");
+    this.loadOrigins(graph);
     const before = this.snapshot();
     const node = before.projection.nodes.find((node) => node.id === input.nodeId);
     if (!node) throw new Error("Node no longer exists");
@@ -1057,6 +1070,7 @@ export class GraphRuntime {
     if (this.stopping || !this.graph || !this.main.runtime) throw new Error("Open a writable graph first");
     if (this.writeFailure) throw new Error(this.writeFailure);
     const graph = this.graph;
+    this.loadOrigins(graph);
     const duplicate = [...graph.records.values()].find((r) => r.requestId === input.requestId);
     if (duplicate) {
       if (!input.worktree) return this.snapshot();
@@ -1457,6 +1471,7 @@ export class GraphRuntime {
   private async exportTree(input: Extract<AgentControl, { action: "exportHtml" | "exportJsonl" }>) {
     const graph = this.graph;
     if (!graph || !this.main.runtime) throw new Error("Open a session before exporting");
+    this.loadOrigins(graph);
     if (graph.recoveryMessages.length || [...graph.records.values()].some((r) => r.error))
       throw new Error(
         "Some source data needs recovery; export cancelled to avoid omitting data. Original files are retained.",
@@ -1543,7 +1558,9 @@ export class GraphRuntime {
     );
   }
   private scheduleArchive() {
-    if (!this.graph || this.stopping || this.writeFailure || this.deletionRecovery) return;
+    // Background indexing needs all origins. The loader schedules it on completion.
+    if (!this.graph || this.graph.pendingOrigins.size || this.stopping || this.writeFailure || this.deletionRecovery)
+      return;
     this.archive?.schedule();
   }
   private async archiveConversation(graphId: string) {
@@ -1560,6 +1577,7 @@ export class GraphRuntime {
       throw new Error("Open the same session before updating the archive");
     if (this.stopping || this.deleting || this.writeFailure || this.deletionRecovery)
       throw new Error("Conversation is closing or requires storage recovery");
+    this.loadOrigins(graph);
     if (graph.recoveryMessages.length || graph.unavailableBranchMetadata.length)
       throw new Error("Recover the conversation sources before updating the archive");
     signal.throwIfAborted();
@@ -1579,7 +1597,12 @@ export class GraphRuntime {
     const graph = this.graph;
     if (!graph || !this.main.runtime) throw new Error("Open a session before exporting");
     if (input.graphId !== graph.main) throw new Error("Open the same graph before exporting");
+    this.loadOrigins(graph);
+    // A nested fork can depend on a transcript that has not reached the canvas yet.
+    let changed = false;
+    for (const record of graph.records.values()) if (this.hydrate(record, true)) changed = true;
     const snapshot = this.snapshot();
+    if (changed) this.notify(snapshot);
     const node = snapshot.projection.nodes.find((n) => n.id === input.nodeId);
     if (!node) throw new Error("Node no longer exists");
     const direction = input.direction ?? "descendants";

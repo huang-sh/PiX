@@ -54,7 +54,7 @@ describe("ui/button", () => {
       default: "h-control",
       sm: "h-control-sm",
       xs: "h-control-sm",
-      lg: "h-control",
+      lg: "h-control-lg",
       icon: "size-control-sm",
       "icon-sm": "size-control-sm",
       "icon-lg": "size-control",

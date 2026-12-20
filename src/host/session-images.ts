@@ -3,7 +3,7 @@ import { isPromptImage } from "../shared/images.js";
 import { createHash } from "node:crypto";
 
 /** Keep SDK/persisted data intact; only desktop history crosses the wire as references. */
-export function sessionImageEncoder() {
+export function sessionImageEncoder({ omitThinkingSignatures = false } = {}) {
   const sources = new WeakMap<
     RawSessionEntry[],
     { session: string; epoch?: string; entries: RawSessionEntry[]; images: Map<string, SessionImage[]> }
@@ -14,21 +14,30 @@ export function sessionImageEncoder() {
     if (!source || source.session !== session || source.epoch !== epoch) {
       const images = new Map<string, SessionImage[]>();
       const entries = raw.map((entry) => {
-        const message = entry.message as { content?: unknown } | undefined;
+        const message = entry.message as { role?: string; content?: unknown } | undefined;
         if (!Array.isArray(message?.content)) return entry;
         let changed = false;
         const messageImages: SessionImage[] = [];
-        const content = message.content.map((image: unknown, index: number) => {
-          if (!isPromptImage(image)) return image;
+        const content = message.content.map((block: unknown, index: number) => {
+          // Pixie keeps the signed reasoning for model replay in the worker.
+          // Sending those opaque strings to the window can dwarf the chat itself.
+          if (omitThinkingSignatures && message.role === "assistant") {
+            const part = block as { type?: string; thinkingSignature?: string } | null;
+            if (part?.type === "thinking" && typeof part.thinkingSignature === "string") {
+              changed = true;
+              return { ...part, thinkingSignature: undefined };
+            }
+          }
+          if (!isPromptImage(block)) return block;
           changed = true;
           // Read-only sessions have no runtime epoch. Content identity prevents
           // a reopen or a different remote host from reusing stale image bytes.
           const digest = epoch
             ? undefined
-            : createHash("sha256").update(image.mimeType).update("\0").update(image.data).digest("hex");
+            : createHash("sha256").update(block.mimeType).update("\0").update(block.data).digest("hex");
           const reference: SessionImage = {
             type: "image",
-            mimeType: image.mimeType,
+            mimeType: block.mimeType,
             reference: {
               session,
               entryId: entry.id,
@@ -41,7 +50,7 @@ export function sessionImageEncoder() {
           return reference;
         });
         if (!changed) return entry;
-        images.set(entry.id, messageImages);
+        if (messageImages.length) images.set(entry.id, messageImages);
         return { ...entry, message: { ...message, content } };
       });
       source = { session, epoch, entries, images };
@@ -90,6 +99,7 @@ export function sessionImageEncoder() {
       );
       return { ...object, entries: source.entries } as T;
     }
+    if (object.snapshot) return { ...object, snapshot: encode(object.snapshot) } as T;
     if (object.current) return { ...object, current: encode(object.current) } as T;
     if (object.type === "sessions" && object.payload) return { ...object, payload: encode(object.payload) } as T;
     return value;

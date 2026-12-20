@@ -140,6 +140,23 @@ describe("session panel controls", () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
+  it("keeps the canvas session toggle on the left and names the next action", async () => {
+    expect(wrapper.get(".app-titlebar-left [data-action=navigator-panel]").element).toBe(button().element);
+    expect(
+      wrapper
+        .get(".app-titlebar-right")
+        .findAll("button")
+        .map((item) => item.attributes("data-action")),
+    ).toEqual(["chat-panel", "tool-panel"]);
+    expect(button().attributes("aria-label")).toBe(i18n.global.t("titlebar.expandNavigator"));
+    await singleClick();
+    expect(button().attributes("aria-label")).toBe(i18n.global.t("titlebar.collapseNavigator"));
+    expect(button().attributes("aria-expanded")).toBe("true");
+    layout.screen = "settings";
+    await nextTick();
+    expect(wrapper.find("[data-action=navigator-panel]").exists()).toBe(false);
+  });
+
   it("toggles immediately and changes pinning only through the header pin button", async () => {
     await singleClick();
     expect(layout.layout.collapsed.navigator).toBe(false);

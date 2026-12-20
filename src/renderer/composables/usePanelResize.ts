@@ -3,6 +3,7 @@ import { useLayoutStore } from "../stores/layout";
 
 export interface PanelResize {
   width: ComputedRef<number>;
+  expandedWidth: ComputedRef<number>;
   minWidth: ComputedRef<number>;
   maxWidth: ComputedRef<number>;
   collapsed: ComputedRef<boolean>;
@@ -12,8 +13,6 @@ export interface PanelResize {
   resized(size: number): void;
   keyboard(event: KeyboardEvent): void;
   reset(): void;
-  collapse(): void;
-  expand(): void;
 }
 
 export function useSidebarResize(panel: "navigator" | "settings") {
@@ -28,24 +27,20 @@ export function useSidebarResize(panel: "navigator" | "settings") {
 export function usePanelResize(
   panel: "pixie" | "pixieSession" | "navigator" | "settings",
   limits: () => { minWidth: number; maxWidth: number; defaultWidth: number },
-  options: { collapsible?: boolean } = {},
 ): PanelResize {
   const layout = useLayoutStore();
   const minWidth = computed(() => limits().minWidth);
   const maxWidth = computed(() => Math.max(minWidth.value, limits().maxWidth));
   const clamp = (width: number) => Math.round(Math.min(maxWidth.value, Math.max(minWidth.value, width)));
   const storedWidth = computed(() => clamp(layout.layout.widths[panel] ?? limits().defaultWidth));
-  const isCollapsed = ref(false);
-  const collapsed = computed(() => options.collapsible === true && isCollapsed.value);
+  const collapsible = panel === "pixieSession";
+  const collapsed = computed(() => collapsible && layout.pixieSessionCollapsed);
   const width = computed(() => (collapsed.value ? 0 : storedWidth.value));
   const set = (value: number) => {
     layout.layout.widths[panel] = clamp(value);
   };
-  const collapse = () => {
-    if (options.collapsible) isCollapsed.value = true;
-  };
-  const expand = () => {
-    isCollapsed.value = false;
+  const setCollapsed = (value: boolean) => {
+    if (collapsible) layout.pixieSessionCollapsed = value;
   };
   const dragging = ref(false);
   // Electron can turn two quick drag releases into a double click.
@@ -54,10 +49,11 @@ export function usePanelResize(
     previousMoved = false;
   return {
     width,
+    expandedWidth: storedWidth,
     minWidth,
     maxWidth,
     collapsed,
-    collapsible: !!options.collapsible,
+    collapsible,
     dragging: computed(() => dragging.value),
     setDragging(active) {
       if (dragging.value === active) return;
@@ -73,9 +69,9 @@ export function usePanelResize(
       moved ||= Math.abs(size - origin) > 4;
       // Keep Reka's full drag range available so the collapsed edge can
       // reopen before the pointer reaches the expanded minimum.
-      if (options.collapsible && size < minWidth.value / 2) collapse();
+      if (collapsible && size < minWidth.value / 2) setCollapsed(true);
       else {
-        expand();
+        setCollapsed(false);
         set(size);
       }
     },
@@ -83,13 +79,10 @@ export function usePanelResize(
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (
-        options.collapsible &&
-        (event.key === "Home" || (event.key === "ArrowLeft" && width.value <= minWidth.value))
-      ) {
-        collapse();
+      if (collapsible && (event.key === "Home" || (event.key === "ArrowLeft" && width.value <= minWidth.value))) {
+        setCollapsed(true);
       } else {
-        expand();
+        setCollapsed(false);
         set(
           event.key === "Home"
             ? minWidth.value
@@ -102,11 +95,9 @@ export function usePanelResize(
     },
     reset() {
       if (panel === "settings" || panel === "navigator" || moved || previousMoved) return;
-      expand();
+      setCollapsed(false);
       delete layout.layout.widths[panel];
       void layout.save();
     },
-    collapse,
-    expand,
   };
 }

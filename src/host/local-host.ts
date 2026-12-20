@@ -98,7 +98,7 @@ export async function serveLocalHost() {
   const { wss, token, port } = await listen();
   const controllers = new Set<MainController>();
   const attached = new Set<WebSocket>();
-  const peers = new Map<WebSocket, HostPeer>();
+  const peers = new Map<WebSocket, (event: DesktopEvent) => void>();
   // Session, graph and settings work runs synchronously on this loop: while
   // messages flow, the sampled delay shows what a busy host postpones.
   const loop = monitorLoopDelay((line) => debugLog("host: event loop delay", line));
@@ -172,7 +172,7 @@ export async function serveLocalHost() {
     peer.send(message);
   };
   const broadcast = (event: DesktopEvent) => {
-    for (const peer of peers.values()) send(peer, frame(event));
+    for (const publish of peers.values()) publish(event);
   };
   const stopOwnerEvents = owner.onEvent((event) => {
     scheduleKeepAwake(event);
@@ -209,6 +209,7 @@ export async function serveLocalHost() {
     let clientId: string | undefined;
     let imageReferences = false;
     const encodeImages = sessionImageEncoder();
+    const encodePixie = sessionImageEncoder({ omitThinkingSignatures: true });
     let stopEvents: (() => void) | undefined;
     const peer = new WebSocketPeer<LocalRequest | PlatformReply | HostEvent>(socket, {
       ids: () => randomUUID(),
@@ -221,7 +222,11 @@ export async function serveLocalHost() {
         } else void serve(message);
       },
     });
-    peers.set(socket, peer);
+    peers.set(socket, (event) => {
+      if (imageReferences && event.type === "pixie" && event.payload.type === "snapshot")
+        event = { type: "pixie", payload: { type: "snapshot", payload: encodePixie(event.payload.payload) } };
+      send(peer, frame(event));
+    });
     const callPlatform = (method: string, args: unknown[]) =>
       !peer.connected
         ? Promise.reject(new Error("Desktop client disconnected"))
@@ -379,11 +384,9 @@ export async function serveLocalHost() {
           default:
             throw new Error("Unknown host method");
         }
-        send(peer, {
-          type: "reply",
-          id: request.id,
-          result: imageReferences && request.route !== "session.image" ? encodeImages(result) : result,
-        });
+        if (imageReferences && request.route !== "session.image")
+          result = request.route?.startsWith("pixie.") ? encodePixie(result) : encodeImages(result);
+        send(peer, { type: "reply", id: request.id, result });
       } catch (error) {
         send(peer, {
           type: "reply",

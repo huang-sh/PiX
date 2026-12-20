@@ -1366,7 +1366,8 @@ function defaultFocusId() {
   return session.pendingPrompt?.message.entryId ?? "draft:root";
 }
 
-const isPanelElement = (target: Element) => target.matches(".workbench-splitter > [data-panel], .navigator-container");
+const isPanelElement = (target: Element) =>
+  target.matches(".workbench-splitter > [data-panel], .navigator-container, #pixie-session-panel");
 const viewportKey = (key: string, mode = layout.mode) => `${mode}:${key}`;
 
 async function center(
@@ -1783,7 +1784,13 @@ onBeforeUnmount(unregisterCanvas);
           ><Network class="-rotate-90 text-primary" :size="64" :stroke-width="1.6"
         /></EmptyMedia>
         <EmptyDescription class="max-w-sm">{{ t("graph.empty") }}</EmptyDescription>
-        <Button size="lg" :disabled="session.loading" :aria-busy="session.loading" @click="emit('newSession')">
+        <Button
+          size="lg"
+          class="min-w-32"
+          :disabled="session.loading"
+          :aria-busy="session.loading"
+          @click="emit('newSession')"
+        >
           {{ t(session.loading ? "graph.startingSession" : "graph.newSession") }}
         </Button>
       </Empty>

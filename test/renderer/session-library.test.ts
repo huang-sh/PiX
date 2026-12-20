@@ -99,7 +99,7 @@ describe("session library marks", () => {
     expect(listed).toEqual(["new", "old"]);
   });
 
-  it("hides archived sessions until showArchived turns on", () => {
+  it("finds an archived session only during search", () => {
     const session = useSessionStore();
     session.hydrate(
       { name: "project", path: "/project" },
@@ -108,11 +108,14 @@ describe("session library marks", () => {
     );
 
     expect(session.filteredProjects[0]!.sessions.map((item) => item.id)).toEqual(["kept"]);
-    session.showArchived = true;
-    expect(session.filteredProjects[0]!.sessions.map((item) => item.id)).toEqual(["kept", "gone"]);
+    session.query = "gone";
+    expect(session.filteredProjects[0]!.sessions.map((item) => item.id)).toEqual(["gone"]);
+    expect(session.filteredProjects[0]!.sessions[0]!.archived).toBe(true);
+    session.query = "  ";
+    expect(session.filteredProjects[0]!.sessions.map((item) => item.id)).toEqual(["kept"]);
   });
 
-  it("hides archived projects until showArchived turns on", () => {
+  it("finds an archived project only during search", () => {
     const session = useSessionStore();
     session.projects = [
       group([], { id: "local:/a", project: { name: "a", path: "/a" } }),
@@ -120,8 +123,10 @@ describe("session library marks", () => {
     ];
 
     expect(session.filteredProjects.map((record) => record.id)).toEqual(["local:/a"]);
-    session.showArchived = true;
-    expect(session.filteredProjects.map((record) => record.id)).toEqual(["local:/a", "local:/b"]);
+    session.query = "b";
+    expect(session.filteredProjects.map((record) => record.id)).toEqual(["local:/b"]);
+    session.query = "";
+    expect(session.filteredProjects.map((record) => record.id)).toEqual(["local:/a"]);
   });
 
   it("keeps the marks of the open session through live snapshots", () => {
@@ -132,7 +137,7 @@ describe("session library marks", () => {
 
     // The archived session stays hidden and the pinned one keeps its rank.
     expect(session.filteredProjects[0]!.sessions.map((item) => item.id)).toEqual(["star", "kept"]);
-    session.showArchived = true;
+    session.query = "project";
     expect(session.filteredProjects[0]!.sessions.map((item) => item.id)).toEqual(["star", "kept", "gone"]);
   });
 

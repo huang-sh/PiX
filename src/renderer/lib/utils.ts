@@ -12,8 +12,8 @@ export const cn = createCn({
           z: ["node-draft", "panel", "sprite", "menu", "overlay", "dialog", "banner", "toast", "loading", "preview"],
         },
       ],
-      h: [{ h: ["control", "control-sm"] }],
-      size: [{ size: ["control", "control-sm"] }],
+      h: [{ h: ["control", "control-sm", "control-lg"] }],
+      size: [{ size: ["control", "control-sm", "control-lg"] }],
     },
   },
 });

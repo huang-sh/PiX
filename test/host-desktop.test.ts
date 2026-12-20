@@ -23,7 +23,7 @@ import {
   type RawSessionEntry,
   type SessionSnapshot,
 } from "../src/shared/types.js";
-import { projectSession } from "../src/shared/session.js";
+import { projectSession, summarizeSession } from "../src/shared/session.js";
 import { sessionEventDecoder, sessionEventEncoder, type SessionUpdate } from "../src/shared/session-updates.js";
 import { sessionImageEncoder } from "../src/host/session-images.js";
 import { agentMessageContent } from "../src/shared/agent-stream.js";
@@ -101,6 +101,54 @@ test("same-version hosts without Pixie support fail explicitly before dispatchin
   await assert.rejects(client.invoke("pixie.send", { text: "hello" }), /host does not support Pixie/);
   assert.equal(ensure.mock.callCount(), 0);
   assert.ok(await client.invoke("app.bootstrap"), "older host's existing features remain usable");
+});
+
+test("desktop Pixie replies and events keep visible thinking without sending replay signatures", async (t) => {
+  const { host, connect, connectDesktop } = await fixture(t);
+  const desktop = await connectDesktop();
+  const cli = await connect();
+  const part = { type: "thinking", thinking: "visible", thinkingSignature: "provider-only" };
+  const entries = [
+    {
+      type: "message",
+      id: "assistant",
+      parentId: null,
+      timestamp: "",
+      message: { role: "assistant", content: [part] },
+    },
+  ];
+  const snapshot: SessionSnapshot = {
+    session: summarizeSession("/pixie.jsonl", { id: "chat" }, entries, ""),
+    runtime: { available: true } as SessionSnapshot["runtime"],
+    projection: projectSession(entries, "assistant"),
+    entries,
+  };
+  t.mock.method(host.owner.pixie!, "switchSession", async () => {
+    host.owner.emit({ type: "pixie", payload: { type: "snapshot", payload: snapshot } });
+    return snapshot;
+  });
+  const desktopEvents: SessionSnapshot[] = [],
+    cliEvents: SessionSnapshot[] = [];
+  for (const [client, events] of [
+    [desktop, desktopEvents],
+    [cli, cliEvents],
+  ] as const)
+    client.onEvent((event) => {
+      if (event.type === "pixie" && event.payload.type === "snapshot") events.push(event.payload.payload);
+    });
+  const reply = await desktop.invoke("pixie.switchSession", { path: snapshot.session.path });
+  await until(() => !!desktopEvents.length && !!cliEvents.length);
+  assert.deepEqual(reply.entries[0].message, {
+    role: "assistant",
+    content: [{ type: "thinking", thinking: "visible" }],
+  });
+  assert.deepEqual(desktopEvents[0], reply);
+  assert.deepEqual(cliEvents[0]!.entries, entries);
+  assert.deepEqual(
+    (await cli.invoke<SessionSnapshot>("pixie.switchSession", { path: snapshot.session.path })).entries,
+    entries,
+  );
+  assert.equal(part.thinkingSignature, "provider-only");
 });
 
 test("desktop clients share Pixie, receive its events, and protect its active work on quit", async (t) => {

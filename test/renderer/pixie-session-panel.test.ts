@@ -6,6 +6,8 @@ import type { SessionSnapshot, SessionSummary } from "../../src/shared/types";
 import { projectSession } from "../../src/shared/session";
 import { i18n } from "../../src/renderer/i18n";
 import { usePanelResize } from "../../src/renderer/composables/usePanelResize";
+import AppTitlebar from "../../src/renderer/features/workbench/AppTitlebar.vue";
+import { useLayoutStore } from "../../src/renderer/stores/layout";
 import PixieSessionPanel from "../../src/renderer/features/pixie/PixieSessionPanel.vue";
 import { usePixieStore } from "../../src/renderer/stores/pixie";
 import { useNoticeStore } from "../../src/renderer/stores/notice";
@@ -41,9 +43,7 @@ async function panel(rows: SessionSummary[]) {
   );
   const pixie = usePixieStore();
   pixie.sessions = rows;
-  const resize = usePanelResize("pixieSession", () => ({ minWidth: 184, maxWidth: 600, defaultWidth: 220 }), {
-    collapsible: true,
-  });
+  const resize = usePanelResize("pixieSession", () => ({ minWidth: 184, maxWidth: 600, defaultWidth: 220 }));
   measureSplitter(220);
   const wrapper = mount(inSplitter(PixieSessionPanel), {
     attachTo: document.body,
@@ -56,7 +56,7 @@ async function panel(rows: SessionSummary[]) {
     document.body.innerHTML = "";
   });
   await flushPromises();
-  return { wrapper, pixie };
+  return { wrapper, pixie, pinia };
 }
 const rows = (wrapper: VueWrapper) => wrapper.findAll("[data-pixie-sessions] .pixie-session");
 const ids = (wrapper: VueWrapper) => rows(wrapper).map((row) => row.attributes("data-conversation"));
@@ -208,7 +208,14 @@ it("offers nothing to manage for a conversation that is not saved yet", async ()
 });
 
 it("collapses to zero by dragging or clicking, restores its width, and keeps session selection usable", async () => {
-  const { wrapper, pixie } = await panel([row("one"), row("two")]);
+  const { wrapper, pixie, pinia } = await panel([row("one"), row("two")]);
+  const layout = useLayoutStore();
+  layout.hydrated = true;
+  layout.setMode("pixie");
+  const titlebar = mount(AppTitlebar, { global: { plugins: [pinia, i18n] } });
+  onTestFinished(() => titlebar.unmount());
+  const toggle = () => titlebar.get('.app-titlebar-left [aria-controls="pixie-session-panel"]');
+  expect(toggle().attributes("aria-expanded")).toBe("true");
   const aside = wrapper.get("#pixie-session-panel");
   const handle = wrapper.get("[data-pixie-session-resize]");
   mouse(handle.element, "mousedown", 220);
@@ -218,19 +225,26 @@ it("collapses to zero by dragging or clicking, restores its width, and keeps ses
   expect(aside.attributes("style")).toContain("width: 0px");
   expect(aside.attributes("data-collapsed")).toBe("true");
   expect(handle.attributes("aria-valuetext")).toBe("0px");
-  expect(wrapper.get(".conversation-content").attributes("style")).toContain("display: none");
+  const list = wrapper.get(".conversation-content");
+  expect(list.attributes("inert")).toBeDefined();
+  expect(list.attributes("style")).toContain("width: 220px");
 
-  await wrapper.get('[data-action="pixie-expand-sessions"]').trigger("click");
+  expect(toggle().attributes("aria-expanded")).toBe("false");
+  await toggle().trigger("click");
   expect(aside.attributes("style")).toContain("width: 220px");
+  expect(list.attributes("inert")).toBeUndefined();
   expect(rows(wrapper)).toHaveLength(2);
   const switchSession = vi.spyOn(pixie, "switchSession").mockResolvedValue();
   await rows(wrapper)[1]!.trigger("click");
   expect(switchSession).toHaveBeenCalledWith("/sessions/two.jsonl");
 
-  await wrapper.get('[data-action="pixie-collapse-sessions"]').trigger("click");
+  expect(toggle().attributes("aria-expanded")).toBe("true");
+  expect(layout.layout.collapsed.navigator).toBe(true);
+  await toggle().trigger("click");
   expect(aside.attributes("style")).toContain("width: 0px");
   await handle.trigger("keydown", { key: "ArrowRight" });
   expect(handle.attributes("aria-valuetext")).toBe("230px");
+  expect(toggle().attributes("aria-expanded")).toBe("true");
 });
 
 it("reopens the collapsed edge after crossing half the minimum and starts the next drag at the displayed width", async () => {

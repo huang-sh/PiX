@@ -1332,24 +1332,29 @@ export class PixieRuntime {
     { mtimeMs: number; summary: SessionSummary; recorded: { cwd?: string; host?: string } }
   >();
 
+  private conversationSummary(path: string) {
+    const mtimeMs = statSync(path).mtimeMs;
+    let cached = this.summaryCache.get(path);
+    if (!cached || cached.mtimeMs !== mtimeMs) {
+      const x = parseSessionJsonl(readFileSync(path, "utf8"));
+      cached = {
+        mtimeMs,
+        summary: summarizeSession(path, x.header, x.entries, new Date(mtimeMs).toISOString()),
+        recorded: this.recordedProject(x.entries),
+      };
+      this.summaryCache.set(path, cached);
+    }
+    return cached;
+  }
+
   /** Every session file across the workspace's dir spellings, newest first, each with the project its prompt recorded. */
   private listSessionFiles(): SessionSummary[] {
     const rows: SessionSummary[] = [];
     const listed = new Set<string>();
     for (const path of pixieSessionFiles(pixieWorkspace())) {
       try {
-        const mtimeMs = statSync(path).mtimeMs;
         listed.add(path);
-        let cached = this.summaryCache.get(path);
-        if (!cached || cached.mtimeMs !== mtimeMs) {
-          const x = parseSessionJsonl(readFileSync(path, "utf8"));
-          cached = {
-            mtimeMs,
-            summary: summarizeSession(path, x.header, x.entries, new Date(mtimeMs).toISOString()),
-            recorded: this.recordedProject(x.entries),
-          };
-          this.summaryCache.set(path, cached);
-        }
+        const cached = this.conversationSummary(path);
         // Which project is in view changes without the file changing, so it is judged per listing.
         const { recorded } = cached;
         const project = conversationProject(recorded);
@@ -1370,7 +1375,8 @@ export class PixieRuntime {
   async switchSession(path: string, select?: () => void): Promise<SessionSnapshot> {
     // A failed implicit boot may still be winding down when history is opened.
     if (this.starting) await this.starting.catch(() => {});
-    const { target, header } = this.savedConversation(path);
+    const target = this.conversationPath(path);
+    const { summary } = this.conversationSummary(target);
     const pending =
       this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path) ? this.followUp : undefined;
     if (pending) {
@@ -1396,7 +1402,7 @@ export class PixieRuntime {
           if (worker === this.rpc) this.sessionWorkers.delete(session);
         // Old assistant headers can name a workspace that was renamed. Resume them
         // with the current orchestrator cwd, including when another chat is already open.
-        if (this.rpc.running && matchesSessionCwd(legacyPixieWorkspace(), header.cwd)) await this.rpc.stop();
+        if (this.rpc.running && matchesSessionCwd(legacyPixieWorkspace(), summary.cwd)) await this.rpc.stop();
         if (this.rpc.running) await this.rpc.request({ type: "switch_session", sessionPath: target });
         else {
           mkdirSync(join(pixieWorkspace(), "sessions"), { recursive: true });

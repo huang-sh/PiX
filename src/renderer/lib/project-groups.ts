@@ -13,13 +13,12 @@ export function projectMarks(projects: ProjectGroup[]): { pinned: string[]; arch
 }
 
 /**
- * The navigator's project list: rows matching the query, archived ones only
- * on request, and pinned sessions ranked first within their project.
+ * The navigator hides archived rows outside search and ranks pinned sessions first.
  */
 export function filterProjects(
   projects: ProjectGroup[],
   text: string,
-  { showArchived, marks }: { showArchived: boolean; marks: { pinned: string[]; archivedSessions: string[] } },
+  marks: { pinned: string[]; archivedSessions: string[] },
 ): ProjectGroup[] {
   const query = text.trim().toLowerCase();
   const pinned = new Set(marks.pinned),
@@ -55,12 +54,10 @@ export function filterProjects(
       );
       return {
         ...record,
-        sessions: ranked(sessions.filter((session) => showArchived || !session.archived)),
+        sessions: ranked(query ? sessions : sessions.filter((session) => !session.archived)),
       };
     })
-    .filter(
-      (record) =>
-        (showArchived || !record.archived) &&
-        (!query || record.sessions.length || record.project.name.toLowerCase().includes(query)),
+    .filter((record) =>
+      query ? record.sessions.length || record.project.name.toLowerCase().includes(query) : !record.archived,
     );
 }

@@ -562,7 +562,9 @@ test("a large graph streams branch transcripts after the open snapshot", { timeo
       false,
       "the open snapshot must carry only the main line",
     );
+    assert.equal(runtime.graph!.records.size, 0, "opening must not parse the inherited history in the origin");
     const requested = runtime.branchWindow(branchLeaf, 40);
+    assert.equal(runtime.graph!.records.size, 1, "paging reads the requested origin immediately");
     assert.ok(
       requested.entries.some((entry) => entry.id === branchLeaf),
       "paging hydrates the requested source before background loading runs",
@@ -581,6 +583,12 @@ test("a large graph streams branch transcripts after the open snapshot", { timeo
     const childRun = runtime.snapshot().graph!.runs.find((run) => run.requestId === "nested-branch")!;
     assert.notEqual(childRun.branchId, branchId);
     const childLeaf = runtime.snapshot().projection.nodes.find((node) => node.id === childRun.nodeId)!.leafEntryId;
+    await runtime.close();
+    await runtime.open(path);
+    assert.equal(runtime.graph!.records.size, 0);
+    assert.ok(runtime.branchWindow(branchLeaf, 40).entries.some((entry) => entry.id === branchLeaf));
+    assert.equal(runtime.graph!.records.size, 1, "a targeted read leaves unrelated origins deferred");
+    await until(() => runtime.snapshot().graph!.runs.some((run) => run.branchId === childRun.branchId));
     // Directory order can hydrate a child before its parent after a cold open.
     runtime["workers"].get(branchId)!.snapshot = undefined;
     runtime.snapshot();
@@ -589,6 +597,22 @@ test("a large graph streams branch transcripts after the open snapshot", { timeo
       runtime.branchWindow(childLeaf, 40).entries.some((entry) => entry.id === branchNode.userEntryId),
       "a page must hydrate missing ancestor sources too",
     );
+
+    await runtime.close();
+    await runtime.open(path);
+    const abandoned = runtime.graph!;
+    await runtime.close();
+
+    writeFileSync(join(abandoned.dir, "broken.jsonl.origin.json"), "invalid");
+    const initial = await runtime.open(path);
+    await assert.rejects(
+      runtime.control({ action: "exportBranchSession", graphId: path, nodeId: initial.projection.nodes[0]!.id }),
+      /Branch metadata unavailable/,
+    );
+    assert.match(runtime.snapshot().graph!.storageError ?? "", /broken\.jsonl\.origin\.json/);
+    await until(() => runtime.snapshot().graph!.runs.length === 3);
+    assert.equal(runtime.snapshot().graph!.branchCount, 2, "unreadable origins must not leave phantom branches");
+    assert.equal(abandoned.records.size, 0, "closing before the first background read cancels pending origins");
   } finally {
     await runtime.close();
     if (previous.home === undefined) delete process.env.PIX_HOME;

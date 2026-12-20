@@ -20,10 +20,10 @@
   --corner-sm: 6px;
   --corner-md: 10px;
   --corner-lg: 12px;
-  /* One height for every standalone control, so a button lines up with the
-     field beside it without a per-toolbar override. */
+  /* Buttons and fields share the default height. */
   --control-height: 36px;
   --control-height-sm: 32px;
+  --control-height-lg: 44px;
   --shadow-rest: 0 2px 6px color-mix(in srgb, var(--text) 5%, transparent);
   --shadow-hover: 0 4px 12px color-mix(in srgb, var(--text) 8%, transparent);
   --focus-ring: 2px solid var(--accent);

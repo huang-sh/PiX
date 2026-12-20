@@ -18,7 +18,7 @@
     "test:wsl": "node scripts/install-wsl-server.mjs && npm run build:test && node test/wsl-server-test.mjs",
     "test:wsl:upgrade": "npm run build:server && node test/wsl-upgrade-test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.test.json",
-    "build": "npm run build:server && electron-vite build",
+    "build": "npm run prepare:cua-driver && npm run build:server && electron-vite build",
     "test": "npm run test:node && npm run test:renderer && npm run test:terminal && npm run test:installation",
     "test:renderer": "vitest run --config vitest.config.ts",
     "test:terminal": "node test/electron-pty-test.mjs",

@@ -60,16 +60,21 @@ const PIXIE_TOOLS_MIN_WIDTH = 220;
 const shellWidth = ref(1032);
 const toolsOpen = computed(() => !layout.layout.collapsed.content);
 // The conversation sidebar keeps the navigator's density until the user widens it.
-const sessionResize = usePanelResize(
-  "pixieSession",
-  () => ({
-    minWidth: 160,
-    maxWidth: Math.max(220, Math.round(shellWidth.value * 0.32)),
-    defaultWidth: Math.round(Math.min(220, Math.max(160, shellWidth.value * 0.14))),
-  }),
-  { collapsible: true },
-);
+const sessionResize = usePanelResize("pixieSession", () => ({
+  minWidth: 160,
+  maxWidth: Math.max(220, Math.round(shellWidth.value * 0.32)),
+  defaultWidth: Math.round(Math.min(220, Math.max(160, shellWidth.value * 0.14))),
+}));
 const pixieSessionWidth = sessionResize.width;
+// Only toggles glide. Dragging and window resizes must track the available width directly.
+const sessionSliding = ref(false);
+const isSessionPanel = (element: Element) => element.id === "pixie-session-panel";
+watch(sessionResize.collapsed, async () => {
+  if (!layout.panelsSettled || sessionResize.dragging.value) return;
+  sessionSliding.value = true;
+  await whenTransitionsSettle(isSessionPanel);
+  sessionSliding.value = false;
+});
 const navigatorCollapsed = computed(() => pixie.visible || layout.layout.collapsed.navigator);
 const navigatorResize = useSidebarResize("navigator");
 const navigatorWidth = navigatorResize.width;
@@ -471,6 +476,7 @@ async function reconcilePanels() {
     await whenTransitionsSettle(
       (element) =>
         element === navigatorElement.value ||
+        isSessionPanel(element) ||
         element === shell.value?.querySelector("#chat-panel") ||
         element === shell.value?.querySelector("#content-panel"),
     );
@@ -558,7 +564,10 @@ watch(
       style="overflow: clip"
       class="shell"
       :data-mode="layout.mode"
-      :class="{ 'panels-ready': layout.panelsSettled }"
+      :class="{
+        'panels-ready': layout.panelsSettled,
+        'session-sliding': sessionSliding && !sessionResize.dragging.value,
+      }"
     >
       <PixieSessionPanel
         v-if="pixie.visible"
@@ -801,6 +810,8 @@ watch(
   height: 100%;
 }
 .shell {
+  --panel-slide: 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  --panel-fade: 180ms ease;
   display: flex;
   position: relative;
   background: var(--surface);
@@ -811,8 +822,12 @@ watch(
   flex: 1;
   min-width: 0;
 }
-.pixie-session-sidebar {
-  flex: 0 0 auto;
+.session-sliding .pixie-session-sidebar {
+  --session-fade: var(--panel-fade);
+  transition: width var(--panel-slide);
+}
+.session-sliding :deep(#pixie-chat-panel) {
+  transition: flex-basis var(--panel-slide);
 }
 .canvas-panels {
   position: relative;
@@ -888,9 +903,9 @@ watch(
 .navigator-enter-active,
 .navigator-leave-active {
   transition:
-    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-left 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms ease;
+    transform var(--panel-slide),
+    margin-left var(--panel-slide),
+    opacity var(--panel-fade);
 }
 .navigator-enter-from,
 .navigator-leave-to {
@@ -920,8 +935,8 @@ watch(
 .panels-ready #chat-panel,
 .panels-ready #content-panel {
   transition:
-    flex-basis 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms ease;
+    flex-basis var(--panel-slide),
+    opacity var(--panel-fade);
 }
 .shell:has([data-resize-handle-active="pointer"], [data-resize-handle]:focus-visible) #chat-panel,
 .shell:has([data-resize-handle-active="pointer"], [data-resize-handle]:focus-visible) #content-panel {

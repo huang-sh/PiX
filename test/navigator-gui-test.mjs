@@ -552,8 +552,8 @@ try {
     evaluate(`(() => {
     const rect = selector => {const r=document.querySelector(selector).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width};};
     const nav=rect('#navigator-panel'), graph=rect('#graph-panel');
-    const header=rect('.navigator-panel .panel-header'), search=rect('.session-search'), footer=rect('.navigator-footer');
-    return {nav,graph,header,search,footer,viewport:innerWidth,height:innerHeight,
+    const header=rect('.navigator-panel .panel-header'), search=rect('.session-search'), list=rect('.navigator-panel .project-list');
+    return {nav,graph,header,search,list,viewport:innerWidth,height:innerHeight,
       chat:rect('#chat-panel'),content:rect('#content-panel'),
       navOnTop:!!document.elementFromPoint(document.querySelector('.activity-bar').getBoundingClientRect().right+20,header.bottom+20)?.closest('#navigator-panel')};
   })()`);
@@ -586,7 +586,7 @@ try {
         fixed.navOnTop &&
           fixed.nav.x === activityRight &&
           fixed.search.x >= 0 &&
-          fixed.footer.bottom <= fixed.height + 1,
+          Math.abs(fixed.list.bottom - fixed.nav.bottom) <= 2,
         JSON.stringify(fixed),
       );
       if (width === 420) {
@@ -603,7 +603,7 @@ try {
         floating.navOnTop &&
           floating.nav.x === activityRight &&
           floating.search.right <= floating.nav.right &&
-          floating.footer.bottom <= floating.height + 1,
+          Math.abs(floating.list.bottom - floating.nav.bottom) <= 2,
         JSON.stringify(floating),
       );
       if (width === 420) {
@@ -766,7 +766,7 @@ try {
   const initialLayout = await evaluate(`JSON.parse(JSON.stringify(${layoutStore}.layout))`);
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
   async function dragPanel(panel, delta) {
-    const before = await evaluate(`${layoutStore}.layout.widths.${panel}`);
+    const before = await evaluate(`document.querySelector('#${panel}-panel').getBoundingClientRect().width`);
     const handle = await point(`.resize-handle:has(+ #${panel}-panel)`);
     await move(handle);
     await send("Input.dispatchMouseEvent", {
@@ -847,8 +847,15 @@ try {
   await until(`${layoutStore}.screen==='settings'`);
   await setViewport(1280, 900);
   await click(canvasMode);
-  await until(`${layoutStore}.screen==='workbench' && ${layoutStore}.layout.widths.chat<700`);
+  await until(
+    `${layoutStore}.screen==='workbench' && document.querySelector('#chat-panel').getBoundingClientRect().width<700`,
+  );
   await sleep(400);
+  assert.equal(
+    await evaluate(`${layoutStore}.layout.widths.chat`),
+    700,
+    "automatic constraints preserve the preferred width",
+  );
   assert.ok(
     await evaluate(`document.querySelector('#graph-panel').getBoundingClientRect().width>100`),
     "narrowing in Settings leaves a usable canvas",

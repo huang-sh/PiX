@@ -19,14 +19,12 @@ export const buttonVariants = cva(
           "bg-destructive/10 hover:bg-destructive/20 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/20 text-destructive focus-visible:border-destructive/40 dark:hover:bg-destructive/30",
         link: "text-primary underline-offset-4 hover:underline",
       },
-      // PiX control heights. The upstream scale is rem-based and PiX sets a
-      // 14px root, so upstream h-8 would render 28px against PiX's 36px. These
-      // read the --spacing-control* tokens, which resolve to 36px and 32px.
+      // Use PiX control heights so the 14px root does not shrink the button scale.
       size: {
         default: "h-control gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         xs: "h-control-sm gap-1 rounded-[min(var(--corner-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*=size-])]:size-[14px]",
         sm: "h-control-sm gap-1 rounded-[min(var(--corner-md),12px)] px-2.5 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*=size-])]:size-[14px]",
-        lg: "h-control gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        lg: "h-control-lg gap-2 px-6 text-lg has-data-[icon=inline-end]:pr-4 has-data-[icon=inline-start]:pl-4",
         icon: "size-control-sm [&_svg:not([class*=size-])]:size-[18px]",
         "icon-xs":
           "size-7 rounded-[min(var(--corner-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*=size-])]:size-[14px]",

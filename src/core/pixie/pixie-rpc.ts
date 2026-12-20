@@ -60,7 +60,6 @@ export class PixieRpc {
   private listeners = new Set<(event: RpcLine) => void>();
   private exitListeners = new Set<(error: Error) => void>();
   private exitError?: Error;
-  private buffer = "";
 
   get running(): boolean {
     return !!this.child && this.child.exitCode === null;
@@ -87,7 +86,6 @@ export class PixieRpc {
       windowsHide: true,
     });
     this.exitError = undefined;
-    this.buffer = "";
     this.child = child;
     this.closed = new Promise((resolve) => child.once("close", () => resolve()));
     child.on("message", (value: unknown) => {
@@ -145,14 +143,18 @@ export class PixieRpc {
       })();
     });
     child.stdout?.setEncoding("utf8");
+    // get_entries can span thousands of chunks. Scan each chunk only once
+    // and never carry an unfinished reply across worker restarts.
+    let partial = "";
     child.stdout?.on("data", (chunk: string) => {
-      this.buffer += chunk;
-      let newline: number;
-      while ((newline = this.buffer.indexOf("\n")) >= 0) {
-        const line = this.buffer.slice(0, newline).trim();
-        this.buffer = this.buffer.slice(newline + 1);
+      const lines = chunk.split("\n");
+      const tail = lines.pop()!;
+      for (const segment of lines) {
+        const line = (partial + segment).trim();
+        partial = "";
         if (line) this.dispatch(line);
       }
+      partial += tail;
     });
     child.stderr?.setEncoding("utf8");
     let stderr = "";

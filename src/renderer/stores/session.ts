@@ -87,8 +87,6 @@ export const useSessionStore = defineStore("session", {
     // Last explicit pick, used when a draft has no parent thinking setting.
     userThinking: undefined as string | undefined,
     query: "",
-    // Archived projects and sessions rejoin the lists while this is on.
-    showArchived: false,
     // Library marks are display metadata: adopted from decorated project
     // payloads and applied when the lists are read, so surfaces that carry no
     // marks (remote replies, raw runtime snapshots) can never erase them.
@@ -134,7 +132,7 @@ export const useSessionStore = defineStore("session", {
       return activityForId(state, focusId(state));
     },
     filteredProjects(state): ProjectGroup[] {
-      return filterProjects(state.projects, state.query, { showArchived: state.showArchived, marks: state.marks });
+      return filterProjects(state.projects, state.query, state.marks);
     },
     selectedNode(state) {
       return nodeForId(state.current, state.highlightedNode ?? focusId(state));
