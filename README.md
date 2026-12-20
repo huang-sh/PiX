@@ -60,6 +60,12 @@ Tell Pixie what you want to accomplish and how to verify it. Pixie can delegate 
 
 > Find out how to run this project's unit tests. Run a subset that covers the most recent changes. Show me the exact commands and which tests passed or failed. Leave the code unchanged for now.
 
+<p align="center">
+  <img src="assets/images/pixie-workbench.png" alt="Pixie reports three passing CSV export tests and one failure beside a canvas with branches for quoted fields and empty values.">
+  <br>
+  <em>Example project with simulated test results.</em>
+</p>
+
 **Follow the work.** Click **Nodes** at the top right of the Pixie chat and select a task to preview its canvas alongside the conversation. Choose **Open in Canvas mode** to explore the full graph. If a test failed, follow up in the same chat.
 
 > Reproduce the first failure and make the smallest fix. Have a second agent verify it independently. Report which files changed and which tests passed.
