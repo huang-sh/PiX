@@ -50,6 +50,26 @@ Switching branches never means re-setting up context — context is part of the 
   <img src="assets/images/pix-multi-chat-panels.png" alt="Multi chat panels: Ctrl+double-click nodes on different branches to pin up to three side-by-side chat columns for comparison">
 </p>
 
+## Working with Pixie
+
+Tell Pixie what you want to accomplish and how to verify it. Pixie can delegate work to agents on the Canvas, track each branch and report back in the conversation where you started.
+
+1. Open a project and configure a chat model in **Settings → Model**.
+2. Click the **Pixie** sparkles icon in the left activity bar, or press `⌘E` on macOS or `Ctrl+E` on Windows or Linux. Choose a model at the bottom right of the message box. If the model supports reasoning, you can also set the thinking level.
+3. Send a request with a clear goal. For a first task, try asking Pixie to run a few tests.
+
+> Find out how to run this project's unit tests. Run a subset that covers the most recent changes. Show me the exact commands and which tests passed or failed. Leave the code unchanged for now.
+
+**Follow the work.** Click **Nodes** at the top right of the Pixie chat and select a task to preview its canvas alongside the conversation. Choose **Open in Canvas mode** to explore the full graph. If a test failed, follow up in the same chat.
+
+> Reproduce the first failure and make the smallest fix. Have a second agent verify it independently. Report which files changed and which tests passed.
+
+**Pick up where you left off.** Use the button beside the PiX logo to open the conversation list. Select a previous conversation or click **New chat**.
+
+**Review project memory.** In a local project, send `tidy project memory` as a standalone message to review earlier project decisions. Send `continue tidying project memory` for the next batch. The selected model receives screened excerpts from past conversations during review.
+
+Learn more about [project memory](docs/pixie.md#project-memory-and-follow-ups), [personalizing Pixie with SOUL.md](docs/pixie.md#pixie-soulmd) and [coordinating agents with pstack](docs/pixie.md#pstack-branch-workflows).
+
 ## Built-in extensions
 
 PiX embeds Pi 1.10.0, including its MCP, Codemode and tool-search extensions. Existing Pi v3 JSONL sessions keep working. Tool rows show elapsed time while running and saved durations after completion. Branch chat shows tool images and nested call records. Pi saves each nested call's name, arguments, status and duration. Some outputs are omitted.
