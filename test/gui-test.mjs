@@ -55,11 +55,14 @@ if (verifyHmr) {
   writeFileSync(localeFile, localeSource.replace(/^\s+(copyPath|copySessionId|revealSession):.*\r?\n/gm, ""));
   const { createServer } = await import("vite");
   const { default: vue } = await import("@vitejs/plugin-vue");
+  const { default: tailwindcss } = await import("@tailwindcss/vite");
+  const renderer = join(testHome, "src/renderer");
   devServer = await createServer({
     configFile: false,
-    root: join(testHome, "src/renderer"),
+    root: renderer,
     publicDir: join(root, "resources"),
-    plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === "webview" } } })],
+    resolve: { alias: { "@": renderer } },
+    plugins: [vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === "webview" } } }), tailwindcss()],
     server: { host: "127.0.0.1", port: 0 },
   });
   await devServer.listen();

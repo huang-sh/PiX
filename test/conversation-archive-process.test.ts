@@ -20,7 +20,7 @@ import { createRequire } from "node:module";
 import { parse as parseYaml } from "yaml";
 import { GraphFiles } from "../src/core/graph/graph-files.js";
 import { readStrict } from "../src/core/session/session-codec.js";
-import { archiveProjectDirectory } from "../src/core/archive/conversation-archive.js";
+import { archiveProjectDirectories } from "../src/core/archive/conversation-archive.js";
 import { createServer } from "node:http";
 import { connect, type Socket } from "node:net";
 import {
@@ -478,18 +478,19 @@ test(
     const f = await fixture(t),
       one = f.source("index-one"),
       two = f.source("index-two");
-    const root = realpathSync(f.root);
+    const root = f.root;
     two.projectPath = join(f.root, "project-alias");
     symlinkSync(root, two.projectPath, process.platform === "win32" ? "junction" : "dir");
-    const index = join(root, ".pix", "memory", archiveProjectDirectory(root), "index.md");
+    // A long workspace path can select the compact project directory on Windows.
+    const indexes = archiveProjectDirectories(root).map((dir) => join(root, ".pix", "memory", dir, "index.md"));
     const service = new URL("../src/core/archive/conversation-archive-service.js", import.meta.url).href;
     const script = `
     import fs from 'node:fs/promises';
     import { syncBuiltinESMExports } from 'node:module';
     const rename = fs.rename;
     fs.rename = async (from, to) => {
-      if (to === process.argv[2]) {
-        process.send({ type: 'publishing' });
+      if (process.argv.slice(2).includes(to)) {
+        process.send(to);
         await new Promise(resolve => process.once('message', resolve));
       }
       return rename(from, to);
@@ -499,7 +500,7 @@ test(
     await generateConversationArchive(JSON.parse(process.argv[1]), new AbortController().signal);
     process.disconnect();
   `;
-    const first = spawn(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(one), index], {
+    const first = spawn(process.execPath, ["--input-type=module", "-e", script, JSON.stringify(one), ...indexes], {
       stdio: ["ignore", "ignore", "inherit", "ipc"],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_CODING_AGENT_DIR: one.agentDir },
     });
@@ -507,7 +508,13 @@ test(
       first.kill();
     });
     const firstExit = new Promise((resolve) => first.on("exit", resolve));
-    await new Promise((resolve) => first.once("message", resolve));
+    const index = await new Promise<string>((resolve, reject) => {
+      first.once("message", (path) => resolve(String(path)));
+      first.once("exit", (code) =>
+        reject(new Error(`Archive worker exited before publishing the project index (${code})`)),
+      );
+    });
+    assert.ok(indexes.includes(index));
     const second = spawn(
       process.execPath,
       [
