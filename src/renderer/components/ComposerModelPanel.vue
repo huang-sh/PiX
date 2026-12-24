@@ -31,14 +31,13 @@ const provider = computed(() => {
   return preferred && providers.value.includes(preferred) ? preferred : providers.value[0];
 });
 const models = computed(() => matches.value.filter((item) => item.provider === provider.value));
+const activeModel = computed(() => models.value.find(selected) ?? models.value[0]);
 const levelIndex = computed(() => props.levels.indexOf(props.thinkingLevel));
 
 watch(
-  [results, provider, query],
+  [results, provider, query, activeModel],
   () => {
-    results.value
-      ?.querySelectorAll('[aria-pressed="true"]')
-      .forEach((item) => item.scrollIntoView({ block: "nearest" }));
+    results.value?.querySelectorAll("[data-active]").forEach((item) => item.scrollIntoView({ block: "nearest" }));
   },
   { flush: "post" },
 );
@@ -57,12 +56,23 @@ function selected(item: RuntimeModel) {
 function searchKey(event: KeyboardEvent) {
   if (event.isComposing || (event.key !== "ArrowDown" && event.key !== "Enter")) return;
   event.preventDefault();
-  const list = results.value;
-  const target =
-    (!query.value.trim() && list?.querySelector<HTMLButtonElement>('[data-model-id][aria-pressed="true"]')) ||
-    list?.querySelector<HTMLButtonElement>("[data-model-id]");
+  const target = results.value?.querySelector<HTMLButtonElement>("[data-model-id][data-active]");
   if (event.key === "ArrowDown") target?.focus();
   else target?.click();
+}
+function selectModel(item: RuntimeModel, event: MouseEvent) {
+  if (event.detail === 0) {
+    const row = event.currentTarget as HTMLButtonElement;
+    const bounds = row.getBoundingClientRect();
+    const center = bounds.top + bounds.height / 2;
+    const viewport = results.value!.getBoundingClientRect();
+    if (center < viewport.top || center > viewport.bottom) {
+      row.scrollIntoView({ block: "nearest" });
+      return;
+    }
+  }
+  browsing.value = undefined;
+  emit("select", item);
 }
 function changeLevel(values?: number[]) {
   const level = values && props.levels[values[0]!];
@@ -114,11 +124,11 @@ function changeLevel(values?: number[]) {
           as="button"
           type="button"
           :data-model-id="item.id"
-          :active="selected(item)"
+          :active="item === activeModel"
           :aria-pressed="selected(item)"
           :title="item.name || item.id"
-          class="flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left hover:bg-muted focus-visible:outline-ring aria-pressed:bg-primary/10 aria-pressed:font-medium"
-          @click="emit('select', item)"
+          class="flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left hover:bg-muted focus-visible:outline-ring data-[active]:not-aria-pressed:bg-muted aria-pressed:bg-primary/10 aria-pressed:font-medium"
+          @click="selectModel(item, $event)"
         >
           <span class="min-w-0 flex-1 truncate">{{ item.name || item.id }}</span>
           <Check v-if="selected(item)" class="size-4 text-primary" aria-hidden="true" />

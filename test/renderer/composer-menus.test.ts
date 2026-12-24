@@ -160,6 +160,63 @@ describe("composer action-menu existing behavior", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("keeps the current match active for scrolling, Enter and ArrowDown in a broad search", async () => {
+    const { wrapper, trace } = setup();
+    const first = { ...beta, provider: "openai", id: "gpt-4.1", name: "GPT-4.1" };
+    const mini = { ...alpha, id: "gpt-5.4-mini", name: "GPT-5.4 mini" };
+    await wrapper.setProps({ model: mini, models: [first, mini] });
+    await act('[data-composer-menu-trigger="model"]');
+    const row = dom('[data-model-id="gpt-5.4-mini"]').element;
+    const scroll = vi.spyOn(row, "scrollIntoView");
+    const search = dom('input[type="search"]');
+    await search.setValue("GPT");
+    expect(scroll).toHaveBeenCalled();
+    expect(document.querySelector("[data-model-id][data-active]")).toBe(row);
+    await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([["model", mini]]);
+    await search.trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("reveals a scrolled-away search target before allowing Enter to commit it", async () => {
+    const { trace } = setup();
+    await act('[data-composer-menu-trigger="model"]');
+    const search = dom('input[type="search"]');
+    await search.setValue("gamma");
+    const row = dom('[data-model-id="gamma"]').element;
+    const scroll = vi.spyOn(row, "scrollIntoView");
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValueOnce(new DOMRect(0, -100, 150, 30));
+    await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([]);
+    expect(scroll).toHaveBeenCalled();
+    expect(row.hasAttribute("data-active")).toBe(true);
+    expect(row.getAttribute("aria-pressed")).toBe("false");
+    await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([
+      ["model", gamma],
+      ["thinking", "low", false],
+    ]);
+  });
+
+  it.each(["click", "Enter"])("follows a cross-provider %s pick when search clears", async (action) => {
+    const { wrapper, trace } = setup();
+    await provider("other");
+    const search = dom('input[type="search"]');
+    await search.setValue("gamma");
+    if (action === "click") await act('[data-model-id="gamma"]');
+    else await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([
+      ["model", gamma],
+      ["thinking", "low", false],
+    ]);
+    await wrapper.setProps({ model: gamma, thinkingLevel: "low" });
+    await search.setValue("");
+    expect(dom('[data-model-provider="openai"]').attributes("aria-pressed")).toBe("true");
+    expect(dom('[data-model-id="gamma"]').attributes("aria-pressed")).toBe("true");
+    expect(dom('[data-model-id="gamma"]').find("svg").exists()).toBe(true);
+    expect(trace).toHaveLength(2);
+  });
+
   it("follows the actual selection and disables a single level without writing preferences", async () => {
     const { wrapper, trace } = setup();
     await provider("other");
