@@ -393,17 +393,16 @@ try {
     const composer = document.querySelector('[data-pixie-card] .prompt-composer');
     const box = composer.getBoundingClientRect();
     const send = composer.querySelector('[data-action=composer-submit]').getBoundingClientRect();
-    const model = composer.querySelector('[data-composer-menu-trigger="model"] span').getBoundingClientRect();
-    const thinking = composer.querySelector('[data-composer-menu-trigger="thinking"]').getBoundingClientRect();
+    const picker = composer.querySelector('[data-composer-menu-trigger="model"]').getBoundingClientRect();
     return {
       bottom: box.bottom - send.bottom, right: box.right - send.right, size: send.height,
-      modelGap: thinking.left - model.right, thinkingGap: send.left - thinking.right,
+      pickerGap: send.left - picker.right,
     };
   })()`);
   if (footer.size < 32 || footer.bottom < 4 || footer.bottom > 6 || Math.abs(footer.bottom - footer.right) > 1)
     throw new Error(`Unexpected Pixie send button spacing: ${JSON.stringify(footer)}`);
-  if (footer.modelGap < 0 || footer.modelGap > 40 || footer.thinkingGap < 0 || footer.thinkingGap > 12)
-    throw new Error(`Pixie model and thinking menus should sit together next to send: ${JSON.stringify(footer)}`);
+  if (footer.pickerGap < 0 || footer.pickerGap > 12)
+    throw new Error(`Pixie model picker should sit next to send: ${JSON.stringify(footer)}`);
   await cdp.shot("gui-pixie-chat-only.png");
   await clickPreviewToggle(cdp);
   const wide = await expectPrimaryChat(cdp, 1600, false);

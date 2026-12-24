@@ -2,6 +2,7 @@ import { inSplitter, measureSplitter, mouse } from "./splitter";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { dom, ResizeObserverStub } from "./dom";
 import { projectSession } from "../../src/shared/session";
 import type { RawSessionEntry, SessionSnapshot, SettingsBundle } from "../../src/shared/types";
 import { desktop } from "../../src/renderer/api";
@@ -89,6 +90,24 @@ async function panel(text?: string, realComposer = false) {
   await flushPromises();
   return { wrapper, layout };
 }
+
+it("keeps model clamps local and persists only explicit Pixie level picks", async () => {
+  const pixie = usePixieStore();
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  const save = vi.spyOn(pixie, "savePreference").mockImplementation(() => {});
+  const { wrapper } = await panel("", true);
+  pixie.models = [{ provider: "openai", id: "limited", thinkingLevels: ["off", "low"] }];
+  pixie.thinking = "high";
+  await flushPromises();
+  await wrapper.get('[data-composer-menu-trigger="model"]').trigger("click");
+  await flushPromises();
+  await dom('[data-model-id="limited"]').trigger("click");
+  expect(pixie.thinking).toBe("low");
+  expect(save.mock.calls).toEqual([[{ lastModel: { provider: "openai", id: "limited" } }]]);
+  await dom('[role="slider"]').trigger("keydown", { key: "Home" });
+  expect(pixie.thinking).toBe("off");
+  expect(save).toHaveBeenLastCalledWith({ lastThinkingLevel: "off" });
+});
 
 function touchEvent(type: "touchstart" | "touchmove", clientY: number) {
   const event = new Event(type, { bubbles: true });

@@ -21,7 +21,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import {
-  Brain,
   Check,
   ChevronDown,
   CornerDownRight,
@@ -74,6 +73,7 @@ import { useSettingsStore } from "../stores/settings";
 import { useSessionStore } from "../stores/session";
 import type { NodePromptOverride } from "../../shared/types";
 import { Button } from "@/components/ui/button";
+import ComposerModelPanel from "./ComposerModelPanel.vue";
 import SlashMenu from "./SlashMenu.vue";
 
 // Shared prompt editor for graph drafts and chat: model/thinking controls,
@@ -95,8 +95,6 @@ const props = defineProps<{
   // Let the graph draft fit the editor to its text within the CSS height limits.
   autoGrow?: boolean;
   onModel: (model: RuntimeModel) => void;
-  // explicit=true marks a user pick from the thinking menu; explicit=false marks a
-  // model-driven adjustment so hosts can avoid persisting it as a user choice.
   onThinking: (level: string, explicit: boolean) => void;
   // The inherited persona; explicit picks stay in the draft until submission.
   personas?: PersonaDefinition[];
@@ -190,23 +188,14 @@ const imageError = computed({
     state.value.error = value;
   },
 });
-const modelOptions = computed(() => {
-  const selected = props.model;
-  return selected && !props.models.some((item) => item.provider === selected.provider && item.id === selected.id)
-    ? [selected, ...props.models]
-    : props.models;
-});
-const modelProviders = computed(() =>
-  [...new Set(modelOptions.value.map((item) => item.provider))].map((provider) => ({
-    provider,
-    models: modelOptions.value.filter((item) => item.provider === provider),
-  })),
+const catalogModel = computed(() =>
+  props.models.find((item) => item.provider === props.model?.provider && item.id === props.model?.id),
 );
-const selectedModel = computed(
-  () =>
-    modelOptions.value.find((item) => item.provider === props.model?.provider && item.id === props.model?.id) ??
-    props.model,
+const selectedModel = computed(() => catalogModel.value ?? props.model);
+const modelOptions = computed(() =>
+  props.model && !catalogModel.value ? [props.model, ...props.models] : props.models,
 );
+const modelName = computed(() => props.model?.name || props.model?.id || "—");
 const supportsImages = computed(() => selectedModel.value?.input?.includes("image") === true);
 const hasContent = computed(() => !!(draft.value.trim() || images.value.length || files.value.length));
 const canAttach = computed(() => props.runnable && !busy.value && !readingImages.value);
@@ -218,10 +207,25 @@ const canSubmit = computed(
     hasContent.value &&
     (!images.value.length || supportsImages.value),
 );
-const thinkingLevels = computed(
-  () =>
-    selectedModel.value?.thinkingLevels ?? (selectedModel.value?.reasoning === false ? ["off"] : [...THINKING_LEVELS]),
-);
+const levelOrder: readonly string[] = THINKING_LEVELS;
+function supportedLevels(model: RuntimeModel | null): readonly string[] {
+  const levels = model?.thinkingLevels ?? (model?.reasoning === false ? ["off"] : levelOrder);
+  return levels.length ? levels : ["off"];
+}
+function resolveLevel(levels: readonly string[]) {
+  if (levels.includes(props.thinkingLevel)) return props.thinkingLevel;
+  const requested = levelOrder.indexOf(props.thinkingLevel);
+  return levels.find((level) => levelOrder.indexOf(level) >= requested) ?? levels.at(-1)!;
+}
+const thinkingLevels = computed(() => supportedLevels(selectedModel.value));
+const currentLevel = computed(() => resolveLevel(thinkingLevels.value));
+
+function selectModel(model: RuntimeModel) {
+  props.onModel(model);
+  const level = resolveLevel(supportedLevels(model));
+  if (level !== props.thinkingLevel) props.onThinking(level, false);
+}
+
 const personaModes: PromptOverrideMode[] = ["replace", "append", "strict"];
 const selectedPromptOverride = computed(() =>
   state.value.promptOverride === undefined ? props.promptOverride : state.value.promptOverride,
@@ -238,28 +242,6 @@ watch(
 function selectPersonaMode(mode: PromptOverrideMode) {
   personaMode.value = mode;
   if (selectedPromptOverride.value) state.value.promptOverride = { mode, name: selectedPromptOverride.value.name };
-}
-
-function providerName(value?: string) {
-  if (!value) return "—";
-  return value.toLowerCase() === "openai" ? "OpenAI" : value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-function modelName(value?: RuntimeModel | null) {
-  return value?.name || value?.id || "—";
-}
-
-function selectModel(model: RuntimeModel) {
-  props.onModel(model);
-  const levels = model.thinkingLevels ?? (model.reasoning === false ? ["off"] : [...THINKING_LEVELS]);
-  if (levels.includes(props.thinkingLevel)) return;
-  const requested = THINKING_LEVELS.indexOf(props.thinkingLevel as (typeof THINKING_LEVELS)[number]);
-  props.onThinking(
-    levels.find((level) => THINKING_LEVELS.indexOf(level as (typeof THINKING_LEVELS)[number]) >= requested) ??
-      levels.at(-1) ??
-      "off",
-    false,
-  );
 }
 
 async function submit() {
@@ -880,86 +862,44 @@ defineExpose({ focus: focusEditor });
           </PopoverContent>
         </Popover>
         <div
-          class="composer-settings ml-auto flex min-w-[min(100%,180px)] flex-1 flex-wrap items-center justify-end gap-0.5"
+          class="composer-settings ml-auto flex min-w-[min(100%,8rem)] flex-1 flex-wrap items-center justify-end gap-0.5"
         >
-          <DropdownMenu :modal="false">
-            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing || !modelOptions.length"
-              ><ActionHint :description="`${providerName(model?.provider)} / ${modelName(model)}`">
-                <InputGroupButton
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  data-composer-menu-trigger="model"
-                  class="min-w-[min(100%,56px)] max-w-max flex-1"
-                  :disabled="!runnable || busy || queueing || !modelOptions.length"
-                  :aria-label="t('draft.modelMenu')"
-                >
-                  <span class="min-w-0 truncate"
-                    ><span class="@max-[400px]:hidden">{{ providerName(model?.provider) }} / </span
-                    >{{ modelName(model) }}</span
-                  >
-                  <ChevronDown data-icon="inline-end" />
-                </InputGroupButton> </ActionHint
-            ></DropdownMenuTrigger>
-            <DropdownMenuContent data-composer-menu-content="model" class="min-w-40" align="end" :side-offset="5">
-              <DropdownMenuGroup>
-                <DropdownMenuSub v-for="group in modelProviders" :key="group.provider">
-                  <DropdownMenuSubTrigger :data-model-provider="group.provider">
-                    <span>{{ providerName(group.provider) }}</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuPortal>
-                    <DropdownMenuSubContent
-                      class="max-h-(--reka-dropdown-menu-content-available-height) max-w-60 overflow-y-auto"
-                      :side-offset="4"
-                      :align-offset="-5"
-                    >
-                      <DropdownMenuItem
-                        v-for="item in group.models"
-                        :key="item.id"
-                        :data-model-id="item.id"
-                        @select="selectModel(item)"
-                      >
-                        <Check v-if="item.provider === model?.provider && item.id === model?.id" class="text-primary" />
-                        <span v-else class="size-3 shrink-0" aria-hidden="true" />
-                        <span class="min-w-0 flex-1 truncate">{{ modelName(item) }}</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuPortal>
-                </DropdownMenuSub>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <DropdownMenu :modal="false">
-            <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing"
-              ><ActionHint :label="t('draft.thinkingMenu')">
-                <InputGroupButton
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  data-composer-menu-trigger="thinking"
-                  class="flex-none"
-                  :disabled="!runnable || busy || queueing"
-                >
-                  <Brain data-icon="inline-start" />
-                  <span class="@max-[250px]:hidden">{{ thinkingLevel || "off" }}</span>
-                  <ChevronDown data-icon="inline-end" />
-                </InputGroupButton> </ActionHint
-            ></DropdownMenuTrigger>
-            <DropdownMenuContent data-composer-menu-content="thinking" class="min-w-28" align="end" :side-offset="5">
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  v-for="level in thinkingLevels"
-                  :key="level"
-                  :data-thinking-level="level"
-                  @select="onThinking(level, true)"
-                >
-                  <Check v-if="level === (thinkingLevel || 'off')" class="text-primary" />
-                  <span v-else class="size-3 shrink-0" aria-hidden="true" />
-                  <span>{{ level }}</span>
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Popover>
+            <PopoverTrigger as-child>
+              <InputGroupButton
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-composer-menu-trigger="model"
+                class="min-w-28 max-w-max flex-1 gap-1.5"
+                @keydown.down.prevent="($event.currentTarget as HTMLButtonElement).click()"
+                :disabled="!runnable || busy || queueing"
+                :aria-label="`${t('draft.modelMenu')}: ${modelName}, ${t('draft.thinkingMenu')}: ${currentLevel}`"
+              >
+                <span class="min-w-0 truncate">{{ modelName }}</span>
+                <span class="shrink-0 text-muted-foreground">{{ currentLevel }}</span>
+                <ChevronDown data-icon="inline-end" />
+              </InputGroupButton>
+            </PopoverTrigger>
+            <PopoverContent
+              data-composer-menu-content="model"
+              class="nodrag nowheel w-80 max-h-(--reka-popover-content-available-height) gap-0 overflow-hidden rounded-xl p-0 shadow-lg"
+              :aria-label="t('draft.modelMenu')"
+              align="end"
+              side="top"
+              :side-offset="6"
+              :collision-padding="8"
+            >
+              <ComposerModelPanel
+                :models="modelOptions"
+                :model="selectedModel"
+                :levels="thinkingLevels"
+                :thinking-level="currentLevel"
+                @select="selectModel"
+                @thinking="onThinking($event, true)"
+              />
+            </PopoverContent>
+          </Popover>
           <DropdownMenu v-if="personas" :modal="false">
             <DropdownMenuTrigger as-child :disabled="!runnable || busy || queueing"
               ><ActionHint

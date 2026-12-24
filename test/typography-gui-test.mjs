@@ -421,11 +421,11 @@ try {
                   copyScope(footer, status);
                   footer.prepend(status);
                 }
-                composer.querySelector('[data-composer-menu-trigger="model"] > span').textContent = 'Anthropic / Claude Sonnet with a very long model name';
-                composer.querySelector('[data-composer-menu-trigger="thinking"] > span').textContent = 'xhigh';
+                composer.querySelector('[data-composer-menu-trigger="model"] > span').textContent = 'Claude Sonnet with a very long model name';
+                composer.querySelector('[data-composer-menu-trigger="model"] > span:last-of-type').textContent = 'xhigh';
                 const box = composer.getBoundingClientRect();
                 result.narrow.push({ variant, width, working,
-                  sameRow: sameRow(composer, ['.composer-attach', '[data-composer-menu-trigger="model"]', '[data-composer-menu-trigger="thinking"]', '[data-action=composer-submit]']),
+                  sameRow: sameRow(composer, ['.composer-attach', '[data-composer-menu-trigger="model"]', '[data-action=composer-submit]']),
                   fits: [...composer.querySelectorAll('textarea, button')].every(el => { const r = el.getBoundingClientRect(); return r.left >= box.left - 1 && r.right <= box.right + 1; }) });
               }
             }
@@ -475,7 +475,7 @@ try {
       );
       assert.ok(
         measurements.narrow.every((item) => item.sameRow),
-        "composer attachment, model, thinking and send must share one row without overlap",
+        "composer attachment, model picker and send must share one row without overlap",
       );
       assert.ok(
         measurements.narrow.every((item) => item.fits),

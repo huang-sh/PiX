@@ -1,5 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dom, ResizeObserverStub } from "./dom";
 import { createPinia, setActivePinia } from "pinia";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
 import { useSettingsStore } from "../../src/renderer/stores/settings";
@@ -355,7 +356,9 @@ describe("PromptNode branch action", () => {
     wrapper.unmount();
   });
 
-  it("chooses model and thinking for the draft", async () => {
+  it("chooses model and thinking for the draft", async ({ onTestFinished }) => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    onTestFinished(() => vi.unstubAllGlobals());
     const onModel = vi.fn();
     const onThinking = vi.fn();
     const data: DraftNodeData = {
@@ -396,25 +399,19 @@ describe("PromptNode branch action", () => {
     await menu.get('[data-composer-menu-trigger="model"]').trigger("click");
     await flushPromises();
 
-    expect([...document.querySelectorAll("[data-model-provider]")].map((item) => item.textContent)).toEqual([
-      "OpenAI",
-      "Anthropic",
-    ]);
-    expect(document.querySelectorAll("[data-model-id]")).toHaveLength(0);
-    (document.querySelector('[data-model-provider="openai"]') as HTMLElement).click();
-    await flushPromises();
+    expect(
+      [...document.querySelectorAll("[data-model-provider]")].map((item) => item.getAttribute("aria-label")),
+    ).toEqual(["OpenAI", "Anthropic"]);
     expect([...document.querySelectorAll("[data-model-id]")].map((item) => item.getAttribute("data-model-id"))).toEqual(
       ["gpt-5.4", "gpt-5.4-mini"],
     );
     (document.querySelector('[data-model-id="gpt-5.4-mini"]') as HTMLElement).click();
     await flushPromises();
     expect(onModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "openai", id: "gpt-5.4-mini" }));
-    await menu.get('button[data-composer-menu-trigger="thinking"]').trigger("click");
-    await flushPromises();
     expect(
       [...document.querySelectorAll("[data-thinking-level]")].map((item) => item.getAttribute("data-thinking-level")),
     ).toEqual(["off", "low", "high"]);
-    (document.querySelector('[data-thinking-level="low"]') as HTMLElement).click();
+    await dom('[role="slider"]').trigger("keydown", { key: "ArrowLeft" });
     expect(onThinking).toHaveBeenCalledWith("low", true);
     menu.unmount();
   });
