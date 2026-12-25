@@ -75,6 +75,21 @@ watch(sessionResize.collapsed, async () => {
   await whenTransitionsSettle(isSessionPanel);
   sessionSliding.value = false;
 });
+// Freeze the chat inner column's width only while a toggle transition is in
+// flight so text never reflows mid-slide, while collapsed panels settle to 0px.
+const chatSliding = ref(false);
+let chatSlideToken = 0;
+const isChatPanel = (element: Element) => element.id === "chat-panel";
+watch(
+  () => layout.layout.collapsed.chat,
+  async () => {
+    if (!layout.panelsSettled || pixie.visible || userResizing("chat")) return;
+    const token = ++chatSlideToken;
+    chatSliding.value = true;
+    await whenTransitionsSettle(isChatPanel);
+    if (token === chatSlideToken) chatSliding.value = false;
+  },
+);
 const navigatorCollapsed = computed(() => pixie.visible || layout.layout.collapsed.navigator);
 const navigatorResize = useSidebarResize("navigator");
 const navigatorWidth = navigatorResize.width;
@@ -262,6 +277,7 @@ function panelGlide(panel: PanelId) {
       timer = undefined;
       panelState(panel, false);
     },
+    animating,
     style: computed(() => ({
       flexGrow: 0,
       flexBasis: `${layout.layout.collapsed[panel] ? 0 : panel === "content" ? toolWidth.value : chatWidth.value}px`,
@@ -724,7 +740,11 @@ watch(
                         <div
                           ref="columns"
                           class="chat-panel-inner flex h-full min-w-0 flex-col"
-                          :style="pixie.visible ? undefined : { width: `${chatWidth}px`, minWidth: `${chatWidth}px` }"
+                          :style="
+                            (chatSliding || chatGlide.animating.value) && !pixie.visible
+                              ? { width: `${chatWidth}px`, minWidth: `${chatWidth}px` }
+                              : undefined
+                          "
                         >
                           <ToggleGroup
                             v-if="compactChat"

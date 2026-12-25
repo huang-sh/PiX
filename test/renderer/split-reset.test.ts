@@ -218,17 +218,24 @@ describe("Workbench canvas/chat splitter reset", () => {
     expect(savesCount()).toBe(savesBefore);
   });
 
-  it("keeps the chat inner column at the target width across collapse so text does not reflow mid-transition", async () => {
+  it("locks the chat inner column width only while a toggle transition is in flight", async () => {
     await mountWorkbench(520);
     const layout = useLayoutStore();
     const inner = wrapper!.get("#chat-panel .chat-panel-inner").element as HTMLElement;
+    // At rest, no fixed width override is applied so collapsed panels stay at 0px.
+    expect(inner.style.width).toBe("");
+    expect(inner.style.minWidth).toBe("");
+
+    layout.panelsSettled = true;
+    layout.layout.collapsed.chat = true;
+    await wrapper!.vm.$nextTick();
     expect(inner.style.width).toBe("520px");
     expect(inner.style.minWidth).toBe("520px");
 
-    layout.layout.collapsed.chat = true;
-    await flushPromises();
-    expect(inner.style.width).toBe("520px");
-    expect(inner.style.minWidth).toBe("520px");
+    await vi.waitFor(() => {
+      expect(inner.style.width).toBe("");
+      expect(inner.style.minWidth).toBe("");
+    });
   });
 
   it("keeps the resize-handle hit zone centered on the divider instead of offset by shadcn after:* utilities", () => {
