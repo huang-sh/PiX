@@ -69,6 +69,7 @@ export async function forwardRemoteRoute(
   view: Pick<
     MainController,
     | "current"
+    | "graphLayouts"
     | "platform"
     | "pool"
     | "projectRuntime"
@@ -128,6 +129,15 @@ export async function forwardRemoteRoute(
   // host has nobody to ask and refuses what arrives without one.
   const approved = route === "session.delete" || route === "shell.run";
   const result = await client.request(route, approved ? { ...v, confirmed: true } : v, undefined, sessionPath);
+  if (
+    route === "session.delete" &&
+    result &&
+    typeof result === "object" &&
+    !(result as { cancelled?: unknown; skipped?: unknown }).cancelled &&
+    !(result as { cancelled?: unknown; skipped?: unknown }).skipped
+  ) {
+    view.graphLayouts.delete(projectId(project), String(v.path));
+  }
   if (view.pool.slot(projectId(project)) !== slot) return result;
   if (route === "session.list" && Array.isArray(result)) view.rememberProject(result as SessionSummary[], project);
   else if (

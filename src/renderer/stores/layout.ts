@@ -1,7 +1,14 @@
 import { defineStore } from "pinia";
 import { toRaw } from "vue";
 import type { ComposerDraft } from "../lib/composer-submission";
-import type { LayoutState, PanelId, SessionSnapshot } from "../../shared/types";
+import type {
+  LayoutState,
+  PanelId,
+  PersistedNodePosition,
+  PersistedViewport,
+  SessionGraphLayout,
+  SessionSnapshot,
+} from "../../shared/types";
 import { desktop } from "../api";
 import { i18n } from "../i18n";
 import type { SessionImage } from "../../shared/types";
@@ -21,6 +28,52 @@ const defaultLayout = (): LayoutState => ({
   minimap: false,
   utility: { open: false, collapsed: false, height: 250, activeTab: "terminal" },
 });
+
+const isTransientNodeId = (id: string) => id.startsWith("draft:") || id.startsWith("pending:");
+export const graphLayoutCacheKey = (projectId: string, sessionPath: string) => JSON.stringify([projectId, sessionPath]);
+
+function parseLoadedGraphLayout(value: unknown): SessionGraphLayout | null {
+  if (!value || typeof value !== "object" || (value as { version?: unknown }).version !== 1) return null;
+  return structuredClone(toRaw(value as SessionGraphLayout));
+}
+
+export function canonicalGraphLayoutJson(layout: SessionGraphLayout | null | undefined): string | null {
+  if (!layout || layout.version !== 1) return null;
+  const fields: Record<string, unknown> = {};
+  if (layout.nodes) {
+    const nodes: Record<string, PersistedNodePosition> = {};
+    for (const id of Object.keys(layout.nodes).sort()) {
+      if (!id.trim() || isTransientNodeId(id)) continue;
+      const pos = layout.nodes[id];
+      if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue;
+      nodes[id] = pos.branch ? { x: pos.x, y: pos.y, branch: true } : { x: pos.x, y: pos.y };
+    }
+    if (Object.keys(nodes).length) fields.nodes = nodes;
+  }
+  if (layout.viewports) {
+    const viewports: { canvas?: PersistedViewport; pixie?: PersistedViewport } = {};
+    for (const mode of ["canvas", "pixie"] as const) {
+      const vp = layout.viewports[mode];
+      if (vp && Number.isFinite(vp.x) && Number.isFinite(vp.y) && Number.isFinite(vp.zoom) && vp.zoom > 0)
+        viewports[mode] = { x: vp.x, y: vp.y, zoom: vp.zoom };
+    }
+    if (viewports.canvas || viewports.pixie) fields.viewports = viewports;
+  }
+  if (typeof layout.focusedNode === "string" && layout.focusedNode.trim() && !isTransientNodeId(layout.focusedNode))
+    fields.focusedNode = layout.focusedNode;
+  if (Array.isArray(layout.hiddenNodes)) {
+    const seen = new Set<string>();
+    const hiddenNodes: string[] = [];
+    for (const id of layout.hiddenNodes) {
+      if (typeof id !== "string" || !id.trim() || isTransientNodeId(id) || seen.has(id)) continue;
+      seen.add(id);
+      hiddenNodes.push(id);
+    }
+    if (hiddenNodes.length) fields.hiddenNodes = hiddenNodes;
+  }
+  if (!Object.keys(fields).length) return null;
+  return JSON.stringify({ version: 1, ...fields });
+}
 
 export const useLayoutStore = defineStore("layout", {
   state: () => ({
@@ -53,6 +106,11 @@ export const useLayoutStore = defineStore("layout", {
     commandOpen: false,
     commandQuery: "",
     imagePreview: undefined as { src: string; alt: string; error?: string } | undefined,
+    // Per-session canvas layout cache (undefined = not loaded yet, null = none on disk).
+    graphLayouts: {} as Record<string, SessionGraphLayout | null>,
+    graphLayoutSavedJson: {} as Record<string, string | null>,
+    graphLayoutSaveSeq: {} as Record<string, number>,
+    graphLayoutEviction: null as { id: number; projectId: string; sessionPath?: string } | null,
   }),
   getters: {
     chatCollapsed(state): boolean {
@@ -293,6 +351,111 @@ export const useLayoutStore = defineStore("layout", {
     async save() {
       const layout = structuredClone(toRaw(this.layout));
       await desktop.invoke("layout.save", { layout });
+    },
+    cachedGraphLayout(projectId: string, sessionPath: string): SessionGraphLayout | null | undefined {
+      if (!projectId || !sessionPath) return undefined;
+      const key = graphLayoutCacheKey(projectId, sessionPath);
+      return Object.hasOwn(this.graphLayouts, key) ? this.graphLayouts[key] : undefined;
+    },
+    async loadGraphLayout(projectId: string, sessionPath: string, force = false): Promise<SessionGraphLayout | null> {
+      if (!projectId || !sessionPath) return null;
+      const key = graphLayoutCacheKey(projectId, sessionPath);
+      if (!force && Object.hasOwn(this.graphLayouts, key)) return this.graphLayouts[key] ?? null;
+      const raw = await desktop.invoke("graphLayout.get", { projectId, sessionPath });
+      const parsed = parseLoadedGraphLayout(raw);
+      if (!Object.hasOwn(this.graphLayouts, key) || force) {
+        this.graphLayouts[key] = parsed;
+        this.graphLayoutSavedJson[key] = canonicalGraphLayoutJson(parsed);
+      }
+      return this.graphLayouts[key] ?? null;
+    },
+    async saveGraphLayout(projectId: string, sessionPath: string, layout: SessionGraphLayout): Promise<boolean> {
+      if (!projectId || !sessionPath) return false;
+      const key = graphLayoutCacheKey(projectId, sessionPath);
+      const existingHidden = this.graphLayouts[key]?.hiddenNodes;
+      const merged: SessionGraphLayout =
+        layout.hiddenNodes === undefined && existingHidden?.length
+          ? { ...layout, hiddenNodes: [...existingHidden] }
+          : layout;
+      const nextJson = canonicalGraphLayoutJson(merged);
+      const savedKnown = Object.hasOwn(this.graphLayoutSavedJson, key);
+      const previousJson = savedKnown ? this.graphLayoutSavedJson[key] : null;
+      if (previousJson === nextJson) return false;
+      const seq = (this.graphLayoutSaveSeq[key] ?? 0) + 1;
+      this.graphLayoutSaveSeq[key] = seq;
+      const cloned = nextJson ? structuredClone(toRaw(merged)) : null;
+      this.graphLayouts[key] = cloned;
+      if (nextJson === null && merged.hiddenNodes !== undefined) {
+        await desktop.invoke("graphLayout.delete", { projectId, sessionPath });
+      } else {
+        // When hiddenNodes is omitted and all other fields are empty, send { version: 1 }
+        // through graphLayout.save so GraphLayoutStore preserves any on-disk hiddenNodes
+        // written by another window and deletes the file automatically if none exist.
+        await desktop.invoke("graphLayout.save", {
+          projectId,
+          sessionPath,
+          layout: cloned ?? { version: 1 },
+        });
+      }
+      if (this.graphLayoutSaveSeq[key] === seq) this.graphLayoutSavedJson[key] = nextJson;
+      return true;
+    },
+    flushGraphLayoutUnload(projectId: string, sessionPath: string, layout: SessionGraphLayout): boolean {
+      if (!projectId || !sessionPath) return false;
+      const key = graphLayoutCacheKey(projectId, sessionPath);
+      const existingHidden = this.graphLayouts[key]?.hiddenNodes;
+      const merged: SessionGraphLayout =
+        layout.hiddenNodes === undefined && existingHidden?.length
+          ? { ...layout, hiddenNodes: [...existingHidden] }
+          : layout;
+      const nextJson = canonicalGraphLayoutJson(merged);
+      const savedKnown = Object.hasOwn(this.graphLayoutSavedJson, key);
+      const previousJson = savedKnown ? this.graphLayoutSavedJson[key] : null;
+      if (previousJson === nextJson) return false;
+      this.graphLayoutSaveSeq[key] = (this.graphLayoutSaveSeq[key] ?? 0) + 1;
+      const cloned = nextJson ? structuredClone(toRaw(merged)) : null;
+      this.graphLayouts[key] = cloned;
+      this.graphLayoutSavedJson[key] = nextJson;
+      const payload = {
+        projectId,
+        sessionPath,
+        layout: cloned ?? {
+          version: 1 as const,
+          ...(merged.hiddenNodes !== undefined ? { hiddenNodes: merged.hiddenNodes } : {}),
+        },
+      };
+      if (desktop.flushGraphLayout) desktop.flushGraphLayout(payload);
+      else {
+        void (
+          nextJson === null && merged.hiddenNodes !== undefined
+            ? desktop.invoke("graphLayout.delete", { projectId, sessionPath })
+            : desktop.invoke("graphLayout.save", payload)
+        ).catch(() => {});
+      }
+      return true;
+    },
+    dropGraphLayoutCache(projectId: string, sessionPath?: string) {
+      if (!projectId) return;
+      if (sessionPath) {
+        const key = graphLayoutCacheKey(projectId, sessionPath);
+        delete this.graphLayouts[key];
+        delete this.graphLayoutSavedJson[key];
+        delete this.graphLayoutSaveSeq[key];
+      } else {
+        const prefix = `${JSON.stringify([projectId]).slice(0, -1)},`;
+        for (const key of Object.keys(this.graphLayouts)) {
+          if (key.startsWith(prefix)) {
+            delete this.graphLayouts[key];
+            delete this.graphLayoutSavedJson[key];
+            delete this.graphLayoutSaveSeq[key];
+          }
+        }
+      }
+      this.graphLayoutEviction = {
+        id: (this.graphLayoutEviction?.id ?? 0) + 1,
+        projectId,
+        ...(sessionPath ? { sessionPath } : {}),
+      };
     },
   },
 });

@@ -11,6 +11,7 @@ export function createAppRoutes(
     MainController,
     | "configure"
     | "dialogs"
+    | "graphLayouts"
     | "platform"
     | "pool"
     | "project"
@@ -170,6 +171,7 @@ export function createAppRoutes(
       // Explicit removal also gives up on any previously disconnected host.
       view.pool.forgetHost(id);
       view.settings.forgetProject(id);
+      view.graphLayouts.deleteProject(id);
       return view.projectGroups();
     },
     "app.bootstrap": async () => {

@@ -344,3 +344,74 @@ test("conversation summary model validates selectors and supports removal", () =
     );
   }
 });
+
+test("graphLayout routes validate per-session persisted canvas layout payloads", () => {
+  const target = { projectId: "ssh:devbox:/srv/app", sessionPath: "/srv/app/s1.jsonl" };
+  assert.deepEqual(validateRouteInput("graphLayout.get", target), target);
+  assert.deepEqual(validateRouteInput("graphLayout.delete", target), target);
+  assert.throws(() => validateRouteInput("graphLayout.get", { projectId: "", sessionPath: "/a" }), /projectId/);
+
+  const layout = {
+    version: 1 as const,
+    sessionId: "sess-1",
+    nodes: {
+      "turn:a": { x: 100, y: 200 },
+      "turn:b": { x: 300.5, y: 400.25, branch: true },
+    },
+    viewports: {
+      canvas: { x: -50, y: 25, zoom: 0.9 },
+      pixie: { x: 10, y: 20, zoom: 0.6 },
+    },
+    focusedNode: "turn:b",
+    hiddenNodes: ["turn:fail-1", "turn:fail-1", "turn:fail-2"],
+  };
+  assert.deepEqual(validateRouteInput("graphLayout.save", { ...target, layout }), {
+    ...target,
+    layout: { ...layout, hiddenNodes: ["turn:fail-1", "turn:fail-2"] },
+  });
+
+  assert.throws(
+    () => validateRouteInput("graphLayout.save", { ...target, layout: { version: 2 } }),
+    /graphLayout\.version/,
+  );
+  assert.throws(
+    () =>
+      validateRouteInput("graphLayout.save", {
+        ...target,
+        layout: { version: 1, nodes: { "draft:root": { x: 1, y: 2 } } },
+      }),
+    /Invalid graphLayout node id/,
+  );
+  assert.throws(
+    () =>
+      validateRouteInput("graphLayout.save", {
+        ...target,
+        layout: { version: 1, nodes: { "pending:run1": { x: 1, y: 2 } } },
+      }),
+    /Invalid graphLayout node id/,
+  );
+  assert.throws(
+    () =>
+      validateRouteInput("graphLayout.save", {
+        ...target,
+        layout: { version: 1, nodes: { "turn:a": { x: Number.NaN, y: 2 } } },
+      }),
+    /nodes\.turn:a\.x/,
+  );
+  assert.throws(
+    () =>
+      validateRouteInput("graphLayout.save", {
+        ...target,
+        layout: { version: 1, viewports: { canvas: { x: 0, y: 0, zoom: 0 } } },
+      }),
+    /zoom must be positive/,
+  );
+  assert.throws(
+    () =>
+      validateRouteInput("graphLayout.save", {
+        ...target,
+        layout: { version: 1, focusedNode: "pending:run1" },
+      }),
+    /Invalid focusedNode/,
+  );
+});

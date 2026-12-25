@@ -37,7 +37,10 @@ import type {
   DesktopRoute,
   LayoutState,
   PanelId,
+  PersistedNodePosition,
+  PersistedViewport,
   PromptOverrideInput,
+  SessionGraphLayout,
 } from "./types.js";
 import { CUSTOM_MODEL_APIS, PANEL_IDS, UTILITY_TABS } from "./types.js";
 import { INSTALLABLE_PACKAGE_SOURCES } from "./extensions.js";
@@ -209,6 +212,77 @@ const layoutState = (value: unknown): LayoutState => {
   }
   return layout;
 };
+const FORBIDDEN_LAYOUT_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+const isTransientNodeId = (id: string) => id.startsWith("draft:") || id.startsWith("pending:");
+export function sessionGraphLayout(raw: unknown): SessionGraphLayout {
+  const v = obj(raw);
+  if (v.version !== 1) throw new Error("graphLayout.version must be 1");
+  const out: SessionGraphLayout = { version: 1 };
+  const projectId = str(v.projectId, "graphLayout.projectId", true);
+  if (projectId !== undefined) out.projectId = projectId;
+  const sessionPath = str(v.sessionPath, "graphLayout.sessionPath", true);
+  if (sessionPath !== undefined) out.sessionPath = sessionPath;
+  const sessionId = str(v.sessionId, "graphLayout.sessionId", true);
+  if (sessionId !== undefined) out.sessionId = sessionId;
+  if (v.nodes !== undefined) {
+    const rawNodes = objectField(v.nodes, "nodes");
+    const nodes: Record<string, PersistedNodePosition> = {};
+    for (const [id, entry] of Object.entries(rawNodes)) {
+      if (!id.trim() || FORBIDDEN_LAYOUT_KEYS.has(id) || isTransientNodeId(id))
+        throw new Error(`Invalid graphLayout node id: ${id}`);
+      const pos = objectField(entry, `nodes.${id}`);
+      const x = numberField(pos.x, `nodes.${id}.x`);
+      const y = numberField(pos.y, `nodes.${id}.y`);
+      const branch = pos.branch === undefined ? false : booleanField(pos.branch, `nodes.${id}.branch`);
+      nodes[id] = branch ? { x, y, branch: true } : { x, y };
+    }
+    if (Object.keys(nodes).length) out.nodes = nodes;
+  }
+  if (v.viewports !== undefined) {
+    const rawViewports = objectField(v.viewports, "viewports");
+    const viewports: { canvas?: PersistedViewport; pixie?: PersistedViewport } = {};
+    for (const [mode, entry] of Object.entries(rawViewports)) {
+      if (mode !== "canvas" && mode !== "pixie") throw new Error(`Unknown graphLayout viewport mode: ${mode}`);
+      if (entry === undefined) continue;
+      const vp = objectField(entry, `viewports.${mode}`);
+      const x = numberField(vp.x, `viewports.${mode}.x`);
+      const y = numberField(vp.y, `viewports.${mode}.y`);
+      const zoom = numberField(vp.zoom, `viewports.${mode}.zoom`);
+      if (zoom <= 0) throw new Error(`viewports.${mode}.zoom must be positive`);
+      viewports[mode] = { x, y, zoom };
+    }
+    if (viewports.canvas || viewports.pixie) out.viewports = viewports;
+  }
+  const focusedNode = str(v.focusedNode, "focusedNode", true);
+  if (focusedNode !== undefined) {
+    if (!focusedNode.trim() || isTransientNodeId(focusedNode)) throw new Error(`Invalid focusedNode: ${focusedNode}`);
+    out.focusedNode = focusedNode;
+  }
+  if (v.hiddenNodes !== undefined) {
+    if (!Array.isArray(v.hiddenNodes)) throw new Error("hiddenNodes must be an array");
+    const seen = new Set<string>();
+    const hiddenNodes: string[] = [];
+    for (const item of v.hiddenNodes) {
+      const id = str(item, "hiddenNodes[]");
+      if (isTransientNodeId(id)) throw new Error(`Invalid hiddenNodes entry: ${id}`);
+      if (!seen.has(id)) {
+        seen.add(id);
+        hiddenNodes.push(id);
+      }
+    }
+    out.hiddenNodes = hiddenNodes;
+  }
+  return out;
+}
+export const graphLayoutTargetInput = (v: Payload) => ({
+  projectId: str(v.projectId, "projectId"),
+  sessionPath: str(v.sessionPath, "sessionPath"),
+});
+export const graphLayoutSaveInput = (v: Payload) => ({
+  projectId: str(v.projectId, "projectId"),
+  sessionPath: str(v.sessionPath, "sessionPath"),
+  layout: sessionGraphLayout(v.layout),
+});
 type Payload = Record<string, unknown>;
 const empty = () => ({});
 type FileSourceInput = { source?: { session: string; entryId: string } };
@@ -575,6 +649,21 @@ export const desktopRoutes = {
     branch: str(v.branch, "branch"),
     cwd: str(v.cwd, "cwd"),
   })),
+  "graphLayout.delete": route<{ projectId: string; sessionPath: string }, { ok: boolean }>()(
+    "desktop",
+    "app",
+    graphLayoutTargetInput,
+  ),
+  "graphLayout.get": route<{ projectId: string; sessionPath: string }, SessionGraphLayout | null>()(
+    "desktop",
+    "app",
+    graphLayoutTargetInput,
+  ),
+  "graphLayout.save": route<{ projectId: string; sessionPath: string; layout: SessionGraphLayout }, { ok: boolean }>()(
+    "desktop",
+    "app",
+    graphLayoutSaveInput,
+  ),
   "layout.save": route<{ layout: LayoutState }, { ok: boolean }>()("desktop", "app", (v) => ({
     layout: layoutState(v.layout),
   })),
