@@ -437,4 +437,62 @@ describe("canvas layout persistence (Plan B)", () => {
     expect(disk.get(diskKey("local:/proj", "/proj/alpha.jsonl"))?.nodes?.["turn:alpha-a"]).toEqual({ x: 432, y: 123 });
     first.wrapper.unmount();
   });
+
+  it("does not skip Tidy unload flush while an earlier drag save IPC is still in flight", async () => {
+    const first = await mountSession(makeSnapshot("alpha"));
+    const baseImpl = vi.mocked(window.pix!.invoke).getMockImplementation()!;
+    let releaseFirstSave!: () => void;
+    vi.mocked(window.pix!.invoke).mockImplementation(async (route: string, input?: any) => {
+      if (route === "graphLayout.save") {
+        await new Promise<void>((resolve) => {
+          releaseFirstSave = resolve;
+        });
+      }
+      return baseImpl(route as any, input);
+    });
+
+    // Trigger a drag save and let the debounce start the IPC (still in flight).
+    first.graph.rememberDrag({ node: { id: "turn:alpha-a", position: { x: 700, y: 350 } }, event: {} });
+    await vi.advanceTimersByTimeAsync(450);
+    expect(typeof releaseFirstSave).toBe("function");
+
+    // Before the first save settles, user clicks Tidy and closes the window.
+    // Because a save is pending, flushGraphLayoutUnload must NOT short-circuit.
+    await first.graph.tidy();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(flushedCalls).toHaveLength(1);
+    expect(flushedCalls[0]?.layout.nodes).toBeUndefined();
+
+    releaseFirstSave();
+    await flushPromises();
+    first.wrapper.unmount();
+  });
+
+  it("does not overwrite the incoming session's saved viewport before restoreView settles", async () => {
+    const alphaVp = { x: -111, y: 222, zoom: 0.7 };
+    const betaVp = { x: 333, y: -444, zoom: 1.2 };
+    disk.set(diskKey("local:/proj", "/proj/alpha.jsonl"), { version: 1, viewports: { canvas: alphaVp } });
+    disk.set(diskKey("local:/proj", "/proj/beta.jsonl"), { version: 1, viewports: { canvas: betaVp } });
+
+    const first = await mountSession(makeSnapshot("alpha"));
+    await first.layout.loadGraphLayout("local:/proj", "/proj/beta.jsonl");
+    expect(first.flow.viewport.value).toEqual(alphaVp);
+
+    // Hide the graph (Pixie mode without preview) so switching to beta cannot run restoreView yet,
+    // leaving flow.viewport still at alphaVp. Unloading must NOT overwrite beta's saved viewport.
+    first.layout.mode = "pixie";
+    first.layout.setPixiePreviewOpen(false);
+    await flushPromises();
+
+    first.session.applySnapshot(makeSnapshot("beta"));
+    await flushPromises();
+    expect(first.flow.viewport.value).toEqual(alphaVp);
+
+    // Trigger a manual drag on beta while hidden/unrestored, then unload.
+    first.graph.rememberDrag({ node: { id: "turn:beta-a", position: { x: 500, y: 250 } }, event: {} });
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(disk.get(diskKey("local:/proj", "/proj/beta.jsonl"))?.viewports?.canvas).toEqual(betaVp);
+    first.wrapper.unmount();
+  });
 });

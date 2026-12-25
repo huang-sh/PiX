@@ -130,6 +130,7 @@ const userChangedFocus = new Set<string>();
 const dirtySessions = new Set<string>();
 let activeTarget: GraphLayoutTarget | undefined;
 let activeValidNodeIds = new Set<string>();
+let restoringSessionViewport = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let lastMinimapInteraction = 0;
 // Holding the branch modifier at any point of a drag carries the cards after it too.
@@ -358,7 +359,8 @@ function buildPersistedLayout(
       graphVisible.value &&
       flow.value &&
       booted.value &&
-      restoringModeViewport === undefined
+      restoringModeViewport === undefined &&
+      !restoringSessionViewport
         ? flow.value.getViewport()
         : rememberedViewports.get(viewportKey(target.key, mode));
     if (vp && Number.isFinite(vp.x) && Number.isFinite(vp.y) && Number.isFinite(vp.zoom) && vp.zoom > 0) {
@@ -1741,7 +1743,11 @@ watch(
 async function restoreView() {
   if (!graphVisible.value) return;
   const saved = rememberedViewports.get(viewportKey(sessionKey.value));
-  if (!saved) return center(defaultFocusId(), { ensureReadable: true });
+  if (!saved) {
+    await center(defaultFocusId(), { ensureReadable: true });
+    restoringSessionViewport = false;
+    return;
+  }
   // Cancel any in-flight centering so it cannot override the restore. A 1ms
   // transition is visually instant, but it interrupts a running 280ms center
   // animation (d3 same-name transitions), so the restore is the final word.
@@ -1749,6 +1755,7 @@ async function restoreView() {
   await nextTick();
   if (request !== centerRequest || !flow.value) return;
   await flow.value.setViewport(saved, { duration: 1 });
+  if (request === centerRequest) restoringSessionViewport = false;
 }
 
 let restoringModeViewport: number | undefined;
@@ -1763,6 +1770,7 @@ watch(
     if (
       wasVisible &&
       restoringModeViewport === undefined &&
+      !restoringSessionViewport &&
       (booted.value || !rememberedViewports.has(viewportKey(key, previous)))
     ) {
       rememberedViewports.set(viewportKey(key, previous), view.getViewport());
@@ -1801,6 +1809,7 @@ function isUserViewportEvent(event: unknown): boolean {
 function recordUserViewport(viewport = flow.value?.getViewport()) {
   if (!booted.value || !graphVisible.value || restoringModeViewport !== undefined || !viewport || !activeSession)
     return;
+  restoringSessionViewport = false;
   rememberedViewports.set(viewportKey(activeSession), viewport);
   let modes = persistedViewportModes.get(activeSession);
   if (!modes) {
@@ -1896,6 +1905,7 @@ async function ready(store: VueFlowStore) {
     else await center(defaultFocusId(), { ensureReadable: true, animate: false });
   } finally {
     booted.value = true;
+    if (graphVisible.value) restoringSessionViewport = false;
   }
 }
 
@@ -2023,6 +2033,7 @@ watch(
         viewport &&
         graphVisible.value &&
         restoringModeViewport === undefined &&
+        !restoringSessionViewport &&
         (booted.value || !rememberedViewports.has(viewportKey(activeSession)))
       )
         rememberedViewports.set(viewportKey(activeSession), viewport);
@@ -2031,10 +2042,14 @@ watch(
       cancelScheduledSave();
       if (activeTarget) void flushGraphLayout(activeTarget, dragged, activeValidNodeIds);
     }
+    if (changedSession && (session.current || preparingSession.value)) restoringSessionViewport = true;
     const submittedNode = acceptSubmittedNode();
     rebuild();
-    if (submittedNode) void center(submittedNode, { ensureReadable: true });
-    else if (changedSession) void restoreView();
+    if (submittedNode) {
+      void center(submittedNode, { ensureReadable: true }).finally(() => {
+        restoringSessionViewport = false;
+      });
+    } else if (changedSession) void restoreView();
   },
   { immediate: true },
 );

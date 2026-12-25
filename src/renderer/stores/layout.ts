@@ -110,6 +110,7 @@ export const useLayoutStore = defineStore("layout", {
     graphLayouts: {} as Record<string, SessionGraphLayout | null>,
     graphLayoutSavedJson: {} as Record<string, string | null>,
     graphLayoutSaveSeq: {} as Record<string, number>,
+    graphLayoutPendingSaves: {} as Record<string, number>,
     graphLayoutEviction: null as { id: number; projectId: string; sessionPath?: string } | null,
   }),
   getters: {
@@ -380,24 +381,32 @@ export const useLayoutStore = defineStore("layout", {
       const nextJson = canonicalGraphLayoutJson(merged);
       const savedKnown = Object.hasOwn(this.graphLayoutSavedJson, key);
       const previousJson = savedKnown ? this.graphLayoutSavedJson[key] : null;
-      if (previousJson === nextJson) return false;
+      const hasPending = (this.graphLayoutPendingSaves[key] ?? 0) > 0;
+      if (previousJson === nextJson && !hasPending) return false;
       const seq = (this.graphLayoutSaveSeq[key] ?? 0) + 1;
       this.graphLayoutSaveSeq[key] = seq;
+      this.graphLayoutPendingSaves[key] = (this.graphLayoutPendingSaves[key] ?? 0) + 1;
       const cloned = nextJson ? structuredClone(toRaw(merged)) : null;
       this.graphLayouts[key] = cloned;
-      if (nextJson === null && merged.hiddenNodes !== undefined) {
-        await desktop.invoke("graphLayout.delete", { projectId, sessionPath });
-      } else {
-        // When hiddenNodes is omitted and all other fields are empty, send { version: 1 }
-        // through graphLayout.save so GraphLayoutStore preserves any on-disk hiddenNodes
-        // written by another window and deletes the file automatically if none exist.
-        await desktop.invoke("graphLayout.save", {
-          projectId,
-          sessionPath,
-          layout: cloned ?? { version: 1 },
-        });
+      try {
+        if (nextJson === null && merged.hiddenNodes !== undefined) {
+          await desktop.invoke("graphLayout.delete", { projectId, sessionPath });
+        } else {
+          // When hiddenNodes is omitted and all other fields are empty, send { version: 1 }
+          // through graphLayout.save so GraphLayoutStore preserves any on-disk hiddenNodes
+          // written by another window and deletes the file automatically if none exist.
+          await desktop.invoke("graphLayout.save", {
+            projectId,
+            sessionPath,
+            layout: cloned ?? { version: 1 },
+          });
+        }
+        if (this.graphLayoutSaveSeq[key] === seq) this.graphLayoutSavedJson[key] = nextJson;
+      } finally {
+        const remaining = (this.graphLayoutPendingSaves[key] ?? 1) - 1;
+        if (remaining > 0) this.graphLayoutPendingSaves[key] = remaining;
+        else delete this.graphLayoutPendingSaves[key];
       }
-      if (this.graphLayoutSaveSeq[key] === seq) this.graphLayoutSavedJson[key] = nextJson;
       return true;
     },
     flushGraphLayoutUnload(projectId: string, sessionPath: string, layout: SessionGraphLayout): boolean {
@@ -411,7 +420,8 @@ export const useLayoutStore = defineStore("layout", {
       const nextJson = canonicalGraphLayoutJson(merged);
       const savedKnown = Object.hasOwn(this.graphLayoutSavedJson, key);
       const previousJson = savedKnown ? this.graphLayoutSavedJson[key] : null;
-      if (previousJson === nextJson) return false;
+      const hasPending = (this.graphLayoutPendingSaves[key] ?? 0) > 0;
+      if (previousJson === nextJson && !hasPending) return false;
       this.graphLayoutSaveSeq[key] = (this.graphLayoutSaveSeq[key] ?? 0) + 1;
       const cloned = nextJson ? structuredClone(toRaw(merged)) : null;
       this.graphLayouts[key] = cloned;
@@ -441,6 +451,7 @@ export const useLayoutStore = defineStore("layout", {
         delete this.graphLayouts[key];
         delete this.graphLayoutSavedJson[key];
         delete this.graphLayoutSaveSeq[key];
+        delete this.graphLayoutPendingSaves[key];
       } else {
         const prefix = `${JSON.stringify([projectId]).slice(0, -1)},`;
         for (const key of Object.keys(this.graphLayouts)) {
@@ -448,6 +459,7 @@ export const useLayoutStore = defineStore("layout", {
             delete this.graphLayouts[key];
             delete this.graphLayoutSavedJson[key];
             delete this.graphLayoutSaveSeq[key];
+            delete this.graphLayoutPendingSaves[key];
           }
         }
       }
