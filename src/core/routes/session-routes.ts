@@ -60,6 +60,7 @@ type SessionView = Pick<
   | "emit"
   | "entryFor"
   | "files"
+  | "graphLayouts"
   | "host"
   | "platform"
   | "pixie"
@@ -511,6 +512,12 @@ export function createSessionRoutes(view: SessionView) {
       // unlink runs inside the blocked window so no new open can build a
       // runtime between the close and the missing file.
       await view.registry.dispose(p, () => view.files.deleteAt(p));
+      const ownerProject = resolved?.entry.project ?? view.project;
+      if (ownerProject) {
+        const pid = projectId(ownerProject);
+        view.graphLayouts.delete(pid, p);
+        if (v.path !== p) view.graphLayouts.delete(pid, v.path);
+      }
       // A racing open can have settled the view during the drain; capture
       // the viewed path only now so that view still clears.
       const currentPath = view.current?.session.path;

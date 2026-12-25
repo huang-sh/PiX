@@ -24,7 +24,18 @@ import {
 } from "@vue-flow/core";
 import { MiniMap } from "@vue-flow/minimap";
 import GraphOverview from "./GraphOverview.vue";
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  markRaw,
+  nextTick,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -46,7 +57,16 @@ import { useSettingsStore } from "../../stores/settings";
 import { useSessionStore } from "../../stores/session";
 import { GRAPH_FILTERS, graphFilterIds, matchesGraphFilter } from "../../../shared/graph-filter";
 import { sessionImageData } from "../../lib/session-images";
-import type { GraphFilter, GraphNode, PromptImage, RuntimeModel, SessionProjection } from "../../../shared/types";
+import type {
+  GraphFilter,
+  GraphNode,
+  PersistedNodePosition,
+  PersistedViewport,
+  PromptImage,
+  RuntimeModel,
+  SessionGraphLayout,
+  SessionProjection,
+} from "../../../shared/types";
 import DraftNode, { type DraftNodeData } from "./DraftNode.vue";
 import PromptNode, { type PromptNodeData } from "./PromptNode.vue";
 import { createCanvasActions } from "./canvas-actions";
@@ -102,6 +122,17 @@ const rememberedLayouts = new Map<string, Map<string, ManualPosition>>();
 const rememberedGeometry = new Map<string, Map<string, NodeGeometry>>();
 let layoutGeometry = new Map<string, NodeGeometry>();
 const rememberedViewports = new Map<string, ViewportTransform>();
+const SAVE_DEBOUNCE_MS = 400;
+type GraphLayoutTarget = { key: string; projectId: string; sessionPath: string; sessionId?: string };
+const persistedViewportModes = new Map<string, Set<"canvas" | "pixie">>();
+const sessionFocusedNodes = new Map<string, string | null>();
+const userChangedFocus = new Set<string>();
+const dirtySessions = new Set<string>();
+let activeTarget: GraphLayoutTarget | undefined;
+let activeValidNodeIds = new Set<string>();
+let restoringSessionViewport = false;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let lastMinimapInteraction = 0;
 // Holding the branch modifier at any point of a drag carries the cards after it too.
 let dragFollowsBranch = false;
 let transientNodeIds = new Set<string>();
@@ -166,8 +197,22 @@ function labelKeydown(event: KeyboardEvent) {
   event.preventDefault();
   editLabel(node);
 }
-onMounted(() => window.addEventListener("keydown", labelKeydown));
-onBeforeUnmount(() => window.removeEventListener("keydown", labelKeydown));
+onMounted(() => {
+  window.addEventListener("keydown", labelKeydown);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pagehide", onUnload);
+  window.addEventListener("beforeunload", onUnload);
+});
+onDeactivated(() => {
+  void flushActiveGraphLayout();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", labelKeydown);
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  window.removeEventListener("pagehide", onUnload);
+  window.removeEventListener("beforeunload", onUnload);
+  void flushActiveGraphLayout();
+});
 function canEditLabel(node: GraphNode) {
   const current = session.current;
   return Boolean(
@@ -209,11 +254,228 @@ const searchQuery = ref("");
 // double-click, a Ctrl gesture, or a submission moves panel content. The card
 // lives in the session store, so commands on "the selected node" follow it.
 watch(
+  () => layout.graphLayoutEviction,
+  (eviction) => {
+    if (!eviction) return;
+    const matchesKey = (key: string) => {
+      try {
+        const parsed = JSON.parse(key) as [unknown, unknown];
+        return parsed[0] === eviction.projectId && (!eviction.sessionPath || parsed[1] === eviction.sessionPath);
+      } catch {
+        return false;
+      }
+    };
+    if (
+      activeTarget &&
+      activeTarget.projectId === eviction.projectId &&
+      (!eviction.sessionPath || activeTarget.sessionPath === eviction.sessionPath)
+    ) {
+      cancelScheduledSave();
+      activeTarget = undefined;
+      activeSession = undefined;
+      activeValidNodeIds.clear();
+      dragged.clear();
+    }
+    for (const map of [
+      rememberedLayouts,
+      rememberedGeometry,
+      rememberedSubmissions,
+      persistedViewportModes,
+      sessionFocusedNodes,
+    ]) {
+      for (const key of [...map.keys()]) if (matchesKey(key)) map.delete(key);
+    }
+    for (const set of [userChangedFocus, dirtySessions]) {
+      for (const key of [...set]) if (matchesKey(key)) set.delete(key);
+    }
+    for (const vpKey of [...rememberedViewports.keys()]) {
+      const separator = vpKey.indexOf(":");
+      if (separator >= 0 && matchesKey(vpKey.slice(separator + 1))) rememberedViewports.delete(vpKey);
+    }
+  },
+  { flush: "sync" },
+);
+
+watch(
   () => session.focusedNode,
-  () => {
+  (focused) => {
     session.highlightedNode = null;
+    if (!activeTarget || activeSession !== sessionKey.value || !projection.value) return;
+    if (
+      !focused ||
+      focused.startsWith("draft:") ||
+      focused.startsWith("pending:") ||
+      !projection.value.nodes.some((node) => node.id === focused)
+    )
+      return;
+    if (sessionFocusedNodes.get(activeSession) === focused) return;
+    sessionFocusedNodes.set(activeSession, focused);
+    if (focused !== projection.value.activeNodeId || userChangedFocus.has(activeSession)) {
+      userChangedFocus.add(activeSession);
+      dirtySessions.add(activeSession);
+      scheduleGraphLayoutSave();
+    }
   },
 );
+
+function currentLayoutTarget(): GraphLayoutTarget | undefined {
+  if (preparingSession.value || !session.activeProjectId || !session.current?.session.path) return undefined;
+  return {
+    key: sessionKey.value,
+    projectId: session.activeProjectId,
+    sessionPath: session.current.session.path,
+    sessionId: session.current.session.id,
+  };
+}
+
+function roundCoord(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+function roundZoom(value: number) {
+  return Math.round(value * 10000) / 10000;
+}
+
+function buildPersistedLayout(
+  target: GraphLayoutTarget,
+  sourceDragged: Map<string, ManualPosition>,
+  validNodeIds: ReadonlySet<string>,
+): SessionGraphLayout {
+  const savedNodes: Record<string, PersistedNodePosition> = {};
+  for (const [id, pos] of sourceDragged) {
+    if (pos.yielded || id.startsWith("draft:") || id.startsWith("pending:") || !validNodeIds.has(id)) continue;
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue;
+    const x = roundCoord(pos.x);
+    const y = roundCoord(pos.y);
+    savedNodes[id] = pos.branch ? { x, y, branch: true } : { x, y };
+  }
+  const viewports: { canvas?: PersistedViewport; pixie?: PersistedViewport } = {};
+  const modes = persistedViewportModes.get(target.key);
+  for (const mode of ["canvas", "pixie"] as const) {
+    if (!modes?.has(mode)) continue;
+    const vp =
+      target.key === activeSession &&
+      layout.mode === mode &&
+      graphVisible.value &&
+      flow.value &&
+      booted.value &&
+      restoringModeViewport === undefined &&
+      !restoringSessionViewport
+        ? flow.value.getViewport()
+        : rememberedViewports.get(viewportKey(target.key, mode));
+    if (vp && Number.isFinite(vp.x) && Number.isFinite(vp.y) && Number.isFinite(vp.zoom) && vp.zoom > 0) {
+      viewports[mode] = { x: roundCoord(vp.x), y: roundCoord(vp.y), zoom: roundZoom(vp.zoom) };
+    }
+  }
+  let focusedNode: string | undefined;
+  if (userChangedFocus.has(target.key)) {
+    const candidate = sessionFocusedNodes.get(target.key);
+    if (
+      candidate &&
+      !candidate.startsWith("draft:") &&
+      !candidate.startsWith("pending:") &&
+      validNodeIds.has(candidate)
+    )
+      focusedNode = candidate;
+  }
+  return {
+    version: 1,
+    ...(target.sessionId ? { sessionId: target.sessionId } : {}),
+    ...(Object.keys(savedNodes).length ? { nodes: savedNodes } : {}),
+    ...(viewports.canvas || viewports.pixie ? { viewports } : {}),
+    ...(focusedNode ? { focusedNode } : {}),
+  };
+}
+
+function cancelScheduledSave() {
+  if (saveTimer !== undefined) {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+}
+
+function flushGraphLayout(
+  target: GraphLayoutTarget,
+  sourceDragged: Map<string, ManualPosition>,
+  validNodeIds: ReadonlySet<string>,
+) {
+  const payload = buildPersistedLayout(target, sourceDragged, validNodeIds);
+  return layout.saveGraphLayout(target.projectId, target.sessionPath, payload).catch(() => false);
+}
+
+function flushActiveGraphLayout() {
+  cancelScheduledSave();
+  if (!activeTarget || !nodes.value.length) return Promise.resolve(false);
+  return flushGraphLayout(activeTarget, dragged, activeValidNodeIds);
+}
+
+function flushActiveGraphLayoutUnload() {
+  cancelScheduledSave();
+  if (!activeTarget || !nodes.value.length) return;
+  const payload = buildPersistedLayout(activeTarget, dragged, activeValidNodeIds);
+  layout.flushGraphLayoutUnload(activeTarget.projectId, activeTarget.sessionPath, payload);
+}
+
+function scheduleGraphLayoutSave() {
+  if (!activeTarget) return;
+  cancelScheduledSave();
+  saveTimer = setTimeout(() => {
+    saveTimer = undefined;
+    void flushActiveGraphLayout();
+  }, SAVE_DEBOUNCE_MS);
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === "hidden") void flushActiveGraphLayout();
+}
+
+function onUnload() {
+  flushActiveGraphLayoutUnload();
+}
+
+function applyLoadedGraphLayout(target: GraphLayoutTarget, saved: SessionGraphLayout) {
+  if (saved.nodes && !rememberedLayouts.has(target.key)) {
+    const restored = new Map<string, ManualPosition>();
+    for (const [id, pos] of Object.entries(saved.nodes)) {
+      restored.set(id, pos.branch ? { x: pos.x, y: pos.y, branch: true } : { x: pos.x, y: pos.y });
+    }
+    if (restored.size) rememberedLayouts.set(target.key, restored);
+  }
+  if (saved.viewports) {
+    const modes = persistedViewportModes.get(target.key) ?? new Set<"canvas" | "pixie">();
+    for (const mode of ["canvas", "pixie"] as const) {
+      const vp = saved.viewports[mode];
+      if (!vp) continue;
+      if (!rememberedViewports.has(viewportKey(target.key, mode)))
+        rememberedViewports.set(viewportKey(target.key, mode), { ...vp });
+      modes.add(mode);
+    }
+    if (modes.size) persistedViewportModes.set(target.key, modes);
+  }
+  if (saved.focusedNode) {
+    userChangedFocus.add(target.key);
+    sessionFocusedNodes.set(target.key, saved.focusedNode);
+  }
+}
+
+async function loadMissingGraphLayout(target: GraphLayoutTarget) {
+  const saved = await layout.loadGraphLayout(target.projectId, target.sessionPath).catch(() => null);
+  if (!saved || activeSession !== target.key || dirtySessions.has(target.key)) return;
+  applyLoadedGraphLayout(target, saved);
+  const restored = rememberedLayouts.get(target.key);
+  if (restored) {
+    for (const [id, pos] of restored) {
+      if (!dragged.has(id) && activeValidNodeIds.has(id)) dragged.set(id, pos);
+    }
+  }
+  if (saved.focusedNode && projection.value?.nodes.some((node) => node.id === saved.focusedNode)) {
+    // applyLoadedGraphLayout already seeded sessionFocusedNodes so setting
+    // session.focusedNode here will not trigger a redundant save in the watcher.
+    session.focusedNode = saved.focusedNode;
+  }
+  rebuild();
+  if (saved.viewports?.[layout.mode]) void restoreView();
+}
 const searchInput = ref<InstanceType<typeof InputGroupInput>>();
 // -1 = no hit visited yet, so the first Enter lands on the first hit.
 const searchPosition = ref(-1);
@@ -404,6 +666,8 @@ function rebuild() {
   const value = projection.value;
   if (!value) {
     creatingDraft = undefined;
+    activeTarget = undefined;
+    activeValidNodeIds.clear();
     nodes.value = [];
     edges.value = [];
     return;
@@ -507,6 +771,7 @@ function rebuild() {
     edges.value = nextEdges;
   const ids = new Set(nodes.value.map((node) => node.id));
   for (const id of promptCache.keys()) if (!ids.has(id)) promptCache.delete(id);
+  activeValidNodeIds = new Set(value.nodes.map((node) => node.id));
 }
 
 /** What the session left with comes back unchanged on return; a draft adopted into the session it asked for keeps its place. */
@@ -521,8 +786,15 @@ function enterSession() {
   if (adoptedPosition) dragged.set("draft:root", adoptedPosition);
   submissions = rememberedSubmissions.get(sessionKey.value) ?? new Map();
   rememberedSubmissions.set(sessionKey.value, submissions);
+  activeTarget = currentLayoutTarget();
+  const cachedPersisted = activeTarget
+    ? layout.cachedGraphLayout(activeTarget.projectId, activeTarget.sessionPath)
+    : undefined;
+  if (cachedPersisted && activeTarget) applyLoadedGraphLayout(activeTarget, cachedPersisted);
+  else if (cachedPersisted === undefined && activeTarget) void loadMissingGraphLayout(activeTarget);
   const restoredLayout = rememberedLayouts.get(sessionKey.value);
   const restoredGeometry = rememberedGeometry.get(sessionKey.value) ?? new Map();
+  if (!sessionFocusedNodes.has(sessionKey.value)) sessionFocusedNodes.set(sessionKey.value, session.focusedNode);
   branchOrder.clear();
   orderSequence = 0;
   const saved = layout.layout.branchOrders?.[sessionKey.value];
@@ -602,11 +874,17 @@ function placeNodes(
   // branch must preserve the user's coordinates even when its auto slots move.
   // Transient cards (composer, pending) are never in the projection, so they keep a
   // slot made for them until they leave the screen.
+  let manualChanged = false;
   for (const id of dragged.keys()) {
     const before = autoPositions?.get(id);
     const after = positions.get(id);
     if (!after && !before && nodes.value.some((node) => node.id === id)) continue;
-    if (!after || (before && removed && (before.x !== after.x || before.y !== after.y))) dragged.delete(id);
+    if (!after || (before && removed && (before.x !== after.x || before.y !== after.y))) {
+      const removedSlot = dragged.get(id);
+      dragged.delete(id);
+      if (removedSlot && !removedSlot.yielded && !id.startsWith("draft:") && !id.startsWith("pending:"))
+        manualChanged = true;
+    }
   }
   // Restore pending slots before translating their ids to admitted turns.
   if (restoredLayout) {
@@ -631,12 +909,29 @@ function placeNodes(
     const failedBeforeTurn = run.error && run.nodeId && (restoredGeometry ?? previousNodes).has(run.nodeId);
     if (position && !failedBeforeTurn && (run.nodeId || run.status === "running")) {
       const id = run.nodeId ?? pendingId;
-      if (!dragged.has(id)) dragged.set(id, position);
+      if (!dragged.has(id)) {
+        dragged.set(id, position);
+        if (run.nodeId && !position.yielded && positions.has(run.nodeId)) {
+          manualChanged = true;
+          dirtySessions.add(sessionKey.value);
+        }
+      }
     }
     if (run.nodeId || run.status !== "running") dragged.delete(pendingId);
     if (submittedId !== pendingId) dragged.delete(submittedId);
     if (run.requestId && (run.nodeId || run.status !== "running")) submissions.delete(run.requestId);
   }
+  if (activeTarget && !manualChanged) {
+    const cached = layout.cachedGraphLayout(activeTarget.projectId, activeTarget.sessionPath);
+    if (
+      cached &&
+      ((cached.nodes && Object.keys(cached.nodes).some((id) => !positions.has(id))) ||
+        (cached.focusedNode && !positions.has(cached.focusedNode)))
+    ) {
+      manualChanged = true;
+    }
+  }
+  if (manualChanged && activeTarget) scheduleGraphLayoutSave();
   for (const pending of session.currentPendingPrompts) {
     const position = pending.requestId
       ? submissions.get(pending.requestId)?.position
@@ -1317,7 +1612,13 @@ async function submitDraft(text: string, images?: PromptImage[]) {
   if (id && order) rememberBranchOrder(id, order, requestId ? `pending:${requestId}` : undefined);
   const submittedPosition = requestId ? targetSubmissions.get(requestId)?.position : position;
   if (id && submittedPosition && !existingNodes.some((node) => node.id === id)) {
-    if (!dragged.has(id)) dragged.set(id, submittedPosition);
+    if (!dragged.has(id)) {
+      dragged.set(id, submittedPosition);
+      if (!id.startsWith("pending:") && !submittedPosition.yielded) {
+        dirtySessions.add(sessionKey.value);
+        scheduleGraphLayoutSave();
+      }
+    }
   }
   if (requestId && !id?.startsWith("pending:")) submissions.delete(requestId);
   if (targetDraft !== draftState.value) {
@@ -1343,7 +1644,13 @@ function acceptSubmittedNode() {
   if (id && draftOrder && activeSession === sessionKey.value) rememberBranchOrder(id, draftOrder);
   if (id) {
     const position = dragged.get(draftParent.value ? `draft:${draftParent.value}` : "draft:root");
-    if (position) dragged.set(id, position);
+    if (position) {
+      dragged.set(id, position);
+      if (!position.yielded && !id.startsWith("draft:") && !id.startsWith("pending:")) {
+        dirtySessions.add(sessionKey.value);
+        scheduleGraphLayoutSave();
+      }
+    }
     resetDraft();
   }
   return id;
@@ -1355,7 +1662,12 @@ async function tidy() {
   dragged.clear();
   // Reset coordinates while retaining the original turn's identity and order.
   for (const submission of submissions.values()) delete submission.position;
+  rememberedLayouts.delete(sessionKey.value);
+  rememberedViewports.delete(viewportKey(sessionKey.value));
+  persistedViewportModes.get(sessionKey.value)?.delete(layout.mode);
+  dirtySessions.add(sessionKey.value);
   rebuild();
+  scheduleGraphLayoutSave();
   await center(defaultFocusId(), { ensureReadable: true });
 }
 
@@ -1431,7 +1743,11 @@ watch(
 async function restoreView() {
   if (!graphVisible.value) return;
   const saved = rememberedViewports.get(viewportKey(sessionKey.value));
-  if (!saved) return center(defaultFocusId(), { ensureReadable: true });
+  if (!saved) {
+    await center(defaultFocusId(), { ensureReadable: true });
+    restoringSessionViewport = false;
+    return;
+  }
   // Cancel any in-flight centering so it cannot override the restore. A 1ms
   // transition is visually instant, but it interrupts a running 280ms center
   // animation (d3 same-name transitions), so the restore is the final word.
@@ -1439,6 +1755,7 @@ async function restoreView() {
   await nextTick();
   if (request !== centerRequest || !flow.value) return;
   await flow.value.setViewport(saved, { duration: 1 });
+  if (request === centerRequest) restoringSessionViewport = false;
 }
 
 let restoringModeViewport: number | undefined;
@@ -1450,8 +1767,15 @@ watch(
     const key = sessionKey.value;
     if (!view || !session.current) return;
     // Store only viewports the user could see. A hidden preview still measures.
-    if (wasVisible && restoringModeViewport === undefined)
+    if (
+      wasVisible &&
+      restoringModeViewport === undefined &&
+      !restoringSessionViewport &&
+      (booted.value || !rememberedViewports.has(viewportKey(key, previous)))
+    ) {
       rememberedViewports.set(viewportKey(key, previous), view.getViewport());
+      if (persistedViewportModes.get(key)?.has(previous)) scheduleGraphLayoutSave();
+    }
     if (!visible) return;
     restoringModeViewport = request;
     try {
@@ -1476,12 +1800,43 @@ function minimapNodeColor(node: FlowNode) {
   return minimapNodeRunning(node) ? "var(--running)" : "var(--accent)";
 }
 
-function navigateMinimap({ position }: { position: { x: number; y: number } }) {
+function isUserViewportEvent(event: unknown): boolean {
+  if (!event || typeof event !== "object") return false;
+  if (typeof WheelEvent !== "undefined" && event instanceof WheelEvent) return true;
+  return "sourceEvent" in event && Boolean((event as { sourceEvent?: unknown }).sourceEvent);
+}
+
+function recordUserViewport(viewport = flow.value?.getViewport()) {
+  if (!booted.value || !graphVisible.value || restoringModeViewport !== undefined || !viewport || !activeSession)
+    return;
+  restoringSessionViewport = false;
+  rememberedViewports.set(viewportKey(activeSession), viewport);
+  let modes = persistedViewportModes.get(activeSession);
+  if (!modes) {
+    modes = new Set();
+    persistedViewportModes.set(activeSession, modes);
+  }
+  modes.add(layout.mode);
+  dirtySessions.add(activeSession);
+  scheduleGraphLayoutSave();
+}
+
+function noteMinimapInteraction() {
+  lastMinimapInteraction = Date.now();
+}
+
+function onMoveEnd(payload: { event?: unknown; flowTransform: ViewportTransform }) {
+  if (!isUserViewportEvent(payload?.event) && Date.now() - lastMinimapInteraction >= 500) return;
+  recordUserViewport(payload.flowTransform);
+}
+
+async function navigateMinimap({ position }: { position: { x: number; y: number } }) {
   centerRequest++;
   if (!flow.value) return;
   // MiniMap emits graph coordinates, but pannable only wires dragging, not
   // click-to-navigate. Jump without a zoom animation, as GraphOverview does.
-  void flow.value.setCenter(position.x, position.y, { zoom: flow.value.getViewport().zoom });
+  await flow.value.setCenter(position.x, position.y, { zoom: flow.value.getViewport().zoom });
+  recordUserViewport();
 }
 
 function focusNodeVisible(id = defaultFocusId(), pane = flow.value?.dimensions.value) {
@@ -1550,6 +1905,7 @@ async function ready(store: VueFlowStore) {
     else await center(defaultFocusId(), { ensureReadable: true, animate: false });
   } finally {
     booted.value = true;
+    if (graphVisible.value) restoringSessionViewport = false;
   }
 }
 
@@ -1613,6 +1969,10 @@ function rememberDrag(event: NodeMouseEvent) {
   // instead of following on some later rebuild.
   layoutBranches(nodes.value);
   nodes.value = [...nodes.value];
+  if (!event.node.id.startsWith("draft:") && !event.node.id.startsWith("pending:")) {
+    dirtySessions.add(sessionKey.value);
+    scheduleGraphLayoutSave();
+  }
 }
 
 function syncNodeDimensions(changes: NodeChange[]) {
@@ -1669,14 +2029,27 @@ watch(
     // carry at least the draft card, so empty means torn down.
     if (changedSession && activeSession !== undefined && nodes.value.length) {
       const viewport = flow.value?.getViewport();
-      if (viewport && graphVisible.value) rememberedViewports.set(viewportKey(activeSession), viewport);
+      if (
+        viewport &&
+        graphVisible.value &&
+        restoringModeViewport === undefined &&
+        !restoringSessionViewport &&
+        (booted.value || !rememberedViewports.has(viewportKey(activeSession)))
+      )
+        rememberedViewports.set(viewportKey(activeSession), viewport);
       rememberedLayouts.set(activeSession, new Map(dragged));
       rememberedGeometry.set(activeSession, new Map(layoutGeometry));
+      cancelScheduledSave();
+      if (activeTarget) void flushGraphLayout(activeTarget, dragged, activeValidNodeIds);
     }
+    if (changedSession && (session.current || preparingSession.value)) restoringSessionViewport = true;
     const submittedNode = acceptSubmittedNode();
     rebuild();
-    if (submittedNode) void center(submittedNode, { ensureReadable: true });
-    else if (changedSession) void restoreView();
+    if (submittedNode) {
+      void center(submittedNode, { ensureReadable: true }).finally(() => {
+        restoringSessionViewport = false;
+      });
+    } else if (changedSession) void restoreView();
   },
   { immediate: true },
 );
@@ -1739,11 +2112,17 @@ const unregisterCanvas = useCanvasStore().register(
       if (node) node.position = { x, y };
       layoutBranches(nodes.value);
       nodes.value = [...nodes.value];
+      if (!id.startsWith("draft:") && !id.startsWith("pending:")) {
+        dirtySessions.add(sessionKey.value);
+        scheduleGraphLayoutSave();
+      }
     },
     setViewport: async (viewport) => {
       if (!flow.value) throw new Error("The canvas viewport is not ready");
       centerRequest++;
-      return flow.value.setViewport(viewport);
+      const result = await flow.value.setViewport(viewport);
+      recordUserViewport(viewport);
+      return result;
     },
     center: (id) => center(id, { ensureReadable: true }),
     tidy,
@@ -1815,6 +2194,7 @@ onBeforeUnmount(unregisterCanvas);
       @node-drag-start="startDrag"
       @node-drag="trackDrag"
       @node-drag-stop="rememberDrag"
+      @move-end="onMoveEnd"
       @nodes-change="syncNodeDimensions"
     >
       <template #node-prompt="props">
@@ -1834,11 +2214,14 @@ onBeforeUnmount(unregisterCanvas);
         mask-color="color-mix(in srgb, var(--surface) 72%, transparent)"
         :aria-label="t('graph.minimapLabel')"
         @click="navigateMinimap"
+        @pointerdown="noteMinimapInteraction"
+        @wheel.passive="noteMinimapInteraction"
       />
       <GraphOverview
         v-if="layout.minimapEnabled && graphVisible && nodes.length >= 500"
         :nodes="filteredGraph.nodes"
         :highlight="searchHitIds.size ? searchHitIds : undefined"
+        @navigate="recordUserViewport()"
       />
     </VueFlow>
 

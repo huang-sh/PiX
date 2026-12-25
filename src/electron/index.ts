@@ -30,6 +30,7 @@ import { isMacInstallSource, offerMacInstall } from "./mac-install.js";
 import { handleDesktopClose, quitWithHost } from "./host-quit.js";
 import { localHostInstallInProgress } from "../host/client.js";
 import { readAppSettings, readPiGlobalSettings } from "../core/settings.js";
+import { GraphLayoutStore } from "../core/graph/graph-layout-store.js";
 import type { HostConnectionState } from "../shared/host-protocol.js";
 import { installHttpProxy } from "../core/http-proxy.js";
 import type { DesktopRoute } from "../shared/types.js";
@@ -467,6 +468,15 @@ app
     ipcMain.on("pix:initial-theme", (event) => {
       event.returnValue = currentTheme;
     });
+    const graphLayouts = new GraphLayoutStore();
+    ipcMain.on("pix:flush-graph-layout", (_e: unknown, input: unknown) => {
+      try {
+        const valid = validateRouteInput("graphLayout.save", input);
+        graphLayouts.save(valid.projectId, valid.sessionPath, valid.layout);
+      } catch (error) {
+        debugLog("index: flush graph layout", error);
+      }
+    });
     ipcMain.handle("pix:invoke", async (_e: unknown, route: DesktopRoute, input: unknown) => {
       let result: unknown;
       try {
@@ -475,6 +485,23 @@ app
           // the new theme (see theme.ts), not a settings round trip earlier.
           syncWindowTheme(validateRouteInput("theme.syncOverlay", input).theme);
           return { ok: true as const, result: null };
+        }
+        // Keep all desktop graph-layout reads/writes in the Electron main process
+        // alongside pix:flush-graph-layout so unload flushes can never race with
+        // an older WebSocket save in the background host.
+        if (route === "graphLayout.get") {
+          const valid = validateRouteInput("graphLayout.get", input);
+          return { ok: true as const, result: graphLayouts.get(valid.projectId, valid.sessionPath) };
+        }
+        if (route === "graphLayout.save") {
+          const valid = validateRouteInput("graphLayout.save", input);
+          graphLayouts.save(valid.projectId, valid.sessionPath, valid.layout);
+          return { ok: true as const, result: { ok: true } };
+        }
+        if (route === "graphLayout.delete") {
+          const valid = validateRouteInput("graphLayout.delete", input);
+          graphLayouts.delete(valid.projectId, valid.sessionPath);
+          return { ok: true as const, result: { ok: true } };
         }
         result = await controller.invoke(route, input);
         if (route === "session.image" && (input as { thumbnail?: unknown })?.thumbnail === true)

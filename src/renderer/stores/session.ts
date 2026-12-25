@@ -9,6 +9,7 @@ import type {
   RawSessionEntry,
   RuntimeCommand,
   RuntimeModel,
+  SessionGraphLayout,
   SessionSnapshot,
   SessionSummary,
 } from "../../shared/types";
@@ -29,6 +30,11 @@ import { submissionActions, type PendingPrompt } from "./session-submission";
 // primary chat column resolves the focused node, pinned columns their own id.
 function focusId(session: { focusedNode: string | null; current?: SessionSnapshot }) {
   return session.focusedNode ?? session.current?.projection.activeNodeId ?? null;
+}
+function restoredFocusNode(snapshot: SessionSnapshot, saved: SessionGraphLayout | null | undefined): string | null {
+  const id = saved?.focusedNode;
+  if (id && snapshot.projection.nodes.some((node) => node.id === id)) return id;
+  return snapshot.projection.activeNodeId;
 }
 function runForId(current: SessionSnapshot | undefined, id: string | null) {
   return current?.graph?.runs.find((run) => run.nodeId === id || `pending:${run.runId}` === id);
@@ -164,11 +170,15 @@ export const useSessionStore = defineStore("session", {
         project && this.activeProjectId === projectId(project) && (this.creating || this.creation?.status === "failed")
           ? this.creation
           : undefined;
+      const savedLayout =
+        project && current?.session.path
+          ? useLayoutStore().cachedGraphLayout(projectId(project), current.session.path)
+          : null;
       this.adoptMarks(projects);
       this.projects = projects;
       this.activeProjectId = project ? projectId(project) : "";
       this.sessions = sessions;
-      this.focusedNode = current?.projection.activeNodeId ?? null;
+      this.focusedNode = current ? restoredFocusNode(current, savedLayout) : null;
       this.highlightedNode = null;
       this.activity = undefined;
       this.branchActivities = {};
@@ -395,8 +405,15 @@ export const useSessionStore = defineStore("session", {
       try {
         const snapshot = await desktop.invoke("session.open", { path, ...(projectOnly ? { projectOnly: true } : {}) });
         if (request !== this.viewRequest) return;
+        const project = this.activeProjectId;
+        const savedLayout = project
+          ? await useLayoutStore()
+              .loadGraphLayout(project, snapshot.session.path || path)
+              .catch(() => null)
+          : null;
+        if (request !== this.viewRequest) return;
         this.applySnapshot(snapshot);
-        this.focusedNode = snapshot.projection.activeNodeId;
+        this.focusedNode = restoredFocusNode(snapshot, savedLayout);
         if (snapshot.runtime.isStreaming || snapshot.graph?.runs.some((run) => run.status === "running")) {
           // Switching back mid-run: the snapshot resync replays the session's
           // live progress so partial text shows before the next token.
@@ -425,6 +442,7 @@ export const useSessionStore = defineStore("session", {
       this.userThinking = level;
     },
     applyDeletion(path: string, sessions: SessionSummary[]) {
+      if (this.activeProjectId) useLayoutStore().dropGraphLayoutCache(this.activeProjectId, path);
       this.sessions = sessions;
       for (const pending of Object.values(this.pendingPrompts))
         if (pending.projectId === this.activeProjectId && pending.sessionPath === path)
