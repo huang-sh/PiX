@@ -721,7 +721,11 @@ watch(
                         @collapse="chatGlide.collapsed"
                         @expand="chatGlide.expanded"
                       >
-                        <div ref="columns" class="flex h-full min-w-0 flex-col">
+                        <div
+                          ref="columns"
+                          class="chat-panel-inner flex h-full min-w-0 flex-col"
+                          :style="pixie.visible ? undefined : { width: `${chatWidth}px`, minWidth: `${chatWidth}px` }"
+                        >
                           <ToggleGroup
                             v-if="compactChat"
                             type="single"
@@ -936,7 +940,7 @@ watch(
 .panels-ready #content-panel {
   transition:
     flex-basis var(--panel-slide),
-    opacity var(--panel-fade);
+    opacity 220ms ease;
 }
 .shell:has([data-resize-handle-active="pointer"], [data-resize-handle]:focus-visible) #chat-panel,
 .shell:has([data-resize-handle-active="pointer"], [data-resize-handle]:focus-visible) #content-panel {

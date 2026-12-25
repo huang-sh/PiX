@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -214,5 +216,26 @@ describe("Workbench canvas/chat splitter reset", () => {
 
     expect(layout.layout.widths.chat).toBe(600);
     expect(savesCount()).toBe(savesBefore);
+  });
+
+  it("keeps the chat inner column at the target width across collapse so text does not reflow mid-transition", async () => {
+    await mountWorkbench(520);
+    const layout = useLayoutStore();
+    const inner = wrapper!.get("#chat-panel .chat-panel-inner").element as HTMLElement;
+    expect(inner.style.width).toBe("520px");
+    expect(inner.style.minWidth).toBe("520px");
+
+    layout.layout.collapsed.chat = true;
+    await flushPromises();
+    expect(inner.style.width).toBe("520px");
+    expect(inner.style.minWidth).toBe("520px");
+  });
+
+  it("keeps the resize-handle hit zone centered on the divider instead of offset by shadcn after:* utilities", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/renderer/styles/primitives.css"), "utf8");
+    const match = css.match(/\.resize-handle::after\s*\{([^}]*)\}/);
+    expect(match?.[1]).toContain("inset: 0 -4px");
+    expect(match?.[1]).toContain("width: auto");
+    expect(match?.[1]).toContain("translate: none");
   });
 });
