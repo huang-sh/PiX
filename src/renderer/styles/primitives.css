@@ -51,6 +51,9 @@
   content: "";
   position: absolute;
   inset: 0 -4px;
+  width: auto;
+  translate: none;
+  transform: none;
 }
 .resize-handle:hover,
 .resize-handle:focus-visible {
