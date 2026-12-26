@@ -230,6 +230,49 @@ it("pages Pixie on upward scroll, preserving the reader through bursts and the l
   expect(root.scrollTop).toBe(40);
 });
 
+it("pages Pixie once when single-pixel scrolls reach the history threshold", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  usePixieStore().applySnapshot(conversation(81));
+  await flushPromises();
+  render();
+  const count = () => root.querySelectorAll(".chat-turn").length;
+  const scrollTo = (top: number) => {
+    root.scrollTop = top;
+    root.dispatchEvent(new Event("scroll"));
+  };
+  scrollTo(100);
+  for (let top = 99; top >= 96; top--) {
+    expect(count()).toBe(40);
+    root.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+    scrollTo(top);
+    if (top === 96) grow(900);
+    await flushPromises();
+  }
+  expect(count()).toBe(80);
+  expect(root.scrollTop).toBe(496);
+  scrollTo(root.scrollTop); // Delayed event from restoring the anchor.
+  render();
+  await flushPromises();
+  expect(count()).toBe(80);
+  expect(root.scrollTop).toBe(496);
+});
+
+it("does not page Pixie for a layout shift near the top while reading history", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  usePixieStore().applySnapshot(conversation(41));
+  await flushPromises();
+  render();
+  root.scrollTop = 100;
+  root.dispatchEvent(new Event("scroll"));
+  grow(510);
+  root.scrollTop = 95;
+  root.dispatchEvent(new Event("scroll"));
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+  expect(root.scrollTop).toBe(95);
+});
+
 it("pages complete Pixie turns including tools, localizes the manual fallback and resets on switch", async () => {
   i18n.global.locale.value = "zh-CN";
   const { root, render } = await scrollingHarness(500, true);
