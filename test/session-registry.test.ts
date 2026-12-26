@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -452,15 +453,12 @@ function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
   };
 }
 
-test(
-  "registered Canvas tools keep A visible while B runs, resumes, forks and recovers from a path-only journal",
-  { timeout: 90000 },
-  async (t) => {
-    const ws = workspace();
-    const extension = join(ws, "canvas-provider.mjs");
-    writeFileSync(
-      extension,
-      `
+function registeredCanvasTools(t: TestContext) {
+  const ws = workspace();
+  const extension = join(ws, "canvas-provider.mjs");
+  writeFileSync(
+    extension,
+    `
     import {fauxProvider,fauxAssistantMessage,fauxToolCall} from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
     export default pi=>{
       const faux=fauxProvider({models:[{id:"router",contextWindow:128000}]});
@@ -473,45 +471,164 @@ test(
       }));
     }
   `,
-    );
-    const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 128000 }] });
-    const start = () => {
-      const host = new HostContext(platform);
-      injectFaux(host, faux);
-      const controller = new MainController(ws, platform, host);
-      const runtime = controller.pixie;
-      runtime["startMonitoring"] = () => {};
-      runtime["startAgent"] = async (sessionPath?: string, rpc = runtime["rpc"]) => {
-        await rpc.start(
-          pixieWorkspace(),
-          { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR!, PI_OFFLINE: "1" },
-          { extensions: [extension], sessionPath, noSkills: true, noPromptTemplates: true },
-        );
-      };
+  );
+  const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 128000 }] });
+  const start = () => {
+    const host = new HostContext(platform);
+    injectFaux(host, faux);
+    const controller = new MainController(ws, platform, host);
+    const runtime = controller.pixie;
+    runtime["startMonitoring"] = () => {};
+    runtime["startAgent"] = async (sessionPath?: string, rpc = runtime["rpc"]) => {
+      await rpc.start(
+        pixieWorkspace(),
+        { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR!, PI_OFFLINE: "1" },
+        { extensions: [extension], sessionPath, noSkills: true, noPromptTemplates: true },
+      );
+    };
+    return controller;
+  };
+  let controller = start();
+  t.after(async () => {
+    await controller.closeAll();
+    rmSync(ws, { recursive: true, force: true });
+  });
+  const tool = async (name: string, args: object = {}, failure?: RegExp) => {
+    const chat = (await controller.invoke("pixie.send", {
+      text: JSON.stringify({ name, args }),
+      canvas: "headless",
+      provider: "faux",
+      modelId: "router",
+    })) as SessionSnapshot;
+    const result = chat.projection.messages.filter((m) => m.role === "tool").at(-1);
+    assert.equal(result?.toolName, name, JSON.stringify(chat.projection.messages.slice(-2)));
+    if (failure) {
+      assert.ok(result!.isError, result!.text);
+      assert.match(result!.text, failure);
+      return;
+    }
+    assert.ok(!result!.isError, result!.text);
+    return JSON.parse(result!.text);
+  };
+  return {
+    ws,
+    tool,
+    faux,
+    journal: join(pixieWorkspace(), "delegations.json"),
+    get controller() {
       return controller;
-    };
-    let controller = start();
-    t.after(async () => {
-      await controller.closeAll();
-      rmSync(ws, { recursive: true, force: true });
-    });
-    const tool = async (name: string, args: object = {}, failure?: RegExp) => {
-      const chat = (await controller.invoke("pixie.send", {
-        text: JSON.stringify({ name, args }),
-        canvas: "headless",
-        provider: "faux",
-        modelId: "router",
-      })) as SessionSnapshot;
-      const result = chat.projection.messages.filter((m) => m.role === "tool").at(-1);
-      assert.equal(result?.toolName, name, JSON.stringify(chat.projection.messages.slice(-2)));
-      if (failure) {
-        assert.ok(result!.isError, result!.text);
-        assert.match(result!.text, failure);
-        return;
-      }
-      assert.ok(!result!.isError, result!.text);
-      return JSON.parse(result!.text);
-    };
+    },
+    async restart(path: string) {
+      controller = start();
+      await controller.invoke("pixie.switchSession", { path });
+      return controller;
+    },
+  };
+}
+for (const scenario of [
+  "before first recovery",
+  "after recovery and restart",
+  "with a persisted ID",
+  "without a delegation receipt",
+] as const) {
+  test(`registered Canvas tools reject a replacement ${scenario}`, { timeout: 90000 }, async (t) => {
+    const fixture = registeredCanvasTools(t);
+    const { tool, faux, journal } = fixture;
+    const B = await tool("canvas_new_session", { sessionName: "B" });
+    const A = await tool("canvas_new_session", { sessionName: "A" });
+    const work = { text: "Original work", acceptance: "Report", provider: "faux", modelId: "faux-1" };
+    faux.setResponses([fauxAssistantMessage("Original answer")]);
+    const {
+      task: { taskId },
+    } = await tool("canvas_delegate", { ...work, canvasId: B.canvasId, nodeId: null });
+    const runtime = fixture.controller.registry.entry(B.session.path)!.runtime!;
+    await until(() => !runtime.busy);
+    await fixture.controller.pixie.tasks.reconcile();
+    const root = fixture.controller.pixie.tasks.get(taskId);
+    assert.equal(root.state, "settled");
+    const copy = (await fixture.controller.invoke(
+      "agent.control",
+      {
+        action: "exportBranchSession",
+        nodeId: root.nodeId!,
+        graphId: runtime.snapshot().graph!.id,
+        direction: "descendants",
+      },
+      B.session.path,
+    )) as { path: string; canvasId: string };
+    assert.notEqual(copy.canvasId, B.canvasId);
+    assert.ok(readFileSync(copy.path, "utf8").includes(root.nodeId!.slice("turn:".length)));
+    await fixture.controller.closeAll();
+    const source = root.source.sessionFile!;
+    const old = JSON.parse(readFileSync(journal, "utf8"));
+    old.tasks = old.tasks.filter((row: { id: string }) => row.id === taskId);
+    if (scenario !== "with a persisted ID") delete old.tasks[0].target.canvasId;
+    if (scenario === "without a delegation receipt") {
+      const lines = readFileSync(source, "utf8").trim().split("\n");
+      writeFileSync(
+        source,
+        lines.filter((line) => JSON.parse(line).message?.toolName !== "canvas_delegate").join("\n") + "\n",
+      );
+    }
+    writeFileSync(journal, JSON.stringify(old));
+    const binding = () => JSON.parse(readFileSync(journal, "utf8")).tasks[0].target.canvasId;
+    if (scenario === "after recovery and restart") {
+      await fixture.restart(source);
+      const [listed] = (await tool("canvas_tasks")).tasks;
+      assert.equal(listed.canvasId, B.canvasId);
+      assert.equal((await tool("canvas_read", { canvasId: listed.canvasId, taskId })).task.canvasId, B.canvasId);
+      await fixture.controller.closeAll();
+      assert.equal(binding(), B.canvasId, "verified legacy binding must survive restart");
+    }
+    const moved = B.session.path + (scenario === "after recovery and restart" ? ".moved.jsonl" : ".backup");
+    renameSync(B.session.path, moved);
+    renameSync(copy.path, B.session.path);
+    await fixture.restart(source);
+    const state = () => [journal, A.session.path, B.session.path, moved].map((path) => readFileSync(path, "utf8"));
+    const before = state();
+    const [row] = (await tool("canvas_tasks")).tasks;
+    assert.notEqual(row.canvasId, copy.canvasId, "an export is not the originating canvas");
+    if (scenario === "before first recovery" || scenario === "without a delegation receipt") {
+      assert.equal(row.canvasId, undefined);
+      assert.match(row.error, /unavailable|unverified|cannot locate/i);
+      assert.equal(row.target, undefined);
+      assert.equal(fixture.controller.pixie.tasks.destination(taskId, root.source.sessionId), undefined);
+    } else assert.equal(row.canvasId, B.canvasId);
+    for (const [action, extra] of Object.entries({
+      tasks: {},
+      read: {},
+      update_task: { purpose: "wrong" },
+      steer: { text: "wrong" },
+      follow_up: { text: "wrong" },
+      stop: {},
+      delegate: { ...work, text: "wrong" },
+    })) {
+      await tool("canvas_" + action, { canvasId: copy.canvasId, taskId, ...extra }, /canvas|unverified|unavailable/i);
+      assert.deepEqual(state(), before, action);
+    }
+    await fixture.controller.pixie["checkTasks"]();
+    assert.deepEqual(state(), before, "no callback or journal write on a replacement");
+    assert.equal(fixture.controller.registry.entry(B.session.path), undefined);
+    assert.equal((await tool("canvas_inspect")).canvasId, A.canvasId);
+    t.diagnostic(
+      JSON.stringify({
+        scenario,
+        B: B.canvasId,
+        C: copy.canvasId,
+        binding: binding() ?? null,
+        journalAndCanvasesUnchanged: true,
+      }),
+    );
+  });
+}
+
+test(
+  "registered Canvas tools keep A visible while B runs, resumes, forks and recovers from a path-only journal",
+  { timeout: 90000 },
+  async (t) => {
+    const fixture = registeredCanvasTools(t);
+    const { ws, tool, faux, journal } = fixture;
+    let controller = fixture.controller;
     const B = await tool("canvas_new_session", { sessionName: "B" });
     const A = await tool("canvas_new_session", { sessionName: "A" });
     const canvasId = B.canvasId;
@@ -540,7 +657,6 @@ test(
     }
     const root = await dispatch({ nodeId: null });
     const taskId = root.id;
-    const journal = join(pixieWorkspace(), "delegations.json");
     const before = readFileSync(journal, "utf8");
     const graph = readFileSync(B.session.path, "utf8");
     for (const args of [
@@ -612,8 +728,7 @@ test(
     const old = JSON.parse(readFileSync(journal, "utf8"));
     for (const task of old.tasks) if (task.id === taskId) delete task.target.canvasId;
     writeFileSync(journal, JSON.stringify(old));
-    controller = start();
-    await controller.invoke("pixie.switchSession", { path: conversation });
+    controller = await fixture.restart(conversation);
     const listing = await tool("canvas_tasks");
     assert.equal(listing.tasks.find((task: { id: string }) => task.id === taskId).canvasId, canvasId);
     assert.equal((await tool("canvas_inspect")).canvasId, A.canvasId);
