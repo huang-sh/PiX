@@ -78,11 +78,11 @@ export interface ProjectGroup extends ProjectHistory {
   /** True when the user archived this project out of the navigator. */
   archived?: boolean;
 }
+export function projectHost({ remote }: ProjectInfo) {
+  return remote ? `${remote.kind}:${remote.kind === "ssh" ? remote.host : remote.distro}` : "local";
+}
 export function projectId(project: ProjectInfo) {
-  const remote = project.remote;
-  return remote
-    ? `${remote.kind}:${remote.kind === "ssh" ? remote.host : remote.distro}:${project.path}`
-    : `local:${project.path}`;
+  return `${projectHost(project)}:${project.path}`;
 }
 export interface WslDistribution {
   name: string;

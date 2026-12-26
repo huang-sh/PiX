@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   PixieTasks,
@@ -362,6 +362,111 @@ test("dedicated creation replaces a pristine canvas from another conversation be
   assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
   assert.ok(!restored.ownsCanvas(source.sessionId, visible.projectId, visible.sessionPath));
   assert.ok(restored.ownsCanvas("other-conversation", visible.projectId, visible.sessionPath));
+});
+
+test("legacy recovery needs an exact successful delegation from the owning conversation, project and host", async (t) => {
+  const f = setup(t);
+  const prev = process.env.PIX_HOME;
+  process.env.PIX_HOME = join(dirname(f.file), "home");
+  t.after(() => {
+    if (prev === undefined) delete process.env.PIX_HOME;
+    else process.env.PIX_HOME = prev;
+  });
+  saveSourceConversation();
+  const sessionFile = join(pixieWorkspace(), "sessions", "source.jsonl");
+  const header = readFileSync(sessionFile, "utf8");
+  const { task } = await f.journal.delegate(command, { ...source, sessionFile }, target);
+  const old = JSON.parse(readFileSync(f.file, "utf8"));
+  delete old.tasks[0].target.canvasId;
+  const journal = JSON.stringify(old);
+  writeFileSync(f.file, journal);
+  const scope = { cwd: "<cwd>\n/source\n</cwd>", project_host: "<project_host>\nlocal\n</project_host>" };
+  const result = {
+    role: "toolResult",
+    toolName: "canvas_delegate",
+    toolCallId: "dispatch",
+    isError: false,
+    content: [{ type: "text", text: JSON.stringify({ task: { id: task.id } }) }],
+  };
+  const args = { sessionId: command.canvasId, nodeId: command.nodeId };
+  const transcript = (sections: object, input: object, receipt: object, callId = "dispatch") => {
+    const messages = [
+      { role: "system", sections },
+      { role: "assistant", content: [{ type: "toolCall", name: "canvas_delegate", id: callId, arguments: input }] },
+      receipt,
+    ];
+    writeFileSync(
+      sessionFile,
+      header + messages.map((message) => JSON.stringify({ type: "message", message })).join("\n") + "\n",
+    );
+  };
+  const open = () => {
+    const restored = new PixieTasks(f.file);
+    restored.addHost(f.host);
+    return restored;
+  };
+  const status = t.mock.method(f.host, "snapshot");
+  for (const [sections, input, receipt, callId] of [
+    [{}, args, result],
+    [{ ...scope, cwd: "<cwd>\n/elsewhere\n</cwd>" }, args, result],
+    [{ ...scope, project_host: "<project_host>\nssh:remote\n</project_host>" }, args, result],
+    [scope, { sessionPath: target.session, nodeId: command.nodeId }, result],
+    [scope, args, { ...result, isError: true }],
+    [scope, args, { ...result, toolCallId: "not-dispatch" }],
+    [scope, args, { ...result, content: [{ type: "text", text: JSON.stringify({ task: { id: "other" } }) }] }],
+    [scope, args, { ...result, role: "user" }],
+    [scope, args, { ...result, toolCallId: "" }, ""],
+    [
+      scope,
+      args,
+      { ...result, content: [{ type: "text", text: JSON.stringify({ task: { id: task.id, canvasId: "another" } }) }] },
+    ],
+    [
+      scope,
+      args,
+      { ...result, content: [{ type: "text", text: JSON.stringify({ task: { id: task.id }, duplicate: true }) }] },
+    ],
+    [scope, { canvasId: command.canvasId, nodeId: command.nodeId }, result],
+  ] as const) {
+    transcript(sections, input, receipt, callId);
+    const restored = open();
+    await restored.restoreCanvasIds();
+    restored.observe(project, snapshot(task.requestId, "idle"));
+    await restored.reconcile();
+    assert.equal(restored.rows(source.sessionId)[0]?.destination, undefined);
+    assert.equal(restored.get(task.id).target.canvasId, undefined);
+    assert.equal(restored.ready().length, 0);
+    await assert.rejects(restored.read(task.id), /unavailable/);
+    assert.equal(readFileSync(f.file, "utf8"), journal);
+  }
+  assert.equal(status.mock.callCount(), 0);
+  transcript(scope, args, result);
+  const lines = readFileSync(sessionFile, "utf8").trimEnd().split("\n");
+  const call = lines.at(-2)!;
+  lines.splice(-1, 0, call.replace(command.canvasId, "another"), call);
+  writeFileSync(sessionFile, lines.join("\n") + "\n");
+  await open().restoreCanvasIds();
+  assert.equal(readFileSync(f.file, "utf8"), journal);
+  transcript(scope, args, result);
+  const original = readFileSync(sessionFile, "utf8");
+  const restored = open();
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = restored;
+  runtime.selectProject(project, { memory: async () => "" });
+  runtime.turnProject = runtime["project"];
+  runtime.source = source;
+  await assert.rejects(
+    runtime["canvasCommand"]({ action: "updateTask", taskId: task.id, canvasId: "other", purpose: "wrong" }),
+    /does not belong/,
+  );
+  assert.equal(readFileSync(f.file, "utf8"), journal);
+  await runtime["canvasCommand"]({ action: "tasks", taskId: task.id, canvasId: command.canvasId });
+  assert.equal(JSON.parse(readFileSync(f.file, "utf8")).tasks[0].target.canvasId, command.canvasId);
+  assert.equal(readFileSync(sessionFile, "utf8"), original);
+  assert.equal(open().get(task.id).target.canvasId, command.canvasId);
 });
 
 test("task targets cannot cross projects, hosts or Pixie conversations even with matching IDs", async (t) => {

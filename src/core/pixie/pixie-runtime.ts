@@ -30,7 +30,7 @@ import type {
   SessionSnapshot,
   SessionSummary,
 } from "../../shared/types.js";
-import { projectId } from "../../shared/types.js";
+import { projectHost, projectId } from "../../shared/types.js";
 import { resolvePixieSkillPolicy } from "../../shared/pixie-settings.js";
 import { getCurrentSystemMessage, type SystemMessage } from "@earendil-works/pi-ai";
 import { clipText, parseSessionJsonl, projectSession, summarizeSession, turnNodeId } from "../../shared/session.js";
@@ -182,7 +182,7 @@ interface ProjectSelection {
   cwd?: string;
   host: string;
   memory: () => Promise<string>;
-  readFile?: (input: PixieReadInput) => Promise<PixieReadResult>;
+  readFile?: (input: PixieReadInput, conversation?: string) => Promise<PixieReadResult>;
 }
 interface ConversationTurn {
   sending: boolean;
@@ -198,7 +198,7 @@ interface ConversationTurn {
 export interface PixieProjectAccess {
   /** The project archive, as prompt context. */
   memory: () => Promise<string>;
-  readFile?: (input: PixieReadInput) => Promise<PixieReadResult>;
+  readFile?: (input: PixieReadInput, conversation?: string) => Promise<PixieReadResult>;
   /** The view selecting; one that moves on while a turn runs has its change held. */
   view?: object;
   /** The project changed under Pixie: its open conversation is no longer its own, even under the same id. */
@@ -299,7 +299,7 @@ export class PixieRuntime {
     check();
     if (command.action === "tasks" && !command.taskId) {
       if (!owner) throw new Error("No Pixie conversation is active");
-      await this.tasks.restoreCanvasIds(owner);
+      if (project) await this.tasks.restoreCanvasIds(owner, project);
       check();
       const tasks = this.tasks
         .list()
@@ -310,9 +310,11 @@ export class PixieRuntime {
       const offset = command.offset ?? 0,
         limit = command.limit ?? 30;
       return {
-        tasks: tasks
-          .slice(offset, offset + limit)
-          .map((task) => ({ ...taskSummary(task), purpose: task.purpose, target: task.target })),
+        tasks: tasks.slice(offset, offset + limit).map((task) => ({
+          ...taskSummary(task),
+          purpose: task.purpose,
+          target: task.target.canvasId ? task.target : undefined,
+        })),
         total: tasks.length,
         nextOffset: offset + limit < tasks.length ? offset + limit : null,
       };
@@ -326,14 +328,13 @@ export class PixieRuntime {
       const recorded = this.tasks.get(command.taskId);
       if (recorded.source.sessionId !== owner || projectId(recorded.target.project) !== projectId(project!))
         throw new Error("Task belongs to another project, host or Pixie conversation");
-      if (!recorded.target.canvasId) await this.tasks.restoreCanvasIds(owner);
-      this.tasks.addressedTask(command.canvasId, command.taskId, owner);
+      this.tasks.checkBinding(recorded, command.canvasId);
     }
     const target = command.canvasId ? await this.tasks.resolveCanvas(project!, command.canvasId) : undefined;
     check();
-    const task = command.taskId ? this.tasks.addressedTask(command.canvasId, command.taskId, owner) : undefined;
-    if (task && task.target.session !== target?.session) throw new Error("Task session does not match this canvas");
-    if (command.action === "tasks") return taskDetails(task!);
+    if (command.taskId)
+      this.tasks.confirmTarget(command.taskId, target!, command.action === "read" || command.action === "tasks");
+    if (command.action === "tasks") return taskDetails(this.tasks.get(command.taskId));
     if (command.action === "read") {
       const { task, ancestors, output } = await this.tasks.read(command.taskId, command.limit ?? 10);
       check();
@@ -423,12 +424,13 @@ export class PixieRuntime {
       // Every live conversation owns its admission gate. Looking only at the
       // foreground would let a completion enter A while A's user turn keeps
       // running in the background behind an idle B.
-      const ready = this.tasks.ready().filter((task) => !this.sourceBusy(task.source));
-      const first = ready[0];
+      const pending = this.tasks.ready().filter((task) => !this.sourceBusy(task.source));
+      const ready = await this.tasks.verifiedTasks(pending);
+      const candidates = ready.length ? ready : pending;
+      const first = candidates[0];
       if (!first) return;
-      await this.tasks.restoreCanvasIds(first.source.sessionId);
       // Coalesce only siblings from the same request. An unrelated task must keep its own intent.
-      const batch = ready
+      const batch = candidates
         .filter(
           (task) =>
             task.source.id === first.source.id &&
@@ -456,8 +458,6 @@ export class PixieRuntime {
         // Recheck after asynchronous reconciliation and worker lookup. A send
         // admitted in that interval keeps the completion pending.
         if (this.sourceBusy(first.source) || deliveryTurn?.sending || deliveryTurn?.timing) return;
-        if (deliveryTurn) deliveryTurn.sending = true;
-        for (const task of batch) this.tasks.delivery(task.id, task.revision, "delivering");
         const transcript = () => {
           const stored = parseSessionJsonl(readFileSync(path, "utf8"));
           if (stored.header?.id !== first.source.sessionId)
@@ -468,7 +468,9 @@ export class PixieRuntime {
         const tasks = batch.filter((task) => !delivered.has(taskEventId(task)));
         for (const task of batch)
           if (delivered.has(taskEventId(task))) this.tasks.delivery(task.id, task.revision, "delivered");
-        if (!tasks.length) return;
+        if (!ready.length || !tasks.length) return;
+        if (deliveryTurn) deliveryTurn.sending = true;
+        for (const task of tasks) this.tasks.delivery(task.id, task.revision, "delivering");
         const reserve = (selected: PixieTask[], rpc?: PixieRpc) => {
           let releaseBarrier!: () => void;
           const barrier = new Promise<void>((resolve) => {
@@ -734,7 +736,7 @@ export class PixieRuntime {
         const turn = this.turn(rpc);
         this.checkTurnProject(turn);
         if (!turn.project?.readFile) throw new Error("Project file reader is unavailable");
-        const result = await turn.project.readFile(input);
+        const result = await turn.project.readFile(input, turn.source?.sessionId);
         this.checkTurnProject(turn);
         return result;
       },
@@ -874,14 +876,7 @@ export class PixieRuntime {
       return;
     }
     this.projectChanged = switched || this.project !== undefined;
-    const remote = project?.remote;
-    const host = remote
-      ? remote.kind === "ssh"
-        ? `ssh:${remote.host}`
-        : `wsl:${remote.distro}`
-      : project
-        ? "local"
-        : "none";
+    const host = project ? projectHost(project) : "none";
     this.project = { project, view, id, cwd: project?.path, host, memory, readFile };
     if (viewChange && this.rpc.running && !this.busy)
       void this.ensure().catch((error) => {

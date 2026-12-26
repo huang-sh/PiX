@@ -1,3 +1,4 @@
+import type { Message } from "@earendil-works/pi-ai";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
@@ -10,12 +11,14 @@ import type {
   SessionHistoryWindow,
   SessionSnapshot,
 } from "../../shared/types.js";
-import { projectId } from "../../shared/types.js";
+import { projectId, projectHost } from "../../shared/types.js";
 import { canvasRun, type CanvasCommand } from "../../shared/pixie-tools.js";
-import { contentText, projectSession, sessionEntryIndex, turnNodeId } from "../../shared/session.js";
+import { contentText, parseSessionJsonl, projectSession, sessionEntryIndex, turnNodeId } from "../../shared/session.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
+import { pixieWorkspace } from "../paths.js";
+import { isPixieSessionFile } from "./pixie-session-files.js";
 
 export interface PixieTaskTarget {
   canvasId?: string;
@@ -184,7 +187,82 @@ const taskUpdateFields = [
   "purpose",
 ] as const;
 
-function taskDestination(task: PixieTask): DelegationDestination {
+const unverifiedCanvas = "Canvas identity unavailable: no verified binding for this delegation";
+
+function delegationBindings({ sessionFile, sessionId }: PixieTaskSource, project: ProjectInfo) {
+  const bindings = new Map<string, string>();
+  if (!sessionFile || !sessionId) return bindings;
+  try {
+    if (!isPixieSessionFile(sessionFile, pixieWorkspace(), sessionId)) return bindings;
+    const { header, entries } = parseSessionJsonl(readFileSync(sessionFile, "utf8"));
+    if (header?.id !== sessionId) return bindings;
+    const host = projectHost(project);
+    const calls = new Map<string, { id: string; legacy: boolean }>();
+    let scoped = false;
+    for (const entry of entries) {
+      if (entry.type !== "message") continue;
+      const message = entry.message as Message;
+      if (
+        message?.role === "system" &&
+        message.sections &&
+        ("cwd" in message.sections || "project_host" in message.sections)
+      ) {
+        if (
+          message.sections.cwd !== `<cwd>\n${project.path.replaceAll("\\", "/")}\n</cwd>` ||
+          message.sections.project_host !== `<project_host>\n${host}\n</project_host>`
+        )
+          return new Map<string, string>();
+        scoped = true;
+      }
+      if (!scoped) continue;
+      if (message?.role === "assistant") {
+        for (const call of message.content) {
+          if (call.type !== "toolCall" || call.name !== "canvas_delegate") continue;
+          if (typeof call.id !== "string" || !call.id.trim()) continue;
+          if (calls.has(call.id)) return new Map<string, string>();
+          const args = call.arguments;
+          const legacy = args.canvasId === undefined;
+          const id = legacy ? args.sessionId : args.canvasId;
+          if (
+            typeof id !== "string" ||
+            !id.trim() ||
+            args.sessionPath !== undefined ||
+            args.context !== undefined ||
+            (legacy
+              ? args.taskId !== undefined || typeof args.nodeId !== "string" || !args.nodeId.trim()
+              : args.sessionId !== undefined)
+          )
+            continue;
+          calls.set(call.id, { id, legacy });
+        }
+      }
+      if (message?.role !== "toolResult") continue;
+      const call = calls.get(message.toolCallId);
+      if (!call) continue;
+      calls.delete(message.toolCallId);
+      if (message.toolName !== "canvas_delegate" || message.isError !== false) continue;
+      const { id, legacy } = call;
+      const receipt = JSON.parse(contentText(message.content));
+      const task = receipt?.task;
+      if (typeof task?.id !== "string" || receipt.duplicate) continue;
+      if (
+        ((!legacy || task.taskId !== undefined) && task.taskId !== task.id) ||
+        ((!legacy || task.canvasId !== undefined) && task.canvasId !== id) ||
+        (receipt.canvasId !== undefined && receipt.canvasId !== id) ||
+        bindings.has(task.id)
+      )
+        return new Map<string, string>();
+      bindings.set(task.id, id);
+    }
+    return bindings;
+  } catch (error) {
+    debugLog("pixie: unreadable delegation source", error);
+    return new Map<string, string>();
+  }
+}
+
+function taskDestination(task: PixieTask): DelegationDestination | undefined {
+  if (!task.target.canvasId) return;
   return {
     taskId: task.id,
     canvasId: task.target.canvasId,
@@ -196,8 +274,9 @@ function taskDestination(task: PixieTask): DelegationDestination {
 }
 
 function canvasIdAt(rows: { id: string; path: string }[], path: string) {
-  const match = rows.find((row) => row.path === path);
-  if (match?.id && rows.filter((row) => row.id === match.id).length === 1) return match.id;
+  const matches = rows.filter((row) => row.path === path);
+  const id = matches[0]?.id;
+  if (matches.length === 1 && id && rows.filter((row) => row.id === id).length === 1) return id;
 }
 
 export function checkCanvasParent(snapshot: SessionSnapshot, target: PixieTaskTarget, nodeId: string | null) {
@@ -226,6 +305,7 @@ export class PixieTasks {
   private hosts = new Set<PixieTaskHost>();
   private admissions = new Set<string>();
   private polling?: Promise<void>;
+  private readonly legacyIds = new Map<string, string>();
 
   /** Set when the saved journal could not be read and was quarantined instead. */
   readonly loadError?: Error;
@@ -278,6 +358,14 @@ export class PixieTasks {
       debugLog("pixie: delegation journal quarantined", this.loadError);
     }
     this.prune();
+    const sources = new Map<string, Map<string, string>>();
+    for (const task of this.tasks.values()) {
+      if (task.target.canvasId !== undefined || task.requestId !== task.id || !task.target.project?.path) continue;
+      const key = JSON.stringify([task.source.sessionFile, task.source.sessionId, projectId(task.target.project)]);
+      if (!sources.has(key)) sources.set(key, delegationBindings(task.source, task.target.project));
+      const id = sources.get(key)!.get(task.id);
+      if (id) this.legacyIds.set(task.id, id);
+    }
   }
 
   /**
@@ -336,39 +424,92 @@ export class PixieTasks {
 
   async resolveCanvas(project: ProjectInfo, canvasId: string) {
     const sessions = await this.host(project).canvases(project);
-    const matches = sessions.filter((row) => row.id === canvasId);
-    if (matches.length !== 1)
-      throw new Error(matches.length ? "Ambiguous canvasId in this project" : "Canvas not found in this project");
-    return { project, canvasId, session: matches[0]!.path };
+    const session = sessions.find((row) => row.id === canvasId)?.path;
+    if (!session) throw new Error("Canvas not found in this project");
+    if (canvasIdAt(sessions, session) !== canvasId) throw new Error("Ambiguous canvasId in this project");
+    return { project, canvasId, session };
   }
 
-  async canvasIdAt(project: ProjectInfo, path: string) {
-    const rows = await this.host(project).canvases(project);
-    return canvasIdAt(rows, path);
-  }
-  async restoreCanvasIds(conversation?: string) {
-    const catalogs = new Map<string, Promise<{ id: string; path: string }[]>>();
+  async archivedCanvasId(project: ProjectInfo, conversation: string, path: string, nodeId: string) {
+    const ids = new Set<string | undefined>();
     for (const task of this.tasks.values()) {
-      if (task.target.canvasId || (conversation !== undefined && task.source.sessionId !== conversation)) continue;
+      if (
+        task.source.sessionId === conversation &&
+        projectId(task.target.project) === projectId(project) &&
+        task.target.session === path &&
+        task.nodeId === nodeId
+      )
+        ids.add(task.target.canvasId);
+    }
+    if (ids.size !== 1 || ids.has(undefined)) return;
+    const current = canvasIdAt(await this.host(project).canvases(project), path);
+    if (ids.has(current)) return current;
+  }
+
+  async verifiedTasks(tasks: Iterable<PixieTask>) {
+    const catalogs = new Map<string, { id: string; path: string }[]>();
+    const verified: PixieTask[] = [];
+    for (const task of tasks) {
       const { project, session } = task.target;
+      const expected = task.target.canvasId ?? this.legacyIds.get(task.id);
+      if (!expected) continue;
       const host = this.executionHost(project);
       if (!host) continue;
       const key = projectId(project);
-      if (!catalogs.has(key))
-        catalogs.set(
-          key,
-          host.canvases(project).catch(() => []),
-        );
-      const rows = await catalogs.get(key)!;
-      task.target.canvasId = canvasIdAt(rows, session);
+      let sessions = catalogs.get(key);
+      if (!sessions) {
+        sessions = await host.canvases(project).catch(() => []);
+        catalogs.set(key, sessions);
+      }
+      if (canvasIdAt(sessions, session) === expected) verified.push(task);
     }
+    return verified;
+  }
+
+  async restoreCanvasIds(conversation?: string, project?: ProjectInfo) {
+    if (!this.legacyIds.size) return;
+    const candidates = [...this.tasks.values()].filter(
+      (task) =>
+        this.legacyIds.has(task.id) &&
+        (conversation === undefined || conversation === task.source.sessionId) &&
+        (!project || projectId(project) === projectId(task.target.project)),
+    );
+    const verified = await this.verifiedTasks(candidates);
+    const tasks = new Map(this.tasks);
+    let changed = false;
+    for (const task of verified) {
+      const canvasId = this.legacyIds.get(task.id);
+      if (!canvasId || tasks.get(task.id) !== task || (task.target.canvasId && task.target.canvasId !== canvasId))
+        continue;
+      tasks.set(task.id, { ...task, target: { ...task.target, canvasId } });
+      changed = true;
+    }
+    if (changed) this.save({ tasks });
+  }
+
+  checkBinding(task: PixieTask, canvasId: string) {
+    const bound = task.target.canvasId ?? this.legacyIds.get(task.id);
+    if (!bound) throw new Error(unverifiedCanvas);
+    if (bound !== canvasId) throw new Error("Task does not belong to this canvasId");
+  }
+
+  confirmTarget(taskId: string, target: PixieTaskTarget & { canvasId: string }, persist: boolean) {
+    const task = this.tasks.get(taskId);
+    if (!task || task.target.session !== target.session || projectId(task.target.project) !== projectId(target.project))
+      throw new Error("Task session does not match this canvas");
+    this.checkBinding(task, target.canvasId);
+    if (task.target.canvasId) return;
+    const tasks = new Map(this.tasks).set(taskId, { ...task, target });
+    if (persist) this.save({ tasks });
+    else this.tasks = tasks;
   }
 
   addressedTask(canvasId: string, taskId: string, conversation?: string) {
     const task = this.get(taskId);
     if (conversation !== undefined && task.source.sessionId !== conversation)
       throw new Error("Task belongs to another Pixie conversation");
-    if (!canvasId || task.target.canvasId !== canvasId) throw new Error("Task does not belong to this canvasId");
+    if (!task.target.canvasId) throw new Error(unverifiedCanvas);
+    this.checkBinding(task, canvasId);
     return task;
   }
   private save({ tasks = this.tasks, receipts = this.receipts, canvases = this.canvases } = {}) {
@@ -383,6 +524,8 @@ export class PixieTasks {
       }) + "\n",
     );
     this.tasks = tasks;
+    for (const id of this.legacyIds.keys())
+      if (!tasks.has(id) || tasks.get(id)?.target.canvasId) this.legacyIds.delete(id);
     this.receipts = receipts;
     this.canvases = canvases;
   }
@@ -403,12 +546,12 @@ export class PixieTasks {
           revision,
           parentTaskId,
           nodeId,
-          error,
+          error: task.target.canvasId ? error : unverifiedCanvas,
           notification,
           purpose,
           createdAt,
           updatedAt,
-          ...(conversation === undefined ? {} : { destination: taskDestination(task) }),
+          ...(conversation === undefined || !task.target.canvasId ? {} : { destination: taskDestination(task) }),
         };
       });
   }
@@ -620,7 +763,7 @@ export class PixieTasks {
   observe(project: ProjectInfo, snapshot: SessionSnapshot) {
     const owner = projectId(project);
     for (const task of this.tasks.values()) {
-      if (!tracksExecution(task) || projectId(task.target.project) !== owner) continue;
+      if (!task.target.canvasId || !tracksExecution(task) || projectId(task.target.project) !== owner) continue;
       const run = matchingRun(task, snapshot);
       if (!run) continue;
       // A UI snapshot's settled branch tip can belong to a later queued turn.
@@ -694,10 +837,11 @@ export class PixieTasks {
     }));
   }
   private async poll() {
+    if (this.legacyIds.size) await this.restoreCanvasIds();
     const groups = new Map<string, PixieTask[]>();
     for (const task of this.tasks.values()) {
-      if (!tracksExecution(task) || this.admissions.has(task.id)) continue;
-      const key = JSON.stringify([projectId(task.target.project), task.target.session]);
+      if (!task.target.canvasId || !tracksExecution(task) || this.admissions.has(task.id)) continue;
+      const key = JSON.stringify([projectId(task.target.project), task.target.canvasId, task.target.session]);
       const group = groups.get(key);
       if (group) group.push(task);
       else groups.set(key, [task]);
@@ -799,6 +943,7 @@ export class PixieTasks {
   ready() {
     return this.list().filter(
       (task) =>
+        !!task.target.canvasId &&
         task.notification === "pending" &&
         !task.blockedReason &&
         (task.state === "settled" || task.state === "interrupted" || task.state === "uncertain") &&
@@ -843,6 +988,7 @@ export class PixieTasks {
   }
   async read(id: string, selection?: number | "report") {
     let task = this.get(id);
+    if (!task.target.canvasId) throw new Error(unverifiedCanvas);
     let output: unknown = null;
     try {
       if (tracksExecution(task) || task.leafId) {
@@ -988,7 +1134,7 @@ export function taskSummary(task: PixieTask) {
     ...(task.label ? { label: task.label } : {}),
     nodeId: task.nodeId,
     branchId: task.branchId,
-    error: task.error,
+    error: task.target.canvasId ? task.error : unverifiedCanvas,
     notification: task.notification,
   };
 }

@@ -160,15 +160,20 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
         notes,
       );
     },
-    readFile: async (input) => {
+    readFile: async (input, conversation) => {
       const owner = project && projectId(project);
       if (!owner || !view.project || projectId(view.project) !== owner) throw new Error("Project changed");
       const result = (await view.invoke("memory.read", input)) as PixieReadResult;
       if (!view.project || projectId(view.project) !== owner) throw new Error("Project changed");
       const first = result.content[0];
       const target = first?.type === "text" && archiveDelegationTarget(input.path, first.text);
-      if (target && target.legacyPath) {
-        const canvasId = await view.pixie.tasks.canvasIdAt(view.project, target.legacyPath);
+      if (target && target.legacyPath && target.nodeId && conversation) {
+        const canvasId = await view.pixie.tasks.archivedCanvasId(
+          view.project,
+          conversation,
+          target.legacyPath,
+          target.nodeId,
+        );
         if (!view.project || projectId(view.project) !== owner) throw new Error("Project changed");
         if (canvasId) return { ...result, details: { canvasId } };
       }

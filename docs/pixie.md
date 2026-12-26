@@ -193,7 +193,10 @@ To resume a specific settled turn, Pixie passes the path's `canvasId` and
 the matching row's full `node_id` as `nodeId` to `canvas_delegate`. This keeps the current
 canvas in place. A page header identifies only the endpoint. For example,
 if two approvals share an interval, the earlier approval has its own row ID.
-Older `session_id` values are canvas IDs. For path-only pages `read` can recover the ID from a unique main session on the owning host. An older archive without row IDs may require looking up the original user
+Older `session_id` values are canvas IDs. For path-only pages, `read` needs a
+verified task in this conversation for the same project, session and node.
+A path or a copied node alone cannot identify a canvas. An older archive
+without row IDs may require looking up the original user
 message in the physical transcript. For a recheck, Pixie reads the branch
 that supplied the original finding. The same entry ID in the main session
 can refer to an earlier version.
@@ -245,6 +248,10 @@ with the originating `canvasId` and `taskId`.
 `canvasId` is the persistent main session ID, not the view generation, path,
 branch ID or Pixie conversation ID. It survives switching and restarting.
 `canvas_tasks({})` lists the current conversation's work in this project.
+For an old task missing its canvas ID, PiX checks the original successful
+delegation in that conversation and the unique main session on its project
+host before saving a binding in the task journal. If either check fails,
+the task has no executable address and its completion stays pending.
 Use the pair from a task row or callback for status, read, update and control.
 For example, use `canvas_read({canvasId:"B",taskId:"T"})`. Delegation accepts
 exactly one target: `{canvasId:"B",taskId:"T"}` or `{canvasId:"B",nodeId:"turn:u"}`,

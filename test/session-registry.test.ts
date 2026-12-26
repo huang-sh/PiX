@@ -606,7 +606,15 @@ for (const scenario of [
       await tool("canvas_" + action, { canvasId: copy.canvasId, taskId, ...extra }, /canvas|unverified|unavailable/i);
       assert.deepEqual(state(), before, action);
     }
+    await tool("canvas_read", { canvasId: B.canvasId, taskId }, /canvas|unverified|unavailable/i);
+    const tasks = fixture.controller.pixie.tasks;
+    assert.equal(
+      await tasks.archivedCanvasId(root.target.project, root.source.sessionId, B.session.path, root.nodeId!),
+      undefined,
+    );
+    const chatBefore = readFileSync(source, "utf8");
     await fixture.controller.pixie["checkTasks"]();
+    assert.equal(readFileSync(source, "utf8"), chatBefore, "no review appended to the source conversation");
     assert.deepEqual(state(), before, "no callback or journal write on a replacement");
     assert.equal(fixture.controller.registry.entry(B.session.path), undefined);
     assert.equal((await tool("canvas_inspect")).canvasId, A.canvasId);
