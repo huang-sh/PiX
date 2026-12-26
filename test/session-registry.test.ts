@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { pixieWorkspace } from "../src/core/paths.js";
+import { PixieTasks } from "../src/core/pixie/pixie-tasks.js";
 import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
@@ -464,11 +465,14 @@ function registeredCanvasTools(t: TestContext, monitor = false) {
       const faux=fauxProvider({models:[{id:"router",contextWindow:128000}]});
       pi.registerProvider(faux.provider);
       faux.setResponses(Array.from({length:120},()=>ctx=>{
-        const last=ctx.messages.at(-1);
-        if(last.role!=="user")return fauxAssistantMessage("Done");
-        const text=typeof last.content==="string"?last.content:last.content[0].text;
+        const last=ctx.messages.findLast(m=>m.role==="user"||m.role==="toolResult");
+        if(last.role!=="user" && last.toolName!=="canvas_skill")return fauxAssistantMessage("Done");
+        const user=ctx.messages.findLast(m=>m.role==="user");
+        const text=typeof user.content==="string"?user.content:user.content[0].text;
         if(!text.startsWith("{"))return fauxAssistantMessage("Acknowledged");
         const {name,args}=JSON.parse(text);
+        if(name==="canvas_edit_queued" && last.role==="user")
+          return fauxAssistantMessage([fauxToolCall("canvas_skill",{name:"canvas-queue"})],{stopReason:"toolUse"});
         return fauxAssistantMessage([fauxToolCall(name,args)],{stopReason:"toolUse"});
       }));
     }
@@ -527,6 +531,118 @@ function registeredCanvasTools(t: TestContext, monitor = false) {
     },
   };
 }
+function holdCanvasWorker(faux: ReturnType<typeof fauxProvider>) {
+  faux.setResponses([
+    async (_ctx, options) => {
+      await new Promise<void>((resolve) => {
+        if (options?.signal?.aborted) resolve();
+        else options?.signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return fauxAssistantMessage("", { stopReason: "aborted" });
+    },
+  ]);
+}
+
+for (const requestId of ["other-qa", "pixie-qa"]) {
+  test(`registered Canvas tools control an ordinary promptAt named ${requestId}`, { timeout: 45000 }, async (t) => {
+    const { controller, tool, faux } = registeredCanvasTools(t);
+    const { canvasId, session } = await tool("canvas_new_session", { sessionName: "Ordinary" });
+    holdCanvasWorker(faux);
+    await controller.invoke(
+      "agent.control",
+      {
+        action: "promptAt",
+        requestId,
+        requestOrigin: "delegation",
+        nodeId: null,
+        text: "Hold",
+        provider: "faux",
+        modelId: "faux-1",
+      },
+      session.path,
+    );
+    const runtime = controller.registry.entry(session.path)!.runtime!;
+    const run = () => runtime.snapshot().graph!.runs.find((r) => r.requestId === requestId)!;
+    await until(() => !!run()?.nodeId);
+    const target = { canvasId, nodeId: run().nodeId! };
+    assert.equal((await tool("canvas_tasks")).total, 0);
+    await tool("canvas_follow_up", { ...target, text: "ordinary input" });
+    const view = await tool("canvas_inspect", { canvasId, include: ["queue"] });
+    assert.equal(view.runs[0].queuedMessages[0].text, "ordinary input");
+    const queueId = view.runs[0].queuedMessages[0].id;
+    assert.equal(queueId, run().runtime?.queuedMessages?.[0]?.id);
+    await tool("canvas_edit_queued", { ...target, queueId, text: "edited input" });
+    assert.equal(run().runtime?.queuedMessages?.[0]?.text, "edited input");
+    await tool("canvas_stop", target);
+    await until(() => !runtime.busy);
+    assert.equal((await tool("canvas_tasks")).total, 0);
+  });
+}
+
+for (const loss of ["missing journal", "deleted conversation"]) {
+  test(`registered Canvas tools keep a live delegation private after a ${loss}`, { timeout: 60000 }, async (t) => {
+    const { controller, tool, faux, journal } = registeredCanvasTools(t);
+    const { canvasId, session } = await tool("canvas_new_session", { sessionName: "Private" });
+    const work = { canvasId, provider: "faux", modelId: "faux-1", acceptance: "Report" };
+    const branch = loss === "deleted conversation";
+    const runtime = controller.registry.entry(session.path)!.runtime!;
+    let parent = null;
+    if (branch) {
+      faux.setResponses([fauxAssistantMessage("Ready")]);
+      parent = (await tool("canvas_delegate", { ...work, nodeId: null, text: "Root" })).nodeId;
+      await until(() => !runtime.busy);
+      await controller.pixie.tasks.reconcile();
+    }
+    holdCanvasWorker(faux);
+    const { nodeId } = await tool("canvas_delegate", { ...work, nodeId: parent, branch, text: "Hold" });
+    const target = { canvasId, nodeId };
+    const tasks = controller.pixie.tasks;
+    const task = tasks.findNode(target)!;
+    const run = () => runtime.snapshot().graph!.runs.find((r) => r.requestId === task.requestId)!;
+    assert.equal(run().branchId !== "main", branch);
+    await tool("canvas_follow_up", { ...target, text: "owner only" });
+    const inspect = () => tool("canvas_inspect", { canvasId, include: ["queue"] });
+    const message = run().runtime!.queuedMessages![0]!;
+    assert.ok(JSON.stringify(await inspect()).includes(message.id));
+    await controller.invoke("pixie.newSession");
+    await tool("canvas_open_session", { canvasId });
+    const denied = async () => {
+      const view = JSON.stringify(await inspect());
+      assert.ok(!view.includes(message.id) && !view.includes(message.text), view);
+      await tool("canvas_edit_queued", { ...target, queueId: message.id, text: "foreign" }, /conversation|accessible/);
+      await tool("canvas_follow_up", { ...target, text: "foreign" }, /conversation|delegated/);
+      await tool("canvas_stop", target, /conversation|delegated/);
+      assert.equal(run().status, "running");
+      assert.deepEqual(run().runtime?.queuedMessages, [message]);
+    };
+    await denied();
+    if (branch) {
+      await controller.pixie.deleteSession(task.source.sessionFile!);
+      assert.ok(!existsSync(task.source.sessionFile!));
+    } else {
+      rmSync(journal);
+      const empty = new PixieTasks(journal);
+      for (const host of tasks["hosts"]) empty.addHost(host);
+      controller.pixie["taskJournal"] = empty;
+    }
+    assert.equal(controller.pixie.tasks.findNode(target), undefined);
+    await controller.invoke(
+      "agent.control",
+      {
+        action: "promptAt",
+        requestId: task.requestId,
+        nodeId: parent,
+        text: "ordinary retry",
+      },
+      session.path,
+    );
+    assert.equal(run().runId, task.runId);
+    await denied();
+    t.diagnostic(JSON.stringify({ loss, ...target, branch: run().branchId, run: run().runId, queued: message.text }));
+    await runtime.control({ action: "branchAbort", branchId: run().branchId, runId: run().runId });
+  });
+}
+
 function saveLegacyReceipt(file: string, requestId: string, nodeId: string) {
   const entries = readFileSync(file, "utf8")
     .trim()
@@ -579,14 +695,7 @@ test(
     assert.equal(returns().length, 0, "a failed admission is not a completion");
     assert.equal(list.tasks[0].notification, undefined);
     assert.equal(tasks.get(failed.requestId).notification, undefined);
-    faux.setResponses([
-      async (_ctx, options) => {
-        await new Promise<void>((resolve) =>
-          options?.signal?.addEventListener("abort", () => resolve(), { once: true }),
-        );
-        return fauxAssistantMessage("", { stopReason: "aborted" });
-      },
-    ]);
+    holdCanvasWorker(faux);
     const { canvasId, nodeId } = await tool("canvas_delegate", {
       ...request,
       text: "Interrupt this node",

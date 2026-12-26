@@ -627,7 +627,8 @@ test("delegated queues use live execution ownership, not the visible tip or a ca
   delegated.runtime = queue("owned");
   const plain = {
     ...delegated,
-    requestId: "ordinary",
+    requestId: "pixie-qa",
+    requestOrigin: "direct" as const,
     runId: "other-run",
     branchId: "other",
     nodeId: "turn:other",
