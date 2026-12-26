@@ -174,6 +174,89 @@ async function scrollingHarness(initialHeight = 500) {
   };
 }
 
+function conversation(count: number, toolTurn?: number) {
+  const data = snapshot("");
+  const add = (id: string, role: string) => {
+    data.entries.push({
+      type: "message",
+      id,
+      parentId: data.entries.at(-1)?.id ?? null,
+      timestamp: "2026-11-12T10:00:00Z",
+      message: { role, content: id, ...(role === "toolResult" ? { toolName: "read" } : {}) },
+    });
+  };
+  for (let i = 1; i <= count; i++) {
+    add(`u${i}`, "user");
+    if (i === toolTurn) {
+      add(`step${i}`, "assistant");
+      add(`result${i}`, "toolResult");
+    }
+    add(`a${i}`, "assistant");
+  }
+  data.projection = projectSession(data.entries, data.entries.at(-1)!.id);
+  return data;
+}
+
+it("pages Pixie on upward scroll, preserving the reader through bursts and the last partial page", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  const pixie = usePixieStore();
+  const data = conversation(83);
+  const ids = data.projection.nodes.map((node) => node.id);
+  const shown = () => Array.from(root.querySelectorAll(".chat-turn"), (row) => row.getAttribute("data-message-id"));
+  pixie.applySnapshot(data);
+  await flushPromises();
+  render();
+  expect(shown()).toEqual(ids.slice(-40));
+  for (const [count, height] of [
+    [80, 900],
+    [83, 930],
+  ] as const) {
+    const oldHeight = root.scrollHeight;
+    root.scrollTop = 40;
+    root.dispatchEvent(new Event("scroll"));
+    root.scrollTop = 10;
+    root.dispatchEvent(new Event("scroll"));
+    grow(height);
+    await flushPromises();
+    render();
+    expect(shown()).toEqual(ids.slice(-count));
+    expect(root.scrollTop).toBe(10 + height - oldHeight);
+  }
+  expect(root.querySelector(".load-earlier-turns")).toBeNull();
+  pixie.applySnapshot(conversation(84));
+  await flushPromises();
+  render();
+  expect(shown()[0]).toBe(ids[0]);
+  expect(root.scrollTop).toBe(40);
+});
+
+it("pages complete Pixie turns including tools, localizes the manual fallback and resets on switch", async () => {
+  i18n.global.locale.value = "zh-CN";
+  const { root, render } = await scrollingHarness();
+  const pixie = usePixieStore();
+  pixie.applySnapshot(conversation(41, 2));
+  await flushPromises();
+  render();
+  const button = () => root.querySelector<HTMLButtonElement>(".load-earlier-turns");
+  expect(button()?.textContent?.trim()).toBe("加载更早的消息");
+  expect(root.querySelector(".chat-turn .user p")?.textContent).toBe("u2");
+  expect(root.querySelector(".chat-turn .agent-process")).not.toBeNull();
+  button()!.click();
+  await flushPromises();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(41);
+  expect(button()).toBeNull();
+  const other = conversation(42);
+  other.session = { ...other.session, id: "other", path: "other.jsonl" };
+  pixie.applySnapshot(other);
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+  expect(root.scrollTop).toBe(400);
+  pixie.applySnapshot(conversation(40));
+  await flushPromises();
+  expect(button()).toBeNull();
+});
+
 it("toggles the canvas preview from the chat header", async () => {
   const { wrapper, layout } = await panel();
   const toggle = wrapper.get('[data-action="pixie-toggle-preview"]');
