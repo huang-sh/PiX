@@ -528,6 +528,8 @@ function registeredCanvasTools(t: TestContext) {
 for (const scenario of [
   "before first recovery",
   "after recovery and restart",
+  "after a no-op update alone",
+  "after a rejected stop then read",
   "with a persisted ID",
   "without a delegation receipt",
 ] as const) {
@@ -572,15 +574,42 @@ for (const scenario of [
     }
     writeFileSync(journal, JSON.stringify(old));
     const binding = () => JSON.parse(readFileSync(journal, "utf8")).tasks[0].target.canvasId;
-    if (scenario === "after recovery and restart") {
+    const recover = scenario.startsWith("after ");
+    if (recover) {
       await fixture.restart(source);
-      const [listed] = (await tool("canvas_tasks")).tasks;
-      assert.equal(listed.canvasId, B.canvasId);
-      assert.equal((await tool("canvas_read", { canvasId: listed.canvasId, taskId })).task.canvasId, B.canvasId);
+      const address = { canvasId: B.canvasId, taskId };
+      const current = () => fixture.controller.pixie.tasks.get(taskId);
+      const before = [journal, A.session.path, B.session.path].map((path) => readFileSync(path, "utf8"));
+      if (scenario === "after a no-op update alone") {
+        const updated = await tool("canvas_update_task", { ...address, purpose: root.purpose });
+        assert.equal(updated.revision, root.revision);
+        assert.equal(updated.canvasId, B.canvasId);
+      } else {
+        if (scenario === "after a rejected stop then read") {
+          const initial = current();
+          await tool("canvas_stop", address, /ended/);
+          assert.deepEqual(
+            [journal, A.session.path, B.session.path].map((path) => readFileSync(path, "utf8")),
+            before,
+          );
+          assert.deepEqual(current(), initial, "rejected stop must not publish a binding");
+        } else {
+          const [listed] = (await tool("canvas_tasks")).tasks;
+          assert.equal(listed.canvasId, B.canvasId);
+        }
+        assert.equal((await tool("canvas_read", address)).task.canvasId, B.canvasId);
+        assert.equal(binding(), B.canvasId, "read must persist the binding before returning");
+        assert.equal((await tool("canvas_tasks", address)).canvasId, B.canvasId);
+      }
+      assert.equal(current().target.canvasId, B.canvasId);
+      assert.equal(binding(), B.canvasId, "successful recovery must persist before close or polling");
+      const migrated = JSON.parse(readFileSync(journal, "utf8"));
+      delete migrated.tasks[0].target.canvasId;
+      assert.deepEqual(migrated, old);
       await fixture.controller.closeAll();
       assert.equal(binding(), B.canvasId, "verified legacy binding must survive restart");
     }
-    const moved = B.session.path + (scenario === "after recovery and restart" ? ".moved.jsonl" : ".backup");
+    const moved = B.session.path + (recover ? ".moved.jsonl" : ".backup");
     renameSync(B.session.path, moved);
     renameSync(copy.path, B.session.path);
     await fixture.restart(source);

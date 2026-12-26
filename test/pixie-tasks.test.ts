@@ -364,7 +364,7 @@ test("dedicated creation replaces a pristine canvas from another conversation be
   assert.ok(restored.ownsCanvas("other-conversation", visible.projectId, visible.sessionPath));
 });
 
-test("legacy recovery needs an exact successful delegation from the owning conversation, project and host", async (t) => {
+async function legacyDelegation(t: TestContext) {
   const f = setup(t);
   const prev = process.env.PIX_HOME;
   process.env.PIX_HOME = join(dirname(f.file), "home");
@@ -405,6 +405,26 @@ test("legacy recovery needs an exact successful delegation from the owning conve
     restored.addHost(f.host);
     return restored;
   };
+  const start = () => {
+    const restored = open();
+    const save = t.mock.fn(restored["save"].bind(restored));
+    restored["save"] = save;
+    const runtime = new PixieRuntime(
+      () => {},
+      () => ({}),
+    );
+    runtime["taskJournal"] = restored;
+    runtime.selectProject(project, { memory: async () => "" });
+    runtime.turnProject = runtime["project"];
+    runtime.source = source;
+    return { restored, writes: () => save.mock.callCount(), run: runtime["canvasCommand"].bind(runtime) };
+  };
+  transcript(scope, args, result);
+  return { f, sessionFile, task, journal, scope, result, args, transcript, open, start };
+}
+
+test("legacy recovery needs an exact successful delegation from the owning conversation, project and host", async (t) => {
+  const { f, sessionFile, task, journal, scope, result, args, transcript, open, start } = await legacyDelegation(t);
   const status = t.mock.method(f.host, "snapshot");
   for (const [sections, input, receipt, callId] of [
     [{}, args, result],
@@ -449,24 +469,83 @@ test("legacy recovery needs an exact successful delegation from the owning conve
   assert.equal(readFileSync(f.file, "utf8"), journal);
   transcript(scope, args, result);
   const original = readFileSync(sessionFile, "utf8");
-  const restored = open();
-  const runtime = new PixieRuntime(
-    () => {},
-    () => ({}),
-  );
-  runtime["taskJournal"] = restored;
-  runtime.selectProject(project, { memory: async () => "" });
-  runtime.turnProject = runtime["project"];
-  runtime.source = source;
+  const { run, restored, writes } = start();
   await assert.rejects(
-    runtime["canvasCommand"]({ action: "updateTask", taskId: task.id, canvasId: "other", purpose: "wrong" }),
+    run({ action: "updateTask", taskId: task.id, canvasId: "other", purpose: "wrong" }),
     /does not belong/,
   );
+  assert.equal(writes(), 0);
+  assert.equal(restored.get(task.id).target.canvasId, undefined);
   assert.equal(readFileSync(f.file, "utf8"), journal);
-  await runtime["canvasCommand"]({ action: "tasks", taskId: task.id, canvasId: command.canvasId });
+  await run({ action: "tasks", taskId: task.id, canvasId: command.canvasId });
   assert.equal(JSON.parse(readFileSync(f.file, "utf8")).tasks[0].target.canvasId, command.canvasId);
   assert.equal(readFileSync(sessionFile, "utf8"), original);
   assert.equal(open().get(task.id).target.canvasId, command.canvasId);
+});
+
+for (const first of ["no-op", "change", "read", "detail", "list"] as const) {
+  test(`legacy binding commits once before returning from ${first}`, async (t) => {
+    const { f, task, open, start } = await legacyDelegation(t);
+    const { run, restored, writes } = start();
+    const address = { canvasId: command.canvasId, taskId: task.id };
+    if (first === "list") await run({ action: "tasks" });
+    else if (first === "detail") await run({ action: "tasks", ...address });
+    else if (first === "read") await run({ action: "read", ...address });
+    else await run({ action: "updateTask", ...address, purpose: first === "change" ? "Changed" : task.purpose });
+    const current = restored.get(task.id);
+    assert.equal(current.target.canvasId, address.canvasId);
+    assert.equal(current.revision, task.revision + Number(first === "change"));
+    assert.equal(open().get(task.id).target.canvasId, address.canvasId, "binding missing from disk");
+    assert.equal(writes(), 1);
+    const committed = readFileSync(f.file, "utf8");
+    await run({ action: "read", ...address });
+    await run({ action: "tasks", ...address });
+    await run({ action: "updateTask", ...address, purpose: current.purpose });
+    await run({ action: "tasks" });
+    await restored.reconcile();
+    assert.equal(writes(), 1);
+    assert.equal(readFileSync(f.file, "utf8"), committed);
+  });
+}
+
+test("legacy binding is not published by rejected delegation or control", async (t) => {
+  const { f, task, journal, start } = await legacyDelegation(t);
+  const { run, restored, writes } = start();
+  const initial = restored.get(task.id);
+  const address = { canvasId: command.canvasId, taskId: task.id };
+  await assert.rejects(run(continuation(task.id)), /settle/);
+  assert.deepEqual(restored.get(task.id), initial);
+  f.current = snapshot(task.id, "idle");
+  for (const action of ["stop", "steer", "followUp"] as const) {
+    await assert.rejects(run({ action, ...address, ...(action === "stop" ? {} : { text: "do not send" }) }), /ended/);
+    assert.deepEqual(restored.get(task.id), initial);
+  }
+  assert.equal(writes(), 0);
+  assert.equal(readFileSync(f.file, "utf8"), journal);
+  assert.equal(f.calls.length, 1);
+  await run({ action: "tasks", ...address });
+  assert.equal(JSON.parse(readFileSync(f.file, "utf8")).tasks[0].target.canvasId, address.canvasId);
+  assert.equal(writes(), 1);
+});
+
+test("legacy binding survives a failed journal write only after a successful retry", async (t) => {
+  const { f, start, task, open } = await legacyDelegation(t);
+  const { run, restored } = start();
+  const initial = restored.get(task.id);
+  const address = { canvasId: command.canvasId, taskId: task.id };
+  renameSync(f.file, f.file + ".backup");
+  mkdirSync(f.file);
+  for (const purpose of ["changed", task.purpose]) {
+    await assert.rejects(run({ action: "updateTask", ...address, purpose }), {
+      code: process.platform === "win32" ? "EPERM" : "EISDIR",
+    });
+    assert.deepEqual(restored.get(task.id), initial);
+  }
+  rmSync(f.file, { recursive: true });
+  renameSync(f.file + ".backup", f.file);
+  await run({ action: "updateTask", ...address, purpose: task.purpose });
+  assert.equal(open().get(task.id).target.canvasId, address.canvasId);
+  assert.equal(restored.get(task.id).revision, task.revision);
 });
 
 test("task targets cannot cross projects, hosts or Pixie conversations even with matching IDs", async (t) => {
