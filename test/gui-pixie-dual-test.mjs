@@ -21,7 +21,7 @@ const agent = join(home, ".pix", "agent");
 mkdirSync(join(home, ".pix"), { recursive: true });
 mkdirSync(join(cwd), { recursive: true });
 mkdirSync(join(agent, "extensions"), { recursive: true });
-writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({}));
+writeFileSync(join(home, ".pix", "gui.settings.json"), JSON.stringify({ pixie: { defaultModel: "faux/dual" } }));
 writeFileSync(join(cwd, "input.txt"), `marker content: ${SENTINEL}\n`);
 writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "dual" }));
 writeFileSync(

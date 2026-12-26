@@ -13,8 +13,9 @@ the host running Pixie. They start in Pixie's local workspace, including
 when the selected project runs over SSH or WSL. Automatic task returns
 use a separate tool list without shell access.
 
-`inspect` returns the visible project/session, paginated nodes, draft, models,
-run queues and layout. The persistent `canvasId` still identifies this canvas
+`canvas_inspect` returns the visible project, canvas and paginated nodes.
+Request draft, models, accessible queues and layout with `include`.
+The persistent `canvasId` still identifies this canvas
 after switching sessions or restarting. Editing requires the canvas to be
 visible; delegation does not. `compose`/`draft` prepare the same draft
 shown to the human, while `submit`/`send` use the existing `promptAt` admission
@@ -125,7 +126,7 @@ file also preserves the version it replaces. Each file has its own history.
 
 After a substantial investigation, Pixie can use `write` once to save a
 short checkpoint. It records the goal, discarded paths, verified outcome,
-remaining uncertainty and the exact session and node address. This can happen
+remaining uncertainty and the exact `canvasId` and `nodeId`. This can happen
 during an existing completion turn or after reconstructing older work. Routine
 lookups, interim reports, read-only requests and opt-outs should skip this step.
 A notification alone never starts a model to write notes. For a local project
@@ -346,13 +347,16 @@ in ranges with `offset` and `limit`.
 
 ### Canvas tools
 
-The canvas tools also support selection and side columns,
-retry, stopping a branch, follow-up/steering and queue editing, labels, deletion,
-branch export, recovery, search/filtering, moving nodes/branches, pan/zoom,
-centering, automatic layout and the minimap. These call the canvas/store actions
-used by the UI and retain their runtime/read-only restrictions. Pixie does not
-rewrite session files to manipulate the graph. Remote workspaces use the same
-renderer actions and existing SSH/WSL dispatch; Pixie itself stays local.
+Canvas selection, side columns, retry, labels, deletion, branch export, recovery,
+search, filtering and layout use the same canvas and store actions as the UI.
+They retain the UI's runtime and read-only restrictions.
+
+The execution host authorizes stop, follow-up, steering and queue access.
+The renderer identifies the visible canvas for queue inspection and editing;
+it cannot authorize access to a run. The host records whether it admitted an
+ordinary prompt or a delegation, regardless of the request ID. Losing a
+delegation record does not make its queue public. For SSH and WSL projects,
+Pixie stays local and sends controls to the owning project host.
 
 ### Delegation recovery
 
@@ -431,7 +435,7 @@ Missing catalog metadata can be discovered with `skill_manage` → `getSkills`.
 The entry's principle index links directly to sibling skill files. For task
 selection, tracked work uses its existing canvas and node IDs. Related work in a new Pixie
 conversation also reads the project memory index and relevant record to recover
-the session and node IDs. Prior findings and open questions can supply useful
+the exact `canvasId` and `nodeId`. Prior findings and open questions can supply useful
 context even when the archive does not answer the new question.
 An empty visible canvas does not establish that no historical session exists.
 A genuinely new independent task creates a Canvas session first, then delegates
@@ -450,10 +454,13 @@ follow the SDK's rules. `canvas_skill` continues to enable Canvas tools only.
 
 Each Canvas node supports a tag label. `canvas_delegate` accepts an optional `label` with the workflow or principles actually used, or custom text. For example, use `architect · Foundational Thinking` or `登录兼容性检查`. Labels are single-line text of at most 200 characters; rule names are not restricted to a fixed catalog. The label appears while the delegation is running and stays with its node after reopening or exporting the conversation. Use the node's existing label editor or `canvas_label` to change or clear it after the branch settles. Labels describe the assigned workflow, not proof that a rule was followed.
 
-A conversation branch is a logical sub-agent. `canvas_delegate` with
-`branch: true` starts another agent from a settled result. Continuing a tracked
-task without `branch` or `worktree` reuses its branch at its current tip. A
-verification agent reports to Pixie; fixes continue the development task, and
+A conversation branch is a logical sub-agent. `canvas_delegate` always starts
+from the specified source node. Without `branch` or `worktree`, it continues
+in place only if that node is a continuable branch tip. If later inputs have
+advanced the tip, PiX forks from the specified node, not the newer tip.
+Use `branch: true` to force a separate agent even at a continuable tip.
+
+A verification agent reports to Pixie; fixes continue the development task, and
 reverification starts a new branch from the repair result. Work with no useful
 shared context can use separate Canvas sessions. Branching inherits conversation
 context, so it does not provide a blind review by itself.

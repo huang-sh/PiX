@@ -45,7 +45,7 @@ const statusIcons = {
 type State = keyof typeof statusIcons;
 type ScopedTask = PixieTaskRow & { destination: DelegationDestination };
 
-// A row without a destination names no session.
+// A failed admission can identify a canvas without providing a node to open.
 const scoped = (task: PixieTaskRow): task is ScopedTask => Boolean(task.destination);
 
 function taskStatus(task: PixieTaskRow): State {
@@ -54,9 +54,7 @@ function taskStatus(task: PixieTaskRow): State {
   return task.state;
 }
 
-// One row per delegated session, newest session first. Tasks arrive newest
-// first; a session speaks through its live delegation — running before
-// queued — and otherwise through its newest one.
+// Group by project and canvas. Prefer a running or queued delegation over the newest settled one.
 const rows = computed(() => {
   const sessions = new Map<string, ScopedTask[]>();
   for (const task of props.tasks) {

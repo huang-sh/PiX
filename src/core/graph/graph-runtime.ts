@@ -41,6 +41,7 @@ import type {
   AgentControl,
   DesktopEvent,
   GraphNode,
+  GraphRequestOrigin,
   RawSessionEntry,
   RuntimeModel,
   RuntimeState,
@@ -49,7 +50,11 @@ import type {
 } from "../../shared/types.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE, PROMPT_OVERRIDE_CUSTOM_TYPE } from "../../shared/types.js";
 
-type PromptAt = Extract<AgentControl, { action: "promptAt" }> & { timestamp?: string; worktreePlan?: GitWorktreePlan };
+type PromptAt = Extract<AgentControl, { action: "promptAt" }> & {
+  requestOrigin: GraphRequestOrigin;
+  timestamp?: string;
+  worktreePlan?: GitWorktreePlan;
+};
 // Internal correlation only; the public agent.control validator intentionally
 // does not accept requestId on direct prompt actions.
 type CorrelatedPrompt = Extract<AgentControl, { action: "prompt" }> & { requestId: string; label?: string };
@@ -666,6 +671,7 @@ export class GraphRuntime {
       branchId: "main",
       runId: this.rootRunId,
       requestId: this.rootRequest?.requestId,
+      requestOrigin: this.rootRequest ? this.rootRequest.requestOrigin : "direct",
       nodeId: mainPending ? null : main.projection.activeNodeId,
       ...(mainRequest && { requestNodeId: mainRequest.nodeId ?? null, requestLeafId: mainRequest.leafId }),
       ...(mainPending && this.rootRequest
@@ -690,6 +696,7 @@ export class GraphRuntime {
           branchId: record.id,
           runId: record.runId,
           requestId: record.requestId,
+          requestOrigin: record.request.requestOrigin,
           nodeId: null,
           ...(record.requestId && { requestNodeId: null }),
           status: "interrupted",
@@ -711,6 +718,7 @@ export class GraphRuntime {
         branchId: record.id,
         runId: record.runId,
         requestId: record.requestId,
+        requestOrigin: record.request.requestOrigin,
         nodeId,
         ...(request && { requestNodeId: request.nodeId ?? null, requestLeafId: request.leafId }),
         ...(!nodeId && running
@@ -774,7 +782,7 @@ export class GraphRuntime {
     if (branchChanged) this.notify(current);
     return current;
   }
-  control(input: AgentControl): Promise<unknown> {
+  control(input: AgentControl, origin: GraphRequestOrigin = "direct"): Promise<unknown> {
     if (input.action === "abortConversationArchive") {
       if (input.graphId !== this.graph?.main) return Promise.reject(new Error("Open the same graph before cancelling"));
       this.archive?.cancel();
@@ -851,7 +859,7 @@ export class GraphRuntime {
         return this.snapshot();
       });
     }
-    if (input.action === "promptAt") return this.acceptAt(input);
+    if (input.action === "promptAt") return this.acceptAt({ ...input, requestOrigin: origin });
     if (input.action === "exportJsonl" || input.action === "exportHtml")
       return this.exclusive(async () => ({
         work: this.exportTree(input),
@@ -879,9 +887,7 @@ export class GraphRuntime {
     if (input.action === "prompt")
       return this.exclusive(async () => {
         if (this.mainWork) throw new Error("Main session is already running");
-        this.rootBefore = new Set(
-          this.main.runtime.session.sessionManager.getEntries().map((entry: RawSessionEntry) => entry.id),
-        );
+        this.beginMainRun();
         const work = this.main.control(input).then(() => this.snapshot());
         this.mainWork = work.then(
           () => {},
@@ -1096,6 +1102,15 @@ export class GraphRuntime {
     if (failure) throw failure;
     return this.snapshot();
   }
+  private beginMainRun(request?: PromptAt) {
+    this.rootRequest = request;
+    this.rootBefore = new Set(this.main.fullEntries().map((entry) => entry.id));
+    this.rootError = undefined;
+    if (this.graph) {
+      this.rootRunId = randomUUID();
+      this.main.eventScope = { graphId: this.graph.main, branchId: "main", runId: this.rootRunId };
+    }
+  }
   private async startAt(input: PromptAt) {
     if (this.stopping || !this.graph || !this.main.runtime) throw new Error("Open a writable graph first");
     if (this.writeFailure) throw new Error(this.writeFailure);
@@ -1114,7 +1129,14 @@ export class GraphRuntime {
       return this.launchBranch(duplicate, input, undefined, this.state().thinkingLevel);
     }
     const rejectAdmission = (error: string): never => {
-      this.persist(() => graph.saveRequest({ requestId: input.requestId, state: "rejected", result: { error } }));
+      this.persist(() =>
+        graph.saveRequest({
+          requestId: input.requestId,
+          requestOrigin: input.requestOrigin,
+          state: "rejected",
+          result: { error },
+        }),
+      );
       throw new PromptAdmissionRejected(error);
     };
     const snapshot = this.snapshot(input.nodeId);
@@ -1140,14 +1162,9 @@ export class GraphRuntime {
       (input.nodeId === root.projection.activeNodeId ||
         (!input.nodeId && !root.entries.some((e) => e.type === "message")));
     if (onMain) {
-      this.rootRunId = randomUUID();
-      this.rootRequest = input;
-      const before = this.main.fullEntries();
-      this.rootBefore = new Set(before.map((entry) => entry.id));
+      this.beginMainRun(input);
       const receipt = { ...input, branchId: "main", runId: this.rootRunId, state: "prepared" as const };
       this.persist(() => graph.saveRequest(receipt));
-      this.main.eventScope = { graphId: graph.main, branchId: "main", runId: this.rootRunId };
-      this.rootError = undefined;
       const abort = new AbortController();
       this.preparations.set(this.rootRunId, abort);
       this.mainWork = this.preparePrompt(this.main, input, abort.signal);

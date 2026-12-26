@@ -28,6 +28,7 @@ test("remote host exposes project operations and host lifecycle RPCs", () => {
     "ui.respond",
     "settings.update",
     "host.activity",
+    "host.delegate",
     "host.shutdown",
   ])
     assert.equal(isProjectRoute(route), true, route);
@@ -35,6 +36,7 @@ test("remote host exposes project operations and host lifecycle RPCs", () => {
 
 test("local host execution and remote exposure are independent", () => {
   assert.equal(runsOnHost(parseRoute("pixie.send", { text: "hello" })), true);
+  assert.equal(Object.hasOwn(desktopRoutes, "host.delegate"), false);
   for (const route of Object.keys(desktopRoutes).filter((route) => route.startsWith("pixie.")))
     assert.equal(isProjectRoute(route), false, route);
   for (const route of [

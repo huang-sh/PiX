@@ -2,6 +2,7 @@ import { refreshesSessionSnapshot } from "./session/agent-event-forwarder.js";
 import { dirname, join } from "node:path";
 import {
   projectId,
+  type AgentControl,
   type DesktopEvent,
   type ProjectInfo,
   type PromptCustomization,
@@ -13,7 +14,7 @@ import { isSessionRunning, summarizeSession, unavailableRuntime } from "../share
 import type { Platform } from "./platform.js";
 import { ExtensionDialogs } from "./agent/extension-dialogs.js";
 import { readOnlySnapshot } from "./graph/graph-snapshot.js";
-import { taskOutput, checkCanvasParent } from "./pixie/pixie-tasks.js";
+import { taskOutput, checkCanvasParent, type PixieTaskTarget } from "./pixie/pixie-tasks.js";
 import { PixieRuntime } from "./pixie/pixie-runtime.js";
 import { GraphRuntime } from "./graph/graph-runtime.js";
 import { GraphFiles } from "./graph/graph-files.js";
@@ -86,26 +87,7 @@ export class HostContext {
       },
       requestStatus: (target) => (requestId, waitForNode) =>
         this.taskRequestStatus(target.project, target.session, requestId, target.canvasId, waitForNode),
-      control: async (target, input) => {
-        const entry = this.registry.entry(target.session);
-        const AdmissionError = input.action === "promptAt" ? PromptAdmissionRejected : Error;
-        if (
-          !entry?.runtime ||
-          projectId(entry.project) !== projectId(target.project) ||
-          (target.canvasId && entry.runtime.snapshot().session.id !== target.canvasId)
-        )
-          throw new AdmissionError("The task session is not open");
-        const key = projectId(entry.project);
-        if (this.gitSwitches.has(key)) throw new AdmissionError("Wait for the Git branch switch to finish");
-        this.pendingAgentControls.set(key, (this.pendingAgentControls.get(key) ?? 0) + 1);
-        try {
-          return (await entry.runtime.control(input)) as SessionSnapshot;
-        } finally {
-          const remaining = this.pendingAgentControls.get(key)! - 1;
-          if (remaining) this.pendingAgentControls.set(key, remaining);
-          else this.pendingAgentControls.delete(key);
-        }
-      },
+      control: (target, input) => this.controlTask(target, input),
       read: async (target, leafId, selection = 40) =>
         taskOutput(
           leafId,
@@ -119,6 +101,27 @@ export class HostContext {
           ),
         ),
     });
+  }
+
+  async controlTask(target: PixieTaskTarget, input: AgentControl) {
+    const entry = this.registry.entry(target.session);
+    const AdmissionError = input.action === "promptAt" ? PromptAdmissionRejected : Error;
+    if (
+      !entry?.runtime ||
+      projectId(entry.project) !== projectId(target.project) ||
+      (target.canvasId && entry.runtime.snapshot().session.id !== target.canvasId)
+    )
+      throw new AdmissionError("The task session is not open");
+    const key = projectId(entry.project);
+    if (this.gitSwitches.has(key)) throw new AdmissionError("Wait for the Git branch switch to finish");
+    this.pendingAgentControls.set(key, (this.pendingAgentControls.get(key) ?? 0) + 1);
+    try {
+      return (await entry.runtime.control(input, "delegation")) as SessionSnapshot;
+    } finally {
+      const remaining = this.pendingAgentControls.get(key)! - 1;
+      if (remaining) this.pendingAgentControls.set(key, remaining);
+      else this.pendingAgentControls.delete(key);
+    }
   }
 
   createSessionRuntime(entry: SessionEntry) {

@@ -163,9 +163,6 @@ function delegationKey(
     .digest("hex");
 }
 
-// A graph request can outlive its conversation. A missing journal entry must not turn it into ordinary work.
-const delegationRequestPrefix = "pixie-";
-
 function tracksExecution(task: PixieTask) {
   return task.state === "submitting" || task.state === "running" || task.state === "uncertain";
 }
@@ -178,8 +175,11 @@ function matchingRun(task: PixieTask, snapshot: SessionSnapshot | undefined) {
     return;
   const runs = snapshot.graph?.runs;
   return (
-    runs?.find((run) => run.requestId === task.requestId) ??
-    runs?.find((run) => !run.requestId && run.runId === task.runId && run.branchId === task.branchId)
+    runs?.find((run) => run.requestOrigin !== "direct" && run.requestId === task.requestId) ??
+    runs?.find(
+      (run) =>
+        run.requestOrigin !== "direct" && !run.requestId && run.runId === task.runId && run.branchId === task.branchId,
+    )
   );
 }
 
@@ -787,7 +787,7 @@ export class PixieTasks {
     if (admitted) return duplicate(admitted.requestId);
     if (!snapshot?.runtime.available || !snapshot.graph) throw new Error("Open a writable PiX graph session first");
     checkCanvasParent(snapshot, target, nodeId);
-    const id = delegationRequestPrefix + randomUUID(),
+    const id = randomUUID(),
       now = new Date().toISOString();
     const task: PixieTask = {
       key,
@@ -911,7 +911,14 @@ export class PixieTasks {
   }
 
   private observeStatus(task: PixieTask | undefined, status: GraphRequestStatus) {
-    if (!task || !tracksExecution(task) || status.requestId !== task.requestId || status.status === "unknown") return;
+    if (
+      !task ||
+      !tracksExecution(task) ||
+      status.requestOrigin === "direct" ||
+      status.requestId !== task.requestId ||
+      status.status === "unknown"
+    )
+      return;
     // A request already observed running can outlive a delayed queued reply.
     if (status.status === "queued" && task.state === "running") return;
     const state =
@@ -1135,7 +1142,10 @@ export class PixieTasks {
           if (status) this.observeStatus(current(), status);
           task = current();
           const running =
-            status?.status === "running" && status.requestId === task.requestId && task.state === "running";
+            status?.status === "running" &&
+            status.requestOrigin !== "direct" &&
+            status.requestId === task.requestId &&
+            task.state === "running";
           if (running) runningLeaf = status.leafId;
           if (!readStatus || (task.state === "running" && !runningLeaf)) {
             const snapshot = await host.snapshot(task.target);
@@ -1167,32 +1177,23 @@ export class PixieTasks {
   // A queued turn moves the visible tip without changing the request that owns the run.
   private liveNode(run: CanvasRun, target: PixieTaskTarget, conversation?: string) {
     if (run.status !== "running" || !run.runId) return;
+    // Only the host can establish direct admission. A delegated run can outlive its journal.
+    if (run.requestOrigin === "direct") return runNodeId(run) ?? undefined;
     const task = run.requestId && this.tasks.get(run.requestId);
-    if (task) {
-      if (
-        task.source.sessionId !== conversation ||
-        task.state !== "running" ||
-        !task.nodeId ||
-        task.target.canvasId !== target.canvasId ||
-        task.target.session !== target.session ||
-        projectId(task.target.project) !== projectId(target.project) ||
-        task.branchId !== run.branchId ||
-        task.runId !== run.runId ||
-        (run.requestNodeId !== undefined && run.requestNodeId !== task.nodeId)
-      )
-        return;
-      return task.nodeId;
-    }
-    if (run.requestId?.startsWith(delegationRequestPrefix)) return;
-    for (const candidate of this.tasks.values()) {
-      if (candidate.target.session !== target.session && candidate.target.canvasId !== target.canvasId) continue;
-      if (
-        (candidate.runId === run.runId && candidate.branchId === run.branchId) ||
-        (candidate.nodeId && (candidate.nodeId === run.requestNodeId || candidate.nodeId === run.nodeId))
-      )
-        return;
-    }
-    return runNodeId(run) ?? undefined;
+    if (
+      !task ||
+      task.source.sessionId !== conversation ||
+      task.state !== "running" ||
+      !task.nodeId ||
+      task.target.canvasId !== target.canvasId ||
+      task.target.session !== target.session ||
+      projectId(task.target.project) !== projectId(target.project) ||
+      task.branchId !== run.branchId ||
+      task.runId !== run.runId ||
+      (run.requestNodeId !== undefined && run.requestNodeId !== task.nodeId)
+    )
+      return;
+    return task.nodeId;
   }
 
   async queue(

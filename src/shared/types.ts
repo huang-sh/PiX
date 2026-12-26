@@ -357,6 +357,8 @@ export interface SessionHistoryWindow {
   epoch?: string;
 }
 
+export type GraphRequestOrigin = "direct" | "delegation";
+
 export interface SessionSnapshot {
   toolWarning?: string;
   session: SessionSummary;
@@ -375,6 +377,7 @@ export interface SessionSnapshot {
       branchId: string;
       runId: string;
       requestId?: string;
+      requestOrigin?: GraphRequestOrigin;
       nodeId: string | null;
       /** The original request's turn, independent of the moving branch tip. */
       requestNodeId?: string | null;

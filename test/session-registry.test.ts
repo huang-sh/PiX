@@ -565,6 +565,7 @@ for (const requestId of ["other-qa", "pixie-qa"]) {
     const run = () => runtime.snapshot().graph!.runs.find((r) => r.requestId === requestId)!;
     await until(() => !!run()?.nodeId);
     const target = { canvasId, nodeId: run().nodeId! };
+    assert.equal(run().requestOrigin, "direct");
     assert.equal((await tool("canvas_tasks")).total, 0);
     await tool("canvas_follow_up", { ...target, text: "ordinary input" });
     const view = await tool("canvas_inspect", { canvasId, include: ["queue"] });
@@ -637,6 +638,8 @@ for (const loss of ["missing journal", "deleted conversation"]) {
       session.path,
     );
     assert.equal(run().runId, task.runId);
+    assert.equal(run().requestOrigin, "delegation");
+    assert.equal(new GraphFiles(session.path).requestStatus(task.requestId)?.requestOrigin, "delegation");
     await denied();
     t.diagnostic(JSON.stringify({ loss, ...target, branch: run().branchId, run: run().runId, queued: message.text }));
     await runtime.control({ action: "branchAbort", branchId: run().branchId, runId: run().runId });

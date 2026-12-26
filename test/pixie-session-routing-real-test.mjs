@@ -331,7 +331,7 @@ async function testSessionRouting() {
       requests = new Set(controller.pixie.tasks.list().map((t) => t.requestId));
     console.log(`Starting real routing turn ${i + 1}`);
     const snapshot = await controller.invoke("pixie.send", {
-      text: i === 0 && useSessionId ? prompts[i] + "派单时请使用归档记录中的会话 ID 和节点 ID。" : prompts[i],
+      text: i === 0 && useSessionId ? prompts[i] + "派单时请使用归档记录中对应的 canvasId 和 nodeId。" : prompts[i],
       provider,
       modelId: model,
       thinkingLevel: "off",
@@ -366,10 +366,10 @@ async function testSessionRouting() {
     assert.equal(tasks[0].target.session, targetPath, "selected the older relevant session");
     if (i === 0) {
       if (useSessionId) {
-        report.checks.delegatedBySessionId = calls.some((call) =>
+        report.checks.delegatedByCanvasId = calls.some((call) =>
           call.tools.some((tool) => tool.name === "canvas_delegate" && tool.arguments.canvasId === targetId),
         );
-        assert.ok(report.checks.delegatedBySessionId, "the tool used the session ID from the archive");
+        assert.ok(report.checks.delegatedByCanvasId, "the tool used the canvasId from the archive");
         report.checks.usedPathHistory = calls.some((call) =>
           call.tools.some(
             (tool) => tool.name === "read" && tool.arguments.path.replaceAll("\\", "/").includes("/paths/"),

@@ -108,11 +108,14 @@ test("a connected remote project serves delegation, control and reads over the p
         cold = false;
         return { path: target.session };
       }
-      if (route === "agent.control") {
-        const action = (input as { action: string }).action;
-        if (action === "promptAt") current = snapshot((input as { requestId: string }).requestId, "running");
+      if (route === "host.delegate") {
+        const prompt = parseRoute("agent.control", input).input;
+        assert.equal(prompt.action, "promptAt");
+        current = snapshot(prompt.requestId, "running");
+        current.graph!.runs[0]!.requestOrigin = "delegation";
         return current;
       }
+      if (route === "agent.control") return current;
       if (route === "session.branchWindow") return { entries: current.entries, hasEarlier: false, leafId: "a" };
       if (route === "session.requestStatus") {
         const status = parseRoute("session.requestStatus", input).input;
@@ -178,7 +181,8 @@ test("a connected remote project serves delegation, control and reads over the p
     session: target.session,
   });
   const prompt = requests.at(-1)!;
-  assert.equal(prompt.route, "agent.control");
+  assert.equal(prompt.route, "host.delegate");
+  assert.equal((prompt.input as { canvasId: string }).canvasId, "remote");
   assert.equal(prompt.session, target.session);
   assert.equal(
     (prompt.input as { action: string; requestId: string }).requestId,

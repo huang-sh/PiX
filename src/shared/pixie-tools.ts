@@ -366,7 +366,7 @@ const CANVAS_FIELDS = {
   branch: {
     type: "boolean",
     description:
-      "For delegate: start a new sub-agent by forking the target node's conversation. Omit when continuing the same agent. This does not isolate files; use worktree for that. For move: also move descendants.",
+      "For delegate: true forces a fork from the specified node. Omit to continue in place if that node is a continuable tip; an older node forks there, never at a newer tip. Use worktree for file isolation. For move: also move descendants.",
   },
   worktree: {
     type: "boolean",

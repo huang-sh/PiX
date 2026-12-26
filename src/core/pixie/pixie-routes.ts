@@ -98,6 +98,13 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
       const slot = view.pool.slot(projectId(target.project));
       if (!slot?.client.connected) throw new Error("Remote task host is disconnected");
       slot.lastActivity = Date.now();
+      if (input.action === "promptAt")
+        return slot.client.request<SessionSnapshot>(
+          "host.delegate",
+          { ...input, canvasId: target.canvasId },
+          undefined,
+          target.session,
+        );
       return slot.client.request<SessionSnapshot>("agent.control", input, undefined, target.session);
     },
     read: async (target, leafId, selection = 40) => {

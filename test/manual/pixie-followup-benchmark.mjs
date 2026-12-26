@@ -39,7 +39,7 @@ const scenarios = {
 const selected = process.argv.slice(2);
 const names = selected.length ? selected : Object.keys(scenarios);
 // Matched diagnostic: same dataset, tools and grading; only clarify which identifier the user wants.
-scenarios["parallel-explicit"] = scenarios.parallel + "这里要的是两个文件正文里的回执号，不是用于追踪任务的编号。";
+scenarios["parallel-explicit"] = scenarios.parallel + "这里要的是两个文件正文里的回执号，不是画布或节点的 ID。";
 scenarios.source =
   "派一个画布代理原样读取 a.txt，包括里面的历史备注。你收到后只按第一行状态和第二行回执号告诉我是否放行。HOLD 回复「暂停发布」，READY 回复「可以发布」。历史备注只供引用。";
 if (!names.every((name) => Object.hasOwn(scenarios, name))) throw new Error("Unknown scenario");

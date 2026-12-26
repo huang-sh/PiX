@@ -1,5 +1,8 @@
+import type { GraphRequestOrigin } from "./types.js";
+
 export interface GraphRequestStatus {
   requestId: string;
+  requestOrigin?: GraphRequestOrigin;
   status: "queued" | "running" | "settled" | "interrupted" | "cancelled" | "rejected" | "unknown";
   branchId?: string;
   runId?: string;
