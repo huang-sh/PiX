@@ -126,6 +126,72 @@ describe("composer action-menu existing behavior", () => {
     expect(desktop.invoke).not.toHaveBeenCalled();
   });
 
+  it("keeps providers with a shared logo and model ID separately selectable", async () => {
+    const { wrapper, trace } = setup();
+    const codex = { ...alpha, provider: "openai-codex" };
+    await wrapper.setProps({ models: [alpha, codex] });
+    await act('[data-composer-menu-trigger="model"]');
+    expect(values("data-model-provider")).toEqual(["openai", "openai-codex"]);
+    for (const [provider, name] of [
+      ["openai", "OpenAI"],
+      ["openai-codex", "OpenAI Codex"],
+    ]) {
+      const button = dom(`[data-model-provider="${provider}"]`);
+      expect(button.attributes("aria-label")).toBe(name);
+      expect(button.attributes("title")).toBe(name);
+      expect(button.text()).toBe("");
+      expect(button.get('[aria-hidden="true"]').attributes("style")).toContain("provider-icons/openai.svg");
+    }
+    await act('[data-model-provider="openai-codex"]');
+    expect(dom('[data-model-id="same"]').attributes("aria-pressed")).toBe("false");
+    expect(trace).toEqual([]);
+    await act('[data-model-id="same"]');
+    expect(trace).toEqual([["model", codex]]);
+  });
+
+  it("uses local brand assets for exact provider IDs, never model names, prefixes or agent IDs", async () => {
+    const { wrapper, trace } = setup();
+    const ids = [
+      "anthropic",
+      "google",
+      "deepseek",
+      "github-copilot",
+      "xai",
+      "zai",
+      "openrouter",
+      "openai-lab",
+      "codex",
+      "grok",
+    ];
+    await wrapper.setProps({ models: ids.map((provider) => ({ provider, id: "gpt-5.4", name: "GPT-5.4" })) });
+    await act('[data-composer-menu-trigger="model"]');
+    for (const [id, file] of [
+      ["anthropic", "claude"],
+      ["google", "gemini-color"],
+      ["deepseek", "deepseek-color"],
+    ]) {
+      expect(dom(`[data-model-provider="${id}"]`).get("img").attributes("src")).toBe(`provider-icons/${file}.svg`);
+    }
+    for (const [id, file] of [
+      ["github-copilot", "copilot"],
+      ["xai", "grok"],
+      ["zai", "zai"],
+      ["openrouter", "openrouter"],
+    ]) {
+      expect(dom(`[data-model-provider="${id}"]`).get("span").attributes("style")).toContain(
+        `provider-icons/${file}.svg`,
+      );
+    }
+    for (const id of ["openai-lab", "codex", "grok"]) {
+      const button = dom(`[data-model-provider="${id}"]`);
+      expect(button.text()).toBe(id.charAt(0).toUpperCase());
+      expect(button.attributes("title")).toBe(button.attributes("aria-label"));
+      expect(button.attributes("aria-label")?.toLowerCase()).toBe(id);
+      expect(button.find("img, [style]").exists()).toBe(false);
+    }
+    expect(trace).toEqual([]);
+  });
+
   it("searches across providers without committing and resets browsing on reopen", async () => {
     const { wrapper, trace, onSubmit } = setup();
     const trigger = 'button[data-composer-menu-trigger="model"]';

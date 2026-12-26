@@ -1,0 +1,45 @@
+Provider icons used in the PiX model picker
+
+Orca — https://github.com/stablyai/orca/tree/5b12f0b9d799afc41c73837168771e15140041c0
+  openai.svg, claude.svg: src/renderer/src/components/status-bar/accounts/provider-icons.tsx
+  grok.svg, copilot.svg, opencode.svg: src/renderer/src/components/agent/icons/agent-icon-glyphs.tsx
+  minimax.svg: resources/minimax-icon.svg
+  The TSX glyphs are converted to static SVG, retaining the original path data.
+  Orca credits Primer Octicons (copilot-16) for Copilot and the opencode.ai
+  favicon for OpenCode.
+  https://github.com/primer/octicons/blob/main/LICENSE
+  https://github.com/anomalyco/opencode/blob/dev/LICENSE
+
+Lobe Icons — @lobehub/icons-static-svg 1.107.0, icons/
+  https://github.com/lobehub/lobe-icons/tree/979a584b5e04a0354532c3ec296092ce57d9a9c9
+  azure-color.svg, bedrock-color.svg, deepseek-color.svg, gemini-color.svg,
+  groq.svg, kimi.svg, mistral-color.svg, moonshot.svg, openrouter.svg,
+  qwen-color.svg, vertexai-color.svg, zai.svg
+
+Logos identify the respective services. Trademarks belong to their owners.
+The following MIT license applies to the icons listed above.
+
+MIT License
+
+Copyright (c) 2026 Lovecast Inc.
+Copyright (c) 2026 GitHub Inc.
+Copyright (c) 2025 opencode
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

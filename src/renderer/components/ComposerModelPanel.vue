@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { Asterisk, Check, Flower, Search, Sparkle } from "@lucide/vue";
+import { Check, Search } from "@lucide/vue";
 import { RovingFocusGroup, RovingFocusItem, SliderRange, SliderRoot, SliderThumb, SliderTrack } from "reka-ui";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { RuntimeModel } from "../../shared/types";
+import ProviderIcon from "./ProviderIcon.vue";
+import { providerBrands } from "./provider-icons";
 
 const props = defineProps<{
   models: RuntimeModel[];
@@ -42,13 +44,8 @@ watch(
   { flush: "post" },
 );
 
-const icons = new Map([
-  ["openai", Flower],
-  ["anthropic", Asterisk],
-  ["google", Sparkle],
-]);
 function providerName(id: string) {
-  return id === "openai" ? "OpenAI" : id.charAt(0).toUpperCase() + id.slice(1);
+  return providerBrands.get(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
 }
 function selected(item: RuntimeModel) {
   return item.provider === props.model?.provider && item.id === props.model.id;
@@ -112,8 +109,7 @@ function changeLevel(values?: number[]) {
         class="flex size-9 shrink-0 items-center justify-center rounded-lg font-semibold text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-ring aria-pressed:bg-primary/10 aria-pressed:text-primary"
         @click="browsing = id"
       >
-        <component v-if="icons.has(id)" :is="icons.get(id)" aria-hidden="true" class="size-5" />
-        <span v-else aria-hidden="true">{{ id.slice(0, 1).toUpperCase() }}</span>
+        <ProviderIcon :provider="id" />
       </RovingFocusItem>
     </RovingFocusGroup>
     <div class="min-w-0 flex-1 overflow-y-auto p-1.5" :key="provider">
