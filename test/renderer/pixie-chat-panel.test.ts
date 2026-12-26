@@ -1,6 +1,6 @@
 import { inSplitter, measureSplitter, mouse } from "./splitter";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { createPinia, setActivePinia } from "pinia";
+import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dom, ResizeObserverStub } from "./dom";
 import { projectSession } from "../../src/shared/session";
@@ -83,7 +83,7 @@ async function panel(text?: string, realComposer = false) {
   const wrapper = mount(inSplitter(PixieChatPanel), {
     attachTo: document.body,
     global: {
-      plugins: [i18n],
+      plugins: [getActivePinia()!, i18n],
       stubs: { PromptComposer: !realComposer },
     },
   });
@@ -119,7 +119,7 @@ function touchEvent(type: "touchstart" | "touchmove", clientY: number) {
   return event;
 }
 
-async function scrollingHarness(initialHeight = 500) {
+async function scrollingHarness(initialHeight = 500, realComposer = false) {
   const observers = new Set<ResizeObserverCallback>();
   const frames = new Map<number, FrameRequestCallback>();
   let id = 0;
@@ -142,7 +142,7 @@ async function scrollingHarness(initialHeight = 500) {
   vi.stubGlobal("cancelAnimationFrame", (key: number) => {
     frames.delete(key);
   });
-  const { wrapper } = await panel();
+  const { wrapper } = await panel(undefined, realComposer);
   const root = wrapper.get(".pixie-messages").element as HTMLElement;
   let height = initialHeight,
     top = 0;
@@ -232,7 +232,7 @@ it("pages Pixie on upward scroll, preserving the reader through bursts and the l
 
 it("pages complete Pixie turns including tools, localizes the manual fallback and resets on switch", async () => {
   i18n.global.locale.value = "zh-CN";
-  const { root, render } = await scrollingHarness();
+  const { root, render } = await scrollingHarness(500, true);
   const pixie = usePixieStore();
   pixie.applySnapshot(conversation(41, 2));
   await flushPromises();
@@ -255,6 +255,24 @@ it("pages complete Pixie turns including tools, localizes the manual fallback an
   pixie.applySnapshot(conversation(40));
   await flushPromises();
   expect(button()).toBeNull();
+});
+
+it("keeps the current Pixie history on open failure and retries the selected conversation", async () => {
+  i18n.global.locale.value = "zh-CN";
+  const { wrapper } = await panel("existing", true);
+  const pixie = usePixieStore();
+  const other = snapshot("recovered");
+  other.session = { ...other.session, id: "saved", path: "saved.jsonl" };
+  vi.mocked(desktop.invoke).mockRejectedValueOnce(new Error("offline"));
+  await pixie.switchSession(other.session.path);
+  expect(wrapper.text()).toContain("无法加载会话");
+  expect(wrapper.text()).toContain("existing");
+  vi.mocked(desktop.invoke).mockResolvedValueOnce(other);
+  await wrapper.get('[data-action="pixie-retry"]').trigger("click");
+  await flushPromises();
+  expect(pixie.snapshot?.session.path).toBe(other.session.path);
+  expect(wrapper.text()).toContain("recovered");
+  expect(wrapper.text()).not.toContain("无法加载会话");
 });
 
 it("toggles the canvas preview from the chat header", async () => {
