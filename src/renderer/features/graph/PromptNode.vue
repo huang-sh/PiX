@@ -10,7 +10,6 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
-  Brain,
   Check,
   Clock,
   Coins,
@@ -42,10 +41,12 @@ import { Handle, Position } from "@vue-flow/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
-import type { AgentActivity, GraphNode, SessionImage, RuntimeModel } from "../../../shared/types";
+import type { AgentActivity, GraphNode, SessionImage } from "../../../shared/types";
 import { clipText } from "../../../shared/session";
 import MarkdownRenderer from "../../components/MarkdownRenderer.vue";
 import MessageImages from "../../components/MessageImages.vue";
+import ModelLabel from "../../components/ModelLabel.vue";
+import { modelSummary } from "../../components/model-summary";
 import type { BranchDirection } from "../../graph-layout";
 import { relativeTimeUnit } from "../../lib/relative-time";
 import { FIXED_NODE_CARD_FIELDS, NODE_CARD_FIELDS, normalizeNodeCardFields } from "../../../shared/node-card";
@@ -117,7 +118,10 @@ const CLOSE_DELAY_MS = 500;
 let footerObserver: ResizeObserver | undefined;
 let elapsedTimer: number | undefined;
 const now = ref(Date.now());
-const displayModel = computed(() => props.data.node.footer?.model);
+const summary = computed(() => {
+  const footer = props.data.node.footer;
+  return modelSummary(footer?.model, footer?.thinkingLevel);
+});
 const usage = computed(() => props.data.node.footer?.contextUsage);
 const runningText = computed(() => t(props.data.compacting?.() ? "graph.compacting" : "graph.agentRunning"));
 const startedAt = computed(() => props.data.node.metrics?.startedAt ?? props.data.node.timestamp);
@@ -153,10 +157,10 @@ const cost = computed(() => {
 const allInfo = computed(() => {
   const amount = props.data.node.metrics?.usage;
   const tokens = amount ? usageTokens(amount) : undefined;
-  const model = `${providerName(displayModel.value?.provider)} / ${modelName(displayModel.value)}`;
+  const { modelLabel, thinkingLevel, detail } = summary.value;
   const context = usage.value;
   const values = {
-    model: { icon: Sparkles, text: model, detail: model },
+    model: { icon: null, text: modelLabel, detail },
     duration: { icon: Clock, text: formatDuration(elapsed.value), detail: formatDuration(elapsed.value) },
     cost: {
       icon: Coins,
@@ -171,11 +175,7 @@ const allInfo = computed(() => {
         ? `${context.tokens?.toLocaleString() ?? "—"} / ${context.contextWindow.toLocaleString()}${context.percent == null ? "" : ` (${Math.round(context.percent)}%)`}`
         : "—",
     },
-    thinking: {
-      icon: Brain,
-      text: props.data.node.footer?.thinkingLevel ?? "—",
-      detail: props.data.node.footer?.thinkingLevel ?? "—",
-    },
+    thinking: { icon: null, text: thinkingLevel, detail: thinkingLevel },
     branch: {
       icon: GitBranch,
       text: props.data.node.gitBranch ?? "—",
@@ -366,15 +366,6 @@ function focusBranch(direction: BranchDirection | "right", event: KeyboardEvent)
     ?.focus();
 }
 
-function providerName(value?: string) {
-  if (!value) return "—";
-  return value.toLowerCase() === "openai" ? "OpenAI" : value.charAt(0).toUpperCase() + value.slice(1);
-}
-
-function modelName(value?: RuntimeModel | null) {
-  return value?.name || value?.id || "—";
-}
-
 function compactTokens(value?: number | null) {
   if (value == null) return "—";
   if (value >= 1_000_000) return `${Math.round(value / 100_000) / 10}M`;
@@ -482,6 +473,7 @@ function relative(value: string) {
           class="node-footer nodrag nowheel"
           :style="{ gridTemplateColumns: footerColumns }"
           :aria-label="t('graph.nodeInfo.details')"
+          :aria-description="`${summary.detail}, ${summary.thinkingLevel}`"
           :aria-expanded="previewing && previewKind === 'info'"
           @mouseenter.stop="showPreview($event, 'info')"
           @mouseleave="leaveInfo"
@@ -510,13 +502,11 @@ function relative(value: string) {
                 compactTokens(usage?.contextWindow)
               }}</em>
             </template>
+            <ModelLabel v-else-if="field.id === 'model'" :provider="summary.provider" :model-label="field.text" />
             <template v-else
-              ><component
-                v-if="field.id !== 'model'"
-                :is="field.icon"
-                data-icon="inline-start"
-                aria-hidden="true"
-              /><span>{{ field.text }}</span
+              ><component v-if="field.icon" :is="field.icon" data-icon="inline-start" aria-hidden="true" /><span>{{
+                field.text
+              }}</span
               ><span v-if="field.id === 'branch' && showCommit && data.node.gitCommit" class="node-git-commit">
                 · {{ data.node.gitCommit.slice(0, 7) }}</span
               ></template
@@ -534,9 +524,7 @@ function relative(value: string) {
                 ><em>{{ compactTokens(usage?.contextWindow) }}</em>
               </template>
               <template v-else
-                ><component v-if="field.id !== 'model'" :is="field.icon" data-icon="inline-start" /><span>{{
-                  field.text
-                }}</span
+                ><component v-if="field.icon" :is="field.icon" data-icon="inline-start" /><span>{{ field.text }}</span
                 ><span v-if="field.id === 'branch' && showCommit && data.node.gitCommit" class="node-git-commit">
                   · {{ data.node.gitCommit.slice(0, 7) }}</span
                 ></template
@@ -873,6 +861,7 @@ function relative(value: string) {
 .node-footer {
   position: relative;
   display: grid;
+  width: stretch;
   grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
   align-items: center;
   gap: 2px;
@@ -922,11 +911,9 @@ function relative(value: string) {
   grid-column: -2;
   max-width: none;
 }
+.node-model-value,
 .node-thinking-value {
-  gap: 0;
-}
-.node-thinking-value > svg {
-  margin-right: 3px;
+  text-transform: none;
 }
 .node-branch-value {
   min-width: calc(5ch + 24px);
@@ -979,7 +966,7 @@ function relative(value: string) {
   pointer-events: none;
 }
 .node-info-measure .node-model-value {
-  width: 6em;
+  width: calc(6em + 18px);
 }
 .node-info-measure .node-branch-value {
   width: 0;

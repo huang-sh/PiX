@@ -752,8 +752,8 @@ function pendingTurnCards(placed: Placement, children: Map<string, Placement["no
             hasError: false,
             depth: (pendingParent?.depth ?? -1) + 1,
             footer: {
-              model: pending.model ?? session.current?.runtime.model ?? null,
-              thinkingLevel: pending.thinkingLevel ?? session.current?.runtime.thinkingLevel ?? "off",
+              model: pending.model ?? null,
+              thinkingLevel: pending.thinkingLevel ?? "",
             },
           } satisfies GraphNode,
           active: true,
@@ -848,16 +848,11 @@ function addPendingRunCards(
     const submitted = session.currentPendingPrompts.find(
       (prompt) => prompt.requestId && prompt.requestId === run.requestId,
     );
-    const pendingModel =
-      run.pending.model ??
-      submitted?.model ??
-      run.runtime?.model ??
-      anchor?.footer?.model ??
-      session.current?.runtime.model ??
-      null;
-    const model =
-      session.models.find((model) => model.provider === pendingModel?.provider && model.id === pendingModel.id) ??
-      pendingModel;
+    const pendingModel = run.pending.model ?? submitted?.model ?? run.runtime?.model ?? null;
+    const model = pendingModel?.name
+      ? pendingModel
+      : (session.models.find((model) => model.provider === pendingModel?.provider && model.id === pendingModel.id) ??
+        pendingModel);
     const node: GraphNode = {
       id,
       userEntryId: id,
@@ -871,12 +866,7 @@ function addPendingRunCards(
         run.runtime?.timing && run.runtime.timing.startedAt === run.pending.timestamp ? run.runtime.timing : undefined,
       footer: {
         model,
-        thinkingLevel:
-          run.pending.thinkingLevel ??
-          submitted?.thinkingLevel ??
-          run.runtime?.thinkingLevel ??
-          anchor?.footer?.thinkingLevel ??
-          "off",
+        thinkingLevel: run.pending.thinkingLevel ?? submitted?.thinkingLevel ?? run.runtime?.thinkingLevel ?? "",
       },
       rawEntryIds: [],
       leafEntryId: id,

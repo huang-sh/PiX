@@ -126,6 +126,30 @@ describe("composer action-menu existing behavior", () => {
     expect(desktop.invoke).not.toHaveBeenCalled();
   });
 
+  it("only changes the inline brand on confirmation, even for identical model IDs and labels", async () => {
+    const { wrapper } = setup();
+    const other = { ...alpha, provider: "anthropic" };
+    await wrapper.setProps({ models: [alpha, other] });
+    const button = wrapper.get('[data-composer-menu-trigger="model"]');
+    await provider("anthropic");
+    expect(button.get(".model-provider").attributes("title")).toBe("OpenAI");
+    await act('[data-model-id="same"]');
+    expect(button.get(".model-provider").attributes("title")).toBe("OpenAI");
+    await wrapper.setProps({ model: other });
+    expect(button.get(".model-provider").attributes("src")).toBe("provider-icons/claude.svg");
+    expect(button.get(".model-provider").attributes("aria-hidden")).toBe("true");
+    expect(button.text()).not.toContain("Anthropic");
+    expect(button.get(".model-label").text()).toBe("Alpha");
+    expect(button.get(".model-level").text()).toBe("high");
+    expect(button.find("svg").exists()).toBe(true);
+    await wrapper.setProps({ model: beta });
+    expect(button.get(".model-provider").text()).toBe("O");
+    expect(button.get(".model-level").text()).toBe("off");
+    await wrapper.setProps({ model: null });
+    expect(button.find(".model-provider").exists()).toBe(false);
+    expect(button.get(".model-label").text()).toBe("—");
+  });
+
   it("keeps providers with a shared logo and model ID separately selectable", async () => {
     const { wrapper, trace } = setup();
     const codex = { ...alpha, provider: "openai-codex" };
@@ -198,10 +222,12 @@ describe("composer action-menu existing behavior", () => {
     expect(
       wrapper
         .get(trigger)
-        .findAll("span")
+        .findAll(".model-label, .model-level")
         .map((span) => span.text()),
     ).toEqual(["Alpha", "high"]);
     expect(wrapper.get(trigger).text()).not.toContain("OpenAI");
+    expect(wrapper.get(trigger).get(".model-provider").attributes("style")).toContain("provider-icons/openai.svg");
+    expect(wrapper.get(trigger).attributes("aria-description")).toBe("OpenAI");
     expect(wrapper.find('[data-composer-menu-trigger="thinking"]').exists()).toBe(false);
     await act(trigger, "ArrowDown");
     const search = dom('input[type="search"]');
@@ -210,6 +236,8 @@ describe("composer action-menu existing behavior", () => {
     expect(document.querySelector('[role="status"]')?.textContent).toContain("No matching");
     await search.setValue(" BeTa ");
     expect(values("data-model-provider")).toEqual(["other"]);
+    expect(wrapper.get(trigger).get(".model-provider").attributes("style")).toContain("provider-icons/openai.svg");
+    expect(wrapper.get(trigger).get(".model-label").text()).toBe("Alpha");
     expect(trace).toEqual([]);
     await search.trigger("keydown", { key: "ArrowDown" });
     expect(document.activeElement?.getAttribute("data-model-id")).toBe("same");

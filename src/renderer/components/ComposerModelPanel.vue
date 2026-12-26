@@ -5,7 +5,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { RuntimeModel } from "../../shared/types";
 import ProviderIcon from "./ProviderIcon.vue";
-import { providerBrands } from "./provider-icons";
+import { providerName } from "./provider-icons";
 
 const props = defineProps<{
   models: RuntimeModel[];
@@ -44,9 +44,6 @@ watch(
   { flush: "post" },
 );
 
-function providerName(id: string) {
-  return providerBrands.get(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
-}
 function selected(item: RuntimeModel) {
   return item.provider === props.model?.provider && item.id === props.model.id;
 }

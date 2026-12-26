@@ -132,10 +132,27 @@ describe("GraphPanel pending prompt", () => {
     expect(running.exists()).toBe(true);
     expect(running.get("strong").text()).toBe("Next step please");
     expect(running.get(".node-running").text()).toContain("Pi is working…");
-    expect(running.get(".node-model-value").text()).toContain("OpenAI / GPT-5.4");
+    expect(running.get(".node-model-value").text()).toBe("GPT-5.4");
+    expect(running.get(".model-provider").attributes("style")).toContain("provider-icons/openai.svg");
     expect(running.get(".node-thinking-value").text()).toContain("high");
     // The node cannot be branched from while its own run is in flight.
     expect(running.get(".node-add").attributes("aria-disabled")).toBe("true");
+    wrapper.unmount();
+  });
+
+  it("does not borrow the current selection for a submission without recorded model settings", async () => {
+    const pinia = setup(false);
+    const session = useSessionStore();
+    session.current!.runtime.model = { provider: "openai", id: "current" };
+    session.current!.runtime.thinkingLevel = "high";
+    setPendingPrompt(null);
+    delete session.pendingPrompts[pendingEntryId]!.model;
+    delete session.pendingPrompts[pendingEntryId]!.thinkingLevel;
+    const wrapper = await mountPanel(pinia);
+    const footer = wrapper.get(".prompt-node .node-footer");
+    expect(footer.find(".model-provider").exists()).toBe(false);
+    expect(footer.get(".model-label").text()).toBe("—");
+    expect(footer.get(".node-thinking-value").text()).toBe("—");
     wrapper.unmount();
   });
 

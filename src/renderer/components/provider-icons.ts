@@ -1,5 +1,9 @@
 import type { RuntimeModel } from "../../shared/types";
 
+export function providerName(id: string) {
+  return providerBrands.get(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+}
+
 type ProviderBrand = { name: string; icon: `${string}.svg`; monochrome?: boolean };
 
 export const providerBrands: ReadonlyMap<RuntimeModel["provider"], ProviderBrand> = new Map([

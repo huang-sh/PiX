@@ -64,7 +64,9 @@ describe("PromptNode information", () => {
       expect((wrapper.get(".node-footer").element as HTMLElement).style.gridTemplateColumns).toBe(
         "auto minmax(0,1fr) minmax(0,auto) auto",
       );
-      expect(wrapper.get('[data-node-info="model"]').find("svg").exists()).toBe(false);
+      expect(wrapper.get('[data-node-info="model"] .model-provider').attributes("style")).toContain(
+        "provider-icons/openai.svg",
+      );
       expect(wrapper.find(".node-info-more").exists()).toBe(false);
       useSettingsStore().settings!.app.nodeCardFields = ["duration", "cost"];
       await flushPromises();
@@ -110,6 +112,37 @@ describe("PromptNode information", () => {
     } finally {
       wrapper.unmount();
       vi.useRealTimers();
+    }
+  });
+
+  it("uses the turn's provider even when the name suggests another brand, without inventing missing data", async () => {
+    const data = nodeData();
+    const wrapper = mount(PromptNode, {
+      props: { id: data.node.id, data },
+      global: { plugins: [i18n], stubs: { Handle: true, MarkdownRenderer: true } },
+    });
+    try {
+      const footer = wrapper.get(".node-footer");
+      const update = (footer?: GraphNode["footer"]) =>
+        wrapper.setProps({ data: { ...data, node: { ...data.node, footer } } });
+      await update({ model: { provider: "anthropic", id: "gpt-5.4" }, thinkingLevel: "low" });
+      expect(footer.get(".model-provider").attributes("src")).toBe("provider-icons/claude.svg");
+      expect(footer.get(".model-label").text()).toBe("gpt-5.4");
+      expect(footer.get(".node-thinking-value").text()).toBe("low");
+      expect(footer.text()).not.toContain("Anthropic");
+      expect(footer.find("button, [role=button], [aria-haspopup]").exists()).toBe(false);
+      await update({ model: { provider: "local-lab", id: "gpt-5.4" }, thinkingLevel: "off" });
+      expect(footer.get(".model-provider").text()).toBe("L");
+      expect(footer.attributes("aria-description")).toContain("Local-lab");
+      await update({ model: { provider: "", id: "gpt-5.4" }, thinkingLevel: "high" });
+      expect(footer.find(".model-provider").exists()).toBe(false);
+      expect(footer.get(".model-label").text()).toBe("gpt-5.4");
+      await update();
+      expect(footer.find(".model-provider").exists()).toBe(false);
+      expect(footer.get(".model-label").text()).toBe("—");
+      expect(footer.get(".node-thinking-value").text()).toBe("—");
+    } finally {
+      wrapper.unmount();
     }
   });
 
@@ -256,7 +289,7 @@ describe("PromptNode branch action", () => {
     expect(add.attributes("aria-disabled")).toBe("true");
     expect(add.attributes("aria-description")).toBe("等待完成或先停止当前任务");
     expect(wrapper.get(".node-context-value").text()).toContain("32%128K");
-    expect(wrapper.get(".node-model-value").text()).toContain("OpenAI / GPT-5.4");
+    expect(wrapper.get(".node-model-value").text()).toBe("GPT-5.4");
     expect(wrapper.get(".node-thinking-value").text()).toContain("high");
     expect(wrapper.get(".node-footer").element.tagName).toBe("BUTTON");
     expect(wrapper.find(".node-footer select").exists()).toBe(false);

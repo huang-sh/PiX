@@ -74,6 +74,9 @@ import { useSessionStore } from "../stores/session";
 import type { NodePromptOverride } from "../../shared/types";
 import { Button } from "@/components/ui/button";
 import ComposerModelPanel from "./ComposerModelPanel.vue";
+import ModelLabel from "./ModelLabel.vue";
+import { modelSummary } from "./model-summary";
+import { providerName } from "./provider-icons";
 import SlashMenu from "./SlashMenu.vue";
 
 // Shared prompt editor for graph drafts and chat: model/thinking controls,
@@ -195,7 +198,6 @@ const selectedModel = computed(() => catalogModel.value ?? props.model);
 const modelOptions = computed(() =>
   props.model && !catalogModel.value ? [props.model, ...props.models] : props.models,
 );
-const modelName = computed(() => props.model?.name || props.model?.id || "—");
 const supportsImages = computed(() => selectedModel.value?.input?.includes("image") === true);
 const hasContent = computed(() => !!(draft.value.trim() || images.value.length || files.value.length));
 const canAttach = computed(() => props.runnable && !busy.value && !readingImages.value);
@@ -218,7 +220,7 @@ function resolveLevel(levels: readonly string[]) {
   return levels.find((level) => levelOrder.indexOf(level) >= requested) ?? levels.at(-1)!;
 }
 const thinkingLevels = computed(() => supportedLevels(selectedModel.value));
-const currentLevel = computed(() => resolveLevel(thinkingLevels.value));
+const summary = computed(() => modelSummary(props.model, resolveLevel(thinkingLevels.value)));
 
 function selectModel(model: RuntimeModel) {
   props.onModel(model);
@@ -804,7 +806,9 @@ defineExpose({ focus: focusEditor });
         class="@container min-h-control-sm flex-wrap justify-between gap-1.5 p-0 pt-1"
         :class="{ 'mt-1 border-t border-border': autoGrow }"
       >
-        <span v-if="busy" class="whitespace-nowrap text-xs text-muted-foreground">{{ t("draft.working") }}</span>
+        <span v-if="busy" role="status" class="whitespace-nowrap text-xs text-muted-foreground">{{
+          t("draft.working")
+        }}</span>
         <ActionHint :label="t('draft.addFiles')"
           ><InputGroupButton
             variant="ghost"
@@ -871,13 +875,14 @@ defineExpose({ focus: focusEditor });
                 variant="ghost"
                 size="xs"
                 data-composer-menu-trigger="model"
-                class="min-w-28 max-w-max flex-1 gap-1.5"
+                class="min-w-28 max-w-max flex-1"
                 @keydown.down.prevent="($event.currentTarget as HTMLButtonElement).click()"
                 :disabled="!runnable || busy || queueing"
-                :aria-label="`${t('draft.modelMenu')}: ${modelName}, ${t('draft.thinkingMenu')}: ${currentLevel}`"
+                :aria-label="`${t('draft.modelMenu')}: ${summary.modelLabel}, ${t('draft.thinkingMenu')}: ${summary.thinkingLevel}`"
+                :aria-description="summary.provider ? providerName(summary.provider) : undefined"
               >
-                <span class="min-w-0 truncate">{{ modelName }}</span>
-                <span class="shrink-0 text-muted-foreground">{{ currentLevel }}</span>
+                <ModelLabel :provider="summary.provider" :model-label="summary.modelLabel" />
+                <span class="model-level shrink-0 text-muted-foreground">{{ summary.thinkingLevel }}</span>
                 <ChevronDown data-icon="inline-end" />
               </InputGroupButton>
             </PopoverTrigger>
@@ -894,7 +899,7 @@ defineExpose({ focus: focusEditor });
                 :models="modelOptions"
                 :model="selectedModel"
                 :levels="thinkingLevels"
-                :thinking-level="currentLevel"
+                :thinking-level="summary.thinkingLevel"
                 @select="selectModel"
                 @thinking="onThinking($event, true)"
               />
@@ -995,6 +1000,11 @@ defineExpose({ focus: focusEditor });
 </template>
 
 <style scoped>
+@container (width < 420px) {
+  .prompt-composer > footer > [role="status"] {
+    flex-basis: 100%;
+  }
+}
 .composer-worktree-popover {
   width: min(292px, calc(100vw - 24px));
   max-width: var(--reka-popover-content-available-width);

@@ -1245,7 +1245,7 @@ try {
       await retry(async () => {
         const value = await cdp.evaluate(`({
         draft: Boolean(document.querySelector('.draft-node textarea')),
-        settings: Boolean(document.querySelector('.draft-node button[data-composer-menu-trigger="model"] > span:last-of-type')),
+        settings: Boolean(document.querySelector('.draft-node button[data-composer-menu-trigger="model"] .model-level')),
         connected: Boolean(document.querySelector('.vue-flow__edge.draft-edge')),
         parentStable: !document.querySelector('.prompt-node textarea'),
         focused: document.activeElement === document.querySelector('.draft-node textarea'),
@@ -1286,7 +1286,7 @@ try {
         const selected = current.projection.nodes.find((node) => node.id === window.__pixTest.state().focusedNode)
           ?? current.projection.nodes.find((node) => node.id === current.projection.activeNodeId);
         // Chat panels also mount composers with this label; inspect the graph draft.
-        const draft = document.querySelector('.draft-node button[data-composer-menu-trigger="model"] > span:last-of-type')?.textContent ?? "";
+        const draft = document.querySelector('.draft-node button[data-composer-menu-trigger="model"] .model-level')?.textContent ?? "";
         return {
           count: shown.length > 0 && shown.every(node => node.level !== undefined),
           mirrorsProjection: shown.every(node => expected.has(node.id) && node.level === expected.get(node.id)),
