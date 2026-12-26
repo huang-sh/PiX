@@ -35,6 +35,8 @@ export const en = {
     history: "Conversations",
     historyEmpty: "No saved conversations yet",
     historyLoading: "Loading conversations…",
+    loadEarlier: "Load earlier messages",
+    historyLoadFailed: "Could not load this conversation. Retry or select another conversation.",
     untitledConversation: "Untitled conversation",
     conversationRunning: "Conversation running",
     foreignConversation:
@@ -97,6 +99,8 @@ export const zhCN: typeof en = {
     history: "会话",
     historyEmpty: "还没有保存的对话",
     historyLoading: "正在加载会话…",
+    loadEarlier: "加载更早的消息",
+    historyLoadFailed: "无法加载会话。请重试或选择其他会话。",
     untitledConversation: "未命名会话",
     conversationRunning: "对话运行中",
     foreignConversation: "此会话属于其他项目，切换到该项目前无法使用画布和记忆工具。",
