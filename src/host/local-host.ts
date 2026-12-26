@@ -262,6 +262,10 @@ export async function serveLocalHost() {
         switch (request.method) {
           case "attach": {
             if (controller) throw new Error("Client is already attached");
+            if (request.protocol !== LOCAL_HOST_PROTOCOL || request.version !== PIX_HOST_VERSION)
+              throw new Error(
+                "Incompatible PiX client protocol or version. Use the client matching this host, or wait for its tasks to finish, close other clients, run pix host stop, then retry.",
+              );
             const platform = { ...headlessPlatform };
             if (request.platform) {
               for (const name of Object.keys(platform)) {

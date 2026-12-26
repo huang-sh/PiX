@@ -80,10 +80,9 @@ async function profile(job: (file: string) => Promise<void>) {
     }
   }
 }
+const identity = { protocol: LOCAL_HOST_PROTOCOL, version: PIX_HOST_VERSION, pid: process.pid };
 const address = (port: number): HostAddress => ({
-  protocol: LOCAL_HOST_PROTOCOL,
-  version: PIX_HOST_VERSION,
-  pid: process.pid,
+  ...identity,
   port,
   token: "stale-test-token",
 });
@@ -265,7 +264,7 @@ test("late subscriptions receive shutdown once without replaying ordinary events
         );
         socket.send(JSON.stringify(shutdown));
       }
-      socket.send(JSON.stringify({ type: "reply", id: request.id, result: {} }));
+      socket.send(JSON.stringify({ type: "reply", id: request.id, result: identity }));
     }),
   );
   await once(server, "listening");
@@ -1746,7 +1745,13 @@ test("a transient handshake reset reconnects without replacing a reachable host"
   sockets.on("connection", (socket) =>
     socket.on("message", (data) => {
       const request = JSON.parse(String(data));
-      socket.send(JSON.stringify({ type: "reply", id: request.id, result: { pid: process.pid } }));
+      socket.send(
+        JSON.stringify({
+          type: "reply",
+          id: request.id,
+          result: identity,
+        }),
+      );
     }),
   );
   server.listen(0, "127.0.0.1");
