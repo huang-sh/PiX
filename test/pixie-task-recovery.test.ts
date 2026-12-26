@@ -9,7 +9,13 @@ import { projectSession } from "../src/shared/session.js";
 import type { SessionSnapshot } from "../src/shared/types.js";
 
 const source = { id: "source-turn", text: "Verify the change", sessionId: "pixie-conversation" };
-const command = { action: "delegate" as const, nodeId: null, text: "Verify the change", acceptance: "The test passes" };
+const command = {
+  action: "delegate" as const,
+  canvasId: "session",
+  nodeId: null,
+  text: "Verify the change",
+  acceptance: "The test passes",
+};
 
 function fixture(t: TestContext) {
   const path = mkdtempSync(join(tmpdir(), "pixie-task-recovery-"));
@@ -41,6 +47,7 @@ function fixture(t: TestContext) {
   let submissions = 0;
   const host: PixieTaskHost = {
     available: () => true,
+    canvases: async () => [snapshot().session],
     snapshot: async () => live,
     requestStatus: () =>
       status === null
@@ -121,7 +128,10 @@ test("a restarted delegation reconciles and reads its durable transcript without
   assert.equal(restored.leafId, "durable-answer");
   assert.equal(restarted.pending()?.id, task.id);
   assert.deepEqual((await f.open().read(task.id)).output, { text: "durable-answer" });
-  await assert.rejects(restarted.control({ action: "stop", taskId: task.id }, source), /run has ended/);
+  await assert.rejects(
+    restarted.control({ action: "stop", canvasId: "session", taskId: task.id }, source),
+    /run has ended/,
+  );
   assert.equal(f.submissions, 1);
 });
 
@@ -268,7 +278,7 @@ test("a successful stop returns the authoritative terminal result promptly", asy
     terminal.graph!.runs[0]!.status = "interrupted";
     return terminal;
   };
-  const stopped = await journal.control({ action: "stop", taskId: task.id }, source);
+  const stopped = await journal.control({ action: "stop", canvasId: "session", taskId: task.id }, source);
   assert.equal(stopped.task.state, "interrupted");
   assert.equal(stopped.task.error, "Execution stopped");
 });
@@ -299,6 +309,24 @@ test("offline, missing and unknown execution status keep work pending without re
   assert.equal(journal.pending(), undefined);
 });
 
+test("an ended run refuses controls without mutating the journal", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  const ended = f.snapshot(task.requestId);
+  ended.graph!.runs[0]!.status = "idle";
+  f.live = ended;
+  f.status = { requestId: task.requestId, status: "settled" };
+  await assert.rejects(
+    journal.control({ action: "stop", canvasId: command.canvasId, taskId: task.id }, source),
+    /run has ended/,
+  );
+  assert.deepEqual(journal.get(task.id), task);
+  assert.equal(f.submissions, 1);
+  await journal.reconcile();
+  assert.equal(journal.get(task.id).state, "settled");
+});
+
 test("legacy status falls back to snapshots, while a reused run ID cannot receive task controls", async (t) => {
   const f = fixture(t);
   f.status = null;
@@ -306,7 +334,10 @@ test("legacy status falls back to snapshots, while a reused run ID cannot receiv
   const { task } = await journal.delegate(command, source, f.target);
   f.live = f.snapshot("another-request");
 
-  await assert.rejects(journal.control({ action: "stop", taskId: task.id }, source), /run has ended/);
+  await assert.rejects(
+    journal.control({ action: "stop", canvasId: "session", taskId: task.id }, source),
+    /run has ended/,
+  );
   await journal.reconcile();
   assert.equal(journal.get(task.id).state, "uncertain");
   assert.equal(f.submissions, 1);

@@ -13,8 +13,9 @@ import type { HostContext } from "../host-context.js";
 import { canonicalPath, pixieSessionDirs, pixieWorkspace } from "../paths.js";
 import { confirmDeletion } from "../route-confirmation.js";
 import { createSkillControls } from "../agent/pi-sdk.js";
-import { taskOutput } from "./pixie-tasks.js";
+import { checkCanvasParent, taskOutput } from "./pixie-tasks.js";
 import { headlessCanvas } from "./pixie-headless-canvas.js";
+import { archiveDelegationTarget } from "./project-memory.js";
 import { readPixieNotes } from "./pixie-notes.js";
 
 /** The controller surface Pixie's routes act on. */
@@ -24,10 +25,13 @@ type PixieView = Pick<MainController, "pixie" | "host" | "project" | "invoke" | 
 export function headlessCanvasFor(conversation: SessionSnapshot, view: Pick<PixieView, "project" | "invoke">) {
   const stateFile = conversation.session.path + ".canvas";
   const project = view.project && projectId(view.project);
-  let path: string | undefined;
+  let path: string | undefined, canvasId: string | undefined;
   try {
     const saved = JSON.parse(readFileSync(stateFile, "utf8"));
-    if (saved?.project === project && typeof saved.path === "string") path = saved.path;
+    if (saved?.project === project && typeof saved.path === "string") {
+      path = saved.path;
+      if (typeof saved.canvasId === "string") canvasId = saved.canvasId;
+    }
   } catch (error) {
     if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -36,13 +40,15 @@ export function headlessCanvasFor(conversation: SessionSnapshot, view: Pick<Pixi
       project: () => view.project,
       listSessions: () =>
         view.project ? (view.invoke("session.list") as Promise<SessionSummary[]>) : Promise.resolve([]),
-      openSession: (path) => view.invoke("session.open", { path, projectOnly: true }) as Promise<SessionSnapshot>,
+      openSession: (path, canvasId) =>
+        view.invoke("session.open", { path, projectOnly: true, canvasId }) as Promise<SessionSnapshot>,
+      snapshot: (path) => view.invoke("session.snapshot", { cold: true }, path) as Promise<SessionSnapshot>,
       createSession: (sessionName) =>
         view.invoke("agent.control", { action: "newSession", sessionName }) as Promise<SessionSnapshot>,
-      control: (path, input) => view.invoke("agent.control", input, path) as Promise<SessionSnapshot>,
     },
     path,
-    (selected) => durableWrite(stateFile, JSON.stringify({ project, path: selected })),
+    (selected, id) => durableWrite(stateFile, JSON.stringify({ project, path: selected, canvasId: id })),
+    canvasId,
   );
 }
 
@@ -52,8 +58,8 @@ export function headlessCanvasFor(conversation: SessionSnapshot, view: Pick<Pixi
  */
 export function registerRemotePixieTasks(view: PixieView & Pick<MainController, "pool">) {
   return view.pixie.registerTaskHost({
-    available: (target) =>
-      !!target.project.remote && Boolean(view.pool.slot(projectId(target.project))?.client.connected),
+    available: (project) => !!project.remote && Boolean(view.pool.slot(projectId(project))?.client.connected),
+    canvases: (project) => view.pool.slot(projectId(project))!.client.request<SessionSummary[]>("session.list"),
     snapshot: (target) =>
       view.pool
         .slot(projectId(target.project))!
@@ -64,19 +70,28 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
       const input = nodeId ? { nodeId } : undefined;
       const current = await client.request<SessionSnapshot | undefined>(
         "session.snapshot",
-        input,
+        { ...input, cold: true },
         undefined,
         target.session,
       );
       if (current?.runtime.available && current.graph) return current;
-      const { path } = await client.request<{ path: string }>("session.prepare", { path: target.session });
+      if (!current) throw new Error("Remote canvas snapshot unavailable; reconnect its owning host");
+      checkCanvasParent(current, target, nodeId ?? null);
+      const { path } = await client.request<{ path: string }>("session.prepare", {
+        path: target.session,
+        canvasId: target.canvasId,
+      });
       return client.request<SessionSnapshot>("session.snapshot", input, undefined, path);
     },
     requestStatus: (target) => {
       const client = view.pool.slot(projectId(target.project))?.client;
       if (!client?.hello?.requestStatus) return;
       return (requestId) =>
-        client.request<GraphRequestStatus | undefined>("session.requestStatus", { session: target.session, requestId });
+        client.request<GraphRequestStatus | undefined>("session.requestStatus", {
+          session: target.session,
+          canvasId: target.canvasId,
+          requestId,
+        });
     },
     control: async (target, input) => {
       const slot = view.pool.slot(projectId(target.project));
@@ -91,6 +106,7 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
         "session.branchWindow",
         {
           session: target.session,
+          canvasId: target.canvasId,
           leafId,
           limit: typeof selection === "number" ? selection : 1,
           bytes: 4 << 20,
@@ -149,28 +165,18 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
       if (!owner || !view.project || projectId(view.project) !== owner) throw new Error("Project changed");
       const result = (await view.invoke("memory.read", input)) as PixieReadResult;
       if (!view.project || projectId(view.project) !== owner) throw new Error("Project changed");
+      const first = result.content[0];
+      const target = first?.type === "text" && archiveDelegationTarget(input.path, first.text);
+      if (target && target.legacyPath) {
+        const canvasId = await view.pixie.tasks.canvasIdAt(view.project, target.legacyPath);
+        if (!view.project || projectId(view.project) !== owner) throw new Error("Project changed");
+        if (canvasId) return { ...result, details: { canvasId } };
+      }
       return result;
     },
     view,
     switched,
     viewChange,
-    prepareArchive: async (address) => {
-      if (!project || project !== view.project) throw new Error("Project changed");
-      let path: string;
-      if ("sessionId" in address) {
-        const sessions = (await view.invoke("session.list")) as SessionSummary[];
-        if (project !== view.project) throw new Error("Project changed");
-        const matches = sessions.filter((session) => session.id === address.sessionId);
-        if (matches.length !== 1)
-          throw new Error(
-            matches.length ? "Session ID is ambiguous; use its full path" : "Session not found in this project",
-          );
-        path = matches[0]!.path;
-      } else path = address.sessionPath;
-      const prepared = (await view.invoke("session.prepare", { path })) as { path: string };
-      if (project !== view.project) throw new Error("Project changed");
-      return { project, session: prepared.path };
-    },
   });
 }
 
@@ -189,9 +195,11 @@ export function createPixieRoutes(view: PixieView) {
         input,
         mode === "headless"
           ? { forSession: (snapshot) => headlessCanvasFor(snapshot, view) }
-          : (command) => {
+          : (command, scope) => {
+              if (scope && (!view.project || scope.projectId !== projectId(view.project)))
+                throw new Error("Project changed");
               if (!view.platform.canvas) throw new Error("This client has no canvas");
-              return view.platform.canvas(command);
+              return view.platform.canvas(command, scope);
             },
         selectProject,
       );
@@ -225,7 +233,10 @@ export function createPixieRoutes(view: PixieView) {
         return { cancelled: true };
       return { snapshot: await view.pixie.deleteSession(v.path) };
     },
-    "pixie.tasks": async (v) => ({ tasks: view.pixie.tasks.rows(v.conversationId) }),
+    "pixie.tasks": async (v) => {
+      await view.pixie.tasks.restoreCanvasIds(v.conversationId);
+      return { tasks: view.pixie.tasks.rows(v.conversationId) };
+    },
     "pixie.previewPrompt": async (v) => {
       return { text: await view.pixie.promptPreview(v) };
     },

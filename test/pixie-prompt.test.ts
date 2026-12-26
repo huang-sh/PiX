@@ -89,8 +89,8 @@ test("the skills-enabled prompt includes SDK-style tool, rules and docs tags and
   assert.deepEqual(text.match(/<(tools|rules|docs)>/g), ["<tools>", "<rules>", "<docs>"]);
   assert.match(text, /<tools>\n- read: [\s\S]+- canvas_delegate: [\s\S]+- canvas_new_session: [\s\S]+<\/tools>/);
   assert.ok(text.includes(`<rules>\n${PIXIE_RULES}\n</rules>`));
-  assert.match(text, /sessionId and the exact nodeId from\s+session_id and node_id/);
-  assert.match(text, /Use tool-returned identifiers and current context, not guessed IDs/);
+  assert.match(text, /canvasId and taskId[\s\S]*nodeId:null only on an empty canvas/);
+  assert.match(text, /Use tool-returned identifiers, not guessed IDs/);
   assert.match(text, /A tool\s+error or an archive gap does not authorize changing scope or redirecting work/);
   assert.match(text, /Before handling any coding-related task, first use read to load the\s+poteto-mode entry/);
   assert.match(text, /even when the user does not name the skill/);

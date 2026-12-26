@@ -30,7 +30,7 @@ Canvas through its tools. Reading a skill does not make a delegated worker the o
 | Pstack operation | Pixie and Canvas execution |
 | --- | --- |
 | Start a Task or subagent | Pixie calls canvas_delegate with the role's brief and acceptance checks. |
-| Resume an agent or return a fix | Pixie continues the development taskId. Independent work or verification gets its own branch. |
+| Resume an agent or return a fix | Pixie continues with the development canvasId and taskId. Independent work or verification gets its own branch. |
 | Maintain todos or a phase checklist | Pixie maintains the overall checklist in the originating conversation. Workers track their assigned steps. |
 | Wait for agents and collect results | Delegations run asynchronously. completion=followUp resumes Pixie in the originating conversation to assess results. |
 | Request a cloud or isolated agent | Use a worktree when file isolation is required. A Canvas branch isolates conversation history, not files or the machine. |
@@ -88,47 +88,48 @@ reference or evidence that the worker followed it.
    Check relevant candidates before concluding no useful context exists; the
    newest session is not automatically the best ancestor. Preserve current user
    scope and treat old reports as evidence, not authorization.
-3. Continue the same deliverable with its current taskId and no branch flag.
+3. Continue the same deliverable with its canvasId and current taskId and no branch flag.
    For related work needing independent reasoning, fork a relevant settled node
    with branch:true in the same session. File isolation is orthogonal: add
-   worktree:true when needed. Across Pixie conversations, recover session_id
-   and exact node_id from memory and delegate with sessionId/nodeId; older
-   records may supply sessionPath. An unavailable taskId does not require a new
+   worktree:true when needed. Across Pixie conversations, read project memory
+   for canvasId and the exact node_id to supply as nodeId. For old records use
+   session_id as canvasId or copy the address returned by read. An unavailable taskId does not require a new
    Canvas session. Read the relevant record or physical transcript when needed
    to find a useful settled node and avoid reviving cancelled work by accident.
-   A visible context token identifies the canvas, not its parent: include the
-   relevant nodeId for a nonempty tree. Omit nodeId only for an empty root or
-   when taskId already identifies the continuation.
+   Always supply canvasId and exactly one of taskId or nodeId. Use the same
+   pair for running-task controls; use canvasId and taskId for canvas_read,
+   canvas_update_task or a single-task lookup. Delegation is background work.
+   Only use canvas_open_session to explicitly navigate to another canvas.
 4. Choose a fresh root when no existing session supplies useful context, or the
    user requests one. A fork inherits its ancestor's transcript; a narrower brief
    does not remove unrelated history. Do not reuse a tree merely because it is
    visible, shares the project or already contains worker instructions.
    Confirm the project with canvas_inspect, create it with
-   canvas_new_session, then delegate using the returned context and no branch
-   or nodeId for the root. Missing or ambiguous evidence is a context gap to
+   canvas_new_session, then delegate using the returned canvasId and nodeId:null
+   for the empty root, without branch. Missing or ambiguous evidence is a context gap to
    assess, not an automatic choice to resume or create. Explain the chosen
    session and relevant ancestor briefly. This remains the model's judgment;
    do not encode a runtime default that always resumes or always creates.
 
 ### Run delegates
 
-The first root delegation uses the context returned by canvas_new_session:
+The first root delegation uses the canvasId returned by canvas_new_session:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"context":"<new session context>","label":"<actual workflow or custom label>","text":"Goal: execute the assigned task and return evidence. This root has no prior worker instructions; read <skill directory>/worker.md once before executing. Execution skills: <skill name> at <worker-readable skill file path>. Read the referenced instructions before the relevant step unless already in context. Plan local steps within the assigned scope.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"canvasId":"<new canvasId>","nodeId":null,"label":"<actual workflow or custom label>","text":"Goal: execute the assigned task and return evidence. This root has no prior worker instructions; read <skill directory>/worker.md once before executing. Execution skills: <skill name> at <worker-readable skill file path>. Read the referenced instructions before the relevant step unless already in context. Plan local steps within the assigned scope.","acceptance":"Return the deliverable and actual check output.","completion":"followUp"}}
 \`\`\`
 
 Independent verification forks a settled development task:
 
 \`\`\`json
-{"name":"canvas_delegate","arguments":{"taskId":"<development taskId>","label":"Prove It Works","branch":true,"worktree":false,"text":"Goal: independently verify the assigned artifact. Reuse the worker instructions inherited from development. Execution skill: Prove It Works at <skills root>/principle-prove-it-works/SKILL.md. Read it unless already in context, inspect the actual artifact and run the acceptance checks within the read-only scope.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
+{"name":"canvas_delegate","arguments":{"canvasId":"<development canvasId>","taskId":"<development taskId>","label":"Prove It Works","branch":true,"worktree":false,"text":"Goal: independently verify the assigned artifact. Reuse the worker instructions inherited from development. Execution skill: Prove It Works at <skills root>/principle-prove-it-works/SKILL.md. Read it unless already in context, inspect the actual artifact and run the acceptance checks within the read-only scope.","acceptance":"Return the observed check output and verdict.","completion":"followUp"}}
 \`\`\`
 
-- Continue the same work with its latest taskId, omitting branch and worktree.
+- Continue the same work with its canvasId and latest taskId, omitting branch and worktree.
   Queue details for a running agent with canvas_follow_up. Use canvas_steer only
   when the user explicitly asks to redirect the running task. Trials, competing
   candidates and independent reviewers get fresh branches.
-- canvas_delegate accepts text, acceptance, label, taskId or context, branch, worktree,
+- canvas_delegate accepts text, acceptance, label, canvasId, taskId or nodeId, branch, worktree,
   provider, modelId, thinkingLevel and completion. Use the actual tool schema.
   Agent types such as poteto-agent, generalPurpose and comment-sicko select the
   role instructions to reference in text, not extra API parameters. Give workers
@@ -176,7 +177,7 @@ Independent verification forks a settled development task:
   the originating project's model scope without inspecting another project.
   Model configuration belongs in the user's pstack-models skill, not a runtime
   registry. Configuration writes require an execution agent on that local host.
-- Keep the active playbook, phase, development taskId, verification taskId and
+- Keep the active playbook, phase, canvasId, development taskId, verification taskId and
   artifact location in the originating conversation. branchId identifies an agent,
   nodeId a turn, taskId a delegation and runId an execution. Recover those identities
   with canvas_read before resuming work.
@@ -205,14 +206,14 @@ alone does not require rereading instructions.
   replace the original goal or acceptance conditions with a narrower result.
 - After code changes, a developer's passing-test report starts verification. It
   does not complete acceptance. Launch a new read-only verifier with canvas_delegate,
-  using the development taskId, branch:true and completion:followUp. Include the
+  using the development canvasId and taskId, branch:true and completion:followUp. Include the
   original goal, current constraints, artifact location and acceptance commands.
   The verifier must run the checks and inspect the actual diff. Reading source or
   quoting the developer's output does not replace this branch.
 - For an uncommitted fix, the verifier normally reads the same checkout with
   worktree:false after the developer settles. A new worktree starts from HEAD and
   would omit the fix unless the artifact is transferred explicitly.
-- A verification failure returns to the original development taskId without
+- A verification failure returns to the original development canvasId and taskId without
   branch or worktree. After the fix, create a fresh verification branch. A passing
   verification report completes this gate. Do not recursively verify the verifier.
 - For read-only investigation or other non-code deliverables, apply the playbook's
@@ -393,7 +394,7 @@ function nativeInstructions(text, path) {
   );
   text = text.replaceAll(
     "under the active workspace's `agent-transcripts/` directory (the system prompt names the path. Do not glob across `~/.cursor/projects/*/`, that crosses workspace boundaries and reads private chats from unrelated projects)",
-    "at the source_jsonl path identified by the project's project_memory record or tracked task evidence. Read that record to recover session_id and node_id; use canvas_read for a tracked task. If no matching trail is available, report the context gap without guessing another project's history",
+    "at the source_jsonl path identified by the project's project_memory record or tracked task evidence. Read that record to recover canvasId and node_id; use canvas_read for a tracked task. If no matching trail is available, report the context gap without guessing another project's history",
   );
   if (path === "skills/automate-me/SKILL.md" || path.endsWith("/playbooks/authoring-a-skill.md")) {
     text = text.replaceAll(
@@ -428,7 +429,7 @@ function nativeInstructions(text, path) {
   if (path.endsWith("/playbooks/session-pickup.md"))
     text = text.replace(
       /^1\. Locate the prior trail\..*?(?= Read the metadata overview)/m,
-      "1. Locate the prior trail through this project's project_memory indexes and linked source_jsonl records, or recover tracked work with canvas_tasks and canvas_read. A cloud-agent URL or pushed branch may also supply the trail. Recover session_id and node_id from the matching record. If it is unavailable, report the context gap without guessing another project's history.",
+      "1. Locate the prior trail through this project's project_memory indexes and linked source_jsonl records, or recover tracked work with canvas_tasks and canvas_read. A cloud-agent URL or pushed branch may also supply the trail. Recover canvasId and node_id from the matching record. If it is unavailable, report the context gap without guessing another project's history.",
     );
   if (path === "skills/setup-pstack/SKILL.md")
     text = text.replaceAll("an always-applied rule", "a model configuration skill read before assigning role models");

@@ -65,6 +65,7 @@ function mountPanel() {
   const pinia = createPinia();
   setActivePinia(pinia);
   const session = useSessionStore();
+  session.loading = false;
   useLayoutStore().panelsSettled = true;
   const wrapper = mount(GraphPanel, {
     global: {
@@ -163,11 +164,11 @@ it("keeps the Pixie preview closed during inspection and restores each visible v
     await flushPromises();
     expect(layout.pixiePreviewOpen).toBe(false);
     expect(setCenter).not.toHaveBeenCalled();
-    const { context } = (await canvas.execute({ action: "inspect" })) as { context: string };
+    const { canvasId } = (await canvas.execute({ action: "inspect" })) as { canvasId: string };
     expect(layout.pixiePreviewOpen).toBe(false);
-    await expect(canvas.execute({ action: "center", context: "outdated" })).rejects.toThrow("canvas session changed");
+    await expect(canvas.execute({ action: "center", canvasId: "outdated" })).rejects.toThrow("canvas session changed");
     expect(layout.pixiePreviewOpen).toBe(false);
-    await canvas.execute({ action: "center", context });
+    await canvas.execute({ action: "center", canvasId });
     expect(layout.pixiePreviewOpen).toBe(true);
     await vi.waitFor(() => expect(setCenter).toHaveBeenCalled());
     expect(setCenter.mock.lastCall?.[2].zoom).toBeCloseTo((260 - 24) / 320);

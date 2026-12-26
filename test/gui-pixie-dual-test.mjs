@@ -49,19 +49,19 @@ export default pi => {
     if (json.includes("PIXIE-GUI-FLOW")) {
       if (state?.task) { taskId = state.task.id; return fauxAssistantMessage("GUI delegation dispatched."); }
       if (last?.toolName === "canvas_new_session")
-        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId: state.canvasId, nodeId: null, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
       if (last?.toolName === "canvas_inspect")
-        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context, sessionName: "Canvas delegation" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { sessionName: "Canvas delegation" })], { stopReason: "toolUse" });
       return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
     }
     if (json.includes("PIXIE-CLI-FLOW")) {
       if (state?.output) {
         const found = JSON.stringify(state).match(/SENTINEL-[0-9a-f]+/);
         globalThis.sentinel = found?.[0] ?? "missing";
-        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId, branch: true, text: "Read input.txt again and quote it.", purpose: "Second quote from the CLI line", acceptance: "Quoted again", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId: state.task.canvasId, taskId, branch: true, text: "Read input.txt again and quote it.", purpose: "Second quote from the CLI line", acceptance: "Quoted again", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
       }
       if (state?.task) return fauxAssistantMessage("CLI continuation dispatched; sentinel seen: " + (globalThis.sentinel ?? "none"));
-      if (state?.tasks) { taskId = state.tasks[0].id; return fauxAssistantMessage([fauxToolCall("canvas_read", { taskId, limit: 6 })], { stopReason: "toolUse" }); }
+      if (state?.tasks) { taskId = state.tasks[0].id; return fauxAssistantMessage([fauxToolCall("canvas_read", { canvasId: state.tasks[0].canvasId, taskId, limit: 6 })], { stopReason: "toolUse" }); }
       return fauxAssistantMessage([fauxToolCall("canvas_tasks", {})], { stopReason: "toolUse" });
     }
     if (json.includes("Read input.txt")) {
@@ -214,6 +214,13 @@ try {
   const initialEntry = JSON.parse(readFileSync(guiTask.target.session, "utf8").split("\n")[1]);
   results.namedAtCreation = initialEntry.type === "session_info" && initialEntry.name === "Canvas delegation";
 
+  const sessionStore = "document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('session')";
+  const visibleCanvas = () => cdp.evaluate(`${sessionStore}.current.session.id`);
+  assert.equal(await visibleCanvas(), guiTask.target.canvasId);
+  const foreground = await cdp.evaluate(`(async()=> (await ${sessionStore}.createFresh("Keep visible")).session.id)()`);
+  assert.notEqual(foreground, guiTask.target.canvasId);
+  assert.equal(await visibleCanvas(), foreground);
+
   // --- CLI surface: headless continuation of the SAME task line --------------
   const cliRun = await cli(["PIXIE-CLI-FLOW continue the shared line"]);
   if (cliRun.code !== 0) throw new Error(`CLI turn failed: ${cliRun.stderr}\n${cliRun.stdout}`);
@@ -251,6 +258,9 @@ try {
     );
     throw error;
   }
+  assert.equal(lineage.child.target.canvasId, guiTask.target.canvasId);
+  assert.equal(await visibleCanvas(), foreground, "The background branch must not navigate the GUI");
+  results.backgroundCanvasPreserved = true;
   results.cliLineage = {
     parentFromGui: lineage.parent?.purpose === "Quote the file",
     childState: lineage.child.state,
@@ -267,7 +277,9 @@ try {
 
   // --- Terminal task listing --------------------------------------------------
   const tasks = await cli(["tasks", "--json"]);
-  results.tasksJson = tasks.code === 0 ? JSON.parse(tasks.stdout).length : -1;
+  const listed = JSON.parse(tasks.stdout);
+  assert.ok(listed.every((row) => row.canvasId === guiTask.target.canvasId));
+  results.tasksJson = tasks.code === 0 ? listed.length : -1;
 } finally {
   if (desktop && desktop.exitCode === null) {
     desktop.kill("SIGKILL");

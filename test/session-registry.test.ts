@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { pixieWorkspace } from "../src/core/paths.js";
 import { MainController } from "../src/core/controller.js";
 import type { Platform } from "../src/core/platform.js";
 import { HostContext } from "../src/core/host-context.js";
@@ -451,6 +452,211 @@ function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
   };
 }
 
+test(
+  "registered Canvas tools keep A visible while B runs, resumes, forks and recovers from a path-only journal",
+  { timeout: 90000 },
+  async (t) => {
+    const ws = workspace();
+    const extension = join(ws, "canvas-provider.mjs");
+    writeFileSync(
+      extension,
+      `
+    import {fauxProvider,fauxAssistantMessage,fauxToolCall} from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi=>{
+      const faux=fauxProvider({models:[{id:"router",contextWindow:128000}]});
+      pi.registerProvider(faux.provider);
+      faux.setResponses(Array.from({length:120},()=>ctx=>{
+        const last=ctx.messages.at(-1);
+        if(last.role!=="user")return fauxAssistantMessage("Done");
+        const {name,args}=JSON.parse(typeof last.content==="string"?last.content:last.content[0].text);
+        return fauxAssistantMessage([fauxToolCall(name,args)],{stopReason:"toolUse"});
+      }));
+    }
+  `,
+    );
+    const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow: 128000 }] });
+    const start = () => {
+      const host = new HostContext(platform);
+      injectFaux(host, faux);
+      const controller = new MainController(ws, platform, host);
+      const runtime = controller.pixie;
+      runtime["startMonitoring"] = () => {};
+      runtime["startAgent"] = async (sessionPath?: string, rpc = runtime["rpc"]) => {
+        await rpc.start(
+          pixieWorkspace(),
+          { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR!, PI_OFFLINE: "1" },
+          { extensions: [extension], sessionPath, noSkills: true, noPromptTemplates: true },
+        );
+      };
+      return controller;
+    };
+    let controller = start();
+    t.after(async () => {
+      await controller.closeAll();
+      rmSync(ws, { recursive: true, force: true });
+    });
+    const tool = async (name: string, args: object = {}, failure?: RegExp) => {
+      const chat = (await controller.invoke("pixie.send", {
+        text: JSON.stringify({ name, args }),
+        canvas: "headless",
+        provider: "faux",
+        modelId: "router",
+      })) as SessionSnapshot;
+      const result = chat.projection.messages.filter((m) => m.role === "tool").at(-1);
+      assert.equal(result?.toolName, name, JSON.stringify(chat.projection.messages.slice(-2)));
+      if (failure) {
+        assert.ok(result!.isError, result!.text);
+        assert.match(result!.text, failure);
+        return;
+      }
+      assert.ok(!result!.isError, result!.text);
+      return JSON.parse(result!.text);
+    };
+    const B = await tool("canvas_new_session", { sessionName: "B" });
+    const A = await tool("canvas_new_session", { sessionName: "A" });
+    const canvasId = B.canvasId;
+    assert.equal(canvasId, B.session.id);
+    assert.notEqual(canvasId, A.canvasId);
+    assert.equal((await tool("canvas_inspect")).canvasId, A.canvasId);
+    let original = readFileSync(A.session.path, "utf8");
+    const unchanged = () => {
+      assert.equal(controller.current?.session.id, A.canvasId);
+      assert.equal(readFileSync(A.session.path, "utf8"), original);
+    };
+    const work = { text: "Test root", acceptance: "Report", provider: "faux", modelId: "faux-1" };
+    async function dispatch(args: object) {
+      faux.setResponses([fauxAssistantMessage("Verified")]);
+      const { task } = await tool("canvas_delegate", { ...work, canvasId, ...args });
+      assert.equal(task.canvasId, canvasId);
+      assert.equal(task.taskId, task.id);
+      const entry = controller.registry.entry(B.session.path)!;
+      await until(() => !entry.runtime!.busy);
+      await controller.pixie.tasks.reconcile();
+      const saved = controller.pixie.tasks.get(task.id);
+      assert.equal(saved.state, "settled", saved.error);
+      assert.ok(saved.nodeId);
+      unchanged();
+      return saved;
+    }
+    const root = await dispatch({ nodeId: null });
+    const taskId = root.id;
+    const journal = join(pixieWorkspace(), "delegations.json");
+    const before = readFileSync(journal, "utf8");
+    const graph = readFileSync(B.session.path, "utf8");
+    for (const args of [
+      { taskId },
+      { canvasId },
+      { canvasId, taskId, nodeId: root.nodeId },
+      { canvasId, taskId, nodeId: null },
+      { canvasId, nodeId: "turn:missing" },
+      { canvasId, nodeId: null },
+      { canvasId, nodeId: null, context: "old" },
+      { sessionPath: B.session.path, nodeId: root.nodeId },
+      { sessionId: canvasId, nodeId: root.nodeId },
+      { canvasId: "other-project", nodeId: null },
+    ]) {
+      await tool("canvas_delegate", { ...work, ...args }, /canvas|node|target|argument|root/i);
+    }
+    for (const [name, extra] of Object.entries({
+      delegate: work,
+      tasks: {},
+      read: {},
+      update_task: { purpose: "wrong" },
+      steer: { text: "wrong" },
+      follow_up: { text: "wrong" },
+      stop: {},
+    }))
+      await tool("canvas_" + name, { canvasId: A.canvasId, taskId, ...extra }, /does not belong/);
+    assert.equal(readFileSync(journal, "utf8"), before);
+    assert.equal(readFileSync(B.session.path, "utf8"), graph);
+    unchanged();
+    const continued = await dispatch({ taskId, text: "Continue B" });
+    assert.equal(continued.parentNodeId, root.nodeId);
+    const forked = await dispatch({ taskId: continued.id, text: "Verify B", branch: true });
+    assert.equal(forked.parentNodeId, continued.nodeId);
+    assert.notEqual(forked.branchId, continued.branchId);
+    assert.equal((await tool("canvas_read", { canvasId, taskId })).task.canvasId, canvasId);
+    let started = false;
+    faux.setResponses([
+      async (_ctx, options) => {
+        started = true;
+        await new Promise<void>((resolve) =>
+          options?.signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return fauxAssistantMessage("", { stopReason: "aborted" });
+      },
+    ]);
+    const running = await tool("canvas_delegate", { ...work, canvasId, taskId: forked.id, text: "Working" });
+    const active = { canvasId, taskId: running.task.id };
+    const graphRuntime = controller.registry.entry(B.session.path)!.runtime!;
+    await until(
+      () => started && !!graphRuntime.snapshot().graph?.runs.some((run) => run.status === "running" && run.nodeId),
+    );
+    const nodeId = graphRuntime.snapshot().graph!.runs.find((run) => run.status === "running")!.nodeId;
+    await tool("canvas_delegate", { ...work, ...active }, /settle/);
+    await tool("canvas_steer", { canvasId, nodeId: "turn:missing", text: "wrong" }, /not running/);
+    await tool("canvas_stop", { ...active, canvasId: A.canvasId }, /does not belong/);
+    assert.equal((await tool("canvas_update_task", { ...active, purpose: "Controlled B" })).purpose, "Controlled B");
+    assert.equal((await tool("canvas_follow_up", { ...active, text: "More evidence" })).task.canvasId, canvasId);
+    assert.equal((await tool("canvas_steer", { canvasId, nodeId, text: "Change course" })).canvasId, canvasId);
+    const run = graphRuntime.snapshot().graph!.runs.find((run) => run.status === "running")!;
+    assert.deepEqual(run.runtime?.queuedMessages?.map((message) => message.text).sort(), [
+      "Change course",
+      "More evidence",
+    ]);
+    await tool("canvas_stop", active);
+    await until(() => !graphRuntime.busy);
+    unchanged();
+    const conversation = root.source.sessionFile!;
+    await controller.closeAll();
+    const old = JSON.parse(readFileSync(journal, "utf8"));
+    for (const task of old.tasks) if (task.id === taskId) delete task.target.canvasId;
+    writeFileSync(journal, JSON.stringify(old));
+    controller = start();
+    await controller.invoke("pixie.switchSession", { path: conversation });
+    const listing = await tool("canvas_tasks");
+    assert.equal(listing.tasks.find((task: { id: string }) => task.id === taskId).canvasId, canvasId);
+    assert.equal((await tool("canvas_inspect")).canvasId, A.canvasId);
+    assert.equal((await tool("canvas_tasks", { canvasId, taskId })).canvasId, canvasId);
+    assert.equal(controller.registry.entry(A.session.path), undefined, "cold inspection must not open a runtime");
+    assert.equal(controller.registry.entry(B.session.path), undefined);
+    const cold = readFileSync(B.session.path, "utf8");
+    await tool("canvas_delegate", { ...work, canvasId, nodeId: "turn:missing" }, /Unknown parent/);
+    assert.equal(controller.registry.entry(B.session.path), undefined, "invalid cold targets must not open a runtime");
+    assert.equal(readFileSync(B.session.path, "utf8"), cold);
+    await tool("canvas_open_session", { canvasId: A.canvasId });
+    original = readFileSync(A.session.path, "utf8");
+    const memory = join(ws, ".pix", "memory", "legacy");
+    mkdirSync(memory, { recursive: true });
+    const page = join(memory, "turn.md");
+    writeFileSync(
+      page,
+      `---\nsource_jsonl:\n  main: ${JSON.stringify(B.session.path)}\nnode_id: ${root.nodeId}\n---\nOld finding`,
+    );
+    const evidence = (await controller.invoke("pixie.send", {
+      text: JSON.stringify({ name: "read", args: { path: page } }),
+      canvas: "headless",
+      provider: "faux",
+      modelId: "router",
+    })) as SessionSnapshot;
+    assert.ok(
+      evidence.projection.messages
+        .filter((m) => m.role === "tool")
+        .at(-1)
+        ?.text.includes(JSON.stringify({ canvasId, nodeId: root.nodeId })),
+    );
+    const restored = await dispatch({ taskId, text: "Resume legacy task after restart" });
+    assert.equal(restored.parentNodeId, root.nodeId);
+    const fromMemory = await dispatch({ nodeId: continued.nodeId, branch: true, text: "Review archived node" });
+    assert.equal(fromMemory.parentNodeId, continued.nodeId);
+    assert.equal(fromMemory.parentTaskId, undefined);
+    assert.equal((await tool("canvas_open_session", { canvasId })).canvasId, canvasId);
+    assert.equal((await tool("canvas_inspect")).canvasId, canvasId);
+    assert.equal((await tool("canvas_open_session", { canvasId: A.canvasId })).canvasId, A.canvasId);
+    unchanged();
+  },
+);
+
 function coldBranchSession(t: TestContext) {
   const ws = workspace();
   const host = new HostContext(platform);
@@ -537,7 +743,7 @@ test("Pixie delegates to a cold branch on the first attempt", async (t) => {
   const { task } = await controller.pixie.tasks.delegate(
     {
       action: "delegate",
-      sessionId: "cold",
+      canvasId: runtime.snapshot().session.id,
       nodeId,
       text: "continue",
       acceptance: "reply",

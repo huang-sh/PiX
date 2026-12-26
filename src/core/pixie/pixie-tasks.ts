@@ -11,13 +11,14 @@ import type {
   SessionSnapshot,
 } from "../../shared/types.js";
 import { projectId } from "../../shared/types.js";
-import type { CanvasCommand } from "../../shared/pixie-tools.js";
+import { canvasRun, type CanvasCommand } from "../../shared/pixie-tools.js";
 import { contentText, projectSession, sessionEntryIndex, turnNodeId } from "../../shared/session.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
 
 export interface PixieTaskTarget {
+  canvasId?: string;
   project: ProjectInfo;
   session: string;
 }
@@ -30,7 +31,8 @@ export interface PixieTaskSource {
 type CanvasIdentity = Pick<DelegationDestination, "projectId" | "sessionPath">;
 type TaskRead = number | { replyFor: PixieTask["nodeId"] };
 export interface PixieTaskHost {
-  available(target: PixieTaskTarget): boolean;
+  available(project: ProjectInfo): boolean;
+  canvases(project: ProjectInfo): Promise<{ id: string; path: string }[]>;
   snapshot(target: PixieTaskTarget): Promise<SessionSnapshot | undefined>;
   /** Open a writable target for new work without changing the visible session. */
   prepare?(target: PixieTaskTarget, nodeId?: string): Promise<SessionSnapshot>;
@@ -89,7 +91,7 @@ export function taskOutput(
   }
   return { session, leafId, messages: messages.reverse(), hasEarlier };
 }
-export interface PixieTask extends Omit<PixieTaskRow, "destination"> {
+export interface PixieTask extends Omit<PixieTaskRow, "destination" | "canvasId"> {
   key: string;
   source: PixieTaskSource;
   target: PixieTaskTarget;
@@ -119,14 +121,20 @@ export interface PixieTask extends Omit<PixieTaskRow, "destination"> {
   blockedProvider?: string;
 }
 
-function delegationKey(command: CanvasCommand, sourceId: string, project: string, session: string | null) {
+function delegationKey(
+  command: CanvasCommand,
+  sourceId: string,
+  project: string,
+  session: string,
+  nodeId: string | null,
+) {
   return createHash("sha256")
     .update(
       JSON.stringify([
         sourceId,
         project,
         session,
-        command.nodeId,
+        nodeId,
         command.text,
         command.purpose ?? command.text,
         command.acceptance,
@@ -149,7 +157,11 @@ function tracksExecution(task: PixieTask) {
 }
 
 function matchingRun(task: PixieTask, snapshot: SessionSnapshot | undefined) {
-  if (snapshot?.session.path !== task.target.session) return;
+  if (
+    snapshot?.session.path !== task.target.session ||
+    (task.target.canvasId && snapshot.session.id !== task.target.canvasId)
+  )
+    return;
   const runs = snapshot.graph?.runs;
   return (
     runs?.find((run) => run.requestId === task.requestId) ??
@@ -175,11 +187,35 @@ const taskUpdateFields = [
 function taskDestination(task: PixieTask): DelegationDestination {
   return {
     taskId: task.id,
+    canvasId: task.target.canvasId,
     projectId: projectId(task.target.project),
     sessionPath: task.target.session,
     nodeId: task.nodeId,
     purpose: task.purpose,
   };
+}
+
+function canvasIdAt(rows: { id: string; path: string }[], path: string) {
+  const match = rows.find((row) => row.path === path);
+  if (match?.id && rows.filter((row) => row.id === match.id).length === 1) return match.id;
+}
+
+export function checkCanvasParent(snapshot: SessionSnapshot, target: PixieTaskTarget, nodeId: string | null) {
+  if (snapshot.session.id !== target.canvasId || snapshot.session.path !== target.session)
+    throw new Error("Canvas session identity changed");
+  if (nodeId === null) {
+    if (snapshot.projection.nodes.length || snapshot.graph?.runs.some((run) => run.status === "running"))
+      throw new Error(
+        "This session already has a root or a running prompt. Pair canvasId with a settled nodeId or tracked taskId to continue or fork.",
+      );
+    return;
+  }
+  const parent = snapshot.projection.nodes.find((node) => node.id === nodeId);
+  if (!parent) throw new Error("Unknown parent nodeId on this canvas; use the matching turn's exact node_id");
+  if (parent.running || parent.forkable === false)
+    throw new Error(
+      "The target node is still running. Wait for it to settle or use canvas_follow_up for additional details.",
+    );
 }
 
 /** Tracks delegation intent and delivery; execution transcripts stay in the session tree. */
@@ -288,14 +324,52 @@ export class PixieTasks {
     this.hosts.add(host);
     return () => this.hosts.delete(host);
   }
-  private executionHost(target: PixieTaskTarget) {
-    return [...this.hosts].find((host) => host.available(target));
+  private executionHost(project: ProjectInfo) {
+    return [...this.hosts].find((host) => host.available(project));
   }
-  private host(target: PixieTaskTarget) {
-    const host = this.executionHost(target);
+  private host(project: ProjectInfo) {
+    const host = this.executionHost(project);
     if (!host)
       throw new Error("The delegated project's session is unavailable; reopen or reconnect it to resume tracking");
     return host;
+  }
+
+  async resolveCanvas(project: ProjectInfo, canvasId: string) {
+    const sessions = await this.host(project).canvases(project);
+    const matches = sessions.filter((row) => row.id === canvasId);
+    if (matches.length !== 1)
+      throw new Error(matches.length ? "Ambiguous canvasId in this project" : "Canvas not found in this project");
+    return { project, canvasId, session: matches[0]!.path };
+  }
+
+  async canvasIdAt(project: ProjectInfo, path: string) {
+    const rows = await this.host(project).canvases(project);
+    return canvasIdAt(rows, path);
+  }
+  async restoreCanvasIds(conversation?: string) {
+    const catalogs = new Map<string, Promise<{ id: string; path: string }[]>>();
+    for (const task of this.tasks.values()) {
+      if (task.target.canvasId || (conversation !== undefined && task.source.sessionId !== conversation)) continue;
+      const { project, session } = task.target;
+      const host = this.executionHost(project);
+      if (!host) continue;
+      const key = projectId(project);
+      if (!catalogs.has(key))
+        catalogs.set(
+          key,
+          host.canvases(project).catch(() => []),
+        );
+      const rows = await catalogs.get(key)!;
+      task.target.canvasId = canvasIdAt(rows, session);
+    }
+  }
+
+  addressedTask(canvasId: string, taskId: string, conversation?: string) {
+    const task = this.get(taskId);
+    if (conversation !== undefined && task.source.sessionId !== conversation)
+      throw new Error("Task belongs to another Pixie conversation");
+    if (!canvasId || task.target.canvasId !== canvasId) throw new Error("Task does not belong to this canvasId");
+    return task;
   }
   private save({ tasks = this.tasks, receipts = this.receipts, canvases = this.canvases } = {}) {
     mkdirSync(dirname(this.file), { recursive: true });
@@ -324,6 +398,7 @@ export class PixieTasks {
         const { id, state, revision, parentTaskId, nodeId, error, notification, purpose, createdAt, updatedAt } = task;
         return {
           id,
+          canvasId: task.target.canvasId,
           state,
           revision,
           parentTaskId,
@@ -422,22 +497,34 @@ export class PixieTasks {
     this.onChanged?.(conversation);
   }
 
-  async delegate(command: CanvasCommand, source: PixieTaskSource, target: PixieTaskTarget, parentTaskId?: string) {
-    if (!command.text?.trim() || !command.acceptance?.trim())
+  async delegate(command: CanvasCommand, source: PixieTaskSource, target: PixieTaskTarget, check?: () => void) {
+    if (command.action !== "delegate" || !command.text?.trim() || !command.acceptance?.trim())
       throw new Error("Delegation requires text and acceptance checks");
-    if (command.nodeId === undefined) throw new Error("Specify the parent nodeId (null for a root)");
     if (command.promptOverride)
       throw new Error("Use a task's model options or include persona instructions in its text");
-    // Tool argument order and a refreshed canvas context must not change admission identity.
-    const key = delegationKey(command, parentTaskId ?? source.id, projectId(target.project), target.session);
+    if (!command.canvasId || (target.canvasId && command.canvasId !== target.canvasId))
+      throw new Error("Canvas identity mismatch");
+    target = { ...target, canvasId: command.canvasId };
+    const parentTaskId = command.taskId;
+    let nodeId = command.nodeId;
+    if (parentTaskId) {
+      const parent = this.addressedTask(command.canvasId, parentTaskId, source.sessionId);
+      if (projectId(parent.target.project) !== projectId(target.project) || parent.target.session !== target.session)
+        throw new Error("Parent task target mismatch");
+      if (parent.state === "cancelled") throw new Error("This delegation was cancelled");
+      if (parent.state !== "settled" && parent.state !== "interrupted")
+        throw new Error("Wait for the task to settle before delegating");
+      nodeId = parent.nodeId;
+    }
+    if (nodeId === undefined) throw new Error("The task has no settled node to continue");
+    const key = delegationKey(command, parentTaskId ?? source.id, projectId(target.project), target.session, nodeId);
     // A cancelled delegation is dead intent: the same command must be able to
     // start fresh work. Live and uncertain keys still dedup retries.
     const previous = [...this.tasks.values()].find((task) => task.key === key && task.state !== "cancelled");
-    if (previous) return { task: this.get(previous.id), duplicate: true };
-    const host = this.host(target);
-    const snapshot = host.prepare
-      ? await host.prepare(target, command.nodeId ?? undefined)
-      : await host.snapshot(target);
+    if (previous) return { task: this.addressedTask(command.canvasId, previous.id, source.sessionId), duplicate: true };
+    const host = this.host(target.project);
+    const snapshot = host.prepare ? await host.prepare(target, nodeId ?? undefined) : await host.snapshot(target);
+    check?.();
     // Recheck mutable journal state after host I/O, immediately before admission.
     if (
       parentTaskId &&
@@ -445,28 +532,9 @@ export class PixieTasks {
     )
       throw new Error("This delegation or its parent was cancelled");
     const admitted = [...this.tasks.values()].find((task) => task.key === key && task.state !== "cancelled");
-    if (admitted) return { task: this.get(admitted.id), duplicate: true };
+    if (admitted) return { task: this.addressedTask(command.canvasId, admitted.id, source.sessionId), duplicate: true };
     if (!snapshot?.runtime.available || !snapshot.graph) throw new Error("Open a writable PiX graph session first");
-    if (
-      command.nodeId === null &&
-      (snapshot.projection.nodes.length || snapshot.graph.runs.some((run) => run.status === "running"))
-    )
-      throw new Error(
-        "This session already has a root or a running prompt. Context alone does not select a parent: provide a relevant settled nodeId to continue or fork, or use a tracked taskId. Choose a new root only when prior context is not useful or the user requests one.",
-      );
-    if (command.nodeId !== null) {
-      const parent = snapshot.projection.nodes.find((node) => node.id === command.nodeId);
-      if (!parent)
-        throw new Error(
-          command.sessionPath || command.sessionId
-            ? "Unknown parent nodeId in this archive. Check the matching turn’s node_id in the path history. For older archives, trace the source entry to its user message."
-            : "Unknown parent nodeId; inspect the session for an exact ID",
-        );
-      if (parent.forkable === false)
-        throw new Error(
-          "The target node is still running. For independent work, call canvas_new_session and delegate with its context. For a related parallel branch, choose a settled node. To continue the running task, wait for it to settle or use canvas_follow_up for additional details.",
-        );
-    }
+    checkCanvasParent(snapshot, target, nodeId);
     const id = `pixie-task-${randomUUID()}`,
       now = new Date().toISOString();
     const task: PixieTask = {
@@ -480,7 +548,7 @@ export class PixieTasks {
       ...(command.label ? { label: command.label } : {}),
       ...(command.completion === "notify" ? { completion: command.completion } : {}),
       instruction: command.text,
-      parentNodeId: command.nodeId,
+      parentNodeId: nodeId,
       requestId: id,
       state: "submitting",
       revision: 1,
@@ -504,8 +572,8 @@ export class PixieTasks {
           action: "promptAt",
           requestId: task.requestId,
           ...(command.label ? { label: command.label } : {}),
-          nodeId: command.nodeId,
-          ...(command.nodeId === null ? { requireEmptySession: true } : {}),
+          nodeId,
+          ...(nodeId === null ? { requireEmptySession: true } : {}),
           text: instructions.join("\n\n"),
           images: command.images,
           provider: command.provider,
@@ -557,7 +625,7 @@ export class PixieTasks {
       if (!run) continue;
       // A UI snapshot's settled branch tip can belong to a later queued turn.
       // Status-capable hosts supply completion evidence by original request ID.
-      const host = this.executionHost(task.target);
+      const host = this.executionHost(task.target.project);
       if (!host) continue;
       const legacy = !host.requestStatus?.(task.target);
       if (run.status === "running" || legacy) this.recordSnapshot(task, snapshot, legacy, run);
@@ -639,7 +707,7 @@ export class PixieTasks {
         const target = tasks[0]!.target;
         let host: PixieTaskHost;
         try {
-          host = this.host(target);
+          host = this.host(target.project);
         } catch {
           return;
         }
@@ -659,7 +727,8 @@ export class PixieTasks {
         } catch {
           return;
         }
-        if (snapshot?.session.path !== target.session) return;
+        if (snapshot?.session.path !== target.session || (target.canvasId && snapshot.session.id !== target.canvasId))
+          return;
         for (const { id } of tasks) {
           const task = this.tasks.get(id);
           if (
@@ -684,7 +753,10 @@ export class PixieTasks {
   }
 
   update(command: CanvasCommand) {
-    const task = this.get(command.taskId!);
+    if (command.action !== "updateTask") throw new Error("Expected a task update");
+    const task = this.addressedTask(command.canvasId, command.taskId);
+    if (task.state === "cancelled" && command.taskState !== "cancelled")
+      throw new Error("This delegation was cancelled");
     const completion = command.completion ?? task.completion ?? "followUp";
     if (
       completion === (task.completion ?? "followUp") &&
@@ -774,7 +846,7 @@ export class PixieTasks {
     let output: unknown = null;
     try {
       if (tracksExecution(task) || task.leafId) {
-        const host = this.host(task.target);
+        const host = this.host(task.target.project);
         const readStatus = host.requestStatus?.(task.target);
         let runningLeaf: string | undefined;
         if (tracksExecution(task)) {
@@ -808,8 +880,35 @@ export class PixieTasks {
     }
     return { task, ancestors: this.ancestors(id), output };
   }
-  async control(command: CanvasCommand, source: PixieTaskSource) {
-    const task = this.get(command.taskId!);
+  async controlNode(
+    command: Extract<CanvasCommand, { action: "stop" | "steer" | "followUp" }>,
+    target: PixieTaskTarget,
+    check: () => void,
+  ) {
+    const host = this.host(target.project);
+    const snapshot = await host.snapshot(target);
+    check();
+    if (
+      !command.nodeId ||
+      !snapshot ||
+      snapshot.session.id !== command.canvasId ||
+      snapshot.session.path !== target.session
+    )
+      throw new Error("Running canvas node is unavailable");
+    const run = canvasRun(snapshot, command.nodeId);
+    await host.control(
+      target,
+      command.action === "stop"
+        ? { action: "branchAbort", ...run }
+        : { action: command.action, text: command.text ?? "", images: command.images, ...run },
+    );
+    return { ok: true, canvasId: command.canvasId, nodeId: command.nodeId, action: command.action };
+  }
+
+  async control(command: CanvasCommand, source: PixieTaskSource, check?: () => void) {
+    if ((command.action !== "followUp" && command.action !== "steer" && command.action !== "stop") || !command.taskId)
+      throw new Error("Expected a tracked run control");
+    const task = this.addressedTask(command.canvasId, command.taskId, source.sessionId);
     if (task.state === "cancelled" && command.action !== "stop") throw new Error("This delegation was cancelled");
     const key = createHash("sha256")
       .update(
@@ -823,21 +922,23 @@ export class PixieTasks {
       )
       .digest("hex");
     if (this.receipts.has(key)) return { task, duplicate: true, receipt: this.receipts.get(key) };
-    const host = this.host(task.target),
+    const host = this.host(task.target.project),
       snapshot = await host.snapshot(task.target);
+    check?.();
+    if (
+      snapshot &&
+      (!snapshot.runtime.available ||
+        snapshot.session.id !== command.canvasId ||
+        snapshot.session.path !== task.target.session)
+    )
+      throw new Error("Canvas session identity changed");
     const latest = this.get(task.id);
     if (latest.state === "cancelled" && command.action !== "stop") throw new Error("This delegation was cancelled");
     if (this.receipts.has(key)) return { task: latest, duplicate: true, receipt: this.receipts.get(key) };
     const run = matchingRun(latest, snapshot);
     const readStatus = host.requestStatus?.(task.target);
     if (!run || run.status !== "running" || latest.state === "settled" || latest.state === "interrupted") {
-      const status = tracksExecution(latest) && (await readStatus?.(latest.requestId));
-      if (status) this.observeStatus(latest.id, status);
-      if (!readStatus && snapshot) {
-        const current = this.tasks.get(latest.id);
-        if (current) this.recordSnapshot(current, snapshot, true, run);
-      }
-      if ((readStatus || !snapshot) && tracksExecution(this.get(latest.id)))
+      if ((!snapshot || (readStatus && !run)) && tracksExecution(latest))
         throw new Error("The delegated run is unavailable; reconnect its execution host to control it");
       throw new Error("The delegated run has ended; delegate a continuation instead");
     }
@@ -846,7 +947,7 @@ export class PixieTasks {
       command.action === "stop"
         ? { action: "branchAbort", branchId: run.branchId, runId: run.runId }
         : {
-            action: command.action as "steer" | "followUp",
+            action: command.action,
             graphId: snapshot!.graph!.id,
             branchId: run.branchId,
             runId: run.runId,
@@ -878,6 +979,8 @@ export class PixieTasks {
 export function taskSummary(task: PixieTask) {
   return {
     id: task.id,
+    taskId: task.id,
+    canvasId: task.target.canvasId,
     state: task.state,
     revision: task.revision,
     parentTaskId: task.parentTaskId,
@@ -911,12 +1014,13 @@ export function taskResult(task: PixieTask, output: unknown) {
     unavailable: reply?.unavailable,
     task: {
       id: task.id,
+      taskId: task.id,
+      canvasId: task.target.canvasId,
       parentTaskId: task.parentTaskId,
       state: task.state,
       revision: task.revision,
       error: task.error,
       branchId: task.branchId,
-      sessionPath: task.target.session,
       nodeId: task.nodeId,
     },
   };

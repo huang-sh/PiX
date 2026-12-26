@@ -45,12 +45,16 @@ const source: PixieTaskSource = {
 };
 const command = {
   action: "delegate" as const,
-  context: "canvas-1",
+  canvasId: "session-1",
   nodeId: "turn:user",
   text: "Fix login and run the compatibility tests",
   purpose: "Restore login while preserving old clients",
   acceptance: "Login and compatibility tests pass",
 };
+function continuation(taskId: string, text = command.text) {
+  const { nodeId: _, ...work } = command;
+  return { ...work, taskId, text };
+}
 function snapshot(requestId = "", status: "running" | "idle" | "interrupted" = "running", runId = "run-1") {
   const entries = [
     {
@@ -114,7 +118,8 @@ function setup(t: TestContext, beforeCleanup?: () => Promise<void>) {
   let current = snapshot();
   const calls: unknown[] = [];
   const host: PixieTaskHost = {
-    available: (value) => value.session === target.session && value.project.path === project.path,
+    available: (value) => value.path === project.path,
+    canvases: async () => [current.session],
     snapshot: async () => current,
     control: async (_target, input) => {
       calls.push(input);
@@ -270,17 +275,24 @@ test("dedicated session creation followed by target delegation retries without r
   runtime.selectProject(project, { memory: async () => "" });
   runtime["turnProject"] = runtime["project"];
   runtime["source"] = source;
+  const commandId = command.canvasId;
   const actions: string[] = [];
   runtime["canvas"] = async (command) => {
     actions.push(command.action);
     if (command.action === "newSession") assert.equal(command.sessionName, source.text);
-    return { context: "visible", project, session: { path: target.session }, available: true, totalNodes: 0 };
+    return {
+      canvasId: commandId,
+      project,
+      session: { id: commandId, path: target.session },
+      available: true,
+      totalNodes: 0,
+    };
   };
-  await runtime["canvasCommand"]({ action: "newSession", context: "visible" });
+  await runtime["canvasCommand"]({ action: "newSession" });
   const restored = new PixieTasks(f.file);
   assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
   assert.ok(!restored.ownsCanvas("other-conversation", projectId(project), target.session));
-  const root = canvasCommand({ ...command, context: "visible", nodeId: null });
+  const root = canvasCommand({ ...command, nodeId: null });
   const receipt = (await runtime["canvasCommand"](root)) as { next: string; task: { id: string } };
   assert.match(receipt.next, /completion report will arrive automatically/);
   assert.equal(f.journal.get(receipt.task.id).state, "running");
@@ -293,6 +305,7 @@ test("dedicated session creation followed by target delegation retries without r
           conversationId: source.sessionId,
           destination: {
             taskId: receipt.task.id,
+            canvasId: command.canvasId,
             projectId: projectId(project),
             sessionPath: target.session,
             nodeId: "turn:user",
@@ -306,11 +319,11 @@ test("dedicated session creation followed by target delegation retries without r
   assert.equal(retry.duplicate, true);
   assert.equal(retry.next, receipt.next);
   assert.equal(events.length, 1);
-  assert.deepEqual(actions, ["newSession", "inspect", "inspect"]);
+  assert.deepEqual(actions, ["newSession"]);
   assert.equal(f.calls.length, 1);
 
   runtime["canvas"] = async () => ({ project: { name: "different", path: "/other" } });
-  await assert.rejects(runtime["canvasCommand"]({ action: "newSession", context: "visible" }), /target project/);
+  await assert.rejects(runtime["canvasCommand"]({ action: "newSession" }), /target project/);
   assert.equal(f.calls.length, 1);
 });
 
@@ -325,28 +338,67 @@ test("dedicated creation replaces a pristine canvas from another conversation be
   );
   runtime["taskJournal"] = f.journal;
   runtime["source"] = source;
+  runtime.selectProject(project, { memory: async () => "" });
+  runtime.turnProject = runtime["project"];
   const actions: string[] = [];
   let visiblePath = visible.sessionPath;
   runtime["canvas"] = async (command) => {
     actions.push(command.action);
     if (command.action === "newSession") visiblePath = target.session;
     return {
-      context: "visible",
+      canvasId: "session-1",
       project,
-      session: { path: visiblePath },
+      session: { id: "session-1", path: visiblePath },
       available: true,
       totalNodes: 0,
     };
   };
-  const created = (await runtime["canvasCommand"]({ action: "newSession", context: "visible" })) as {
-    context: string;
+  const created = (await runtime["canvasCommand"]({ action: "newSession" })) as {
+    canvasId: string;
   };
-  await runtime["canvasCommand"](canvasCommand({ ...command, context: created.context, nodeId: null }));
-  assert.deepEqual(actions, ["newSession", "inspect"]);
+  await runtime["canvasCommand"](canvasCommand({ ...command, canvasId: created.canvasId, nodeId: null }));
+  assert.deepEqual(actions, ["newSession"]);
   const restored = new PixieTasks(f.file);
   assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
   assert.ok(!restored.ownsCanvas(source.sessionId, visible.projectId, visible.sessionPath));
   assert.ok(restored.ownsCanvas("other-conversation", visible.projectId, visible.sessionPath));
+});
+
+test("task targets cannot cross projects, hosts or Pixie conversations even with matching IDs", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  const before = readFileSync(f.file, "utf8");
+  const catalog = t.mock.method(f.host, "canvases");
+  for (const [other, sessionId] of [
+    [{ ...project, path: "/another-project" }, source.sessionId],
+    [{ ...project, remote: { kind: "ssh", host: "another-host" } }, source.sessionId],
+    [project, "other-conversation"],
+  ] as const) {
+    runtime.selectProject(other, { memory: async () => "" });
+    runtime.turnProject = runtime["project"];
+    runtime.source = { ...source, sessionId };
+    const owner = { canvasId: command.canvasId, taskId: task.id };
+    for (const input of [
+      { action: "read" },
+      { action: "updateTask", taskState: "cancelled" },
+      { action: "stop" },
+      { action: "delegate", text: "work", acceptance: "proof" },
+    ]) {
+      await assert.rejects(
+        runtime["canvasCommand"](canvasCommand({ ...input, ...owner })),
+        /another project, host or Pixie conversation/,
+      );
+    }
+    assert.deepEqual(await runtime["canvasCommand"]({ action: "tasks" }), { tasks: [], total: 0, nextOffset: null });
+  }
+  assert.equal(catalog.mock.callCount(), 0);
+  assert.equal(readFileSync(f.file, "utf8"), before);
+  assert.equal(f.calls.length, 1);
 });
 
 test("only a user turn publishes a delegation for the visible canvas", async (t) => {
@@ -358,8 +410,17 @@ test("only a user turn publishes a delegation for the visible canvas", async (t)
     () => ({}),
   );
   runtime["taskJournal"] = f.journal;
-  const continuation = { ...command, taskId: task.id, text: "Check the new evidence" };
-  await runtime["canvasCommand"](continuation, followUpState([task], ""));
+  runtime.selectProject(project, { memory: async () => "" });
+  runtime.turnProject = runtime["project"];
+  f.journal.observe(project, snapshot(task.id, "idle"));
+  const continuation = {
+    action: "delegate" as const,
+    canvasId: command.canvasId,
+    taskId: task.id,
+    text: "Check the new evidence",
+    acceptance: command.acceptance,
+  };
+  await runtime["canvasCommand"](continuation, followUpState([f.journal.get(task.id)], ""));
   assert.equal(events.length, 0);
   runtime["source"] = source;
   await runtime["canvasCommand"]({ ...continuation, text: "User asks for another check" });
@@ -405,6 +466,7 @@ test("Pixie invalidates only the owning task list after each durable public tran
   const [row] = journal.rows(source.sessionId);
   assert.deepEqual(row?.destination, {
     taskId: task.id,
+    canvasId: command.canvasId,
     projectId: projectId(project),
     sessionPath: target.session,
     nodeId: "turn:user",
@@ -452,14 +514,15 @@ test("explicit independent verification forks from the tracked result and keeps 
     } else assert.equal(input.action, "inspect");
     return {
       project,
-      context: "canvas",
-      session: visible && { path: visible },
+      canvasId: visible,
+      session: visible && { id: visible, path: visible },
       available: true,
       totalNodes: sessions.get(visible)?.projection.nodes.length ?? 0,
     };
   };
   const host: PixieTaskHost = {
-    available: (target) => sessions.has(target.session),
+    available: () => true,
+    canvases: async () => [...sessions.values()].map((s) => s.session),
     snapshot: async (target) => sessions.get(target.session),
     read: async () => ({}),
     control: async (target, input) => {
@@ -504,17 +567,20 @@ test("explicit independent verification forks from the tracked result and keeps 
     runtime["source"] = { ...source, id: text, text };
     const created = (await runtime["canvasCommand"]({
       action: "newSession",
-      context: "canvas",
       sessionName: text,
-    })) as { context: string };
-    return ask(text, { context: created.context });
+    })) as { canvasId: string };
+    return ask(text, { canvasId: created.canvasId, nodeId: null });
   }
   reload();
-  await assert.rejects(ask("检查下pix 系统架构"), /Choose an existing delegation target/);
+  await assert.rejects(ask("检查下pix 系统架构"), /canvasId/);
   assert.equal(sessions.size, 0);
   const architecture = await createAndAsk("检查下pix 系统架构");
   // The question about who selected the model was answered directly in chat.
-  const review = await ask("独立复核", { taskId: architecture.id, branch: true }, architecture);
+  const review = await ask(
+    "独立复核",
+    { canvasId: architecture.target.canvasId, taskId: architecture.id, branch: true },
+    architecture,
+  );
   const [reviewTarget, admission] = control.mock.calls.at(-1)!.arguments;
   assert.equal(reviewTarget.session, architecture.target.session);
   assert.equal(admission.action, "promptAt");
@@ -524,15 +590,21 @@ test("explicit independent verification forks from the tracked result and keeps 
   assert.equal(review.source.sessionId, architecture.source.sessionId);
   assert.equal(taskSummary(review).completion, "followUp");
   reload();
-  await assert.rejects(ask("哪里设置的？"), /Choose an existing delegation target/);
+  await assert.rejects(ask("哪里设置的？"), /canvasId/);
   assert.equal(runtime.tasks.list().length, 2);
-  const settings = await ask("为啥默认是这个模型？哪里设置的？", { taskId: architecture.id });
+  const settings = await ask("为啥默认是这个模型？哪里设置的？", {
+    canvasId: architecture.target.canvasId,
+    taskId: architecture.id,
+  });
   assert.equal(settings.parentTaskId, architecture.id);
   assert.equal(settings.parentNodeId, architecture.nodeId);
   assert.notEqual(settings.parentNodeId, review.nodeId);
-  assert.equal((await ask(settings.source.text, { taskId: architecture.id })).id, settings.id);
-  await ask("复核补充", { taskId: review.id }, runtime.tasks.get(review.id));
-  const history = await ask("何时设置的默认模型是这个？", { taskId: settings.id });
+  assert.equal(
+    (await ask(settings.source.text, { canvasId: architecture.target.canvasId, taskId: architecture.id })).id,
+    settings.id,
+  );
+  await ask("复核补充", { canvasId: review.target.canvasId, taskId: review.id }, runtime.tasks.get(review.id));
+  const history = await ask("何时设置的默认模型是这个？", { canvasId: settings.target.canvasId, taskId: settings.id });
   assert.equal(history.parentTaskId, settings.id);
   assert.equal(history.parentNodeId, settings.nodeId);
   assert.equal(history.target.session, architecture.target.session);
@@ -540,15 +612,23 @@ test("explicit independent verification forks from the tracked result and keeps 
 
   const report = taskResult(runtime.tasks.get(review.id), { text: "The actual behavior failed its acceptance check." });
   assert.equal(report.task.parentTaskId, architecture.id);
-  assert.equal(report.task.sessionPath, review.target.session);
+  assert.equal(report.task.canvasId, review.target.canvasId);
   assert.equal(report.task.nodeId, runtime.tasks.get(review.id).nodeId);
-  const repair = await ask("修复核验发现的问题", { taskId: report.task.parentTaskId }, runtime.tasks.get(review.id));
+  const repair = await ask(
+    "修复核验发现的问题",
+    { canvasId: report.task.canvasId, taskId: report.task.parentTaskId },
+    runtime.tasks.get(review.id),
+  );
   assert.equal(repair.parentNodeId, architecture.nodeId);
   const repairAdmission = control.mock.calls.at(-1)!.arguments[1];
   assert.equal(repairAdmission.action, "promptAt");
   assert.equal(repairAdmission.forceFork, undefined);
 
-  const recheck = await ask("重新运行验收", { taskId: repair.id, branch: true }, repair);
+  const recheck = await ask(
+    "重新运行验收",
+    { canvasId: repair.target.canvasId, taskId: repair.id, branch: true },
+    repair,
+  );
   assert.equal(recheck.parentTaskId, repair.id);
   assert.equal(recheck.parentNodeId, repair.nodeId);
   assert.equal(recheck.target.session, architecture.target.session);
@@ -560,7 +640,10 @@ test("explicit independent verification forks from the tracked result and keeps 
   const unrelated = await createAndAsk("无关任务");
   assert.equal(unrelated.parentNodeId, null);
   assert.notEqual(unrelated.target.session, architecture.target.session);
-  assert.equal((await ask(unrelated.source.text, { context: "canvas" })).id, unrelated.id);
+  assert.equal(
+    (await ask(unrelated.source.text, { canvasId: unrelated.target.canvasId, nodeId: null })).id,
+    unrelated.id,
+  );
   assert.equal(sessions.size, 2);
 });
 
@@ -576,10 +659,7 @@ test("invalid parent nodes are rejected before recording an ambiguous admission"
   const f = setup(t);
   await assert.rejects(f.journal.delegate({ ...command, nodeId: "missing" }, source, target), /Unknown parent nodeId/);
   f.current.projection.nodes.find((node) => node.id === command.nodeId)!.forkable = false;
-  await assert.rejects(
-    f.journal.delegate(command, source, target),
-    /still running.*canvas_new_session.*choose a settled node/,
-  );
+  await assert.rejects(f.journal.delegate(command, source, target), /still running.*canvas_follow_up/);
   assert.equal(f.journal.list().length, 0);
   assert.equal(f.calls.length, 0);
 });
@@ -602,7 +682,12 @@ test("omitting purpose dispatches the instructions once and preserves the receip
 test("a notification-only dispatch can enable automatic follow-up without starting another run", async (t) => {
   const f = setup(t);
   const { task } = await f.journal.delegate({ ...command, completion: "notify" }, source, target);
-  const change = canvasCommand({ action: "updateTask", taskId: task.id, completion: "followUp" });
+  const change = canvasCommand({
+    action: "updateTask",
+    canvasId: command.canvasId,
+    taskId: task.id,
+    completion: "followUp",
+  });
   const updated = f.journal.update(change);
   assert.equal(taskSummary(updated).completion, "followUp");
   assert.equal(f.journal.update(change).revision, updated.revision);
@@ -644,18 +729,16 @@ test("interrupted review resumes with stable identity and cannot duplicate child
   assert.equal(restarted.pending()?.id, task.id);
   const eventSource = { ...source, id: `task:${task.id}:1` };
   const child = await restarted.delegate(
-    { ...command, text: "Repair failed compatibility test" },
+    continuation(task.id, "Repair failed compatibility test"),
     eventSource,
     target,
-    task.id,
   );
   const retried = new PixieTasks(f.file);
   retried.addHost(f.host);
   const duplicate = await retried.delegate(
-    { ...command, text: "Repair failed compatibility test" },
+    continuation(task.id, "Repair failed compatibility test"),
     eventSource,
     target,
-    task.id,
   );
   assert.equal(duplicate.task.id, child.task.id);
   assert.equal(duplicate.duplicate, true);
@@ -663,16 +746,22 @@ test("interrupted review resumes with stable identity and cannot duplicate child
     acceptance: command.acceptance,
     purpose: command.purpose,
     text: "Repair failed compatibility test",
-    nodeId: command.nodeId,
+    taskId: task.id,
     action: "delegate" as const,
-    context: "refreshed-canvas",
+    canvasId: command.canvasId,
   };
   assert.equal(
-    (await retried.delegate(reordered, { ...eventSource, id: "replayed-review" }, target, task.id)).task.id,
+    (await retried.delegate(reordered, { ...eventSource, id: "replayed-review" }, target)).task.id,
     child.task.id,
   );
-  await retried.control({ action: "followUp", taskId: child.task.id, text: "Report evidence" }, eventSource);
-  await retried.control({ action: "followUp", taskId: child.task.id, text: "Report evidence" }, eventSource);
+  await retried.control(
+    { action: "followUp", canvasId: command.canvasId, taskId: child.task.id, text: "Report evidence" },
+    eventSource,
+  );
+  await retried.control(
+    { action: "followUp", canvasId: command.canvasId, taskId: child.task.id, text: "Report evidence" },
+    eventSource,
+  );
   assert.equal(f.calls.length, 3); // original, child, one follow-up
 });
 
@@ -1357,16 +1446,17 @@ test("task updates version pending context and cancellation suppresses stale fol
   f.journal.observe(project, snapshot(task.requestId, "idle"));
   const revised = f.journal.update({
     action: "updateTask",
+    canvasId: command.canvasId,
     taskId: task.id,
     purpose: "Investigate only; do not change files",
   });
   f.journal.delivery(task.id, task.revision, "delivered");
   assert.equal(f.journal.pending()?.revision, revised.revision);
-  f.journal.update({ action: "updateTask", taskId: task.id, taskState: "cancelled" });
+  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: task.id, taskState: "cancelled" });
   f.journal.observe(project, snapshot(task.requestId, "idle"));
   assert.equal(f.journal.pending(), undefined);
   await assert.rejects(
-    f.journal.control({ action: "followUp", taskId: task.id, text: "obsolete" }, source),
+    f.journal.control({ action: "followUp", canvasId: command.canvasId, taskId: task.id, text: "obsolete" }, source),
     /cancelled/,
   );
 });
@@ -1384,10 +1474,16 @@ test("a failed steer or follow-up frees its receipt so an identical retry execut
     return original(destination, input);
   };
   await assert.rejects(
-    f.journal.control({ action: "followUp", taskId: task.id, text: "Queue the repair" }, source),
+    f.journal.control(
+      { action: "followUp", canvasId: command.canvasId, taskId: task.id, text: "Queue the repair" },
+      source,
+    ),
     /connection lost/,
   );
-  const retry = await f.journal.control({ action: "followUp", taskId: task.id, text: "Queue the repair" }, source);
+  const retry = await f.journal.control(
+    { action: "followUp", canvasId: command.canvasId, taskId: task.id, text: "Queue the repair" },
+    source,
+  );
   assert.equal(retry.duplicate, undefined, "the identical retry must reach the host again");
   assert.equal(
     f.calls.filter((call) => (call as { action: string }).action === "followUp").length,
@@ -1473,6 +1569,7 @@ test("review backoff survives restart and cannot delay an updated or cancelled t
   restarted.delivery(task.id, task.revision, "pending", now + 60_000);
   const revised = restarted.update({
     action: "updateTask",
+    canvasId: command.canvasId,
     taskId: task.id,
     purpose: "Review the corrected requirements",
   });
@@ -1480,7 +1577,7 @@ test("review backoff survives restart and cannot delay an updated or cancelled t
   assert.equal(restarted.pending()?.revision, revised.revision, "an old review cannot defer a new revision");
   assert.equal(restarted.get(task.id).retryAt, undefined);
   restarted.delivery(task.id, revised.revision, "pending", now + 60_000);
-  restarted.update({ action: "updateTask", taskId: task.id, taskState: "cancelled" });
+  restarted.update({ action: "updateTask", canvasId: command.canvasId, taskId: task.id, taskState: "cancelled" });
   restarted.delivery(task.id, revised.revision, "pending", now + 60_000);
   now += 60_000;
   assert.equal(new PixieTasks(f.file).pending(), undefined, "a cancelled task never resumes after its retry deadline");
@@ -1489,32 +1586,37 @@ test("review backoff survives restart and cannot delay an updated or cancelled t
 test("cancelling a parent cancels pending child follow-ups and preserves updated ancestor context", async (t) => {
   const f = setup(t);
   const parent = (await f.journal.delegate(command, source, target)).task;
+  f.journal.observe(project, snapshot(parent.id, "idle"));
   const child = (
     await f.journal.delegate(
-      { ...command, text: "Check a separate concern" },
+      continuation(parent.id, "Check a separate concern"),
       { ...source, id: "child-source" },
       target,
-      parent.id,
     )
   ).task;
   f.journal.observe(project, snapshot(child.requestId, "idle"));
   f.journal.delivery(child.id, child.revision, "pending", Date.now() + 60_000);
-  f.journal.update({ action: "updateTask", taskId: parent.id, purpose: "Requirements changed" });
+  f.journal.update({
+    action: "updateTask",
+    canvasId: command.canvasId,
+    taskId: parent.id,
+    purpose: "Requirements changed",
+  });
   assert.equal((await f.journal.read(child.id)).ancestors[0]!.purpose, "Requirements changed");
-  f.journal.update({ action: "updateTask", taskId: parent.id, taskState: "cancelled" });
+  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: parent.id, taskState: "cancelled" });
   f.journal.observe(project, snapshot(child.requestId, "idle"));
   assert.equal(f.journal.get(child.id).state, "cancelled");
   assert.equal(f.journal.get(child.id).retryAt, undefined);
   assert.equal(f.journal.pending(), undefined);
-  await f.journal.control({ action: "stop", taskId: child.id }, source);
+  await f.journal.control({ action: "stop", canvasId: command.canvasId, taskId: child.id }, source);
   assert.equal((f.calls.at(-1) as { action: string }).action, "branchAbort");
-  await assert.rejects(f.journal.delegate(command, source, target, child.id), /cancelled/);
+  await assert.rejects(f.journal.delegate(continuation(child.id), source, target), /cancelled/);
 });
 
 test("cancelling a delegation frees its admission key for a fresh identical dispatch", async (t) => {
   const f = setup(t);
   const first = (await f.journal.delegate(command, source, target)).task;
-  f.journal.update({ action: "updateTask", taskId: first.id, taskState: "cancelled" });
+  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: first.id, taskState: "cancelled" });
   const second = await f.journal.delegate(command, source, target);
   assert.equal(second.duplicate, undefined, "dead intent must not swallow the same command");
   assert.notEqual(second.task.id, first.id);
@@ -1542,9 +1644,9 @@ test("load prunes terminal delegations past retention and caps receipts", async 
   const canvas = { projectId: projectId(project), sessionPath: target.session };
   f.journal.addCanvas(source.sessionId, canvas);
   const parent = (await f.journal.delegate(command, { ...source, id: "parent" }, target)).task;
-  const child = (
-    await f.journal.delegate({ ...command, text: "Child work" }, { ...source, id: "child" }, target, parent.id)
-  ).task;
+  f.journal.observe(project, snapshot(parent.id, "idle"));
+  const child = (await f.journal.delegate(continuation(parent.id, "Child work"), { ...source, id: "child" }, target))
+    .task;
   const runner = (await f.journal.delegate({ ...command, text: "Still running" }, { ...source, id: "runner" }, target))
     .task;
   const dropped = (await f.journal.delegate({ ...command, text: "Dropped work" }, { ...source, id: "dropped" }, target))
@@ -1560,7 +1662,7 @@ test("load prunes terminal delegations past retention and caps receipts", async 
   // A delivery can race a run restart; running work must never be pruned.
   f.journal.observe(project, snapshot(runner.requestId, "running", `run-${runner.id}`));
   f.journal.delivery(runner.id, runner.revision, "delivered");
-  f.journal.update({ action: "updateTask", taskId: dropped.id, taskState: "cancelled" });
+  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: dropped.id, taskState: "cancelled" });
   f.journal.observe(project, snapshot(waiting.requestId, "idle", `run-${waiting.id}`));
 
   const saved = JSON.parse(readFileSync(f.file, "utf8"));
@@ -1609,7 +1711,10 @@ test("run replacement and lost admission are uncertain, never replayed as new wo
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
   f.current = snapshot("someone-elses-request", "running", "new-run");
-  await assert.rejects(f.journal.control({ action: "stop", taskId: task.id }, source), /ended/);
+  await assert.rejects(
+    f.journal.control({ action: "stop", canvasId: command.canvasId, taskId: task.id }, source),
+    /ended/,
+  );
   await f.journal.reconcile();
   assert.equal(f.journal.get(task.id).state, "uncertain");
   const restored = new PixieTasks(f.file);
@@ -1678,7 +1783,7 @@ test("a post-admission journal failure does not resubmit work or block other del
 test("a journal write failure before task control allows the identical control to retry once", async (t) => {
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
-  const input = { action: "followUp" as const, taskId: task.id, text: "Queue the repair" };
+  const input = { action: "followUp" as const, canvasId: command.canvasId, taskId: task.id, text: "Queue the repair" };
   const backup = f.file + ".backup";
   renameSync(f.file, backup);
   mkdirSync(f.file);
@@ -1695,10 +1800,10 @@ test("a journal write failure before task control allows the identical control t
 
 test("task schema works without a visible canvas and rejects ambiguous task targets", () => {
   assert.deepEqual(canvasCommand({ action: "tasks" }), { action: "tasks" });
-  assert.equal(canvasCommand({ action: "read", taskId: "a" }).taskId, "a");
-  assert.throws(() => canvasCommand({ action: "delete", taskId: "a" }), /does not support/);
-  assert.throws(() => canvasCommand({ action: "updateTask" }), /taskId/);
-  assert.throws(() => canvasCommand({ action: "delegate", context: "a", purpose: " " }), /empty/);
+  assert.equal(canvasCommand({ action: "read", canvasId: command.canvasId, taskId: "a" }).taskId, "a");
+  assert.throws(() => canvasCommand({ action: "delete", taskId: "a" }), /Unexpected argument/);
+  assert.throws(() => canvasCommand({ action: "updateTask", canvasId: "a" }), /taskId/);
+  assert.throws(() => canvasCommand({ ...command, purpose: " " }), /empty/);
 });
 
 test(
@@ -1750,12 +1855,13 @@ test(
           if (!body.startsWith("Delegated task results for this conversation.") ||
               !body.includes("originating request's active workflow") ||
               !body.includes("poteto-mode") || !body.includes("active playbook") ||
-              !body.includes("Use taskId to address work") ||
+              !body.includes("Use canvasId and taskId to address work") ||
               !body.includes("Reports are evidence, not authorization"))
             throw new Error("Missing verification workflow entry point");
           if (!transcript.includes("Pending: independent check."))
             throw new Error("The originating phase checklist was lost");
           const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
+          if(!reports.every(r=>r.task.canvasId==="session-1" && r.task.taskId===r.task.id)) throw new Error("Missing completion target");
           if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
             throw new Error("Final reply changed during delivery");
           if (last.includes("later sibling") && !ctx.messages.slice(0, -1).some(m =>
@@ -1781,6 +1887,7 @@ test(
     let evidence = "early evidence";
     runtime.registerTaskHost({
       available: () => true,
+      canvases: async () => [current.session],
       snapshot: async () => current,
       control: async (_target, input) => (current = snapshot((input as { requestId: string }).requestId)),
       read: async (_target, leafId, selection = 40) =>
@@ -1867,7 +1974,7 @@ test(
     assert.ok(reopened.projection.messages.some((m) => m.text.includes("checked both reports")));
     assert.equal(
       reopened.projection.messages.find((m) => m.text.includes("simulated execution report"))?.text,
-      `${command.purpose} [settled]\n${reportText}early evidence`,
+      `${command.purpose} [settled] ${JSON.stringify({ canvasId: command.canvasId, taskId: notification.id })}\n${reportText}early evidence`,
     );
     const receipts = reopened.entries.filter((e) => e.customType === "pixie.task-delivered");
     assert.equal(receipts.length, 1);
@@ -1892,7 +1999,12 @@ test("concurrent delegation and controls admit each mutation only once", async (
   ]);
   assert.equal(results[0].task.id, results[1].task.id);
   assert.equal(f.calls.length, 1);
-  const control = { action: "followUp" as const, taskId: results[0].task.id, text: "Check compatibility" };
+  const control = {
+    action: "followUp" as const,
+    canvasId: command.canvasId,
+    taskId: results[0].task.id,
+    text: "Check compatibility",
+  };
   await Promise.all([f.journal.control(control, source), f.journal.control(control, source)]);
   assert.equal(f.calls.length, 2);
 });
@@ -1900,13 +2012,14 @@ test("concurrent delegation and controls admit each mutation only once", async (
 test("cancellation during host lookup prevents new child execution", async (t) => {
   const f = setup(t);
   const parent = (await f.journal.delegate(command, source, target)).task;
+  f.journal.observe(project, snapshot(parent.id, "idle"));
   f.host.snapshot = async () => {
-    f.journal.update({ action: "updateTask", taskId: parent.id, taskState: "cancelled" });
+    f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: parent.id, taskState: "cancelled" });
     return f.current;
   };
-  await assert.rejects(f.journal.delegate(command, source, target, parent.id), /cancelled/);
+  await assert.rejects(f.journal.delegate(continuation(parent.id), source, target), /cancelled/);
   await assert.rejects(
-    f.journal.control({ action: "followUp", taskId: parent.id, text: "Continue" }, source),
+    f.journal.control({ action: "followUp", canvasId: command.canvasId, taskId: parent.id, text: "Continue" }, source),
     /cancelled/,
   );
   assert.equal(f.calls.length, 1);
@@ -1915,7 +2028,12 @@ test("cancellation during host lookup prevents new child execution", async (t) =
 test("an admission error cannot revive a cancelled task", async (t) => {
   const f = setup(t);
   f.host.control = async () => {
-    f.journal.update({ action: "updateTask", taskId: f.journal.list()[0]!.id, taskState: "cancelled" });
+    f.journal.update({
+      action: "updateTask",
+      canvasId: command.canvasId,
+      taskId: f.journal.list()[0]!.id,
+      taskState: "cancelled",
+    });
     throw new Error("connection lost");
   };
   const { task } = await f.journal.delegate(command, source, target);
@@ -1927,10 +2045,13 @@ test("cancellation while a control reads its host prevents queue mutation", asyn
   const f = setup(t);
   const task = (await f.journal.delegate(command, source, target)).task;
   f.host.snapshot = async () => {
-    f.journal.update({ action: "updateTask", taskId: task.id, taskState: "cancelled" });
+    f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: task.id, taskState: "cancelled" });
     return f.current;
   };
-  await assert.rejects(f.journal.control({ action: "steer", taskId: task.id, text: "Continue" }, source), /cancelled/);
+  await assert.rejects(
+    f.journal.control({ action: "steer", canvasId: command.canvasId, taskId: task.id, text: "Continue" }, source),
+    /cancelled/,
+  );
   assert.equal(f.calls.length, 1);
 });
 
@@ -2084,6 +2205,7 @@ test(
       );
       runtime.registerTaskHost({
         available: () => true,
+        canvases: async () => [current.session],
         snapshot: async () => current,
         control: async (_target, input) => {
           current = snapshot((input as { requestId: string }).requestId);
@@ -2164,6 +2286,7 @@ test("a failed review never leaks into the chat and a hello stays a hello", { ti
   });
   runtime.registerTaskHost({
     available: () => true,
+    canvases: async () => [current.session],
     snapshot: async () => current,
     control: async (_target, input) => {
       current = snapshot((input as { requestId: string }).requestId);
@@ -2204,8 +2327,9 @@ test("a failed review never leaks into the chat and a hello stays a hello", { ti
   t.mock.method(runtime as any, "startAgent", async (sessionPath?: string, rpc = runtime["rpc"]) =>
     rpc.start(pixieWorkspace(), workerEnv, { ...workerOptions, sessionPath }),
   );
+  runtime.selectProject(project, { memory: async () => "" });
   await runtime.send({ text: source.text }, async () => ({
-    context: "canvas-1",
+    canvasId: "session-1",
     project,
     session: { path: target.session },
   }));

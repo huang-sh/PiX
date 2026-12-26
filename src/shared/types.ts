@@ -224,6 +224,7 @@ export interface GraphEdge {
   target: string;
 }
 export interface DelegationDestination {
+  canvasId?: string;
   taskId: string;
   projectId: string;
   sessionPath: string;
@@ -231,6 +232,7 @@ export interface DelegationDestination {
   purpose: string;
 }
 export interface PixieTaskRow {
+  canvasId?: string;
   id: string;
   state: "submitting" | "running" | "settled" | "interrupted" | "uncertain" | "cancelled";
   revision: number;
@@ -684,7 +686,11 @@ interface DesktopEventPayloads {
     | { type: "delegation"; payload: { conversationId: string; destination: DelegationDestination } }
     | { type: "tasksChanged"; payload: { conversationId: string } }
     | { type: "sessionsChanged"; payload: { conversationId: string } };
-  "canvas.request": { id: string; command: import("./pixie-tools.js").CanvasCommand };
+  "canvas.request": {
+    id: string;
+    scope?: import("./pixie-tools.js").CanvasScope;
+    command: import("./pixie-tools.js").CanvasCommand;
+  };
   shell: { id: string; chunk: string };
   terminal: TerminalEvent;
   sessions: import("./session-updates.js").SessionUpdate & {

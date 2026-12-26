@@ -4,10 +4,11 @@ import { headlessCanvas, type HeadlessCanvasDeps } from "../src/core/pixie/pixie
 import { canvasCommand } from "../src/shared/pixie-tools.js";
 import { desktopRoutes, validateRouteInput } from "../src/shared/contracts.js";
 import { projectSession } from "../src/shared/session.js";
-import type { AgentControl, ProjectInfo, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
+import type { ProjectInfo, SessionSnapshot, SessionSummary } from "../src/shared/types.js";
 
 const project: ProjectInfo = { name: "work", path: "/work" };
 const sessionPath = "/work/.pi/sessions/s1.jsonl";
+const scope = { projectId: "local:/work", path: sessionPath };
 
 function snapshot(status: "running" | "idle" = "idle", withGraph = true) {
   const entries = [
@@ -61,11 +62,7 @@ function snapshot(status: "running" | "idle" = "idle", withGraph = true) {
   } as unknown as SessionSnapshot;
 }
 
-function deps(
-  current = snapshot(),
-  overrides: Partial<HeadlessCanvasDeps> = {},
-): HeadlessCanvasDeps & { controls: AgentControl[] } {
-  const controls: AgentControl[] = [];
+function deps(current = snapshot(), overrides: Partial<HeadlessCanvasDeps> = {}): HeadlessCanvasDeps {
   return {
     project: () => project,
     listSessions: async () => [
@@ -80,13 +77,9 @@ function deps(
       } satisfies SessionSummary,
     ],
     openSession: async () => current,
+    snapshot: async () => current,
     createSession: async () => current,
-    control: async (_path, input) => {
-      controls.push(input);
-      return current;
-    },
     ...overrides,
-    controls,
   };
 }
 
@@ -94,12 +87,12 @@ test("inspect picks the latest session and mirrors the visible-canvas shape", as
   const f = deps();
   const canvas = headlessCanvas(f);
   const result = (await canvas(canvasCommand({ action: "inspect" }))) as {
-    context: string;
+    canvasId: string;
     session: { path: string };
     nodes: Array<{ id: string }>;
     totalNodes: number;
   };
-  assert.match(result.context, /^h:[0-9a-f]{16}$/);
+  assert.equal(result.canvasId, "s1");
   assert.equal(result.session.path, sessionPath);
   assert.equal(result.nodes[0]!.id, "turn:u1");
   assert.equal(result.totalNodes, 1);
@@ -119,55 +112,42 @@ test("an idle branch without a run has no pending node to stop", async () => {
   assert.deepEqual(result.runs, []);
 });
 
-test("steer addresses the node's running branch; a settled branch is rejected", async () => {
-  const f = deps(snapshot("running"));
-  const canvas = headlessCanvas(f);
-  const context = ((await canvas(canvasCommand({ action: "inspect" }))) as { context: string }).context;
-  await canvas(canvasCommand({ action: "steer", context, nodeId: "turn:u1", text: "hurry" }));
-  assert.deepEqual(f.controls, [
-    { action: "steer", text: "hurry", images: undefined, graphId: sessionPath, branchId: "main", runId: "run-1" },
-  ]);
-  const settled = headlessCanvas(deps(snapshot("idle")));
-  const settledContext = ((await settled(canvasCommand({ action: "inspect" }))) as { context: string }).context;
-  await assert.rejects(
-    settled(canvasCommand({ action: "steer", context: settledContext, nodeId: "turn:u1", text: "hurry" })),
-    /no longer running/,
-  );
-});
-
-test("stop aborts the running branch; view operations fail with a clear reason", async () => {
-  const f = deps(snapshot("running"));
-  const canvas = headlessCanvas(f);
-  const context = ((await canvas(canvasCommand({ action: "inspect" }))) as { context: string }).context;
-  await canvas(canvasCommand({ action: "stop", context, nodeId: "turn:u1" }));
-  assert.deepEqual(f.controls, [{ action: "branchAbort", graphId: sessionPath, branchId: "main", runId: "run-1" }]);
-  await assert.rejects(
-    canvas(canvasCommand({ action: "select", context, nodeId: "turn:u1" })),
-    /needs the desktop canvas/,
-  );
-  await assert.rejects(
-    canvas(canvasCommand({ action: "compose", context, nodeId: null, text: "draft" })),
-    /needs the desktop canvas/,
-  );
-});
-
-test("a stale context is rejected until the next inspect", async () => {
+test("view operations require the desktop canvas", async () => {
   const canvas = headlessCanvas(deps());
-  await canvas(canvasCommand({ action: "inspect" }));
-  await assert.rejects(canvas(canvasCommand({ action: "inspect", context: "h:/other.jsonl" })), /session changed/);
+  const canvasId = "s1";
+  await assert.rejects(
+    canvas(canvasCommand({ action: "select", canvasId, nodeId: "turn:u1" })),
+    /needs the desktop canvas/,
+  );
+  await assert.rejects(
+    canvas(canvasCommand({ action: "compose", canvasId, nodeId: null, text: "draft" })),
+    /needs the desktop canvas/,
+  );
 });
 
-test("newSession mints a fresh context", async () => {
+test("inspect refuses another canvas and a replacement at the saved path", async () => {
+  const current = snapshot();
+  const canvas = headlessCanvas(deps(current));
+  await canvas(canvasCommand({ action: "inspect" }));
+  await assert.rejects(
+    canvas(canvasCommand({ action: "inspect", canvasId: "other" }), { ...scope, path: "/other.jsonl" }),
+    /session changed/,
+  );
+  current.session.id = "replacement";
+  await assert.rejects(canvas({ action: "inspect" }), /session changed/);
+});
+
+test("newSession mints a fresh canvasId", async () => {
   const created = { ...snapshot(), session: { id: "s2", path: "/work/.pi/sessions/s2.jsonl" } } as SessionSnapshot;
-  const f = deps(snapshot(), { createSession: async () => created, openSession: async () => created });
+  const f = deps(snapshot(), { createSession: async () => created, openSession: async () => snapshot() });
   const canvas = headlessCanvas(f);
-  const first = ((await canvas(canvasCommand({ action: "inspect" }))) as { context: string }).context;
-  const reply = (await canvas(canvasCommand({ action: "newSession", context: first }))) as {
-    context: string;
+  const first = ((await canvas(canvasCommand({ action: "inspect" }))) as { canvasId: string }).canvasId;
+  const reply = (await canvas(canvasCommand({ action: "newSession" }))) as {
+    canvasId: string;
     session: { path: string };
   };
-  assert.notEqual(reply.context, first);
-  await assert.rejects(canvas(canvasCommand({ action: "inspect", context: first })), /session changed/);
+  assert.notEqual(reply.canvasId, first);
+  await assert.rejects(canvas(canvasCommand({ action: "inspect", canvasId: first }), scope), /session changed/);
   assert.equal(reply.session.path, "/work/.pi/sessions/s2.jsonl");
 });
 
@@ -210,25 +190,30 @@ test("opening a known session changes subsequent reads", async () => {
   const opened: string[] = [];
   const f = deps(snapshot(), {
     listSessions: async () => sessions,
+    snapshot: async (path) => ({ ...snapshot(), session: sessions.find((row) => row.path === path)! }),
     openSession: async (path) => {
       if (path === "/outside") throw new Error("Session does not belong to the selected project");
       opened.push(path);
-      return { ...snapshot(), session: { ...snapshot().session, path } };
+      return { ...snapshot(), session: { ...snapshot().session, path, id: path === oldPath ? "old" : "s1" } };
     },
   });
   const canvas = headlessCanvas(f);
-  const first = (await canvas(canvasCommand({ action: "inspect" }))) as { context: string };
-  assert.deepEqual(opened, [sessionPath]);
+  const first = (await canvas(canvasCommand({ action: "inspect" }))) as { canvasId: string };
+  assert.deepEqual(opened, []);
   await assert.rejects(
-    canvas(canvasCommand({ action: "openSession", context: first.context, sessionPath: "/outside" })),
+    canvas(canvasCommand({ action: "openSession", canvasId: "outside" }), { ...scope, path: "/outside" }),
     /selected project/,
   );
-  const selected = (await canvas(
-    canvasCommand({ action: "openSession", context: first.context, sessionPath: oldPath }),
-  )) as any;
+  const selected = (await canvas(canvasCommand({ action: "openSession", canvasId: "old" }), {
+    ...scope,
+    path: oldPath,
+  })) as { canvasId: string; session: { path: string }; nodes?: unknown[] };
   assert.equal(selected.session.path, oldPath);
   assert.equal(selected.nodes, undefined, "opening does not dump node history");
-  await assert.rejects(canvas(canvasCommand({ action: "inspect", context: first.context })), /session changed/);
-  await canvas(canvasCommand({ action: "inspect", context: selected.context }));
+  await assert.rejects(
+    canvas(canvasCommand({ action: "inspect", canvasId: first.canvasId }), scope),
+    /session changed/,
+  );
+  await canvas(canvasCommand({ action: "inspect", canvasId: selected.canvasId }), { ...scope, path: oldPath });
   assert.equal(opened.at(-1), oldPath);
 });

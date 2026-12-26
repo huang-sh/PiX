@@ -59,17 +59,17 @@ export default pi => {
     const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
     if (input === 'SETUP_B') return fauxAssistantMessage('B_READY');
     if (input === 'CONTINUE_A') return fauxAssistantMessage('A_CONTINUED_AFTER_REVIEW');
-    if (input === 'GUI_TASK_WORK') { await wait(${JSON.stringify(releaseTask)}); return fauxAssistantMessage('TASK_RESULT_FOR_A_ONLY'); }
+    if (input.startsWith('GUI_TASK_WORK')) { await wait(${JSON.stringify(releaseTask)}); return fauxAssistantMessage('TASK_RESULT_FOR_A_ONLY'); }
     if (input.startsWith('Delegated task results for this conversation.')) {
       appendFileSync(${JSON.stringify(reviewStarted)}, 'started\\n');
       await wait(${JSON.stringify(releaseReview)});
-      appendFileSync(${JSON.stringify(reviews)}, JSON.stringify({ at: Date.now(), input: input.slice(0, 120) }) + '\\n');
+      appendFileSync(${JSON.stringify(reviews)}, JSON.stringify(JSON.parse(input.split('\\n').at(-1))[0]) + '\\n');
       return fauxAssistantMessage('A_COMPLETION_REVIEW_ONLY');
     }
     if (input === 'A_DELEGATE') {
       if (state?.task) return fauxAssistantMessage('A_DISPATCHED');
       if (tool?.toolName === 'canvas_new_session') return call('canvas_delegate', {
-        context: state.context,
+        canvasId: state.canvasId, nodeId: null,
         text: 'GUI_TASK_WORK',
         purpose: 'Complete work for Pixie session A',
         acceptance: 'Return TASK_RESULT_FOR_A_ONLY',
@@ -77,7 +77,6 @@ export default pi => {
         modelId: 'session-task-routing'
       });
       if (tool?.toolName === 'canvas_inspect') return call('canvas_new_session', {
-        context: state.context,
         sessionName: 'Session A routed task'
       });
       return call('canvas_inspect', {});
@@ -208,6 +207,13 @@ try {
   }, 60000);
   await until(() => journal()[0]?.notification === "delivered", 60000);
   assert.equal(reviewCount(), 1, "completion review must be delivered exactly once");
+  const report = JSON.parse(readFileSync(reviews, "utf8"));
+  const [delegation] = journal();
+  assert.equal(report.report, "TASK_RESULT_FOR_A_ONLY");
+  assert.ok(report.task.canvasId);
+  assert.equal(report.task.canvasId, delegation.target.canvasId);
+  assert.equal(report.task.taskId, delegation.id);
+  result.checks.completionAddressMatchesDelegation = true;
   assert.ok(!restored.messages.includes("B_READY"));
   result.checks.reviewDeliveredOnceToAdoptedConversation = true;
 

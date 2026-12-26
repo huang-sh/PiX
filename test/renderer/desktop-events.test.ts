@@ -2,7 +2,7 @@ import { flushPromises } from "@vue/test-utils";
 import { effectScope, nextTick, type EffectScope } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DelegationDestination, DesktopEvent } from "../../src/shared/types";
+import type { DelegationDestination, DesktopEvent, SessionSnapshot } from "../../src/shared/types";
 import { desktop } from "../../src/renderer/api";
 import { useDesktopEvents } from "../../src/renderer/composables/useDesktopEvents";
 import { useCanvasStore } from "../../src/renderer/stores/canvas";
@@ -14,6 +14,7 @@ import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 const destination: DelegationDestination = {
   taskId: "task-1",
+  canvasId: "B",
   projectId: "project-1",
   sessionPath: "/repo/session.jsonl",
   purpose: "Review the login flow",
@@ -25,7 +26,12 @@ const delegation = (projectId = destination.projectId): DesktopEvent => ({
     payload: { conversationId: "conversation-1", destination: { ...destination, projectId } },
   },
 });
-const conversation = (id: string) => ({ session: { id, path: "/repo/session.jsonl" } }) as never;
+const conversation = (id: string) =>
+  ({
+    session: { id, path: "/repo/session.jsonl" },
+    runtime: { available: false },
+    projection: { nodes: [] },
+  }) as unknown as SessionSnapshot;
 
 let scope: EffectScope;
 let events: ReturnType<typeof useDesktopEvents>;
@@ -60,7 +66,7 @@ afterEach(() => {
 });
 
 describe("desktop event routing", () => {
-  it("answers a canvas request under the same id and shows the workbench first", async () => {
+  it("answers a canvas request under the same id without navigating for inspection", async () => {
     const handler = vi.fn().mockResolvedValue({ nodeId: "node-1" });
     canvas.register(handler);
     const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue(undefined as never);
@@ -69,8 +75,8 @@ describe("desktop event routing", () => {
     events.onEvent({ type: "canvas.request", payload: { id: "request-1", command: { action: "inspect" } } });
     await flushPromises();
 
-    expect(layout.screen).toBe("workbench");
-    expect(handler).toHaveBeenCalledWith({ action: "inspect" });
+    expect(layout.screen).toBe("settings");
+    expect(handler).toHaveBeenCalledWith({ action: "inspect" }, undefined);
     expect(invoke).toHaveBeenCalledOnce();
     expect(invoke).toHaveBeenCalledWith("canvas.respond", { id: "request-1", result: { nodeId: "node-1" } });
   });
@@ -86,7 +92,23 @@ describe("desktop event routing", () => {
     expect(invoke).toHaveBeenCalledWith("canvas.respond", { id: "request-2", error: "canvas unavailable" });
   });
 
+  it("ignores admissions on a background canvas even in the visible conversation", async () => {
+    layout.setMode("pixie");
+    pixie.snapshot = conversation("conversation-1");
+    session.current = { session: { id: "A", path: "/repo/a.jsonl" }, runtime: { available: false } } as SessionSnapshot;
+    session.loading = false;
+    const open = vi.spyOn(session, "open");
+    events.onEvent(delegation());
+    await flushPromises();
+    expect(events.pendingDelegation.value).toBeUndefined();
+    expect(inProject).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(session.current.session.id).toBe("A");
+  });
+
   it("queues a delegation only while its project is the active one", () => {
+    session.current = conversation("B");
+    session.loading = false;
     events.onEvent(delegation("another-project"));
     expect(events.pendingDelegation.value).toBeUndefined();
 
@@ -95,6 +117,8 @@ describe("desktop event routing", () => {
   });
 
   it("drops a queued delegation when the conversation or the active project moves on", async () => {
+    session.current = conversation("B");
+    session.loading = false;
     events.onEvent(delegation());
     pixie.snapshot = conversation("conversation-1");
     await nextTick();
@@ -111,6 +135,8 @@ describe("desktop event routing", () => {
   });
 
   it("follows a queued delegation once its conversation is on screen", async () => {
+    session.current = conversation("B");
+    session.loading = false;
     const record = { id: destination.projectId, project: { path: "/repo" }, sessions: [], connected: true };
     session.projects = [record] as never;
     const open = vi.spyOn(session, "open").mockResolvedValue(undefined);
@@ -129,7 +155,7 @@ describe("desktop event routing", () => {
     expect(inProject).toHaveBeenCalledOnce();
     expect(inProject.mock.calls[0]![0]).toMatchObject({ id: destination.projectId });
     expect(events.pendingDelegation.value).toBeUndefined();
-    expect(open).toHaveBeenCalledWith("/repo/session.jsonl", undefined, true);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("reload Pixie tasks when the visible conversation changes", async () => {

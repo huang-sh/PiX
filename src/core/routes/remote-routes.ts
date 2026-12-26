@@ -128,7 +128,7 @@ export async function forwardRemoteRoute(
   // host has nobody to ask and refuses what arrives without one.
   const approved = route === "session.delete" || route === "shell.run";
   const result = await client.request(route, approved ? { ...v, confirmed: true } : v, undefined, sessionPath);
-  if (view.pool.slot(projectId(project)) !== slot) return result;
+  if (view.pool.slot(projectId(project)) !== slot || (route === "session.snapshot" && v.cold)) return result;
   if (route === "session.list" && Array.isArray(result)) view.rememberProject(result as SessionSummary[], project);
   else if (
     result &&

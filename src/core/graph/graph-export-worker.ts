@@ -110,7 +110,7 @@ async function run() {
         debugLog(`graph-export: file-change snapshots not copied to ${outputPath}`, error);
       }
     }
-    return { path: outputPath };
+    return { path: outputPath, ...(!html && { canvasId: output.header.id }) };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

@@ -59,7 +59,7 @@ export default pi => {
     if (input.startsWith('PIXIE-E2E-CONTINUE ')) {
       if (state?.task) return fauxAssistantMessage('Continued; tracking.');
       return fauxAssistantMessage([fauxToolCall('canvas_delegate', {
-        taskId: input.split(' ')[1], text: 'Graph continuation', acceptance: 'Return continuation report', completion: 'notify'
+        canvasId: input.split(' ')[2],taskId: input.split(' ')[1], text: 'Graph continuation', acceptance: 'Return continuation report', completion: 'notify'
       })], { stopReason: 'toolUse' });
     }
     if (input.includes('Graph continuation')) return fauxAssistantMessage('Continuation complete.');
@@ -72,7 +72,7 @@ export default pi => {
       if (!loaded.includes("name: swarm")) throw new Error("Wrong completion skill file");
       const data = JSON.parse((typeof user.content === "string" ? user.content : user.content.map(p => p.text ?? "").join("")).split("\\n").at(-1))[0];
       if (!data.report.includes("Task done.")) throw new Error("Missing execution report");
-      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId: data.task.id, text: workerRules + "\\n\\nGraph verification", purpose: "Verify result",
+      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId:data.task.canvasId,taskId: data.task.id, text: workerRules + "\\n\\nGraph verification", purpose: "Verify result",
         acceptance: "Return verification report", branch: true, completion: "notify" })], { stopReason: "toolUse" });
     }
     if (json.includes("Graph verification")) return fauxAssistantMessage("Verification complete.");
@@ -87,9 +87,9 @@ export default pi => {
       if (loaded.includes("name: poteto-mode")) return readSkill("playbooks/feature.md");
       if (loaded.startsWith("### Feature")) return readSkill("worker.md");
       if (last?.toolName === "canvas_new_session")
-        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: workerRules + "\\n\\nGraph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId: state.canvasId, nodeId: null, text: workerRules + "\\n\\nGraph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
       if (last?.toolName === "canvas_inspect")
-        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context, sessionName: "Graph work item" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { sessionName: "Graph work item" })], { stopReason: "toolUse" });
       return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
     }
     if (json.includes("PIXIE-E2E-INSPECT"))
@@ -162,6 +162,7 @@ try {
     const found = readJournal().find((task) => task.purpose === "Complete the item");
     return found && ["running", "settled"].includes(found.state) ? found : undefined;
   });
+  assert.equal(task.target.canvasId, JSON.parse(readFileSync(task.target.session, "utf8").split("\n")[0]).id);
   const initialEntry = JSON.parse(readFileSync(task.target.session, "utf8").split("\n")[1]);
   if (initialEntry.type !== "session_info" || initialEntry.name !== "Graph work item")
     throw new Error(`Dedicated session creation did not preserve its name: ${JSON.stringify(initialEntry)}`);
@@ -246,7 +247,7 @@ try {
   const beforeRestart = await cli("bin/pix.mjs", ["host", "status"]);
   const stopped = await cli("bin/pix.mjs", ["host", "stop"]);
   if (stopped.code !== 0) throw new Error(`Host stop failed: ${stopped.stderr}`);
-  const continued = await cli("bin/pixie.mjs", [`PIXIE-E2E-CONTINUE ${task.id}`]);
+  const continued = await cli("bin/pixie.mjs", [`PIXIE-E2E-CONTINUE ${task.id} ${task.target.canvasId}`]);
   if (continued.code !== 0 || !continued.stdout.includes("Continued; tracking."))
     throw new Error(`Cold taskId continuation failed: ${JSON.stringify(continued)}`);
   const afterRestart = await cli("bin/pix.mjs", ["host", "status"]);

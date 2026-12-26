@@ -90,10 +90,10 @@ export default pi => {
     if (input.startsWith('Delegated task results for this conversation.')) {
       const [event] = JSON.parse(input.slice(input.indexOf('\\n') + 1));
       const state = tool ? JSON.parse(text(tool)) : null;
-      if (!state) return call('canvas_read', { taskId: event.task.id });
+      if (!state) return call('canvas_read', { canvasId:event.task.canvasId,taskId: event.task.id });
       if (state.output && (!state.task.purpose.includes('legacy') || !state.task.source.text.includes('GUI_ASYNC'))) throw new Error('Original intent was lost');
       if (state.output && JSON.stringify(state.output).includes('GUI_CANVAS_QUEUE')) throw new Error('Task output included a different turn');
-      if (state.task?.instruction?.startsWith('GUI_WORK') && state.output) return call('canvas_delegate', { taskId: event.task.id, text: 'GUI_VERIFY: independently read report.txt and verify its contents',
+      if (state.task?.instruction?.startsWith('GUI_WORK') && state.output) return call('canvas_delegate', { canvasId:event.task.canvasId,taskId: event.task.id, text: 'GUI_VERIFY: independently read report.txt and verify its contents',
         purpose: 'Verify legacy client compatibility evidence', acceptance: 'Read report.txt and confirm legacy-client-compatible',
         branch: true, provider: 'faux', modelId: 'gui-async'
       });
@@ -104,10 +104,10 @@ export default pi => {
       const state = tool ? JSON.parse(text(tool)) : null;
       if (state?.task) return fauxAssistantMessage('GUI_DISPATCHED：任务已异步派出。你可以继续提问，完成后我会自动跟进。');
       if (tool?.toolName === 'canvas_new_session') return call('canvas_delegate', {
-        context: state.context, text: 'GUI_WORK: create the compatibility report', purpose: 'Preserve legacy client compatibility',
+        canvasId: state.canvasId, nodeId: null, text: 'GUI_WORK: create the compatibility report', purpose: 'Preserve legacy client compatibility',
         acceptance: 'Produce report.txt and arrange independent verification', provider: 'faux', modelId: 'gui-async' });
       if (tool?.toolName === 'canvas_inspect') return call('canvas_new_session', {
-        context: state.context, sessionName: 'Legacy client compatibility' });
+        sessionName: 'Legacy client compatibility' });
       return call('canvas_inspect', {});
     }
     return fauxAssistantMessage('GUI unexpected input: ' + input);
@@ -157,7 +157,7 @@ const journal = () => JSON.parse(readFileSync(join(agent, "pixie", "delegations.
 const pinia = `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia`;
 const state = () =>
   cdp.evaluate(
-    `(() => { const p=${pinia}; const x=p._s.get('pixie'); return { running:x.running,error:x.error,messages:x.snapshot?.projection.messages.map(m=>m.text),current:p._s.get('session').current?.session.path, nodes:p._s.get('session').current?.projection.nodes }; })()`,
+    `(() => { const p=${pinia}; const x=p._s.get('pixie'); return { running:x.running,error:x.error,messages:x.snapshot?.projection.messages.map(m=>m.text),current:p._s.get('session').current?.session.path,canvasId:p._s.get('session').current?.session.id, nodes:p._s.get('session').current?.projection.nodes }; })()`,
   );
 const previewToggle = '[data-action="pixie-toggle-preview"]';
 const previewIs = (open) =>
@@ -237,6 +237,8 @@ try {
   });
   const original = journal()[0];
   assert.equal(original.state, "running");
+  assert.ok(original.target.canvasId);
+  assert.equal((await state()).canvasId, original.target.canvasId);
   await until(
     async () =>
       (await state()).current === original.target.session &&
@@ -334,8 +336,11 @@ try {
   assert.ok(tasks.every((t) => t.state === "settled" && t.notification === "delivered"));
   assert.equal(tasks[1].parentTaskId, tasks[0].id);
   assert.equal(tasks[1].target.session, original.target.session);
+  assert.equal(tasks[1].target.canvasId, original.target.canvasId);
   assert.notEqual(tasks[1].branchId, tasks[0].branchId);
   assert.equal(completed.current, changed.current);
+  assert.notEqual(changed.canvasId, original.target.canvasId);
+  assert.equal(completed.canvasId, changed.canvasId);
   assert.equal(completed.nodes.length, 0);
   assert.equal(await previewIs(false), true);
   assert.equal(readFileSync(join(workspace, "report.txt"), "utf8"), "legacy-client-compatible\n");
@@ -393,7 +398,12 @@ try {
   for (const task of tasks) {
     const selector = `[data-pixie-delegation="${task.id}"]`;
     await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" })`);
-    assert.ok((await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).title`)).includes(task.purpose));
+    assert.equal(
+      await cdp.evaluate(
+        `document.querySelector(${JSON.stringify(selector)}).querySelector('.delegation-task').innerText`,
+      ),
+      task.purpose,
+    );
     await cdp.click(selector);
     await until(
       async () =>
@@ -462,7 +472,7 @@ try {
     cdp.evaluate(`(() => {
     const stores = ${pinia}._s, session = stores.get('session'), snapshot = stores.get('pixie').snapshot;
     return { project: session.activeProjectId, conversation: snapshot?.session.id, warning: snapshot?.toolWarning,
-      graph: session.current?.session.path, focus: session.focusedNode };
+      graph: session.current?.session.path, canvasId:session.current?.session.id, focus: session.focusedNode };
   })()`);
   await until(async () => {
     const context = await pixieContext();
@@ -484,6 +494,7 @@ try {
       context.conversation === original.source.sessionId &&
       !context.warning &&
       context.graph === verification.target.session &&
+      context.canvasId === verification.target.canvasId &&
       context.focus === verification.nodeId &&
       (await previewIs(true))
     );

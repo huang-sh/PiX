@@ -426,13 +426,15 @@ async function testOrderWorkflow() {
   // selected node. The draft's intermediate edits do require actual calls.
   for (const action of ["inspect", "delegate", "compose", "draft", "cancelDraft"])
     assert.ok(actions.includes(action), "real model exercised " + action);
-  // Independent work must create a session before delegating to its returned context.
   assert.ok(actions.includes("newSession"), "real model created a fresh session before delegation");
   assert.ok(
     calls.every(
       (call) =>
         toolAction(call) !== "delegate" ||
-        (!Object.hasOwn(call.arguments, "newSession") && !Object.hasOwn(call.arguments, "sessionName")),
+        (call.arguments.canvasId &&
+          Object.hasOwn(call.arguments, "nodeId") !== Object.hasOwn(call.arguments, "taskId") &&
+          !Object.hasOwn(call.arguments, "newSession") &&
+          !Object.hasOwn(call.arguments, "sessionName")),
     ),
     "canvas_delegate used only existing targets",
   );

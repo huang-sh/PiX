@@ -57,8 +57,8 @@ export default pi => {
       return fauxAssistantMessage([fauxToolCall("canvas_" + command.action.replace(/[A-Z]/g, c => "_" + c.toLowerCase()), Object.fromEntries(Object.entries(command).filter(([key]) => key !== "action")))], { stopReason: "toolUse" });
     };
     if (stage === 2) { stage++; return call({ action: "inspect" }); }
-    if (stage === 3) { stage++; return call({ action: "newSession", context: state.context }); }
-    if (stage === 4) { stage++; return call({ action: "send", context: state.context, nodeId: null, text: "Canvas root", provider: "faux", modelId: "canvas-test" }); }
+    if (stage === 3) { stage++; return call({ action: "newSession" }); }
+    if (stage === 4) { stage++; return call({ action: "send", canvasId: state.canvasId, nodeId: null, text: "Canvas root", provider: "faux", modelId: "canvas-test" }); }
     if (stage >= 5 && stage <= 7) {
       const needed = stage - 4;
       if (state.totalNodes === undefined || state.totalNodes < needed || state.runs?.some(run => run.status === "running")) {
@@ -66,9 +66,9 @@ export default pi => {
         return call({ action: "inspect" });
       }
       const root = state.nodes.find(node => !node.parentId);
-      if (stage === 7) { stage++; return call({ action: "label", context: state.context, nodeId: root.id, text: "Created by Pixie" }); }
+      if (stage === 7) { stage++; return call({ action: "label", canvasId: state.canvasId, nodeId: root.id, text: "Created by Pixie" }); }
       stage++;
-      return call({ action: "send", context: state.context, nodeId: root.id, text: "Canvas branch " + (stage - 5), provider: "faux", modelId: "canvas-test" });
+      return call({ action: "send", canvasId: state.canvasId, nodeId: root.id, text: "Canvas branch " + (stage - 5), provider: "faux", modelId: "canvas-test" });
     }
     return fauxAssistantMessage("Canvas integration complete.\\n\\n[Readme](README.md)\\n\\n[Website](https://example.com)");
   };
@@ -754,9 +754,9 @@ try {
       pixie.snapshot.session.tasks = summary;
       pixie.tasks = [
         { id: 'node-two', state: 'settled', revision: 1, purpose: 'Second node', createdAt: '', updatedAt: '',
-          destination: { taskId: 'node-two', projectId, sessionPath: path, nodeId: target, purpose: 'Second node' } },
+          destination: { canvasId:session.current.session.id, taskId: 'node-two', projectId, sessionPath: path, nodeId: target, purpose: 'Second node' } },
         { id: 'node-one', state: 'settled', revision: 1, purpose: 'First node', createdAt: '', updatedAt: '',
-          destination: { taskId: 'node-one', projectId, sessionPath: path, nodeId: nodes[0].id, purpose: 'First node' } },
+          destination: { canvasId:session.current.session.id, taskId: 'node-one', projectId, sessionPath: path, nodeId: nodes[0].id, purpose: 'First node' } },
       ];
       return { target, path, conversationId: pixie.snapshot.session.id };
     })()`);

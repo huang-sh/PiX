@@ -382,7 +382,7 @@
       "source": "skills/poteto-mode/SKILL.md",
       "original": "9bc98a59e5c963fd03e969c0e6efcf1a29039286d131930ff4d2c605df1aa042",
       "mode": 420,
-      "sha256": "6f83a09654c7d478add2504c646f43b2d770c4fad7e2d44c93d9430b97441f0f"
+      "sha256": "0a210d057745fa29fd7fa13dde34bcd31f74b3ad0c2a53f6ab4982604143e53a"
     },
     {
       "path": "poteto-mode/playbooks/authoring-a-skill.md",
@@ -508,7 +508,7 @@
       "source": "skills/poteto-mode/playbooks/session-pickup.md",
       "original": "15a6b61eeb89e2dd66ab8254f7c6807694a06eb103342983a7620f10c942ecf9",
       "mode": 420,
-      "sha256": "422e725a1d19ac1dc564607aca35819c825b260bbd3a185e3109e476b1b9ffa3"
+      "sha256": "3d0e9bcbc897d9e9e592efb59478a8ce50e99362aeda867249d3c4c0d2e01d08"
     },
     {
       "path": "poteto-mode/playbooks/shipping.md",

@@ -367,7 +367,7 @@ async function testSessionRouting() {
     if (i === 0) {
       if (useSessionId) {
         report.checks.delegatedBySessionId = calls.some((call) =>
-          call.tools.some((tool) => tool.name === "canvas_delegate" && tool.arguments.sessionId === targetId),
+          call.tools.some((tool) => tool.name === "canvas_delegate" && tool.arguments.canvasId === targetId),
         );
         assert.ok(report.checks.delegatedBySessionId, "the tool used the session ID from the archive");
         report.checks.usedPathHistory = calls.some((call) =>

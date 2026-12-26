@@ -29,15 +29,26 @@ export function useDesktopEvents(deps: {
     const conversationId = pixie.snapshot?.session.id;
     const stillOnConversation = () =>
       pixie.visible && layout.screen === "workbench" && pixie.snapshot?.session.id === conversationId;
+    const onDestination = () =>
+      !session.loading &&
+      session.activeProjectId === destination.projectId &&
+      session.current?.session.path === destination.sessionPath &&
+      session.current.session.id === destination.canvasId;
+    if (follow && !onDestination()) return;
     const record = session.projects.find((project) => project.id === destination.projectId);
     if (!record) return notice.showNotice(i18n.global.t("pixie.missingProject"), "warning");
     await deps.inProject(record, async () => {
-      if (follow && !stillOnConversation()) return;
+      if (follow && (!stillOnConversation() || !onDestination())) return;
       if (session.loading || session.current?.session.path !== destination.sessionPath)
-        await session.open(destination.sessionPath, undefined, true);
+        await session.open(destination.sessionPath, undefined, true, destination.canvasId);
       await nextTick();
       if ((follow || pixie.visible) && !stillOnConversation()) return;
-      if (session.activeProjectId !== record.id || session.current?.session.path !== destination.sessionPath) return;
+      if (
+        session.activeProjectId !== record.id ||
+        session.current?.session.path !== destination.sessionPath ||
+        (destination.canvasId && session.current.session.id !== destination.canvasId)
+      )
+        return;
       const current = session.current;
       const run = current?.graph?.runs.find((run) => run.requestId === destination.taskId);
       const nodeId = destination.nodeId ?? (run?.requestNodeId !== undefined ? run.requestNodeId : run?.nodeId);
@@ -120,7 +131,13 @@ export function useDesktopEvents(deps: {
     // reach the graph session store's decoder.
     if (wireEvent.type === "pixie") {
       if (wireEvent.payload.type === "delegation") {
-        if (wireEvent.payload.payload.destination.projectId === session.activeProjectId)
+        const { destination } = wireEvent.payload.payload;
+        if (
+          !session.loading &&
+          destination.projectId === session.activeProjectId &&
+          destination.sessionPath === session.current?.session.path &&
+          destination.canvasId === session.current.session.id
+        )
           pendingDelegation.value = wireEvent.payload.payload;
       } else if (wireEvent.payload.type === "tasksChanged") {
         const conversationId = wireEvent.payload.payload.conversationId;

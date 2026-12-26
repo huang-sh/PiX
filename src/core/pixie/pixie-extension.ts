@@ -74,7 +74,7 @@ const completionInstructions =
   completionHeading +
   " Resume the originating request's active workflow and recorded phase. Recover its phase checklist from this conversation and the task brief. Assess the returned reports and recorded check results against the user's actual goal and latest constraints. " +
   "Reuse applicable instructions already present in context. Use read for missing or changed instructions, including instructions lost after compaction. If the task activated poteto-mode, follow its active playbook's completion steps. For other work, follow the applicable skill instructions. " +
-  "Use taskId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
+  "Use canvasId and taskId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
 
 function historyHandoff(turn: SessionEntry[]): "saved" | "failed" | "skipped" {
   let attempted = false;
@@ -96,7 +96,7 @@ export default function pixieCanvasExtension(
   let activeEvents: string[] | undefined;
   const instructions = history
     ? completionInstructions.trimEnd() +
-      " For a substantial, verified branch outcome worth reusing, you must use write to save one new history/<topic-outcome>.md beside MEMORY.md before answering, even for a short reply. Start with '# [verified] ' and the topic and result in up to 96 characters. Include rejected paths, caveats, the exact sessionId or sessionPath and nodeId. PiX updates the index automatically. Never write the index yourself. Skip ongoing or routine work and honor read-only or no-memory requests. Only say you saved the handoff if write succeeded.\n"
+      " For a substantial, verified branch outcome worth reusing, you must use write to save one new history/<topic-outcome>.md beside MEMORY.md before answering, even for a short reply. Start with '# [verified] ' and the topic and result in up to 96 characters. Include rejected paths, caveats, the exact canvasId and nodeId. PiX updates the index automatically. Never write the index yourself. Skip ongoing or routine work and honor read-only or no-memory requests. Only say you saved the handoff if write succeeded.\n"
     : completionInstructions;
   const onHostMessage = (value: unknown) => {
     const event = value as { type?: string; id?: string; content?: string; events?: string[] } | null;
@@ -203,6 +203,10 @@ export default function pixieCanvasExtension(
       defaultActive: CANVAS_CORE_TOOLS.includes(tool),
       parameters: tool.parameters as unknown as ToolDefinition["parameters"],
       executionMode: "sequential",
+      prepareArguments(args) {
+        canvasToolCommand(tool.action, args);
+        return args as Record<string, unknown>;
+      },
       async execute(_id, params, signal) {
         const result = await requestCanvas(canvasToolCommand(tool.action, params), signal);
         return { content: [{ type: "text", text: JSON.stringify(result) ?? "null" }], details: {} };

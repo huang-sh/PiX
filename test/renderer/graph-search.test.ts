@@ -106,6 +106,7 @@ function mountGraph() {
   setActivePinia(pinia);
   const layout = useLayoutStore();
   layout.panelsSettled = true;
+  useSessionStore().loading = false;
   useSessionStore().current = {
     session: {
       id: "search",
@@ -261,8 +262,8 @@ describe("graph labels and task filters", () => {
     expect(wrapper.find(filter).exists()).toBe(false);
     expect(setupState.filteredGraph.nodes).toHaveLength(2);
     const canvas = useCanvasStore();
-    const { context } = (await canvas.execute({ action: "inspect" })) as { context: string };
-    await canvas.execute({ action: "filter", context, filter: "running" });
+    const { canvasId } = (await canvas.execute({ action: "inspect" })) as { canvasId: string };
+    await canvas.execute({ action: "filter", canvasId, filter: "running" });
     expect((wrapper.get(filter).element as HTMLSelectElement).value).toBe("running");
     await wrapper.get(filter).setValue("all");
     expect(wrapper.find(filter).exists()).toBe(false);

@@ -9,15 +9,16 @@ import {
   type SessionSnapshot,
   type SessionSummary,
 } from "../shared/types.js";
-import { isSessionRunning } from "../shared/session.js";
+import { isSessionRunning, summarizeSession, unavailableRuntime } from "../shared/session.js";
 import type { Platform } from "./platform.js";
 import { ExtensionDialogs } from "./agent/extension-dialogs.js";
-import { taskOutput } from "./pixie/pixie-tasks.js";
+import { readOnlySnapshot } from "./graph/graph-snapshot.js";
+import { taskOutput, checkCanvasParent } from "./pixie/pixie-tasks.js";
 import { PixieRuntime } from "./pixie/pixie-runtime.js";
 import { GraphRuntime } from "./graph/graph-runtime.js";
 import { GraphFiles } from "./graph/graph-files.js";
 import { PromptAdmissionRejected } from "../shared/request-status.js";
-import { projectSessionFile } from "./pixie/project-memory.js";
+import { projectCanvases, projectSessionFile } from "./pixie/project-memory.js";
 import { configuredSessionDir, sessionReadDirs, SessionFiles } from "./session/session-files.js";
 import { pixHome } from "./paths.js";
 import { ProgressLedger } from "./session/progress-ledger.js";
@@ -72,20 +73,27 @@ export class HostContext {
     // Pixie follows its delegated runs through the snapshots this host confirms.
     this.onSnapshot((project, snapshot) => pixie.tasks.observe(project, snapshot));
     pixie.registerTaskHost({
-      available: (target) => !target.project.remote,
+      available: (project) => !project.remote,
+      canvases: (project) => projectCanvases(this.taskFiles(project)),
       snapshot: async (target) => this.taskRuntime(target.project, target.session)?.snapshot(),
       prepare: async (target, nodeId) => {
-        const entry = this.registry.entry(target.session);
-        if (entry && projectId(entry.project) === projectId(target.project))
-          return this.registry.openBackground(target.project, entry.dir ?? dirname(entry.path), entry.path, nodeId);
-        const path = await this.taskSessionPath(target.project, target.session);
+        const path = await projectSessionFile(this.taskFiles(target.project), target.session, target.canvasId);
+        const entry = this.registry.entry(path);
+        if (entry && projectId(entry.project) !== projectId(target.project))
+          throw new Error("Session belongs to another project");
+        if (!entry?.runtime) checkCanvasParent(this.persistedCanvas(target.project, path), target, nodeId ?? null);
         return this.registry.openBackground(target.project, dirname(path), path, nodeId);
       },
-      requestStatus: (target) => (requestId) => this.taskRequestStatus(target.project, target.session, requestId),
+      requestStatus: (target) => (requestId) =>
+        this.taskRequestStatus(target.project, target.session, requestId, target.canvasId),
       control: async (target, input) => {
         const entry = this.registry.entry(target.session);
         const AdmissionError = input.action === "promptAt" ? PromptAdmissionRejected : Error;
-        if (!entry?.runtime || projectId(entry.project) !== projectId(target.project))
+        if (
+          !entry?.runtime ||
+          projectId(entry.project) !== projectId(target.project) ||
+          (target.canvasId && entry.runtime.snapshot().session.id !== target.canvasId)
+        )
           throw new AdmissionError("The task session is not open");
         const key = projectId(entry.project);
         if (this.gitSwitches.has(key)) throw new AdmissionError("Wait for the Git branch switch to finish");
@@ -108,6 +116,7 @@ export class HostContext {
             target.session,
             leafId,
             typeof selection === "number" ? selection : 1,
+            target.canvasId,
           ),
         ),
     });
@@ -230,23 +239,43 @@ export class HostContext {
     this.flushHistoryRefresh();
     await Promise.all([this.registry.disposeAll(), this.pixie?.close()]);
   }
-  private taskRuntime(project: ProjectInfo, session: string) {
+  private taskRuntime(project: ProjectInfo, session: string, canvasId?: string) {
     const entry = this.registry.entry(session);
-    return entry && projectId(entry.project) === projectId(project) ? entry.runtime : undefined;
+    if (!entry || projectId(entry.project) !== projectId(project)) return;
+    if (canvasId && entry.runtime && entry.runtime.snapshot().session.id !== canvasId)
+      throw new Error("Canvas session identity changed");
+    return entry.runtime;
   }
 
-  private taskSessionPath(project: ProjectInfo, session: string) {
+  private taskFiles(project: ProjectInfo) {
     if (project.remote) throw new Error("Use the owning host to read the task session");
     const dir = configuredSessionDir(project.path, this.settings.bundle(project.path));
     // A read-only task lookup never creates a session directory or opens a runtime.
-    return projectSessionFile(new SessionFiles(project.path, null, sessionReadDirs(project.path, dir)), session);
+    return new SessionFiles(project.path, null, sessionReadDirs(project.path, dir));
+  }
+  private taskSessionPath(project: ProjectInfo, session: string, canvasId?: string) {
+    return projectSessionFile(this.taskFiles(project), session, canvasId);
   }
 
-  async taskRequestStatus(project: ProjectInfo, session: string, requestId: string) {
-    const runtime = this.taskRuntime(project, session);
-    if (runtime) return runtime.requestStatus(requestId);
+  private persistedCanvas(project: ProjectInfo, path: string) {
+    const { header, entries } = this.taskFiles(project).read(path);
+    return readOnlySnapshot({
+      session: summarizeSession(path, header, entries, String(header?.timestamp ?? "")),
+      entries,
+      runtime: unavailableRuntime(),
+    });
+  }
+
+  async canvasSnapshot(project: ProjectInfo, session: string, nodeId?: string) {
     const path = await this.taskSessionPath(project, session);
-    const opened = this.taskRuntime(project, path);
+    return this.taskRuntime(project, path)?.snapshot(nodeId) ?? this.persistedCanvas(project, path);
+  }
+
+  async taskRequestStatus(project: ProjectInfo, session: string, requestId: string, canvasId?: string) {
+    const runtime = this.taskRuntime(project, session, canvasId);
+    if (runtime) return runtime.requestStatus(requestId);
+    const path = await this.taskSessionPath(project, session, canvasId);
+    const opened = this.taskRuntime(project, path, canvasId);
     return opened ? opened.requestStatus(requestId) : new GraphFiles(path).requestStatus(requestId);
   }
 
@@ -255,10 +284,11 @@ export class HostContext {
     session: string,
     leafId: string,
     limit: number,
+    canvasId?: string,
   ): Promise<SessionHistoryWindow> {
-    const runtime = this.taskRuntime(project, session);
+    const runtime = this.taskRuntime(project, session, canvasId);
     if (runtime?.entryById(leafId)) return runtime.branchWindow(leafId, limit, 64 * 1024);
-    const path = await this.taskSessionPath(project, session);
+    const path = await this.taskSessionPath(project, session, canvasId);
     return { ...new GraphFiles(path).readRequestWindow(leafId, limit, 64 * 1024), session: path };
   }
 }
