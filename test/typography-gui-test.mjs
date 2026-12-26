@@ -138,9 +138,9 @@ writeFileSync(
       timestamp,
       message: {
         role: "assistant",
-        api: "openai-responses",
-        provider: "openai",
-        model: "gpt-5.6",
+        api: "faux",
+        provider: "faux",
+        model: "inline-test",
         usage,
         stopReason: "stop",
         timestamp: Date.now(),
@@ -315,7 +315,22 @@ try {
           const style = getComputedStyle(element);
           return { size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight), family: style.fontFamily };
         };
+        const fallbackOffset = (selector) => {
+          const host = document.querySelector(selector);
+          const glyph = host.querySelector('.model-provider');
+          const label = host.querySelector('.model-label');
+          if (glyph.textContent !== 'F') throw new Error('Expected the Faux initial in ' + selector);
+          const range = new Range();
+          range.selectNodeContents(glyph);
+          const bottom = range.getBoundingClientRect().bottom;
+          range.selectNodeContents(label);
+          return bottom - range.getBoundingClientRect().bottom;
+        };
         const result = {
+          fallbackOffsets: {
+            node: fallbackOffset('.prompt-node .node-footer'),
+            composer: fallbackOffset('footer.chat-composer [data-composer-menu-trigger=model]'),
+          },
           ui: metrics('html'), user: metrics('.branch-message.user [data-slot=bubble-content]'),
           reply: metrics('.final-response .paragraph-node'), input: metrics('.chat-composer textarea'),
           heading: metrics('.final-response h1'), code: metrics('.final-response pre code'),
@@ -436,6 +451,10 @@ try {
         return result;
       })()`);
       report.push({ theme, density, ...measurements });
+      assert.ok(
+        Object.values(measurements.fallbackOffsets).every((offset) => Math.abs(offset) < 0.5),
+        "provider initial must align with model text (px): " + JSON.stringify(measurements.fallbackOffsets),
+      );
       assert.equal(measurements.reply.size, 16, "assistant body");
       assert.equal(measurements.user.size, 16, "user body");
       assert.equal(measurements.input.size, 16, "composer");
@@ -567,9 +586,12 @@ try {
         return { id: el.dataset.nodeInfo, left: box.left, right: box.right, top: box.top, textWidth: el.querySelector('.model-label')?.clientWidth,
           ...(commit && commitBox ? { commitVisible: commit.clientWidth >= commit.scrollWidth - 1 && commitBox.left >= box.left && commitBox.right <= box.right + 1 } : {}) };
       });
-      return { items, left: bounds.left, right: bounds.right };
+      const logo = footer.querySelector('.model-provider').getBoundingClientRect();
+      const label = footer.querySelector('.model-label').getBoundingClientRect();
+      return { items, left: bounds.left, right: bounds.right, logoOffset: logo.top + logo.height / 2 - label.top - label.height / 2 };
     })()`);
       const details = JSON.stringify({ density, fields, measurements });
+      assert.ok(Math.abs(measurements.logoOffset) < 0.5, "provider SVG must stay centered: " + details);
       assert.deepEqual(
         measurements.items.slice(-2).map((item) => item.id),
         ["model", "thinking"],
