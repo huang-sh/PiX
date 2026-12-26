@@ -11,7 +11,7 @@ defineProps<{ provider?: string; modelLabel: string }>();
       v-if="provider"
       :provider="provider"
       :title="providerName(provider)"
-      class="model-provider inline-grid shrink-0 place-items-center"
+      class="model-provider inline-grid shrink-0 place-content-center"
     />
     <span class="model-label truncate">{{ modelLabel }}</span>
   </span>
