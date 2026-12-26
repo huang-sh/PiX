@@ -103,6 +103,8 @@ export interface PixieTask extends Omit<PixieTaskRow, "destination"> {
   runId?: string;
   leafId?: string;
   finishedAtMs?: number;
+  /** A later success that expired before this task. Expires with the task. */
+  prunedSuccessAtMs?: number;
   /** Revision that may have published an uncertainty advisory. Null means no prior advisory. */
   uncertainRevision?: number | null;
   /** Earliest retry of this revision's failed completion review. */
@@ -143,6 +145,23 @@ function delegationKey(command: CanvasCommand, sourceId: string, project: string
       ]),
     )
     .digest("hex");
+}
+
+// Admission is the only stable fallback for old results: edits, delivery and
+// delayed receipt reads can all happen long after execution.
+function resultTime(task: PixieTask) {
+  return task.finishedAtMs ?? Date.parse(task.createdAt);
+}
+
+function succeeded(task: PixieTask) {
+  return task.state === "settled" && !task.error;
+}
+
+function recordSuccess(latest: Map<string, number>, task: PixieTask) {
+  if (!succeeded(task)) return;
+  const id = task.source.sessionId;
+  const time = resultTime(task);
+  if (time > (latest.get(id) ?? 0)) latest.set(id, time);
 }
 
 function tracksExecution(task: PixieTask) {
@@ -190,6 +209,7 @@ export class PixieTasks {
   private canvases = new Map<string, CanvasIdentity[]>();
   private hosts = new Set<PixieTaskHost>();
   private admissions = new Set<string>();
+  private liveLegacyRuns = new WeakSet<PixieTask>();
   private polling?: Promise<void>;
 
   /** Set when the saved journal could not be read and was quarantined instead. */
@@ -253,6 +273,7 @@ export class PixieTasks {
   private prune() {
     const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
     let changed = false;
+    const expiredSuccess = new Map<string, number>();
     // Leaf-first: ancestors() walks parent links, so a parent must never leave
     // living children behind. Each pass removes the newly exposed leaves.
     for (;;) {
@@ -266,8 +287,18 @@ export class PixieTasks {
           Date.parse(task.updatedAt) < cutoff,
       );
       if (!expired.length) break;
-      for (const task of expired) this.tasks.delete(task.id);
+      for (const task of expired) {
+        recordSuccess(expiredSuccess, task);
+        this.tasks.delete(task.id);
+      }
       changed = true;
+    }
+    // A metadata edit can keep an older failure alive past its successful retry.
+    // Keep the comparison boundary, not the retry or a permanent session record.
+    for (const task of this.tasks.values()) {
+      const success = expiredSuccess.get(task.source.sessionId);
+      if (!success || task.state === "cancelled" || succeeded(task)) continue;
+      if (success > (task.prunedSuccessAtMs ?? 0) && resultTime(task) < success) task.prunedSuccessAtMs = success;
     }
     // Receipts only guard event redelivery; the oldest are the least relevant.
     while (this.receipts.size > 500) {
@@ -341,22 +372,18 @@ export class PixieTasks {
 
   /** Delegations per originating conversation, for the conversation list. */
   counts(): Map<string, PixieTaskCounts> {
-    // Old journals only have admission time as a stable execution event: delivery
-    // and edits also advance updatedAt. Parallel branches can finish in any order.
-    const resultTime = (task: PixieTask) => task.finishedAtMs ?? Date.parse(task.createdAt);
     const lastSuccess = new Map<string, number>();
-    for (const task of this.tasks.values()) {
-      if (task.state !== "settled" || task.error) continue;
-      const id = task.source.sessionId;
-      lastSuccess.set(id, Math.max(lastSuccess.get(id) ?? 0, resultTime(task)));
-    }
+    for (const task of this.tasks.values()) recordSuccess(lastSuccess, task);
     const counts = new Map<string, PixieTaskCounts>();
     for (const task of this.tasks.values()) {
       const count = counts.get(task.source.sessionId) ?? { total: 0, running: 0, attention: 0 };
       count.total++;
       if (task.state === "submitting" || task.state === "running") count.running++;
-      else if (task.state !== "cancelled" && resultTime(task) > (lastSuccess.get(task.source.sessionId) ?? 0))
-        count.attention++;
+      else if (task.state !== "cancelled" && !succeeded(task)) {
+        const success = Math.max(lastSuccess.get(task.source.sessionId) ?? 0, task.prunedSuccessAtMs ?? 0);
+        // Equal or unknown legacy times do not prove that a success came later.
+        if (!(resultTime(task) < success)) count.attention++;
+      }
       counts.set(task.source.sessionId, count);
     }
     return counts;
@@ -587,10 +614,14 @@ export class PixieTasks {
     const leafId = legacy
       ? ((state === "running" ? task.leafId : undefined) ?? legacyRunLeaf(snapshot, nodeId))
       : run.requestLeafId;
+    // Only a legacy run seen live can use its observed transition as completion
+    // evidence. Replaying an old terminal snapshot or receipt is not a new run.
+    if (legacy && state === "running") this.liveLegacyRuns.add(task);
+    const finishedAtMs = state !== "running" && this.liveLegacyRuns.has(task) ? executionTimeMs() : undefined;
     this.recordExecution(
       task,
       state,
-      { branchId: run.branchId, runId: run.runId, nodeId, leafId, error: run.error },
+      { branchId: run.branchId, runId: run.runId, nodeId, leafId, error: run.error, finishedAtMs },
       legacy,
     );
     return run;
@@ -623,9 +654,7 @@ export class PixieTasks {
       nodeId: evidence.nodeId ?? (retainRefs ? task.nodeId : undefined),
       leafId: evidence.leafId ?? (retainRefs ? task.leafId : undefined),
       error: evidence.error,
-      ...(state === "settled" || state === "interrupted"
-        ? { finishedAtMs: evidence.finishedAtMs ?? executionTimeMs() }
-        : {}),
+      finishedAtMs: evidence.finishedAtMs,
       retryAt: undefined,
       notification: active ? undefined : state === "cancelled" ? "delivered" : "pending",
     };

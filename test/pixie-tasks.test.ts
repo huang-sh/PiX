@@ -319,6 +319,22 @@ for (const failedFirst of [true, false]) {
   });
 }
 
+test("Pixie conversation attention distinguishes live legacy completions from cold snapshots", async (t) => {
+  const f = setup(t);
+  const start = async (text: string) => (await f.journal.delegate({ ...command, text }, source, target)).task;
+  const slow = await start("slow");
+  const fast = await start("fast");
+  const delayed = await start("delayed");
+  f.journal.observe(project, snapshot(fast.id, "interrupted"));
+  f.journal.observe(project, snapshot(slow.id, "idle"));
+  assert.equal(f.journal.counts().get(source.sessionId)?.attention, 0);
+  const restarted = new PixieTasks(f.file);
+  restarted.addHost(f.host);
+  restarted.observe(project, snapshot(delayed.id, "interrupted"));
+  assert.equal(restarted.get(delayed.id).state, "interrupted");
+  assert.equal(restarted.counts().get(source.sessionId)?.attention, 0);
+});
+
 test("Pixie conversation attention stays cleared after an edited failure outlives its successful retry", async (t) => {
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
