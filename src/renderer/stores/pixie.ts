@@ -61,6 +61,7 @@ export const usePixieStore = defineStore("pixie", {
     preferenceFlight: undefined as Promise<void> | undefined,
     preferenceError: "",
     error: "",
+    openFailure: undefined as { path: string; message: string } | undefined,
     /** Single-flight init promise: a fresh store instance starts a fresh flight. */
     initFlight: undefined as Promise<void> | undefined,
   }),
@@ -170,6 +171,7 @@ export const usePixieStore = defineStore("pixie", {
       snapshot.projection = markRaw(snapshot.projection);
       if (this.snapshot?.session.id !== snapshot.session.id) {
         if (this.snapshot) useLayoutStore().setPixiePreviewOpen(false);
+        this.openFailure = undefined;
         this.pending = undefined;
         this.model = undefined;
         this.thinking = undefined;
@@ -202,6 +204,7 @@ export const usePixieStore = defineStore("pixie", {
     async send(text: string, images?: PromptImage[]) {
       if (!this.snapshot) await this.ensure();
       if (!this.snapshot || this.running) return false;
+      this.openFailure = undefined;
       const expectedSessionId = this.snapshot.session.id;
       const pending = {
         text,
@@ -270,10 +273,12 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async switchSession(path: string) {
+      this.openFailure = undefined;
       try {
         this.applySnapshot(await desktop.invoke("pixie.switchSession", { path }));
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        // The current conversation is still open. Retry the selected one, not ensure().
+        this.openFailure = { path, message: error instanceof Error ? error.message : String(error) };
       }
     },
     // The list actions report a failure to their caller: the menu or dialog

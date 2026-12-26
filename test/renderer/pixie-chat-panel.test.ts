@@ -1,6 +1,6 @@
 import { inSplitter, measureSplitter, mouse } from "./splitter";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { createPinia, setActivePinia } from "pinia";
+import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dom, ResizeObserverStub } from "./dom";
 import { projectSession } from "../../src/shared/session";
@@ -83,7 +83,7 @@ async function panel(text?: string, realComposer = false) {
   const wrapper = mount(inSplitter(PixieChatPanel), {
     attachTo: document.body,
     global: {
-      plugins: [i18n],
+      plugins: [getActivePinia()!, i18n],
       stubs: { PromptComposer: !realComposer },
     },
   });
@@ -119,7 +119,7 @@ function touchEvent(type: "touchstart" | "touchmove", clientY: number) {
   return event;
 }
 
-async function scrollingHarness(initialHeight = 500) {
+async function scrollingHarness(initialHeight = 500, realComposer = false) {
   const observers = new Set<ResizeObserverCallback>();
   const frames = new Map<number, FrameRequestCallback>();
   let id = 0;
@@ -142,7 +142,7 @@ async function scrollingHarness(initialHeight = 500) {
   vi.stubGlobal("cancelAnimationFrame", (key: number) => {
     frames.delete(key);
   });
-  const { wrapper } = await panel();
+  const { wrapper } = await panel(undefined, realComposer);
   const root = wrapper.get(".pixie-messages").element as HTMLElement;
   let height = initialHeight,
     top = 0;
@@ -173,6 +173,214 @@ async function scrollingHarness(initialHeight = 500) {
     },
   };
 }
+
+function conversation(count: number, toolTurn?: number) {
+  const data = snapshot("");
+  const add = (id: string, role: string) => {
+    data.entries.push({
+      type: "message",
+      id,
+      parentId: data.entries.at(-1)?.id ?? null,
+      timestamp: "2026-11-12T10:00:00Z",
+      message: { role, content: id, ...(role === "toolResult" ? { toolName: "read" } : {}) },
+    });
+  };
+  for (let i = 1; i <= count; i++) {
+    add(`u${i}`, "user");
+    if (i === toolTurn) {
+      add(`step${i}`, "assistant");
+      add(`result${i}`, "toolResult");
+    }
+    add(`a${i}`, "assistant");
+  }
+  data.projection = projectSession(data.entries, data.entries.at(-1)!.id);
+  return data;
+}
+
+it("pages Pixie on upward scroll, preserving the reader through bursts and the last partial page", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  const pixie = usePixieStore();
+  const data = conversation(83);
+  const ids = data.projection.nodes.map((node) => node.id);
+  const shown = () => Array.from(root.querySelectorAll(".chat-turn"), (row) => row.getAttribute("data-message-id"));
+  pixie.applySnapshot(data);
+  await flushPromises();
+  render();
+  expect(shown()).toEqual(ids.slice(-40));
+  for (const [count, height] of [
+    [80, 900],
+    [83, 930],
+  ] as const) {
+    const oldHeight = root.scrollHeight;
+    root.scrollTop = 40;
+    root.dispatchEvent(new Event("scroll"));
+    root.scrollTop = 10;
+    root.dispatchEvent(new Event("scroll"));
+    grow(height);
+    await flushPromises();
+    render();
+    expect(shown()).toEqual(ids.slice(-count));
+    expect(root.scrollTop).toBe(10 + height - oldHeight);
+  }
+  expect(root.querySelector(".load-earlier-turns")).toBeNull();
+  pixie.applySnapshot(conversation(84));
+  await flushPromises();
+  render();
+  expect(shown()[0]).toBe(ids[0]);
+  expect(root.scrollTop).toBe(40);
+});
+
+it("pages Pixie once when single-pixel scrolls reach the history threshold", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  usePixieStore().applySnapshot(conversation(81));
+  await flushPromises();
+  render();
+  const count = () => root.querySelectorAll(".chat-turn").length;
+  const scrollTo = (top: number) => {
+    root.scrollTop = top;
+    root.dispatchEvent(new Event("scroll"));
+  };
+  scrollTo(100);
+  for (let top = 99; top >= 96; top--) {
+    expect(count()).toBe(40);
+    root.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+    scrollTo(top);
+    if (top === 96) grow(900);
+    await flushPromises();
+  }
+  expect(count()).toBe(80);
+  expect(root.scrollTop).toBe(496);
+  scrollTo(root.scrollTop); // Delayed event from restoring the anchor.
+  render();
+  await flushPromises();
+  expect(count()).toBe(80);
+  expect(root.scrollTop).toBe(496);
+});
+
+it.each(["tool disclosure", "appended snapshot"])(
+  "pages on the first upward wheel after height changes without scrolling (%s)",
+  async (change) => {
+    const { root, grow, render } = await scrollingHarness();
+    const pixie = usePixieStore();
+    pixie.applySnapshot(conversation(81, 43));
+    await flushPromises();
+    render();
+    root.scrollTop = 100;
+    root.dispatchEvent(new Event("scroll"));
+    if (change === "tool disclosure") root.querySelector<HTMLButtonElement>(".agent-process button")!.click();
+    else pixie.applySnapshot(conversation(82, 43));
+    await flushPromises();
+    grow(600);
+    render();
+    const before = change === "tool disclosure" ? 40 : 41;
+    expect(root.querySelectorAll(".chat-turn")).toHaveLength(before);
+    expect(root.scrollTop).toBe(100);
+
+    root.dispatchEvent(new WheelEvent("wheel", { deltaY: -680 }));
+    root.scrollTop = 0;
+    root.dispatchEvent(new Event("scroll"));
+    grow(1000);
+    await flushPromises();
+    render();
+    expect(root.querySelectorAll(".chat-turn")).toHaveLength(before + 40);
+    expect(root.scrollTop).toBe(400);
+  },
+);
+
+it("distinguishes a clamp to zero from a wheel at the boundary that produces no scroll", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  usePixieStore().applySnapshot(conversation(81));
+  await flushPromises();
+  render();
+  root.scrollTop = 100;
+  root.dispatchEvent(new Event("scroll"));
+  grow(600);
+  root.scrollTop = 0;
+  root.dispatchEvent(new Event("scroll"));
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+  const child = document.createElement("div");
+  child.style.overflowY = "auto";
+  Object.defineProperties(child, {
+    scrollHeight: { value: 200 },
+    clientHeight: { value: 50 },
+    scrollTop: { value: 30 },
+  });
+  root.append(child);
+  child.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -10 }));
+  await flushPromises();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+
+  root.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+  root.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+  grow(1000);
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(80);
+  expect(root.scrollTop).toBe(400);
+});
+
+it("does not page Pixie for a layout shift near the top while reading history", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  usePixieStore().applySnapshot(conversation(41));
+  await flushPromises();
+  render();
+  root.scrollTop = 100;
+  root.dispatchEvent(new Event("scroll"));
+  grow(510);
+  root.scrollTop = 95;
+  root.dispatchEvent(new Event("scroll"));
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+  expect(root.scrollTop).toBe(95);
+});
+
+it("pages complete Pixie turns including tools, localizes the manual fallback and resets on switch", async () => {
+  i18n.global.locale.value = "zh-CN";
+  const { root, render } = await scrollingHarness(500, true);
+  const pixie = usePixieStore();
+  pixie.applySnapshot(conversation(41, 2));
+  await flushPromises();
+  render();
+  const button = () => root.querySelector<HTMLButtonElement>(".load-earlier-turns");
+  expect(button()?.textContent?.trim()).toBe("加载更早的消息");
+  expect(root.querySelector(".chat-turn .user p")?.textContent).toBe("u2");
+  expect(root.querySelector(".chat-turn .agent-process")).not.toBeNull();
+  button()!.click();
+  await flushPromises();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(41);
+  expect(button()).toBeNull();
+  const other = conversation(42);
+  other.session = { ...other.session, id: "other", path: "other.jsonl" };
+  pixie.applySnapshot(other);
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+  expect(root.scrollTop).toBe(400);
+  pixie.applySnapshot(conversation(40));
+  await flushPromises();
+  expect(button()).toBeNull();
+});
+
+it("keeps the current Pixie history on open failure and retries the selected conversation", async () => {
+  i18n.global.locale.value = "zh-CN";
+  const { wrapper } = await panel("existing", true);
+  const pixie = usePixieStore();
+  const other = snapshot("recovered");
+  other.session = { ...other.session, id: "saved", path: "saved.jsonl" };
+  vi.mocked(desktop.invoke).mockRejectedValueOnce(new Error("offline"));
+  await pixie.switchSession(other.session.path);
+  expect(wrapper.text()).toContain("无法加载会话");
+  expect(wrapper.text()).toContain("existing");
+  vi.mocked(desktop.invoke).mockResolvedValueOnce(other);
+  await wrapper.get('[data-action="pixie-retry"]').trigger("click");
+  await flushPromises();
+  expect(pixie.snapshot?.session.path).toBe(other.session.path);
+  expect(wrapper.text()).toContain("recovered");
+  expect(wrapper.text()).not.toContain("无法加载会话");
+});
 
 it("toggles the canvas preview from the chat header", async () => {
   const { wrapper, layout } = await panel();
