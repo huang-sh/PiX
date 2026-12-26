@@ -257,6 +257,70 @@ it("pages Pixie once when single-pixel scrolls reach the history threshold", asy
   expect(root.scrollTop).toBe(496);
 });
 
+it.each(["tool disclosure", "appended snapshot"])(
+  "pages on the first upward wheel after height changes without scrolling (%s)",
+  async (change) => {
+    const { root, grow, render } = await scrollingHarness();
+    const pixie = usePixieStore();
+    pixie.applySnapshot(conversation(81, 43));
+    await flushPromises();
+    render();
+    root.scrollTop = 100;
+    root.dispatchEvent(new Event("scroll"));
+    if (change === "tool disclosure") root.querySelector<HTMLButtonElement>(".agent-process button")!.click();
+    else pixie.applySnapshot(conversation(82, 43));
+    await flushPromises();
+    grow(600);
+    render();
+    const before = change === "tool disclosure" ? 40 : 41;
+    expect(root.querySelectorAll(".chat-turn")).toHaveLength(before);
+    expect(root.scrollTop).toBe(100);
+
+    root.dispatchEvent(new WheelEvent("wheel", { deltaY: -680 }));
+    root.scrollTop = 0;
+    root.dispatchEvent(new Event("scroll"));
+    grow(1000);
+    await flushPromises();
+    render();
+    expect(root.querySelectorAll(".chat-turn")).toHaveLength(before + 40);
+    expect(root.scrollTop).toBe(400);
+  },
+);
+
+it("distinguishes a clamp to zero from a wheel at the boundary that produces no scroll", async () => {
+  const { root, grow, render } = await scrollingHarness();
+  usePixieStore().applySnapshot(conversation(81));
+  await flushPromises();
+  render();
+  root.scrollTop = 100;
+  root.dispatchEvent(new Event("scroll"));
+  grow(600);
+  root.scrollTop = 0;
+  root.dispatchEvent(new Event("scroll"));
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+  const child = document.createElement("div");
+  child.style.overflowY = "auto";
+  Object.defineProperties(child, {
+    scrollHeight: { value: 200 },
+    clientHeight: { value: 50 },
+    scrollTop: { value: 30 },
+  });
+  root.append(child);
+  child.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -10 }));
+  await flushPromises();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(40);
+
+  root.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+  root.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+  grow(1000);
+  await flushPromises();
+  render();
+  expect(root.querySelectorAll(".chat-turn")).toHaveLength(80);
+  expect(root.scrollTop).toBe(400);
+});
+
 it("does not page Pixie for a layout shift near the top while reading history", async () => {
   const { root, grow, render } = await scrollingHarness();
   usePixieStore().applySnapshot(conversation(41));
