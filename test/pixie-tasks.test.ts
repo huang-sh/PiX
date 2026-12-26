@@ -24,6 +24,7 @@ import {
   type PixieTaskSource,
 } from "../src/core/pixie/pixie-tasks.js";
 import { setDebugLogEnabled } from "../src/core/debug-log.js";
+import { GraphFiles } from "../src/core/graph/graph-files.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import {
   canonicalPath,
@@ -209,6 +210,71 @@ test("root delegation requires an empty session and retries preserve admission i
   assert.equal((await f.journal.delegate(root, source, target)).duplicate, true);
   await assert.rejects(f.journal.delegate({ ...root, text: "Another root" }, source, target), /already has a root/);
   assert.equal(f.calls.length, 1);
+});
+
+test("Pixie conversation attention follows same-branch recovery and a fresh failure, not delivery or edits", async (t) => {
+  const f = setup(t);
+  const finish = async (text: string, error?: string) => {
+    const { task } = await f.journal.delegate({ ...command, text }, source, target);
+    const result = snapshot(task.id, "idle");
+    result.graph!.runs[0]!.error = error;
+    f.journal.observe(project, result);
+    return task;
+  };
+  const attention = () => f.journal.counts().get(source.sessionId)!.attention;
+  const failed = await finish("first", "failed");
+  assert.equal(attention(), 1);
+  const retry = await finish("retry");
+  assert.equal(attention(), 0, "success clears the Pixie row, not the failed task");
+  f.journal.delivery(failed.id, failed.revision, "delivered");
+  assert.equal(attention(), 0);
+  assert.equal(f.journal.get(failed.id).error, "failed");
+  await finish("again", "new failure");
+  f.journal.update({ action: "updateTask", taskId: retry.id, purpose: "Edited after failure" });
+  assert.deepEqual(new PixieTasks(f.file).counts().get(source.sessionId), { total: 3, running: 0, attention: 1 });
+});
+
+test("Pixie conversation attention uses parallel branch completion order, not admission or polling order", async (t) => {
+  const f = setup(t);
+  const start = async (text: string) => (await f.journal.delegate({ ...command, text }, source, target)).task;
+  const slow = await start("slow");
+  const fast = await start("fast");
+  const graph = new GraphFiles(canonicalPath(f.file) + ".jsonl");
+  mkdirSync(graph.dir);
+  f.host.requestStatus = () => async (id) => graph.requestStatus(id);
+  const finish = (task: PixieTask, branchId: string, error?: string) =>
+    graph.finishRequest({ requestId: task.id, branchId, state: "prepared" }, "settled", [], error);
+  finish(fast, "fork", "failed first");
+  finish(slow, "main");
+  const restarted = new PixieTasks(f.file);
+  restarted.addHost(f.host);
+  await restarted.reconcile();
+  assert.deepEqual(restarted.counts().get(source.sessionId), { total: 2, running: 0, attention: 0 });
+  assert.equal(restarted.get(fast.id).error, "failed first");
+  const { task } = await restarted.delegate({ ...command, text: "next" }, source, target);
+  const { task: sibling } = await restarted.delegate({ ...command, text: "sibling" }, source, target);
+  assert.equal(restarted.counts().get(source.sessionId)?.running, 2);
+  finish(sibling, "main");
+  finish(task, "fork", "failed again");
+  await restarted.reconcile();
+  assert.equal(new PixieTasks(f.file).counts().get(source.sessionId)?.attention, 1);
+});
+
+test("Pixie conversation attention restores old journals without treating later bookkeeping as a run", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  const earlier = new Date(Date.now() - 10000).toISOString();
+  const later = new Date(Date.now() - 5000).toISOString();
+  const base = { ...task, state: "settled", notification: "delivered" };
+  const failed = { ...base, id: "failed", error: "failed", createdAt: earlier, updatedAt: task.updatedAt };
+  const success = { ...base, id: "success", createdAt: later, updatedAt: later };
+  const other = { ...failed, id: "other", source: { ...source, sessionId: "other" } };
+  writeFileSync(f.file, JSON.stringify({ version: 1, receipts: [], tasks: [success, other, failed] }));
+  const restored = new PixieTasks(f.file);
+  assert.equal(restored.counts().get(source.sessionId)?.attention, 0);
+  assert.equal(restored.counts().get("other")?.attention, 1);
+  restored.update({ action: "updateTask", taskId: failed.id, purpose: "updated" });
+  assert.equal(new PixieTasks(f.file).counts().get(source.sessionId)?.attention, 0);
 });
 
 test("the conversation list counts each conversation's delegations, and a deleted conversation's are forgotten", async (t) => {
