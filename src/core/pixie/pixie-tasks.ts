@@ -466,7 +466,7 @@ export class PixieTasks {
     return verified;
   }
 
-  async restoreCanvasIds(conversation?: string, project?: ProjectInfo) {
+  async restoreCanvasIds(conversation?: string, project?: ProjectInfo, check?: () => void) {
     if (!this.legacyIds.size) return;
     const candidates = [...this.tasks.values()].filter(
       (task) =>
@@ -475,16 +475,26 @@ export class PixieTasks {
         (!project || projectId(project) === projectId(task.target.project)),
     );
     const verified = await this.verifiedTasks(candidates);
-    const tasks = new Map(this.tasks);
-    let changed = false;
-    for (const task of verified) {
-      const canvasId = this.legacyIds.get(task.id);
-      if (!canvasId || tasks.get(task.id) !== task || (task.target.canvasId && task.target.canvasId !== canvasId))
-        continue;
+    check?.();
+    this.persistBindings(verified);
+  }
+
+  private withBindings(verified: (PixieTask | undefined)[], tasks = this.tasks) {
+    for (const candidate of verified) {
+      if (!candidate) continue;
+      const canvasId = this.legacyIds.get(candidate.id);
+      if (!canvasId) continue;
+      const task = tasks.get(candidate.id);
+      if (!task || task.target.canvasId) continue;
+      if (tasks === this.tasks) tasks = new Map(tasks);
       tasks.set(task.id, { ...task, target: { ...task.target, canvasId } });
-      changed = true;
     }
-    if (changed) this.save({ tasks });
+    return tasks;
+  }
+
+  private persistBindings(verified: (PixieTask | undefined)[]) {
+    const tasks = this.withBindings(verified);
+    if (tasks !== this.tasks) this.save({ tasks });
   }
 
   checkBinding(task: PixieTask, canvasId: string) {
@@ -493,25 +503,28 @@ export class PixieTasks {
     if (bound !== canvasId) throw new Error("Task does not belong to this canvasId");
   }
 
-  confirmTarget(taskId: string, target: PixieTaskTarget & { canvasId: string }, persist: boolean) {
-    const task = this.tasks.get(taskId);
-    if (!task || task.target.session !== target.session || projectId(task.target.project) !== projectId(target.project))
-      throw new Error("Task session does not match this canvas");
-    this.checkBinding(task, target.canvasId);
-    if (task.target.canvasId) return;
-    const tasks = new Map(this.tasks).set(taskId, { ...task, target });
-    if (persist) this.save({ tasks });
-    else this.tasks = tasks;
-  }
-
-  addressedTask(canvasId: string, taskId: string, conversation?: string) {
+  private addressedTask(canvasId: string, taskId: string, conversation?: string, resolved?: PixieTaskTarget) {
     const task = this.get(taskId);
     if (conversation !== undefined && task.source.sessionId !== conversation)
       throw new Error("Task belongs to another Pixie conversation");
-    if (!task.target.canvasId) throw new Error(unverifiedCanvas);
     this.checkBinding(task, canvasId);
-    return task;
+    if (
+      resolved &&
+      (resolved.canvasId !== canvasId ||
+        task.target.session !== resolved.session ||
+        projectId(task.target.project) !== projectId(resolved.project))
+    )
+      throw new Error("Task session does not match this canvas");
+    if (!task.target.canvasId && !resolved) throw new Error(unverifiedCanvas);
+    return { ...task, target: { ...task.target, canvasId } };
   }
+
+  details(taskId: string, target: PixieTaskTarget & { canvasId: string }) {
+    const task = this.addressedTask(target.canvasId, taskId, undefined, target);
+    this.persistBindings([task]);
+    return taskDetails(task);
+  }
+
   private save({ tasks = this.tasks, receipts = this.receipts, canvases = this.canvases } = {}) {
     mkdirSync(dirname(this.file), { recursive: true });
     durableWrite(
@@ -612,8 +625,8 @@ export class PixieTasks {
   private patch(id: string, patch: Partial<PixieTask>) {
     const task = this.tasks.get(id)!;
     const changed = taskUpdateFields.some((field) => Object.hasOwn(patch, field) && patch[field] !== task[field]);
-    Object.assign(task, patch, { updatedAt: new Date().toISOString() });
-    this.save();
+    const updated = { ...task, ...patch, updatedAt: new Date().toISOString() };
+    this.save({ tasks: new Map(this.tasks).set(id, updated) });
     if (changed) this.onChanged?.(task.source.sessionId);
     return this.get(id);
   }
@@ -640,7 +653,12 @@ export class PixieTasks {
     this.onChanged?.(conversation);
   }
 
-  async delegate(command: CanvasCommand, source: PixieTaskSource, target: PixieTaskTarget, check?: () => void) {
+  async delegate(
+    command: CanvasCommand,
+    source: PixieTaskSource,
+    target: PixieTaskTarget,
+    check?: () => void,
+  ): Promise<{ task: PixieTask; duplicate?: boolean }> {
     if (command.action !== "delegate" || !command.text?.trim() || !command.acceptance?.trim())
       throw new Error("Delegation requires text and acceptance checks");
     if (command.promptOverride)
@@ -650,10 +668,10 @@ export class PixieTasks {
     target = { ...target, canvasId: command.canvasId };
     const parentTaskId = command.taskId;
     let nodeId = command.nodeId;
-    if (parentTaskId) {
-      const parent = this.addressedTask(command.canvasId, parentTaskId, source.sessionId);
-      if (projectId(parent.target.project) !== projectId(target.project) || parent.target.session !== target.session)
-        throw new Error("Parent task target mismatch");
+    const parent = parentTaskId
+      ? this.addressedTask(command.canvasId, parentTaskId, source.sessionId, target)
+      : undefined;
+    if (parent) {
       if (parent.state === "cancelled") throw new Error("This delegation was cancelled");
       if (parent.state !== "settled" && parent.state !== "interrupted")
         throw new Error("Wait for the task to settle before delegating");
@@ -663,8 +681,13 @@ export class PixieTasks {
     const key = delegationKey(command, parentTaskId ?? source.id, projectId(target.project), target.session, nodeId);
     // A cancelled delegation is dead intent: the same command must be able to
     // start fresh work. Live and uncertain keys still dedup retries.
+    const duplicate = (id: string) => {
+      const task = this.addressedTask(command.canvasId, id, source.sessionId, target);
+      this.persistBindings([parent, task]);
+      return { task, duplicate: true };
+    };
     const previous = [...this.tasks.values()].find((task) => task.key === key && task.state !== "cancelled");
-    if (previous) return { task: this.addressedTask(command.canvasId, previous.id, source.sessionId), duplicate: true };
+    if (previous) return duplicate(previous.id);
     const host = this.host(target.project);
     const snapshot = host.prepare ? await host.prepare(target, nodeId ?? undefined) : await host.snapshot(target);
     check?.();
@@ -675,7 +698,7 @@ export class PixieTasks {
     )
       throw new Error("This delegation or its parent was cancelled");
     const admitted = [...this.tasks.values()].find((task) => task.key === key && task.state !== "cancelled");
-    if (admitted) return { task: this.addressedTask(command.canvasId, admitted.id, source.sessionId), duplicate: true };
+    if (admitted) return duplicate(admitted.id);
     if (!snapshot?.runtime.available || !snapshot.graph) throw new Error("Open a writable PiX graph session first");
     checkCanvasParent(snapshot, target, nodeId);
     const id = `pixie-task-${randomUUID()}`,
@@ -700,7 +723,7 @@ export class PixieTasks {
       updatedAt: now,
     };
     // Persist intent before admission: an ambiguous failure must never blindly resubmit.
-    this.save({ tasks: new Map(this.tasks).set(id, task) });
+    this.save({ tasks: this.withBindings([parent], new Map(this.tasks)).set(id, task) });
     this.admissions.add(id);
     try {
       this.onChanged?.(source.sessionId);
@@ -738,7 +761,7 @@ export class PixieTasks {
       if (this.tasks.get(id)?.state === "submitting") {
         const readStatus = host.requestStatus?.(target);
         const status = await readStatus?.(task.requestId).catch(() => undefined);
-        if (status) this.observeStatus(id, status);
+        if (status) this.observeStatus(this.tasks.get(id), status);
         else {
           const pending = this.tasks.get(id);
           if (pending?.state === "submitting") {
@@ -796,8 +819,7 @@ export class PixieTasks {
     return run;
   }
 
-  private observeStatus(id: string, status: GraphRequestStatus) {
-    const task = this.tasks.get(id);
+  private observeStatus(task: PixieTask | undefined, status: GraphRequestStatus) {
     if (!task || !tracksExecution(task) || status.requestId !== task.requestId || status.status === "unknown") return;
     // A request already observed running can outlive a delayed queued reply.
     if (status.status === "queued" && task.state === "running") return;
@@ -828,7 +850,7 @@ export class PixieTasks {
     };
     // Token streams and repeat polls only write when the execution identity or state changes.
     if (Object.entries(patch).some(([key, value]) => task[key as keyof PixieTask] !== value))
-      this.patch(task.id, patch);
+      this.patch(task.id, { ...patch, target: task.target });
   }
 
   reconcile(): Promise<void> {
@@ -860,7 +882,7 @@ export class PixieTasks {
           await Promise.all(
             tasks.map(async (task) => {
               const status = await readStatus(task.requestId).catch(() => undefined);
-              if (status) this.observeStatus(task.id, status);
+              if (status) this.observeStatus(this.tasks.get(task.id), status);
             }),
           );
           return;
@@ -896,9 +918,9 @@ export class PixieTasks {
     );
   }
 
-  update(command: CanvasCommand) {
+  update(command: CanvasCommand, target?: PixieTaskTarget) {
     if (command.action !== "updateTask") throw new Error("Expected a task update");
-    const task = this.addressedTask(command.canvasId, command.taskId);
+    const task = this.addressedTask(command.canvasId, command.taskId, undefined, target);
     if (task.state === "cancelled" && command.taskState !== "cancelled")
       throw new Error("This delegation was cancelled");
     const completion = command.completion ?? task.completion ?? "followUp";
@@ -907,9 +929,12 @@ export class PixieTasks {
       (command.purpose === undefined || command.purpose === task.purpose) &&
       (command.acceptance === undefined || command.acceptance === task.acceptance) &&
       (command.taskState === undefined || command.taskState === task.state)
-    )
+    ) {
+      this.persistBindings([task]);
       return task;
+    }
     const updated = this.patch(task.id, {
+      target: task.target,
       purpose: command.purpose ?? task.purpose,
       acceptance: command.acceptance ?? task.acceptance,
       completion: completion === "notify" ? completion : undefined,
@@ -986,8 +1011,14 @@ export class PixieTasks {
       if (task.blockedReason && (task.blockedProvider === undefined || task.blockedProvider === provider))
         this.patch(task.id, { blockedReason: undefined, blockedProvider: undefined, retryAt: Date.now() });
   }
-  async read(id: string, selection?: number | "report") {
-    let task = this.get(id);
+  async read(
+    id: string,
+    selection?: number | "report",
+    target?: PixieTaskTarget & { canvasId: string },
+    check?: () => void,
+  ) {
+    const current = () => (target ? this.addressedTask(target.canvasId, id, undefined, target) : this.get(id));
+    let task = current();
     if (!task.target.canvasId) throw new Error(unverifiedCanvas);
     let output: unknown = null;
     try {
@@ -997,19 +1028,21 @@ export class PixieTasks {
         let runningLeaf: string | undefined;
         if (tracksExecution(task)) {
           const status = await readStatus?.(task.requestId);
-          if (status) this.observeStatus(id, status);
-          task = this.get(id);
+          check?.();
+          if (status) this.observeStatus(current(), status);
+          task = current();
           const running =
             status?.status === "running" && status.requestId === task.requestId && task.state === "running";
           if (running) runningLeaf = status.leafId;
           if (!readStatus || (task.state === "running" && !runningLeaf)) {
             const snapshot = await host.snapshot(task.target);
+            check?.();
             if (snapshot) {
-              task = this.get(id);
+              task = current();
               const run = matchingRun(task, snapshot);
               if (!readStatus || run?.status === "running") {
                 this.recordSnapshot(task, snapshot, !readStatus, run);
-                task = this.get(id);
+                task = current();
               }
               if (task.state === "running" && run?.status === "running")
                 runningLeaf = readStatus ? run.requestLeafId : legacyRunLeaf(snapshot, task.nodeId ?? run.nodeId);
@@ -1024,6 +1057,8 @@ export class PixieTasks {
       // Requirements remain readable even when the execution host is disconnected.
       output = { unavailable: error instanceof Error ? error.message : String(error) };
     }
+    check?.();
+    this.persistBindings([task]);
     return { task, ancestors: this.ancestors(id), output };
   }
   async controlNode(
@@ -1051,10 +1086,16 @@ export class PixieTasks {
     return { ok: true, canvasId: command.canvasId, nodeId: command.nodeId, action: command.action };
   }
 
-  async control(command: CanvasCommand, source: PixieTaskSource, check?: () => void) {
+  async control(
+    command: CanvasCommand,
+    source: PixieTaskSource,
+    check?: () => void,
+    target?: PixieTaskTarget,
+  ): Promise<{ task: PixieTask; duplicate?: boolean; receipt?: "started" | "done" }> {
     if ((command.action !== "followUp" && command.action !== "steer" && command.action !== "stop") || !command.taskId)
       throw new Error("Expected a tracked run control");
-    const task = this.addressedTask(command.canvasId, command.taskId, source.sessionId);
+    const current = () => this.addressedTask(command.canvasId, command.taskId, source.sessionId, target);
+    const task = current();
     if (task.state === "cancelled" && command.action !== "stop") throw new Error("This delegation was cancelled");
     const key = createHash("sha256")
       .update(
@@ -1067,7 +1108,11 @@ export class PixieTasks {
         ]),
       )
       .digest("hex");
-    if (this.receipts.has(key)) return { task, duplicate: true, receipt: this.receipts.get(key) };
+    const duplicate = (task: PixieTask) => {
+      this.persistBindings([task]);
+      return { task, duplicate: true, receipt: this.receipts.get(key) };
+    };
+    if (this.receipts.has(key)) return duplicate(task);
     const host = this.host(task.target.project),
       snapshot = await host.snapshot(task.target);
     check?.();
@@ -1078,9 +1123,9 @@ export class PixieTasks {
         snapshot.session.path !== task.target.session)
     )
       throw new Error("Canvas session identity changed");
-    const latest = this.get(task.id);
+    const latest = current();
     if (latest.state === "cancelled" && command.action !== "stop") throw new Error("This delegation was cancelled");
-    if (this.receipts.has(key)) return { task: latest, duplicate: true, receipt: this.receipts.get(key) };
+    if (this.receipts.has(key)) return duplicate(latest);
     const run = matchingRun(latest, snapshot);
     const readStatus = host.requestStatus?.(task.target);
     if (!run || run.status !== "running" || latest.state === "settled" || latest.state === "interrupted") {
@@ -1110,12 +1155,11 @@ export class PixieTasks {
       this.save();
       throw error;
     }
-    this.receipts.set(key, "done");
-    this.save();
+    this.save({ tasks: this.withBindings([latest]), receipts: new Map(this.receipts).set(key, "done") });
     this.observe(task.target.project, next);
     if (command.action === "stop" && tracksExecution(this.get(task.id))) {
       const status = await readStatus?.(task.requestId).catch(() => undefined);
-      if (status) this.observeStatus(task.id, status);
+      if (status) this.observeStatus(this.tasks.get(task.id), status);
     }
     return { task: this.get(task.id) };
   }

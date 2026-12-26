@@ -449,7 +449,11 @@ test("legacy recovery needs an exact successful delegation from the owning conve
     [scope, { canvasId: command.canvasId, nodeId: command.nodeId }, result],
   ] as const) {
     transcript(sections, input, receipt, callId);
-    const restored = open();
+    const { restored, run, writes } = start();
+    await assert.rejects(
+      run({ action: "updateTask", taskId: task.id, canvasId: command.canvasId, purpose: task.purpose }),
+      /unavailable/,
+    );
     await restored.restoreCanvasIds();
     restored.observe(project, snapshot(task.requestId, "idle"));
     await restored.reconcile();
@@ -457,6 +461,7 @@ test("legacy recovery needs an exact successful delegation from the owning conve
     assert.equal(restored.get(task.id).target.canvasId, undefined);
     assert.equal(restored.ready().length, 0);
     await assert.rejects(restored.read(task.id), /unavailable/);
+    assert.equal(writes(), 0);
     assert.equal(readFileSync(f.file, "utf8"), journal);
   }
   assert.equal(status.mock.callCount(), 0);
@@ -483,15 +488,19 @@ test("legacy recovery needs an exact successful delegation from the owning conve
   assert.equal(open().get(task.id).target.canvasId, command.canvasId);
 });
 
-for (const first of ["no-op", "change", "read", "detail", "list"] as const) {
+for (const first of ["no-op", "change", "read", "snapshot", "status", "detail", "list"] as const) {
   test(`legacy binding commits once before returning from ${first}`, async (t) => {
     const { f, task, open, start } = await legacyDelegation(t);
     const { run, restored, writes } = start();
     const address = { canvasId: command.canvasId, taskId: task.id };
     if (first === "list") await run({ action: "tasks" });
     else if (first === "detail") await run({ action: "tasks", ...address });
-    else if (first === "read") await run({ action: "read", ...address });
-    else await run({ action: "updateTask", ...address, purpose: first === "change" ? "Changed" : task.purpose });
+    else if (first === "read" || first === "snapshot" || first === "status") {
+      if (first === "snapshot") f.current = snapshot(task.id, "idle");
+      if (first === "status") f.host.requestStatus = () => async (requestId) => ({ requestId, status: "settled" });
+      await run({ action: "read", ...address });
+      if (first !== "read") assert.equal(restored.get(task.id).state, "settled");
+    } else await run({ action: "updateTask", ...address, purpose: first === "change" ? "Changed" : task.purpose });
     const current = restored.get(task.id);
     assert.equal(current.target.canvasId, address.canvasId);
     assert.equal(current.revision, task.revision + Number(first === "change"));
@@ -527,6 +536,36 @@ test("legacy binding is not published by rejected delegation or control", async 
   assert.equal(JSON.parse(readFileSync(f.file, "utf8")).tasks[0].target.canvasId, address.canvasId);
   assert.equal(writes(), 1);
 });
+
+for (const operation of ["control", "delegate"] as const) {
+  test(`legacy binding is saved with ${operation} and on receipt replay without resubmitting`, async (t) => {
+    const { f, start, task, open } = await legacyDelegation(t);
+    const dispatch =
+      operation === "control"
+        ? { action: "followUp" as const, canvasId: command.canvasId, taskId: task.id, text: "One follow-up" }
+        : continuation(task.id, "Continue");
+    if (operation === "delegate") {
+      const old = JSON.parse(readFileSync(f.file, "utf8"));
+      old.tasks[0].state = "settled";
+      writeFileSync(f.file, JSON.stringify(old));
+      f.current = snapshot(task.id, "idle");
+    }
+    const first = start();
+    await first.run(dispatch);
+    assert.equal(first.writes(), 2);
+    assert.equal(open().get(task.id).target.canvasId, command.canvasId);
+    assert.equal(f.calls.length, 2);
+    const old = JSON.parse(readFileSync(f.file, "utf8"));
+    delete old.tasks[0].target.canvasId;
+    writeFileSync(f.file, JSON.stringify(old));
+    const replay = start();
+    await replay.run(dispatch);
+    assert.equal(open().get(task.id).target.canvasId, command.canvasId);
+    await replay.run(dispatch);
+    assert.equal(replay.writes(), 1);
+    assert.equal(f.calls.length, 2);
+  });
+}
 
 test("legacy binding survives a failed journal write only after a successful retry", async (t) => {
   const { f, start, task, open } = await legacyDelegation(t);

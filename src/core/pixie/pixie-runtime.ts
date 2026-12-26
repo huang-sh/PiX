@@ -299,7 +299,7 @@ export class PixieRuntime {
     check();
     if (command.action === "tasks" && !command.taskId) {
       if (!owner) throw new Error("No Pixie conversation is active");
-      if (project) await this.tasks.restoreCanvasIds(owner, project);
+      if (project) await this.tasks.restoreCanvasIds(owner, project, check);
       check();
       const tasks = this.tasks
         .list()
@@ -332,11 +332,9 @@ export class PixieRuntime {
     }
     const target = command.canvasId ? await this.tasks.resolveCanvas(project!, command.canvasId) : undefined;
     check();
-    if (command.taskId)
-      this.tasks.confirmTarget(command.taskId, target!, command.action === "read" || command.action === "tasks");
-    if (command.action === "tasks") return taskDetails(this.tasks.get(command.taskId));
+    if (command.action === "tasks") return this.tasks.details(command.taskId, target!);
     if (command.action === "read") {
-      const { task, ancestors, output } = await this.tasks.read(command.taskId, command.limit ?? 10);
+      const { task, ancestors, output } = await this.tasks.read(command.taskId, command.limit ?? 10, target!, check);
       check();
       return {
         canvasId: command.canvasId,
@@ -350,7 +348,7 @@ export class PixieRuntime {
       };
     }
     if (command.action === "updateTask") {
-      const task = this.tasks.update(command);
+      const task = this.tasks.update(command, target!);
       return { ...taskSummary(task), purpose: task.purpose, acceptance: task.acceptance };
     }
     if (command.action === "delegate") {
@@ -369,7 +367,7 @@ export class PixieRuntime {
     if (command.action === "steer" || command.action === "followUp" || command.action === "stop") {
       if (!source) throw new Error("No Pixie request is active");
       if (!command.taskId) return this.tasks.controlNode(command, target!, check);
-      const result = await this.tasks.control(command, source, check);
+      const result = await this.tasks.control(command, source, check, target!);
       return { ...result, canvasId: command.canvasId, task: taskSummary(result.task) };
     }
     if (followUp || !turn.canvas)
