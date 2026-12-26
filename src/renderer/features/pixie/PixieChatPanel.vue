@@ -58,6 +58,7 @@ let scrollFrame: number | undefined;
 let lastScrollTop = 0;
 let lastScrollExtent = 0;
 let scrollbarPressed = false;
+let upwardInput = false;
 let touchGesture: { startY: number; target: EventTarget | null } | undefined;
 
 const chatResize = usePanelResize("pixie", () => props);
@@ -173,6 +174,7 @@ async function showEarlierTurns() {
   if (!root || loadingEarlier.value || !windowStart.value) return;
   const key = historyKey.value;
   const height = root.scrollHeight;
+  upwardInput = false;
   interruptFollow();
   loadingEarlier.value = true;
   firstEntry.value = messages.value[pageStart(windowStart.value)]!.entryId;
@@ -211,10 +213,18 @@ function startTranscriptScroll() {
 function endTranscriptScroll() {
   scrollbarPressed = false;
 }
+function scrollTowardHistory(target: EventTarget | null) {
+  const root = scroll.value;
+  if (!root || !visible.value || descendantConsumesScroll(target, root)) return;
+  // At the boundary the browser sends input but no further scroll event.
+  if (root.scrollTop <= 0) return void showEarlierTurns();
+  interruptFollow();
+  upwardInput = true;
+}
 function interruptWheel(event: WheelEvent) {
-  // Downward wheel input agrees with following at the bottom. Upward input
-  // must win before its default scroll and scroll event race the queued RAF.
-  if (event.deltaY < 0) interruptFollow();
+  if (event.defaultPrevented || event.ctrlKey) return;
+  if (event.deltaY < 0) scrollTowardHistory(event.target);
+  else if (event.deltaY > 0) upwardInput = false;
 }
 function touchPoint(event: TouchEvent) {
   return event.touches[0] ?? event.changedTouches[0];
@@ -223,7 +233,7 @@ function startTouch(event: TouchEvent) {
   const point = touchPoint(event);
   touchGesture = point && event.touches.length === 1 ? { startY: point.clientY, target: event.target } : undefined;
 }
-function descendantConsumesTouch(target: EventTarget | null, root: HTMLElement) {
+function descendantConsumesScroll(target: EventTarget | null, root: HTMLElement) {
   let element = target instanceof Element ? target : null;
   while (element && element !== root) {
     if (element instanceof HTMLElement) {
@@ -240,16 +250,14 @@ function descendantConsumesTouch(target: EventTarget | null, root: HTMLElement) 
   return false;
 }
 function moveTouch(event: TouchEvent) {
-  const root = scroll.value;
   const point = touchPoint(event);
   const gesture = touchGesture;
-  if (!root || !point || !gesture || event.touches.length !== 1) return;
+  if (!point || !gesture || event.touches.length !== 1) return;
   // Finger-down moves the viewport toward older output (scrollTop decreases).
   // Interrupt before the default scroll only when the outer transcript can
   // consume it. Finger-up at the bottom, small taps/drags, and independently
   // scrollable descendants must leave following intact.
-  if (point.clientY - gesture.startY > 6 && root.scrollTop > 0 && !descendantConsumesTouch(gesture.target, root))
-    interruptFollow();
+  if (point.clientY - gesture.startY > 6) scrollTowardHistory(gesture.target);
 }
 function endTouch() {
   touchGesture = undefined;
@@ -270,11 +278,15 @@ function interruptKeyboardScroll(event: KeyboardEvent) {
     event.key === "Home" ||
     (event.key === " " && event.shiftKey)
   )
-    interruptFollow();
+    scrollTowardHistory(target);
 }
 function updateFollow() {
   const root = scroll.value;
   if (!root || !visible.value) return;
+  // Expanding a tool or receiving a reply can change the extent without a
+  // scroll. Only the next scroll can consume an explicit upward input.
+  const userScroll = upwardInput || scrollbarPressed;
+  upwardInput = false;
   const extent = root.scrollHeight - root.clientHeight;
   if (root.scrollTop === lastScrollTop && extent === lastScrollExtent) return;
   const upwardDelta = lastScrollTop - root.scrollTop;
@@ -290,7 +302,7 @@ function updateFollow() {
     // A new reply must not evict the first turn while reading the initial page.
     firstEntry.value ??= messages.value[windowStart.value]?.entryId;
     // The follow tolerance must not discard one-pixel steps toward history.
-    if (!reflowed && upwardDelta > 0 && root.scrollTop <= 96) void showEarlierTurns();
+    if ((userScroll || !reflowed) && upwardDelta > 0 && root.scrollTop <= 96) void showEarlierTurns();
   } else if (reflowed) scrollLatest();
 }
 function scrollLatest() {
@@ -299,6 +311,7 @@ function scrollLatest() {
     scrollFrame = undefined;
     const root = scroll.value;
     if (!root || !visible.value || !following.value) return;
+    upwardInput = false;
     root.scrollTop = root.scrollHeight;
     // A delayed programmatic scroll event must not unpin newly grown output.
     lastScrollTop = root.scrollTop;
@@ -404,12 +417,14 @@ watch(
 watch(visible, (shown) => {
   if (!shown) {
     chatResize.setDragging(false);
+    upwardInput = false;
     endTranscriptScroll();
   } else scrollLatest();
 });
 // A card opened while the session was still preparing shows a disabled input,
 // so the show-time focus landed nowhere; put the cursor in it once usable.
 watch(historyKey, () => {
+  upwardInput = false;
   firstEntry.value = undefined;
   loadingEarlier.value = false;
   expandedProcesses.value.clear();
