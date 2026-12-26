@@ -223,21 +223,19 @@ export interface GraphEdge {
   source: string;
   target: string;
 }
-export interface DelegationDestination {
-  canvasId?: string;
-  taskId: string;
+export interface CanvasTarget {
+  canvasId: string;
+  nodeId: string;
+}
+export interface DelegationDestination extends CanvasTarget {
   projectId: string;
   sessionPath: string;
-  nodeId?: string;
   purpose: string;
 }
-export interface PixieTaskRow {
-  canvasId?: string;
-  id: string;
+export interface PixieTaskRow extends Partial<CanvasTarget> {
   state: "submitting" | "running" | "settled" | "interrupted" | "uncertain" | "cancelled";
   revision: number;
-  parentTaskId?: string;
-  nodeId?: string;
+  parentNodeId?: string | null;
   error?: string;
   notification?: "pending" | "delivering" | "delivered";
   purpose: string;

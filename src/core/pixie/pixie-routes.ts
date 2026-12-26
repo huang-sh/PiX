@@ -86,11 +86,12 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
     requestStatus: (target) => {
       const client = view.pool.slot(projectId(target.project))?.client;
       if (!client?.hello?.requestStatus) return;
-      return (requestId) =>
+      return (requestId, waitForNode) =>
         client.request<GraphRequestStatus | undefined>("session.requestStatus", {
           session: target.session,
           canvasId: target.canvasId,
           requestId,
+          ...(waitForNode ? { waitForNode } : {}),
         });
     },
     control: async (target, input) => {
@@ -115,7 +116,7 @@ export function registerRemotePixieTasks(view: PixieView & Pick<MainController, 
         undefined,
         target.session,
       );
-      return taskOutput(target.session, leafId, selection, page);
+      return taskOutput(leafId, selection, page);
     },
   });
 }

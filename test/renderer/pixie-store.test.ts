@@ -89,13 +89,19 @@ describe("pixie store", () => {
     const first = snapshot("a1");
     pixie.applySnapshot(first);
     const row = {
-      id: "task",
+      nodeId: "task",
       purpose: "Run checks",
       state: "running",
       revision: 1,
       createdAt: first.session.created,
       updatedAt: first.session.modified,
-      destination: { taskId: "task", projectId: "local:/work", sessionPath: "/work/task.jsonl", purpose: "Run checks" },
+      destination: {
+        canvasId: "B",
+        nodeId: "task",
+        projectId: "local:/work",
+        sessionPath: "/work/task.jsonl",
+        purpose: "Run checks",
+      },
     } as const;
     let finishEarlier!: () => void;
     const invoke = vi
@@ -103,10 +109,10 @@ describe("pixie store", () => {
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
-            finishEarlier = () => resolve({ tasks: [{ ...row, id: "old-task" }] });
+            finishEarlier = () => resolve({ tasks: [{ ...row, nodeId: "old-task" }] });
           }),
       )
-      .mockResolvedValueOnce({ tasks: [row, { ...row, id: "unscoped", destination: undefined }] });
+      .mockResolvedValueOnce({ tasks: [row, { ...row, nodeId: "unscoped", destination: undefined }] });
     const earlier = pixie.loadTasks();
 
     const second = snapshot("b1");

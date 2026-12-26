@@ -40,12 +40,13 @@ const target = { project: remoteProject, session: "/home/me/ws/.pi/sessions/remo
 const source = { id: "user-1", text: "fix the remote build", sessionId: "pixie-1" };
 
 function snapshot(requestId: string, status: "running" | "idle") {
+  const user = requestId === "pixie-t1" ? "source" : "u";
   const entries = [
-    { type: "message", id: "u", parentId: null, timestamp: "2026-11-08", message: { role: "user", content: "work" } },
+    { type: "message", id: user, parentId: null, timestamp: "2026-11-08", message: { role: "user", content: "work" } },
     {
       type: "message",
       id: "a",
-      parentId: "u",
+      parentId: user,
       timestamp: "2026-11-08",
       message: { role: "assistant", content: "done" },
     },
@@ -113,7 +114,16 @@ test("a connected remote project serves delegation, control and reads over the p
         return current;
       }
       if (route === "session.branchWindow") return { entries: current.entries, hasEarlier: false, leafId: "a" };
-      if (route === "session.requestStatus")
+      if (route === "session.requestStatus") {
+        const status = parseRoute("session.requestStatus", input).input;
+        if (status.waitForNode)
+          return {
+            requestId: status.requestId,
+            status: "running",
+            nodeId: "turn:resumed-" + status.requestId,
+            branchId: "main",
+            runId: "run-r",
+          };
         return {
           requestId: (input as { requestId: string }).requestId,
           status: "settled",
@@ -122,6 +132,7 @@ test("a connected remote project serves delegation, control and reads over the p
           nodeId: "turn:u",
           leafId: "a",
         };
+      }
       throw new Error(`unexpected route ${route}`);
     },
   };
@@ -152,7 +163,7 @@ test("a connected remote project serves delegation, control and reads over the p
     {
       action: "delegate",
       canvasId: "remote",
-      nodeId: "turn:u",
+      nodeId: "turn:source",
       text: "Fix the remote build",
       purpose: "Restore the remote build",
       acceptance: "Build passes",
@@ -163,7 +174,7 @@ test("a connected remote project serves delegation, control and reads over the p
   assert.equal(task.state, "running", "admission observed the remote run");
   assert.deepEqual(requests[0], {
     route: "session.snapshot",
-    input: { nodeId: "turn:u", cold: true },
+    input: { nodeId: "turn:source", cold: true },
     session: target.session,
   });
   const prompt = requests.at(-1)!;
@@ -175,7 +186,7 @@ test("a connected remote project serves delegation, control and reads over the p
     "the prompt lands on the remote session with the request identity",
   );
 
-  await journal.read(task.id, 5);
+  await journal.read(task.requestId, 5);
   const window = requests.find((request) => request.route === "session.branchWindow")!;
   assert.deepEqual(
     window.input,
@@ -183,7 +194,7 @@ test("a connected remote project serves delegation, control and reads over the p
     "reads page the remote session's transcript window inside the wire contract",
   );
 
-  await journal.control({ action: "steer", canvasId: "remote", taskId: task.id, text: "hurry" }, source);
+  await journal.control({ action: "steer", canvasId: "remote", nodeId: task.nodeId!, text: "hurry" }, source);
   const steer = requests.at(-1)!;
   assert.equal(steer.route, "agent.control");
   assert.equal((steer.input as { action: string }).action, "steer");
@@ -195,14 +206,14 @@ test("a connected remote project serves delegation, control and reads over the p
   // An offline remote host keeps its durable journal state instead of failing.
   connected = false;
   await journal.reconcile();
-  assert.equal(journal.get(task.id).state, "running", "offline targets retain their durable state");
+  assert.equal(journal.get(task.requestId).state, "running", "offline targets retain their durable state");
 
   connected = true;
   durableStatus = true;
   requests.length = 0;
   await journal.reconcile();
-  assert.equal(journal.get(task.id).state, "settled");
-  await journal.read(task.id, 5);
+  assert.equal(journal.get(task.requestId).state, "settled");
+  await journal.read(task.requestId, 5);
   assert.deepEqual(requests, [
     {
       route: "session.requestStatus",
@@ -217,7 +228,7 @@ test("a connected remote project serves delegation, control and reads over the p
   ]);
   const fullReply = "Opening\n" + "Remote reply. ".repeat(3_000) + "\nClosing\n";
   current.entries[1]!.message = { role: "assistant", content: fullReply };
-  assert.deepEqual((await journal.read(task.id, "report")).output, { text: fullReply });
+  assert.deepEqual((await journal.read(task.requestId, "report")).output, { text: fullReply });
   assert.deepEqual(requests.at(-1), {
     route: "session.branchWindow",
     input: { session: target.session, canvasId: "remote", leafId: "a", limit: 1, bytes: 4 << 20, cold: true },
@@ -247,6 +258,7 @@ test("a connected remote project serves delegation, control and reads over the p
       target,
     );
     assert.equal(resumed.task.state, "running");
+    assert.equal(resumed.task.nodeId, "turn:resumed-" + resumed.task.requestId);
     assert.equal(resumed.task.parentNodeId, "turn:history:u");
   }
   assert.equal(controller.pool.slot(projectId(remoteProject))!.activePath, target.session);

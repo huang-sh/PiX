@@ -31,7 +31,6 @@ import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringif
 export default pi => {
   const faux = fauxProvider({ models: [{ id: "dual", contextWindow: 128000 }] });
   pi.registerProvider(faux.provider);
-  let taskId;
   const respond = async context => {
     faux.appendResponses([respond]);
     const user = [...context.messages].reverse().find(message => message.role === "user");
@@ -47,7 +46,7 @@ export default pi => {
       ? JSON.parse(last.content.find(part => part.type === "text").text)
       : undefined;
     if (json.includes("PIXIE-GUI-FLOW")) {
-      if (state?.task) { taskId = state.task.id; return fauxAssistantMessage("GUI delegation dispatched."); }
+      if (state?.task) { return fauxAssistantMessage("GUI delegation dispatched."); }
       if (last?.toolName === "canvas_new_session")
         return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId: state.canvasId, nodeId: null, text: "Read input.txt and quote its exact content.", purpose: "Quote the file", acceptance: "The exact content is quoted", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
       if (last?.toolName === "canvas_inspect")
@@ -58,10 +57,10 @@ export default pi => {
       if (state?.output) {
         const found = JSON.stringify(state).match(/SENTINEL-[0-9a-f]+/);
         globalThis.sentinel = found?.[0] ?? "missing";
-        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId: state.task.canvasId, taskId, branch: true, text: "Read input.txt again and quote it.", purpose: "Second quote from the CLI line", acceptance: "Quoted again", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId: state.task.canvasId, nodeId:state.task.nodeId, branch: true, text: "Read input.txt again and quote it.", purpose: "Second quote from the CLI line", acceptance: "Quoted again", provider: "faux", modelId: "dual" })], { stopReason: "toolUse" });
       }
       if (state?.task) return fauxAssistantMessage("CLI continuation dispatched; sentinel seen: " + (globalThis.sentinel ?? "none"));
-      if (state?.tasks) { taskId = state.tasks[0].id; return fauxAssistantMessage([fauxToolCall("canvas_read", { canvasId: state.tasks[0].canvasId, taskId, limit: 6 })], { stopReason: "toolUse" }); }
+      if (state?.tasks) { return fauxAssistantMessage([fauxToolCall("canvas_read", { canvasId: state.tasks[0].canvasId, nodeId:state.tasks[0].nodeId, limit: 6 })], { stopReason: "toolUse" }); }
       return fauxAssistantMessage([fauxToolCall("canvas_tasks", {})], { stopReason: "toolUse" });
     }
     if (json.includes("Read input.txt")) {
@@ -232,7 +231,12 @@ try {
         const tasks = readJournal();
         const child = tasks.find((task) => task.purpose === "Second quote from the CLI line");
         return child?.notification === "delivered"
-          ? { child, parent: tasks.find((task) => task.id === child.parentTaskId) }
+          ? {
+              child,
+              parent: tasks.find(
+                (task) => task.nodeId === child.parentNodeId && task.target.canvasId === child.target.canvasId,
+              ),
+            }
           : undefined;
       },
       90_000,

@@ -212,7 +212,8 @@ try {
   assert.equal(report.report, "TASK_RESULT_FOR_A_ONLY");
   assert.ok(report.task.canvasId);
   assert.equal(report.task.canvasId, delegation.target.canvasId);
-  assert.equal(report.task.taskId, delegation.id);
+  assert.equal(report.task.nodeId, delegation.nodeId);
+  assert.ok(report.task.nodeId && !("id" in report.task) && !("taskId" in report.task));
   result.checks.completionAddressMatchesDelegation = true;
   assert.ok(!restored.messages.includes("B_READY"));
   result.checks.reviewDeliveredOnceToAdoptedConversation = true;

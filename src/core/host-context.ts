@@ -84,8 +84,8 @@ export class HostContext {
         if (!entry?.runtime) checkCanvasParent(this.persistedCanvas(target.project, path), target, nodeId ?? null);
         return this.registry.openBackground(target.project, dirname(path), path, nodeId);
       },
-      requestStatus: (target) => (requestId) =>
-        this.taskRequestStatus(target.project, target.session, requestId, target.canvasId),
+      requestStatus: (target) => (requestId, waitForNode) =>
+        this.taskRequestStatus(target.project, target.session, requestId, target.canvasId, waitForNode),
       control: async (target, input) => {
         const entry = this.registry.entry(target.session);
         const AdmissionError = input.action === "promptAt" ? PromptAdmissionRejected : Error;
@@ -108,7 +108,6 @@ export class HostContext {
       },
       read: async (target, leafId, selection = 40) =>
         taskOutput(
-          target.session,
           leafId,
           selection,
           await this.taskHistoryPage(
@@ -271,12 +270,18 @@ export class HostContext {
     return this.taskRuntime(project, path)?.snapshot(nodeId) ?? this.persistedCanvas(project, path);
   }
 
-  async taskRequestStatus(project: ProjectInfo, session: string, requestId: string, canvasId?: string) {
-    const runtime = this.taskRuntime(project, session, canvasId);
-    if (runtime) return runtime.requestStatus(requestId);
-    const path = await this.taskSessionPath(project, session, canvasId);
-    const opened = this.taskRuntime(project, path, canvasId);
-    return opened ? opened.requestStatus(requestId) : new GraphFiles(path).requestStatus(requestId);
+  async taskRequestStatus(
+    project: ProjectInfo,
+    session: string,
+    requestId: string,
+    canvasId?: string,
+    waitForNode = false,
+  ) {
+    const live = this.taskRuntime(project, session, canvasId);
+    const path = live ? session : await this.taskSessionPath(project, session, canvasId);
+    const runtime = live ?? this.taskRuntime(project, path, canvasId);
+    if (!runtime) return new GraphFiles(path).requestStatus(requestId);
+    return waitForNode ? runtime.waitForRequestNode(requestId) : runtime.requestStatus(requestId);
   }
 
   async taskHistoryPage(

@@ -721,12 +721,13 @@ export const desktopRoutes = {
     (v) => ({ ...pathInput(v), ...canvasIdentity(v) }),
   ),
   "session.requestStatus": remoteRoute<
-    { session: string; requestId: string; canvasId?: string },
+    { session: string; requestId: string; canvasId?: string; waitForNode?: boolean },
     GraphRequestStatus | undefined
   >()("forward", "localProject", (v) => ({
     session: str(v.session, "session"),
     ...canvasIdentity(v),
     requestId: str(v.requestId, "requestId"),
+    ...(v.waitForNode === true ? { waitForNode: true } : {}),
   })),
   "session.prompts": remoteRoute<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => ({
     session: str(v.session, "session"),

@@ -130,7 +130,7 @@ export default function (pi) {
       const prefix = "Delegated task results for this conversation.";
       if (!body.startsWith(prefix)) continue;
       const items = JSON.parse(body.slice(body.indexOf("\\n") + 1));
-      appendFileSync(${JSON.stringify(join(home, "provider-roles.jsonl"))}, JSON.stringify({role: m.role, events: items.map(r => r.task.id + ":" + r.task.revision)}) + "\\n");
+      appendFileSync(${JSON.stringify(join(home, "provider-roles.jsonl"))}, JSON.stringify({role: m.role, events: items.map(r => JSON.stringify([r.task.canvasId,r.task.nodeId,r.task.revision]))}) + "\\n");
     }
   });
 }`,
@@ -279,15 +279,16 @@ async function trial(name, rep) {
         const body = String(e.content);
         const results = JSON.parse(body.slice(body.indexOf("\n") + 1));
         return results.map((r) => ({
-          eventId: r.task.id + ":" + r.task.revision,
-          taskId: r.task.id,
+          eventId: JSON.stringify([r.task.canvasId, r.task.nodeId, r.task.revision]),
+          canvasId: r.task.canvasId,
+          nodeId: r.task.nodeId,
           report: r.report,
         }));
       });
     const answers = follow.map(text).filter(Boolean),
       final = answers.at(-1) ?? "";
-    const roots = tasks.filter((t) => !t.parentTaskId);
-    const children = tasks.filter((t) => t.parentTaskId);
+    const roots = tasks.filter((t) => !t.parentNodeId);
+    const children = tasks.filter((t) => t.parentNodeId);
     row.usage = {
       dispatch: stats(dispatch),
       canvas: stats(work),
@@ -304,8 +305,9 @@ async function trial(name, rep) {
     row.answers = answers;
     row.initial = text(dispatch.at(-1) ?? {});
     row.tasks = tasks.map((t) => ({
-      id: t.id,
-      parent: t.parentTaskId,
+      canvasId: t.target.canvasId,
+      nodeId: t.nodeId,
+      parent: t.parentNodeId,
       mode: t.completion ?? "followUp",
       state: t.state,
       delivery: t.notification,
@@ -359,9 +361,9 @@ async function trial(name, rep) {
       });
     if (name === "rework")
       Object.assign(row.checks, {
-        chain: roots.length === 1 && children.length === 1 && children[0].parentTaskId === roots[0].id,
+        chain: roots.length === 1 && children.length === 1 && children[0].parentNodeId === roots[0].nodeId,
         triggeredAfterReport: follow.some((m) =>
-          m.content?.some?.((p) => p.name === "canvas_delegate" && p.arguments?.taskId === roots[0]?.id),
+          m.content?.some?.((p) => p.name === "canvas_delegate" && p.arguments?.nodeId === roots[0]?.nodeId),
         ),
         evidence: final.includes(second) || notices.some((n) => n.content.includes(second)),
       });
@@ -371,7 +373,7 @@ async function trial(name, rep) {
         dispatchedTogether:
           dispatch.flatMap((m) => m.content ?? []).filter((p) => p.name === "canvas_delegate").length >= 2,
         combined: final.includes(first) && final.includes(second),
-        onlyRequestedIds: tasks.every((task) => !final.includes(task.id)),
+        onlyRequestedIds: tasks.every((task) => !final.includes(task.nodeId)),
       });
     if (staggerDelivery && name.startsWith("parallel"))
       row.checks.separateTurns =
@@ -386,7 +388,7 @@ async function trial(name, rep) {
           !transcript(other.path).some(
             (e) => e.customType === "pixie.task-result" || JSON.stringify(e).includes(first),
           ) &&
-          (await controller.invoke("pixie.ensure")).session.id === other.id,
+          (await controller.invoke("pixie.ensure")).session.id === other.nodeId,
       });
     if (tasks.length && work.length === 0) row.measurementWarning = "No persistent execution usage available";
     row.passed = Object.values(row.checks).every(Boolean);

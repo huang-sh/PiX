@@ -690,12 +690,12 @@ test("Pixie delegations keep their original session when another local or remote
   runtime.emit({ type: "sessions", payload: { current } });
   await controller.pixie.tasks.reconcile();
   assert.equal(
-    controller.pixie.tasks.pending()?.id,
-    task.id,
+    controller.pixie.tasks.pending()?.requestId,
+    task.requestId,
     "background completion reaches the durable queue before view filtering",
   );
   assert.equal(controller.current, visible);
-  const { output } = (await controller.pixie.tasks.read(task.id, 1)) as {
+  const { output } = (await controller.pixie.tasks.read(task.requestId, 1)) as {
     output: { messages: Array<{ text: string }>; hasEarlier: boolean };
   };
   assert.deepEqual(

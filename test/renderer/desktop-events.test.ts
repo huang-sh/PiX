@@ -13,7 +13,7 @@ import { useSessionStore } from "../../src/renderer/stores/session";
 import { useWorkspaceStore } from "../../src/renderer/stores/workspace";
 
 const destination: DelegationDestination = {
-  taskId: "task-1",
+  nodeId: "turn:one",
   canvasId: "B",
   projectId: "project-1",
   sessionPath: "/repo/session.jsonl",

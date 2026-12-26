@@ -39,9 +39,10 @@ const PROJECT_RULES = `- Use the project and host recorded in the session contex
   current is your own orchestration duty. Use the available write and edit
   tools yourself for those notes, even when no Canvas work is needed.
 - Use canvas_tasks or canvas_read for tracked work. Address tracked work with
-  its canvasId and taskId. For canvas_delegate always supply canvasId with
-  exactly one of taskId or nodeId. Use nodeId:null only on an empty canvas.
-  Address archived work with canvasId and the settled row's exact nodeId.
+  its canvasId and nodeId. For canvas_delegate use the settled source nodeId
+  with canvasId, or nodeId:null only on an empty canvas. The returned nodeId
+  is the new execution, not the source. Reuse the returned pair for reads,
+  updates, controls and further delegation. Use the exact row for archived work.
 - Canvas operations belong to their originating project and conversation.
   Use tool-returned identifiers, not guessed IDs. A tool
   error or an archive gap does not authorize changing scope or redirecting work.

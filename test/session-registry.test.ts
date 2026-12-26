@@ -525,6 +525,25 @@ function registeredCanvasTools(t: TestContext) {
     },
   };
 }
+function saveLegacyReceipt(file: string, requestId: string, nodeId: string) {
+  const entries = readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const entry = entries.find(
+    (row) =>
+      row.message?.toolName === "canvas_delegate" &&
+      !row.message.isError &&
+      JSON.parse(row.message.content[0].text).nodeId === nodeId,
+  );
+  assert.ok(entry);
+  const receipt = JSON.parse(entry.message.content[0].text);
+  entry.message.content[0].text = JSON.stringify({
+    canvasId: receipt.canvasId,
+    task: { id: requestId, taskId: requestId, canvasId: receipt.canvasId },
+  });
+  writeFileSync(file, entries.map((row) => JSON.stringify(row)).join("\n") + "\n");
+}
 for (const scenario of [
   "before first recovery",
   "after recovery and restart",
@@ -541,12 +560,13 @@ for (const scenario of [
     const work = { text: "Original work", acceptance: "Report", provider: "faux", modelId: "faux-1" };
     faux.setResponses([fauxAssistantMessage("Original answer")]);
     const {
-      task: { taskId },
+      task: { nodeId },
     } = await tool("canvas_delegate", { ...work, canvasId: B.canvasId, nodeId: null });
     const runtime = fixture.controller.registry.entry(B.session.path)!.runtime!;
     await until(() => !runtime.busy);
     await fixture.controller.pixie.tasks.reconcile();
-    const root = fixture.controller.pixie.tasks.get(taskId);
+    const root = fixture.controller.pixie.tasks.findNode({ canvasId: B.canvasId, nodeId })!;
+    const requestId = root.requestId;
     assert.equal(root.state, "settled");
     const copy = (await fixture.controller.invoke(
       "agent.control",
@@ -563,7 +583,8 @@ for (const scenario of [
     await fixture.controller.closeAll();
     const source = root.source.sessionFile!;
     const old = JSON.parse(readFileSync(journal, "utf8"));
-    old.tasks = old.tasks.filter((row: { id: string }) => row.id === taskId);
+    old.tasks = old.tasks.filter((row: { requestId: string }) => row.requestId === requestId);
+    saveLegacyReceipt(source, requestId, nodeId);
     if (scenario !== "with a persisted ID") delete old.tasks[0].target.canvasId;
     if (scenario === "without a delegation receipt") {
       const lines = readFileSync(source, "utf8").trim().split("\n");
@@ -577,8 +598,8 @@ for (const scenario of [
     const recover = scenario.startsWith("after ");
     if (recover) {
       await fixture.restart(source);
-      const address = { canvasId: B.canvasId, taskId };
-      const current = () => fixture.controller.pixie.tasks.get(taskId);
+      const address = { canvasId: B.canvasId, nodeId };
+      const current = () => fixture.controller.pixie.tasks.get(requestId);
       const before = [journal, A.session.path, B.session.path].map((path) => readFileSync(path, "utf8"));
       if (scenario === "after a no-op update alone") {
         const updated = await tool("canvas_update_task", { ...address, purpose: root.purpose });
@@ -621,7 +642,7 @@ for (const scenario of [
       assert.equal(row.canvasId, undefined);
       assert.match(row.error, /unavailable|unverified|cannot locate/i);
       assert.equal(row.target, undefined);
-      assert.equal(fixture.controller.pixie.tasks.destination(taskId, root.source.sessionId), undefined);
+      assert.equal(fixture.controller.pixie.tasks.destination(requestId, root.source.sessionId), undefined);
     } else assert.equal(row.canvasId, B.canvasId);
     for (const [action, extra] of Object.entries({
       tasks: {},
@@ -632,10 +653,10 @@ for (const scenario of [
       stop: {},
       delegate: { ...work, text: "wrong" },
     })) {
-      await tool("canvas_" + action, { canvasId: copy.canvasId, taskId, ...extra }, /canvas|unverified|unavailable/i);
+      await tool("canvas_" + action, { canvasId: copy.canvasId, nodeId, ...extra }, /canvas|unverified|unavailable/i);
       assert.deepEqual(state(), before, action);
     }
-    await tool("canvas_read", { canvasId: B.canvasId, taskId }, /canvas|unverified|unavailable/i);
+    await tool("canvas_read", { canvasId: B.canvasId, nodeId }, /canvas|unverified|unavailable/i);
     const tasks = fixture.controller.pixie.tasks;
     assert.equal(
       await tasks.archivedCanvasId(root.target.project, root.source.sessionId, B.session.path, root.nodeId!),
@@ -660,6 +681,62 @@ for (const scenario of [
 }
 
 test(
+  "registered Canvas tools distinguish two live forks and replay the original receipt without another run",
+  { timeout: 60000 },
+  async (t) => {
+    const { controller, tool, faux, journal } = registeredCanvasTools(t);
+    const { canvasId, session } = await tool("canvas_new_session", { sessionName: "Parallel" });
+    const work = { canvasId, provider: "faux", modelId: "faux-1", acceptance: "Return evidence" };
+    faux.setResponses([fauxAssistantMessage("Root ready")]);
+    const root = await tool("canvas_delegate", { ...work, nodeId: null, text: "Root" });
+    const runtime = controller.registry.entry(session.path)!.runtime!;
+    await until(() => !runtime.busy);
+    await controller.pixie.tasks.reconcile();
+    faux.setResponses(
+      Array.from({ length: 2 }, () => async (_ctx, options) => {
+        await new Promise<void>((resolve) =>
+          options?.signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return fauxAssistantMessage("", { stopReason: "aborted" });
+      }),
+    );
+    const fork = async (text: string) => {
+      const args = { ...work, branch: true, nodeId: root.nodeId, text };
+      const result = await tool("canvas_delegate", args);
+      assert.equal(result.task.state, "running");
+      assert.equal(result.task.parentNodeId, root.nodeId);
+      const address = { canvasId, nodeId: result.nodeId };
+      assert.equal((await tool("canvas_read", address)).task.instruction, text);
+      return address;
+    };
+    const left = await fork("Left"),
+      right = await fork("Right");
+    assert.equal(new Set([root.nodeId, left.nodeId, right.nodeId]).size, 3);
+    const before = readFileSync(journal);
+    const replay = await tool("canvas_delegate", { ...work, branch: true, nodeId: root.nodeId, text: "Left" });
+    assert.equal(replay.duplicate, true);
+    assert.equal(replay.nodeId, left.nodeId);
+    assert.deepEqual(readFileSync(journal), before);
+    const runs = () => runtime.snapshot().graph!.runs.filter((r) => r.status === "running");
+    assert.deepEqual(new Set(runs().map((r) => r.requestNodeId)), new Set([left.nodeId, right.nodeId]));
+    await tool("canvas_stop", { canvasId, nodeId: root.nodeId }, /ended/);
+    assert.deepEqual(readFileSync(journal), before);
+    await tool("canvas_steer", { ...left, text: "Left only" });
+    assert.equal(runs().find((r) => r.requestNodeId === left.nodeId)?.runtime?.queuedMessages?.[0]?.text, "Left only");
+    assert.ok(!runs().find((r) => r.requestNodeId === right.nodeId)?.runtime?.queuedMessages?.length);
+    await tool("canvas_stop", left);
+    assert.deepEqual(
+      runs().map((r) => r.requestNodeId),
+      [right.nodeId],
+    );
+    await tool("canvas_stop", right);
+    await until(() => !runtime.busy);
+    assert.equal((await tool("canvas_tasks")).total, 3);
+    t.diagnostic(JSON.stringify({ root: root.nodeId, left, right, replay: replay.nodeId, executions: 3 }));
+  },
+);
+
+test(
   "registered Canvas tools keep A visible while B runs, resumes, forks and recovers from a path-only journal",
   { timeout: 90000 },
   async (t) => {
@@ -680,24 +757,43 @@ test(
     const work = { text: "Test root", acceptance: "Report", provider: "faux", modelId: "faux-1" };
     async function dispatch(args: object) {
       faux.setResponses([fauxAssistantMessage("Verified")]);
-      const { task } = await tool("canvas_delegate", { ...work, canvasId, ...args });
+      const receipt = await tool("canvas_delegate", { ...work, canvasId, ...args });
+      const { task } = receipt;
       assert.equal(task.canvasId, canvasId);
-      assert.equal(task.taskId, task.id);
+      assert.equal(receipt.nodeId, task.nodeId);
+      assert.match(task.nodeId, /^turn:/);
+      assert.notEqual(task.nodeId, task.parentNodeId);
+      assert.ok(!("id" in task) && !("taskId" in task) && !("parentTaskId" in task));
+      t.diagnostic(JSON.stringify({ request: { ...work, canvasId, ...args }, receipt }));
+      const address = { canvasId, nodeId: receipt.nodeId };
+      assert.equal((await tool("canvas_tasks", address)).nodeId, address.nodeId);
+      assert.equal((await tool("canvas_read", address)).task.nodeId, address.nodeId);
+      assert.doesNotMatch(
+        JSON.stringify(receipt),
+        /"(id|taskId|requestId|parentTaskId|parentRequestId|branchId|runId)":/,
+      );
       const entry = controller.registry.entry(B.session.path)!;
       await until(() => !entry.runtime!.busy);
       await controller.pixie.tasks.reconcile();
-      const saved = controller.pixie.tasks.get(task.id);
+      const saved = controller.pixie.tasks.findNode(address)!;
       assert.equal(saved.state, "settled", saved.error);
       assert.ok(saved.nodeId);
       unchanged();
       return saved;
     }
     const root = await dispatch({ nodeId: null });
-    const taskId = root.id;
+    const rootNode = root.nodeId!;
+    const taskId = root.requestId;
+    const address = { canvasId, nodeId: rootNode };
+    const read = await tool("canvas_read", address);
+    assert.equal(read.nodeId, rootNode);
+    assert.equal(read.task.nodeId, rootNode);
+    assert.match(JSON.stringify(read.output), /Verified/);
     const before = readFileSync(journal, "utf8");
     const graph = readFileSync(B.session.path, "utf8");
     for (const args of [
       { taskId },
+      { canvasId, taskId },
       { canvasId },
       { canvasId, taskId, nodeId: root.nodeId },
       { canvasId, taskId, nodeId: null },
@@ -718,17 +814,20 @@ test(
       steer: { text: "wrong" },
       follow_up: { text: "wrong" },
       stop: {},
-    }))
-      await tool("canvas_" + name, { canvasId: A.canvasId, taskId, ...extra }, /does not belong/);
+    })) {
+      await tool("canvas_" + name, { canvasId: A.canvasId, nodeId: rootNode, ...extra }, /canvas|node|delegation/i);
+      await tool("canvas_" + name, { ...address, taskId, ...extra }, /taskId/);
+      await tool("canvas_" + name, { canvasId, taskId, ...extra }, /taskId/);
+    }
     assert.equal(readFileSync(journal, "utf8"), before);
     assert.equal(readFileSync(B.session.path, "utf8"), graph);
     unchanged();
-    const continued = await dispatch({ taskId, text: "Continue B" });
+    const continued = await dispatch({ nodeId: rootNode, text: "Continue B" });
     assert.equal(continued.parentNodeId, root.nodeId);
-    const forked = await dispatch({ taskId: continued.id, text: "Verify B", branch: true });
+    const forked = await dispatch({ nodeId: continued.nodeId, text: "Verify B", branch: true });
     assert.equal(forked.parentNodeId, continued.nodeId);
     assert.notEqual(forked.branchId, continued.branchId);
-    assert.equal((await tool("canvas_read", { canvasId, taskId })).task.canvasId, canvasId);
+    assert.equal((await tool("canvas_read", { canvasId, nodeId: rootNode })).task.canvasId, canvasId);
     let started = false;
     faux.setResponses([
       async (_ctx, options) => {
@@ -739,16 +838,21 @@ test(
         return fauxAssistantMessage("", { stopReason: "aborted" });
       },
     ]);
-    const running = await tool("canvas_delegate", { ...work, canvasId, taskId: forked.id, text: "Working" });
-    const active = { canvasId, taskId: running.task.id };
+    const running = await tool("canvas_delegate", { ...work, canvasId, nodeId: forked.nodeId, text: "Working" });
+    const active = { canvasId, nodeId: running.nodeId };
+    assert.match(active.nodeId, /^turn:/);
+    assert.notEqual(active.nodeId, forked.nodeId);
+    assert.equal((await tool("canvas_tasks", active)).nodeId, active.nodeId);
+    assert.equal((await tool("canvas_read", active)).task.nodeId, active.nodeId);
     const graphRuntime = controller.registry.entry(B.session.path)!.runtime!;
     await until(
       () => started && !!graphRuntime.snapshot().graph?.runs.some((run) => run.status === "running" && run.nodeId),
     );
     const nodeId = graphRuntime.snapshot().graph!.runs.find((run) => run.status === "running")!.nodeId;
+    assert.equal(nodeId, active.nodeId);
     await tool("canvas_delegate", { ...work, ...active }, /settle/);
     await tool("canvas_steer", { canvasId, nodeId: "turn:missing", text: "wrong" }, /not running/);
-    await tool("canvas_stop", { ...active, canvasId: A.canvasId }, /does not belong/);
+    await tool("canvas_stop", { ...active, canvasId: A.canvasId }, /canvas|running|node/i);
     assert.equal((await tool("canvas_update_task", { ...active, purpose: "Controlled B" })).purpose, "Controlled B");
     assert.equal((await tool("canvas_follow_up", { ...active, text: "More evidence" })).task.canvasId, canvasId);
     assert.equal((await tool("canvas_steer", { canvasId, nodeId, text: "Change course" })).canvasId, canvasId);
@@ -757,19 +861,22 @@ test(
       "Change course",
       "More evidence",
     ]);
-    await tool("canvas_stop", active);
+    const stopped = await tool("canvas_stop", active);
+    assert.equal(stopped.nodeId, active.nodeId);
     await until(() => !graphRuntime.busy);
+    assert.equal((await tool("canvas_read", active)).task.nodeId, active.nodeId);
     unchanged();
     const conversation = root.source.sessionFile!;
     await controller.closeAll();
     const old = JSON.parse(readFileSync(journal, "utf8"));
-    for (const task of old.tasks) if (task.id === taskId) delete task.target.canvasId;
+    saveLegacyReceipt(conversation, root.requestId, rootNode);
+    for (const task of old.tasks) if (task.requestId === root.requestId) delete task.target.canvasId;
     writeFileSync(journal, JSON.stringify(old));
     controller = await fixture.restart(conversation);
     const listing = await tool("canvas_tasks");
-    assert.equal(listing.tasks.find((task: { id: string }) => task.id === taskId).canvasId, canvasId);
+    assert.equal(listing.tasks.find((task: { nodeId: string }) => task.nodeId === rootNode).canvasId, canvasId);
     assert.equal((await tool("canvas_inspect")).canvasId, A.canvasId);
-    assert.equal((await tool("canvas_tasks", { canvasId, taskId })).canvasId, canvasId);
+    assert.equal((await tool("canvas_tasks", { canvasId, nodeId: rootNode })).canvasId, canvasId);
     assert.equal(controller.registry.entry(A.session.path), undefined, "cold inspection must not open a runtime");
     assert.equal(controller.registry.entry(B.session.path), undefined);
     const cold = readFileSync(B.session.path, "utf8");
@@ -797,11 +904,11 @@ test(
         .at(-1)
         ?.text.includes(JSON.stringify({ canvasId, nodeId: root.nodeId })),
     );
-    const restored = await dispatch({ taskId, text: "Resume legacy task after restart" });
+    const restored = await dispatch({ nodeId: rootNode, text: "Resume legacy task after restart" });
     assert.equal(restored.parentNodeId, root.nodeId);
     const fromMemory = await dispatch({ nodeId: continued.nodeId, branch: true, text: "Review archived node" });
     assert.equal(fromMemory.parentNodeId, continued.nodeId);
-    assert.equal(fromMemory.parentTaskId, undefined);
+    assert.equal(controller.pixie.tasks.ancestors(fromMemory.requestId)[0]?.nodeId, continued.nodeId);
     assert.equal((await tool("canvas_open_session", { canvasId })).canvasId, canvasId);
     assert.equal((await tool("canvas_inspect")).canvasId, canvasId);
     assert.equal((await tool("canvas_open_session", { canvasId: A.canvasId })).canvasId, A.canvasId);

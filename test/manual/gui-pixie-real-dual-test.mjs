@@ -176,14 +176,14 @@ try {
       const tasks = readJournal();
       const child = tasks.find(
         (task) =>
-          tasks.some((other) => other.id === task.parentTaskId) &&
+          tasks.some((other) => other.nodeId === task.parentNodeId) &&
           task.notification === "delivered" &&
-          task.id !== guiPhase.task.id,
+          task.nodeId !== guiPhase.task.nodeId,
       );
       return child
         ? {
             count: tasks.length,
-            childParent: tasks.find((task) => task.id === child.parentTaskId)?.purpose === guiPhase.task.purpose,
+            childParent: tasks.find((task) => task.nodeId === child.parentNodeId)?.purpose === guiPhase.task.purpose,
           }
         : undefined;
     },

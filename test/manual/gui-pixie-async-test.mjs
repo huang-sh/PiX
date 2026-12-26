@@ -90,10 +90,10 @@ export default pi => {
     if (input.startsWith('Delegated task results for this conversation.')) {
       const [event] = JSON.parse(input.slice(input.indexOf('\\n') + 1));
       const state = tool ? JSON.parse(text(tool)) : null;
-      if (!state) return call('canvas_read', { canvasId:event.task.canvasId,taskId: event.task.id });
+      if (!state) return call('canvas_read', { canvasId:event.task.canvasId,nodeId: event.task.nodeId });
       if (state.output && (!state.task.purpose.includes('legacy') || !state.task.source.text.includes('GUI_ASYNC'))) throw new Error('Original intent was lost');
       if (state.output && JSON.stringify(state.output).includes('GUI_CANVAS_QUEUE')) throw new Error('Task output included a different turn');
-      if (state.task?.instruction?.startsWith('GUI_WORK') && state.output) return call('canvas_delegate', { canvasId:event.task.canvasId,taskId: event.task.id, text: 'GUI_VERIFY: independently read report.txt and verify its contents',
+      if (state.task?.instruction?.startsWith('GUI_WORK') && state.output) return call('canvas_delegate', { canvasId:event.task.canvasId,nodeId: event.task.nodeId, text: 'GUI_VERIFY: independently read report.txt and verify its contents',
         purpose: 'Verify legacy client compatibility evidence', acceptance: 'Read report.txt and confirm legacy-client-compatible',
         branch: true, provider: 'faux', modelId: 'gui-async'
       });
@@ -273,7 +273,7 @@ try {
   await cdp.evaluate(`(async () => {
     const session = ${pinia}._s.get('session');
     const graph = session.current.graph;
-    const run = graph.runs.find(run => run.requestId === ${JSON.stringify(original.id)});
+    const run = graph.runs.find(run => run.requestNodeId === ${JSON.stringify(original.nodeId)});
     await session.control({ action: 'followUp', graphId: graph.id, branchId: run.branchId, runId: run.runId,
       text: 'GUI_CANVAS_QUEUE: add an unrelated canvas follow-up' });
   })()`);
@@ -288,7 +288,7 @@ try {
   await until(() =>
     cdp.evaluate(`(() => {
     const row = document.querySelector('[data-pixie-task]');
-    return row?.checkVisibility() && row.getAttribute('data-pixie-task') === ${JSON.stringify(original.id)}
+    return row?.checkVisibility() && row.getAttribute('data-pixie-task') === ${JSON.stringify(original.nodeId)}
       && row.getAttribute('data-task-state') === 'running';
   })()`),
   );
@@ -334,7 +334,7 @@ try {
     tasks = journal();
   assert.equal(tasks.length, 2);
   assert.ok(tasks.every((t) => t.state === "settled" && t.notification === "delivered"));
-  assert.equal(tasks[1].parentTaskId, tasks[0].id);
+  assert.equal(tasks[1].parentNodeId, tasks[0].nodeId);
   assert.equal(tasks[1].target.session, original.target.session);
   assert.equal(tasks[1].target.canvasId, original.target.canvasId);
   assert.notEqual(tasks[1].branchId, tasks[0].branchId);
@@ -374,13 +374,13 @@ try {
     const list = document.querySelector('#pixie-chat-panel [data-pixie-tasks]');
     const rows = Array.from(list?.querySelectorAll('[data-pixie-task]') ?? []);
     return list?.checkVisibility() && rows.length === 1
-      && rows[0].getAttribute('data-pixie-task') === ${JSON.stringify(latest.id)}
+      && rows[0].getAttribute('data-pixie-task') === ${JSON.stringify(latest.nodeId)}
       && rows[0].getAttribute('data-task-state') === 'completed'
       && !document.querySelector('#navigator-panel')?.checkVisibility();
   })()`),
   );
   result.checks.taskListShowsTheCanvasOnceAndExcludesManualCanvas = true;
-  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
+  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.nodeId)}]`);
   await until(
     async () =>
       (await state()).current === latest.target.session &&
@@ -396,7 +396,7 @@ try {
   result.checks.retainsExactTaskAcrossQueuedCanvasTurn = true;
   // Follow the receipts between two nodes of the reopened graph.
   for (const task of tasks) {
-    const selector = `[data-pixie-delegation="${task.id}"]`;
+    const selector = `[data-pixie-delegation="${task.nodeId}"]`;
     await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" })`);
     assert.equal(
       await cdp.evaluate(
@@ -450,10 +450,10 @@ try {
   });
   await until(() =>
     cdp.evaluate(`Array.from(document.querySelectorAll('[data-pixie-task]'))
-    .some(row => row.getAttribute('data-pixie-task') === ${JSON.stringify(latest.id)})`),
+    .some(row => row.getAttribute('data-pixie-task') === ${JSON.stringify(latest.nodeId)})`),
   );
   await until(() => previewIs(false));
-  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
+  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.nodeId)}]`);
   await until(() => previewIs(true));
   result.checks.taskListFollowsPixieConversation = true;
   result.checks.historySwitchRestoresConversation = true;
@@ -485,9 +485,9 @@ try {
     const context = await pixieContext();
     return context.project === otherProjectId && context.conversation === original.source.sessionId && context.warning;
   });
-  const verification = tasks.find((task) => task.parentTaskId === original.id);
+  const verification = tasks.find((task) => task.parentNodeId === original.nodeId);
   assert.ok(verification?.nodeId, "the verification task has a non-root destination");
-  await cdp.click(`[data-pixie-task=${JSON.stringify(verification.id)}]`);
+  await cdp.click(`[data-pixie-task=${JSON.stringify(verification.nodeId)}]`);
   await until(async () => {
     const context = await pixieContext();
     return (

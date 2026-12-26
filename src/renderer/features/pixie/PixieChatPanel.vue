@@ -104,21 +104,24 @@ const processMessages = computed(() => {
   return result;
 });
 
+function destinationKey({ projectId, canvasId, nodeId }: DelegationDestination) {
+  return JSON.stringify([projectId, canvasId, nodeId]);
+}
 function destinations(turn: Turn) {
   const unique = new Map<string, DelegationDestination>();
-  for (const { delegation } of turn.process) if (delegation) unique.set(delegation.taskId, delegation);
+  for (const { delegation } of turn.process) if (delegation) unique.set(destinationKey(delegation), delegation);
   return [...unique.values()];
 }
 
 function canvasName(destination: DelegationDestination) {
-  const { projectId, sessionPath } = destination;
+  const { projectId, canvasId } = destination;
   const group = session.projects.find((project) => project.id === projectId);
-  const current = session.activeProjectId === projectId && session.current?.session.path === sessionPath;
+  const current = session.activeProjectId === projectId && session.current?.session.id === canvasId;
   const row = current
     ? session.current!.session
-    : (session.activeProjectId === projectId && session.sessions.find((row) => row.path === sessionPath)) ||
-      group?.sessions.find((row) => row.path === sessionPath);
-  const id = (row?.id || sessionPath.split(/[\\/]/).pop() || sessionPath).replace(/\.jsonl$/, "").slice(-8);
+    : (session.activeProjectId === projectId && session.sessions.find((row) => row.id === canvasId)) ||
+      group?.sessions.find((row) => row.id === canvasId);
+  const id = canvasId.slice(-8);
   return row?.name || row?.firstMessage?.split("\n")[0] || t("pixie.canvasId", { id });
 }
 
@@ -487,14 +490,15 @@ watch(
           <template #after-turn="{ turn }">
             <ActionHint
               v-for="destination in destinations(turn)"
-              :key="destination.taskId"
+              :key="destinationKey(destination)"
               :label="t('pixie.openDelegation', { canvas: canvasName(destination), task: destination.purpose })"
               ><Button
                 variant="ghost"
                 size="sm"
                 type="button"
                 class="delegation-link"
-                :data-pixie-delegation="destination.taskId"
+                :data-pixie-delegation="destination.nodeId"
+                :data-canvas-id="destination.canvasId"
                 @click="emit('openDelegation', destination)"
               >
                 <GitBranch data-icon="inline-start" aria-hidden="true" />

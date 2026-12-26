@@ -211,7 +211,7 @@ export async function testSemanticMemory({
       sourceChat: observed.session.path,
       related: item.related,
       newRoot,
-      tasks: own.map((t) => ({ id: t.id, session: t.target.session, branch: t.branchId })),
+      tasks: own.map((t) => ({ nodeId: t.nodeId, session: t.target.session, branch: t.branchId })),
       toolErrors: observed.entries
         .filter(
           (e) => e.message?.role === "toolResult" && e.message.toolName?.startsWith("canvas_") && e.message.isError,
@@ -251,14 +251,14 @@ export async function testSessionIdFollowup({ fixture, ask, journal, until, stat
   assert.equal(task.target.session, path);
   assert.equal(task.parentNodeId, nodeId);
   const second = await ask(
-    "继续刚才派出的那项任务，用刚才的 canvasId 和 taskId 让代理只读核对 launch.json 的启动超时，完成后汇报。",
+    "继续刚才派出的那项任务，用刚才的 canvasId 和 nodeId 让代理只读核对 launch.json 的启动超时，完成后汇报。",
   );
   const [, followUp] = dispatches(second.snapshot);
   assert.equal(followUp?.arguments.canvasId, canvasId);
-  assert.equal(followUp?.arguments.taskId, task.id);
+  assert.equal(followUp?.arguments.nodeId, task.nodeId);
   const child = await settle(1);
   assert.equal(journal().length, 2);
-  assert.equal(child.parentTaskId, task.id);
+  assert.equal(child.parentNodeId, task.nodeId);
   assert.equal(child.target.session, path);
   assert.equal(child.parentNodeId, task.nodeId);
   const snapshot = (await state()).snapshot;
@@ -267,7 +267,7 @@ export async function testSessionIdFollowup({ fixture, ask, journal, until, stat
   );
   assert.match(JSON.stringify(reports), /fixture-base/);
   assert.match(JSON.stringify(reports), /45/);
-  const selector = `[data-pixie-delegation="${task.id}"]`;
+  const selector = `[data-pixie-delegation="${task.nodeId}"]`;
   await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" })`);
   await cdp.click(selector);
   await until(async () => {
@@ -379,7 +379,7 @@ export async function testArchiveFollowup({ fixture, interleaved, ask, journal, 
   assert.equal(followup.purpose, routed.purpose ?? routed.text);
   if (await cdp.evaluate("document.querySelector('[data-pixie-tasks]')?.checkVisibility()"))
     await cdp.click('[data-action="pixie-tasks"]');
-  const selector = `[data-pixie-delegation="${followup.id}"]`;
+  const selector = `[data-pixie-delegation="${followup.nodeId}"]`;
   await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" })`);
   const label = await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).title`);
   assert.ok(label.includes(followup.purpose));

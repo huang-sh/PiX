@@ -50,14 +50,8 @@ export function useDesktopEvents(deps: {
       )
         return;
       const current = session.current;
-      const run = current?.graph?.runs.find((run) => run.requestId === destination.taskId);
-      const nodeId = destination.nodeId ?? (run?.requestNodeId !== undefined ? run.requestNodeId : run?.nodeId);
-      const target =
-        nodeId && current?.projection.nodes.some((node) => node.id === nodeId)
-          ? nodeId
-          : run?.status === "running" && run.pending
-            ? `pending:${run.runId}`
-            : undefined;
+      const { nodeId } = destination;
+      const target = current?.projection.nodes.some((node) => node.id === nodeId) ? nodeId : undefined;
       if (pixie.visible) {
         if (!layout.chatCollapsed) void layout.setCollapsed("chat", true);
         layout.setPixiePreviewOpen(true);

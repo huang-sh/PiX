@@ -112,8 +112,8 @@ test("documented delegation examples validate against the actual Canvas schema",
   const entry = readFileSync(join(root, "SKILL.md"), "utf8");
   const examples = [...entry.matchAll(/^```json\n([\s\S]*?)\n```/gm)].map((match) => JSON.parse(match[1]!));
   assert.ok(examples.some((example) => example.arguments.canvasId && example.arguments.nodeId === null));
-  assert.ok(examples.some((example) => example.arguments.taskId && example.arguments.branch));
-  const verification = examples.find((example) => example.arguments.taskId && example.arguments.branch);
+  assert.ok(examples.some((example) => example.arguments.nodeId && example.arguments.branch));
+  const verification = examples.find((example) => example.arguments.nodeId && example.arguments.branch);
   assert.match(verification.arguments.text, /principle-prove-it-works\/SKILL\.md/);
   for (const example of examples) {
     const tool = CANVAS_TOOLS.find((tool) => tool.name === example.name);
@@ -129,7 +129,7 @@ test("documented delegation examples validate against the actual Canvas schema",
         name: delegate.name,
         arguments: {
           canvasId: "c",
-          taskId: "existing-task",
+          nodeId: "turn:existing",
           text: "Review comments",
           acceptance: "Report findings",
           subagent_type: "comment-sicko",

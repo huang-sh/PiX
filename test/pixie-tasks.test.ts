@@ -51,11 +51,11 @@ const command = {
   purpose: "Restore login while preserving old clients",
   acceptance: "Login and compatibility tests pass",
 };
-function continuation(taskId: string, text = command.text) {
-  const { nodeId: _, ...work } = command;
-  return { ...work, taskId, text };
+function continuation(nodeId: string, text = command.text) {
+  return { ...command, nodeId, text };
 }
 function snapshot(requestId = "", status: "running" | "idle" | "interrupted" = "running", runId = "run-1") {
+  const execution = requestId ? "execution-" + requestId : "user";
   const entries = [
     {
       type: "message",
@@ -64,10 +64,21 @@ function snapshot(requestId = "", status: "running" | "idle" | "interrupted" = "
       timestamp: "2026-11-05",
       message: { role: "user", content: command.text },
     },
+    ...(requestId
+      ? [
+          {
+            type: "message",
+            id: execution,
+            parentId: "user",
+            timestamp: "2026-11-05",
+            message: { role: "user", content: command.text },
+          },
+        ]
+      : []),
     {
       type: "message",
       id: "answer",
-      parentId: "user",
+      parentId: execution,
       timestamp: "2026-11-05",
       message: { role: "assistant", content: "Compatibility test failed; work is incomplete." },
     },
@@ -80,7 +91,7 @@ function snapshot(requestId = "", status: "running" | "idle" | "interrupted" = "
     graph: {
       id: target.session,
       revision: 1,
-      runs: requestId ? [{ requestId, runId, branchId: "main", nodeId: "turn:user", status }] : [],
+      runs: requestId ? [{ requestId, runId, branchId: "main", nodeId: "turn:" + execution, status }] : [],
     },
   } as unknown as SessionSnapshot;
 }
@@ -177,9 +188,9 @@ test("delegation labels reach the graph request, survive journal reload, and dis
   assert.equal(taskSummary(task).label, labeled.label);
   assert.equal((await f.journal.delegate(labeled, source, target)).duplicate, true);
   assert.equal(f.calls.length, 1);
-  assert.equal(new PixieTasks(f.file).get(task.id).label, labeled.label);
+  assert.equal(new PixieTasks(f.file).get(task.requestId).label, labeled.label);
   const changed = await f.journal.delegate({ ...command, label: "Custom review" }, source, target);
-  assert.notEqual(changed.task.id, task.id);
+  assert.notEqual(changed.task.requestId, task.requestId);
   assert.equal(f.calls.length, 2);
 });
 
@@ -197,7 +208,7 @@ test("delegation prepares a writable target while status reconciliation remains 
   await f.journal.reconcile();
   assert.equal(opens, 1, "polling must not reopen or lock a cold target");
   const retried = await f.journal.delegate(command, source, target);
-  assert.equal(retried.task.id, task.id);
+  assert.equal(retried.task.requestId, task.requestId);
   assert.equal(opens, 1, "a duplicate must not reopen or submit its target");
 });
 
@@ -293,9 +304,9 @@ test("dedicated session creation followed by target delegation retries without r
   assert.ok(restored.ownsCanvas(source.sessionId, projectId(project), target.session));
   assert.ok(!restored.ownsCanvas("other-conversation", projectId(project), target.session));
   const root = canvasCommand({ ...command, nodeId: null });
-  const receipt = (await runtime["canvasCommand"](root)) as { next: string; task: { id: string } };
+  const receipt = (await runtime["canvasCommand"](root)) as { next: string; nodeId: string };
   assert.match(receipt.next, /completion report will arrive automatically/);
-  assert.equal(f.journal.get(receipt.task.id).state, "running");
+  assert.equal(f.journal.findNode({ canvasId: command.canvasId, nodeId: receipt.nodeId })!.state, "running");
   assert.deepEqual(events, [
     {
       type: "pixie",
@@ -304,11 +315,10 @@ test("dedicated session creation followed by target delegation retries without r
         payload: {
           conversationId: source.sessionId,
           destination: {
-            taskId: receipt.task.id,
             canvasId: command.canvasId,
             projectId: projectId(project),
             sessionPath: target.session,
-            nodeId: "turn:user",
+            nodeId: receipt.nodeId,
             purpose: command.purpose,
           },
         },
@@ -386,7 +396,7 @@ async function legacyDelegation(t: TestContext) {
     toolName: "canvas_delegate",
     toolCallId: "dispatch",
     isError: false,
-    content: [{ type: "text", text: JSON.stringify({ task: { id: task.id } }) }],
+    content: [{ type: "text", text: JSON.stringify({ task: { id: task.requestId } }) }],
   };
   const args = { sessionId: command.canvasId, nodeId: command.nodeId };
   const transcript = (sections: object, input: object, receipt: object, callId = "dispatch") => {
@@ -439,28 +449,34 @@ test("legacy recovery needs an exact successful delegation from the owning conve
     [
       scope,
       args,
-      { ...result, content: [{ type: "text", text: JSON.stringify({ task: { id: task.id, canvasId: "another" } }) }] },
+      {
+        ...result,
+        content: [{ type: "text", text: JSON.stringify({ task: { id: task.requestId, canvasId: "another" } }) }],
+      },
     ],
     [
       scope,
       args,
-      { ...result, content: [{ type: "text", text: JSON.stringify({ task: { id: task.id }, duplicate: true }) }] },
+      {
+        ...result,
+        content: [{ type: "text", text: JSON.stringify({ task: { id: task.requestId }, duplicate: true }) }],
+      },
     ],
     [scope, { canvasId: command.canvasId, nodeId: command.nodeId }, result],
   ] as const) {
     transcript(sections, input, receipt, callId);
     const { restored, run, writes } = start();
     await assert.rejects(
-      run({ action: "updateTask", taskId: task.id, canvasId: command.canvasId, purpose: task.purpose }),
+      run({ action: "updateTask", nodeId: task.nodeId!, canvasId: command.canvasId, purpose: task.purpose }),
       /unavailable/,
     );
     await restored.restoreCanvasIds();
     restored.observe(project, snapshot(task.requestId, "idle"));
     await restored.reconcile();
     assert.equal(restored.rows(source.sessionId)[0]?.destination, undefined);
-    assert.equal(restored.get(task.id).target.canvasId, undefined);
+    assert.equal(restored.get(task.requestId).target.canvasId, undefined);
     assert.equal(restored.ready().length, 0);
-    await assert.rejects(restored.read(task.id), /unavailable/);
+    await assert.rejects(restored.read(task.requestId), /unavailable/);
     assert.equal(writes(), 0);
     assert.equal(readFileSync(f.file, "utf8"), journal);
   }
@@ -476,35 +492,35 @@ test("legacy recovery needs an exact successful delegation from the owning conve
   const original = readFileSync(sessionFile, "utf8");
   const { run, restored, writes } = start();
   await assert.rejects(
-    run({ action: "updateTask", taskId: task.id, canvasId: "other", purpose: "wrong" }),
-    /does not belong/,
+    run({ action: "updateTask", nodeId: task.nodeId!, canvasId: "other", purpose: "wrong" }),
+    /unavailable/,
   );
   assert.equal(writes(), 0);
-  assert.equal(restored.get(task.id).target.canvasId, undefined);
+  assert.equal(restored.get(task.requestId).target.canvasId, undefined);
   assert.equal(readFileSync(f.file, "utf8"), journal);
-  await run({ action: "tasks", taskId: task.id, canvasId: command.canvasId });
+  await run({ action: "tasks", nodeId: task.nodeId!, canvasId: command.canvasId });
   assert.equal(JSON.parse(readFileSync(f.file, "utf8")).tasks[0].target.canvasId, command.canvasId);
   assert.equal(readFileSync(sessionFile, "utf8"), original);
-  assert.equal(open().get(task.id).target.canvasId, command.canvasId);
+  assert.equal(open().get(task.requestId).target.canvasId, command.canvasId);
 });
 
 for (const first of ["no-op", "change", "read", "snapshot", "status", "detail", "list"] as const) {
   test(`legacy binding commits once before returning from ${first}`, async (t) => {
     const { f, task, open, start } = await legacyDelegation(t);
     const { run, restored, writes } = start();
-    const address = { canvasId: command.canvasId, taskId: task.id };
+    const address = { canvasId: command.canvasId, nodeId: task.nodeId! };
     if (first === "list") await run({ action: "tasks" });
     else if (first === "detail") await run({ action: "tasks", ...address });
     else if (first === "read" || first === "snapshot" || first === "status") {
-      if (first === "snapshot") f.current = snapshot(task.id, "idle");
+      if (first === "snapshot") f.current = snapshot(task.requestId, "idle");
       if (first === "status") f.host.requestStatus = () => async (requestId) => ({ requestId, status: "settled" });
       await run({ action: "read", ...address });
-      if (first !== "read") assert.equal(restored.get(task.id).state, "settled");
+      if (first !== "read") assert.equal(restored.get(task.requestId).state, "settled");
     } else await run({ action: "updateTask", ...address, purpose: first === "change" ? "Changed" : task.purpose });
-    const current = restored.get(task.id);
+    const current = restored.get(task.requestId);
     assert.equal(current.target.canvasId, address.canvasId);
     assert.equal(current.revision, task.revision + Number(first === "change"));
-    assert.equal(open().get(task.id).target.canvasId, address.canvasId, "binding missing from disk");
+    assert.equal(open().get(task.requestId).target.canvasId, address.canvasId, "binding missing from disk");
     assert.equal(writes(), 1);
     const committed = readFileSync(f.file, "utf8");
     await run({ action: "read", ...address });
@@ -520,14 +536,14 @@ for (const first of ["no-op", "change", "read", "snapshot", "status", "detail", 
 test("legacy binding is not published by rejected delegation or control", async (t) => {
   const { f, task, journal, start } = await legacyDelegation(t);
   const { run, restored, writes } = start();
-  const initial = restored.get(task.id);
-  const address = { canvasId: command.canvasId, taskId: task.id };
-  await assert.rejects(run(continuation(task.id)), /settle/);
-  assert.deepEqual(restored.get(task.id), initial);
-  f.current = snapshot(task.id, "idle");
+  const initial = restored.get(task.requestId);
+  const address = { canvasId: command.canvasId, nodeId: task.nodeId! };
+  await assert.rejects(run(continuation(task.nodeId!)), /settle/);
+  assert.deepEqual(restored.get(task.requestId), initial);
+  f.current = snapshot(task.requestId, "idle");
   for (const action of ["stop", "steer", "followUp"] as const) {
     await assert.rejects(run({ action, ...address, ...(action === "stop" ? {} : { text: "do not send" }) }), /ended/);
-    assert.deepEqual(restored.get(task.id), initial);
+    assert.deepEqual(restored.get(task.requestId), initial);
   }
   assert.equal(writes(), 0);
   assert.equal(readFileSync(f.file, "utf8"), journal);
@@ -542,25 +558,25 @@ for (const operation of ["control", "delegate"] as const) {
     const { f, start, task, open } = await legacyDelegation(t);
     const dispatch =
       operation === "control"
-        ? { action: "followUp" as const, canvasId: command.canvasId, taskId: task.id, text: "One follow-up" }
-        : continuation(task.id, "Continue");
+        ? { action: "followUp" as const, canvasId: command.canvasId, nodeId: task.nodeId!, text: "One follow-up" }
+        : continuation(task.nodeId!, "Continue");
     if (operation === "delegate") {
       const old = JSON.parse(readFileSync(f.file, "utf8"));
       old.tasks[0].state = "settled";
       writeFileSync(f.file, JSON.stringify(old));
-      f.current = snapshot(task.id, "idle");
+      f.current = snapshot(task.requestId, "idle");
     }
     const first = start();
     await first.run(dispatch);
     assert.equal(first.writes(), 2);
-    assert.equal(open().get(task.id).target.canvasId, command.canvasId);
+    assert.equal(open().get(task.requestId).target.canvasId, command.canvasId);
     assert.equal(f.calls.length, 2);
     const old = JSON.parse(readFileSync(f.file, "utf8"));
     delete old.tasks[0].target.canvasId;
     writeFileSync(f.file, JSON.stringify(old));
     const replay = start();
     await replay.run(dispatch);
-    assert.equal(open().get(task.id).target.canvasId, command.canvasId);
+    assert.equal(open().get(task.requestId).target.canvasId, command.canvasId);
     await replay.run(dispatch);
     assert.equal(replay.writes(), 1);
     assert.equal(f.calls.length, 2);
@@ -570,21 +586,21 @@ for (const operation of ["control", "delegate"] as const) {
 test("legacy binding survives a failed journal write only after a successful retry", async (t) => {
   const { f, start, task, open } = await legacyDelegation(t);
   const { run, restored } = start();
-  const initial = restored.get(task.id);
-  const address = { canvasId: command.canvasId, taskId: task.id };
+  const initial = restored.get(task.requestId);
+  const address = { canvasId: command.canvasId, nodeId: task.nodeId! };
   renameSync(f.file, f.file + ".backup");
   mkdirSync(f.file);
   for (const purpose of ["changed", task.purpose]) {
     await assert.rejects(run({ action: "updateTask", ...address, purpose }), {
       code: process.platform === "win32" ? "EPERM" : "EISDIR",
     });
-    assert.deepEqual(restored.get(task.id), initial);
+    assert.deepEqual(restored.get(task.requestId), initial);
   }
   rmSync(f.file, { recursive: true });
   renameSync(f.file + ".backup", f.file);
   await run({ action: "updateTask", ...address, purpose: task.purpose });
-  assert.equal(open().get(task.id).target.canvasId, address.canvasId);
-  assert.equal(restored.get(task.id).revision, task.revision);
+  assert.equal(open().get(task.requestId).target.canvasId, address.canvasId);
+  assert.equal(restored.get(task.requestId).revision, task.revision);
 });
 
 test("task targets cannot cross projects, hosts or Pixie conversations even with matching IDs", async (t) => {
@@ -605,7 +621,7 @@ test("task targets cannot cross projects, hosts or Pixie conversations even with
     runtime.selectProject(other, { memory: async () => "" });
     runtime.turnProject = runtime["project"];
     runtime.source = { ...source, sessionId };
-    const owner = { canvasId: command.canvasId, taskId: task.id };
+    const owner = { canvasId: command.canvasId, nodeId: task.nodeId! };
     for (const input of [
       { action: "read" },
       { action: "updateTask", taskState: "cancelled" },
@@ -635,17 +651,19 @@ test("only a user turn publishes a delegation for the visible canvas", async (t)
   runtime["taskJournal"] = f.journal;
   runtime.selectProject(project, { memory: async () => "" });
   runtime.turnProject = runtime["project"];
-  f.journal.observe(project, snapshot(task.id, "idle"));
+  f.journal.observe(project, snapshot(task.requestId, "idle"));
   const continuation = {
     action: "delegate" as const,
     canvasId: command.canvasId,
-    taskId: task.id,
+    nodeId: task.nodeId!,
     text: "Check the new evidence",
     acceptance: command.acceptance,
   };
-  await runtime["canvasCommand"](continuation, followUpState([f.journal.get(task.id)], ""));
+  const original = f.current;
+  await runtime["canvasCommand"](continuation, followUpState([f.journal.get(task.requestId)], ""));
   assert.equal(events.length, 0);
   runtime["source"] = source;
+  f.current = original;
   await runtime["canvasCommand"]({ ...continuation, text: "User asks for another check" });
   assert.equal(events.length, 1);
   const event = events[0];
@@ -688,21 +706,20 @@ test("Pixie invalidates only the owning task list after each durable public tran
   const { task: other } = await journal.delegate(command, otherSource, target);
   const [row] = journal.rows(source.sessionId);
   assert.deepEqual(row?.destination, {
-    taskId: task.id,
     canvasId: command.canvasId,
     projectId: projectId(project),
     sessionPath: target.session,
-    nodeId: "turn:user",
+    nodeId: task.nodeId,
     purpose: command.purpose,
   });
   assert.deepEqual(
-    journal.rows(otherSource.sessionId).map((task) => task.id),
-    [other.id],
+    journal.rows(otherSource.sessionId).map((task) => task.nodeId),
+    [other.nodeId],
   );
   assert.deepEqual(journal.rows("absent"), []);
   assert.deepEqual(
-    journal.rows().map((task) => task.id),
-    [other.id, task.id],
+    journal.rows().map((task) => task.nodeId),
+    [other.nodeId, task.nodeId],
   );
   assert.ok(
     journal.rows().every((task) => !Object.hasOwn(task, "destination")),
@@ -783,8 +800,8 @@ test("explicit independent verification forks from the tracked result and keeps 
     const result = (await runtime["canvasCommand"](
       canvasCommand({ action: "delegate", text, acceptance: "evidence", ...extra }),
       completed && followUpState([completed], "/pixie/origin.jsonl"),
-    )) as { task: { id: string } };
-    return runtime.tasks.get(result.task.id);
+    )) as { canvasId: string; nodeId: string };
+    return runtime.tasks.findNode(result)!;
   }
   async function createAndAsk(text: string) {
     runtime["source"] = { ...source, id: text, text };
@@ -801,7 +818,7 @@ test("explicit independent verification forks from the tracked result and keeps 
   // The question about who selected the model was answered directly in chat.
   const review = await ask(
     "独立复核",
-    { canvasId: architecture.target.canvasId, taskId: architecture.id, branch: true },
+    { canvasId: architecture.target.canvasId, nodeId: architecture.nodeId!, branch: true },
     architecture,
   );
   const [reviewTarget, admission] = control.mock.calls.at(-1)!.arguments;
@@ -809,7 +826,7 @@ test("explicit independent verification forks from the tracked result and keeps 
   assert.equal(admission.action, "promptAt");
   assert.equal(admission.nodeId, architecture.nodeId);
   assert.equal(admission.forceFork, true);
-  assert.equal(review.parentTaskId, architecture.id);
+  assert.equal(review.parentNodeId, architecture.nodeId);
   assert.equal(review.source.sessionId, architecture.source.sessionId);
   assert.equal(taskSummary(review).completion, "followUp");
   reload();
@@ -817,30 +834,38 @@ test("explicit independent verification forks from the tracked result and keeps 
   assert.equal(runtime.tasks.list().length, 2);
   const settings = await ask("为啥默认是这个模型？哪里设置的？", {
     canvasId: architecture.target.canvasId,
-    taskId: architecture.id,
+    nodeId: architecture.nodeId!,
   });
-  assert.equal(settings.parentTaskId, architecture.id);
   assert.equal(settings.parentNodeId, architecture.nodeId);
   assert.notEqual(settings.parentNodeId, review.nodeId);
   assert.equal(
-    (await ask(settings.source.text, { canvasId: architecture.target.canvasId, taskId: architecture.id })).id,
-    settings.id,
+    (await ask(settings.source.text, { canvasId: architecture.target.canvasId, nodeId: architecture.nodeId! }))
+      .requestId,
+    settings.requestId,
   );
-  await ask("复核补充", { canvasId: review.target.canvasId, taskId: review.id }, runtime.tasks.get(review.id));
-  const history = await ask("何时设置的默认模型是这个？", { canvasId: settings.target.canvasId, taskId: settings.id });
-  assert.equal(history.parentTaskId, settings.id);
+  await ask(
+    "复核补充",
+    { canvasId: review.target.canvasId, nodeId: review.nodeId! },
+    runtime.tasks.get(review.requestId),
+  );
+  const history = await ask("何时设置的默认模型是这个？", {
+    canvasId: settings.target.canvasId,
+    nodeId: settings.nodeId!,
+  });
   assert.equal(history.parentNodeId, settings.nodeId);
   assert.equal(history.target.session, architecture.target.session);
   assert.equal(sessions.size, 1);
 
-  const report = taskResult(runtime.tasks.get(review.id), { text: "The actual behavior failed its acceptance check." });
-  assert.equal(report.task.parentTaskId, architecture.id);
+  const report = taskResult(runtime.tasks.get(review.requestId), {
+    text: "The actual behavior failed its acceptance check.",
+  });
+  assert.equal(report.task.parentNodeId, architecture.nodeId);
   assert.equal(report.task.canvasId, review.target.canvasId);
-  assert.equal(report.task.nodeId, runtime.tasks.get(review.id).nodeId);
+  assert.equal(report.task.nodeId, runtime.tasks.get(review.requestId).nodeId);
   const repair = await ask(
     "修复核验发现的问题",
-    { canvasId: report.task.canvasId, taskId: report.task.parentTaskId },
-    runtime.tasks.get(review.id),
+    { canvasId: report.task.canvasId, nodeId: report.task.parentNodeId },
+    runtime.tasks.get(review.requestId),
   );
   assert.equal(repair.parentNodeId, architecture.nodeId);
   const repairAdmission = control.mock.calls.at(-1)!.arguments[1];
@@ -849,10 +874,9 @@ test("explicit independent verification forks from the tracked result and keeps 
 
   const recheck = await ask(
     "重新运行验收",
-    { canvasId: repair.target.canvasId, taskId: repair.id, branch: true },
+    { canvasId: repair.target.canvasId, nodeId: repair.nodeId!, branch: true },
     repair,
   );
-  assert.equal(recheck.parentTaskId, repair.id);
   assert.equal(recheck.parentNodeId, repair.nodeId);
   assert.equal(recheck.target.session, architecture.target.session);
   assert.equal(recheck.source.sessionId, architecture.source.sessionId);
@@ -864,8 +888,8 @@ test("explicit independent verification forks from the tracked result and keeps 
   assert.equal(unrelated.parentNodeId, null);
   assert.notEqual(unrelated.target.session, architecture.target.session);
   assert.equal(
-    (await ask(unrelated.source.text, { canvasId: unrelated.target.canvasId, nodeId: null })).id,
-    unrelated.id,
+    (await ask(unrelated.source.text, { canvasId: unrelated.target.canvasId, nodeId: null })).requestId,
+    unrelated.requestId,
   );
   assert.equal(sessions.size, 2);
 });
@@ -897,8 +921,11 @@ test("omitting purpose dispatches the instructions once and preserves the receip
     `${work.text}\n\nRequired deliverables and checks:\n${work.acceptance}`,
   );
   const restored = new PixieTasks(f.file);
-  assert.equal(restored.destination(task.id, source.sessionId)?.purpose, work.text);
-  assert.equal((await restored.delegate({ ...work, purpose: work.text }, source, target)).task.id, task.id);
+  assert.equal(restored.destination(task.requestId, source.sessionId)?.purpose, work.text);
+  assert.equal(
+    (await restored.delegate({ ...work, purpose: work.text }, source, target)).task.requestId,
+    task.requestId,
+  );
   assert.equal(f.calls.length, 1);
 });
 
@@ -908,7 +935,7 @@ test("a notification-only dispatch can enable automatic follow-up without starti
   const change = canvasCommand({
     action: "updateTask",
     canvasId: command.canvasId,
-    taskId: task.id,
+    nodeId: task.nodeId!,
     completion: "followUp",
   });
   const updated = f.journal.update(change);
@@ -918,7 +945,7 @@ test("a notification-only dispatch can enable automatic follow-up without starti
   const reopened = new PixieTasks(f.file);
   reopened.addHost(f.host);
   reopened.observe(project, snapshot(task.requestId, "idle"));
-  assert.equal(reopened.pending()?.id, task.id);
+  assert.equal(reopened.pending()?.requestId, task.requestId);
   assert.equal(taskSummary(reopened.pending()!).completion, "followUp");
 });
 
@@ -927,16 +954,16 @@ test("delegation persists its purpose before admission, returns while running, a
   const { task } = await f.journal.delegate(command, source, target);
   assert.equal(task.state, "running");
   assert.equal(f.journal.pending(), undefined);
-  const restored = new PixieTasks(f.file).get(task.id);
+  const restored = new PixieTasks(f.file).get(task.requestId);
   assert.equal(restored.source.text, source.text);
   assert.equal(restored.acceptance, command.acceptance);
   f.current = snapshot(task.requestId, "idle");
   f.journal.observe(project, f.current);
   const event = f.journal.pending()!;
-  assert.equal(event.id, task.id);
-  assert.equal((await f.journal.read(task.id)).task.purpose, command.purpose);
+  assert.equal(event.requestId, task.requestId);
+  assert.equal((await f.journal.read(task.requestId)).task.purpose, command.purpose);
   assert.equal(taskResult(event, null).acceptance, command.acceptance);
-  f.journal.delivery(task.id, event.revision, "delivered");
+  f.journal.delivery(task.requestId, event.revision, "delivered");
   f.journal.observe(project, f.current);
   assert.equal(f.journal.pending(), undefined);
   assert.equal(new PixieTasks(f.file).pending(), undefined);
@@ -946,43 +973,43 @@ test("interrupted review resumes with stable identity and cannot duplicate child
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
   f.journal.observe(project, snapshot(task.requestId, "idle"));
-  f.journal.delivery(task.id, task.revision, "delivering");
+  f.journal.delivery(task.requestId, task.revision, "delivering");
   const restarted = new PixieTasks(f.file);
   restarted.addHost(f.host);
-  assert.equal(restarted.pending()?.id, task.id);
-  const eventSource = { ...source, id: `task:${task.id}:1` };
+  assert.equal(restarted.pending()?.requestId, task.requestId);
+  const eventSource = { ...source, id: `task:${task.requestId}:1` };
   const child = await restarted.delegate(
-    continuation(task.id, "Repair failed compatibility test"),
+    continuation(task.nodeId!, "Repair failed compatibility test"),
     eventSource,
     target,
   );
   const retried = new PixieTasks(f.file);
   retried.addHost(f.host);
   const duplicate = await retried.delegate(
-    continuation(task.id, "Repair failed compatibility test"),
+    continuation(task.nodeId!, "Repair failed compatibility test"),
     eventSource,
     target,
   );
-  assert.equal(duplicate.task.id, child.task.id);
+  assert.equal(duplicate.task.requestId, child.task.requestId);
   assert.equal(duplicate.duplicate, true);
   const reordered = {
     acceptance: command.acceptance,
     purpose: command.purpose,
     text: "Repair failed compatibility test",
-    taskId: task.id,
+    nodeId: task.nodeId!,
     action: "delegate" as const,
     canvasId: command.canvasId,
   };
   assert.equal(
-    (await retried.delegate(reordered, { ...eventSource, id: "replayed-review" }, target)).task.id,
-    child.task.id,
+    (await retried.delegate(reordered, { ...eventSource, id: "replayed-review" }, target)).task.requestId,
+    child.task.requestId,
   );
   await retried.control(
-    { action: "followUp", canvasId: command.canvasId, taskId: child.task.id, text: "Report evidence" },
+    { action: "followUp", canvasId: command.canvasId, nodeId: child.task.nodeId!, text: "Report evidence" },
     eventSource,
   );
   await retried.control(
-    { action: "followUp", canvasId: command.canvasId, taskId: child.task.id, text: "Report evidence" },
+    { action: "followUp", canvasId: command.canvasId, nodeId: child.task.nodeId!, text: "Report evidence" },
     eventSource,
   );
   assert.equal(f.calls.length, 3); // original, child, one follow-up
@@ -1014,7 +1041,7 @@ test("a failing task review backs off independently without blocking other compl
   t.mock.method(runtime as any, "runFollowUp", async (_text: string, events: string[]) => {
     const id = "task:" + events[0];
     attempts.push(id);
-    if (id === `task:${first.id}:1` && fail) throw new Error("First task review failed");
+    if (id === `task:${first.requestId}:1` && fail) throw new Error("First task review failed");
     recordDelivery(events);
   });
   await runtime["checkTasks"]();
@@ -1025,9 +1052,9 @@ test("a failing task review backs off independently without blocking other compl
     runtime[guard] = false;
   }
   await Promise.all([runtime["checkTasks"](), runtime["checkTasks"]()]);
-  assert.equal(f.journal.get(first.id).notification, "pending");
-  assert.equal(f.journal.get(second.id).notification, "delivered");
-  assert.deepEqual(attempts, [`task:${first.id}:1`, `task:${second.id}:1`]);
+  assert.equal(f.journal.get(first.requestId).notification, "pending");
+  assert.equal(f.journal.get(second.requestId).notification, "delivered");
+  assert.deepEqual(attempts, [`task:${first.requestId}:1`, `task:${second.requestId}:1`]);
   now += 59_999;
   await runtime["checkTasks"]();
   assert.equal(attempts.length, 2, "the failed task must respect its retry delay");
@@ -1037,18 +1064,28 @@ test("a failing task review backs off independently without blocking other compl
   const third = (await f.journal.delegate(command, { ...source, id: "third-request" }, target)).task;
   f.journal.observe(project, snapshot(third.requestId, "idle"));
   await runtime["checkTasks"]();
-  assert.equal(f.journal.get(third.id).notification, "delivered", "repeated failures cannot block new completions");
+  assert.equal(
+    f.journal.get(third.requestId).notification,
+    "delivered",
+    "repeated failures cannot block new completions",
+  );
   fail = false;
   // The second consecutive failure doubled the retry delay to 120s.
   now += 120_000;
   await runtime["checkTasks"]();
-  assert.equal(f.journal.get(first.id).notification, "delivered");
-  assert.equal(f.journal.get(first.id).retryAt, undefined);
+  assert.equal(f.journal.get(first.requestId).notification, "delivered");
+  assert.equal(f.journal.get(first.requestId).retryAt, undefined);
   assert.equal(new PixieTasks(f.file).pending(), undefined, "successful retries must not replay after restart");
   assert.equal(f.journal.pending(), undefined);
   assert.deepEqual(
     attempts,
-    [`task:${first.id}:1`, `task:${second.id}:1`, `task:${first.id}:1`, `task:${third.id}:1`, `task:${first.id}:1`],
+    [
+      `task:${first.requestId}:1`,
+      `task:${second.requestId}:1`,
+      `task:${first.requestId}:1`,
+      `task:${third.requestId}:1`,
+      `task:${first.requestId}:1`,
+    ],
     "retries preserve the event identity for deduplication",
   );
 });
@@ -1099,7 +1136,7 @@ test("a repeatedly failing review backs off and reports each cause once", async 
   await runtime["checkTasks"]();
   assert.equal(notices.length, 2, "a changed cause is a new error");
   assert.match(notices[1]!, /quota exceeded/);
-  assert.equal(f.journal.get(task.id).retryAt, now + 60_000, "the new cause restarts from the base delay");
+  assert.equal(f.journal.get(task.requestId).retryAt, now + 60_000, "the new cause restarts from the base delay");
 });
 
 test("review failures persist their streak so a restart resumes the backoff", async (t) => {
@@ -1130,13 +1167,13 @@ test("review failures persist their streak so a restart resumes the backoff", as
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   await makeRuntime()["checkTasks"]();
-  assert.equal(f.journal.get(task.id).attempts, 1);
-  assert.equal(f.journal.get(task.id).retryAt, now + 60_000);
+  assert.equal(f.journal.get(task.requestId).attempts, 1);
+  assert.equal(f.journal.get(task.requestId).retryAt, now + 60_000);
   now += 60_000;
   // A restart must not reset the streak to a one-minute retry.
   await makeRuntime()["checkTasks"]();
-  assert.equal(f.journal.get(task.id).attempts, 2);
-  assert.equal(f.journal.get(task.id).retryAt, now + 120_000);
+  assert.equal(f.journal.get(task.requestId).attempts, 2);
+  assert.equal(f.journal.get(task.requestId).retryAt, now + 120_000);
   assert.equal(JSON.parse(readFileSync(f.file, "utf8")).version, 1, "the journal version is unchanged");
 });
 
@@ -1176,12 +1213,12 @@ test("an authentication failure pauses reviews until a later model turn succeeds
   await runtime["checkTasks"]();
   assert.equal(attempts.length, 1, "a paused review never re-enters the retry loop");
   assert.equal(notices.length, 1, "the pause is reported once");
-  assert.match(f.journal.get(task.id).blockedReason!, /invalid_grant/);
+  assert.match(f.journal.get(task.requestId).blockedReason!, /invalid_grant/);
   assert.equal(f.journal.pending(), undefined);
   // Any finished model turn — a chat reply or another task's review — resumes.
   f.journal.unblockAll();
   const resumed = f.journal.pending();
-  assert.equal(resumed!.id, task.id);
+  assert.equal(resumed!.requestId, task.requestId);
   assert.ok(resumed!.retryAt! <= Date.now());
 });
 
@@ -1201,11 +1238,11 @@ test("a persisted completion receipt closes a recovered journal entry without a 
     else process.env.PIX_HOME = previous;
   });
   saveSourceConversation();
-  recordDelivery([`${task.id}:1`]);
+  recordDelivery([`${task.requestId}:1`]);
   runtime["taskJournal"] = new PixieTasks(f.file);
   const call = t.mock.method(runtime as any, "runFollowUp", async () => {});
   await runtime["checkTasks"]();
-  assert.equal(runtime.tasks.get(task.id).notification, "delivered");
+  assert.equal(runtime.tasks.get(task.requestId).notification, "delivered");
   assert.equal(call.mock.callCount(), 0);
 });
 
@@ -1241,8 +1278,8 @@ for (const recovery of [
       if (recovery !== "after a current running state") {
         f.current = snapshot();
         await f.journal.reconcile();
-        f.journal.delivery(task.id, task.revision, "delivered");
-        recordDelivery([`${task.id}:1`]);
+        f.journal.delivery(task.requestId, task.revision, "delivered");
+        recordDelivery([`${task.requestId}:1`]);
         if (recovery === "after a legacy running state") f.journal.observe(project, snapshot(task.requestId));
         const saved = JSON.parse(readFileSync(f.file, "utf8"));
         delete saved.tasks[0].uncertainRevision;
@@ -1255,7 +1292,7 @@ for (const recovery of [
       let inspections = 0;
       f.host.snapshot = async () => (++inspections === 1 ? snapshot() : snapshot(task.requestId));
       await runtime["checkTasks"]();
-      assert.equal(runtime.tasks.get(task.id).state, "running");
+      assert.equal(runtime.tasks.get(task.requestId).state, "running");
       assert.deepEqual(reports, [], "a run recovered during the report read is still active");
     }
 
@@ -1263,9 +1300,9 @@ for (const recovery of [
     runtime.tasks.observe(project, f.current);
     await runtime["checkTasks"]();
     await runtime["checkTasks"]();
-    const event = recovery === "after a current running state" ? `${task.id}:1` : `${task.id}:1:final`;
+    const event = recovery === "after a current running state" ? `${task.requestId}:1` : `${task.requestId}:1:final`;
     assert.deepEqual(reports, [{ state: "settled", events: [event] }]);
-    assert.equal(new PixieTasks(f.file).get(task.id).notification, "delivered");
+    assert.equal(new PixieTasks(f.file).get(task.requestId).notification, "delivered");
   });
 
 test("a review in flight refuses chat turns", async (t) => {
@@ -1316,7 +1353,7 @@ test("a review in flight refuses chat turns", async (t) => {
   await assert.rejects(runtime.send({ text: "hello" }), /already answering/);
   finish();
   await review;
-  assert.equal(f.journal.get(task.id).notification, "delivered");
+  assert.equal(f.journal.get(task.requestId).notification, "delivered");
 });
 
 test("an unadopted completion worker is retired after delivering once", async (t) => {
@@ -1352,9 +1389,9 @@ test("an unadopted completion worker is retired after delivering once", async (t
   assert.equal(completionWorker.running, false);
   assert.equal(runtime["turns"].has(completionWorker), false);
   assert.equal([...runtime["sessionWorkers"].values()].includes(completionWorker), false);
-  assert.equal(f.journal.get(task.id).notification, "delivered");
+  assert.equal(f.journal.get(task.requestId).notification, "delivered");
   await runtime["checkTasks"]();
-  assert.equal(f.journal.get(task.id).notification, "delivered");
+  assert.equal(f.journal.get(task.requestId).notification, "delivered");
 });
 
 test("a failed cold completion initialization releases switching and removes its worker", async (t) => {
@@ -1406,7 +1443,7 @@ test("a failed cold completion initialization releases switching and removes its
   assert.equal(runtime["turns"].has(failedWorker), false);
   assert.equal([...runtime["sessionWorkers"].values()].includes(failedWorker), false);
   assert.equal(runtime["followUp"], undefined);
-  assert.equal(f.journal.get(task.id).notification, "pending");
+  assert.equal(f.journal.get(task.requestId).notification, "pending");
 });
 
 test("a paused review only resumes when its own provider succeeds", async (t) => {
@@ -1414,12 +1451,12 @@ test("a paused review only resumes when its own provider succeeds", async (t) =>
   const { task } = await f.journal.delegate(command, source, target);
   f.journal.observe(project, snapshot(task.requestId, "idle"));
   // A permanently rejected review provider pauses under its own name.
-  f.journal.block(task.id, task.revision, "403 unsupported_country_region_territory", "zai");
+  f.journal.block(task.requestId, task.revision, "403 unsupported_country_region_territory", "zai");
   assert.equal(f.journal.pending(), undefined);
   f.journal.unblockAll("openai");
   assert.equal(f.journal.pending(), undefined, "a working chat provider cannot resume it");
   f.journal.unblockAll("zai");
-  assert.equal(f.journal.pending()?.id, task.id, "its own provider's success resumes it");
+  assert.equal(f.journal.pending()?.requestId, task.requestId, "its own provider's success resumes it");
 });
 
 test("a chat turn unblocks only the reviews paused under its provider", async (t) => {
@@ -1433,7 +1470,7 @@ test("a chat turn unblocks only the reviews paused under its provider", async (t
     () => ({}),
   );
   runtime["taskJournal"] = f.journal;
-  f.journal.block(task.id, task.revision, "403 unsupported_country_region_territory", "zai");
+  f.journal.block(task.requestId, task.revision, "403 unsupported_country_region_territory", "zai");
   let provider = "openai";
   const answered = () =>
     ({ ...snapshot(), runtime: { available: true, model: { provider, id: "m" } } }) as unknown as SessionSnapshot;
@@ -1446,14 +1483,18 @@ test("a chat turn unblocks only the reviews paused under its provider", async (t
   });
   await runtime.send({ text: "hello" });
   assert.match(
-    f.journal.get(task.id).blockedReason!,
+    f.journal.get(task.requestId).blockedReason!,
     /unsupported_country/,
     "a hello on another provider keeps the rejected review paused",
   );
   provider = "zai";
   await runtime.send({ text: "hello again" });
-  assert.equal(f.journal.get(task.id).blockedReason, undefined, "a finished turn on the failing provider resumes it");
-  assert.equal(f.journal.pending()?.id, task.id);
+  assert.equal(
+    f.journal.get(task.requestId).blockedReason,
+    undefined,
+    "a finished turn on the failing provider resumes it",
+  );
+  assert.equal(f.journal.pending()?.requestId, task.requestId);
 });
 
 test(
@@ -1670,16 +1711,19 @@ test("task updates version pending context and cancellation suppresses stale fol
   const revised = f.journal.update({
     action: "updateTask",
     canvasId: command.canvasId,
-    taskId: task.id,
+    nodeId: task.nodeId!,
     purpose: "Investigate only; do not change files",
   });
-  f.journal.delivery(task.id, task.revision, "delivered");
+  f.journal.delivery(task.requestId, task.revision, "delivered");
   assert.equal(f.journal.pending()?.revision, revised.revision);
-  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: task.id, taskState: "cancelled" });
+  f.journal.update({ action: "updateTask", canvasId: command.canvasId, nodeId: task.nodeId!, taskState: "cancelled" });
   f.journal.observe(project, snapshot(task.requestId, "idle"));
   assert.equal(f.journal.pending(), undefined);
   await assert.rejects(
-    f.journal.control({ action: "followUp", canvasId: command.canvasId, taskId: task.id, text: "obsolete" }, source),
+    f.journal.control(
+      { action: "followUp", canvasId: command.canvasId, nodeId: task.nodeId!, text: "obsolete" },
+      source,
+    ),
     /cancelled/,
   );
 });
@@ -1698,13 +1742,13 @@ test("a failed steer or follow-up frees its receipt so an identical retry execut
   };
   await assert.rejects(
     f.journal.control(
-      { action: "followUp", canvasId: command.canvasId, taskId: task.id, text: "Queue the repair" },
+      { action: "followUp", canvasId: command.canvasId, nodeId: task.nodeId!, text: "Queue the repair" },
       source,
     ),
     /connection lost/,
   );
   const retry = await f.journal.control(
-    { action: "followUp", canvasId: command.canvasId, taskId: task.id, text: "Queue the repair" },
+    { action: "followUp", canvasId: command.canvasId, nodeId: task.nodeId!, text: "Queue the repair" },
     source,
   );
   assert.equal(retry.duplicate, undefined, "the identical retry must reach the host again");
@@ -1782,26 +1826,26 @@ test("review backoff survives restart and cannot delay an updated or cancelled t
   f.journal.observe(project, snapshot(task.requestId, "idle"));
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
-  f.journal.delivery(task.id, task.revision, "pending", now + 60_000);
+  f.journal.delivery(task.requestId, task.revision, "pending", now + 60_000);
   const restarted = new PixieTasks(f.file);
   assert.equal(restarted.pending(), undefined);
   now += 60_000;
-  assert.equal(restarted.pending()?.id, task.id);
-  restarted.delivery(task.id, task.revision, "delivering");
-  assert.equal(new PixieTasks(f.file).pending()?.id, task.id, "an interrupted retry remains recoverable");
-  restarted.delivery(task.id, task.revision, "pending", now + 60_000);
+  assert.equal(restarted.pending()?.requestId, task.requestId);
+  restarted.delivery(task.requestId, task.revision, "delivering");
+  assert.equal(new PixieTasks(f.file).pending()?.requestId, task.requestId, "an interrupted retry remains recoverable");
+  restarted.delivery(task.requestId, task.revision, "pending", now + 60_000);
   const revised = restarted.update({
     action: "updateTask",
     canvasId: command.canvasId,
-    taskId: task.id,
+    nodeId: task.nodeId!,
     purpose: "Review the corrected requirements",
   });
-  restarted.delivery(task.id, task.revision, "pending", now + 60_000);
+  restarted.delivery(task.requestId, task.revision, "pending", now + 60_000);
   assert.equal(restarted.pending()?.revision, revised.revision, "an old review cannot defer a new revision");
-  assert.equal(restarted.get(task.id).retryAt, undefined);
-  restarted.delivery(task.id, revised.revision, "pending", now + 60_000);
-  restarted.update({ action: "updateTask", canvasId: command.canvasId, taskId: task.id, taskState: "cancelled" });
-  restarted.delivery(task.id, revised.revision, "pending", now + 60_000);
+  assert.equal(restarted.get(task.requestId).retryAt, undefined);
+  restarted.delivery(task.requestId, revised.revision, "pending", now + 60_000);
+  restarted.update({ action: "updateTask", canvasId: command.canvasId, nodeId: task.nodeId!, taskState: "cancelled" });
+  restarted.delivery(task.requestId, revised.revision, "pending", now + 60_000);
   now += 60_000;
   assert.equal(new PixieTasks(f.file).pending(), undefined, "a cancelled task never resumes after its retry deadline");
 });
@@ -1809,44 +1853,49 @@ test("review backoff survives restart and cannot delay an updated or cancelled t
 test("cancelling a parent cancels pending child follow-ups and preserves updated ancestor context", async (t) => {
   const f = setup(t);
   const parent = (await f.journal.delegate(command, source, target)).task;
-  f.journal.observe(project, snapshot(parent.id, "idle"));
+  f.journal.observe(project, snapshot(parent.requestId, "idle"));
   const child = (
     await f.journal.delegate(
-      continuation(parent.id, "Check a separate concern"),
+      continuation(parent.nodeId!, "Check a separate concern"),
       { ...source, id: "child-source" },
       target,
     )
   ).task;
   f.journal.observe(project, snapshot(child.requestId, "idle"));
-  f.journal.delivery(child.id, child.revision, "pending", Date.now() + 60_000);
+  f.journal.delivery(child.requestId, child.revision, "pending", Date.now() + 60_000);
   f.journal.update({
     action: "updateTask",
     canvasId: command.canvasId,
-    taskId: parent.id,
+    nodeId: parent.nodeId!,
     purpose: "Requirements changed",
   });
-  assert.equal((await f.journal.read(child.id)).ancestors[0]!.purpose, "Requirements changed");
-  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: parent.id, taskState: "cancelled" });
+  assert.equal((await f.journal.read(child.requestId)).ancestors[0]!.purpose, "Requirements changed");
+  f.journal.update({
+    action: "updateTask",
+    canvasId: command.canvasId,
+    nodeId: parent.nodeId!,
+    taskState: "cancelled",
+  });
   f.journal.observe(project, snapshot(child.requestId, "idle"));
-  assert.equal(f.journal.get(child.id).state, "cancelled");
-  assert.equal(f.journal.get(child.id).retryAt, undefined);
+  assert.equal(f.journal.get(child.requestId).state, "cancelled");
+  assert.equal(f.journal.get(child.requestId).retryAt, undefined);
   assert.equal(f.journal.pending(), undefined);
-  await f.journal.control({ action: "stop", canvasId: command.canvasId, taskId: child.id }, source);
+  await f.journal.control({ action: "stop", canvasId: command.canvasId, nodeId: child.nodeId! }, source);
   assert.equal((f.calls.at(-1) as { action: string }).action, "branchAbort");
-  await assert.rejects(f.journal.delegate(continuation(child.id), source, target), /cancelled/);
+  await assert.rejects(f.journal.delegate(continuation(child.nodeId!), source, target), /cancelled/);
 });
 
 test("cancelling a delegation frees its admission key for a fresh identical dispatch", async (t) => {
   const f = setup(t);
   const first = (await f.journal.delegate(command, source, target)).task;
-  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: first.id, taskState: "cancelled" });
+  f.journal.update({ action: "updateTask", canvasId: command.canvasId, nodeId: first.nodeId!, taskState: "cancelled" });
   const second = await f.journal.delegate(command, source, target);
   assert.equal(second.duplicate, undefined, "dead intent must not swallow the same command");
-  assert.notEqual(second.task.id, first.id);
-  assert.equal(f.journal.get(first.id).state, "cancelled");
+  assert.notEqual(second.task.requestId, first.requestId);
+  assert.equal(f.journal.get(first.requestId).state, "cancelled");
   const third = await f.journal.delegate(command, source, target);
   assert.equal(third.duplicate, true, "live work with the same key still dedups");
-  assert.equal(third.task.id, second.task.id);
+  assert.equal(third.task.requestId, second.task.requestId);
 });
 
 test("a dangling parent reference ends the ancestor walk instead of stalling notifications", async (t) => {
@@ -1854,12 +1903,12 @@ test("a dangling parent reference ends the ancestor walk instead of stalling not
   const { task } = await f.journal.delegate(command, source, target);
   f.journal.observe(project, snapshot(task.requestId, "idle"));
   const saved = JSON.parse(readFileSync(f.file, "utf8"));
-  saved.tasks.at(-1).parentTaskId = "no-such-task";
+  saved.tasks.at(-1).parentNodeId = "turn:missing";
   writeFileSync(f.file, JSON.stringify(saved));
   const reloaded = new PixieTasks(f.file);
   reloaded.addHost(f.host);
-  assert.equal(reloaded.pending()?.id, task.id, "the completion is still delivered");
-  assert.deepEqual(reloaded.ancestors(task.id), []);
+  assert.equal(reloaded.pending()?.requestId, task.requestId, "the completion is still delivered");
+  assert.deepEqual(reloaded.ancestors(task.requestId), []);
 });
 
 test("load prunes terminal delegations past retention and caps receipts", async (t) => {
@@ -1867,9 +1916,10 @@ test("load prunes terminal delegations past retention and caps receipts", async 
   const canvas = { projectId: projectId(project), sessionPath: target.session };
   f.journal.addCanvas(source.sessionId, canvas);
   const parent = (await f.journal.delegate(command, { ...source, id: "parent" }, target)).task;
-  f.journal.observe(project, snapshot(parent.id, "idle"));
-  const child = (await f.journal.delegate(continuation(parent.id, "Child work"), { ...source, id: "child" }, target))
-    .task;
+  f.journal.observe(project, snapshot(parent.requestId, "idle"));
+  const child = (
+    await f.journal.delegate(continuation(parent.nodeId!, "Child work"), { ...source, id: "child" }, target)
+  ).task;
   const runner = (await f.journal.delegate({ ...command, text: "Still running" }, { ...source, id: "runner" }, target))
     .task;
   const dropped = (await f.journal.delegate({ ...command, text: "Dropped work" }, { ...source, id: "dropped" }, target))
@@ -1879,14 +1929,20 @@ test("load prunes terminal delegations past retention and caps receipts", async 
   ).task;
   // Distinct run ids keep each observation scoped to its own task; the shared
   // harness default would settle every live run in one shot.
-  for (const task of [child, parent]) f.journal.observe(project, snapshot(task.requestId, "idle", `run-${task.id}`));
-  f.journal.delivery(child.id, child.revision, "delivered");
-  f.journal.delivery(parent.id, parent.revision, "delivered");
+  for (const task of [child, parent])
+    f.journal.observe(project, snapshot(task.requestId, "idle", `run-${task.requestId}`));
+  f.journal.delivery(child.requestId, child.revision, "delivered");
+  f.journal.delivery(parent.requestId, parent.revision, "delivered");
   // A delivery can race a run restart; running work must never be pruned.
-  f.journal.observe(project, snapshot(runner.requestId, "running", `run-${runner.id}`));
-  f.journal.delivery(runner.id, runner.revision, "delivered");
-  f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: dropped.id, taskState: "cancelled" });
-  f.journal.observe(project, snapshot(waiting.requestId, "idle", `run-${waiting.id}`));
+  f.journal.observe(project, snapshot(runner.requestId, "running", `run-${runner.requestId}`));
+  f.journal.delivery(runner.requestId, runner.revision, "delivered");
+  f.journal.update({
+    action: "updateTask",
+    canvasId: command.canvasId,
+    nodeId: dropped.nodeId!,
+    taskState: "cancelled",
+  });
+  f.journal.observe(project, snapshot(waiting.requestId, "idle", `run-${waiting.requestId}`));
 
   const saved = JSON.parse(readFileSync(f.file, "utf8"));
   saved.tasks = saved.tasks.map((task: PixieTask) => ({
@@ -1923,8 +1979,8 @@ test("journals saved before this fix load unchanged and gain the streak on failu
   }
   writeFileSync(f.file, JSON.stringify(saved));
   const legacy = new PixieTasks(f.file);
-  assert.equal(legacy.pending()!.id, task.id);
-  assert.equal(legacy.failure(task.id, task.revision, "provider offline"), 1);
+  assert.equal(legacy.pending()!.requestId, task.requestId);
+  assert.equal(legacy.failure(task.requestId, task.revision, "provider offline"), 1);
   const reloaded = JSON.parse(readFileSync(f.file, "utf8"));
   assert.equal(reloaded.version, 1, "the journal version is unchanged");
   assert.equal(reloaded.tasks[0].attempts, 1, "the streak persists in the same version");
@@ -1935,11 +1991,11 @@ test("run replacement and lost admission are uncertain, never replayed as new wo
   const { task } = await f.journal.delegate(command, source, target);
   f.current = snapshot("someone-elses-request", "running", "new-run");
   await assert.rejects(
-    f.journal.control({ action: "stop", canvasId: command.canvasId, taskId: task.id }, source),
+    f.journal.control({ action: "stop", canvasId: command.canvasId, nodeId: task.nodeId! }, source),
     /ended/,
   );
   await f.journal.reconcile();
-  assert.equal(f.journal.get(task.id).state, "uncertain");
+  assert.equal(f.journal.get(task.requestId).state, "uncertain");
   const restored = new PixieTasks(f.file);
   restored.addHost(f.host);
   await restored.reconcile();
@@ -1975,7 +2031,7 @@ test("a journal write failure prevents execution but identical delegation retrie
   assert.equal(f.calls.length, 1);
   assert.equal((await f.journal.delegate(command, source, target)).duplicate, true);
   assert.equal(f.calls.length, 1);
-  assert.equal(new PixieTasks(f.file).get(task.id).state, "running");
+  assert.equal(new PixieTasks(f.file).get(task.requestId).state, "running");
 });
 
 test("a post-admission journal failure does not resubmit work or block other delegations", async (t) => {
@@ -1998,6 +2054,8 @@ test("a post-admission journal failure does not resubmit work or block other del
 
   const retry = await f.journal.delegate(command, source, target);
   assert.equal(retry.duplicate, true);
+  assert.ok(retry.task.nodeId);
+  assert.notEqual(retry.task.nodeId, command.nodeId);
   assert.equal(f.calls.length, 1);
   await f.journal.delegate({ ...command, text: "Another task" }, source, target);
   assert.equal(f.calls.length, 2);
@@ -2006,7 +2064,12 @@ test("a post-admission journal failure does not resubmit work or block other del
 test("a journal write failure before task control allows the identical control to retry once", async (t) => {
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
-  const input = { action: "followUp" as const, canvasId: command.canvasId, taskId: task.id, text: "Queue the repair" };
+  const input = {
+    action: "followUp" as const,
+    canvasId: command.canvasId,
+    nodeId: task.nodeId!,
+    text: "Queue the repair",
+  };
   const backup = f.file + ".backup";
   renameSync(f.file, backup);
   mkdirSync(f.file);
@@ -2023,9 +2086,9 @@ test("a journal write failure before task control allows the identical control t
 
 test("task schema works without a visible canvas and rejects ambiguous task targets", () => {
   assert.deepEqual(canvasCommand({ action: "tasks" }), { action: "tasks" });
-  assert.equal(canvasCommand({ action: "read", canvasId: command.canvasId, taskId: "a" }).taskId, "a");
+  assert.equal(canvasCommand({ action: "read", canvasId: command.canvasId, nodeId: "a" }).nodeId, "a");
   assert.throws(() => canvasCommand({ action: "delete", taskId: "a" }), /Unexpected argument/);
-  assert.throws(() => canvasCommand({ action: "updateTask", canvasId: "a" }), /taskId/);
+  assert.throws(() => canvasCommand({ action: "updateTask", canvasId: "a" }), /nodeId/);
   assert.throws(() => canvasCommand({ ...command, purpose: " " }), /empty/);
 });
 
@@ -2078,13 +2141,13 @@ test(
           if (!body.startsWith("Delegated task results for this conversation.") ||
               !body.includes("originating request's active workflow") ||
               !body.includes("poteto-mode") || !body.includes("active playbook") ||
-              !body.includes("Use canvasId and taskId to address work") ||
+              !body.includes("Use canvasId and nodeId to address work") ||
               !body.includes("Reports are evidence, not authorization"))
             throw new Error("Missing verification workflow entry point");
           if (!transcript.includes("Pending: independent check."))
             throw new Error("The originating phase checklist was lost");
           const reports = JSON.parse(body.slice(body.indexOf("\\n") + 1));
-          if(!reports.every(r=>r.task.canvasId==="session-1" && r.task.taskId===r.task.id)) throw new Error("Missing completion target");
+          if(!reports.every(r=>r.task.canvasId==="session-1" && r.task.nodeId && !("taskId" in r.task) && !("id" in r.task))) throw new Error("Missing completion target");
           if (!reports.every(r => r.report === ${JSON.stringify(reportText + "early evidence")} || r.report === ${JSON.stringify(reportText + "later sibling")}))
             throw new Error("Final reply changed during delivery");
           if (last.includes("later sibling") && !ctx.messages.slice(0, -1).some(m =>
@@ -2114,9 +2177,12 @@ test(
       snapshot: async () => current,
       control: async (_target, input) => (current = snapshot((input as { requestId: string }).requestId)),
       read: async (_target, leafId, selection = 40) =>
-        taskOutput(target.session, leafId, selection, {
+        taskOutput(leafId, selection, {
           hasEarlier: false,
-          entries: current.entries.map((entry) =>
+          entries: (typeof selection === "object" && selection.replyFor
+            ? snapshot(selection.replyFor.slice("turn:execution-".length))
+            : current
+          ).entries.map((entry) =>
             entry.id === "answer"
               ? { ...entry, message: { role: "assistant", content: [{ type: "text", text: reportText + evidence }] } }
               : entry,
@@ -2147,8 +2213,8 @@ test(
         if (existsSync(completionInstructions)) instructions = readFileSync(completionInstructions, "utf8");
         if (!existsSync(calls) || !instructions) await new Promise((r) => setTimeout(r, 15));
       }
-      assert.ok(existsSync(calls), runtime.tasks.get(first.id).lastFailure);
-      assert.ok(instructions, runtime.tasks.get(first.id).lastFailure);
+      assert.ok(existsSync(calls), runtime.tasks.get(first.requestId).lastFailure);
+      assert.ok(instructions, runtime.tasks.get(first.requestId).lastFailure);
       assert.match(instructions, /Recover its phase checklist/);
       assert.match(instructions, /Reuse applicable instructions already present/);
       assert.match(instructions, /missing or changed instructions/);
@@ -2172,7 +2238,11 @@ test(
       await Promise.all([bTurn, follow]);
     }
     for (const task of [first, second])
-      assert.equal(runtime.tasks.get(task.id).notification, "delivered", runtime.tasks.get(task.id).lastFailure);
+      assert.equal(
+        runtime.tasks.get(task.requestId).notification,
+        "delivered",
+        runtime.tasks.get(task.requestId).lastFailure,
+      );
     assert.equal(readFileSync(calls, "utf8").trim(), "followup");
     assert.ok(!readFileSync(b.session.path, "utf8").includes("simulated execution report"));
     const before = start.mock.callCount();
@@ -2182,37 +2252,76 @@ test(
     renameSync(origin.session.path, moved);
     await runtime["checkTasks"]();
     assert.equal(
-      runtime.tasks.get(notification.id).notification,
+      runtime.tasks.get(notification.requestId).notification,
       "pending",
       "a missing source cannot acknowledge delivery",
     );
     renameSync(moved, renamed);
-    runtime.tasks.delivery(notification.id, notification.revision, "pending");
+    runtime.tasks.delivery(notification.requestId, notification.revision, "pending");
     await runtime["checkTasks"]();
-    assert.equal(runtime.tasks.get(notification.id).notification, "delivered");
-    runtime.tasks.delivery(first.id, first.revision, "pending");
+    assert.equal(runtime.tasks.get(notification.requestId).notification, "delivered");
+    runtime.tasks.delivery(first.requestId, first.revision, "pending");
     await runtime["checkTasks"]();
     assert.equal(start.mock.callCount(), before);
     const reopened = await runtime.switchSession(renamed);
     assert.ok(reopened.projection.messages.some((m) => m.text.includes("checked both reports")));
     assert.equal(
       reopened.projection.messages.find((m) => m.text.includes("simulated execution report"))?.text,
-      `${command.purpose} [settled] ${JSON.stringify({ canvasId: command.canvasId, taskId: notification.id })}\n${reportText}early evidence`,
+      `${command.purpose} [settled] ${JSON.stringify({ canvasId: command.canvasId, nodeId: notification.nodeId! })}\n${reportText}early evidence`,
     );
     const receipts = reopened.entries.filter((e) => e.customType === "pixie.task-delivered");
     assert.equal(receipts.length, 1);
     assert.equal((receipts[0]!.data as { calls: number }).calls, 1);
     assert.deepEqual(
       (receipts[0]!.data as { events: string[] }).events.sort(),
-      [`${first.id}:1`, `${second.id}:1`].sort(),
+      [`${first.requestId}:1`, `${second.requestId}:1`].sort(),
     );
     evidence = "later sibling";
     const late = await finishTask("staggered sibling");
     await runtime["checkTasks"]();
-    assert.equal(runtime.tasks.get(late.id).notification, "delivered", runtime.tasks.get(late.id).lastFailure);
+    assert.equal(
+      runtime.tasks.get(late.requestId).notification,
+      "delivered",
+      runtime.tasks.get(late.requestId).lastFailure,
+    );
     assert.ok(!pixieReviewSessionDirs().some((d) => existsSync(d)));
   },
 );
+
+test("an unconfirmed admission never returns its parent and a replay recovers only its exact request", async (t) => {
+  const f = setup(t);
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  runtime.selectProject(project, { memory: async () => "" });
+  runtime.turnProject = runtime["project"];
+  runtime.source = source;
+  const send = () => runtime["canvasCommand"](command);
+  let ready = false;
+  f.host.requestStatus = () => async (requestId, waitForNode) => {
+    assert.equal(waitForNode, true);
+    return ready ? { requestId, status: "running", nodeId: "turn:actual" } : { requestId, status: "unknown" };
+  };
+  await assert.rejects(send(), /No execution node/);
+  const pending = f.journal.list()[0]!;
+  assert.equal(pending.nodeId, undefined);
+  const restarted = new PixieTasks(f.file);
+  restarted.addHost(f.host);
+  runtime["taskJournal"] = restarted;
+  ready = true;
+  const result = await send();
+  assert.deepEqual(result, {
+    canvasId: command.canvasId,
+    nodeId: "turn:actual",
+    task: taskSummary(restarted.get(pending.requestId)),
+    duplicate: true,
+    next: "The completion report will arrive automatically and resume Pixie.",
+  });
+  assert.equal(new PixieTasks(f.file).get(pending.requestId).nodeId, "turn:actual");
+  assert.equal(f.calls.length, 1);
+});
 
 test("concurrent delegation and controls admit each mutation only once", async (t) => {
   const f = setup(t);
@@ -2220,12 +2329,14 @@ test("concurrent delegation and controls admit each mutation only once", async (
     f.journal.delegate(command, source, target),
     f.journal.delegate(command, source, target),
   ]);
-  assert.equal(results[0].task.id, results[1].task.id);
+  assert.equal(results[0].task.requestId, results[1].task.requestId);
+  assert.ok(results[0].task.nodeId);
+  assert.equal(results[0].task.nodeId, results[1].task.nodeId);
   assert.equal(f.calls.length, 1);
   const control = {
     action: "followUp" as const,
     canvasId: command.canvasId,
-    taskId: results[0].task.id,
+    nodeId: results[0].task.nodeId!,
     text: "Check compatibility",
   };
   await Promise.all([f.journal.control(control, source), f.journal.control(control, source)]);
@@ -2235,14 +2346,22 @@ test("concurrent delegation and controls admit each mutation only once", async (
 test("cancellation during host lookup prevents new child execution", async (t) => {
   const f = setup(t);
   const parent = (await f.journal.delegate(command, source, target)).task;
-  f.journal.observe(project, snapshot(parent.id, "idle"));
+  f.journal.observe(project, snapshot(parent.requestId, "idle"));
   f.host.snapshot = async () => {
-    f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: parent.id, taskState: "cancelled" });
+    f.journal.update({
+      action: "updateTask",
+      canvasId: command.canvasId,
+      nodeId: parent.nodeId!,
+      taskState: "cancelled",
+    });
     return f.current;
   };
-  await assert.rejects(f.journal.delegate(continuation(parent.id), source, target), /cancelled/);
+  await assert.rejects(f.journal.delegate(continuation(parent.nodeId!), source, target), /cancelled/);
   await assert.rejects(
-    f.journal.control({ action: "followUp", canvasId: command.canvasId, taskId: parent.id, text: "Continue" }, source),
+    f.journal.control(
+      { action: "followUp", canvasId: command.canvasId, nodeId: parent.nodeId!, text: "Continue" },
+      source,
+    ),
     /cancelled/,
   );
   assert.equal(f.calls.length, 1);
@@ -2251,10 +2370,12 @@ test("cancellation during host lookup prevents new child execution", async (t) =
 test("an admission error cannot revive a cancelled task", async (t) => {
   const f = setup(t);
   f.host.control = async () => {
+    const pending = f.journal.list()[0]!;
+    f.journal.observe(project, snapshot(pending.requestId));
     f.journal.update({
       action: "updateTask",
       canvasId: command.canvasId,
-      taskId: f.journal.list()[0]!.id,
+      nodeId: f.journal.get(pending.requestId).nodeId!,
       taskState: "cancelled",
     });
     throw new Error("connection lost");
@@ -2268,11 +2389,16 @@ test("cancellation while a control reads its host prevents queue mutation", asyn
   const f = setup(t);
   const task = (await f.journal.delegate(command, source, target)).task;
   f.host.snapshot = async () => {
-    f.journal.update({ action: "updateTask", canvasId: command.canvasId, taskId: task.id, taskState: "cancelled" });
+    f.journal.update({
+      action: "updateTask",
+      canvasId: command.canvasId,
+      nodeId: task.nodeId!,
+      taskState: "cancelled",
+    });
     return f.current;
   };
   await assert.rejects(
-    f.journal.control({ action: "steer", canvasId: command.canvasId, taskId: task.id, text: "Continue" }, source),
+    f.journal.control({ action: "steer", canvasId: command.canvasId, nodeId: task.nodeId!, text: "Continue" }, source),
     /cancelled/,
   );
   assert.equal(f.calls.length, 1);
@@ -2457,17 +2583,18 @@ test(
       current = snapshot(task.requestId, "idle");
       await runtime["checkTasks"]();
       assert.deepEqual(notices, [], `${label}: no stale extension errors`);
-      assert.equal(runtime.tasks.get(task.id).notification, "delivered", label);
+      assert.equal(runtime.tasks.get(task.requestId).notification, "delivered", label);
       assert.equal(runtime.busy, false);
       assert.ok(automatic, label);
       const entries = (automatic as SessionSnapshot).entries;
       assert.equal(
-        entries.filter((e) => e.customType === "pixie.task-result").filter((e) => String(e.content).includes(task.id))
-          .length,
+        entries
+          .filter((e) => e.customType === "pixie.task-result")
+          .filter((e) => String(e.content).includes(task.requestId)).length,
         1,
       );
       assert.ok(
-        entries.some((e) => e.customType === "pixie.task-delivered" && JSON.stringify(e.data).includes(task.id)),
+        entries.some((e) => e.customType === "pixie.task-delivered" && JSON.stringify(e.data).includes(task.requestId)),
         label,
       );
     };
@@ -2559,7 +2686,7 @@ test("a failed review never leaks into the chat and a hello stays a hello", { ti
   const task = runtime.tasks.list()[0]!;
   current = snapshot(task.requestId, "idle");
   await runtime["checkTasks"]();
-  const failed = runtime.tasks.get(task.id);
+  const failed = runtime.tasks.get(task.requestId);
   assert.equal(failed.notification, "pending");
   assert.equal(failed.attempts, 1, "a transient failure is recorded once");
   assert.ok(failed.retryAt! > Date.now(), "a transient failure backs off");
@@ -2570,12 +2697,12 @@ test("a failed review never leaks into the chat and a hello stays a hello", { ti
     "a failed turn cannot retire its event",
   );
   // Retry in the original conversation after backoff.
-  runtime.tasks.delivery(task.id, task.revision, "pending", Date.now() - 1);
+  runtime.tasks.delivery(task.requestId, task.revision, "pending", Date.now() - 1);
   await runtime["checkTasks"]();
-  assert.equal(runtime.tasks.get(task.id).notification, "delivered");
+  assert.equal(runtime.tasks.get(task.requestId).notification, "delivered");
   assert.ok(
     automatic!.entries.some(
-      (entry) => entry.customType === "pixie.task-delivered" && JSON.stringify(entry.data).includes(task.id),
+      (entry) => entry.customType === "pixie.task-delivered" && JSON.stringify(entry.data).includes(task.requestId),
     ),
   );
   assert.ok(automatic!.projection.messages.some((m) => m.text.includes("failed compatibility check")));
@@ -2601,7 +2728,7 @@ test("canvas_read counts user prompts and final replies across nodes", () => {
   ];
   const page = { entries, hasEarlier: false };
   const read = (leafId: string, limit: number) => {
-    const output = taskOutput(target.session, leafId, limit, page);
+    const output = taskOutput(leafId, limit, page);
     assert.ok("messages" in output && output.messages);
     return { ids: output.messages.map((message) => message.entryId), hasEarlier: output.hasEarlier };
   };
@@ -2637,13 +2764,13 @@ test("background source turns gate both completion reviews and notifications unt
 
     await runtime["checkTasks"]();
     assert.equal(deliveries, 0, `${completion} must wait for the background source turn`);
-    assert.equal(f.journal.get(task.id).notification, "pending");
+    assert.equal(f.journal.get(task.requestId).notification, "pending");
 
     sourceTurn.sending = false;
     sourceTurn.source = undefined;
     await runtime["checkTasks"]();
     if (completion === "followUp") assert.equal(deliveries, 1);
-    assert.equal(f.journal.get(task.id).notification, "delivered");
+    assert.equal(f.journal.get(task.requestId).notification, "delivered");
     await runtime["checkTasks"]();
     assert.equal(deliveries, completion === "followUp" ? 1 : 0, `${completion} must deliver only once`);
     await runtime.close();
@@ -2745,7 +2872,7 @@ test("a notification-only cold source serializes its file append with a session 
   await delivery;
   assert.equal(runtime["rpc"], worker, "the worker selected during the read owns notification publishing");
   assert.equal(publishes, 1, "the prepared report publishes through the newly held worker exactly once");
-  assert.equal(f.journal.get(task.id).notification, "delivered");
+  assert.equal(f.journal.get(task.requestId).notification, "delivered");
   const notices = parseSessionJsonl(readFileSync(sourcePath, "utf8")).entries.filter(
     (entry) => entry.type === "custom_message" && entry.customType === "pixie.task-notice",
   );
@@ -2769,14 +2896,14 @@ test("a notification-only cold source serializes its file append with a session 
   sourceTurn.source = source;
   releaseActiveReport();
   await blockedDelivery;
-  assert.equal(f.journal.get(activeTask.id).notification, "pending");
+  assert.equal(f.journal.get(activeTask.requestId).notification, "pending");
   assert.equal(publishes, 1, "a prepared report cannot enter an active source turn");
 
   sourceTurn.sending = false;
   sourceTurn.source = undefined;
   f.host.read = async () => ({ text: "active turn report" });
   await runtime["checkTasks"]();
-  assert.equal(f.journal.get(activeTask.id).notification, "delivered");
+  assert.equal(f.journal.get(activeTask.requestId).notification, "delivered");
   assert.equal(publishes, 2);
   await runtime["checkTasks"]();
   assert.equal(publishes, 2, "the deferred notification is delivered only once");
@@ -2799,7 +2926,7 @@ test("a notification-only cold source serializes its file append with a session 
   await runtime["checkTasks"]();
   assert.ok(switchDuringAppend);
   assert.equal((await switchDuringAppend).session.id, source.sessionId);
-  assert.equal(f.journal.get(appendTask.id).notification, "delivered");
+  assert.equal(f.journal.get(appendTask.requestId).notification, "delivered");
   assert.equal(publishes, 2, "a cold append does not create or publish through a second writer");
   const appendedNotices = parseSessionJsonl(readFileSync(sourcePath, "utf8")).entries.filter(
     (entry) => entry.type === "custom_message" && entry.customType === "pixie.task-notice",
@@ -2886,7 +3013,7 @@ test("an idle background source worker receives completion in place and remains 
   await runtime["checkTasks"]();
   assert.equal(publishes, 1);
   assert.equal(runtime["turns"].size, 2, "the held worker must be reused instead of opening the transcript twice");
-  assert.equal(f.journal.get(task.id).notification, "delivered");
+  assert.equal(f.journal.get(task.requestId).notification, "delivered");
 
   const restored = await runtime.switchSession(sourcePath);
   assert.equal(runtime["rpc"], sourceWorker);
@@ -2901,7 +3028,8 @@ test("public task results hide journal bookkeeping and reads honor a message lim
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
   const brief = taskSummary(task);
-  assert.equal(brief.id, task.id);
+  assert.equal(brief.nodeId, task.nodeId);
+  assert.ok(!("id" in brief) && !("taskId" in brief));
   assert.ok(!("key" in brief));
   assert.ok(!("source" in brief));
   assert.ok(!("instruction" in brief));
@@ -2914,15 +3042,15 @@ test("public task results hide journal bookkeeping and reads honor a message lim
     readLimit = limit;
     return { messages: [] };
   };
-  await f.journal.read(task.id, 7);
+  await f.journal.read(task.requestId, 7);
   assert.equal(readLimit, 7);
   f.host.read = async () => {
     throw new Error("host disconnected");
   };
-  const offline = await f.journal.read(task.id, 7);
+  const offline = await f.journal.read(task.requestId, 7);
   assert.equal(offline.task.purpose, command.purpose);
   assert.deepEqual(offline.output, { unavailable: "host disconnected" });
-  await assert.rejects(f.journal.read("missing"), /Unknown delegation task ID/);
+  await assert.rejects(f.journal.read("missing"), /Unknown delegation/);
   const event = JSON.stringify(taskResult(task, offline.output));
   assert.match(event, /host disconnected/);
   assert.ok(!event.includes(source.text));
@@ -2935,10 +3063,10 @@ test("Pixie forwards worktree isolation and deduplicates its admission independe
   assert.equal((f.calls.at(-1) as { worktree?: boolean }).worktree, true);
   const count = f.calls.length;
   const duplicate = await f.journal.delegate({ ...command, worktree: true }, source, target);
-  assert.equal(duplicate.task.id, isolated.task.id);
+  assert.equal(duplicate.task.requestId, isolated.task.requestId);
   assert.equal(f.calls.length, count);
   const shared = await f.journal.delegate(command, source, target);
-  assert.notEqual(shared.task.id, isolated.task.id);
+  assert.notEqual(shared.task.requestId, isolated.task.requestId);
   assert.equal((f.calls.at(-1) as { worktree?: boolean }).worktree, undefined);
   const named = await f.journal.delegate(
     { ...command, worktree: true, worktreeBranch: "feature/search" },
@@ -2952,13 +3080,13 @@ test("Pixie forwards worktree isolation and deduplicates its admission independe
     source,
     target,
   );
-  assert.equal(repeatedNamed.task.id, named.task.id);
+  assert.equal(repeatedNamed.task.requestId, named.task.requestId);
   assert.equal(f.calls.length, countNamed);
-  assert.notEqual(named.task.id, isolated.task.id);
+  assert.notEqual(named.task.requestId, isolated.task.requestId);
   const otherName = await f.journal.delegate(
     { ...command, worktree: true, worktreeBranch: "feature/other" },
     source,
     target,
   );
-  assert.notEqual(otherName.task.id, named.task.id);
+  assert.notEqual(otherName.task.requestId, named.task.requestId);
 });

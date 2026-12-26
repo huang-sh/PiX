@@ -328,7 +328,7 @@ async function testSessionRouting() {
   for (let i = 0; i < prompts.length; i++) {
     const start = Date.now(),
       trafficStart = toolTraffic.length,
-      taskIds = new Set(controller.pixie.tasks.list().map((t) => t.id));
+      requests = new Set(controller.pixie.tasks.list().map((t) => t.requestId));
     console.log(`Starting real routing turn ${i + 1}`);
     const snapshot = await controller.invoke("pixie.send", {
       text: i === 0 && useSessionId ? prompts[i] + "派单时请使用归档记录中的会话 ID 和节点 ID。" : prompts[i],
@@ -340,7 +340,7 @@ async function testSessionRouting() {
     controller.pixie.followUpsPaused = true;
     const fresh = snapshot.entries.filter((e) => !seenEntries.has(e.id));
     const calls = usage(fresh);
-    const tasks = controller.pixie.tasks.list().filter((t) => !taskIds.has(t.id));
+    const tasks = controller.pixie.tasks.list().filter((t) => !requests.has(t.requestId));
     const turn = {
       index: i + 1,
       elapsedMs: Date.now() - start,
@@ -412,12 +412,12 @@ async function testSessionRouting() {
     const until = Date.now() + 150000;
     while (Date.now() < until) {
       await controller.pixie.tasks.reconcile();
-      if (controller.pixie.tasks.get(tasks[0].id).state !== "running") break;
+      if (controller.pixie.tasks.get(tasks[0].requestId).state !== "running") break;
       await sleep(300);
     }
-    const completed = controller.pixie.tasks.get(tasks[0].id);
+    const completed = controller.pixie.tasks.get(tasks[0].requestId);
     assert.equal(completed.state, "settled", "worker settled");
-    const read = await controller.pixie.tasks.read(completed.id, 2);
+    const read = await controller.pixie.tasks.read(completed.requestId, 2);
     turn.workerOutput = read.output;
     const execution = controller.registry.entry(targetPath).runtime.fullEntries();
     // A provider failure, such as a rate limit, leaves the worker's reply empty; name it, or the
@@ -436,7 +436,7 @@ async function testSessionRouting() {
     report.checks[`turn${i + 1}CorrectTargetAndInheritedContext`] = true;
     save();
   }
-  report.checks.secondTurnReusesTask = report.turns[1].tasks[0].parentTaskId === report.turns[0].tasks[0].id;
+  report.checks.secondTurnReusesTask = report.turns[1].tasks[0].parentNodeId === report.turns[0].tasks[0].nodeId;
   report.checks.secondTurnSkipsSessionSwitch = !report.turns[1].toolTraffic.some((t) => t.action === "openSession");
   save();
   assert.ok(report.checks.secondTurnReusesTask, "the second delegation must continue the first tracked task");

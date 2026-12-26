@@ -753,10 +753,10 @@ try {
       pixie.sessions = pixie.sessions.map(row => row.id === pixie.snapshot.session.id ? { ...row, tasks: summary } : row);
       pixie.snapshot.session.tasks = summary;
       pixie.tasks = [
-        { id: 'node-two', state: 'settled', revision: 1, purpose: 'Second node', createdAt: '', updatedAt: '',
-          destination: { canvasId:session.current.session.id, taskId: 'node-two', projectId, sessionPath: path, nodeId: target, purpose: 'Second node' } },
-        { id: 'node-one', state: 'settled', revision: 1, purpose: 'First node', createdAt: '', updatedAt: '',
-          destination: { canvasId:session.current.session.id, taskId: 'node-one', projectId, sessionPath: path, nodeId: nodes[0].id, purpose: 'First node' } },
+        { nodeId: target, state: 'settled', revision: 1, purpose: 'Second node', createdAt: '', updatedAt: '',
+          destination: { canvasId:session.current.session.id, projectId, sessionPath: path, nodeId: target, purpose: 'Second node' } },
+        { nodeId: nodes[0].id, state: 'settled', revision: 1, purpose: 'First node', createdAt: '', updatedAt: '',
+          destination: { canvasId:session.current.session.id, projectId, sessionPath: path, nodeId: nodes[0].id, purpose: 'First node' } },
       ];
       return { target, path, conversationId: pixie.snapshot.session.id };
     })()`);

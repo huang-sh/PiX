@@ -61,7 +61,7 @@ const rows = computed(() => {
   const sessions = new Map<string, ScopedTask[]>();
   for (const task of props.tasks) {
     if (!scoped(task)) continue;
-    const key = JSON.stringify([task.destination.projectId, task.destination.sessionPath]);
+    const key = JSON.stringify([task.destination.projectId, task.destination.canvasId]);
     const tasks = sessions.get(key);
     if (tasks) tasks.push(task);
     else sessions.set(key, [task]);
@@ -160,7 +160,8 @@ function close(event: KeyboardEvent) {
                 size="sm"
                 type="button"
                 class="pixie-canvas-row focus-ring-inside"
-                :data-pixie-task="row.destination.taskId"
+                :data-pixie-task="row.destination.nodeId"
+                :data-canvas-id="row.destination.canvasId"
                 :data-task-state="row.state"
                 @click="emit('open', row.destination)"
               >

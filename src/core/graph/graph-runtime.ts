@@ -140,7 +140,15 @@ export class GraphRuntime {
     this.main.configureSessionResources = (pi, options) => this.configureSessionResources(pi, options);
     this.main.onQueuedInput = (message, state) => this.saveQueuedInput("main", message, state);
   }
+  private readonly nodeWaiters = new Map<string, () => void>();
   private publish(event: DesktopEvent) {
+    if (
+      event.type === "agent" &&
+      event.payload.type === "message_end" &&
+      typeof event.payload.runId === "string" &&
+      (event.payload.message as { role?: string } | undefined)?.role === "user"
+    )
+      this.nodeWaiters.get(event.payload.runId)?.();
     if (
       this.archive?.enabled &&
       !this.archive.disposed &&
@@ -573,6 +581,27 @@ export class GraphRuntime {
     }
     const node = cached.node;
     return node ? { nodeId: turnNodeId(canonical(node.userEntryId)), leafId: canonical(node.leafEntryId) } : {};
+  }
+  async waitForRequestNode(requestId: string) {
+    const status = this.requestStatus(requestId);
+    if (!status?.runId || status.status !== "running" || status.nodeId) return status;
+    const work =
+      status.branchId && status.branchId !== "main" ? this.workers.get(status.branchId)?.work : this.mainWork;
+    if (!work) return status;
+    const { runId } = status;
+    const appended = new Promise<void>((resolve) => {
+      const previous = this.nodeWaiters.get(runId);
+      this.nodeWaiters.set(runId, () => {
+        previous?.();
+        resolve();
+      });
+    });
+    try {
+      await Promise.race([appended, work]);
+      return this.requestStatus(requestId);
+    } finally {
+      this.nodeWaiters.delete(runId);
+    }
   }
   requestStatus(requestId: string): GraphRequestStatus | undefined {
     const graph = this.graph;

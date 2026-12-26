@@ -46,11 +46,10 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
   const node = { canvasId: "c", nodeId: "n" };
   assert.equal(validate("delegate", { ...work, ...node }).nodeId, "n");
   assert.equal(validate("delegate", { ...work, canvasId: "c", nodeId: null }).nodeId, null);
-  assert.equal(validate("delegate", { ...work, ...task }).taskId, "t");
-  assert.equal(validate("read", task).taskId, "t");
+  assert.equal(validate("read", node).nodeId, "n");
   assert.deepEqual(validate("tasks", {}), { action: "tasks" });
-  assert.equal(validate("tasks", task).canvasId, "c");
-  assert.throws(() => validate("delegate", { ...task, text: "work" }), /acceptance/);
+  assert.equal(validate("tasks", node).canvasId, "c");
+  assert.throws(() => validate("delegate", { ...node, text: "work" }), /acceptance/);
   const invalid = (action: CanvasAction, args: Record<string, unknown>) => {
     const tool = CANVAS_TOOLS.find((t) => t.action === action)!;
     assert.throws(
@@ -72,6 +71,7 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
     for (const target of [
       {},
       { taskId: "t" },
+      task,
       { nodeId: "n" },
       { canvasId: "c" },
       { ...task, nodeId: "n" },
@@ -84,17 +84,37 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
     }
     if (action !== "delegate") invalid(action, { ...extra, canvasId: "c", nodeId: null });
   }
-  for (const legacy of ["context", "sessionPath", "sessionId", "newSession"])
-    invalid("delegate", { ...work, ...node, [legacy]: "old" });
+  for (const action of ["delegate", "read", "tasks", "updateTask", "steer", "stop", "followUp"] as const) {
+    const extra = action === "delegate" ? work : action === "steer" || action === "followUp" ? { text: "details" } : {};
+    for (const legacy of [
+      "context",
+      "sessionPath",
+      "sessionId",
+      "newSession",
+      "taskId",
+      "parentTaskId",
+      "parentRequestId",
+      "requestId",
+      "id",
+    ]) {
+      invalid(action, { ...extra, ...node, [legacy]: "old" });
+      invalid(action, { ...extra, canvasId: "c", [legacy]: "old" });
+    }
+  }
   for (const tool of CANVAS_TOOLS) {
-    assert.ok(!["context", "sessionId", "sessionPath"].some((key) => Object.hasOwn(tool.parameters.properties, key)));
+    assert.ok(
+      !["context", "sessionId", "sessionPath", "taskId", "id", "parentTaskId"].some((key) =>
+        Object.hasOwn(tool.parameters.properties, key),
+      ),
+    );
     if (!["inspect", "tasks", "newSession"].includes(tool.action))
       assert.ok(tool.parameters.required.includes("canvasId"), tool.name);
   }
   invalid("tasks", { taskId: "t" });
   invalid("tasks", { canvasId: "c" });
   invalid("tasks", { ...task, limit: 2 });
-  invalid("read", node);
+  invalid("read", task);
+  invalid("tasks", { ...node, limit: 2 });
   invalid("updateTask", { taskId: "t" });
   invalid("inspect", { offset: 1 });
   invalid("openSession", { sessionPath: "p" });

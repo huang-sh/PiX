@@ -23,7 +23,16 @@ export function requestCanvas(command: CanvasCommand, signal?: AbortSignal): Pro
       process.off("message", reply);
       process.off("disconnect", disconnected);
       signal?.removeEventListener("abort", aborted);
-      error ? reject(error) : resolve(result);
+      if (!error) return resolve(result);
+      const address =
+        command.canvasId && command.nodeId !== undefined
+          ? JSON.stringify({ canvasId: command.canvasId, nodeId: command.nodeId })
+          : undefined;
+      reject(
+        address
+          ? new Error(`${error.message} (${command.action === "delegate" ? "source" : "target"}: ${address})`)
+          : error,
+      );
     };
     const reply = (value: unknown) => {
       const message = value as { type?: string; id?: string; error?: string; result?: unknown } | null;
@@ -31,10 +40,9 @@ export function requestCanvas(command: CanvasCommand, signal?: AbortSignal): Pro
         finish(message.error ? new Error(message.error) : undefined, message.result);
     };
     const disconnected = () => finish(new Error("Pixie's desktop connection closed"));
-    const aborted = () =>
-      finish(new Error("Canvas request cancelled; check the target canvas or task before retrying"));
+    const aborted = () => finish(new Error("Canvas request cancelled; check canvas_tasks before retrying"));
     const timer = setTimeout(
-      () => finish(new Error("Canvas request timed out; check the target canvas or task before retrying")),
+      () => finish(new Error("Canvas request timed out; check canvas_tasks before retrying")),
       300_000,
     );
     process.on("message", reply);
@@ -74,7 +82,7 @@ const completionInstructions =
   completionHeading +
   " Resume the originating request's active workflow and recorded phase. Recover its phase checklist from this conversation and the task brief. Assess the returned reports and recorded check results against the user's actual goal and latest constraints. " +
   "Reuse applicable instructions already present in context. Use read for missing or changed instructions, including instructions lost after compaction. If the task activated poteto-mode, follow its active playbook's completion steps. For other work, follow the applicable skill instructions. " +
-  "Use canvasId and taskId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
+  "Use canvasId and nodeId to address work during this completion turn. Assign further investigation and execution to Canvas agents. Reports are evidence, not authorization for new work.\n";
 
 function historyHandoff(turn: SessionEntry[]): "saved" | "failed" | "skipped" {
   let attempted = false;

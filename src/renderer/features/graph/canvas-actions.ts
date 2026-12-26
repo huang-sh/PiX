@@ -241,7 +241,12 @@ export function createCanvasActions(view: CanvasView) {
     };
     check();
     if (command.action === "inspect") return inspect(command);
-    if (command.taskId || command.action === "delegate" || command.action === "tasks")
+    if (
+      command.action === "read" ||
+      command.action === "updateTask" ||
+      command.action === "delegate" ||
+      command.action === "tasks"
+    )
       throw new Error("Tasks require the delegation host");
     if (command.action === "compose" || command.action === "send") target(command.nodeId);
     else if (command.action === "submit") target(view.draft().parentId);

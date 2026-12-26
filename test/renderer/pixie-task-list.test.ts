@@ -16,13 +16,19 @@ function task(
   extra: Partial<PixieTaskRow> = {},
 ): PixieTaskRow {
   return {
-    id,
+    nodeId: id,
     state,
     revision: 1,
     purpose: `Purpose ${id}`,
     createdAt: "",
     updatedAt: "",
-    destination: { taskId: id, projectId: "project", sessionPath, purpose: `Purpose ${id}` },
+    destination: {
+      canvasId: "canvas-" + sessionPath,
+      nodeId: id,
+      projectId: "project",
+      sessionPath,
+      purpose: `Purpose ${id}`,
+    },
     ...extra,
   };
 }
@@ -54,7 +60,7 @@ it("lists one row per delegated session, newest session first", async () => {
   ]);
   await rows(wrapper)[1]!.trigger("click");
   expect(wrapper.emitted("open")).toEqual([
-    [{ taskId: "b", projectId: "project", sessionPath: "a.jsonl", purpose: "Purpose b" }],
+    [{ canvasId: "canvas-a.jsonl", nodeId: "b", projectId: "project", sessionPath: "a.jsonl", purpose: "Purpose b" }],
   ]);
 
   // The same path in another project is another session.
@@ -62,7 +68,8 @@ it("lists one row per delegated session, newest session first", async () => {
     tasks: [
       task("d", "a.jsonl", "running", {
         destination: {
-          taskId: "d",
+          canvasId: "canvas-a.jsonl",
+          nodeId: "d",
           projectId: "other",
           sessionPath: "a.jsonl",
           purpose: "Purpose d",
@@ -92,7 +99,15 @@ it("lets a live delegation lead its session before its newest one", async () => 
   ]);
   await row.trigger("click");
   expect(wrapper.emitted("open")).toEqual([
-    [{ taskId: "running", projectId: "project", sessionPath: "a.jsonl", purpose: "Purpose running" }],
+    [
+      {
+        canvasId: "canvas-a.jsonl",
+        nodeId: "running",
+        projectId: "project",
+        sessionPath: "a.jsonl",
+        purpose: "Purpose running",
+      },
+    ],
   ]);
 
   // Running outranks queued even when the queued delegation is the newer one.

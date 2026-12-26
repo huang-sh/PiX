@@ -428,7 +428,7 @@ export function createSessionRoutes(view: SessionView) {
       return { path };
     },
     "session.requestStatus": async (v) =>
-      view.host.taskRequestStatus(view.project!, v.session, v.requestId, v.canvasId),
+      view.host.taskRequestStatus(view.project!, v.session, v.requestId, v.canvasId, v.waitForNode),
     "session.open": async (v, request) => {
       const project = view.project!;
       const files = view.files;

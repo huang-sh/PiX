@@ -110,6 +110,7 @@ function conversationProject({ cwd, host }: { cwd?: string; host?: string }) {
 function delegationReceipt(task: PixieTask, duplicate?: boolean) {
   return {
     canvasId: task.target.canvasId,
+    nodeId: task.nodeId,
     task: taskSummary(task),
     ...(duplicate ? { duplicate: true } : {}),
     ...(task.state === "running" || task.state === "submitting"
@@ -287,17 +288,20 @@ export class PixieRuntime {
     const origin = followUp?.tasks[0];
     const owner = origin?.source.sessionId ?? turn.source?.sessionId;
     const project = origin?.target.project ?? turn.project?.project;
-    const cause = followUp?.tasks.find((task) => task.id === command.taskId) ?? origin;
+    const cause =
+      followUp?.tasks.find(
+        (task) => command.nodeId && task.nodeId === command.nodeId && task.target.canvasId === command.canvasId,
+      ) ?? origin;
     const check = () => {
       if (!cause) this.checkTurnProject(turn);
       else {
-        const latest = this.tasks.get(cause.id);
+        const latest = this.tasks.get(cause.requestId);
         if (latest.revision !== cause.revision || latest.state !== cause.state)
           throw new Error("The delegation changed during follow-up");
       }
     };
     check();
-    if (command.action === "tasks" && !command.taskId) {
+    if (command.action === "tasks" && !command.nodeId) {
       if (!owner) throw new Error("No Pixie conversation is active");
       if (project) await this.tasks.restoreCanvasIds(owner, project, check);
       check();
@@ -313,31 +317,41 @@ export class PixieRuntime {
         tasks: tasks.slice(offset, offset + limit).map((task) => ({
           ...taskSummary(task),
           purpose: task.purpose,
-          target: task.target.canvasId ? task.target : undefined,
         })),
         total: tasks.length,
         nextOffset: offset + limit < tasks.length ? offset + limit : null,
       };
     }
-    if (followUp && !command.taskId)
-      throw new Error("Use canvasId and taskId from this conversation during completion");
     const source = cause ? { ...cause.source, id: `task:${taskEventId(cause)}` } : turn.source;
     if (command.canvasId && !project) throw new Error("Open the originating project before using this canvas");
-    if (command.taskId) {
-      if (!owner) throw new Error("No Pixie conversation is active");
-      const recorded = this.tasks.get(command.taskId);
-      if (recorded.source.sessionId !== owner || projectId(recorded.target.project) !== projectId(project!))
-        throw new Error("Task belongs to another project, host or Pixie conversation");
-      this.tasks.checkBinding(recorded, command.canvasId);
-    }
+    const tracked = command.action === "read" || command.action === "updateTask" || command.action === "tasks";
+    const work =
+      tracked ||
+      command.action === "delegate" ||
+      command.action === "steer" ||
+      command.action === "followUp" ||
+      command.action === "stop";
+    if (work && !owner) throw new Error("No Pixie conversation is active");
+    const recorded =
+      work && command.nodeId && command.canvasId
+        ? this.tasks.findNode({ canvasId: command.canvasId, nodeId: command.nodeId }, project!, owner)
+        : undefined;
+    if ((tracked || followUp) && !recorded)
+      throw new Error("Delegation unavailable: no verified binding for this canvasId and nodeId");
     const target = command.canvasId ? await this.tasks.resolveCanvas(project!, command.canvasId) : undefined;
     check();
-    if (command.action === "tasks") return this.tasks.details(command.taskId, target!);
+    if (command.action === "tasks") return this.tasks.details(command.nodeId, target!);
     if (command.action === "read") {
-      const { task, ancestors, output } = await this.tasks.read(command.taskId, command.limit ?? 10, target!, check);
+      const { task, ancestors, output } = await this.tasks.read(
+        recorded!.requestId,
+        command.limit ?? 10,
+        target!,
+        check,
+      );
       check();
       return {
         canvasId: command.canvasId,
+        nodeId: command.nodeId,
         task: taskDetails(task),
         ancestors: ancestors.map((parent) => ({
           ...taskSummary(parent),
@@ -354,8 +368,15 @@ export class PixieRuntime {
     if (command.action === "delegate") {
       if (!source) throw new Error("No Pixie request is active");
       const { task: delegated, duplicate } = await this.tasks.delegate(command, source, target!, check);
-      if (!followUp && source === turn.source && !duplicate && delegated.runId && delegated.state !== "cancelled") {
-        const destination = this.tasks.destination(delegated.id, source.sessionId);
+      if (delegated.state === "cancelled" || !delegated.nodeId || delegated.nodeId === command.nodeId)
+        throw new Error(delegated.error || "No execution node was confirmed. Check canvas_tasks before retrying.");
+      if (
+        this.tasks.findNode({ canvasId: command.canvasId, nodeId: delegated.nodeId }, project!, owner, target!.session)
+          ?.requestId !== delegated.requestId
+      )
+        throw new Error("Cannot confirm the delegated node on this canvas");
+      if (!followUp && source === turn.source && !duplicate) {
+        const destination = this.tasks.destination(delegated.requestId, source.sessionId);
         if (destination)
           this.emit({
             type: "pixie",
@@ -366,12 +387,12 @@ export class PixieRuntime {
     }
     if (command.action === "steer" || command.action === "followUp" || command.action === "stop") {
       if (!source) throw new Error("No Pixie request is active");
-      if (!command.taskId) return this.tasks.controlNode(command, target!, check);
+      if (!recorded) return this.tasks.controlNode(command, target!, check);
       const result = await this.tasks.control(command, source, check, target!);
-      return { ...result, canvasId: command.canvasId, task: taskSummary(result.task) };
+      return { ...result, canvasId: command.canvasId, nodeId: command.nodeId, task: taskSummary(result.task) };
     }
     if (followUp || !turn.canvas)
-      throw new Error("This background turn has no live canvas; use canvasId and taskId for the original delegation");
+      throw new Error("This background turn has no live canvas; use canvasId and nodeId for the original delegation");
     if (command.action === "newSession") {
       if (!source) throw new Error("No Pixie request is active");
       return this.createCanvas(turn.canvas, command, source, turn);
@@ -438,7 +459,7 @@ export class PixieRuntime {
         )
         .slice(0, 8);
       const stillDelivering = (task: PixieTask) => {
-        const latest = this.tasks.get(task.id);
+        const latest = this.tasks.get(task.requestId);
         return latest.revision === task.revision && latest.state === task.state && latest.notification === "delivering";
       };
       let deliveryRpc: PixieRpc | undefined;
@@ -465,10 +486,10 @@ export class PixieRuntime {
         const delivered = transcript();
         const tasks = batch.filter((task) => !delivered.has(taskEventId(task)));
         for (const task of batch)
-          if (delivered.has(taskEventId(task))) this.tasks.delivery(task.id, task.revision, "delivered");
+          if (delivered.has(taskEventId(task))) this.tasks.delivery(task.requestId, task.revision, "delivered");
         if (!ready.length || !tasks.length) return;
         if (deliveryTurn) deliveryTurn.sending = true;
-        for (const task of tasks) this.tasks.delivery(task.id, task.revision, "delivering");
+        for (const task of tasks) this.tasks.delivery(task.requestId, task.revision, "delivering");
         const reserve = (selected: PixieTask[], rpc?: PixieRpc) => {
           let releaseBarrier!: () => void;
           const barrier = new Promise<void>((resolve) => {
@@ -504,7 +525,7 @@ export class PixieRuntime {
           });
         }
         const reports = await Promise.all(
-          tasks.map(async (requested) => ({ requested, ...(await this.tasks.read(requested.id, "report")) })),
+          tasks.map(async (requested) => ({ requested, ...(await this.tasks.read(requested.requestId, "report")) })),
         );
         if (this.closed || this.followUpsPaused) return;
         // A status refresh can resolve uncertainty and release this delivery while the report is being read.
@@ -536,7 +557,7 @@ export class PixieRuntime {
           const content = results
             .map(
               (r) =>
-                `${r.purpose} [${r.task.state}] ${JSON.stringify({ canvasId: r.task.canvasId, taskId: r.task.id })}\n${r.report || r.unavailable || r.task.error || "No execution report."}`,
+                `${r.purpose} [${r.task.state}] ${JSON.stringify({ canvasId: r.task.canvasId, nodeId: r.task.nodeId })}\n${r.report || r.unavailable || r.task.error || "No execution report."}`,
             )
             .join("\n\n");
           if (deliveryRpc) await deliveryRpc.request({ type: "pixie.task.publish", content, events });
@@ -553,7 +574,7 @@ export class PixieRuntime {
         const recorded = transcript();
         for (const task of current) {
           if (!recorded.has(taskEventId(task))) throw new Error("The source conversation did not record task delivery");
-          if (stillDelivering(task)) this.tasks.delivery(task.id, task.revision, "delivered");
+          if (stillDelivering(task)) this.tasks.delivery(task.requestId, task.revision, "delivered");
         }
         if (activeFollowUp?.provider) this.tasks.unblockAll(activeFollowUp.provider);
         if (deliveryTurn) deliveryTurn.sending = false;
@@ -568,11 +589,12 @@ export class PixieRuntime {
         const message = error instanceof Error ? error.message : String(error);
         for (const task of batch) {
           if (!stillDelivering(task)) continue;
-          const attempts = this.tasks.failure(task.id, task.revision, message);
-          if (blockedFailure.test(message)) this.tasks.block(task.id, task.revision, message, this.followUp?.provider);
+          const attempts = this.tasks.failure(task.requestId, task.revision, message);
+          if (blockedFailure.test(message))
+            this.tasks.block(task.requestId, task.revision, message, this.followUp?.provider);
           else
             this.tasks.delivery(
-              task.id,
+              task.requestId,
               task.revision,
               "pending",
               Date.now() + Math.min(60_000 * 2 ** (attempts - 1), 30 * 60_000),
@@ -595,7 +617,8 @@ export class PixieRuntime {
             if (worker === activeFollowUp.rpc) this.sessionWorkers.delete(session);
         }
         if (this.followUp === activeFollowUp) this.followUp = undefined;
-        for (const task of batch) if (stillDelivering(task)) this.tasks.delivery(task.id, task.revision, "pending");
+        for (const task of batch)
+          if (stillDelivering(task)) this.tasks.delivery(task.requestId, task.revision, "pending");
         if (deliveryTurn) deliveryTurn.sending = false;
         if (!this.closed)
           this.emit({
@@ -1087,13 +1110,16 @@ export class PixieRuntime {
       }
       if (message.role === "user") eventTurn = undefined;
       if (message.role === "tool" && message.toolName === "canvas_delegate" && !message.isError) {
-        let id: unknown;
         try {
-          id = JSON.parse(message.text)?.task?.id;
+          const receipt = JSON.parse(message.text)?.task;
+          if (typeof receipt?.id === "string") message.delegation = this.tasks.destination(receipt.id, state.sessionId);
+          else if (typeof receipt?.canvasId === "string" && typeof receipt.nodeId === "string") {
+            const match = this.tasks.findNode(receipt, undefined, state.sessionId);
+            if (match) message.delegation = this.tasks.destination(match.requestId, state.sessionId);
+          }
         } catch {
-          /* Older tool output may be plain text. */
+          message.delegation = undefined;
         }
-        if (typeof id === "string") message.delegation = this.tasks.destination(id, state.sessionId);
       }
       return [{ ...message, ...(eventTurn ? { turnId: eventTurn } : {}) }];
     });
