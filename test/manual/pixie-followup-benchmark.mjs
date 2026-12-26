@@ -388,7 +388,7 @@ async function trial(name, rep) {
           !transcript(other.path).some(
             (e) => e.customType === "pixie.task-result" || JSON.stringify(e).includes(first),
           ) &&
-          (await controller.invoke("pixie.ensure")).session.id === other.nodeId,
+          (await controller.invoke("pixie.ensure")).session.id === other.id,
       });
     if (tasks.length && work.length === 0) row.measurementWarning = "No persistent execution usage available";
     row.passed = Object.values(row.checks).every(Boolean);

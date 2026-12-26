@@ -901,7 +901,7 @@ try {
     await testExistingProjectMemory();
   } else if (sessionIdMode) {
     await archiveScenario.testSessionIdFollowup({ fixture, ask, journal, until, state, save, cdp });
-    result.checks.sessionIdAndTaskIdFollowup = true;
+    result.checks.canvasIdAndNodeIdFollowup = true;
   } else if (archiveMode) {
     await archiveScenario.testArchiveFollowup({ fixture, interleaved, ask, journal, until, state, save, cdp });
     result.checks.archiveFollowupAndIndependentControl = true;

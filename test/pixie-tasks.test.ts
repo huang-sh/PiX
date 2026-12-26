@@ -697,12 +697,27 @@ test("delegated queues use live execution ownership, not the visible tip or a ca
     { action: "clearQueue", graphId: target.session, branchId: plain.branchId, runId: plain.runId },
   ]);
   runtime.source = source;
+  const snapshot = f.host.snapshot;
   f.host.snapshot = async () => {
     runtime.source = { ...source, sessionId: "unrelated" };
     return f.current;
   };
   await assert.rejects(invoke({ action: "clearQueue", ...pair }));
   assert.equal(f.calls.length, 3);
+  runtime.source = source;
+  const canvas = runtime.canvas!;
+  f.host.snapshot = async () => {
+    runtime.canvas = async () => ({
+      canvasId: "other",
+      project,
+      session: { id: "other", path: "other" },
+      available: true,
+    });
+    return f.current;
+  };
+  await assert.rejects(invoke({ action: "clearQueue", ...pair }), /changed/);
+  runtime.canvas = canvas;
+  f.host.snapshot = snapshot;
   f.journal.forget(source.sessionId);
   assert.doesNotMatch(await inspect(), /owned-private/);
   await assert.rejects(invoke({ action: "clearQueue", canvasId, nodeId: tip }));

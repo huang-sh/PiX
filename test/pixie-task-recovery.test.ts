@@ -244,6 +244,9 @@ test("missing execution nodes cannot enqueue or revive notifications from a lega
   const failed = journal.get(task.requestId);
   assert.equal(failed.nodeId, undefined);
   assert.equal(failed.notification, undefined);
+  assert.throws(() => taskResult(failed, null), /confirmed execution node/);
+  journal.delivery(task.requestId, task.revision, "delivered");
+  assert.deepEqual(journal.get(task.requestId), failed);
   assert.equal(journal.pending(), undefined);
   const file = join(f.target.project.path, "delegations.json");
   const saved = JSON.parse(readFileSync(file, "utf8"));

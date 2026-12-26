@@ -150,8 +150,8 @@ it("refuses a stale edit even if navigation returns to the same canvasId during 
   expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.anything());
 });
 
-it("routes queued edits to the requested run, not the currently selected branch", async () => {
-  const { session, execute } = await setup();
+it("never exposes queues or applies Pixie queue mutations directly in the renderer", async () => {
+  const { session, execute, canvas } = await setup();
   session.current!.graph!.runs = [
     {
       branchId: "a",
@@ -162,16 +162,19 @@ it("routes queued edits to the requested run, not the currently selected branch"
     },
     { branchId: "b", runId: "run-b", nodeId: "turn:child", status: "running" },
   ];
-  session.focusedNode = "turn:child";
-  await expect(
-    execute({ action: "editQueued", nodeId: "turn:child", queueId: "queued-a", text: "wrong run" }),
-  ).rejects.toThrow("Queued message not found");
+  const view = await canvas.execute({ action: "inspect", include: ["queue"] });
+  expect(JSON.stringify(view)).not.toContain("queued-a");
+  for (const action of ["editQueued", "steerQueued", "removeQueued", "clearQueue"] as const) {
+    await expect(
+      execute({
+        action,
+        nodeId: "turn:root",
+        ...(action === "clearQueue" ? {} : { queueId: "queued-a" }),
+        ...(action === "editQueued" ? { text: "changed" } : {}),
+      }),
+    ).rejects.toThrow("execution host");
+  }
   expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.anything());
-  await execute({ action: "editQueued", nodeId: "turn:root", queueId: "queued-a", text: "revised" });
-  expect(window.pix!.invoke).toHaveBeenCalledWith(
-    "agent.control",
-    expect.objectContaining({ action: "updateQueuedMessage", id: "queued-a", operation: "edit", branchId: "a" }),
-  );
 });
 
 it("keeps UI restrictions and reports failed mutations instead of claiming success", async () => {

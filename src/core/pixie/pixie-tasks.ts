@@ -12,7 +12,14 @@ import type {
   SessionSnapshot,
 } from "../../shared/types.js";
 import { projectId, projectHost } from "../../shared/types.js";
-import { canvasRun, type CanvasCommand, type CanvasTarget } from "../../shared/pixie-tools.js";
+import {
+  canvasRuns,
+  runNodeId,
+  type CanvasCommand,
+  type CanvasTarget,
+  type CanvasRun,
+  type QueueAction,
+} from "../../shared/pixie-tools.js";
 import { contentText, parseSessionJsonl, projectSession, sessionEntryIndex, turnNodeId } from "../../shared/session.js";
 import { PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
@@ -155,6 +162,9 @@ function delegationKey(
     )
     .digest("hex");
 }
+
+// A graph request can outlive its conversation. A missing journal entry must not turn it into ordinary work.
+const delegationRequestPrefix = "pixie-";
 
 function tracksExecution(task: PixieTask) {
   return task.state === "submitting" || task.state === "running" || task.state === "uncertain";
@@ -335,7 +345,8 @@ export class PixieTasks {
         // A restored tracked task may have published an advisory before returning to a running state.
         if (task.uncertainRevision === undefined && tracksExecution(task)) task.uncertainRevision = task.revision;
         // Delivery is at least once; the stable event identity deduplicates its mutations.
-        if (task.notification === "delivering") task.notification = "pending";
+        if (!task.nodeId) delete task.notification;
+        else if (task.notification === "delivering") task.notification = "pending";
         tasks.set(task.requestId, task);
       }
       const receipts = new Map<string, "started" | "done">(saved.receipts);
@@ -414,7 +425,9 @@ export class PixieTasks {
           !parents.has(task.requestId) &&
           task.state !== "submitting" &&
           task.state !== "running" &&
-          (task.state === "cancelled" || task.notification === "delivered") &&
+          (task.state === "cancelled" ||
+            task.notification === "delivered" ||
+            (!task.nodeId && !tracksExecution(task))) &&
           Date.parse(task.updatedAt) < cutoff,
       );
       if (!expired.length) break;
@@ -673,6 +686,7 @@ export class PixieTasks {
     const task = this.tasks.get(id)!;
     const changed = taskUpdateFields.some((field) => Object.hasOwn(patch, field) && patch[field] !== task[field]);
     const updated = { ...task, ...patch, updatedAt: new Date().toISOString() };
+    if (!updated.nodeId) delete updated.notification;
     this.save({ tasks: new Map(this.tasks).set(id, updated) });
     if (changed) this.onChanged?.(task.source.sessionId);
     return this.get(id);
@@ -773,7 +787,7 @@ export class PixieTasks {
     if (admitted) return duplicate(admitted.requestId);
     if (!snapshot?.runtime.available || !snapshot.graph) throw new Error("Open a writable PiX graph session first");
     checkCanvasParent(snapshot, target, nodeId);
-    const id = randomUUID(),
+    const id = delegationRequestPrefix + randomUUID(),
       now = new Date().toISOString();
     const task: PixieTask = {
       key,
@@ -921,16 +935,17 @@ export class PixieTasks {
         (task.nodeId && task.nodeId !== evidence.nodeId))
     )
       throw new Error("The execution host returned a conflicting delegation nodeId");
+    const nodeId = task.nodeId ?? evidence.nodeId;
     const active = state === "submitting" || state === "running";
     const patch: Partial<PixieTask> = {
       state,
       branchId: evidence.branchId ?? task.branchId,
       runId: evidence.runId ?? task.runId,
-      nodeId: task.nodeId ?? evidence.nodeId,
+      nodeId,
       leafId: evidence.leafId ?? (retainRefs ? task.leafId : undefined),
       error: evidence.error,
       retryAt: undefined,
-      notification: active ? undefined : state === "cancelled" ? "delivered" : "pending",
+      notification: !nodeId || active ? undefined : state === "cancelled" ? "delivered" : "pending",
     };
     // Token streams and repeat polls only write when the execution identity or state changes.
     if (Object.entries(patch).some(([key, value]) => task[key as keyof PixieTask] !== value))
@@ -1056,6 +1071,7 @@ export class PixieTasks {
     return this.list().filter(
       (task) =>
         !!task.target.canvasId &&
+        !!task.nodeId &&
         task.notification === "pending" &&
         !task.blockedReason &&
         (task.state === "settled" || task.state === "interrupted" || task.state === "uncertain") &&
@@ -1065,7 +1081,7 @@ export class PixieTasks {
   }
   delivery(id: string, revision: number, state: NonNullable<PixieTask["notification"]>, retryAt?: number) {
     const task = this.get(id);
-    if (task.revision === revision && task.state !== "cancelled")
+    if (task.nodeId && task.revision === revision && task.state !== "cancelled")
       this.patch(id, {
         notification: state,
         retryAt: state === "pending" ? retryAt : undefined,
@@ -1148,6 +1164,74 @@ export class PixieTasks {
     this.persistBindings([task]);
     return { task, ancestors: this.ancestors(id), output };
   }
+  // A queued turn moves the visible tip without changing the request that owns the run.
+  private liveNode(run: CanvasRun, target: PixieTaskTarget, conversation?: string) {
+    if (run.status !== "running" || !run.runId) return;
+    const task = run.requestId && this.tasks.get(run.requestId);
+    if (task) {
+      if (
+        task.source.sessionId !== conversation ||
+        task.state !== "running" ||
+        !task.nodeId ||
+        task.target.canvasId !== target.canvasId ||
+        task.target.session !== target.session ||
+        projectId(task.target.project) !== projectId(target.project) ||
+        task.branchId !== run.branchId ||
+        task.runId !== run.runId ||
+        (run.requestNodeId !== undefined && run.requestNodeId !== task.nodeId)
+      )
+        return;
+      return task.nodeId;
+    }
+    if (run.requestId?.startsWith(delegationRequestPrefix)) return;
+    for (const candidate of this.tasks.values()) {
+      if (candidate.target.session !== target.session && candidate.target.canvasId !== target.canvasId) continue;
+      if (
+        (candidate.runId === run.runId && candidate.branchId === run.branchId) ||
+        (candidate.nodeId && (candidate.nodeId === run.requestNodeId || candidate.nodeId === run.nodeId))
+      )
+        return;
+    }
+    return runNodeId(run) ?? undefined;
+  }
+
+  async queue(
+    command: Extract<CanvasCommand, { action: QueueAction | "inspect" }>,
+    target: PixieTaskTarget & { canvasId: string },
+    conversation: string,
+    check: () => void | Promise<void>,
+  ) {
+    if (command.canvasId && command.canvasId !== target.canvasId) throw new Error("Canvas identity mismatch");
+    const host = this.host(target.project);
+    const snapshot = await host.snapshot(target);
+    await check();
+    if (snapshot && (snapshot.session.id !== target.canvasId || snapshot.session.path !== target.session))
+      throw new Error("Canvas session identity changed");
+    const node = (run: CanvasRun) => this.liveNode(run, target, conversation);
+    if (command.action === "inspect") return canvasRuns(snapshot, snapshot?.runtime.available ? node : undefined);
+    if (!snapshot?.runtime.available || !snapshot.graph) throw new Error("Canvas is read-only or unavailable");
+    const matches = snapshot.graph.runs.filter((run) => node(run) === command.nodeId);
+    const run = matches[0];
+    if (!run || matches.length !== 1) throw new Error("No accessible running queue for this canvasId and nodeId");
+    const { queueId, action, canvasId, nodeId } = command;
+    const address = { graphId: snapshot.graph.id, branchId: run.branchId, runId: run.runId };
+    if (action === "clearQueue") {
+      await host.control(target, { action: "clearQueue", ...address });
+    } else {
+      if (!queueId || !run.runtime?.queuedMessages?.some((message) => message.id === queueId))
+        throw new Error("Queued message not found on that run");
+      await host.control(target, {
+        action: "updateQueuedMessage",
+        id: queueId,
+        ...(action === "editQueued"
+          ? { operation: "edit", text: command.text! }
+          : { operation: action === "removeQueued" ? "remove" : "steer" }),
+        ...address,
+      });
+    }
+    return { ok: true, action, canvasId, nodeId, queueId };
+  }
+
   async controlNode(
     command: Extract<CanvasCommand, { action: "stop" | "steer" | "followUp" }>,
     target: PixieTaskTarget,
@@ -1165,10 +1249,12 @@ export class PixieTasks {
       throw new Error("Running canvas node is unavailable");
     if (this.findNode(command, target.project, undefined, target.session))
       throw new Error("The delegation changed while resolving this node");
-    const run = canvasRun(snapshot, command.nodeId);
-    const owner = snapshot.graph!.runs.find((r) => r.runId === run.runId && r.branchId === run.branchId);
-    if (owner?.requestId && this.tasks.has(owner.requestId))
-      throw new Error("Use the original delegated nodeId to control this run");
+    if (!snapshot.runtime.available) throw new Error("Canvas is read-only or unavailable");
+    const active = snapshot.graph?.runs.find((run) => runNodeId(run) === command.nodeId);
+    if (!active || active.status !== "running" || !active.runId)
+      throw new Error("That node is not running on this canvas");
+    if (!this.liveNode(active, target)) throw new Error("Use the original delegated nodeId to control this run");
+    const run = { graphId: snapshot.graph!.id, branchId: active.branchId, runId: active.runId };
     await host.control(
       target,
       command.action === "stop"
@@ -1289,6 +1375,7 @@ export function taskDetails(task: PixieTask) {
 }
 /** Attributable execution evidence for automatic delivery. */
 export function taskResult(task: PixieTask, output: unknown) {
+  if (!task.target.canvasId || !task.nodeId) throw new Error("A completion requires a confirmed execution node");
   const reply = output as { text?: string; unavailable?: string } | null;
   return {
     purpose: task.purpose,

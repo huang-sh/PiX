@@ -278,23 +278,26 @@ export class PixieRuntime {
   }
 
   private async canvasCommand(
-    command: CanvasCommand,
+    input: CanvasCommand,
     followUp: typeof this.followUp = undefined,
     rpc = this.rpc,
   ): Promise<unknown> {
-    command = canvasCommand(command);
+    const command = canvasCommand(input);
     followUp ??= this.followUp?.rpc === rpc ? this.followUp : undefined;
     const turn = this.turn(rpc);
+    const { source: turnSource, canvas } = turn;
     const origin = followUp?.tasks[0];
-    const owner = origin?.source.sessionId ?? turn.source?.sessionId;
+    const owner = origin?.source.sessionId ?? turnSource?.sessionId;
     const project = origin?.target.project ?? turn.project?.project;
     const cause =
       followUp?.tasks.find(
         (task) => command.nodeId && task.nodeId === command.nodeId && task.target.canvasId === command.canvasId,
       ) ?? origin;
     const check = () => {
-      if (!cause) this.checkTurnProject(turn);
-      else {
+      if (!cause) {
+        this.checkTurnProject(turn);
+        if (turn.source !== turnSource || turn.canvas !== canvas) throw new Error("The Pixie conversation changed");
+      } else {
         const latest = this.tasks.get(cause.requestId);
         if (latest.revision !== cause.revision || latest.state !== cause.state)
           throw new Error("The delegation changed during follow-up");
@@ -322,10 +325,16 @@ export class PixieRuntime {
         nextOffset: offset + limit < tasks.length ? offset + limit : null,
       };
     }
-    const source = cause ? { ...cause.source, id: `task:${taskEventId(cause)}` } : turn.source;
+    const source = cause ? { ...cause.source, id: `task:${taskEventId(cause)}` } : turnSource;
     if (command.canvasId && !project) throw new Error("Open the originating project before using this canvas");
     const tracked = command.action === "read" || command.action === "updateTask" || command.action === "tasks";
+    const queue =
+      command.action === "editQueued" ||
+      command.action === "steerQueued" ||
+      command.action === "removeQueued" ||
+      command.action === "clearQueue";
     const work =
+      queue ||
       tracked ||
       command.action === "delegate" ||
       command.action === "steer" ||
@@ -391,13 +400,51 @@ export class PixieRuntime {
       const result = await this.tasks.control(command, source, check, target!);
       return { ...result, canvasId: command.canvasId, nodeId: command.nodeId, task: taskSummary(result.task) };
     }
-    if (followUp || !turn.canvas)
+    if (followUp || !canvas)
       throw new Error("This background turn has no live canvas; use canvasId and nodeId for the original delegation");
     if (command.action === "newSession") {
       if (!source) throw new Error("No Pixie request is active");
-      return this.createCanvas(turn.canvas, command, source, turn);
+      return this.createCanvas(canvas, command, source, turn);
     }
-    return turn.canvas(command, project ? { projectId: projectId(project), path: target?.session } : undefined);
+    const scope = project ? { projectId: projectId(project), path: target?.session } : undefined;
+    if (queue || (command.action === "inspect" && command.include?.includes("queue"))) {
+      if (!source) throw new Error("No Pixie request is active");
+      const visible = async () => {
+        check();
+        const view = (await canvas(
+          queue ? { action: "inspect", canvasId: command.canvasId, limit: 1 } : command,
+          scope,
+        )) as {
+          canvasId: string | null;
+          session?: { id: string; path: string };
+          project?: ProjectInfo;
+          available: boolean;
+        };
+        check();
+        if (!queue && !view.canvasId) return view;
+        if (!project || !view.project || projectId(view.project) !== projectId(project))
+          throw new Error("The canvas project changed");
+        if (
+          !view.canvasId ||
+          view.session?.id !== view.canvasId ||
+          (target && (view.canvasId !== target.canvasId || view.session.path !== target.session))
+        )
+          throw new Error("The canvas session changed");
+        if (queue && !view.available) throw new Error("Canvas is read-only or unavailable");
+        return view;
+      };
+      if (queue)
+        return this.tasks.queue(command, target!, source.sessionId, async () => {
+          await visible();
+        });
+      const view = await visible();
+      if (!view.canvasId) return { ...view, runs: [] };
+      const resolved = target ?? (await this.tasks.resolveCanvas(project!, view.canvasId));
+      check();
+      if (view.session?.path !== resolved.session) throw new Error("The canvas session changed");
+      return { ...view, runs: await this.tasks.queue(command, resolved, source.sessionId, check) };
+    }
+    return canvas(command, scope);
   }
 
   private startMonitoring() {
@@ -519,10 +566,6 @@ export class PixieRuntime {
             this.sessionWorkers.set(canonicalPath(path), deliveryRpc);
             followUp.releaseBarrier();
           }
-          this.emit({
-            type: "pixie",
-            payload: { type: "sessionsChanged", payload: { conversationId: first.source.sessionId } },
-          });
         }
         const reports = await Promise.all(
           tasks.map(async (requested) => ({ requested, ...(await this.tasks.read(requested.requestId, "report")) })),
@@ -643,6 +686,7 @@ export class PixieRuntime {
     let state = (await rpc.request({ type: "get_state" })) as RpcState;
     if (state.sessionId !== turn.tasks[0]!.source.sessionId)
       throw new Error("Delegation source session identity changed");
+    this.emit({ type: "pixie", payload: { type: "sessionsChanged", payload: { conversationId: state.sessionId } } });
     if (!state.model || state.model.provider === "unknown") {
       await this.applyNewSessionSettings(rpc);
       state = (await rpc.request({ type: "get_state" })) as RpcState;

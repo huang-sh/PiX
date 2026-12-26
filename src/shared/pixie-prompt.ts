@@ -42,7 +42,8 @@ const PROJECT_RULES = `- Use the project and host recorded in the session contex
   its canvasId and nodeId. For canvas_delegate use the settled source nodeId
   with canvasId, or nodeId:null only on an empty canvas. The returned nodeId
   is the new execution, not the source. Reuse the returned pair for reads,
-  updates, controls and further delegation. Use the exact row for archived work.
+  updates, controls and further delegation. A failure without a nodeId is
+  diagnostic only, not a completion. Use the exact row for archived work.
 - Canvas operations belong to their originating project and conversation.
   Use tool-returned identifiers, not guessed IDs. A tool
   error or an archive gap does not authorize changing scope or redirecting work.

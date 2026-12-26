@@ -1,4 +1,4 @@
-import { type CanvasScope, type CanvasCommand } from "../../shared/pixie-tools.js";
+import { canvasRuns, type CanvasScope, type CanvasCommand } from "../../shared/pixie-tools.js";
 import { projectId } from "../../shared/types.js";
 import type { ProjectInfo, SessionSnapshot, SessionSummary } from "../../shared/types.js";
 
@@ -109,14 +109,7 @@ export function headlessCanvas(
       totalNodes: nodes.length,
       offset,
       nextOffset: offset + limit < nodes.length ? offset + limit : null,
-      runs:
-        snapshot.graph?.runs
-          .filter((run) => run.nodeId || run.runId || run.error || run.status !== "idle")
-          .map((run) => ({
-            nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null),
-            status: run.status,
-            error: run.error,
-          })) ?? [],
+      runs: canvasRuns(snapshot),
     };
   };
 }

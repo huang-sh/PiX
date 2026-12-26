@@ -260,7 +260,7 @@ export async function testSessionIdFollowup({ fixture, ask, journal, until, stat
   assert.equal(journal().length, 2);
   assert.equal(child.parentNodeId, task.nodeId);
   assert.equal(child.target.session, path);
-  assert.equal(child.parentNodeId, task.nodeId);
+  assert.equal(child.target.canvasId, canvasId);
   const snapshot = (await state()).snapshot;
   const reports = snapshot.entries.filter((entry) =>
     ["pixie.task-result", "pixie.task-notice"].includes(entry.customType),

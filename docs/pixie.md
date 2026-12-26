@@ -262,7 +262,11 @@ even while it runs. After settlement, pass that same address to
 `canvas_delegate` to continue or add `branch:true` to fork. Each dispatch
 returns its own node; `parentNodeId` records the source, not the result.
 If admission cannot be confirmed, PiX reports an error instead of inventing
-an address. Missing, mixed, ambiguous or foreign targets fail.
+an address. A failure before a node exists (for example, an unavailable
+model) can appear in `canvas_tasks` for diagnosis, but is not a completion:
+there is no report or notification to wait for. An interrupted execution
+with a confirmed node still reports its own address. Missing, mixed,
+ambiguous or foreign targets fail.
 Delegation and task controls do not open B over A. View, editing and queue
 tools require the visible canvas. To change it explicitly use
 `canvas_open_session({canvasId:"B"})`.
@@ -308,6 +312,11 @@ that exported session uses the current project's directory. Continue the origina
 task or session to keep working in its worktree.
 `canvas_follow_up` queues details for the same running task. Pixie uses
 `canvas_steer` when the user explicitly asks to redirect that task immediately.
+Only the originating Pixie conversation can inspect or change that delegation's
+queue. Use `canvas_inspect({include:["queue"]})` on the visible canvas. The
+queue stays on the returned delegation node even as later inputs advance the
+branch tip. A `queueId` selects one message within that run, not a different
+run. Ordinary non-delegated runs keep their own queues.
 
 A delegation that only needs a notification can specify `completion: "notify"`
 to deliver a report without a model call. Work that requires assessment uses

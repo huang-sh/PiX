@@ -203,6 +203,37 @@ test("a connected remote project serves delegation, control and reads over the p
     "remote control refreshes the slot's activity",
   );
 
+  const active = current.graph!.runs[0]!;
+  active.requestNodeId = task.nodeId;
+  active.nodeId = "turn:later";
+  active.runtime = {
+    ...current.runtime,
+    queuedMessages: [{ id: "remote-item", text: "private", kind: "followUp", imageCount: 0 }],
+  };
+  const bound = { ...target, canvasId: "remote" };
+  const inspect = (chat: string) => journal.queue({ action: "inspect", include: ["queue"] }, bound, chat, () => {});
+  const edit = { action: "removeQueued" as const, canvasId: "remote", nodeId: task.nodeId!, queueId: "remote-item" };
+  const controls = () => requests.filter((r) => r.route === "agent.control").length;
+  const before = controls();
+  assert.doesNotMatch(JSON.stringify(await inspect("foreign")), /private|remote-item/);
+  await assert.rejects(journal.queue(edit, bound, "foreign", () => {}));
+  await assert.rejects(journal.queue({ ...edit, nodeId: active.nodeId }, bound, source.sessionId, () => {}));
+  assert.equal(controls(), before);
+  assert.match(JSON.stringify(await inspect(source.sessionId)), /remote-item/);
+  await journal.queue(edit, bound, source.sessionId, () => {});
+  assert.equal(controls(), before + 1);
+  const last = requests.at(-1)!;
+  assert.equal(last.session, target.session);
+  assert.equal(last.route, "agent.control");
+  assert.deepEqual(parseRoute("agent.control", last.input).input, {
+    action: "updateQueuedMessage",
+    operation: "remove",
+    graphId: target.session,
+    branchId: "main",
+    runId: "run-r",
+    id: "remote-item",
+  });
+
   // An offline remote host keeps its durable journal state instead of failing.
   connected = false;
   await journal.reconcile();

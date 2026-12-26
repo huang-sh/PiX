@@ -71,7 +71,7 @@ export const CANVAS_ACTIONS = {
   updateTask:
     "Use the returned canvasId and nodeId to change a delegation’s requirements or completion mode. Cancel automatic follow-up with taskState=cancelled.",
   inspect:
-    "Discover the visible project's current canvasId, nodes and runs. Pass its canvasId when paging. Does not switch canvases or search project_memory.",
+    "Discover the visible project's current canvasId, nodes and runs. Include queue for accessible messages; delegated queues belong to their originating conversation and original node. Pass its canvasId when paging. Does not switch canvases or search project_memory.",
   read: "Read requirements and recent exchanges for a delegation by its returned canvasId and nodeId. limit counts user prompts and final agent replies (default 10).",
   newSession:
     "Open a new empty root after assessing whether existing session context is useful. Returns its persistent canvasId; it does not search project_memory or select a historical session.",
@@ -118,20 +118,9 @@ export type { CanvasTarget } from "./types.js";
 type SourceNode = { canvasId: string; nodeId: string | null };
 type CanvasOnly = { canvasId: string; nodeId?: never };
 type Discovery = { canvasId?: never; nodeId?: never };
+export type QueueAction = "editQueued" | "removeQueued" | "steerQueued" | "clearQueue";
 type NodeAction =
-  | "select"
-  | "highlight"
-  | "openPanel"
-  | "closePanel"
-  | "retry"
-  | "editQueued"
-  | "removeQueued"
-  | "steerQueued"
-  | "clearQueue"
-  | "label"
-  | "delete"
-  | "export"
-  | "move";
+  "select" | "highlight" | "openPanel" | "closePanel" | "retry" | "label" | "delete" | "export" | "move";
 type CanvasAddress =
   | ({ action: "delegate" | "compose" | "send" } & SourceNode)
   | ({ action: "steer" | "stop" | "followUp" } & CanvasTarget)
@@ -139,6 +128,7 @@ type CanvasAddress =
   | ({ action: "tasks" } & (Discovery | CanvasTarget))
   | ({ action: "inspect" } & (Discovery | CanvasOnly))
   | ({ action: "newSession" } & Discovery)
+  | ({ action: QueueAction } & CanvasTarget)
   | ({ action: NodeAction } & CanvasTarget)
   | { action: "center"; canvasId: string; nodeId?: string }
   | ({
@@ -183,15 +173,26 @@ export type CanvasCommand = CanvasAddress & {
   limit?: number;
 };
 
-export function canvasRun(snapshot: SessionSnapshot, nodeId: string, queueId?: string) {
-  if (!snapshot.runtime.available) throw new Error("Canvas is read-only or unavailable");
-  const run = snapshot.graph?.runs.find(
-    (run) => run.nodeId === nodeId || (!run.nodeId && run.runId && nodeId === `pending:${run.runId}`),
+export type CanvasRun = NonNullable<SessionSnapshot["graph"]>["runs"][number];
+
+export function runNodeId(run: CanvasRun) {
+  return run.nodeId ?? (run.runId ? `pending:${run.runId}` : null);
+}
+
+export function canvasRuns(snapshot?: SessionSnapshot, queueNode?: (run: CanvasRun) => string | undefined) {
+  return (
+    snapshot?.graph?.runs
+      .filter((run) => run.nodeId || run.runId || run.error || run.status !== "idle")
+      .map((run) => {
+        const queue = queueNode?.(run);
+        return {
+          nodeId: queue ?? runNodeId(run),
+          status: run.status,
+          error: run.error,
+          ...(queue ? { queuedMessages: run.runtime?.queuedMessages } : {}),
+        };
+      }) ?? []
   );
-  if (!run || run.status !== "running" || !run.runId) throw new Error("That node is not running on this canvas");
-  if (queueId && !run.runtime?.queuedMessages?.some((message) => message.id === queueId))
-    throw new Error("Queued message not found on that run");
-  return { graphId: snapshot.graph!.id, branchId: run.branchId, runId: run.runId };
 }
 
 /** Validate at both ends: a tool schema is not an IPC trust boundary. */

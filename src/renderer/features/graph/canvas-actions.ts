@@ -1,5 +1,5 @@
 import { nextTick } from "vue";
-import { canvasRun, type CanvasCommand, type CanvasScope } from "../../../shared/pixie-tools";
+import { canvasRuns, type CanvasCommand, type CanvasScope } from "../../../shared/pixie-tools";
 import { GRAPH_FILTERS } from "../../../shared/graph-filter";
 import { projectId, type GraphFilter, type GraphNode, type RuntimeModel } from "../../../shared/types";
 import type { ComposerDraft } from "../../lib/composer-submission";
@@ -125,14 +125,7 @@ export function createCanvasActions(view: CanvasView) {
       totalNodes: nodes.length,
       offset,
       nextOffset: offset + limit < nodes.length ? offset + limit : null,
-      runs: current?.graph?.runs
-        .filter((run) => run.nodeId || run.runId || run.error || run.status !== "idle")
-        .map((run) => ({
-          nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null),
-          status: run.status,
-          error: run.error,
-          ...(include.has("queue") ? { queuedMessages: run.runtime?.queuedMessages } : {}),
-        })),
+      runs: canvasRuns(current),
       ...(include.has("draft") ? { draft: draftSummary() } : {}),
       ...(include.has("models")
         ? {
@@ -190,10 +183,6 @@ export function createCanvasActions(view: CanvasView) {
   function text(command: CanvasCommand) {
     if (command.text === undefined) throw new Error("text is required");
     return command.text;
-  }
-  function queueTarget(command: CanvasCommand) {
-    if (!command.nodeId || !session.current) throw new Error("A running nodeId is required");
-    return canvasRun(session.current, command.nodeId, command.queueId);
   }
   async function editDraft(command: CanvasCommand, check: () => void) {
     const draft = view.draft();
@@ -345,23 +334,11 @@ export function createCanvasActions(view: CanvasView) {
       case "stop":
       case "steer":
       case "followUp":
-        throw new Error("Run controls require the execution host");
       case "editQueued":
       case "removeQueued":
       case "steerQueued":
-        if (!command.queueId) throw new Error("queueId is required");
-        await session.control({
-          action: "updateQueuedMessage",
-          id: command.queueId,
-          ...(command.action === "editQueued"
-            ? { operation: "edit", text: text(command) }
-            : { operation: command.action === "removeQueued" ? "remove" : "steer" }),
-          ...queueTarget(command),
-        });
-        break;
       case "clearQueue":
-        await session.control({ action: "clearQueue", ...queueTarget(command) });
-        break;
+        throw new Error("Run controls require the execution host");
       case "label": {
         const value = node(command.nodeId);
         if (!view.canLabel(value.id))
@@ -467,10 +444,6 @@ export function createCanvasActions(view: CanvasView) {
         return { ...reply, enabled: layout.minimapEnabled };
       case "label":
         return { ...reply, label: node(command.nodeId).label ?? "" };
-      case "editQueued":
-      case "removeQueued":
-      case "steerQueued":
-        return { ...reply, queueId: command.queueId };
       default:
         return reply;
     }
