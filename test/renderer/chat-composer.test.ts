@@ -673,6 +673,46 @@ describe("chat panel composer", () => {
     panel.unmount();
   });
 
+  it("submits with the inherited provider and ID, not the partial model reported in history", async () => {
+    const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue({} as never);
+    invoke.mockClear();
+    const { session, panel } = await mountComposer(invoke);
+    const current = snapshot(
+      [
+        first[0]!,
+        { ...first[1]!, message: { role: "assistant", provider: "openai", model: "gpt-5.4-mini" } },
+        first[2]!,
+        { ...first[3]!, message: { role: "assistant", model: "other-model" } },
+        {
+          type: "custom",
+          customType: "pix.node-footer",
+          id: "footer",
+          parentId: "a2",
+          timestamp: "5",
+          data: { model: { id: "other-model", name: "Other Model" }, thinkingLevel: "high" },
+        },
+      ],
+      "footer",
+    );
+    session.applySnapshot(current);
+    session.focusedNode = "turn:u2";
+    await flushPromises();
+    const promptAt = vi.spyOn(session, "promptAt").mockResolvedValue(undefined);
+    await panel.get(".prompt-composer textarea").setValue("continue");
+    await panel.get("[data-action=composer-submit]").trigger("click");
+    await flushPromises();
+    expect(promptAt).toHaveBeenCalledWith(
+      "turn:u2",
+      "continue",
+      { provider: "openai", id: "gpt-5.4-mini" },
+      "high",
+      undefined,
+      undefined,
+    );
+    expect(invoke).not.toHaveBeenCalledWith("settings.update", expect.anything());
+    panel.unmount();
+  });
+
   it("leaves the default alone while only inheriting a model", async () => {
     const invoke = vi
       .spyOn(desktop, "invoke")

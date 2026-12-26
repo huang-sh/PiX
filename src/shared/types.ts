@@ -175,6 +175,7 @@ export interface ContextUsageSnapshot {
 export interface NodeFooterState {
   contextUsage?: ContextUsageSnapshot;
   model: RuntimeModel | null;
+  inheritedModel?: RuntimeModel;
   thinkingLevel: string;
 }
 export interface GraphNode {

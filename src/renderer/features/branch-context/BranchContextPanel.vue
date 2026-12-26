@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp, MessageSquare, MessageSquarePlus, X } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { promptRecall, sessionEntryIndex, withoutToolLabels } from "../../../shared/session";
+import { modelForContinuation, promptRecall, sessionEntryIndex, withoutToolLabels } from "../../../shared/session";
 import type { AgentActivity, BranchMessage, PromptImage, RuntimeModel } from "../../../shared/types";
 import type { CompactionRecord } from "../../../shared/run-timing";
 import GitBranchPicker from "../../components/GitBranchPicker.vue";
@@ -166,7 +166,7 @@ const composerRunnable = computed(() =>
 const composerModelValue = computed(() => {
   if (composerRunning.value) return selectedRun.value?.runtime?.model ?? session.current?.runtime.model ?? null;
   if (composerModel.value !== undefined) return composerModel.value;
-  return panelNode.value?.footer?.model ?? session.current?.runtime.model ?? null;
+  return modelForContinuation(panelNode.value?.footer) ?? session.current?.runtime.model ?? null;
 });
 const composerThinkingValue = computed(
   () =>

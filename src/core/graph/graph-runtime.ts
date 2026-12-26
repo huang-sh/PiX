@@ -27,6 +27,7 @@ import {
   type SessionData,
 } from "../session/session-codec.js";
 import {
+  modelForContinuation,
   projectSessionGraph,
   promptRecall,
   SNAPSHOT_WINDOW_BYTES,
@@ -1191,7 +1192,7 @@ export class GraphRuntime {
       return this.launchBranch(
         parentRecord,
         input,
-        node?.footer?.model ?? parent.runtime.model,
+        modelForContinuation(node?.footer) ?? parent.runtime.model,
         node?.footer?.thinkingLevel ?? parent.runtime.thinkingLevel,
       );
     }
@@ -1313,7 +1314,7 @@ export class GraphRuntime {
     return this.launchBranch(
       record,
       input,
-      node?.footer?.model ?? parent.runtime.model,
+      modelForContinuation(node?.footer) ?? parent.runtime.model,
       node?.footer?.thinkingLevel ?? parent.runtime.thinkingLevel,
     );
   }

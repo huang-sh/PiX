@@ -29,7 +29,7 @@ import { useI18n } from "vue-i18n";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ComposerDraft } from "../../lib/composer-submission";
-import { projectSession, sessionEntryIndex, clipText } from "../../../shared/session";
+import { projectSession, sessionEntryIndex, clipText, modelForContinuation } from "../../../shared/session";
 import {
   layoutGraph,
   reserveManualPositions,
@@ -782,7 +782,7 @@ function draftCard(
   const parent = draftParent.value ? placed.nodes.find((node) => node.id === draftParent.value) : undefined;
   const model =
     draftModel.value === undefined
-      ? (parent?.footer?.model ?? session.current?.runtime.model ?? null)
+      ? (modelForContinuation(parent?.footer) ?? session.current?.runtime.model ?? null)
       : draftModel.value;
   const thinkingLevel = draftThinking.value ?? inheritThinking(draftParent.value);
   const draftId = parent ? `draft:${parent.id}` : "draft:root";
@@ -1139,7 +1139,7 @@ async function compose(id: string | null, direction?: BranchDirection, focusDraf
   draftOrder = direction === "up" ? -++orderSequence : direction === "down" ? ++orderSequence : 0;
   const node = projection.value?.nodes.find((item) => item.id === id);
   draftParent.value = id;
-  draftModel.value = node?.footer?.model ?? session.current?.runtime.model ?? null;
+  draftModel.value = modelForContinuation(node?.footer) ?? session.current?.runtime.model ?? null;
   draftThinking.value = undefined;
   rebuild();
   await center(`draft:${id ?? "root"}`, { ensureReadable: true, focusDraft });
@@ -1218,7 +1218,11 @@ async function retryTurn(id: string, focusDraft = true) {
   // A retry continues the branch only from its tip; anywhere else it opens as
   // an explicit branch below, not an unmarked fork in the mainline row.
   draftOrder = parentNode?.continuable === false ? ++orderSequence : 0;
-  draftModel.value = node.footer?.model ?? parentNode?.footer?.model ?? session.current?.runtime.model ?? null;
+  draftModel.value =
+    modelForContinuation(node.footer) ??
+    modelForContinuation(parentNode?.footer) ??
+    session.current?.runtime.model ??
+    null;
   draftThinking.value = undefined;
   draftState.value = { ...emptyDraft(), text: content.user, images };
   rebuild();
