@@ -277,18 +277,20 @@ function updateFollow() {
   if (!root || !visible.value) return;
   const extent = root.scrollHeight - root.clientHeight;
   if (root.scrollTop === lastScrollTop && extent === lastScrollExtent) return;
-  const movedUp = root.scrollTop < lastScrollTop - 1;
+  const upwardDelta = lastScrollTop - root.scrollTop;
   const reflowed = extent !== lastScrollExtent;
   lastScrollTop = root.scrollTop;
   lastScrollExtent = extent;
   // Chromium can deliver a clamp from a previous, shorter layout after new
   // content has already grown. Reflow is not a reader scrolling toward history.
-  if (!following.value || (movedUp && (scrollbarPressed || !reflowed))) following.value = extent - root.scrollTop < 48;
+  if (!following.value || (upwardDelta > 1 && (scrollbarPressed || !reflowed)))
+    following.value = extent - root.scrollTop < 48;
   if (!following.value) {
     cancelPendingFollow();
     // A new reply must not evict the first turn while reading the initial page.
     firstEntry.value ??= messages.value[windowStart.value]?.entryId;
-    if (movedUp && root.scrollTop <= 96) void showEarlierTurns();
+    // The follow tolerance must not discard one-pixel steps toward history.
+    if (!reflowed && upwardDelta > 0 && root.scrollTop <= 96) void showEarlierTurns();
   } else if (reflowed) scrollLatest();
 }
 function scrollLatest() {
