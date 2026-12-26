@@ -1,6 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PixieTasks, taskOutput, taskResult, type PixieTaskHost } from "../src/core/pixie/pixie-tasks.js";
@@ -235,6 +235,28 @@ test("a running task uses request evidence instead of the branch's later tip", a
   assert.equal(journal.rows(source.sessionId)[0]?.destination?.nodeId, "turn:delegated");
 });
 
+test("missing execution nodes cannot enqueue or revive notifications from a legacy journal", async (t) => {
+  const f = fixture(t);
+  const journal = f.open();
+  const { task } = await journal.delegate(command, source, f.target);
+  f.status = { requestId: task.requestId, status: "interrupted", resultKnown: true, error: "Model not found" };
+  await journal.reconcile();
+  const failed = journal.get(task.requestId);
+  assert.equal(failed.nodeId, undefined);
+  assert.equal(failed.notification, undefined);
+  assert.equal(journal.pending(), undefined);
+  const file = join(f.target.project.path, "delegations.json");
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  for (const notification of ["pending", "delivering", "delivered"]) {
+    saved.tasks[0].notification = notification;
+    writeFileSync(file, JSON.stringify(saved));
+    const next = f.open();
+    assert.equal(next.pending(), undefined);
+    assert.equal(next.get(task.requestId).notification, undefined);
+    assert.equal(next.get(task.requestId).error, failed.error);
+  }
+});
+
 test("a definite admission rejection persists the error and allows an identical retry", async (t) => {
   const f = fixture(t);
   const journal = f.open();
@@ -249,6 +271,7 @@ test("a definite admission rejection persists the error and allows an identical 
   const restored = f.open().get(task.requestId);
   assert.equal(restored.state, task.state);
   assert.equal(restored.error, task.error);
+  assert.equal(restored.notification, undefined);
   assert.equal(journal.pending(), undefined);
 
   f.host.control = submit;

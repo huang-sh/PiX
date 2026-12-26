@@ -603,6 +603,112 @@ test("legacy binding survives a failed journal write only after a successful ret
   assert.equal(restored.get(task.requestId).revision, task.revision);
 });
 
+test("delegated queues use live execution ownership, not the visible tip or a caller's queue ID", async (t) => {
+  const f = setup(t);
+  const { task } = await f.journal.delegate(command, source, target);
+  const runtime = new PixieRuntime(
+    () => {},
+    () => ({}),
+  );
+  runtime["taskJournal"] = f.journal;
+  runtime.selectProject(project, { memory: async () => "" });
+  runtime.turnProject = runtime["project"];
+  const { canvasId } = command;
+  const pair = { canvasId, nodeId: task.nodeId! };
+  const runs = f.current.graph!.runs;
+  const delegated = runs[0]!;
+  const tip = "turn:queued";
+  delegated.requestNodeId = task.nodeId;
+  delegated.nodeId = tip;
+  const queue = (id: string) => ({
+    ...f.current.runtime,
+    queuedMessages: [{ id, kind: "followUp" as const, text: id + "-private", imageCount: 0 }],
+  });
+  delegated.runtime = queue("owned");
+  const plain = {
+    ...delegated,
+    requestId: "ordinary",
+    runId: "other-run",
+    branchId: "other",
+    nodeId: "turn:other",
+    requestNodeId: "turn:other",
+    runtime: queue("ordinary"),
+  };
+  runs.push(plain);
+  const saved = readFileSync(f.file, "utf8");
+  const original = f.journal.list();
+  runtime.canvas = async () => ({
+    canvasId,
+    project,
+    session: f.current.session,
+    available: true,
+    runs: runs.map((r) => ({ nodeId: r.nodeId, status: r.status, queuedMessages: r.runtime?.queuedMessages })),
+  });
+  const invoke = runtime["canvasCommand"].bind(runtime);
+  const inspect = async () => JSON.stringify(await invoke({ action: "inspect", include: ["queue"] }));
+  const reject = async () => {
+    const visible = await inspect();
+    assert.ok(!visible.includes("owned"), visible);
+    assert.ok(visible.includes("ordinary-private"));
+    for (const nodeId of [pair.nodeId, tip]) {
+      for (const input of [
+        { action: "editQueued", queueId: "owned", text: "wrong" },
+        { action: "removeQueued", queueId: "owned" },
+        { action: "steerQueued", queueId: "owned" },
+        { action: "clearQueue" },
+      ]) {
+        await assert.rejects(invoke(canvasCommand({ ...input, canvasId, nodeId })));
+      }
+    }
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(f.journal.list(), original);
+    assert.equal(readFileSync(f.file, "utf8"), saved);
+  };
+  runtime.source = { ...source, sessionId: "unrelated" };
+  await reject();
+  runtime.source = source;
+  for (const mismatch of [
+    { requestId: "replaced" },
+    { requestNodeId: "turn:replacement" },
+    { branchId: "replacement" },
+    { runId: "replacement" },
+  ]) {
+    const saved = { ...delegated };
+    Object.assign(delegated, mismatch);
+    await reject();
+    Object.assign(delegated, saved);
+  }
+  assert.match(await inspect(), /owned-private/);
+  await assert.rejects(invoke({ action: "clearQueue", canvasId, nodeId: tip }));
+  await assert.rejects(invoke({ action: "removeQueued", ...pair, queueId: "ordinary" }));
+  await invoke({ action: "editQueued", ...pair, queueId: "owned", text: "new" });
+  runtime.source = { ...source, sessionId: "unrelated" };
+  await invoke({ action: "clearQueue", canvasId, nodeId: plain.nodeId });
+  assert.deepEqual(f.calls.slice(1), [
+    {
+      action: "updateQueuedMessage",
+      graphId: target.session,
+      branchId: "main",
+      runId: task.runId,
+      id: "owned",
+      operation: "edit",
+      text: "new",
+    },
+    { action: "clearQueue", graphId: target.session, branchId: plain.branchId, runId: plain.runId },
+  ]);
+  runtime.source = source;
+  f.host.snapshot = async () => {
+    runtime.source = { ...source, sessionId: "unrelated" };
+    return f.current;
+  };
+  await assert.rejects(invoke({ action: "clearQueue", ...pair }));
+  assert.equal(f.calls.length, 3);
+  f.journal.forget(source.sessionId);
+  assert.doesNotMatch(await inspect(), /owned-private/);
+  await assert.rejects(invoke({ action: "clearQueue", canvasId, nodeId: tip }));
+  assert.equal(f.calls.length, 3);
+});
+
 test("task targets cannot cross projects, hosts or Pixie conversations even with matching IDs", async (t) => {
   const f = setup(t);
   const { task } = await f.journal.delegate(command, source, target);
@@ -626,6 +732,8 @@ test("task targets cannot cross projects, hosts or Pixie conversations even with
       { action: "read" },
       { action: "updateTask", taskState: "cancelled" },
       { action: "stop" },
+      { action: "clearQueue" },
+      { action: "editQueued", queueId: "found", text: "foreign" },
       { action: "delegate", text: "work", acceptance: "proof" },
     ]) {
       await assert.rejects(

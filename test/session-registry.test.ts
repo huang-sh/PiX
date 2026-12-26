@@ -453,7 +453,7 @@ function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
   };
 }
 
-function registeredCanvasTools(t: TestContext) {
+function registeredCanvasTools(t: TestContext, monitor = false) {
   const ws = workspace();
   const extension = join(ws, "canvas-provider.mjs");
   writeFileSync(
@@ -466,7 +466,9 @@ function registeredCanvasTools(t: TestContext) {
       faux.setResponses(Array.from({length:120},()=>ctx=>{
         const last=ctx.messages.at(-1);
         if(last.role!=="user")return fauxAssistantMessage("Done");
-        const {name,args}=JSON.parse(typeof last.content==="string"?last.content:last.content[0].text);
+        const text=typeof last.content==="string"?last.content:last.content[0].text;
+        if(!text.startsWith("{"))return fauxAssistantMessage("Acknowledged");
+        const {name,args}=JSON.parse(text);
         return fauxAssistantMessage([fauxToolCall(name,args)],{stopReason:"toolUse"});
       }));
     }
@@ -478,7 +480,7 @@ function registeredCanvasTools(t: TestContext) {
     injectFaux(host, faux);
     const controller = new MainController(ws, platform, host);
     const runtime = controller.pixie;
-    runtime["startMonitoring"] = () => {};
+    if (!monitor) runtime["startMonitoring"] = () => {};
     runtime["startAgent"] = async (sessionPath?: string, rpc = runtime["rpc"]) => {
       await rpc.start(
         pixieWorkspace(),
@@ -544,6 +546,79 @@ function saveLegacyReceipt(file: string, requestId: string, nodeId: string) {
   });
   writeFileSync(file, entries.map((row) => JSON.stringify(row)).join("\n") + "\n");
 }
+test(
+  "registered Canvas tools never deliver a node-less failure, but deliver an interrupted node once across a project switch",
+  { timeout: 45000 },
+  async (t) => {
+    const { controller, tool, faux, ws } = registeredCanvasTools(t, true);
+    const canvas = await tool("canvas_new_session", { sessionName: "Startup" });
+    const tasks = controller.pixie.tasks;
+    const request = {
+      canvasId: canvas.canvasId,
+      nodeId: null,
+      provider: "faux",
+      text: "Startup failure",
+      acceptance: "Report",
+    };
+    await tool("canvas_delegate", { ...request, modelId: "does-not-exist" }, /Model not found/);
+    const failed = tasks.list().at(-1)!;
+    const source = failed.source.sessionFile!;
+    const returns = () =>
+      readFileSync(source, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .filter((row) => ["pixie.task-result", "pixie.task-notice"].includes(row.customType));
+    const polls = t.mock.method(tasks, "reconcile");
+    await until(() => polls.mock.callCount() >= 2 && !controller.pixie["checkingTasks"]);
+    const list = await tool("canvas_tasks");
+    assert.equal(list.total, 1);
+    assert.match(list.tasks[0].error, /Model not found/);
+    assert.equal(list.tasks[0].nodeId, undefined);
+    assert.equal(controller.registry.entry(canvas.session.path)!.runtime!.snapshot().projection.nodes.length, 0);
+    assert.equal(returns().length, 0, "a failed admission is not a completion");
+    assert.equal(list.tasks[0].notification, undefined);
+    assert.equal(tasks.get(failed.requestId).notification, undefined);
+    faux.setResponses([
+      async (_ctx, options) => {
+        await new Promise<void>((resolve) =>
+          options?.signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return fauxAssistantMessage("", { stopReason: "aborted" });
+      },
+    ]);
+    const { canvasId, nodeId } = await tool("canvas_delegate", {
+      ...request,
+      text: "Interrupt this node",
+      modelId: "faux-1",
+    });
+    assert.match(nodeId, /^turn:/);
+    await tool("canvas_stop", { canvasId, nodeId });
+    const otherPath = join(ws, "second");
+    mkdirSync(otherPath);
+    controller.configure(otherPath);
+    const other = ((await controller.invoke("pixie.ensure")) as SessionSnapshot).session;
+    assert.notEqual(other.id, failed.source.sessionId);
+    await until(() => tasks.findNode({ canvasId, nodeId })?.notification === "delivered");
+    await controller.pixie["checkTasks"]();
+    assert.equal(((await controller.invoke("pixie.ensure")) as SessionSnapshot).session.id, other.id);
+    assert.equal(returns().length, 1);
+    const [report] = JSON.parse(returns()[0].content.split("\n").at(-1));
+    assert.equal(report.task.state, "interrupted");
+    assert.equal(report.task.nodeId, nodeId);
+    assert.equal(report.task.canvasId, canvasId);
+    assert.ok(!existsSync(other.path) || !readFileSync(other.path, "utf8").includes("pixie.task-result"));
+    t.diagnostic(
+      JSON.stringify({
+        polls: polls.mock.callCount(),
+        failed: list.tasks[0],
+        callback: report.task,
+        otherId: other.id,
+      }),
+    );
+  },
+);
+
 for (const scenario of [
   "before first recovery",
   "after recovery and restart",
