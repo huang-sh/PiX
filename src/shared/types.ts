@@ -110,11 +110,12 @@ export interface SessionSummary {
   pinned?: boolean;
   archived?: boolean;
 }
-/** What a list shows of one conversation's delegations: failed, interrupted and unconfirmed ones need a look. */
+/** What a list shows of one conversation's delegations. */
 export interface PixieTaskCounts {
   total: number;
   /** Queued or executing. */
   running: number;
+  /** Failed, interrupted or unconfirmed delegations since the most recent success. */
   attention: number;
 }
 export interface RawSessionEntry {

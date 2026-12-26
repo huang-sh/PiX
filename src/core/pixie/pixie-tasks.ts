@@ -13,7 +13,7 @@ import type {
 import { projectId } from "../../shared/types.js";
 import type { CanvasCommand } from "../../shared/pixie-tools.js";
 import { contentText, projectSession, sessionEntryIndex, turnNodeId } from "../../shared/session.js";
-import { PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
+import { executionTimeMs, PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
 
@@ -102,6 +102,7 @@ export interface PixieTask extends Omit<PixieTaskRow, "destination"> {
   branchId?: string;
   runId?: string;
   leafId?: string;
+  finishedAtMs?: number;
   /** Revision that may have published an uncertainty advisory. Null means no prior advisory. */
   uncertainRevision?: number | null;
   /** Earliest retry of this revision's failed completion review. */
@@ -340,12 +341,22 @@ export class PixieTasks {
 
   /** Delegations per originating conversation, for the conversation list. */
   counts(): Map<string, PixieTaskCounts> {
+    // Old journals only have admission time as a stable execution event: delivery
+    // and edits also advance updatedAt. Parallel branches can finish in any order.
+    const resultTime = (task: PixieTask) => task.finishedAtMs ?? Date.parse(task.createdAt);
+    const lastSuccess = new Map<string, number>();
+    for (const task of this.tasks.values()) {
+      if (task.state !== "settled" || task.error) continue;
+      const id = task.source.sessionId;
+      lastSuccess.set(id, Math.max(lastSuccess.get(id) ?? 0, resultTime(task)));
+    }
     const counts = new Map<string, PixieTaskCounts>();
     for (const task of this.tasks.values()) {
       const count = counts.get(task.source.sessionId) ?? { total: 0, running: 0, attention: 0 };
       count.total++;
       if (task.state === "submitting" || task.state === "running") count.running++;
-      else if (task.state === "settled" ? task.error : task.state !== "cancelled") count.attention++;
+      else if (task.state !== "cancelled" && resultTime(task) > (lastSuccess.get(task.source.sessionId) ?? 0))
+        count.attention++;
       counts.set(task.source.sessionId, count);
     }
     return counts;
@@ -601,7 +612,7 @@ export class PixieTasks {
   private recordExecution(
     task: PixieTask,
     state: PixieTask["state"],
-    evidence: Pick<GraphRequestStatus, "branchId" | "runId" | "nodeId" | "leafId" | "error">,
+    evidence: Pick<GraphRequestStatus, "branchId" | "runId" | "nodeId" | "leafId" | "error" | "finishedAtMs">,
     retainRefs = false,
   ) {
     const active = state === "submitting" || state === "running";
@@ -612,6 +623,9 @@ export class PixieTasks {
       nodeId: evidence.nodeId ?? (retainRefs ? task.nodeId : undefined),
       leafId: evidence.leafId ?? (retainRefs ? task.leafId : undefined),
       error: evidence.error,
+      ...(state === "settled" || state === "interrupted"
+        ? { finishedAtMs: evidence.finishedAtMs ?? executionTimeMs() }
+        : {}),
       retryAt: undefined,
       notification: active ? undefined : state === "cancelled" ? "delivered" : "pending",
     };
