@@ -1582,6 +1582,15 @@ export class PixieRuntime {
       if (!unchanged || !current || fileVersion(current) !== version)
         throw new Error("Pixie conversation changed during deletion");
     };
+    // Workers hold files, but delegations and canvas bindings are removed by ID.
+    // Check live history before detaching a worker and again after the last await.
+    const verifyOwner = () => {
+      const matches = [...pixieSessionFiles(pixieWorkspace(), sessionId)];
+      const unique = matches.length === 1 && canonicalPath(matches[0]!) === canonicalPath(target);
+      const conflict = this.tasks.hasConflictingSource(sessionId, target);
+      revalidate();
+      if (!unique || conflict) throw new Error("Cannot confirm Pixie conversation identity");
+    };
     const approval = confirm ? confirm() : true;
     if (approval !== true && !(await approval)) return null;
     const startup = this.starting;
@@ -1594,7 +1603,7 @@ export class PixieRuntime {
       let snapshot: SessionSnapshot | undefined;
       const worker = await this.workerHolding(target, sessionId);
       if (worker) {
-        revalidate();
+        verifyOwner();
         const turn = this.turn(worker);
         if (turn.sending || turn.timing) throw new Error("Stop Pixie before deleting a conversation");
         // Left on the deleted file, a worker would recreate it at its next append.
@@ -1609,7 +1618,7 @@ export class PixieRuntime {
       }
       const restored = latestSession();
       const clearPointer = restored && canonicalPath(restored) === canonicalPath(target);
-      revalidate();
+      verifyOwner();
       unlinkSync(target);
       this.tasks.forget(sessionId);
       rmSync(target + ".canvas", { force: true });

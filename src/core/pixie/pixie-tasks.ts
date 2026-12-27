@@ -24,7 +24,7 @@ import { contentText, parseSessionJsonl, projectSession, sessionEntryIndex, turn
 import { executionTimeMs, PromptAdmissionRejected, type GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
 import { debugLog } from "../debug-log.js";
-import { pixieWorkspace } from "../paths.js";
+import { canonicalPath, pixieWorkspace } from "../paths.js";
 import { isPixieSessionFile } from "./pixie-session-files.js";
 
 export interface PixieTaskTarget {
@@ -740,6 +740,16 @@ export class PixieTasks {
     this.canvases.clear();
     this.save();
     for (const conversation of conversations) this.onChanged?.(conversation);
+  }
+
+  /** An ID-only purge is unsafe if any source matches just one half of the identity. */
+  hasConflictingSource(sessionId: string, path: string) {
+    const key = canonicalPath(path);
+    for (const { source } of this.tasks.values()) {
+      const sameFile = !!source.sessionFile && canonicalPath(source.sessionFile) === key;
+      if ((source.sessionId === sessionId) !== sameFile) return true;
+    }
+    return false;
   }
 
   /** Drops a deleted conversation's delegations: no follow-up can be delivered to it anymore. */
