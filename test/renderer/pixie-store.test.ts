@@ -289,6 +289,62 @@ describe("pixie store", () => {
     expect(pixie.snapshot?.session.id).toBe("b");
   });
 
+  it.each(["finished", "streaming", "restarted"])(
+    "reconciles a %s answer on the second visit during one switch",
+    async (turn) => {
+      const pixie = usePixieStore();
+      const live = snapshot("a1", true);
+      const other = (id: string) => ({ ...snapshot("a1"), session: { ...live.session, id, path: id } });
+      pixie.applySnapshot(other("b"));
+      const final = turn === "streaming" ? live : snapshot("a2", false, true);
+      const emit = (payload: unknown) => pixie.onEvent({ type: "agent", conversationId: live.session.id, payload });
+      const message = (type: string, text: string) =>
+        emit({ type, message: { role: "assistant", content: [{ type: "text", text }] } });
+      const open = (payload: SessionSnapshot) => {
+        pixie.onEvent({ type: "snapshot", payload });
+        return payload;
+      };
+      const invoke = vi
+        .spyOn(desktop, "invoke")
+        .mockReset()
+        .mockResolvedValue(final)
+        .mockImplementationOnce(async () => {
+          message("message_update", "ans");
+          void pixie.switchSession("c");
+          return open(live);
+        })
+        .mockImplementationOnce(async () => {
+          void pixie.switchSession(live.session.path);
+          return open(other("c"));
+        })
+        .mockImplementationOnce(async () => {
+          if (turn === "restarted") {
+            emit({ type: "agent_start" });
+            message("message_start", "new");
+          }
+          return open(final);
+        });
+      await pixie.switchSession(live.session.path);
+      expect(invoke.mock.calls.map(([, input]) => input)).toEqual([
+        { path: live.session.path },
+        { path: "c" },
+        { path: live.session.path },
+      ]);
+      expect(pixie.snapshot?.session.id).toBe(live.session.id);
+      if (turn !== "streaming") expect(pixie.snapshot?.projection.messages.at(-1)?.text).toBe("answer");
+      if (turn === "finished") {
+        expect(pixie.running).toBe(false);
+        expect(pixie.activity).toBeUndefined();
+        expect(await pixie.send("second")).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith("pixie.send", { expectedSessionId: live.session.id, text: "second" });
+      } else {
+        expect(pixie.running).toBe(true);
+        expect(pixie.activity?.items.map((item) => item.text)).toEqual([turn === "streaming" ? "ans" : "new"]);
+        expect(await pixie.send("too soon")).toBe(false);
+      }
+    },
+  );
+
   it("preserves a live turn arriving between the target broadcast and its reply", async () => {
     const pixie = usePixieStore();
     pixie.applySnapshot(snapshot("a1"));
