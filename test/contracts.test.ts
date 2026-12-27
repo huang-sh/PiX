@@ -363,11 +363,10 @@ test("graphLayout routes validate per-session persisted canvas layout payloads",
       pixie: { x: 10, y: 20, zoom: 0.6 },
     },
     focusedNode: "turn:b",
-    hiddenNodes: ["turn:fail-1", "turn:fail-1", "turn:fail-2"],
   };
   assert.deepEqual(validateRouteInput("graphLayout.save", { ...target, layout }), {
     ...target,
-    layout: { ...layout, hiddenNodes: ["turn:fail-1", "turn:fail-2"] },
+    layout,
   });
 
   assert.throws(

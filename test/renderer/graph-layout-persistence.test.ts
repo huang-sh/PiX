@@ -73,17 +73,12 @@ describe("canvas layout persistence (Plan B)", () => {
     originalFlush = window.pix!.flushGraphLayout;
     const applyDiskSave = (projectId: string, sessionPath: string, layout: SessionGraphLayout) => {
       const key = diskKey(projectId, sessionPath);
-      const existingHidden = layout.hiddenNodes === undefined ? disk.get(key)?.hiddenNodes : undefined;
-      const merged: SessionGraphLayout = {
-        ...structuredClone(layout),
-        ...(existingHidden?.length ? { hiddenNodes: [...existingHidden] } : {}),
-      };
+      const cloned = structuredClone(layout);
       const hasData =
-        Boolean(merged.nodes && Object.keys(merged.nodes).length) ||
-        Boolean(merged.viewports?.canvas || merged.viewports?.pixie) ||
-        Boolean(merged.focusedNode) ||
-        Boolean(merged.hiddenNodes?.length);
-      if (hasData) disk.set(key, merged);
+        Boolean(cloned.nodes && Object.keys(cloned.nodes).length) ||
+        Boolean(cloned.viewports?.canvas || cloned.viewports?.pixie) ||
+        Boolean(cloned.focusedNode);
+      if (hasData) disk.set(key, cloned);
       else disk.delete(key);
     };
     window.pix!.flushGraphLayout = vi.fn((payload) => {
@@ -397,27 +392,6 @@ describe("canvas layout persistence (Plan B)", () => {
     wrapper.unmount();
   });
 
-  it("preserves on-disk hiddenNodes across tidy save and unload flush", async () => {
-    const key = diskKey("local:/proj", "/proj/alpha.jsonl");
-    disk.set(key, {
-      version: 1,
-      nodes: { "turn:alpha-a": { x: 500, y: 300 } },
-    });
-    const first = await mountSession(makeSnapshot("alpha"));
-    // Simulate another window adding hiddenNodes on disk not yet in this window's cache.
-    disk.set(key, {
-      version: 1,
-      nodes: { "turn:alpha-a": { x: 500, y: 300 } },
-      hiddenNodes: ["turn:fail-leaf"],
-    });
-
-    await first.graph.tidy();
-    window.dispatchEvent(new Event("pagehide"));
-    expect(disk.get(key)?.nodes).toBeUndefined();
-    expect(disk.get(key)?.hiddenNodes).toEqual(["turn:fail-leaf"]);
-    first.wrapper.unmount();
-  });
-
   it("retries via pagehide unload flush when an earlier graphLayout.save IPC fails", async () => {
     const first = await mountSession(makeSnapshot("alpha"));
     const baseImpl = vi.mocked(window.pix!.invoke).getMockImplementation()!;
@@ -539,5 +513,48 @@ describe("canvas layout persistence (Plan B)", () => {
     await flushPromises();
     expect(session.current?.session.path).toBe("/proj/beta.jsonl");
     expect(session.focusedNode).toBe("turn:beta-a");
+  });
+
+  it("ignores a saved layout whose sessionId does not match a replaced session at the same path", async () => {
+    const key = diskKey("local:/proj", "/proj/alpha.jsonl");
+    disk.set(key, {
+      version: 1,
+      sessionId: "old-session-id",
+      nodes: { "turn:alpha-a": { x: 888, y: 777 } },
+      viewports: { canvas: { x: -321, y: 654, zoom: 1.3 } },
+      focusedNode: "turn:alpha-a",
+    });
+
+    // makeSnapshot("alpha") has session.id === "sess-alpha" !== "old-session-id".
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const session = useSessionStore();
+    const layout = useLayoutStore();
+    layout.panelsSettled = true;
+    session.activeProjectId = "local:/proj";
+    await session.open("/proj/alpha.jsonl");
+    expect(session.focusedNode).toBe("turn:alpha-b");
+
+    const wrapper = mount(GraphPanel, {
+      global: {
+        plugins: [pinia, i18n],
+        config: {
+          warnHandler(message) {
+            if (!message.startsWith("Extraneous non-")) console.warn(message);
+          },
+        },
+      },
+    });
+    const flow = (wrapper.findComponent(VueFlow).vm as any).$.exposed;
+    const setViewport = vi.spyOn(flow, "setViewport").mockResolvedValue(true);
+    flow.dimensions.value = { width: 1200, height: 700 };
+    await vi.advanceTimersByTimeAsync(50);
+    await flushPromises();
+
+    const graph = (wrapper.vm as any).$.setupState;
+    const nodeA = graph.nodes.find((n: { id: string }) => n.id === "turn:alpha-a");
+    expect(nodeA.position).not.toEqual({ x: 888, y: 777 });
+    expect(setViewport).not.toHaveBeenCalledWith({ x: -321, y: 654, zoom: 1.3 });
+    wrapper.unmount();
   });
 });

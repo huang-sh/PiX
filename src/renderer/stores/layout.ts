@@ -61,16 +61,6 @@ export function canonicalGraphLayoutJson(layout: SessionGraphLayout | null | und
   }
   if (typeof layout.focusedNode === "string" && layout.focusedNode.trim() && !isTransientNodeId(layout.focusedNode))
     fields.focusedNode = layout.focusedNode;
-  if (Array.isArray(layout.hiddenNodes)) {
-    const seen = new Set<string>();
-    const hiddenNodes: string[] = [];
-    for (const id of layout.hiddenNodes) {
-      if (typeof id !== "string" || !id.trim() || isTransientNodeId(id) || seen.has(id)) continue;
-      seen.add(id);
-      hiddenNodes.push(id);
-    }
-    if (hiddenNodes.length) fields.hiddenNodes = hiddenNodes;
-  }
   if (!Object.keys(fields).length) return null;
   return JSON.stringify({ version: 1, ...fields });
 }
@@ -373,12 +363,7 @@ export const useLayoutStore = defineStore("layout", {
     async saveGraphLayout(projectId: string, sessionPath: string, layout: SessionGraphLayout): Promise<boolean> {
       if (!projectId || !sessionPath) return false;
       const key = graphLayoutCacheKey(projectId, sessionPath);
-      const existingHidden = this.graphLayouts[key]?.hiddenNodes;
-      const merged: SessionGraphLayout =
-        layout.hiddenNodes === undefined && existingHidden?.length
-          ? { ...layout, hiddenNodes: [...existingHidden] }
-          : layout;
-      const nextJson = canonicalGraphLayoutJson(merged);
+      const nextJson = canonicalGraphLayoutJson(layout);
       const savedKnown = Object.hasOwn(this.graphLayoutSavedJson, key);
       const previousJson = savedKnown ? this.graphLayoutSavedJson[key] : null;
       const hasPending = (this.graphLayoutPendingSaves[key] ?? 0) > 0;
@@ -386,19 +371,16 @@ export const useLayoutStore = defineStore("layout", {
       const seq = (this.graphLayoutSaveSeq[key] ?? 0) + 1;
       this.graphLayoutSaveSeq[key] = seq;
       this.graphLayoutPendingSaves[key] = (this.graphLayoutPendingSaves[key] ?? 0) + 1;
-      const cloned = nextJson ? structuredClone(toRaw(merged)) : null;
+      const cloned = nextJson ? structuredClone(toRaw(layout)) : null;
       this.graphLayouts[key] = cloned;
       try {
-        if (nextJson === null && merged.hiddenNodes !== undefined) {
+        if (nextJson === null) {
           await desktop.invoke("graphLayout.delete", { projectId, sessionPath });
         } else {
-          // When hiddenNodes is omitted and all other fields are empty, send { version: 1 }
-          // through graphLayout.save so GraphLayoutStore preserves any on-disk hiddenNodes
-          // written by another window and deletes the file automatically if none exist.
           await desktop.invoke("graphLayout.save", {
             projectId,
             sessionPath,
-            layout: cloned ?? { version: 1 },
+            layout: cloned!,
           });
         }
         if (this.graphLayoutSaveSeq[key] === seq) this.graphLayoutSavedJson[key] = nextJson;
@@ -412,32 +394,24 @@ export const useLayoutStore = defineStore("layout", {
     flushGraphLayoutUnload(projectId: string, sessionPath: string, layout: SessionGraphLayout): boolean {
       if (!projectId || !sessionPath) return false;
       const key = graphLayoutCacheKey(projectId, sessionPath);
-      const existingHidden = this.graphLayouts[key]?.hiddenNodes;
-      const merged: SessionGraphLayout =
-        layout.hiddenNodes === undefined && existingHidden?.length
-          ? { ...layout, hiddenNodes: [...existingHidden] }
-          : layout;
-      const nextJson = canonicalGraphLayoutJson(merged);
+      const nextJson = canonicalGraphLayoutJson(layout);
       const savedKnown = Object.hasOwn(this.graphLayoutSavedJson, key);
       const previousJson = savedKnown ? this.graphLayoutSavedJson[key] : null;
       const hasPending = (this.graphLayoutPendingSaves[key] ?? 0) > 0;
       if (previousJson === nextJson && !hasPending) return false;
       this.graphLayoutSaveSeq[key] = (this.graphLayoutSaveSeq[key] ?? 0) + 1;
-      const cloned = nextJson ? structuredClone(toRaw(merged)) : null;
+      const cloned = nextJson ? structuredClone(toRaw(layout)) : null;
       this.graphLayouts[key] = cloned;
       this.graphLayoutSavedJson[key] = nextJson;
       const payload = {
         projectId,
         sessionPath,
-        layout: cloned ?? {
-          version: 1 as const,
-          ...(merged.hiddenNodes !== undefined ? { hiddenNodes: merged.hiddenNodes } : {}),
-        },
+        layout: cloned ?? { version: 1 as const },
       };
       if (desktop.flushGraphLayout) desktop.flushGraphLayout(payload);
       else {
         void (
-          nextJson === null && merged.hiddenNodes !== undefined
+          nextJson === null
             ? desktop.invoke("graphLayout.delete", { projectId, sessionPath })
             : desktop.invoke("graphLayout.save", payload)
         ).catch(() => {});

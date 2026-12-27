@@ -171,7 +171,11 @@ export function createAppRoutes(
       // Explicit removal also gives up on any previously disconnected host.
       view.pool.forgetHost(id);
       view.settings.forgetProject(id);
-      view.graphLayouts.deleteProject(id);
+      try {
+        view.graphLayouts.deleteProject(id);
+      } catch (error) {
+        console.warn("[pix] graph layout cleanup failed:", error);
+      }
       return view.projectGroups();
     },
     "app.bootstrap": async () => {

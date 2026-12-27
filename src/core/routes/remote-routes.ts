@@ -136,7 +136,11 @@ export async function forwardRemoteRoute(
     !(result as { cancelled?: unknown; skipped?: unknown }).cancelled &&
     !(result as { cancelled?: unknown; skipped?: unknown }).skipped
   ) {
-    view.graphLayouts.delete(projectId(project), String(v.path));
+    try {
+      view.graphLayouts.delete(projectId(project), String(v.path));
+    } catch (error) {
+      console.warn("[pix] graph layout cleanup failed:", error);
+    }
   }
   if (view.pool.slot(projectId(project)) !== slot || (route === "session.snapshot" && v.cold)) return result;
   if (route === "session.list" && Array.isArray(result)) view.rememberProject(result as SessionSummary[], project);

@@ -61,18 +61,7 @@ function normalizeStoredLayout(raw: Record<string, unknown>): SessionGraphLayout
   if (typeof raw.focusedNode === "string" && raw.focusedNode.trim() && !isTransientNodeId(raw.focusedNode))
     out.focusedNode = raw.focusedNode;
 
-  if (Array.isArray(raw.hiddenNodes)) {
-    const seen = new Set<string>();
-    const hiddenNodes: string[] = [];
-    for (const item of raw.hiddenNodes) {
-      if (typeof item !== "string" || !item.trim() || isTransientNodeId(item) || seen.has(item)) continue;
-      seen.add(item);
-      hiddenNodes.push(item);
-    }
-    if (hiddenNodes.length) out.hiddenNodes = hiddenNodes;
-  }
-
-  if (!out.nodes && !out.viewports && !out.focusedNode && !out.hiddenNodes) return null;
+  if (!out.nodes && !out.viewports && !out.focusedNode) return null;
   return out;
 }
 
@@ -99,14 +88,10 @@ export class GraphLayoutStore {
   }
   save(projectId: string, sessionPath: string, layout: SessionGraphLayout): void {
     if (!projectId || !sessionPath) return;
-    // Preserve existing hiddenNodes on disk when the caller omits the field
-    // (Item #3 saves never clobber Item #5 state); an explicit empty array clears it.
-    const existingHidden = layout.hiddenNodes === undefined ? this.get(projectId, sessionPath)?.hiddenNodes : undefined;
     const candidate: Record<string, unknown> = {
       ...layout,
       projectId,
       sessionPath,
-      ...(existingHidden?.length ? { hiddenNodes: existingHidden } : {}),
     };
     const normalized = normalizeStoredLayout(candidate);
     if (!normalized) {

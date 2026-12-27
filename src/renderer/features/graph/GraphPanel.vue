@@ -432,7 +432,12 @@ function onUnload() {
   flushActiveGraphLayoutUnload();
 }
 
+function matchesLayoutSession(target: GraphLayoutTarget, saved: SessionGraphLayout | null | undefined) {
+  return Boolean(saved && (!saved.sessionId || !target.sessionId || saved.sessionId === target.sessionId));
+}
+
 function applyLoadedGraphLayout(target: GraphLayoutTarget, saved: SessionGraphLayout) {
+  if (!matchesLayoutSession(target, saved)) return;
   if (saved.nodes && !rememberedLayouts.has(target.key)) {
     const restored = new Map<string, ManualPosition>();
     for (const [id, pos] of Object.entries(saved.nodes)) {
@@ -459,7 +464,8 @@ function applyLoadedGraphLayout(target: GraphLayoutTarget, saved: SessionGraphLa
 
 async function loadMissingGraphLayout(target: GraphLayoutTarget) {
   const saved = await layout.loadGraphLayout(target.projectId, target.sessionPath).catch(() => null);
-  if (!saved || activeSession !== target.key || dirtySessions.has(target.key)) return;
+  if (!saved || !matchesLayoutSession(target, saved) || activeSession !== target.key || dirtySessions.has(target.key))
+    return;
   applyLoadedGraphLayout(target, saved);
   const restored = rememberedLayouts.get(target.key);
   if (restored) {

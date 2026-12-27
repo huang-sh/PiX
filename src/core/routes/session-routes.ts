@@ -525,8 +525,12 @@ export function createSessionRoutes(view: SessionView) {
       const ownerProject = resolved?.entry.project ?? view.project;
       if (ownerProject) {
         const pid = projectId(ownerProject);
-        view.graphLayouts.delete(pid, p);
-        if (v.path !== p) view.graphLayouts.delete(pid, v.path);
+        try {
+          view.graphLayouts.delete(pid, p);
+          if (v.path !== p) view.graphLayouts.delete(pid, v.path);
+        } catch (error) {
+          console.warn("[pix] graph layout cleanup failed:", error);
+        }
       }
       // A racing open can have settled the view during the drain; capture
       // the viewed path only now so that view still clears.

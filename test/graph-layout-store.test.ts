@@ -77,31 +77,17 @@ test("GraphLayoutStore persists per-session layouts under ~/.pix/graph-layouts a
   }
 });
 
-test("GraphLayoutStore preserves hiddenNodes across layout saves and deletes empty layout files", () => {
-  const home = mkdtempSync(join(tmpdir(), "pix-graph-layout-hidden-"));
+test("GraphLayoutStore deletes empty layout files and empty project directories", () => {
+  const home = mkdtempSync(join(tmpdir(), "pix-graph-layout-empty-"));
   try {
     const store = new GraphLayoutStore(home);
     const project = "local:/proj";
     const session = "/proj/s1.jsonl";
 
-    // Seed with hiddenNodes (Item #5) + manual node position.
-    store.save(project, session, {
-      version: 1,
-      nodes: { "turn:1": { x: 300, y: 150 } },
-      hiddenNodes: ["turn:fail-1", "turn:fail-2"],
-    });
+    store.save(project, session, { version: 1, nodes: { "turn:1": { x: 300, y: 150 } } });
+    assert.equal(existsSync(store.filePath(project, session)), true);
 
-    // Tidy clears manual positions and omits hiddenNodes -> hiddenNodes survives.
     store.save(project, session, { version: 1 });
-    assert.deepEqual(store.get(project, session), {
-      version: 1,
-      projectId: project,
-      sessionPath: session,
-      hiddenNodes: ["turn:fail-1", "turn:fail-2"],
-    });
-
-    // Explicitly clearing hiddenNodes when nothing else remains removes the file and empty project dir.
-    store.save(project, session, { version: 1, hiddenNodes: [] });
     assert.equal(store.get(project, session), null);
     assert.equal(existsSync(store.filePath(project, session)), false);
     assert.equal(existsSync(store.projectDir(project)), false);
@@ -260,4 +246,78 @@ test("session.delete (local and remote) and app.forgetProject clean up persisted
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("layout cleanup failures do not break local/remote session.delete or app.forgetProject", async () => {
+  const failingLayouts = {
+    delete: () => {
+      throw new Error("EBUSY: layout file locked");
+    },
+    deleteProject: () => {
+      throw new Error("EPERM: layout directory locked");
+    },
+  };
+  const localProject: ProjectInfo = { name: "local-app", path: "/tmp/local-app" };
+  const localSession = "/tmp/local-app/s1.jsonl";
+  const emitted: unknown[] = [];
+  const sessionRoutes = createSessionRoutes({
+    graphLayouts: failingLayouts,
+    project: localProject,
+    entryFor: () => undefined,
+    files: { managed: (p: string) => p, deleteAt: () => {} },
+    platform: { confirm: async () => true },
+    settings: { bundle: () => ({ app: { confirmDestructiveActions: false } }) },
+    registry: {
+      busy: () => false,
+      dispose: async (_p: string, fn: () => void) => fn(),
+    },
+    sessions: async () => [],
+    rememberProject: () => {},
+    emit: (event: unknown) => emitted.push(event),
+    current: { session: { path: localSession } },
+  } as never);
+  const localResult = await sessionRoutes["session.delete"]({ path: localSession, confirmed: true });
+  assert.deepEqual(localResult, { sessions: [] });
+  assert.ok(emitted.length > 0);
+
+  const remoteProject: ProjectInfo = {
+    name: "remote-app",
+    path: "/srv/remote-app",
+    remote: { kind: "ssh", host: "devbox" },
+  };
+  const remoteSlot = {
+    project: remoteProject,
+    settings: { app: {} },
+    client: { request: async () => ({ sessions: [] }) },
+  };
+  let remembered = false;
+  const remoteResult = await forwardRemoteRoute(
+    {
+      graphLayouts: failingLayouts,
+      platform: { confirm: async () => true },
+      settings: { bundle: () => ({ app: { confirmDestructiveActions: false } }) },
+      pool: { active: () => remoteSlot, touch: () => {}, slot: () => remoteSlot },
+      rememberProject: () => {
+        remembered = true;
+      },
+      rememberSnapshot: () => {},
+      viewRequest: 1,
+    } as never,
+    { route: "session.delete", input: { path: "/srv/remote-app/s2.jsonl", confirmed: true } },
+    1,
+  );
+  assert.deepEqual(remoteResult, { sessions: [] });
+  assert.equal(remembered, true);
+
+  const appRoutes = createAppRoutes({
+    graphLayouts: failingLayouts,
+    project: localProject,
+    viewRequest: 1,
+    pool: { slot: () => undefined, forgetHost: () => {} },
+    registry: { hasBusy: () => false, disposeProject: async () => {} },
+    settings: { forgetProject: () => {} },
+    projectGroups: () => [{ id: "remaining" }],
+  } as never);
+  const groups = await appRoutes["app.forgetProject"]({ id: "local:/tmp/old-app" }, 1);
+  assert.deepEqual(groups, [{ id: "remaining" }]);
 });

@@ -32,6 +32,8 @@ function focusId(session: { focusedNode: string | null; current?: SessionSnapsho
   return session.focusedNode ?? session.current?.projection.activeNodeId ?? null;
 }
 function restoredFocusNode(snapshot: SessionSnapshot, saved: SessionGraphLayout | null | undefined): string | null {
+  if (saved?.sessionId && snapshot.session.id && saved.sessionId !== snapshot.session.id)
+    return snapshot.projection.activeNodeId;
   const id = saved?.focusedNode;
   if (id && snapshot.projection.nodes.some((node) => node.id === id)) return id;
   return snapshot.projection.activeNodeId;

@@ -636,8 +636,6 @@ export interface SessionGraphLayout {
     pixie?: PersistedViewport;
   };
   focusedNode?: string;
-  /** Reserved for Issue #30 Item #5 (hidden failed leaf nodes); preserved across saves and Tidy. */
-  hiddenNodes?: string[];
 }
 export interface LayoutState {
   version?: number;

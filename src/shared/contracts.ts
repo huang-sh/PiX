@@ -258,20 +258,6 @@ export function sessionGraphLayout(raw: unknown): SessionGraphLayout {
     if (!focusedNode.trim() || isTransientNodeId(focusedNode)) throw new Error(`Invalid focusedNode: ${focusedNode}`);
     out.focusedNode = focusedNode;
   }
-  if (v.hiddenNodes !== undefined) {
-    if (!Array.isArray(v.hiddenNodes)) throw new Error("hiddenNodes must be an array");
-    const seen = new Set<string>();
-    const hiddenNodes: string[] = [];
-    for (const item of v.hiddenNodes) {
-      const id = str(item, "hiddenNodes[]");
-      if (isTransientNodeId(id)) throw new Error(`Invalid hiddenNodes entry: ${id}`);
-      if (!seen.has(id)) {
-        seen.add(id);
-        hiddenNodes.push(id);
-      }
-    }
-    out.hiddenNodes = hiddenNodes;
-  }
   return out;
 }
 export const graphLayoutTargetInput = (v: Payload) => ({
