@@ -247,6 +247,44 @@ test("another window's project change waits for the active turn and rejects a st
   assert.ok(!requests.includes("prompt"));
 });
 
+test("Pixie activity identifies its worker's conversation before a switch snapshot is ready", async (t) => {
+  const { runtime, events } = fixture(t, []);
+  const rpc = runtime["rpc"];
+  Object.defineProperty(rpc, "running", { get: () => true });
+  t.mock.method(rpc, "request", async ({ type }: { type: string }) => {
+    if (type === "get_state") return { sessionId: "A", model: { provider: "faux", id: "first" } };
+    if (type === "get_entries") return { entries: [] };
+    if (type === "prompt") {
+      runtime["onWireEvent"](rpc, { type: "agent_start" });
+      runtime["onWireEvent"](rpc, { type: "agent_settled" });
+    }
+    return {};
+  });
+  await runtime.send({ expectedSessionId: "A", text: "first" });
+  const owners = events.flatMap((event) =>
+    event.type === "pixie" && event.payload.type === "agent" ? [event.payload.conversationId] : [],
+  );
+  assert.deepEqual(owners, ["A", "A"]);
+});
+
+test("Pixie orders snapshots by the start of the read, not by when history finishes loading", async (t) => {
+  const { runtime } = fixture(t, []);
+  const slow = Promise.withResolvers<{ entries: [] }>();
+  let count = 0;
+  t.mock.method(runtime["rpc"], "request", async ({ type }: { type: string }) => {
+    if (type === "get_state") return { sessionId: "A" };
+    return ++count === 1 ? slow.promise : { entries: [] };
+  });
+  const first = runtime["snapshot"]();
+  const newer = await runtime["snapshot"]();
+  slow.resolve({ entries: [] });
+  const start = (await first).pixieOrder;
+  const end = newer.pixieOrder;
+  assert.ok(start && end);
+  assert.equal(start.source, end.source);
+  assert.ok(start.sequence < end.sequence);
+});
+
 test("a send that finishes after switching conversations cannot publish its old snapshot", async (t) => {
   const { runtime, events } = fixture(t, []);
   const sender = runtime["rpc"];

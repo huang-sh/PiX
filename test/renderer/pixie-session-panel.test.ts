@@ -237,6 +237,44 @@ it.each(["finished", "streaming", "restarted"])("reconciles a %s turn when retur
   }
 });
 
+it("settles A while its return snapshot is still being read behind B", async () => {
+  const { pixie, select, first, next, broadcast } = await switchingPanel();
+  const sent = Promise.withResolvers<SessionSnapshot>();
+  const rpc = vi.mocked(window.pix!.invoke).mockReturnValueOnce(sent.promise);
+  const sending = pixie.send("first");
+  const agent = (type: string) => ({ type: "agent", conversationId: "a", payload: { type } });
+  pixie.onEvent(agent("agent_start"));
+  await select("b");
+  await select("a");
+  first.resolve(conversation("b"));
+  await flushPromises();
+  pixie.onEvent(agent("agent_settled"));
+  const sampled = conversation("a", { isStreaming: true });
+  broadcast(sampled);
+  next.resolve(sampled);
+  await flushPromises();
+  broadcast(conversation("a"));
+  sent.resolve(conversation("a"));
+  await sending;
+  expect(pixie.running).toBe(false);
+  expect(await pixie.send("second")).toBe(true);
+  expect(rpc).toHaveBeenCalledWith("pixie.send", { text: "second", expectedSessionId: "a" });
+});
+
+it("keeps C when B switched but its reply was lost and its broadcast arrives late", async () => {
+  const { pixie, select, first, next, broadcast } = await switchingPanel();
+  await select("b");
+  await select("c");
+  first.reject(new Error("reply lost"));
+  await flushPromises();
+  broadcast(conversation("c"));
+  next.resolve(conversation("c"));
+  await flushPromises();
+  broadcast(conversation("b"));
+  expect(pixie.snapshot?.session.id).toBe("c");
+  expect(pixie.openFailure).toBeUndefined();
+});
+
 it("rejects a superseded same-millisecond broadcast but accepts live updates and a new switch", async () => {
   const { pixie, select, selected, first, next, broadcast } = await switchingPanel();
   await select("b");

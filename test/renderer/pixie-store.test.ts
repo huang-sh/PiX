@@ -246,6 +246,49 @@ describe("pixie store", () => {
     expect(invoke).toHaveBeenCalledWith("pixie.send", { text: "here", expectedSessionId: "b" });
   });
 
+  it("keeps the completed answer when a same-millisecond switch reply repeats the opening broadcast", async () => {
+    const pixie = usePixieStore();
+    const opening = snapshot("a1", true);
+    const answered = snapshot("a2", false, true);
+    const reply = Promise.withResolvers<SessionSnapshot>();
+    vi.spyOn(desktop, "invoke").mockReturnValueOnce(reply.promise);
+    const switching = pixie.switchSession(opening.session.path);
+    pixie.onEvent({ type: "snapshot", payload: opening });
+    pixie.onEvent({ type: "agent", payload: { type: "agent_settled" } });
+    pixie.onEvent({ type: "snapshot", payload: answered });
+    reply.resolve(opening);
+    await switching;
+    expect(pixie.snapshot?.projection.messages.at(-1)?.text).toBe("answer");
+    expect(pixie.running).toBe(false);
+  });
+
+  it("orders same-tick reads across replies and broadcasts, including a later external switch", async () => {
+    const pixie = usePixieStore();
+    const read = (id: string, sequence: number, answered = false) => {
+      const value = snapshot(answered ? "a2" : "a1", !answered, answered);
+      return { ...value, session: { ...value.session, id, path: id }, pixieOrder: { source: "host", sequence } };
+    };
+    const emit = (value: SessionSnapshot) => pixie.onEvent({ type: "snapshot", payload: value });
+    const reply = Promise.withResolvers<SessionSnapshot>();
+    const reading = Promise.withResolvers<void>();
+    vi.spyOn(desktop, "invoke")
+      .mockResolvedValueOnce(read("b", 1))
+      .mockImplementationOnce(() => {
+        reading.resolve();
+        return reply.promise;
+      });
+    const switches = [pixie.switchSession("b"), pixie.switchSession("c")];
+    await reading.promise;
+    emit(read("c", 2));
+    reply.resolve(read("c", 3, true));
+    await Promise.all(switches);
+    expect(pixie.running).toBe(false);
+    emit(read("c", 2));
+    expect(pixie.snapshot?.projection.messages.at(-1)?.text).toBe("answer");
+    emit(read("b", 4));
+    expect(pixie.snapshot?.session.id).toBe("b");
+  });
+
   it("preserves a live turn arriving between the target broadcast and its reply", async () => {
     const pixie = usePixieStore();
     pixie.applySnapshot(snapshot("a1"));
