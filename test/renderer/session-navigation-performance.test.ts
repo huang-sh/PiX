@@ -6,7 +6,7 @@ import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
 import BranchContextPanel from "../../src/renderer/features/branch-context/BranchContextPanel.vue";
 import { useSessionStore } from "../../src/renderer/stores/session";
 import { useLayoutStore } from "../../src/renderer/stores/layout";
-import { projectSession } from "../../src/shared/session";
+import * as sessionView from "../../src/shared/session";
 import { i18n } from "../../src/renderer/i18n";
 import type { RawSessionEntry, SessionSnapshot } from "../../src/shared/types";
 import { createBranchMessageCache } from "../../src/renderer/lib/session-view";
@@ -47,7 +47,7 @@ function snapshot(count: number, chain = false): SessionSnapshot {
       firstMessage: "prompt",
     },
     entries,
-    projection: projectSession(entries, `a${count - 1}`),
+    projection: sessionView.projectSession(entries, `a${count - 1}`),
     runtime: {
       available: true,
       model: null,
@@ -199,7 +199,7 @@ it("restores each branch's history page, expanded output and scroll position", a
     template: "<div>{{ content }}</div>",
   });
   const wrapper = mount(BranchContextPanel, {
-    global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer, PromptComposer: true } },
+    global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer, PromptComposer: true, CopyButton: true } },
   });
   try {
     // Geometry must exist before the first await: the restore tick checks
@@ -244,20 +244,23 @@ it("restores each branch's history page, expanded output and scroll position", a
   }
 });
 
+function trackToolCleanup() {
+  const clean = vi.spyOn(sessionView, "withoutToolLabels");
+  return {
+    count: () => clean.mock.calls.filter(([text]) => text.startsWith("tool output\n")).length,
+    restore: () => clean.mockRestore(),
+  };
+}
+
 it("loads older turns and collapsed processes on demand without losing history", async () => {
   const pinia = createPinia();
   setActivePinia(pinia);
   useLayoutStore().layout.collapsed.chat = false;
   const session = useSessionStore();
   session.applySnapshot(snapshot(100, true));
-  const split = String.prototype.split;
-  let cleanedOutputs = 0;
-  const spy = vi.spyOn(String.prototype, "split").mockImplementation(function (this: string, ...args: any[]) {
-    if (String(this).startsWith("tool output\n")) cleanedOutputs++;
-    return (split as any).apply(this, args);
-  });
+  const cleanup = trackToolCleanup();
   const wrapper = mount(BranchContextPanel, {
-    global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer: true, PromptComposer: true } },
+    global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer: true, PromptComposer: true, CopyButton: true } },
   });
   try {
     // Geometry before the first await keeps the fill check out of jsdom's
@@ -272,11 +275,11 @@ it("loads older turns and collapsed processes on demand without losing history",
     expect(wrapper.findAll(".chat-turn")).toHaveLength(40);
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(0);
     expect(wrapper.findAll("markdown-renderer-stub")).toHaveLength(40);
-    expect(cleanedOutputs).toBe(0);
+    expect(cleanup.count()).toBe(0);
     const disclosure = wrapper.find(".agent-process");
     await disclosure.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(1);
-    expect(cleanedOutputs).toBe(1);
+    expect(cleanup.count()).toBe(1);
     // Other branches' snapshots must not collapse what the user is inspecting.
     const next = snapshot(100, true);
     next.graph!.revision = 2;
@@ -285,7 +288,7 @@ it("loads older turns and collapsed processes on demand without losing history",
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(1);
     await disclosure.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(0);
-    const beforePaging = cleanedOutputs;
+    const beforePaging = cleanup.count();
     root.scrollTop = 40;
     await wrapper.get(".branch-messages").trigger("scroll");
     expect(wrapper.findAll(".chat-turn")).toHaveLength(80);
@@ -298,9 +301,9 @@ it("loads older turns and collapsed processes on demand without losing history",
     await nextTick();
     expect(wrapper.findAll(".chat-turn")).toHaveLength(40);
     expect(wrapper.text()).toContain("prompt 98");
-    expect(cleanedOutputs).toBe(beforePaging);
+    expect(cleanup.count()).toBe(beforePaging);
   } finally {
-    spy.mockRestore();
+    cleanup.restore();
     wrapper.unmount();
   }
 });
@@ -323,14 +326,9 @@ it("reuses expanded history during streaming and refreshes it when its content c
     message: { role: "assistant", content: [{ type: "text", text: "live" }] },
   });
   const wrapper = mount(BranchContextPanel, {
-    global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer: true, PromptComposer: true } },
+    global: { plugins: [pinia, i18n], stubs: { MarkdownRenderer: true, PromptComposer: true, CopyButton: true } },
   });
-  const split = String.prototype.split;
-  let cleaned = 0;
-  const spy = vi.spyOn(String.prototype, "split").mockImplementation(function (this: string, ...args: any[]) {
-    if (String(this).startsWith("tool output\n")) cleaned++;
-    return (split as any).apply(this, args);
-  });
+  const cleanup = trackToolCleanup();
   try {
     // Fill-check geometry before the first await (jsdom reports zero heights).
     const scrolled = wrapper.get(".branch-messages").element as HTMLElement;
@@ -343,7 +341,7 @@ it("reuses expanded history during streaming and refreshes it when its content c
     const details = wrapper.find(".agent-process:not(.live)");
     await details.get("[data-slot=collapsible-trigger]").trigger("click");
     await flushPromises();
-    expect(cleaned).toBe(1);
+    expect(cleanup.count()).toBe(1);
     const messages = session.messageWindow(40).messages;
     for (let i = 0; i < 10; i++) {
       session.onAgentEvent({
@@ -356,7 +354,7 @@ it("reuses expanded history during streaming and refreshes it when its content c
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     await nextTick();
     expect(session.messageWindow(40).messages).toBe(messages);
-    expect(cleaned).toBe(1);
+    expect(cleanup.count()).toBe(1);
     expect(wrapper.findAll(".process-tool pre")).toHaveLength(1);
     expect(wrapper.findAllComponents({ name: "MarkdownRenderer" }).at(-1)!.props("content")).toBe("live".repeat(11));
 
@@ -368,17 +366,17 @@ it("reuses expanded history during streaming and refreshes it when its content c
       toolName: "bash",
       content: [{ type: "text", text: "tool output\nchanged payload\nTool: bash" }],
     };
-    updated.projection = projectSession(updated.entries, "a99");
+    updated.projection = sessionView.projectSession(updated.entries, "a99");
     session.applySnapshot(updated);
     await nextTick();
     expect(wrapper.get(".process-tool pre").text()).toBe("tool output\nchanged payload");
-    expect(cleaned).toBe(2);
+    expect(cleanup.count()).toBe(2);
     await details.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.find(".process-tool pre").exists()).toBe(false);
     await details.get("[data-slot=collapsible-trigger]").trigger("click");
     expect(wrapper.get(".process-tool pre").text()).toContain("changed payload");
   } finally {
-    spy.mockRestore();
+    cleanup.restore();
     wrapper.unmount();
   }
 });
