@@ -815,6 +815,7 @@ export class PixieRuntime {
     rpc.onExit((error) => {
       const turn = this.turn(rpc);
       turn.timing = undefined;
+      turn.parts.clear();
       for (const waiter of turn.idleWaiters) waiter.reject(error);
       turn.idleWaiters.clear();
       for (const [session, worker] of this.sessionWorkers) if (worker === rpc) this.sessionWorkers.delete(session);
@@ -853,7 +854,8 @@ export class PixieRuntime {
     }
     if (event.type === "message_update") {
       if (turn.timing && !turn.timing.firstDeltaAt) turn.timing.firstDeltaAt = Date.now();
-      if (rpc === this.rpc) this.emitAgent(this.cumulativeUpdate(rpc, event));
+      this.accumulateDelta(turn, event);
+      if (rpc === this.rpc) this.emitProgress();
       return;
     }
     if (event.type === "message_start" || event.type === "message_end") {
@@ -893,11 +895,7 @@ export class PixieRuntime {
     }
   }
 
-  /** Rebuilds a cumulative message_update from the protocol's delta stream. */
-  private cumulativeUpdate(rpcOrEvent: PixieRpc | RpcLine, wireEvent?: RpcLine) {
-    const rpc = wireEvent ? (rpcOrEvent as PixieRpc) : this.rpc;
-    const event = wireEvent ?? (rpcOrEvent as RpcLine);
-    const parts = this.turn(rpc).parts;
+  private accumulateDelta({ parts }: ConversationTurn, event: RpcLine) {
     const delta = event.assistantMessageEvent as { type?: string; contentIndex?: number; delta?: string } | undefined;
     const index = typeof delta?.contentIndex === "number" ? delta.contentIndex : 0;
     if (delta?.type === "text_delta" || delta?.type === "thinking_delta") {
@@ -906,12 +904,15 @@ export class PixieRuntime {
       if (part && part.kind === kind) part.body += delta.delta ?? "";
       else parts.set(index, { kind, body: delta.delta ?? "" });
     }
-    const content = [...parts.entries()]
+  }
+
+  private emitProgress() {
+    const content = [...this.turn().parts.entries()]
       .sort(([a], [b]) => a - b)
       .map(([, part]) =>
         part.kind === "text" ? { type: "text", text: part.body } : { type: "thinking", thinking: part.body },
       );
-    return { type: "message_update", message: { role: "assistant", content } };
+    this.emitAgent({ type: "message_update", message: { role: "assistant", content } });
   }
 
   private activitySource(rpc: PixieRpc) {
@@ -1459,8 +1460,12 @@ export class PixieRuntime {
       this.startMonitoring();
       const key = canonicalPath(target);
       const held = this.sessionWorkers.get(key);
-      if (held?.running) this.rpc = held;
-      else if (foregroundBusy) {
+      if (held?.running) {
+        const returning = held !== this.rpc;
+        this.rpc = held;
+        if (returning && this.turn().parts.size && this.activitySource(held).conversationId === summary.id)
+          this.emitProgress();
+      } else if (foregroundBusy) {
         this.rpc = this.createRpc();
         mkdirSync(join(pixieWorkspace(), "sessions"), { recursive: true });
         await this.startAgent(target, this.rpc);
