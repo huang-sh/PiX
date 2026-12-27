@@ -114,6 +114,14 @@ const previewContent = ref<NodeContent>({ user: "", assistant: "" });
 let openTimer: number | undefined;
 let closeTimer: number | undefined;
 const CLOSE_DELAY_MS = 500;
+// The branch pill protrudes past the node's right edge: the + button and the
+// up/down pill reach 18px, the expanded mainline pill (direction-right) 48px.
+// A right-side card must clear both, or its own hit area covers the controls.
+const PREVIEW_OFFSET = 24;
+const PREVIEW_OFFSET_MAINLINE = 52;
+const previewSideOffset = computed(() =>
+  branchDirection.value === "right" ? PREVIEW_OFFSET_MAINLINE : PREVIEW_OFFSET,
+);
 
 let footerObserver: ResizeObserver | undefined;
 let elapsedTimer: number | undefined;
@@ -661,7 +669,7 @@ function relative(value: string) {
     <PopoverContent
       :reference="root"
       side="right"
-      :side-offset="12"
+      :side-offset="previewSideOffset"
       :collision-padding="12"
       update-position-strategy="always"
       @open-auto-focus.prevent
@@ -714,7 +722,7 @@ function relative(value: string) {
     <HoverCardContent
       :reference="root"
       side="right"
-      :side-offset="12"
+      :side-offset="previewSideOffset"
       :collision-padding="12"
       update-position-strategy="always"
       as-child

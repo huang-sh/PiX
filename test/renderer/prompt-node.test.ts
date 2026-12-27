@@ -612,4 +612,35 @@ describe("PromptNode hover card", () => {
 
     wrapper.unmount();
   });
+
+  it("keeps the right-side card clear of the branch pill and its expanded mainline arrow", async () => {
+    vi.useFakeTimers();
+    const wrapper = mount(PromptNode, {
+      props: { id: "turn:1", data: nodeData(), selected: true },
+      global: { plugins: [i18n], stubs: { Handle: true, MarkdownRenderer: true } },
+      attachTo: document.body,
+    });
+    const node = wrapper.get(".prompt-node");
+    const controls = wrapper.get(".node-branch-controls");
+    const popper = () => document.querySelector("[data-reka-popper-content-wrapper]") as HTMLElement;
+    try {
+      await node.trigger("mouseenter", { buttons: 0 });
+      await vi.advanceTimersByTimeAsync(280);
+      await flushPromises();
+      // The + button and the up/down pill reach 18px past the node's right edge.
+      expect(popper().style.transform).toBe("translate(24px, 0px)");
+
+      // The middle third expands the mainline arrow, which reaches 48px.
+      const box = vi
+        .spyOn(controls.element, "getBoundingClientRect")
+        .mockReturnValue({ top: 100, height: 90 } as DOMRect);
+      await controls.trigger("mousemove", { clientY: 145 });
+      await flushPromises();
+      expect(controls.classes()).toContain("direction-right");
+      expect(popper().style.transform).toBe("translate(52px, 0px)");
+      box.mockRestore();
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

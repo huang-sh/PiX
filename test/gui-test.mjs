@@ -1196,7 +1196,7 @@ try {
           markdownSections: card?.querySelectorAll('.markstream-vue').length ?? 0,
           renderedText: card?.textContent.trim().length ?? 0,
           withinViewport: Boolean(rect && rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight),
-          nearNode: (gapX <= 16 && overlapsY) || (gapY <= 16 && overlapsX)
+          nearNode: (gapX <= 28 && overlapsY) || (gapY <= 16 && overlapsX)
         };
       })()`);
         if (
