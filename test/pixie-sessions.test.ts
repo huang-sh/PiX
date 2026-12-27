@@ -1,6 +1,15 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
@@ -489,6 +498,53 @@ test("renameSession names the conversation the worker holds through it, and an i
   runtime["followUp"] = undefined;
 });
 
+test("deleteSession leaves another conversation's foreground turn and selection intact", async (t) => {
+  const { runtime, paths, events } = fixture(t, [
+    { name: "a.jsonl", id: "a", text: "live", modified: new Date() },
+    { name: "b.jsonl", id: "b", text: "idle", modified: new Date() },
+  ]);
+  const a = paths.get("a")!;
+  const b = paths.get("b")!;
+  const pointer = join(pixieWorkspace(), "last-conversation");
+  writeFileSync(pointer, a);
+  const worker = runtime["rpc"];
+  Object.defineProperty(worker, "running", { get: () => true });
+  t.mock.method(worker, "request", async ({ type }: { type: string }) => {
+    assert.equal(type, "get_state");
+    return { sessionId: "a", sessionFile: a };
+  });
+
+  runtime.sending = true;
+  await assert.rejects(runtime.deleteSession(a), /Stop Pixie/);
+  runtime.source = { id: "turn", sessionId: "a", sessionFile: a, text: "live" };
+  runtime.turnTiming = { promptAt: Date.now() };
+  assert.equal(await runtime.deleteSession(b), undefined);
+  assert.equal(existsSync(b), false);
+  assert.equal(readFileSync(pointer, "utf8"), a);
+  assert.equal(runtime["rpc"], worker);
+  assert.equal(runtime.busy, true);
+  assert.deepEqual(events, []);
+  await assert.rejects(runtime.deleteSession(a), /Stop Pixie/);
+
+  runtime["rpc"] = runtime["createRpc"]();
+  assert.equal(runtime.busy, false);
+  await assert.rejects(runtime.deleteSession(a), /Stop Pixie/);
+  await assert.rejects(runtime.clearHistory(), /Stop Pixie/);
+  assert.equal(existsSync(a), true);
+});
+
+test("deleteSession refuses an active worker even outside a tracked turn", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "a.jsonl", id: "a", text: "live", modified: new Date() }]);
+  const path = paths.get("a")!;
+  Object.defineProperty(runtime["rpc"], "running", { get: () => true });
+  let state = {};
+  t.mock.method(runtime["rpc"], "request", async () => ({ sessionFile: path, ...state }));
+  for (state of [{ isStreaming: true }, { isCompacting: true }, { pendingMessageCount: 1 }]) {
+    await assert.rejects(runtime.deleteSession(path), /Stop Pixie/);
+  }
+  assert.equal(existsSync(path), true);
+});
+
 test("deleteSession drops one conversation with its follow-ups, moving a worker that holds it", async (t) => {
   const { runtime, paths, events } = fixture(t, [
     { name: "live.jsonl", id: "live", text: "live prompt", modified: new Date("2026-01-02T00:00:00Z") },
@@ -510,9 +566,9 @@ test("deleteSession drops one conversation with its follow-ups, moving a worker 
   });
   t.mock.method(runtime as any, "snapshot", async () => fresh);
 
-  runtime["turnTiming"] = { promptAt: Date.now() };
-  await assert.rejects(runtime.deleteSession(paths.get("idle")!), /Stop Pixie/);
-  runtime["turnTiming"] = undefined;
+  runtime["lifecycle"] = true;
+  await assert.rejects(runtime.deleteSession(paths.get("idle")!), /changing conversations/);
+  runtime["lifecycle"] = false;
   runtime["followUp"] = {
     tasks: [],
     path: paths.get("idle")!,
@@ -540,8 +596,10 @@ test("deleteSession drops one conversation with its follow-ups, moving a worker 
   assert.equal(runtime.tasks.ownsCanvas("idle", canvas.projectId, canvas.sessionPath), true);
   assert.equal(runtime.busy, false);
 
-  // An idle conversation goes without disturbing the worker.
-  assert.equal(await runtime.deleteSession(paths.get("idle")!), undefined);
+  // A switch cannot take ownership of a file while deletion checks its worker.
+  const deleting = runtime.deleteSession(paths.get("idle")!);
+  await assert.rejects(runtime.switchSession(paths.get("idle")!), /changing conversations/);
+  assert.equal(await deleting, undefined);
   assert.deepEqual(
     requests.filter((type) => type !== "get_state"),
     ["new_session"],
