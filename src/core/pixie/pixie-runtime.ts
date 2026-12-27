@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
   PixieTasks,
@@ -1484,26 +1484,35 @@ export class PixieRuntime {
   /** A saved conversation file with its session header. */
   private savedConversation(path: string) {
     const target = this.conversationPath(path);
-    return { target, header: parseSessionJsonl(readFileSync(target, "utf8")).header! };
+    const original = lstatSync(target, { bigint: true });
+    const contents = readFileSync(target);
+    return { target, original, contents, header: parseSessionJsonl(contents.toString("utf8")).header! };
   }
 
   /** Deletion needs a confirmed idle owner; a failed lookup cannot establish that. */
-  private async workerHolding(target: string, deleting = false): Promise<PixieRpc | undefined> {
+  private async workerHolding(target: string, deletingId?: string): Promise<PixieRpc | undefined> {
     const key = canonicalPath(target);
     const known = this.sessionWorkers.get(key);
     const candidates = new Set(known ? [known] : this.turns.keys());
     // Before a send has a source, its worker may already be bound to another file.
-    if (deleting && !known) for (const held of this.sessionWorkers.values()) candidates.delete(held);
+    if (deletingId && !known) for (const held of this.sessionWorkers.values()) candidates.delete(held);
     for (const rpc of candidates) {
       if (!rpc.running) continue;
       const source = this.turns.get(rpc)?.source;
-      if (deleting && source?.sessionFile && canonicalPath(source.sessionFile) !== key) continue;
+      if (deletingId && !known && source?.sessionFile && canonicalPath(source.sessionFile) !== key) continue;
       const request = rpc.request({ type: "get_state" }, 2_000);
-      const state = (await (deleting ? request : request.catch(() => undefined))) as RpcState | undefined;
-      if (!state?.sessionFile || canonicalPath(state.sessionFile) !== key) continue;
-      if (deleting && (state.isStreaming || state.isCompacting || state.pendingMessageCount))
-        throw new Error("Stop Pixie before deleting a conversation");
-      return rpc;
+      const state = (await (deletingId ? request : request.catch(() => undefined))) as RpcState | undefined;
+      const matchesPath = state?.sessionFile && canonicalPath(state.sessionFile) === key;
+      if (
+        deletingId &&
+        (known || matchesPath || state?.sessionId === deletingId || (!state?.sessionId && !state?.sessionFile))
+      ) {
+        if (!matchesPath || state?.sessionId !== deletingId)
+          throw new Error("Cannot confirm Pixie conversation identity");
+        if (state.isStreaming || state.isCompacting || state.pendingMessageCount)
+          throw new Error("Stop Pixie before deleting a conversation");
+      }
+      if (matchesPath) return rpc;
     }
     return undefined;
   }
@@ -1535,18 +1544,35 @@ export class PixieRuntime {
   async deleteSession(path: string): Promise<SessionSnapshot | undefined> {
     if (this.starting) await this.starting.catch(() => {});
     if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
-    const { target, header } = this.savedConversation(path);
-    if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
-      throw new Error("Pixie is finishing a task in that conversation");
-    if (this.sourceBusy({ sessionId: String(header.id), sessionFile: target }))
-      throw new Error("Stop Pixie before deleting a conversation");
-    // The pointer is read while its file can still vouch that it is a conversation.
-    const restored = latestSession();
+    const { target, original, contents, header } = this.savedConversation(path);
+    const sessionId = String(header.id);
+    const checkIdle = () => {
+      if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
+        throw new Error("Pixie is finishing a task in that conversation");
+      if (this.sourceBusy({ sessionId, sessionFile: target }))
+        throw new Error("Stop Pixie before deleting a conversation");
+    };
+    // The same path and ID can name a replacement, or the recorded project can change in place.
+    const revalidate = () => {
+      checkIdle();
+      const unchanged =
+        isPixieSessionFile(target, pixieWorkspace(), sessionId) && readFileSync(target).equals(contents);
+      const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+      if (
+        !unchanged ||
+        current?.dev !== original.dev ||
+        current.ino !== original.ino ||
+        current.ctimeNs !== original.ctimeNs
+      )
+        throw new Error("Pixie conversation changed during deletion");
+    };
+    checkIdle();
     this.lifecycle = true;
     try {
       let snapshot: SessionSnapshot | undefined;
-      const worker = await this.workerHolding(target, true);
+      const worker = await this.workerHolding(target, sessionId);
       if (worker) {
+        revalidate();
         const turn = this.turn(worker);
         if (turn.sending || turn.timing) throw new Error("Stop Pixie before deleting a conversation");
         // Left on the deleted file, a worker would recreate it at its next append.
@@ -1559,11 +1585,13 @@ export class PixieRuntime {
           for (const [session, held] of this.sessionWorkers) if (held === worker) this.sessionWorkers.delete(session);
         }
       }
-      this.tasks.forget(String(header.id));
+      const restored = latestSession();
+      const clearPointer = restored && canonicalPath(restored) === canonicalPath(target);
+      revalidate();
+      unlinkSync(target);
+      this.tasks.forget(sessionId);
       rmSync(target + ".canvas", { force: true });
-      rmSync(target, { force: true });
-      if (restored && canonicalPath(restored) === canonicalPath(target))
-        rmSync(join(pixieWorkspace(), "last-conversation"), { force: true });
+      if (clearPointer) rmSync(join(pixieWorkspace(), "last-conversation"), { force: true });
       return snapshot;
     } finally {
       this.lifecycle = false;
