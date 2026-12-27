@@ -115,8 +115,7 @@ const sessionKey = computed(() =>
     preparingSession.value ? undefined : session.current?.session.id,
   ]),
 );
-// Keep tool scope opaque and short: copying serialized paths is error-prone.
-const canvasContext = computed(() => {
+const canvasGeneration = computed(() => {
   void sessionKey.value;
   return crypto.randomUUID();
 });
@@ -1681,7 +1680,7 @@ const revealNode = (id: string, openChat = true) => {
 };
 const unregisterCanvas = useCanvasStore().register(
   createCanvasActions({
-    context: () => canvasContext.value,
+    generation: () => canvasGeneration.value,
     draft: () => ({
       visible: nodes.value.some((node) => node.type === "draft"),
       parentId: draftParent.value ?? null,

@@ -10,7 +10,7 @@ import { connectLocalHost, localHostStatus, restartLocalHost, type HostClient } 
 import { debugLog, logFile } from "../core/debug-log.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { canvasCommand, type CanvasCommand } from "../shared/pixie-tools.js";
+import { canvasCommand, type CanvasCommand, type CanvasScope } from "../shared/pixie-tools.js";
 
 /** Packaged clients keep their existing identity; dev worktrees own separate views. */
 export function desktopClientId(userData: string, appPath: string, isPackaged: boolean) {
@@ -39,7 +39,7 @@ export class DesktopHostController {
     private legacyClientId?: string,
   ) {
     this.projectPath = path ? resolve(path) : null;
-    this.platform = { ...platform, canvas: (command) => this.requestCanvas(command) };
+    this.platform = { ...platform, canvas: (command, scope) => this.requestCanvas(command, scope) };
     if (client) this.bind(client);
   }
   /** Create the window independently; a blocked host is recovered inside it. */
@@ -92,10 +92,10 @@ export class DesktopHostController {
       });
     });
   }
-  private requestCanvas(input: CanvasCommand): Promise<unknown> {
+  private requestCanvas(input: CanvasCommand, scope?: CanvasScope): Promise<unknown> {
     if (this.disposed || this.quitting) return Promise.reject(new Error("The canvas window is closing"));
     const command = canvasCommand(input);
-    return this.canvasReplies.request((id) => this.emit({ type: "canvas.request", payload: { id, command } }), {
+    return this.canvasReplies.request((id) => this.emit({ type: "canvas.request", payload: { id, command, scope } }), {
       ms: 300_000,
       message: "Canvas request timed out; inspect before retrying an operation",
     });

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { parseDocument } from "yaml";
 import { archiveProjectDirectories } from "../archive/conversation-archive.js";
@@ -39,13 +39,13 @@ export function archiveDelegationTarget(path: string, text: string) {
   if (!header) return;
   const document = parseDocument(header);
   if (document.errors.length) return;
-  const nodeId = document.get("node_id");
-  if (typeof nodeId !== "string" || !nodeId.startsWith("turn:")) return;
-  const sessionId = document.get("session_id");
-  if (typeof sessionId === "string" && sessionId.trim()) return { sessionId, nodeId };
+  const endpoint = document.get("node_id");
+  const nodeId = typeof endpoint === "string" && endpoint.startsWith("turn:") ? endpoint : undefined;
+  const canvasId = document.get("canvasId") ?? document.get("session_id");
+  if (typeof canvasId === "string" && canvasId.trim()) return nodeId ? { canvasId, nodeId } : undefined;
   const sessionPath = document.getIn(["source_jsonl", "main"]);
   if (typeof sessionPath === "string" && isAbsolute(sessionPath) && sessionPath.endsWith(".jsonl"))
-    return { sessionPath, nodeId };
+    return { legacyPath: sessionPath, nodeId };
 }
 
 async function openRegularFile(path: string) {
@@ -87,27 +87,44 @@ function checkSessionHeader(files: SessionFiles, line: string, sessionId?: strin
   if (header.type !== "session" || !matchesSessionCwd(files.cwd, header.cwd))
     throw new Error("Session does not belong to the selected project");
   if (sessionId && header.id !== sessionId) throw new Error("Source session was replaced");
+  return header.id as string;
 }
 
-// Check ownership on the same descriptor that will supply the transcript.
-async function openProjectSession(files: SessionFiles, path: string, sessionId?: string) {
-  const file = await openRegularFile(path);
+async function sessionHeader(files: SessionFiles, target: string, sessionId?: string) {
+  const file = await openRegularFile(target);
   try {
     for await (const line of file.readLines({ start: 0, autoClose: false })) {
-      if (!line.trim()) continue;
-      checkSessionHeader(files, line, sessionId);
-      return file;
+      if (line.trim()) return checkSessionHeader(files, line, sessionId);
     }
     throw new Error("Session does not belong to the selected project");
-  } catch (error) {
+  } finally {
     await file.close();
-    throw error;
   }
 }
 
-export async function projectSessionFile(files: SessionFiles, path: string): Promise<string> {
+export async function projectSessionFile(files: SessionFiles, path: string, sessionId?: string): Promise<string> {
   const target = files.managed(path);
-  const file = await openProjectSession(files, target);
-  await file.close();
+  await sessionHeader(files, target, sessionId);
   return target;
+}
+
+export async function projectCanvases(files: SessionFiles) {
+  const rows: { id: string; path: string }[] = [];
+  for (const dir of files.dirs) {
+    const entries = await readdir(dir, { withFileTypes: true }).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+      try {
+        const path = files.managed(join(dir, entry.name));
+        const id = await sessionHeader(files, path);
+        if (typeof id === "string" && id.trim()) rows.push({ id, path });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  }
+  return rows;
 }

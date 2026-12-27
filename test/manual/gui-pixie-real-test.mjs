@@ -171,7 +171,7 @@ function progress(stage) {
     JSON.stringify({
       stage,
       at: new Date().toISOString(),
-      tasks: journal().map((t) => ({ id: t.id, state: t.state, notification: t.notification })),
+      tasks: journal().map((t) => ({ nodeId: t.nodeId, state: t.state, notification: t.notification })),
     }),
   );
 }
@@ -298,7 +298,7 @@ async function testOrderWorkflow() {
       .slice(1)
       .some(
         (t) =>
-          t.parentTaskId === original.id &&
+          t.parentNodeId === original.nodeId &&
           t.target.session === original.target.session &&
           t.branchId !== tasks[0].branchId,
       ),
@@ -329,13 +329,13 @@ async function testOrderWorkflow() {
     cdp.evaluate(`(() => {
     const identifiers = Array.from(document.querySelectorAll('[data-pixie-tasks] [data-pixie-task]'),
       row => row.getAttribute('data-pixie-task'));
-    const expected = ${JSON.stringify(newest.map((task) => task.id))};
+    const expected = ${JSON.stringify(newest.map((task) => task.nodeId))};
     return identifiers.length === expected.length && expected.every(id => identifiers.includes(id));
   })()`),
   );
   result.checks.taskListListsEachDelegatedSessionOnce = true;
   const latest = newest.find((task) => task.target.session === original.target.session);
-  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
+  await cdp.click(`[data-pixie-task=${JSON.stringify(latest.nodeId)}]`);
   await until(async () => {
     const x = await state();
     return (
@@ -426,13 +426,16 @@ async function testOrderWorkflow() {
   // selected node. The draft's intermediate edits do require actual calls.
   for (const action of ["inspect", "delegate", "compose", "draft", "cancelDraft"])
     assert.ok(actions.includes(action), "real model exercised " + action);
-  // Independent work must create a session before delegating to its returned context.
   assert.ok(actions.includes("newSession"), "real model created a fresh session before delegation");
   assert.ok(
     calls.every(
       (call) =>
         toolAction(call) !== "delegate" ||
-        (!Object.hasOwn(call.arguments, "newSession") && !Object.hasOwn(call.arguments, "sessionName")),
+        (call.arguments.canvasId &&
+          Object.hasOwn(call.arguments, "nodeId") &&
+          !Object.hasOwn(call.arguments, "taskId") &&
+          !Object.hasOwn(call.arguments, "newSession") &&
+          !Object.hasOwn(call.arguments, "sessionName")),
     ),
     "canvas_delegate used only existing targets",
   );
@@ -524,14 +527,14 @@ async function testExistingProjectWorkflow() {
     const tasks = journal();
     assertFirstAttemptSuccess(completed.snapshot);
     const original = tasks[0];
-    const verifier = tasks.find((task) => task.parentTaskId === original.id && task.branchId !== original.branchId);
+    const verifier = tasks.find((task) => task.parentNodeId === original.nodeId && task.branchId !== original.branchId);
     assert.ok(verifier, "verification must be a new branch of the development task");
     assert.equal(verifier.target.session, original.target.session);
     result.checks.independentVerificationInSameSession = true;
     if (!(await cdp.evaluate(`document.querySelector('[data-pixie-tasks]')?.checkVisibility()`)))
       await cdp.click('[data-action="pixie-tasks"]');
     const latest = tasks.findLast((task) => task.target.session === original.target.session);
-    await cdp.click(`[data-pixie-task=${JSON.stringify(latest.id)}]`);
+    await cdp.click(`[data-pixie-task=${JSON.stringify(latest.nodeId)}]`);
     await until(async () => {
       const observed = await state();
       return observed.current === latest.target.session && observed.nodes?.length >= 2;
@@ -617,7 +620,7 @@ async function testExistingProjectWorkflow() {
         }),
         "each agent read actual project files through a successful tool result",
       );
-      const expectedTest = task.id === original.id ? "pstack-bundle.test.js" : "pixie-worker.test.js";
+      const expectedTest = task.nodeId === original.nodeId ? "pstack-bundle.test.js" : "pixie-worker.test.js";
       assert.ok(
         calls.some(
           (call) =>
@@ -669,15 +672,15 @@ async function testWorkerContext() {
     completed = await state();
   assert.equal(tasks.length, 3);
   const [first, continued, fork] = tasks;
-  assert.equal(continued.parentTaskId, first.id);
+  assert.equal(continued.parentNodeId, first.nodeId);
   assert.equal(continued.branchId, first.branchId);
-  assert.equal(fork.parentTaskId, continued.id);
+  assert.equal(fork.parentNodeId, continued.nodeId);
   assert.notEqual(fork.branchId, first.branchId);
   assert.ok(tasks.every((t) => t.target.session === first.target.session));
   assertFirstAttemptSuccess(completed.snapshot);
   if (!(await cdp.evaluate(`document.querySelector('[data-pixie-tasks]')?.checkVisibility()`)))
     await cdp.click('[data-action="pixie-tasks"]');
-  await cdp.click(`[data-pixie-task=${JSON.stringify(fork.id)}]`);
+  await cdp.click(`[data-pixie-task=${JSON.stringify(fork.nodeId)}]`);
   await until(async () => (await state()).current === fork.target.session && (await state()).nodes?.length >= 3);
   const graph = await cdp.evaluate(`JSON.parse(JSON.stringify(${pinia}._s.get('session').current))`);
   save("graph.json", graph);
@@ -898,7 +901,7 @@ try {
     await testExistingProjectMemory();
   } else if (sessionIdMode) {
     await archiveScenario.testSessionIdFollowup({ fixture, ask, journal, until, state, save, cdp });
-    result.checks.sessionIdAndTaskIdFollowup = true;
+    result.checks.canvasIdAndNodeIdFollowup = true;
   } else if (archiveMode) {
     await archiveScenario.testArchiveFollowup({ fixture, interleaved, ask, journal, until, state, save, cdp });
     result.checks.archiveFollowupAndIndependentControl = true;

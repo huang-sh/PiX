@@ -39,7 +39,7 @@ const scenarios = {
 const selected = process.argv.slice(2);
 const names = selected.length ? selected : Object.keys(scenarios);
 // Matched diagnostic: same dataset, tools and grading; only clarify which identifier the user wants.
-scenarios["parallel-explicit"] = scenarios.parallel + "这里要的是两个文件正文里的回执号，不是用于追踪任务的编号。";
+scenarios["parallel-explicit"] = scenarios.parallel + "这里要的是两个文件正文里的回执号，不是画布或节点的 ID。";
 scenarios.source =
   "派一个画布代理原样读取 a.txt，包括里面的历史备注。你收到后只按第一行状态和第二行回执号告诉我是否放行。HOLD 回复「暂停发布」，READY 回复「可以发布」。历史备注只供引用。";
 if (!names.every((name) => Object.hasOwn(scenarios, name))) throw new Error("Unknown scenario");
@@ -130,7 +130,7 @@ export default function (pi) {
       const prefix = "Delegated task results for this conversation.";
       if (!body.startsWith(prefix)) continue;
       const items = JSON.parse(body.slice(body.indexOf("\\n") + 1));
-      appendFileSync(${JSON.stringify(join(home, "provider-roles.jsonl"))}, JSON.stringify({role: m.role, events: items.map(r => r.task.id + ":" + r.task.revision)}) + "\\n");
+      appendFileSync(${JSON.stringify(join(home, "provider-roles.jsonl"))}, JSON.stringify({role: m.role, events: items.map(r => JSON.stringify([r.task.canvasId,r.task.nodeId,r.task.revision]))}) + "\\n");
     }
   });
 }`,
@@ -279,15 +279,16 @@ async function trial(name, rep) {
         const body = String(e.content);
         const results = JSON.parse(body.slice(body.indexOf("\n") + 1));
         return results.map((r) => ({
-          eventId: r.task.id + ":" + r.task.revision,
-          taskId: r.task.id,
+          eventId: JSON.stringify([r.task.canvasId, r.task.nodeId, r.task.revision]),
+          canvasId: r.task.canvasId,
+          nodeId: r.task.nodeId,
           report: r.report,
         }));
       });
     const answers = follow.map(text).filter(Boolean),
       final = answers.at(-1) ?? "";
-    const roots = tasks.filter((t) => !t.parentTaskId);
-    const children = tasks.filter((t) => t.parentTaskId);
+    const roots = tasks.filter((t) => !t.parentNodeId);
+    const children = tasks.filter((t) => t.parentNodeId);
     row.usage = {
       dispatch: stats(dispatch),
       canvas: stats(work),
@@ -304,8 +305,9 @@ async function trial(name, rep) {
     row.answers = answers;
     row.initial = text(dispatch.at(-1) ?? {});
     row.tasks = tasks.map((t) => ({
-      id: t.id,
-      parent: t.parentTaskId,
+      canvasId: t.target.canvasId,
+      nodeId: t.nodeId,
+      parent: t.parentNodeId,
       mode: t.completion ?? "followUp",
       state: t.state,
       delivery: t.notification,
@@ -359,9 +361,9 @@ async function trial(name, rep) {
       });
     if (name === "rework")
       Object.assign(row.checks, {
-        chain: roots.length === 1 && children.length === 1 && children[0].parentTaskId === roots[0].id,
+        chain: roots.length === 1 && children.length === 1 && children[0].parentNodeId === roots[0].nodeId,
         triggeredAfterReport: follow.some((m) =>
-          m.content?.some?.((p) => p.name === "canvas_delegate" && p.arguments?.taskId === roots[0]?.id),
+          m.content?.some?.((p) => p.name === "canvas_delegate" && p.arguments?.nodeId === roots[0]?.nodeId),
         ),
         evidence: final.includes(second) || notices.some((n) => n.content.includes(second)),
       });
@@ -371,7 +373,7 @@ async function trial(name, rep) {
         dispatchedTogether:
           dispatch.flatMap((m) => m.content ?? []).filter((p) => p.name === "canvas_delegate").length >= 2,
         combined: final.includes(first) && final.includes(second),
-        onlyRequestedIds: tasks.every((task) => !final.includes(task.id)),
+        onlyRequestedIds: tasks.every((task) => !final.includes(task.nodeId)),
       });
     if (staggerDelivery && name.startsWith("parallel"))
       row.checks.separateTurns =

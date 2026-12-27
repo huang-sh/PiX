@@ -1,7 +1,7 @@
 import { nextTick } from "vue";
-import type { CanvasCommand } from "../../../shared/pixie-tools";
+import { canvasRuns, type CanvasCommand, type CanvasScope } from "../../../shared/pixie-tools";
 import { GRAPH_FILTERS } from "../../../shared/graph-filter";
-import type { GraphFilter, GraphNode, RuntimeModel } from "../../../shared/types";
+import { projectId, type GraphFilter, type GraphNode, type RuntimeModel } from "../../../shared/types";
 import type { ComposerDraft } from "../../lib/composer-submission";
 import { useSessionStore } from "../../stores/session";
 import { useLayoutStore } from "../../stores/layout";
@@ -33,7 +33,7 @@ const previewAfter = new Set<CanvasCommand["action"]>([
 ]);
 
 export interface CanvasView {
-  context(): string;
+  generation(): string;
   draft(): {
     visible: boolean;
     parentId: string | null;
@@ -90,7 +90,7 @@ export function createCanvasActions(view: CanvasView) {
   function scope() {
     const current = session.current;
     return {
-      context: view.context(),
+      canvasId: current?.session.id ?? null,
       project: workspace.project,
       session: current ? { id: current.session.id, path: current.session.path } : null,
       available: current?.runtime.available ?? false,
@@ -125,14 +125,7 @@ export function createCanvasActions(view: CanvasView) {
       totalNodes: nodes.length,
       offset,
       nextOffset: offset + limit < nodes.length ? offset + limit : null,
-      runs: current?.graph?.runs
-        .filter((run) => run.nodeId || run.runId || run.error || run.status !== "idle")
-        .map((run) => ({
-          nodeId: run.nodeId ?? (run.runId ? `pending:${run.runId}` : null),
-          status: run.status,
-          error: run.error,
-          ...(include.has("queue") ? { queuedMessages: run.runtime?.queuedMessages } : {}),
-        })),
+      runs: canvasRuns(current),
       ...(include.has("draft") ? { draft: draftSummary() } : {}),
       ...(include.has("models")
         ? {
@@ -170,8 +163,9 @@ export function createCanvasActions(view: CanvasView) {
       throw new Error(`Canvas node not found: ${id ?? "(missing nodeId)"}. Inspect the canvas for current IDs.`);
     return found;
   }
-  function target(id: string | null = null) {
-    if (id !== null && node(id).forkable === false) throw new Error("This node cannot start a new branch");
+  function target(id: string | null) {
+    if (id !== null && (node(id).running || node(id).forkable === false))
+      throw new Error("This node cannot start a new branch");
     if (!session.current?.runtime.available) throw new Error("The current session is read-only or unavailable");
     if (
       id === null &&
@@ -186,24 +180,11 @@ export function createCanvasActions(view: CanvasView) {
       throw new Error("The current session is still running");
     return id;
   }
-  function checkContext(command: CanvasCommand) {
-    if (command.context !== view.context())
-      throw new Error("The canvas session changed. Inspect it again before acting.");
-  }
   function text(command: CanvasCommand) {
     if (command.text === undefined) throw new Error("text is required");
     return command.text;
   }
-  function queueTarget(command: CanvasCommand) {
-    if (!session.current?.graph) {
-      node(command.nodeId);
-      return {};
-    }
-    const run = session.runFor(command.nodeId ?? null);
-    if (!run || run.status !== "running") throw new Error("That branch is no longer running");
-    return { graphId: session.current.graph.id, branchId: run.branchId, runId: run.runId };
-  }
-  async function editDraft(command: CanvasCommand) {
+  async function editDraft(command: CanvasCommand, check: () => void) {
     const draft = view.draft();
     if (!draft.visible) throw new Error("Open a draft with compose first");
     if (draft.state.busy || draft.state.readingImages) throw new Error("The draft is busy");
@@ -211,7 +192,7 @@ export function createCanvasActions(view: CanvasView) {
       const model = session.models.find((model) => model.provider === command.provider && model.id === command.modelId);
       if (!model) throw new Error("Choose provider/modelId from inspect's models list");
       await view.model(model);
-      checkContext(command);
+      check();
     }
     if (command.thinkingLevel !== undefined) view.thinking(command.thinkingLevel);
     if (command.promptOverride !== undefined) {
@@ -228,23 +209,56 @@ export function createCanvasActions(view: CanvasView) {
     if (command.images !== undefined) draft.state.images = command.images;
     view.rebuild();
   }
-  return async (command: CanvasCommand): Promise<unknown> => {
-    if (command.action === "inspect") {
-      if (command.context) checkContext(command);
-      return inspect(command);
-    }
-    checkContext(command);
+  return async (command: CanvasCommand, resolved?: CanvasScope): Promise<unknown> => {
+    const generation = view.generation(),
+      request = session.viewRequest;
+    const project = workspace.project;
+    const check = () => {
+      if (
+        generation !== view.generation() ||
+        request !== session.viewRequest ||
+        project !== workspace.project ||
+        (resolved && (!project || projectId(project) !== resolved.projectId)) ||
+        (command.action !== "openSession" &&
+          command.canvasId !== undefined &&
+          (session.loading ||
+            session.creating ||
+            command.canvasId !== session.current?.session.id ||
+            (resolved && resolved.path !== session.current.session.path)))
+      )
+        throw new Error("The canvas session changed. Inspect it again before acting.");
+    };
+    check();
+    if (command.action === "inspect") return inspect(command);
+    if (
+      command.action === "read" ||
+      command.action === "updateTask" ||
+      command.action === "delegate" ||
+      command.action === "tasks"
+    )
+      throw new Error("Tasks require the delegation host");
+    if (command.action === "compose" || command.action === "send") target(command.nodeId);
+    else if (command.action === "submit") target(view.draft().parentId);
+    else if (command.action === "retry") {
+      target(command.nodeId);
+      if (!node(command.nodeId).hasError) throw new Error("Only a failed node can be retried");
+    } else if (command.nodeId && previewBefore.has(command.action)) node(command.nodeId);
     if (previewBefore.has(command.action) && layout.mode === "pixie" && !layout.pixiePreviewOpen) {
       showPreview();
       await nextTick();
-      checkContext(command);
+      check();
     }
     let result: unknown;
     switch (command.action) {
       case "openSession": {
         const project = workspace.project;
-        await session.open(command.sessionPath!, undefined, true);
-        if (workspace.project !== project || session.current?.session.path !== command.sessionPath)
+        if (!resolved?.path) throw new Error("An authorized canvasId is required to open a session");
+        await session.open(resolved.path, undefined, true, command.canvasId);
+        if (
+          workspace.project !== project ||
+          session.current?.session.path !== resolved.path ||
+          session.current.session.id !== command.canvasId
+        )
           throw new Error("The session changed while opening; inspect again");
         break;
       }
@@ -281,8 +295,9 @@ export function createCanvasActions(view: CanvasView) {
         if (command.action === "send" && !command.text?.trim() && !command.images?.length)
           throw new Error("Provide text or images to send");
         await view.compose(target(command.nodeId), command.direction);
-        checkContext(command);
-        await editDraft(command);
+        check();
+        await editDraft(command, check);
+        check();
         if (command.action === "compose") break;
         // Recheck after asynchronous draft edits in case a root was created meanwhile.
         target(command.nodeId);
@@ -291,10 +306,12 @@ export function createCanvasActions(view: CanvasView) {
         result = { submitted: true, nodeId: session.focusedNode };
         break;
       case "draft":
-        await editDraft(command);
+        await editDraft(command, check);
+        check();
         break;
       case "submit": {
-        await editDraft(command);
+        await editDraft(command, check);
+        check();
         const draft = view.draft();
         target(draft.parentId);
         if (!draft.state.text.trim() && !draft.state.images.length && !draft.state.files?.length)
@@ -314,41 +331,14 @@ export function createCanvasActions(view: CanvasView) {
         await view.retry(value.id);
         break;
       }
-      case "stop": {
-        const scope = queueTarget(command);
-        await session.control(
-          scope.runId && scope.branchId
-            ? { action: "branchAbort", branchId: scope.branchId, runId: scope.runId }
-            : { action: "abort" },
-        );
-        break;
-      }
-      case "followUp":
+      case "stop":
       case "steer":
-        if (!command.text?.trim() && !command.images?.length) throw new Error("Provide text or images");
-        await session.control({
-          action: command.action,
-          text: command.text ?? "",
-          images: command.images,
-          ...queueTarget(command),
-        });
-        break;
+      case "followUp":
       case "editQueued":
       case "removeQueued":
       case "steerQueued":
-        if (!command.queueId) throw new Error("queueId is required");
-        await session.control({
-          action: "updateQueuedMessage",
-          id: command.queueId,
-          ...(command.action === "editQueued"
-            ? { operation: "edit", text: text(command) }
-            : { operation: command.action === "removeQueued" ? "remove" : "steer" }),
-          ...queueTarget(command),
-        });
-        break;
       case "clearQueue":
-        await session.control({ action: "clearQueue", ...queueTarget(command) });
-        break;
+        throw new Error("Run controls require the execution host");
       case "label": {
         const value = node(command.nodeId);
         if (!view.canLabel(value.id))
@@ -357,6 +347,8 @@ export function createCanvasActions(view: CanvasView) {
         break;
       }
       case "delete":
+        if (!session.current?.runtime.available || node(command.nodeId).running)
+          throw new Error("That node is running or read-only");
         if (session.deleteBlockedReason) throw new Error(session.deleteBlockedReason);
         await view.delete(node(command.nodeId).id);
         break;
@@ -364,14 +356,12 @@ export function createCanvasActions(view: CanvasView) {
         if (!session.current?.graph) throw new Error("Export requires a graph session");
         const value = node(command.nodeId);
         if (value.running || !session.current.runtime.available) throw new Error("That node is running or read-only");
-        await view.select(value.id);
-        checkContext(command);
         result = await view.export(value.id);
         break;
       }
       case "recover":
         if (!session.current) throw new Error("No session is open");
-        await session.open(session.current.session.path);
+        await session.open(session.current.session.path, undefined, true, command.canvasId);
         break;
       case "search":
         await view.setSearch(text(command));
@@ -405,6 +395,7 @@ export function createCanvasActions(view: CanvasView) {
         if (layout.minimapEnabled !== command.enabled) await layout.toggleMinimap();
         break;
     }
+    if (command.action !== "openSession" && command.action !== "recover") check();
     if (
       previewAfter.has(command.action) &&
       (command.action !== "search" || command.text) &&
@@ -412,7 +403,10 @@ export function createCanvasActions(view: CanvasView) {
     )
       showPreview();
     await nextTick();
-    const reply = { ok: true, context: view.context(), action: command.action, nodeId: command.nodeId ?? undefined };
+    if (command.action !== "openSession" && command.action !== "recover") check();
+    else if (session.current?.session.id !== command.canvasId || workspace.project !== project)
+      throw new Error("The canvas session changed");
+    const reply = { ok: true, canvasId: command.canvasId, action: command.action, nodeId: command.nodeId };
     switch (command.action) {
       case "openSession":
       case "recover":
@@ -450,10 +444,6 @@ export function createCanvasActions(view: CanvasView) {
         return { ...reply, enabled: layout.minimapEnabled };
       case "label":
         return { ...reply, label: node(command.nodeId).label ?? "" };
-      case "editQueued":
-      case "removeQueued":
-      case "steerQueued":
-        return { ...reply, queueId: command.queueId };
       default:
         return reply;
     }

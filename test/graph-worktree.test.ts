@@ -259,10 +259,22 @@ test("worktree input is validated on the remote and Pixie boundaries", () => {
   assert.equal((validateRouteInput("agent.control", input) as { worktree?: boolean }).worktree, true);
   assert.throws(() => validateRouteInput("agent.control", { ...input, worktree: "true" }), /worktree/);
   assert.equal(
-    canvasToolCommand("delegate", { context: "ctx", text: "task", acceptance: "tests", worktree: true }).worktree,
+    canvasToolCommand("delegate", { canvasId: "ctx", nodeId: null, text: "task", acceptance: "tests", worktree: true })
+      .worktree,
     true,
   );
-  assert.throws(() => canvasCommand({ action: "delegate", context: "ctx", worktree: "true" }), /worktree/);
+  assert.throws(
+    () =>
+      canvasCommand({
+        action: "delegate",
+        canvasId: "ctx",
+        nodeId: null,
+        text: "task",
+        acceptance: "tests",
+        worktree: "true",
+      }),
+    /worktree/,
+  );
   assert.throws(() => canvasCommand({ action: "inspect", worktree: true }), /worktree/);
   const named = { ...input, worktreeBranch: "feature/search" };
   assert.equal(
@@ -271,7 +283,8 @@ test("worktree input is validated on the remote and Pixie boundaries", () => {
   );
   assert.equal(
     canvasToolCommand("delegate", {
-      context: "ctx",
+      canvasId: "ctx",
+      nodeId: null,
       text: "task",
       acceptance: "tests",
       worktree: true,
@@ -282,13 +295,30 @@ test("worktree input is validated on the remote and Pixie boundaries", () => {
   for (const worktreeBranch of ["", "  ", 42]) {
     assert.throws(() => validateRouteInput("agent.control", { ...input, worktreeBranch }), /worktreeBranch/);
     assert.throws(
-      () => canvasCommand({ action: "delegate", context: "ctx", worktree: true, worktreeBranch }),
+      () =>
+        canvasCommand({
+          action: "delegate",
+          canvasId: "ctx",
+          nodeId: null,
+          text: "task",
+          acceptance: "tests",
+          worktree: true,
+          worktreeBranch,
+        }),
       /worktreeBranch/,
     );
   }
   assert.throws(() => validateRouteInput("agent.control", { ...named, worktree: false }), /requires worktree=true/);
   assert.throws(
-    () => canvasCommand({ action: "delegate", context: "ctx", worktreeBranch: "feature/search" }),
+    () =>
+      canvasCommand({
+        action: "delegate",
+        canvasId: "ctx",
+        nodeId: null,
+        text: "task",
+        acceptance: "tests",
+        worktreeBranch: "feature/search",
+      }),
     /requires worktree=true/,
   );
 });

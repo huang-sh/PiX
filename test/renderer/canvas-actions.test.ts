@@ -40,6 +40,7 @@ async function setup() {
     timestamp: "2026-01-01",
     message: { role: "user", content: id! },
   }));
+  session.loading = false;
   session.applySnapshot({
     session: { id: "graph", path: "/project/graph.jsonl" },
     entries,
@@ -51,8 +52,8 @@ async function setup() {
   await flushPromises();
   const inspect = () => canvas.execute({ action: "inspect", include: ["draft", "layout"] }) as Promise<any>;
   const initial = await inspect();
-  const execute = (command: Omit<CanvasCommand, "context">) =>
-    canvas.execute({ ...command, context: initial.context }) as Promise<any>;
+  const execute = (command: Omit<CanvasCommand, "canvasId">) =>
+    canvas.execute({ ...command, canvasId: initial.canvasId }) as Promise<any>;
   return { session, layout, canvas, wrapper, inspect, execute, initial };
 }
 
@@ -129,33 +130,51 @@ it("does not act on stale sessions or invented nodes", async () => {
   const { session, execute } = await setup();
   await expect(execute({ action: "send", nodeId: "made-up", text: "wrong" })).rejects.toThrow("not found");
   session.current!.session.path = "/project/other.jsonl";
+  session.current!.session.id = "other";
   await expect(execute({ action: "delete", nodeId: "turn:root" })).rejects.toThrow("session changed");
   expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.anything());
 });
 
-it("routes stop and queued edits to the requested run, not the currently selected branch", async () => {
-  const { session, execute } = await setup();
+it("refuses a stale edit even if navigation returns to the same canvasId during preview", async () => {
+  const { session, layout, execute, initial, inspect } = await setup();
+  layout.setMode("pixie");
+  layout.setPixiePreviewOpen(false);
+  const reveal = vi.spyOn(layout, "setPixiePreviewOpen").mockImplementation(() => {
+    session.viewRequest += 2;
+  });
+  await expect(execute({ action: "send", nodeId: "turn:unknown", text: "wrong" })).rejects.toThrow("not found");
+  expect(reveal).not.toHaveBeenCalled();
+  await expect(execute({ action: "send", nodeId: "turn:root", text: "stale" })).rejects.toThrow("session changed");
+  expect(reveal).toHaveBeenCalledOnce();
+  expect((await inspect()).canvasId).toBe(initial.canvasId);
+  expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.anything());
+});
+
+it("never exposes queues or applies Pixie queue mutations directly in the renderer", async () => {
+  const { session, execute, canvas } = await setup();
   session.current!.graph!.runs = [
-    { branchId: "a", runId: "run-a", nodeId: "turn:root", status: "running" },
+    {
+      branchId: "a",
+      runId: "run-a",
+      nodeId: "turn:root",
+      status: "running",
+      runtime: { queuedMessages: [{ id: "queued-a" }] } as SessionSnapshot["runtime"],
+    },
     { branchId: "b", runId: "run-b", nodeId: "turn:child", status: "running" },
   ];
-  session.focusedNode = "turn:child";
-  await execute({ action: "followUp", nodeId: "turn:root", text: "next task" });
-  await execute({ action: "editQueued", nodeId: "turn:root", queueId: "queued-a", text: "revised" });
-  await execute({ action: "stop", nodeId: "turn:root" });
-  expect(window.pix!.invoke).toHaveBeenCalledWith(
-    "agent.control",
-    expect.objectContaining({ action: "followUp", branchId: "a", runId: "run-a", graphId: "graph" }),
-  );
-  expect(window.pix!.invoke).toHaveBeenCalledWith(
-    "agent.control",
-    expect.objectContaining({ action: "updateQueuedMessage", id: "queued-a", operation: "edit", branchId: "a" }),
-  );
-  expect(window.pix!.invoke).toHaveBeenCalledWith("agent.control", {
-    action: "branchAbort",
-    branchId: "a",
-    runId: "run-a",
-  });
+  const view = await canvas.execute({ action: "inspect", include: ["queue"] });
+  expect(JSON.stringify(view)).not.toContain("queued-a");
+  for (const action of ["editQueued", "steerQueued", "removeQueued", "clearQueue"] as const) {
+    await expect(
+      execute({
+        action,
+        nodeId: "turn:root",
+        ...(action === "clearQueue" ? {} : { queueId: "queued-a" }),
+        ...(action === "editQueued" ? { text: "changed" } : {}),
+      }),
+    ).rejects.toThrow("execution host");
+  }
+  expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.anything());
 });
 
 it("keeps UI restrictions and reports failed mutations instead of claiming success", async () => {
@@ -249,7 +268,7 @@ it("keeps mutation receipts small and loads catalogs only on request", async () 
 it("rejects additional roots through compose and send without submitting work", async () => {
   const { execute } = await setup();
   for (const action of ["compose", "send"] as const) {
-    await expect(execute({ action, text: "another root" })).rejects.toThrow("already has a root");
+    await expect(execute({ action, text: "another root" })).rejects.toThrow("nodeId");
     await expect(execute({ action, nodeId: null, text: "another root" })).rejects.toThrow("already has a root");
   }
   expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "promptAt" }));
@@ -281,7 +300,7 @@ it("allows the first root and sends the atomic empty-session guard to the host",
     });
     return current;
   });
-  const result = await execute({ action: "send", text: "first root" });
+  const result = await execute({ action: "send", nodeId: null, text: "first root" });
   expect(result.result).toEqual({ submitted: true, nodeId: "turn:first" });
   expect(window.pix!.invoke).toHaveBeenCalledWith(
     "agent.control",
@@ -298,38 +317,40 @@ it("rejects a root draft when another root starts before submission", async () =
   session.current!.entries = [];
   session.current!.projection = projectSession([], null);
   await flushPromises();
-  await execute({ action: "compose", text: "root draft" });
+  await execute({ action: "compose", nodeId: null, text: "root draft" });
   session.current!.graph!.runs.push({ branchId: "main", runId: "other", nodeId: null, status: "running" });
   await expect(execute({ action: "submit" })).rejects.toThrow("running prompt");
   expect(window.pix!.invoke).not.toHaveBeenCalledWith("agent.control", expect.objectContaining({ action: "promptAt" }));
 });
 
 it("opens a known session using the normal session flow", async () => {
-  const { session, execute, inspect } = await setup();
+  const { session, execute, inspect, canvas } = await setup();
   const path = "/project/older.jsonl";
+  const open = (path: string) =>
+    canvas.execute({ action: "openSession", canvasId: "older" }, { projectId: "local:/project", path }) as Promise<any>;
   vi.mocked(window.pix!.invoke).mockImplementation(async (route, input: any) => {
     if (route === "session.open" && input.path === "/outside" && input.projectOnly)
       throw new Error("Session does not belong to the selected project");
     if (route === "session.open")
       return {
         ...session.current!,
-        session: { ...session.current!.session, path: input.path },
+        session: { ...session.current!.session, id: "older", path: input.path },
         graph: { ...session.current!.graph!, id: input.path, epoch: "older-epoch" },
       };
     return [];
   });
-  await expect(execute({ action: "openSession", sessionPath: "/outside" })).rejects.toThrow("selected project");
+  await expect(open("/outside")).rejects.toThrow("selected project");
   vi.mocked(window.pix!.invoke).mockClear();
-  const opened = await execute({ action: "openSession", sessionPath: path });
+  const opened = await open(path);
   expect(vi.mocked(window.pix!.invoke).mock.calls.some(([route]) => route === "session.list")).toBe(false);
   expect(opened.session.path).toBe(path);
   expect(opened.nodes).toBeUndefined();
-  expect(opened.context).toBe((await inspect()).context);
+  expect(opened.canvasId).toBe((await inspect()).canvasId);
   await expect(execute({ action: "highlight", nodeId: "turn:root" })).rejects.toThrow("session changed");
 });
 
-it("inspects without a prior context and rejects a stale optional context", async () => {
+it("inspects without a prior canvasId and rejects a stale optional canvasId", async () => {
   const { canvas, initial } = await setup();
-  expect(((await canvas.execute({ action: "inspect" })) as any).context).toBe(initial.context);
-  await expect(canvas.execute({ action: "inspect", context: "stale" })).rejects.toThrow("session changed");
+  await expect(canvas.execute({ action: "inspect" })).resolves.toMatchObject({ canvasId: initial.canvasId });
+  await expect(canvas.execute({ action: "inspect", canvasId: "stale" })).rejects.toThrow("session changed");
 });

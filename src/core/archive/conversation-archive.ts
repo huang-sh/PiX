@@ -45,7 +45,7 @@ const sourceHeader = (sources: Record<string, string> | string[], target?: { ses
   `---\n${toYaml(
     {
       source_jsonl: sources,
-      ...(target ? { session_id: target.sessionId } : {}),
+      ...(target ? { canvasId: target.sessionId } : {}),
       ...(target?.nodeId ? { node_id: target.nodeId } : {}),
     },
     { lineWidth: 0 },
@@ -452,11 +452,12 @@ async function writeProjectIndex(projectDir: string, projectPath: string) {
   const sessions = [...rows.values()]
     .sort((a, b) => captureTime(b.meta) - captureTime(a.meta) || a.name.localeCompare(b.name))
     .map(({ name, meta }) => {
-      const raw = meta as { title?: unknown; sessionPath?: unknown };
+      const raw = meta as { title?: unknown; sessionPath?: unknown; sessionId: string };
       const title = typeof raw.title === "string" && raw.title.trim() ? raw.title : name;
       return {
         name,
         title,
+        canvasId: raw.sessionId,
         path: typeof raw.sessionPath === "string" ? raw.sessionPath : undefined,
         card: sessionCard(meta, name),
       };
@@ -465,6 +466,7 @@ async function writeProjectIndex(projectDir: string, projectPath: string) {
 }
 
 interface IndexSession {
+  canvasId?: string;
   name: string;
   title: string;
   path?: string;
@@ -475,8 +477,8 @@ export function projectIndexMarkdown(project: string, sessions: IndexSession[]) 
   const sources = sessions.flatMap((session) => (session.path ? [session.path] : []));
   const header = sourceHeader(sources) + `# ${md(project)}\n\n${sessions.length} archived sessions.\n\n`;
   const cards = sessions.map(
-    ({ name, title, card }) =>
-      `- [${md(title)}](./${href(name)}/index.md)\n\n${card
+    ({ name, title, card, canvasId }) =>
+      `- [${md(title)}](./${href(name)}/index.md)${canvasId ? ` canvasId: ${JSON.stringify(canvasId)}` : ""}\n\n${card
         .split("\n")
         .map((line) => "  > " + line)
         .join("\n")}`,
@@ -495,12 +497,12 @@ export function projectIndexMarkdown(project: string, sessions: IndexSession[]) 
   const firstPage = directoryEnd + 1;
   const rest = header.slice("---\n".length);
   let line = directoryEnd + sessions.length + rest.split("\n").length;
-  const entries = sessions.map(({ title, card }, i) => {
+  const entries = sessions.map(({ title, card, canvasId }, i) => {
     const lines = cards[i]!.split("\n").length;
     const partial = card.includes("\nCoverage") ? " [partial]" : "";
     const topic = compact(title, 32);
     const finding = compact(card.split("\n")[0]!, 54);
-    const row = `card offset=${line} limit=${lines} | ${topic}${partial} | ${finding}`;
+    const row = `card offset=${line} limit=${lines} | ${topic}${partial} | ${finding}${canvasId ? ` | canvasId: ${JSON.stringify(canvasId)}` : ""}`;
     line += lines + 1;
     return { topic, row };
   });

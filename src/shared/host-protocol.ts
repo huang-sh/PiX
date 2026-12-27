@@ -1,6 +1,7 @@
 import type { DesktopEvent, DesktopRoute } from "./types.js";
 
-export const LOCAL_HOST_PROTOCOL = 2;
+// Protocol 3 requires node-addressed Canvas delegations and host-recorded run origins.
+export const LOCAL_HOST_PROTOCOL = 3;
 export interface HostAddress {
   protocol: number;
   version: string;
@@ -36,6 +37,9 @@ export type LocalRequest = {
   type: "request";
   id: string;
   method: "attach" | "invoke" | "status" | "shutdown";
+  /** Required on attach; status and shutdown remain available across upgrades. */
+  protocol?: number;
+  version?: string;
   /** Explicitly interrupt work when the user chooses to restart the host. */
   force?: boolean;
   /** An explicit full quit also closes connected desktop clients. */

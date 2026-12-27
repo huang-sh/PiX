@@ -596,11 +596,11 @@ test("Pixie delegations keep their original session when another local or remote
   const controller = new MainController(root, platform, host);
   t.after(async () => controller.closeAll());
   const project = controller.project!;
-  const file = join(home, "delegated.jsonl");
-  writeFileSync(file, "");
+  const file = join(controller.files.dir!, "delegated.jsonl");
+  writeFileSync(file, JSON.stringify({ type: "session", id: "delegated", cwd: project.path }) + "\n");
   const path = realpathSync(file);
   let current = {
-    session: { path },
+    session: { id: "delegated", path },
     entries: [],
     projection: projectSession([], null),
     runtime: { available: true },
@@ -648,6 +648,7 @@ test("Pixie delegations keep their original session when another local or remote
   const { task } = await controller.pixie.tasks.delegate(
     {
       action: "delegate",
+      canvasId: "delegated",
       nodeId: null,
       text: "Fix the original project",
       purpose: "Original user goal",
@@ -689,12 +690,12 @@ test("Pixie delegations keep their original session when another local or remote
   runtime.emit({ type: "sessions", payload: { current } });
   await controller.pixie.tasks.reconcile();
   assert.equal(
-    controller.pixie.tasks.pending()?.id,
-    task.id,
+    controller.pixie.tasks.pending()?.requestId,
+    task.requestId,
     "background completion reaches the durable queue before view filtering",
   );
   assert.equal(controller.current, visible);
-  const { output } = (await controller.pixie.tasks.read(task.id, 1)) as {
+  const { output } = (await controller.pixie.tasks.read(task.requestId, 1)) as {
     output: { messages: Array<{ text: string }>; hasEarlier: boolean };
   };
   assert.deepEqual(

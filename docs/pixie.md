@@ -13,9 +13,11 @@ the host running Pixie. They start in Pixie's local workspace, including
 when the selected project runs over SSH or WSL. Automatic task returns
 use a separate tool list without shell access.
 
-`inspect` returns the visible project/session, paginated nodes, draft, models,
-run queues and layout. Other actions require its context identifier; switching
-sessions invalidates that identifier. `compose`/`draft` prepare the same draft
+`canvas_inspect` returns the visible project, canvas and paginated nodes.
+Request draft, models, accessible queues and layout with `include`.
+The persistent `canvasId` still identifies this canvas
+after switching sessions or restarting. Editing requires the canvas to be
+visible; delegation does not. `compose`/`draft` prepare the same draft
 shown to the human, while `submit`/`send` use the existing `promptAt` admission
 path. Sending from an earlier node creates a conversation branch. Tool replies
 report submission, not task completion.
@@ -124,7 +126,7 @@ file also preserves the version it replaces. Each file has its own history.
 
 After a substantial investigation, Pixie can use `write` once to save a
 short checkpoint. It records the goal, discarded paths, verified outcome,
-remaining uncertainty and the exact session and node address. This can happen
+remaining uncertainty and the exact `canvasId` and `nodeId`. This can happen
 during an existing completion turn or after reconstructing older work. Routine
 lookups, interim reports, read-only requests and opt-outs should skip this step.
 A notification alone never starts a model to write notes. For a local project
@@ -189,11 +191,14 @@ in `nodes/`. Several turns can share that evidence page. Automatic indexing
 records message addresses without calling a model. A title or index entry
 alone does not establish an outcome. Use the cited physical source to check it.
 
-To resume a specific settled turn, Pixie passes the path's `session_id` and
-the matching row's full `node_id` to `canvas_delegate`. This keeps the current
+To resume a specific settled turn, Pixie passes the path's `canvasId` and
+the matching row's full `node_id` as `nodeId` to `canvas_delegate`. This keeps the current
 canvas in place. A page header identifies only the endpoint. For example,
 if two approvals share an interval, the earlier approval has its own row ID.
-An older archive without row IDs may require looking up the original user
+Older `session_id` values are canvas IDs. For path-only pages, `read` needs a
+verified task in this conversation for the same project, session and node.
+A path or a copied node alone cannot identify a canvas. An older archive
+without row IDs may require looking up the original user
 message in the physical transcript. For a recheck, Pixie reads the branch
 that supplied the original finding. The same entry ID in the main session
 can refer to an earlier version.
@@ -239,14 +244,39 @@ Explicitly restoring a conversation from another project preserves its recorded
 context and disables canvas and memory access until the owning project is
 selected and the conversation reopened. A project without an index gets a short
 availability notice. Tracked task outputs remain available through `canvas_read`
-with a task ID.
+with the originating `canvasId` and `nodeId`.
+
+`canvas_inspect({})` discovers the visible canvas without navigating. Its
+`canvasId` is the persistent main session ID, not the view generation, path,
+branch ID or Pixie conversation ID. It survives switching and restarting.
+`canvas_tasks({})` lists the current conversation's work in this project.
+For an old task missing its canvas ID, PiX checks the original successful
+delegation in that conversation and the unique main session on its project
+host before saving a binding in the task journal. If either check fails,
+the task has no executable address and its completion stays pending.
+Use the pair from a task row or callback for status, read, update and control.
+For example, `canvas_delegate({canvasId:"B",nodeId:"turn:u",text:"Check login",acceptance:"Report the test result"})`
+starts from `turn:u`. A successful receipt identifies the **new** execution,
+for example `{canvasId:"B",nodeId:"turn:v"}`, as soon as the graph records its
+user message. Use `canvas_read({canvasId:"B",nodeId:"turn:v"})` immediately,
+even while it runs. After settlement, pass that same address to
+`canvas_delegate` to continue or add `branch:true` to fork. Each dispatch
+returns its own node; `parentNodeId` records the source, not the result.
+If admission cannot be confirmed, PiX reports an error instead of inventing
+an address. A failure before a node exists (for example, an unavailable
+model) can appear in `canvas_tasks` for diagnosis, but is not a completion:
+there is no report or notification to wait for. An interrupted execution
+with a confirmed node still reports its own address. Missing, mixed,
+ambiguous or foreign targets fail.
+Delegation and task controls do not open B over A. View, editing and queue
+tools require the visible canvas. To change it explicitly use
+`canvas_open_session({canvasId:"B"})`.
 
 When work needs a new root without useful shared context, Pixie creates an empty Canvas session with
-`canvas_new_session`, then passes the returned context to `canvas_delegate`.
+`canvas_new_session`, then passes the returned `canvasId` and `nodeId:null` (a JSON null, not the string `"null"`) to `canvas_delegate`.
 The active skill guides the model's choice using relevant memory and current
 context; a new Pixie conversation, phase or worktree does not force a new root.
-Continuations use `taskId` or
-`sessionId`/`sessionPath` with `nodeId` for archived work. Related work that
+Archived work uses the same `canvasId` and `nodeId` pair. Related work that
 needs its own branch starts from a settled node with `branch: true`. Use
 `worktree: true` with `canvas_delegate` to give a task its own Git branch and
 working directory. The Canvas draft and chat composer expose the same option
@@ -283,6 +313,11 @@ that exported session uses the current project's directory. Continue the origina
 task or session to keep working in its worktree.
 `canvas_follow_up` queues details for the same running task. Pixie uses
 `canvas_steer` when the user explicitly asks to redirect that task immediately.
+Only the originating Pixie conversation can inspect or change that delegation's
+queue. Use `canvas_inspect({include:["queue"]})` on the visible canvas. The
+queue stays on the returned delegation node even as later inputs advance the
+branch tip. A `queueId` selects one message within that run, not a different
+run. Ordinary non-delegated runs keep their own queues.
 
 A delegation that only needs a notification can specify `completion: "notify"`
 to deliver a report without a model call. Work that requires assessment uses
@@ -294,7 +329,7 @@ the active playbook own the verification steps. Unmet requirements stay open;
 partial results do not complete the original goal.
 
 Poteto-mode requires a separate read-only verification branch after code changes.
-Pixie delegates from the development task's `taskId` with `branch: true`. The
+Pixie delegates from the development task's `canvasId` and `nodeId` with `branch: true`. The
 verifier runs the acceptance checks against the actual artifact. Uncommitted
 fixes normally use the same checkout after development settles, because a fresh
 worktree would start from HEAD without the fix. Failures return to the original
@@ -312,13 +347,16 @@ in ranges with `offset` and `limit`.
 
 ### Canvas tools
 
-The canvas tools also support selection and side columns,
-retry, stopping a branch, follow-up/steering and queue editing, labels, deletion,
-branch export, recovery, search/filtering, moving nodes/branches, pan/zoom,
-centering, automatic layout and the minimap. These call the canvas/store actions
-used by the UI and retain their runtime/read-only restrictions. Pixie does not
-rewrite session files to manipulate the graph. Remote workspaces use the same
-renderer actions and existing SSH/WSL dispatch; Pixie itself stays local.
+Canvas selection, side columns, retry, labels, deletion, branch export, recovery,
+search, filtering and layout use the same canvas and store actions as the UI.
+They retain the UI's runtime and read-only restrictions.
+
+The execution host authorizes stop, follow-up, steering and queue access.
+The renderer identifies the visible canvas for queue inspection and editing;
+it cannot authorize access to a run. The host records whether it admitted an
+ordinary prompt or a delegation, regardless of the request ID. Losing a
+delegation record does not make its queue public. For SSH and WSL projects,
+Pixie stays local and sends controls to the owning project host.
 
 ### Delegation recovery
 
@@ -395,13 +433,13 @@ both roles may read the same principle when each applies it to its own work.
 Missing catalog metadata can be discovered with `skill_manage` → `getSkills`.
 
 The entry's principle index links directly to sibling skill files. For task
-selection, tracked work uses its existing task ID. Related work in a new Pixie
+selection, tracked work uses its existing canvas and node IDs. Related work in a new Pixie
 conversation also reads the project memory index and relevant record to recover
-the session and node IDs. Prior findings and open questions can supply useful
+the exact `canvasId` and `nodeId`. Prior findings and open questions can supply useful
 context even when the archive does not answer the new question.
 An empty visible canvas does not establish that no historical session exists.
 A genuinely new independent task creates a Canvas session first, then delegates
-its first root agent with the returned context and no branch flag. Related review
+its first root agent with the returned `canvasId`, `nodeId:null` and no branch flag. Related review
 branches start from settled task results.
 
 Pstack is an ordinary bundled skill under `skills/poteto-mode/`, with its complete
@@ -416,10 +454,13 @@ follow the SDK's rules. `canvas_skill` continues to enable Canvas tools only.
 
 Each Canvas node supports a tag label. `canvas_delegate` accepts an optional `label` with the workflow or principles actually used, or custom text. For example, use `architect · Foundational Thinking` or `登录兼容性检查`. Labels are single-line text of at most 200 characters; rule names are not restricted to a fixed catalog. The label appears while the delegation is running and stays with its node after reopening or exporting the conversation. Use the node's existing label editor or `canvas_label` to change or clear it after the branch settles. Labels describe the assigned workflow, not proof that a rule was followed.
 
-A conversation branch is a logical sub-agent. `canvas_delegate` with
-`branch: true` starts another agent from a settled result. Continuing a tracked
-task without `branch` or `worktree` reuses its branch at its current tip. A
-verification agent reports to Pixie; fixes continue the development task, and
+A conversation branch is a logical sub-agent. `canvas_delegate` always starts
+from the specified source node. Without `branch` or `worktree`, it continues
+in place only if that node is a continuable branch tip. If later inputs have
+advanced the tip, PiX forks from the specified node, not the newer tip.
+Use `branch: true` to force a separate agent even at a continuable tip.
+
+A verification agent reports to Pixie; fixes continue the development task, and
 reverification starts a new branch from the repair result. Work with no useful
 shared context can use separate Canvas sessions. Branching inherits conversation
 context, so it does not provide a blind review by itself.
@@ -433,8 +474,9 @@ evidence. They do not bootstrap the full orchestrator workflow or dispatch agent
 Requests for more agents, scope changes or acceptance changes return to Pixie.
 The runtime does not inject skill-specific instructions. The existing request
 journal still owns submission, deduplication and recovery. Task results
-expose `branchId` and `nodeId`; `canvas_tasks` with a task ID also exposes its
-execution and result leaf. Execution settling does not establish acceptance.
+expose `canvasId` and `nodeId`; `canvas_tasks` with this pair also returns the
+requirements and originating request. The graph request key exists before the
+node and stays internal for crash recovery and duplicate delivery checks. Execution settling does not establish acceptance.
 Completion turns can read the active playbook and its review skills before
 deciding what to do.
 

@@ -74,9 +74,10 @@ or use its parent and child links to move through the graph.
 Each path row carries the full Canvas `node_id` for that turn. Consecutive turns
 can share an interval link and still have distinct IDs. The `node_id` in the YAML
 header identifies the endpoint of the path or interval. To continue an earlier
-turn, use its row ID with the page's `session_id`. An interval marked `indexed` has navigation and no model summary. A
-`pending` interval still has unfinished work. A `ready` interval has a model
-summary. Verify the settled turn before resuming it.
+turn, pass its row ID as `nodeId` with the page's `canvasId`. Read `session_id` only
+on older pages, as the value of `canvasId`. An interval marked `indexed` has
+navigation and no model summary. A `pending` interval still has unfinished work.
+A `ready` interval has a model summary. Verify the settled turn before resuming it.
 
 Roots, forks and the first turn of each
 outgoing branch each have a node page. Manual generation summarizes the first turn of a branch

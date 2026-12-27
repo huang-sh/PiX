@@ -26,6 +26,7 @@ function setup() {
   const entries = [
     { type: "message", id: "a", parentId: null, timestamp: "2026-01-01", message: { role: "user", content: "A" } },
   ];
+  useSessionStore().loading = false;
   useSessionStore().current = {
     session: {
       id: "controls",
@@ -122,13 +123,13 @@ describe("graph viewport controls", () => {
     layout.mode = "pixie";
     await flushPromises();
     const canvas = useCanvasStore();
-    const { context } = (await canvas.execute({ action: "inspect" })) as { context: string };
+    const { canvasId } = (await canvas.execute({ action: "inspect" })) as { canvasId: string };
 
-    await expect(canvas.execute({ action: "openPanel", context, nodeId })).resolves.toMatchObject({ chatColumns: [] });
+    await expect(canvas.execute({ action: "openPanel", canvasId, nodeId })).resolves.toMatchObject({ chatColumns: [] });
     expect(layout.chatCollapsed).toBe(false);
     expect(session.focusedNode).toBe(nodeId);
     expect(layout.layout.collapsed.chat).toBe(true);
-    await canvas.execute({ action: "closePanel", context, nodeId });
+    await canvas.execute({ action: "closePanel", canvasId, nodeId });
     expect(layout.chatCollapsed).toBe(true);
     expect(layout.chatColumns).toEqual([nodeId]);
     expect(layout.layout.widths.chat).toBe(640);
@@ -243,17 +244,17 @@ describe("graph viewport controls", () => {
       layout.mode = "pixie";
       await flushPromises();
       const canvas = useCanvasStore();
-      const { context, minimap } = (await canvas.execute({ action: "inspect", include: ["layout"] })) as {
-        context: string;
+      const { canvasId, minimap } = (await canvas.execute({ action: "inspect", include: ["layout"] })) as {
+        canvasId: string;
         minimap: boolean;
       };
       expect(minimap).toBe(false);
-      await expect(canvas.execute({ action: "minimap", context, enabled: false })).resolves.toMatchObject({
+      await expect(canvas.execute({ action: "minimap", canvasId, enabled: false })).resolves.toMatchObject({
         enabled: false,
       });
       expect(layout.pixiePreviewOpen).toBe(false);
 
-      await expect(canvas.execute({ action: "minimap", context, enabled: true })).resolves.toMatchObject({
+      await expect(canvas.execute({ action: "minimap", canvasId, enabled: true })).resolves.toMatchObject({
         enabled: true,
       });
       expect(layout.pixiePreviewOpen).toBe(true);
@@ -261,12 +262,12 @@ describe("graph viewport controls", () => {
       await expect(canvas.execute({ action: "inspect", include: ["layout"] })).resolves.toMatchObject({
         minimap: true,
       });
-      await expect(canvas.execute({ action: "minimap", context, enabled: false })).resolves.toMatchObject({
+      await expect(canvas.execute({ action: "minimap", canvasId, enabled: false })).resolves.toMatchObject({
         enabled: false,
       });
       expect(wrapper.find(".test-minimap").exists()).toBe(false);
 
-      await canvas.execute({ action: "minimap", context, enabled: true });
+      await canvas.execute({ action: "minimap", canvasId, enabled: true });
       layout.setPixiePreviewOpen(false);
       await canvas.execute({ action: "inspect", include: ["layout"] });
       expect(layout.minimapEnabled).toBe(false);

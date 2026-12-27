@@ -31,6 +31,8 @@ writeFileSync(
   }),
 );
 const releaseTask = join(home, "release-task");
+const releaseQueue = join(home, "release-queue");
+const consumed = join(home, "consumed.jsonl");
 const releaseReview = join(home, "release-review");
 const reviewStarted = join(home, "review-started");
 const reviews = join(home, "reviews.jsonl");
@@ -55,21 +57,32 @@ export default pi => {
     const index = context.messages.findLastIndex(message => message.role === 'user');
     const input = text(context.messages[index]);
     const tool = context.messages.slice(index + 1).findLast(message => message.role === 'toolResult');
-    const state = tool ? JSON.parse(text(tool)) : null;
     const call = (name, args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
+    if(input.startsWith("QUEUE:")){
+      const {name,args,skill}=JSON.parse(input.slice(6));
+      if(!tool&&skill)return call("canvas_skill",{name:"canvas-queue"});
+      if(!tool||tool.toolName==="canvas_skill"&&!tool.isError)return call(name,args);
+      return fauxAssistantMessage("REPLY:"+JSON.stringify({name:tool.toolName,error:tool.isError,data:text(tool)}));
+    }
+    if(input.startsWith("QUEUED_")){
+      appendFileSync(${JSON.stringify(consumed)},JSON.stringify(input)+'\\n');
+      if(input==="QUEUED_ADVANCE")await wait(${JSON.stringify(releaseQueue)});
+      return fauxAssistantMessage("QUEUE_DONE");
+    }
+    const state = tool ? JSON.parse(text(tool)) : null;
     if (input === 'SETUP_B') return fauxAssistantMessage('B_READY');
     if (input === 'CONTINUE_A') return fauxAssistantMessage('A_CONTINUED_AFTER_REVIEW');
-    if (input === 'GUI_TASK_WORK') { await wait(${JSON.stringify(releaseTask)}); return fauxAssistantMessage('TASK_RESULT_FOR_A_ONLY'); }
+    if (input.startsWith('GUI_TASK_WORK')) { await wait(${JSON.stringify(releaseTask)}); return fauxAssistantMessage('TASK_RESULT_FOR_A_ONLY'); }
     if (input.startsWith('Delegated task results for this conversation.')) {
       appendFileSync(${JSON.stringify(reviewStarted)}, 'started\\n');
       await wait(${JSON.stringify(releaseReview)});
-      appendFileSync(${JSON.stringify(reviews)}, JSON.stringify({ at: Date.now(), input: input.slice(0, 120) }) + '\\n');
+      appendFileSync(${JSON.stringify(reviews)}, JSON.stringify(JSON.parse(input.split('\\n').at(-1))[0]) + '\\n');
       return fauxAssistantMessage('A_COMPLETION_REVIEW_ONLY');
     }
     if (input === 'A_DELEGATE') {
       if (state?.task) return fauxAssistantMessage('A_DISPATCHED');
       if (tool?.toolName === 'canvas_new_session') return call('canvas_delegate', {
-        context: state.context,
+        canvasId: state.canvasId, nodeId: null,
         text: 'GUI_TASK_WORK',
         purpose: 'Complete work for Pixie session A',
         acceptance: 'Return TASK_RESULT_FOR_A_ONLY',
@@ -77,7 +90,6 @@ export default pi => {
         modelId: 'session-task-routing'
       });
       if (tool?.toolName === 'canvas_inspect') return call('canvas_new_session', {
-        context: state.context,
         sessionName: 'Session A routed task'
       });
       return call('canvas_inspect', {});
@@ -167,10 +179,84 @@ try {
     const x = await state();
     return !x.running && x.messages.includes("A_DISPATCHED") && journal()[0]?.state === "running";
   }, 60000);
-  await cdp.click(row(bId));
-  await until(async () => (await state()).id === bId);
+  const task = journal()[0];
+  const pair = { canvasId: task.target.canvasId, nodeId: task.nodeId };
+  const run = () =>
+    cdp.evaluate(
+      `(() => {const r=${pinia}._s.get("session").current.graph.runs.find(r=>r.requestNodeId===${JSON.stringify(pair.nodeId)});return {tip:r.nodeId,queue:r.runtime.queuedMessages.map(({id,text,kind})=>({id,text,kind}))}})()`,
+    );
+  const tool = async (name, args, denied = false) => {
+    const length = (await state()).messages.length;
+    await cdp.type("QUEUE:" + JSON.stringify({ name, args, skill: /_queued$|clear_queue/.test(name) }));
+    const reply = await until(async () => {
+      const x = await state();
+      if (!x.running && x.messages.length > length && x.messages.at(-1)?.startsWith("REPLY:"))
+        return JSON.parse(x.messages.at(-1).slice(6));
+    });
+    assert.equal(reply.name, name, reply.data);
+    assert.equal(reply.error, denied, reply.data);
+    return denied ? reply.data : JSON.parse(reply.data);
+  };
+  const inspect = () => tool("canvas_inspect", { include: ["queue"] });
+  const enqueue = async (text) => {
+    await tool("canvas_follow_up", { ...pair, text });
+    const row = (await inspect()).runs.find((r) => r.nodeId === pair.nodeId);
+    const item = row?.queuedMessages?.find((m) => m.text === text);
+    assert.ok(item?.id, JSON.stringify(row));
+    return { ...pair, queueId: item.id };
+  };
+  const discarded = await enqueue("QUEUED_DISCARD");
+  await tool("canvas_steer_queued", discarded);
+  assert.equal((await run()).queue[0].kind, "steer");
+  await tool("canvas_remove_queued", discarded);
+  assert.deepEqual((await run()).queue, []);
+  await enqueue("QUEUED_CLEAR");
+  await tool("canvas_clear_queue", pair);
+  assert.deepEqual((await run()).queue, []);
+  const first = await enqueue("QUEUED_ORIGINAL");
+  await tool("canvas_edit_queued", { ...first, text: "QUEUED_ADVANCE" });
+  assert.equal((await run()).queue[0].text, "QUEUED_ADVANCE");
+  result.checks.ownerManagesQueue = true;
 
+  const deny = async (queued, text) => {
+    await cdp.click(row(bId));
+    await until(async () => (await state()).id === bId);
+    const before = await run();
+    const saved = journal();
+    const hidden = JSON.stringify(await inspect());
+    assert.ok(!hidden.includes(queued.queueId) && !hidden.includes(text), "cross-chat queue leak: " + hidden);
+    assert.equal((await tool("canvas_tasks", {})).total, 0);
+    for (const nodeId of new Set([pair.nodeId, before.tip])) {
+      const item = { ...queued, nodeId };
+      await tool("canvas_edit_queued", { ...item, text: "QUEUED_FOREIGN" }, true);
+      await tool("canvas_steer_queued", item, true);
+      await tool("canvas_remove_queued", item, true);
+      await tool("canvas_clear_queue", { ...pair, nodeId }, true);
+    }
+    assert.deepEqual(await run(), before);
+    assert.deepEqual(journal(), saved);
+    return before.tip;
+  };
+  await deny(first, "QUEUED_ADVANCE");
   writeFileSync(releaseTask, "release");
+  await until(async () => existsSync(consumed) && (await run()).tip !== pair.nodeId);
+  await cdp.click(row(aId));
+  await until(async () => (await state()).id === aId);
+  const second = await enqueue("QUEUED_OWNER_ONLY");
+  const tip = await deny(second, "QUEUED_OWNER_ONLY");
+  assert.notEqual(tip, pair.nodeId);
+  result.checks.foreignQueueHiddenAndImmutableAcrossTipChange = true;
+  writeFileSync(releaseQueue, "release");
+  await until(() => readFileSync(consumed, "utf8").includes("QUEUED_OWNER_ONLY"));
+  result.queue = {
+    ...pair,
+    tip,
+    consumed: readFileSync(consumed, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  };
+  assert.deepEqual(result.queue.consumed, ["QUEUED_ADVANCE", "QUEUED_OWNER_ONLY"]);
   await until(() => existsSync(reviewStarted), 60000);
   await until(async () => {
     const x = await state();
@@ -208,6 +294,14 @@ try {
   }, 60000);
   await until(() => journal()[0]?.notification === "delivered", 60000);
   assert.equal(reviewCount(), 1, "completion review must be delivered exactly once");
+  const report = JSON.parse(readFileSync(reviews, "utf8"));
+  const [delegation] = journal();
+  assert.equal(report.report, "TASK_RESULT_FOR_A_ONLY");
+  assert.ok(report.task.canvasId);
+  assert.equal(report.task.canvasId, delegation.target.canvasId);
+  assert.equal(report.task.nodeId, delegation.nodeId);
+  assert.ok(report.task.nodeId && !("id" in report.task) && !("taskId" in report.task));
+  result.checks.completionAddressMatchesDelegation = true;
   assert.ok(!restored.messages.includes("B_READY"));
   result.checks.reviewDeliveredOnceToAdoptedConversation = true;
 

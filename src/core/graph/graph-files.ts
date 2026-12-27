@@ -21,6 +21,7 @@ import {
   NODE_FOOTER_CUSTOM_TYPE,
   PROMPT_DISPLAY_CUSTOM_TYPE,
   PROMPT_OVERRIDE_CUSTOM_TYPE,
+  type GraphRequestOrigin,
   type RawSessionEntry,
   type PromptImage,
   type PromptOverrideInput,
@@ -44,6 +45,7 @@ import {
 
 export interface GraphRequestReceipt {
   requestId: string;
+  requestOrigin?: GraphRequestOrigin;
   state: "queued" | "prepared" | "settled" | "interrupted" | "cancelled" | "rejected";
   nodeId?: string | null;
   text?: string;
@@ -62,6 +64,7 @@ export interface BranchRecord {
   forkEntryId: string;
   requestId: string;
   request: {
+    requestOrigin?: GraphRequestOrigin;
     text: string;
     label?: string;
     nodeId?: string | null;
@@ -326,8 +329,13 @@ export class GraphFiles {
       (receipt.runId !== undefined && typeof receipt.runId !== "string")
     )
       return { requestId, status: "unknown" };
-    const { state, branchId, runId, result } = receipt;
-    const identity = { requestId, ...(branchId ? { branchId } : {}), ...(runId ? { runId } : {}) };
+    const { state, requestOrigin, branchId, runId, result } = receipt;
+    const identity = {
+      requestId,
+      ...(requestOrigin ? { requestOrigin } : {}),
+      ...(branchId ? { branchId } : {}),
+      ...(runId ? { runId } : {}),
+    };
     if (state === "cancelled") return { ...identity, status: state };
     let status: GraphRequestStatus["status"];
     if (state === "settled" || state === "interrupted" || state === "rejected") status = state;

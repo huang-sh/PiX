@@ -83,7 +83,7 @@ test("structural pages link branch titles to exact JSONL message IDs without cop
   assert.match(history, /\[Another question\].*turn:left:next/);
   assert.match(history, /turn:left:follow.*assistant `source="branch:left" entry_id="report"`/);
   assert.equal(header(history).source_jsonl["branch:left"], branch);
-  assert.equal(header(history).session_id, "session-one");
+  assert.equal(header(history).canvasId, "session-one");
   assert.equal(header(node).node_id, "turn:left:follow");
   assert.match(node, /read_jsonl.*entryId/);
   const citation = /assistant `source="([^"]+)" entry_id="([^"]+)"`/.exec(node);

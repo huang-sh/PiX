@@ -36,7 +36,7 @@ import { GraphFiles, type BranchRecord } from "../src/core/graph/graph-files.js"
 import { durableWrite } from "../src/core/durable-write.js";
 import { encodeSession, parseStrict } from "../src/core/session/session-codec.js";
 import { readFileChange } from "../src/core/agent/file-changes.js";
-import type { SessionSnapshot } from "../src/shared/types.js";
+import type { GraphRequestOrigin, SessionSnapshot } from "../src/shared/types.js";
 import { PROMPT_DISPLAY_CUSTOM_TYPE } from "../src/shared/types.js";
 import { projectSession, SNAPSHOT_TURN_LIMIT } from "../src/shared/session.js";
 
@@ -2813,16 +2813,18 @@ test(
         session: { path },
       } = await runtime.create();
       const cold = new GraphFiles(path);
-      const submit = (requestId: string, nodeId: string | null, forceFork = false) =>
-        runtime.control({
-          action: "promptAt",
-          requestId,
-          nodeId,
-          forceFork,
-          text: requestId,
-          provider: "faux",
-          modelId: "test",
-        });
+      const submit = (requestId: string, nodeId: string | null, origin: GraphRequestOrigin = "direct") =>
+        runtime.control(
+          {
+            action: "promptAt",
+            requestId,
+            nodeId,
+            text: requestId,
+            provider: "faux",
+            modelId: "test",
+          },
+          origin,
+        );
       let entered = false,
         enteredLater = false;
       faux.setResponses([
@@ -2840,7 +2842,7 @@ test(
           return fauxAssistantMessage("A later queued result", { stopReason: "aborted" });
         },
       ]);
-      await submit("original-request", null);
+      await submit("original-request", null, "delegation");
       await until(() => entered);
       const running = runtime.requestStatus("original-request");
       assert.equal(running?.status, "running");
@@ -2869,6 +2871,7 @@ test(
       const stillRunning = runtime.requestStatus("original-request")!;
       assert.equal(active.status, "running");
       assert.notEqual(active.nodeId, running.nodeId, "ordinary canvas controls follow the branch tip");
+      assert.equal(active.requestOrigin, "delegation");
       assert.equal(active.requestNodeId, running.nodeId, "the delegated request keeps its own node");
       assert.equal(stillRunning.status, "running");
       assert.equal(stillRunning.nodeId, running.nodeId);
@@ -2911,12 +2914,27 @@ test(
           return fauxAssistantMessage("The first branch result");
         },
       ]);
-      await submit("branch-first", original.nodeId!, true);
+      // A direct retry of an acknowledged input must not replace its origin or follow the newer tip.
+      cold.saveRequest({
+        requestId: "branch-first",
+        requestOrigin: "delegation",
+        state: "queued",
+        nodeId: original.nodeId,
+        text: "branch-first",
+      });
+      await submit("branch-first", active.nodeId);
       await until(() => enteredBranch);
       const liveBranch = runtime.requestStatus("branch-first")!;
       assert.ok(liveBranch.leafId && runtime.entryById(liveBranch.leafId));
       const branchRun = runtime.snapshot().graph!.runs.find((run) => run.requestId === "branch-first")!;
       assert.equal(liveBranch.status, "running");
+      assert.equal(liveBranch.requestOrigin, "delegation");
+      assert.equal(branchRun.requestOrigin, "delegation");
+      assert.notEqual(branchRun.branchId, "main");
+      assert.equal(
+        runtime.snapshot().projection.nodes.find((n) => n.id === liveBranch.nodeId)?.parentId,
+        original.nodeId,
+      );
       assert.ok(liveBranch.nodeId?.startsWith(`turn:${branchRun.branchId}:`));
       assert.equal(liveBranch.nodeId, branchRun.requestNodeId);
       assert.equal(liveBranch.leafId, branchRun.requestLeafId);
@@ -2929,6 +2947,7 @@ test(
       await submit("branch-next", branch.nodeId);
       await until(() => !runtime.busy);
       assert.equal(runtime.requestStatus("branch-next")?.branchId, branch.branchId);
+      assert.equal(runtime.requestStatus("branch-next")?.requestOrigin, "direct");
       assert.notEqual(runtime.requestStatus("branch-next")?.runId, branch.runId);
       assert.ok(
         !runtime.snapshot().graph?.runs.some((run) => run.requestId === "branch-first"),
@@ -2947,6 +2966,10 @@ test(
       assert.ok(!runtime.snapshot().graph?.runs.some((run) => run.requestId === "original-request"));
       assert.deepEqual(runtime.requestStatus("original-request"), original);
       assert.deepEqual(runtime.requestStatus("branch-first"), branch);
+      assert.equal(
+        runtime.snapshot().graph!.runs.find((run) => run.requestId === "branch-next")?.requestOrigin,
+        "direct",
+      );
 
       // An interrupted preflight left its marker but never appended a user.
       // A later untracked prompt cannot become its result.

@@ -19,6 +19,7 @@ import {
   type HostActivity,
 } from "../shared/remote-protocol.js";
 import type { HostEvent } from "../shared/host-protocol.js";
+import { parseRoute } from "../shared/contracts.js";
 import { PromptAdmissionRejected } from "../shared/request-status.js";
 import { HostModelBridge } from "../core/remote/host-model-bridge.js";
 import { piSdkVersion } from "../core/agent/pi-sdk.js";
@@ -224,10 +225,24 @@ async function serve() {
           }
           return;
         }
-        const result =
-          request.route === "host.activity"
-            ? await activity()
-            : await controller.invoke(request.route, request.input, request.sessionPath);
+        let result: unknown;
+        if (request.route === "host.delegate") {
+          const { input } = parseRoute("agent.control", request.input);
+          const canvasId = (request.input as { canvasId?: unknown }).canvasId;
+          if (
+            !controller.project ||
+            !request.sessionPath ||
+            typeof canvasId !== "string" ||
+            !canvasId ||
+            input.action !== "promptAt"
+          )
+            throw new PromptAdmissionRejected("Invalid delegation target");
+          result = await controller.host.controlTask(
+            { project: controller.project, session: request.sessionPath, canvasId },
+            input,
+          );
+        } else if (request.route === "host.activity") result = await activity();
+        else result = await controller.invoke(request.route, request.input, request.sessionPath);
         peer.send({
           type: "response",
           id: request.id,

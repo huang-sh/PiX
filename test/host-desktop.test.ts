@@ -267,7 +267,8 @@ test("a shutdown received before desktop subscriptions prevents bootstrap and re
     socket.on("message", (data) => {
       const request = JSON.parse(String(data));
       if (request.method === "invoke") invokes++;
-      socket.send(JSON.stringify({ type: "reply", id: request.id, result: {} }));
+      const { protocol, version, pid } = host.address;
+      socket.send(JSON.stringify({ type: "reply", id: request.id, result: { protocol, version, pid } }));
       if (request.method === "attach")
         socket.send(
           JSON.stringify({

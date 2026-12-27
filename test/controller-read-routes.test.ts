@@ -687,20 +687,37 @@ test("Pixie resolves Canvas session IDs within the selected project regardless o
   const controller = new MainController(project, platform, new HostContext(platform));
   t.after(() => controller.closeAll());
   selectPixieProject(controller);
-  const prepare = controller.pixie["project"]?.prepareArchive;
-  assert.ok(prepare);
+  const prepare = (id: string) => controller.pixie.tasks.resolveCanvas(controller.project!, id);
   const target = join(controller.files.dir!, "renamed.jsonl");
   const id = "archived-conversation";
   const header = (cwd: string, sessionId = id) =>
     JSON.stringify({ type: "session", version: 3, id: sessionId, cwd, timestamp: new Date().toISOString() }) + "\n";
   writeFileSync(target, header(project));
   writeFileSync(join(controller.files.dir!, "foreign.jsonl"), header(home, "foreign-id"));
-  const expected = { project: controller.project, session: realpathSync(target) };
-  assert.deepEqual(await prepare({ sessionId: id }), expected);
-  await assert.rejects(prepare({ sessionId: "foreign-id" }), /not found in this project/);
+  const expected = { project: controller.project, canvasId: id, session: realpathSync(target) };
+  assert.deepEqual(await prepare(id), expected);
+  await assert.rejects(prepare("foreign-id"), /not found in this project/);
+  const stale = { canvasId: "previous-id" };
+  for (const route of ["session.open", "session.prepare"] as const)
+    await assert.rejects(controller.invoke(route, { ...stale, path: target }), /replaced/);
+  await assert.rejects(
+    controller.invoke("session.requestStatus", { ...stale, session: target, requestId: "task" }),
+    /replaced/,
+  );
+  await assert.rejects(
+    controller.invoke("session.branchWindow", {
+      ...stale,
+      session: target,
+      leafId: "turn",
+      limit: 1,
+      bytes: 4 << 20,
+      cold: true,
+    }),
+    /replaced/,
+  );
+  assert.equal(controller.registry.entry(target), undefined);
   writeFileSync(join(controller.files.dir!, "copied.jsonl"), header(project));
-  await assert.rejects(prepare({ sessionId: id }), /ambiguous/);
-  assert.deepEqual(await prepare({ sessionPath: target }), expected);
+  await assert.rejects(prepare(id), /ambiguous/i);
 });
 
 test("headless Pixie keeps the chosen session across turns and resets it on a project switch", async (t) => {
@@ -710,7 +727,12 @@ test("headless Pixie keeps the chosen session across turns and resets it on a pr
   t.after(() => controller.closeAll());
   const recent = join(first, "recent.jsonl"),
     older = join(first, "older.jsonl");
-  t.mock.method(controller, "invoke", async (...[route, input]: Parameters<typeof controller.invoke>) => {
+  t.mock.method(controller, "invoke", async (...[route, input, session]: Parameters<typeof controller.invoke>) => {
+    if (route === "session.snapshot") {
+      const view = viewOf(session!, false);
+      view.session.id = session!;
+      return view;
+    }
     if (route === "session.list") {
       const path = controller.project?.path === first ? recent : join(second, "new.jsonl");
       return [viewOf(path, false).session];
@@ -718,30 +740,33 @@ test("headless Pixie keeps the chosen session across turns and resets it on a pr
     assert.equal(route, "session.open");
     const { path, projectOnly } = input as { path: string; projectOnly: boolean };
     assert.equal(projectOnly, true);
-    return viewOf(path, false);
+    const view = viewOf(path, false);
+    view.session.id = path;
+    return view;
   });
   const chat = viewOf(join(first, "pixie.jsonl"), false);
   const firstTurn = headlessCanvasFor(chat, controller);
-  const initial = (await firstTurn({ action: "inspect" })) as { context: string };
-  const selected = (await firstTurn({ action: "openSession", sessionPath: older, context: initial.context })) as {
-    context: string;
-  };
+  await firstTurn({ action: "inspect" });
+  const selected = (await firstTurn(
+    { action: "openSession", canvasId: older },
+    { projectId: projectId(controller.project!), path: older },
+  )) as { canvasId: string };
   const inspect = async (host: MainController, conversation: SessionSnapshot) =>
     headlessCanvasFor(conversation, host)({ action: "inspect" }) as Promise<{
-      context: string;
+      canvasId: string;
       session: { path: string };
     }>;
-  assert.equal((await inspect(controller, chat)).context, selected.context);
+  assert.equal((await inspect(controller, chat)).canvasId, selected.canvasId);
   const reconnect = new MainController(first, platform, controller.host);
   t.after(() => reconnect.detach());
   t.mock.method(reconnect, "invoke", controller.invoke);
-  assert.equal((await inspect(reconnect, chat)).context, selected.context);
+  assert.equal((await inspect(reconnect, chat)).canvasId, selected.canvasId);
   const fresh = viewOf(join(first, "fresh-pixie.jsonl"), false);
   assert.equal((await inspect(reconnect, fresh)).session.path, recent);
   controller.configure(second);
   const switched = await inspect(controller, chat);
   assert.equal(switched.session.path, join(second, "new.jsonl"));
-  assert.notEqual(switched.context, selected.context);
+  assert.notEqual(switched.canvasId, selected.canvasId);
 });
 
 test("remote session preparation uses the host even when the same absolute path exists locally", async (t) => {
@@ -758,6 +783,7 @@ test("remote session preparation uses the host even when the same absolute path 
     project: controller.project!,
     settings: controller.settings.bundle(),
     client: {
+      connected: true,
       request: async (route: string, input: unknown) => {
         if (route === "session.list") return [{ id: "remote-session", path }];
         assert.equal(route, "session.prepare");
@@ -771,7 +797,10 @@ test("remote session preparation uses the host even when the same absolute path 
   t.mock.method(controller.pool, "slot", () => remote as never);
   assert.deepEqual(await controller.invoke("session.prepare", { path }), { path });
   selectPixieProject(controller);
-  const prepare = controller.pixie["project"]?.prepareArchive;
-  assert.ok(prepare);
-  assert.deepEqual(await prepare({ sessionId: "remote-session" }), { project: controller.project, session: path });
+  const prepare = (id: string) => controller.pixie.tasks.resolveCanvas(controller.project!, id);
+  assert.deepEqual(await prepare("remote-session"), {
+    project: controller.project,
+    canvasId: "remote-session",
+    session: path,
+  });
 });

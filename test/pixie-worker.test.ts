@@ -1250,7 +1250,7 @@ test(
       .find((m) => m?.role === "toolResult");
     assert.ok(evidence?.role === "toolResult" && !evidence.isError);
     assert.ok(evidence.content[0]?.type === "text");
-    assert.ok(evidence.content[0].text.includes(JSON.stringify({ sessionId: "alpha", nodeId: "turn:archive" })));
+    assert.ok(evidence.content[0].text.includes(JSON.stringify({ canvasId: "alpha", nodeId: "turn:archive" })));
     assert.equal(await receipt(alpha), "alpha");
   },
 );

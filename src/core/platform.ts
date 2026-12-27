@@ -1,4 +1,4 @@
-import type { CanvasCommand } from "../shared/pixie-tools.js";
+import type { CanvasCommand, CanvasScope } from "../shared/pixie-tools.js";
 
 /**
  * The client behind a host: native pickers and confirmations, opening files
@@ -6,7 +6,7 @@ import type { CanvasCommand } from "../shared/pixie-tools.js";
  * without a desktop client refuses those that need one.
  */
 export interface Platform {
-  canvas?(command: CanvasCommand): Promise<unknown>;
+  canvas?(command: CanvasCommand, scope?: CanvasScope): Promise<unknown>;
   pickProject(): Promise<string | undefined>;
   pickSession(): Promise<string | undefined>;
   confirm(message: string, detail?: string): Promise<boolean>;
