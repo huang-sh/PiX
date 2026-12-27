@@ -293,6 +293,84 @@ test("Pixie tags all passes and live snapshots of one prompt with the same ident
   assert.deepEqual(ids, [first, first, first, second, second, second]);
 });
 
+function liveChats(t: TestContext) {
+  const { runtime, events, paths } = fixture(
+    t,
+    ["A", "B"].map((id) => ({ name: `${id}.jsonl`, id, text: id, modified: new Date() })),
+  );
+  const workers = { A: runtime["rpc"], B: runtime["createRpc"]() };
+  for (const [id, rpc] of Object.entries(workers)) {
+    const path = paths.get(id)!;
+    runtime["sessionWorkers"].set(path, rpc);
+    runtime["turn"](rpc).source = { id: `turn-${id}`, sessionId: id, text: id };
+    Object.defineProperty(rpc, "running", { get: () => true });
+    t.mock.method(rpc, "request", async ({ type }: { type: string }) =>
+      type === "get_state" ? { sessionId: id, sessionFile: path, isStreaming: true } : { entries: [] },
+    );
+  }
+  const delta = (id: "A" | "B", text: string, index = 0) =>
+    runtime["onWireEvent"](workers[id], {
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: index, delta: text },
+    });
+  const updates = () =>
+    events.flatMap((event) => {
+      if (event.type !== "pixie" || event.payload.type !== "agent") return [];
+      const { conversationId, pixieTurnId, payload } = event.payload;
+      const update = payload as { type: string; message: { content: { text: string }[] } };
+      return update.type === "message_update"
+        ? [[conversationId, pixieTurnId, update.message.content.map((part) => part.text).join("")]]
+        : [];
+    });
+  return { runtime, workers, delta, updates, open: (id: string) => runtime.switchSession(paths.get(id)!) };
+}
+
+test("adopting a paused worker shows its background prefix without another token or a message end", async (t) => {
+  const { delta, updates, open } = liveChats(t);
+  delta("B", "prefix");
+  assert.deepEqual(updates(), []);
+  await open("B");
+  assert.deepEqual(updates(), [["B", "turn-B", "prefix"]]);
+  delta("B", " next");
+  assert.deepEqual(updates().at(-1), ["B", "turn-B", "prefix next"]);
+});
+
+test("a resumed response includes the hidden middle exactly once even when progress races history", async (t) => {
+  const { runtime, workers, delta, updates, open } = liveChats(t);
+  delta("A", "first");
+  await open("B");
+  delta("A", " middle");
+  delta("B", "unrelated");
+  assert.deepEqual(updates(), [
+    ["A", "turn-A", "first"],
+    ["B", "turn-B", "unrelated"],
+  ]);
+  const request = workers.A.request.bind(workers.A);
+  t.mock.method(workers.A, "request", async (input: Parameters<typeof request>[0]) => {
+    const result = await request(input);
+    if (input.type === "get_entries") delta("A", " last", 1);
+    return result;
+  });
+  await open("A");
+  assert.equal(runtime["rpc"], workers.A);
+  assert.deepEqual(updates().at(-1), ["A", "turn-A", "first middle last"]);
+  assert.equal(updates().filter((x) => x[2] === "first middle last").length, 1);
+});
+
+test("background message boundaries and settlement retire the live text before adoption", async (t) => {
+  const { runtime, workers, delta, updates, open } = liveChats(t);
+  delta("B", "done");
+  for (const type of ["message_end", "message_start"])
+    runtime["onWireEvent"](workers.B, { type, message: { role: "assistant" } });
+  delta("B", "current");
+  await open("B");
+  assert.deepEqual(updates(), [["B", "turn-B", "current"]]);
+  await open("A");
+  runtime["onWireEvent"](workers.B, { type: "agent_settled" });
+  await open("B");
+  assert.equal(updates().length, 1);
+});
+
 test("Pixie orders snapshots by the start of the read, not by when history finishes loading", async (t) => {
   const { runtime } = fixture(t, []);
   let release!: (history: { entries: [] }) => void;
