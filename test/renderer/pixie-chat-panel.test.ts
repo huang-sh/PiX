@@ -691,6 +691,27 @@ it("follows streaming reasoning without reopening it after a manual collapse and
   expect(failed.get("pre").text()).toBe("File missing");
 });
 
+it("keeps tool history searchable and defers formatting and copy until first expansion", async () => {
+  const { wrapper } = await panel();
+  const history = conversation(1, 1);
+  const raw = '{"ok":true}';
+  history.projection.messages.find((message) => message.role === "tool")!.text = raw;
+  usePixieStore().applySnapshot(history);
+  await flushPromises();
+  await wrapper.get(".agent-process button").trigger("click");
+  const tool = wrapper.get(".process-tool");
+  const trigger = tool.get("button");
+  expect(tool.get("pre").text()).toBe(raw);
+  expect(tool.find(".copy-button").exists()).toBe(false);
+
+  await trigger.trigger("click");
+  const formatted = '{\n  "ok": true\n}';
+  expect(tool.get("pre").text()).toBe(formatted);
+  expect(tool.get(".copy-button").attributes("aria-label")).toBe("Copy");
+  await trigger.trigger("click");
+  expect(tool.get("pre").text()).toBe(formatted);
+});
+
 it("indents completed JSON without rewriting values and copies the original tool output", async () => {
   const { wrapper } = await panel();
   const raw = String.raw`{"task":[{"id":9007199254740993,"label":"中文 }, \"[a,b]\""},null],"2":1e+10,"1":-0,"1":[]}`;

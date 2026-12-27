@@ -11,7 +11,7 @@ import {
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { Spinner } from "@/components/ui/spinner";
 import CopyButton from "@/components/CopyButton.vue";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AgentActivity } from "../../../shared/types";
 const props = defineProps<{
@@ -22,9 +22,14 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 
+// History keeps hidden text searchable. Once revealed, keep the layout intact through the close animation.
+const hasOpened = ref(false);
+const showResult = computed(
+  () => hasOpened.value && props.state !== "running" && props.output !== "" && props.output !== t("common.noOutput"),
+);
 const display = computed(() => {
-  const { output, state } = props;
-  if (state === "running" || output.length > 32_768 || !/^\s*(?:\{|\[)/.test(output)) return output;
+  const { output } = props;
+  if (output.length > 32_768 || !/^\s*(?:\{|\[)/.test(output)) return output;
   try {
     JSON.parse(output);
   } catch {
@@ -51,7 +56,7 @@ const display = computed(() => {
 });
 </script>
 <template>
-  <TraceCollapsible class="process-item process-tool">
+  <TraceCollapsible class="process-item process-tool" @update:open.once="hasOpened = true">
     <TraceCollapsibleTrigger class="min-h-9 w-full">
       <TraceLine class="flex-1" :status="state === 'complete' ? undefined : state">
         <TraceIcon>
@@ -82,10 +87,10 @@ const display = computed(() => {
           wrap
           class="flex-1 data-wrap:wrap-anywhere focus-visible:outline-none!"
           :class="{ 'max-h-112': state !== 'running' }"
-          >{{ display }}</CodeBlockContent
+          >{{ showResult ? display : output }}</CodeBlockContent
         >
         <CopyButton
-          v-if="state !== 'running' && output && output !== t('common.noOutput')"
+          v-if="showResult"
           :text="output"
           class="mt-1 mr-1 text-muted-foreground focus-visible:ring-1 focus-visible:outline-none!"
         />
