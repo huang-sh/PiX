@@ -3091,6 +3091,62 @@ test("background source turns gate both completion reviews and notifications unt
   }
 });
 
+for (const order of ["report first", "confirmation first"]) {
+  test(`deleteSession protects a notify report during the read without reserving a turn: ${order}`, async (t) => {
+    const f = setup(t);
+    const previous = process.env.PIX_HOME;
+    process.env.PIX_HOME = join(f.file, "..", "home");
+    saveSourceConversation();
+    const path = join(pixieWorkspace(), "sessions", "source.jsonl");
+    const runtime = new PixieRuntime(
+      () => {},
+      () => ({}),
+    );
+    runtime["taskJournal"] = f.journal;
+    t.after(async () => {
+      await runtime.close();
+      if (previous === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previous;
+    });
+    const { task } = await f.journal.delegate(
+      { ...command, completion: "notify" },
+      { ...source, sessionFile: path },
+      target,
+    );
+    f.journal.observe(project, snapshot(task.requestId, "idle"));
+    writeFileSync(path + ".canvas", "binding");
+    let approve!: () => void;
+    const approval = new Promise<boolean>((resolve) => (approve = () => resolve(true)));
+    const waiting = order === "confirmation first" ? runtime.deleteSession(path, () => approval) : undefined;
+    let entered!: () => void, release!: () => void;
+    const reading = new Promise<void>((resolve) => (entered = resolve));
+    const report = new Promise<void>((resolve) => (release = resolve));
+    f.host.read = async () => {
+      entered();
+      await report;
+      return { text: "notification report" };
+    };
+    const delivery = runtime["checkTasks"]();
+    try {
+      await reading;
+      assert.equal(f.journal.get(task.requestId).notification, "delivering");
+      assert.equal(runtime["followUp"], undefined);
+      assert.equal(runtime.busy, false);
+      approve();
+      await assert.rejects(waiting ?? runtime.deleteSession(path), /finishing a task/);
+      assert.equal(readFileSync(path + ".canvas", "utf8"), "binding");
+    } finally {
+      release();
+      await delivery;
+    }
+    assert.equal(f.journal.get(task.requestId).notification, "delivered");
+    assert.equal(readFileSync(path, "utf8").match(/notification report/g)?.length, 1);
+    await runtime.deleteSession(path);
+    assert.ok(!existsSync(path) && !existsSync(path + ".canvas"));
+    assert.deepEqual(f.journal.list(), []);
+  });
+}
+
 test("a notification-only cold source serializes its file append with a session switch", async (t) => {
   const f = setup(t);
   const { task } = await f.journal.delegate({ ...command, completion: "notify" }, source, target);
