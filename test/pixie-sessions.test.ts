@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPixieRoutes } from "../src/core/pixie/pixie-routes.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
-import { pixAgentDir, pixieSessionDirs, pixieWorkspace } from "../src/core/paths.js";
+import { canonicalPath, pixAgentDir, pixieSessionDirs, pixieWorkspace } from "../src/core/paths.js";
 import { MAX_PIXIE_SOUL_BYTES, pixieSoulPath } from "../src/core/pixie/pixie-soul.js";
 import type { DesktopEvent, PixieSettings, SessionSnapshot } from "../src/shared/types.js";
 
@@ -312,7 +312,7 @@ function liveChats(t: TestContext) {
   const workers = { A: runtime["rpc"], B: runtime["createRpc"]() };
   for (const [id, rpc] of Object.entries(workers)) {
     const path = paths.get(id)!;
-    runtime["sessionWorkers"].set(path, rpc);
+    runtime["sessionWorkers"].set(canonicalPath(path), rpc);
     runtime["turn"](rpc).source = { id: `turn-${id}`, sessionId: id, text: id };
     Object.defineProperty(rpc, "running", { get: () => true });
     t.mock.method(rpc, "request", async ({ type }: { type: string }) =>
