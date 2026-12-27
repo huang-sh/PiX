@@ -47,6 +47,7 @@ test("Pi SDK install lifecycle", async (t) => {
       if (response === "timeout") return;
       if (response === "offline") return res.destroy();
       const models = { old: { release_date: "2024-01-01" }, fresh: { release_date: "2025-03-15" } };
+      if (response === "partial") models.fresh.release_date = { date: "2025-03-15" };
       return res.end(JSON.stringify(response === "invalid" ? { demo: { models: null } } : { demo: { models } }));
     }
     if (tarballs.has(name)) return res.end(tarballs.get(name));
@@ -162,6 +163,18 @@ test("Pi SDK install lifecycle", async (t) => {
     response = "ok";
     await assert.rejects(npm([...manual, "--", "--check"]), /out of date/);
     assert.deepEqual(snapshot(), good);
+  });
+  await t.test("one malformed release_date invalidates the refresh even with another valid date", async () => {
+    response = "partial";
+    const before = requests;
+    const { stderr } = await npm(["install"]);
+    assert.equal(requests, before + 1);
+    assert.deepEqual(snapshot(), good);
+    assert.match(stderr, /keeping.*release dates/i);
+    await assert.rejects(npm(manual), /release_date/);
+    await assert.rejects(npm([...manual, "--", "--check"]), /release_date/);
+    assert.deepEqual(snapshot(), good);
+    response = "ok";
   });
   await t.test("offline install and mismatched dependencies do not fetch or record success", async () => {
     const before = requests;
