@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPixieRoutes } from "../src/core/pixie/pixie-routes.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
-import { pixAgentDir, pixieWorkspace } from "../src/core/paths.js";
+import { pixAgentDir, pixieSessionDirs, pixieWorkspace } from "../src/core/paths.js";
 import { MAX_PIXIE_SOUL_BYTES, pixieSoulPath } from "../src/core/pixie/pixie-soul.js";
 import type { DesktopEvent, PixieSettings, SessionSnapshot } from "../src/shared/types.js";
 
@@ -666,6 +666,79 @@ for (const change of ["canvas owner", "different id", "same id", "project rewrit
     assert.equal(readFileSync(pointer, "utf8"), path);
     assert.ok(runtime.tasks.ownsCanvas("b", "local:/one", "/one/task"));
     assert.equal(runtime.busy, false);
+  });
+}
+
+test("deleteSession refuses either copy of a shared ID without blocking a unique conversation", async (t) => {
+  const { runtime, paths, dir } = fixture(t, [
+    { name: "original.jsonl", id: "b", text: "original", modified: new Date() },
+    { name: "other.jsonl", id: "c", text: "other", modified: new Date() },
+  ]);
+  const original = paths.get("b")!;
+  const copy = join(dir, "unrelated-name.jsonl");
+  const bytes = readFileSync(original);
+  writeFileSync(copy, bytes);
+  writeFileSync(original + ".canvas", "binding");
+  const canvas = { projectId: "local:/one", sessionPath: "/one/task" };
+  runtime.tasks.addCanvas("b", canvas);
+  runtime.tasks.addCanvas("c", canvas);
+  const rows = (await runtime.sessions()).filter((row) => row.id === "b");
+  assert.equal(rows.length, 2);
+  assert.notEqual(rows[0]!.deleteToken, rows[1]!.deleteToken);
+  for (const row of rows) {
+    await assert.rejects(
+      runtime.deleteSession(row.path, undefined, { token: row.deleteToken!, currentProject: () => "" }),
+      /identity/,
+    );
+    assert.deepEqual(readFileSync(row.path), bytes);
+  }
+  await runtime.deleteSession(paths.get("c")!);
+  assert.ok(!existsSync(paths.get("c")!));
+  assert.ok(!runtime.tasks.ownsCanvas("c", canvas.projectId, canvas.sessionPath));
+  assert.equal(readFileSync(original + ".canvas", "utf8"), "binding");
+  assert.ok(runtime.tasks.ownsCanvas("b", canvas.projectId, canvas.sessionPath));
+});
+
+for (const when of ["worker lookup", "worker stop"]) {
+  test(`deleteSession detects a new copy in legacy history during ${when}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "original.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    const legacy = pixieSessionDirs().at(-1)!;
+    mkdirSync(legacy, { recursive: true });
+    const copy = join(legacy, "copy.jsonl");
+    const duplicate = () => writeFileSync(copy, sessionFile("b", "different history"));
+    const worker = runtime["createRpc"]();
+    Object.defineProperty(worker, "running", { get: () => true });
+    t.mock.method(worker, "request", async () => ({ sessionId: "b", sessionFile: path }));
+    const stop = t.mock.method(worker, "stop", async () => {
+      if (when === "worker stop") duplicate();
+    });
+    const deleting = runtime.deleteSession(path);
+    if (when === "worker lookup") duplicate();
+    await assert.rejects(deleting, /identity/);
+    assert.equal(stop.mock.callCount(), when === "worker stop" ? 1 : 0);
+    assert.ok(existsSync(path) && existsSync(copy));
+  });
+}
+
+for (const conflict of ["different path", "different id", "missing path"]) {
+  test(`deleteSession preserves a delegation with an ambiguous source: ${conflict}`, async (t) => {
+    const { runtime, paths, dir } = fixture(t, [{ name: "copy.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    const source = {
+      id: "origin",
+      sessionId: conflict === "different id" ? "other" : "b",
+      sessionFile:
+        conflict === "missing path" ? undefined : conflict === "different path" ? join(dir, "old.jsonl") : path,
+    };
+    const journal = join(pixieWorkspace(), "delegations.json");
+    const task = { requestId: "job", state: "running", source, target: { session: "/one/task", canvasId: "canvas" } };
+    const data = JSON.stringify({ version: 1, tasks: [task], receipts: [] });
+    writeFileSync(journal, data);
+    assert.equal(runtime.tasks.get("job").state, "running");
+    await assert.rejects(runtime.deleteSession(path), /identity/);
+    assert.ok(existsSync(path));
+    assert.equal(readFileSync(journal, "utf8"), data);
   });
 }
 
