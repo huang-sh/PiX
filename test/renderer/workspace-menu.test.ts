@@ -276,4 +276,22 @@ describe("workspace action identities on the real titlebar", () => {
     expect(closeCalls).toBe(1);
     expect(layout.screen).toBe("workbench");
   });
+
+  it("shows hover tooltips on the top-right workbench panel toggles", async () => {
+    const pinia = setup(fixtures[1]!.project);
+    const layout = useLayoutStore();
+    layout.screen = "workbench";
+    layout.mode = "canvas";
+    const w = mount(AppTitlebar, { attachTo: document.body, global: { plugins: [pinia, i18n] } });
+    await settle();
+
+    const chatButton = w.get('[data-action="chat-panel"]').element;
+    chatButton.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+        i18n.global.t("titlebar.toggleBranchContext"),
+      ),
+    );
+    chatButton.dispatchEvent(new MouseEvent("pointerleave", { bubbles: true }));
+  });
 });

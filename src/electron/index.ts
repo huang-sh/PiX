@@ -33,7 +33,7 @@ import { readAppSettings, readPiGlobalSettings } from "../core/settings.js";
 import type { HostConnectionState } from "../shared/host-protocol.js";
 import { installHttpProxy } from "../core/http-proxy.js";
 import type { DesktopRoute } from "../shared/types.js";
-import { normalizeTheme, resolveTheme, themeColors, type ThemePreference } from "../shared/theme.js";
+import { normalizeTheme, resolveTheme, themeColors, themeSchemes, type ThemePreference } from "../shared/theme.js";
 import { validateRouteInput } from "../shared/contracts.js";
 
 applyLinuxImeWorkaround({
@@ -130,17 +130,20 @@ async function openExternal(url: string) {
     throw new Error(`External protocol is not allowed: ${target.protocol}`);
   await shell.openExternal(target.href);
 }
-function windowColors() {
-  currentTheme = normalizeTheme(readAppSettings().theme);
+function windowColors(themeOverride?: ThemePreference) {
+  currentTheme = normalizeTheme(themeOverride ?? readAppSettings().theme);
+  // Keep Chromium's nativeTheme aligned with the app theme's color scheme so
+  // Windows titleBarOverlay minimize/maximize buttons paint a contrasting hover
+  // highlight even when the app theme opposes the OS dark/light mode.
+  const source = currentTheme === "system" ? "system" : themeSchemes[currentTheme];
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
   return themeColors[resolveTheme(currentTheme, nativeTheme.shouldUseDarkColors)];
 }
 function syncWindowTheme(themeOverride?: ThemePreference) {
   // The renderer's optimistic sync passes the applied theme: the overlay then
   // flips with the page's CSS instead of waiting for the settings write to
   // land on disk and come back.
-  const colors = themeOverride
-    ? themeColors[resolveTheme(normalizeTheme(themeOverride), nativeTheme.shouldUseDarkColors)]
-    : windowColors();
+  const colors = windowColors(themeOverride);
   if (!win || win.isDestroyed()) return;
   // Flip the overlay first: it is the slowest layer to settle against the
   // page's own theme paint. Restyling an unchanged window background
@@ -461,7 +464,9 @@ app
       skipped: () => readAppSettings().updateSkippedVersion,
       emit: (event) => controller.emit(event),
     }).start();
-    nativeTheme.on("updated", syncWindowTheme);
+    nativeTheme.on("updated", () => {
+      if (currentTheme === "system") syncWindowTheme("system");
+    });
     // Preload needs the current preference before the first paint, including on reload.
     // This one synchronous handshake reads memory only; all persistence stays async over IPC.
     ipcMain.on("pix:initial-theme", (event) => {
