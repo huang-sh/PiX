@@ -269,15 +269,16 @@ test("Pixie activity identifies its worker's conversation before a switch snapsh
 
 test("Pixie orders snapshots by the start of the read, not by when history finishes loading", async (t) => {
   const { runtime } = fixture(t, []);
-  const slow = Promise.withResolvers<{ entries: [] }>();
+  let release!: (history: { entries: [] }) => void;
+  const slow = new Promise<{ entries: [] }>((resolve) => (release = resolve));
   let count = 0;
   t.mock.method(runtime["rpc"], "request", async ({ type }: { type: string }) => {
     if (type === "get_state") return { sessionId: "A" };
-    return ++count === 1 ? slow.promise : { entries: [] };
+    return ++count === 1 ? slow : { entries: [] };
   });
   const first = runtime["snapshot"]();
   const newer = await runtime["snapshot"]();
-  slow.resolve({ entries: [] });
+  release({ entries: [] });
   const start = (await first).pixieOrder;
   const end = newer.pixieOrder;
   assert.ok(start && end);

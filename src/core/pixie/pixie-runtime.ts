@@ -219,6 +219,8 @@ export class PixieRuntime {
   private rpc: PixieRpc;
   private readonly turns = new Map<PixieRpc, ConversationTurn>();
   private readonly sessionWorkers = new Map<string, PixieRpc>();
+  private readonly snapshotSource = randomUUID();
+  private snapshotSequence = 0;
   private taskJournal?: PixieTasks;
   private readonly taskFile: string;
   private monitor?: ReturnType<typeof setInterval>;
@@ -911,7 +913,10 @@ export class PixieRuntime {
   }
 
   private emitAgent(event: unknown) {
-    this.emit({ type: "pixie", payload: { type: "agent", payload: event } });
+    const conversationId =
+      this.turn().source?.sessionId ??
+      (this.followUp?.rpc === this.rpc ? this.followUp.tasks[0]?.source.sessionId : undefined);
+    this.emit({ type: "pixie", payload: { type: "agent", conversationId, payload: event } });
   }
 
   private whenIdle(rpc: PixieRpc): Promise<void> {
@@ -1133,6 +1138,7 @@ export class PixieRuntime {
   }
 
   private async snapshot(rpc: PixieRpc = this.rpc): Promise<SessionSnapshot> {
+    const pixieOrder = { source: this.snapshotSource, sequence: ++this.snapshotSequence };
     const [state, entries] = await Promise.all([
       rpc.request({ type: "get_state" }) as Promise<RpcState>,
       rpc.request({ type: "get_entries" }) as Promise<{ entries: RawSessionEntry[]; leafId: string | null }>,
@@ -1168,6 +1174,7 @@ export class PixieRuntime {
       return [{ ...message, ...(eventTurn ? { turnId: eventTurn } : {}) }];
     });
     return {
+      pixieOrder,
       session: {
         ...summarizeSession(state.sessionFile ?? "", null, list, new Date().toISOString()),
         id: state.sessionId,

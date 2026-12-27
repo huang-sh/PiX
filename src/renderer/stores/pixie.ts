@@ -39,18 +39,25 @@ interface ConversationSwitch {
   target: string;
   done?: Promise<void>;
   foreground?: SessionSnapshot;
-  activity?: AgentActivity;
+  activities: Map<string, AgentActivity>;
 }
 
 function validateSnapshot(snapshot: SessionSnapshot) {
   if (!snapshot?.projection || !snapshot.session) throw new Error("Pixie returned an invalid session snapshot");
 }
 
-function stageForeground(change: ConversationSwitch, snapshot: SessionSnapshot) {
-  const previous = change.foreground;
-  if (previous?.session.id !== snapshot.session.id) change.activity = undefined;
-  else if (previous.session.modified > snapshot.session.modified) return;
-  change.foreground = snapshot;
+function snapshotOrder(next: SessionSnapshot, current: SessionSnapshot | undefined, paths: string[]) {
+  if (!current) return 1;
+  if (next.pixieOrder && current.pixieOrder) {
+    if (next.pixieOrder.source !== current.pixieOrder.source) return 1;
+    return next.pixieOrder.sequence - current.pixieOrder.sequence;
+  }
+  if (next.session.modified !== current.session.modified)
+    return next.session.modified < current.session.modified ? -1 : 1;
+  if (next.session.id === current.session.id) return 0;
+  const a = paths.lastIndexOf(next.session.path);
+  const b = paths.lastIndexOf(current.session.path);
+  return a < 0 || b < 0 ? 1 : a - b;
 }
 
 export const usePixieStore = defineStore("pixie", {
@@ -81,7 +88,7 @@ export const usePixieStore = defineStore("pixie", {
     error: "",
     openFailure: undefined as { path: string; message: string; unconfirmed?: boolean } | undefined,
     switching: undefined as ConversationSwitch | undefined,
-    supersededReplies: new Map<string, string>(),
+    switchPaths: [] as string[],
     creating: false,
     /** Single-flight init promise: a fresh store instance starts a fresh flight. */
     initFlight: undefined as Promise<void> | undefined,
@@ -187,6 +194,11 @@ export const usePixieStore = defineStore("pixie", {
     },
     applySnapshot(snapshot: SessionSnapshot) {
       validateSnapshot(snapshot);
+      if (
+        this.snapshot?.session.id === snapshot.session.id &&
+        snapshotOrder(snapshot, this.snapshot, this.switchPaths) < 0
+      )
+        return;
       snapshot.entries = markRaw(snapshot.entries);
       snapshot.projection = markRaw(snapshot.projection);
       if (this.snapshot?.session.id !== snapshot.session.id) {
@@ -304,8 +316,8 @@ export const usePixieStore = defineStore("pixie", {
       }
       if (!this.openFailure && path === this.snapshot?.session.path) return;
       this.openFailure = undefined;
-      this.supersededReplies.clear();
-      const change = shallowReactive<ConversationSwitch>({ target: path });
+      this.switchPaths = [];
+      const change = shallowReactive<ConversationSwitch>({ target: path, activities: new Map() });
       this.switching = change;
       change.done = this.openLatestConversation(change);
       return change.done;
@@ -314,27 +326,28 @@ export const usePixieStore = defineStore("pixie", {
       try {
         for (;;) {
           const path = change.target;
+          this.switchPaths.push(path);
           let failure: typeof this.openFailure;
+          let reply: SessionSnapshot | undefined;
           try {
-            const snapshot = await desktop.invoke("pixie.switchSession", { path });
-            validateSnapshot(snapshot);
-            stageForeground(change, snapshot);
-            if (path !== change.target) this.supersededReplies.set(snapshot.session.id, snapshot.session.modified);
+            reply = await desktop.invoke("pixie.switchSession", { path });
+            validateSnapshot(reply);
           } catch (error) {
             if (path !== change.target) continue;
             const live = await desktop.invoke("pixie.ensure").catch(() => undefined);
-            const confirmed = live?.projection && live.session ? live : undefined;
-            if (confirmed) stageForeground(change, confirmed);
-            if (confirmed?.session.path !== path) {
+            reply = live?.projection && live.session ? live : undefined;
+            if (reply?.session.path !== path) {
               failure = { path, message: error instanceof Error ? error.message : String(error) };
-              if (!confirmed) failure.unconfirmed = true;
+              if (!reply) failure.unconfirmed = true;
             }
           }
+          if (reply && snapshotOrder(reply, change.foreground, this.switchPaths) > 0) change.foreground = reply;
           if (path !== change.target) continue;
           if (change.foreground) {
             this.applySnapshot(change.foreground);
-            if (change.activity || (!failure && !change.foreground.runtime.isStreaming)) {
-              this.activity = change.activity;
+            const activity = change.activities.get(change.foreground.session.id);
+            if (activity || (!failure && !this.snapshot?.runtime.isStreaming)) {
+              this.activity = activity;
               this.retireSettledActivity();
             }
           }
@@ -368,30 +381,35 @@ export const usePixieStore = defineStore("pixie", {
     },
     // Pi events arrive re-tagged as desktop "pixie" events; the payload is
     // the runtime's agent, snapshot or notice event.
-    onEvent(event: { type?: string; payload?: unknown } | undefined) {
+    onEvent(event: { type?: string; conversationId?: string; payload?: unknown } | undefined) {
       if (!event) return;
       if (event.type === "snapshot") {
         try {
           const snapshot = event.payload as SessionSnapshot;
           validateSnapshot(snapshot);
           const change = this.switching;
-          const latest = change?.foreground ?? this.snapshot;
-          const { id, path, modified } = snapshot.session;
-          if (latest && modified < latest.session.modified) return;
-          if (id !== latest?.session.id && path !== change?.target && this.supersededReplies.get(id) === modified)
-            return;
-          if (change && (change.foreground || id !== this.snapshot?.session.id)) {
-            stageForeground(change, snapshot);
-          } else this.applySnapshot(snapshot);
+          if (change?.foreground || snapshot.session.id !== this.snapshot?.session.id) {
+            if (snapshotOrder(snapshot, change?.foreground ?? this.snapshot, this.switchPaths) < 0) return;
+            if (change) {
+              change.foreground = snapshot;
+              return;
+            }
+          }
+          this.applySnapshot(snapshot);
         } catch (error) {
           this.error = error instanceof Error ? error.message : String(error);
         }
       } else if (event.type === "agent") {
         const change = this.switching;
-        if (change?.foreground) {
-          change.activity = reduceAgentActivity(change.activity, event.payload);
+        const current = this.snapshot?.session.id;
+        const id = event.conversationId ?? change?.foreground?.session.id ?? current;
+        if (change && id && (change.foreground || id !== current)) {
+          const previous = change.activities.get(id) ?? (id === current ? this.activity : undefined);
+          const activity = reduceAgentActivity(previous, event.payload);
+          if (activity) change.activities.set(id, activity);
           return;
         }
+        if (id !== current) return;
         this.activity = reduceAgentActivity(this.activity, event.payload);
         // The turn's reply snapshot usually wins the race against this event
         // (the forwarder defers it a tick), so the settle itself must retire
