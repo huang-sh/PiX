@@ -55,9 +55,12 @@ function releaseDates(models, source) {
   for (const [provider, entry] of Object.entries(source)) {
     if (!record(entry?.models) || (entry.id !== undefined && entry.id !== provider))
       throw new Error(`Invalid models.dev provider: ${provider}`);
-    for (const [id, model] of Object.entries(entry.models))
+    for (const [id, model] of Object.entries(entry.models)) {
       if (!record(model) || (model.id !== undefined && model.id !== id))
         throw new Error(`Invalid models.dev model: ${provider}/${id}`);
+      if (model.release_date !== undefined && typeof model.release_date !== "string")
+        throw new Error(`Invalid models.dev release_date: ${provider}/${id}`);
+    }
   }
   const dates = {};
   let mirrored = 0;
