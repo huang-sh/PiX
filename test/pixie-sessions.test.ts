@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createPixieRoutes } from "../src/core/pixie/pixie-routes.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
 import { pixAgentDir, pixieWorkspace } from "../src/core/paths.js";
 import { MAX_PIXIE_SOUL_BYTES, pixieSoulPath } from "../src/core/pixie/pixie-soul.js";
@@ -544,6 +545,54 @@ test("deleteSession refuses an active worker even outside a tracked turn", async
     await assert.rejects(runtime.deleteSession(path), /Stop Pixie/);
   }
   assert.equal(existsSync(path), true);
+});
+
+for (const change of ["different id", "identical copy", "unchanged"]) {
+  test(`deleteSession keeps the original target across startup: ${change}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    const id = change === "different id" ? "c" : "b";
+    const contents = sessionFile(id, "saved");
+    writeFileSync(path + ".canvas", "binding");
+    runtime.tasks.addCanvas(id, { projectId: "local:/one", sessionPath: "/one/task" });
+    t.mock.method(runtime as any, "snapshot", async () => ({ session: { id: "a", path: "" }, entries: [] }));
+    const startup = runtime.ensure(true);
+    runtime.sending = true;
+    const deleting = runtime.deleteSession(path);
+    assert.ok(runtime["starting"]);
+    if (change !== "unchanged") {
+      writeFileSync(path + ".new", contents);
+      renameSync(path + ".new", path);
+      await assert.rejects(deleting, /changed/);
+      assert.equal(readFileSync(path, "utf8"), contents);
+      assert.equal(readFileSync(path + ".canvas", "utf8"), "binding");
+      assert.ok(runtime.tasks.ownsCanvas(id, "local:/one", "/one/task"));
+    } else {
+      await deleting;
+      assert.equal(existsSync(path), false);
+    }
+    assert.equal((await startup).session.id, "a");
+    assert.ok(runtime.sending);
+  });
+}
+
+test("deleteSession keeps the original target across host confirmation", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+  const path = paths.get("b")!;
+  let approve = false;
+  const remove = createPixieRoutes({
+    pixie: runtime,
+    settings: { bundle: () => ({ app: { confirmDestructiveActions: true } }) },
+    platform: { confirm: async () => approve },
+  } as unknown as Parameters<typeof createPixieRoutes>[0])["pixie.delete"];
+  assert.deepEqual(await remove({ path }), { cancelled: true });
+  assert.ok(existsSync(path));
+  approve = true;
+  const deleting = remove({ path });
+  writeFileSync(path + ".new", sessionFile("c", "replacement"));
+  renameSync(path + ".new", path);
+  await assert.rejects(deleting, /changed/);
+  assert.equal(readFileSync(path, "utf8"), sessionFile("c", "replacement"));
 });
 
 for (const change of ["canvas owner", "different id", "same id", "project rewrite", "replacement during stop"]) {
