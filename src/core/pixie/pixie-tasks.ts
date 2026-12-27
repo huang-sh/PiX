@@ -742,6 +742,12 @@ export class PixieTasks {
     for (const conversation of conversations) this.onChanged?.(conversation);
   }
 
+  isDeliveringTo(sessionId: string) {
+    for (const task of this.tasks.values())
+      if (task.source.sessionId === sessionId && task.notification === "delivering") return true;
+    return false;
+  }
+
   /** An ID-only purge is unsafe if any source matches just one half of the identity. */
   hasConflictingSource(sessionId: string, path: string) {
     const key = canonicalPath(path);

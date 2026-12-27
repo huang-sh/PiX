@@ -1568,7 +1568,11 @@ export class PixieRuntime {
     const checkIdle = () => {
       if (selection && selection.token !== deleteToken(target, sessionId, version, selection.currentProject()))
         throw new Error("Pixie conversation or project changed. Select the conversation again.");
-      if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
+      // A notify report is already in delivery while it is read, before it reserves a turn.
+      if (
+        this.tasks.isDeliveringTo(sessionId) ||
+        (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
+      )
         throw new Error("Pixie is finishing a task in that conversation");
       if (this.sourceBusy({ sessionId, sessionFile: target }))
         throw new Error("Stop Pixie before deleting a conversation");
