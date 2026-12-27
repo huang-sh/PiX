@@ -456,6 +456,10 @@ function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
 
 function registeredCanvasTools(t: TestContext) {
   const ws = workspace();
+  // Restoring the originating chat checks provider availability before the SDK's async refresh finishes.
+  const agentDir = join(ws, ".agent");
+  mkdirSync(agentDir);
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ faux: { type: "api_key", key: "offline-test-only" } }));
   const extension = join(ws, "canvas-provider.mjs");
   writeFileSync(
     extension,
@@ -488,7 +492,7 @@ function registeredCanvasTools(t: TestContext) {
     runtime["startAgent"] = async (sessionPath?: string, rpc = runtime["rpc"]) => {
       await rpc.start(
         pixieWorkspace(),
-        { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR!, PI_OFFLINE: "1" },
+        { PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" },
         { extensions: [extension], sessionPath, noSkills: true, noPromptTemplates: true },
       );
     };
