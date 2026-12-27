@@ -246,7 +246,7 @@ export function createPixieRoutes(view: PixieView) {
       const snapshot = await view.pixie.deleteSession(
         v.path,
         () => confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed),
-        v.confirmed ? { token: v.deleteToken, currentProject } : undefined,
+        v.confirmed ? { token: v.deleteToken, currentProject } : { currentProject },
       );
       return snapshot === null ? { cancelled: true } : { snapshot };
     },

@@ -1558,16 +1558,25 @@ export class PixieRuntime {
   async deleteSession(
     path: string,
     confirm?: () => boolean | Promise<boolean>,
-    selection?: { token: string; currentProject: () => string },
+    selection?: { token?: string; currentProject: () => string },
   ): Promise<SessionSnapshot | undefined | null> {
     if (this.lifecycle) throw new Error("Pixie is changing conversations");
-    // Bind the request before confirmation or startup can yield to a file replacement.
+    // Bind the file and the requesting view's project before confirmation or startup can yield.
+    const project = selection?.currentProject();
     const { target, original, contents, header } = this.savedConversation(path);
     const sessionId = String(header.id);
     const version = fileVersion(original);
-    const checkIdle = () => {
-      if (selection && selection.token !== deleteToken(target, sessionId, version, selection.currentProject()))
+    const checkSelection = () => {
+      if (!selection) return;
+      const current = selection.currentProject();
+      if (
+        current !== project ||
+        ("token" in selection && selection.token !== deleteToken(target, sessionId, version, current))
+      )
         throw new Error("Pixie conversation or project changed. Select the conversation again.");
+    };
+    const checkIdle = () => {
+      checkSelection();
       // A notify report is already in delivery while it is read, before it reserves a turn.
       if (
         this.tasks.isDeliveringTo(sessionId) ||
@@ -1598,7 +1607,10 @@ export class PixieRuntime {
     const approval = confirm ? confirm() : true;
     if (approval !== true && !(await approval)) return null;
     const startup = this.starting;
-    if (startup) await startup.catch(() => {});
+    if (startup) {
+      checkSelection();
+      await startup.catch(() => {});
+    }
     if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
     if (startup || approval !== true) revalidate();
     else checkIdle();
