@@ -521,9 +521,8 @@ export class PixieRuntime {
         if (!path) throw new Error("The originating Pixie conversation is unavailable");
         deliveryRpc = await this.workerHolding(path);
         deliveryTurn = deliveryRpc && first.completion !== "notify" ? this.turn(deliveryRpc) : undefined;
-        // Recheck after asynchronous reconciliation and worker lookup. A send
-        // admitted in that interval keeps the completion pending.
-        if (this.sourceBusy(first.source) || deliveryTurn?.sending || deliveryTurn?.timing) return;
+        // A send or lifecycle change during worker lookup keeps this completion pending.
+        if (this.lifecycle || this.sourceBusy(first.source) || deliveryTurn?.sending || deliveryTurn?.timing) return;
         const transcript = () => {
           const stored = parseSessionJsonl(readFileSync(path, "utf8"));
           if (stored.header?.id !== first.source.sessionId)
@@ -728,8 +727,7 @@ export class PixieRuntime {
     return turn;
   }
 
-  /** A completion may enter its source only between that conversation's user turns. */
-  private sourceBusy(source: PixieTaskSource): boolean {
+  private sourceBusy(source: Pick<PixieTaskSource, "sessionId" | "sessionFile">): boolean {
     const sourcePath = source.sessionFile ? canonicalPath(source.sessionFile) : undefined;
     for (const [rpc, turn] of this.turns) {
       if (!turn.sending && !turn.timing) continue;
@@ -1429,10 +1427,9 @@ export class PixieRuntime {
     const { summary } = this.conversationSummary(target);
     const pending =
       this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path) ? this.followUp : undefined;
-    if (pending) {
-      await pending.barrier;
-      if (this.followUp === pending && pending.rpc?.running) pending.adopted = true;
-    }
+    if (pending) await pending.barrier;
+    if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
+    if (pending && this.followUp === pending && pending.rpc?.running) pending.adopted = true;
     select?.();
     const changed = this.projectChanged;
     const foregroundBusy = this.busy;
@@ -1490,15 +1487,23 @@ export class PixieRuntime {
     return { target, header: parseSessionJsonl(readFileSync(target, "utf8")).header! };
   }
 
-  /** The worker holding a conversation file; a wedged worker counts as not holding it. */
-  private async workerHolding(target: string): Promise<PixieRpc | undefined> {
+  /** Deletion needs a confirmed idle owner; a failed lookup cannot establish that. */
+  private async workerHolding(target: string, deleting = false): Promise<PixieRpc | undefined> {
     const key = canonicalPath(target);
     const known = this.sessionWorkers.get(key);
-    const candidates = known ? [known] : [...this.turns.keys()];
+    const candidates = new Set(known ? [known] : this.turns.keys());
+    // Before a send has a source, its worker may already be bound to another file.
+    if (deleting && !known) for (const held of this.sessionWorkers.values()) candidates.delete(held);
     for (const rpc of candidates) {
       if (!rpc.running) continue;
-      const state = (await rpc.request({ type: "get_state" }, 2_000).catch(() => undefined)) as RpcState | undefined;
-      if (state?.sessionFile && canonicalPath(state.sessionFile) === key) return rpc;
+      const source = this.turns.get(rpc)?.source;
+      if (deleting && source?.sessionFile && canonicalPath(source.sessionFile) !== key) continue;
+      const request = rpc.request({ type: "get_state" }, 2_000);
+      const state = (await (deleting ? request : request.catch(() => undefined))) as RpcState | undefined;
+      if (!state?.sessionFile || canonicalPath(state.sessionFile) !== key) continue;
+      if (deleting && (state.isStreaming || state.isCompacting || state.pendingMessageCount))
+        throw new Error("Stop Pixie before deleting a conversation");
+      return rpc;
     }
     return undefined;
   }
@@ -1529,16 +1534,18 @@ export class PixieRuntime {
   /** Deletes one saved conversation and the follow-ups it still owes; graph agents are left alone. */
   async deleteSession(path: string): Promise<SessionSnapshot | undefined> {
     if (this.starting) await this.starting.catch(() => {});
-    if (this.busy) throw new Error("Stop Pixie before deleting a conversation");
+    if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
     const { target, header } = this.savedConversation(path);
     if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
       throw new Error("Pixie is finishing a task in that conversation");
+    if (this.sourceBusy({ sessionId: String(header.id), sessionFile: target }))
+      throw new Error("Stop Pixie before deleting a conversation");
     // The pointer is read while its file can still vouch that it is a conversation.
     const restored = latestSession();
     this.lifecycle = true;
     try {
       let snapshot: SessionSnapshot | undefined;
-      const worker = await this.workerHolding(target);
+      const worker = await this.workerHolding(target, true);
       if (worker) {
         const turn = this.turn(worker);
         if (turn.sending || turn.timing) throw new Error("Stop Pixie before deleting a conversation");
