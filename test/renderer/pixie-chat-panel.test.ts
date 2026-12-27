@@ -364,6 +364,36 @@ it("pages complete Pixie turns including tools, localizes the manual fallback an
   expect(button()).toBeNull();
 });
 
+it("lets the user edit but not submit while switching and leaves focus on the selected row", async () => {
+  const { wrapper } = await panel("existing", true);
+  const pixie = usePixieStore();
+  const opening = Promise.withResolvers<SessionSnapshot>();
+  vi.mocked(desktop.invoke).mockReturnValueOnce(opening.promise);
+  const pending = pixie.switchSession("next.jsonl");
+  await flushPromises();
+  const input = wrapper.get<HTMLTextAreaElement>("textarea");
+  expect(input.element.disabled).toBe(false);
+  await input.setValue("next draft");
+  const submit = wrapper.get<HTMLButtonElement>('[data-action="composer-submit"]');
+  expect(submit.element.disabled).toBe(true);
+  const row = document.createElement("button");
+  row.dataset.conversation = "next";
+  document.body.append(row);
+  try {
+    row.focus();
+    const next = snapshot("next");
+    next.session = { ...next.session, id: "next", path: "next.jsonl" };
+    opening.resolve(next);
+    await pending;
+    await flushPromises();
+    expect(document.activeElement).toBe(row);
+    expect(input.element.value).toBe("next draft");
+    expect(submit.element.disabled).toBe(false);
+  } finally {
+    row.remove();
+  }
+});
+
 it("keeps the current Pixie history on open failure and retries the selected conversation", async () => {
   i18n.global.locale.value = "zh-CN";
   const { wrapper } = await panel("existing", true);

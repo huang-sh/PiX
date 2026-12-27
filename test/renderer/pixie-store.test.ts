@@ -231,6 +231,37 @@ describe("pixie store", () => {
     expect(pixie.pending?.text).toBe(bPending.text);
   });
 
+  it("checks the foreground on a lost switch reply before allowing another send", async () => {
+    const pixie = usePixieStore();
+    pixie.applySnapshot(snapshot("a1"));
+    const live = snapshot("a1");
+    live.session = { ...live.session, id: "b", path: "b.jsonl" };
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
+      if (route === "pixie.switchSession") throw new Error("reply lost");
+      return live;
+    });
+    await pixie.switchSession(live.session.path);
+    expect(pixie.snapshot?.session.id).toBe("b");
+    await pixie.send("here");
+    expect(invoke).toHaveBeenCalledWith("pixie.send", { text: "here", expectedSessionId: "b" });
+  });
+
+  it("preserves a live turn arriving between the target broadcast and its reply", async () => {
+    const pixie = usePixieStore();
+    pixie.applySnapshot(snapshot("a1"));
+    const b = snapshot("a1");
+    b.session = { ...b.session, id: "b", path: "b.jsonl" };
+    const opening = Promise.withResolvers<SessionSnapshot>();
+    vi.spyOn(desktop, "invoke").mockReturnValueOnce(opening.promise);
+    const pending = pixie.switchSession(b.session.path);
+    pixie.onEvent({ type: "snapshot", payload: b });
+    pixie.onEvent({ type: "agent", payload: { type: "agent_start" } });
+    opening.resolve(b);
+    await pending;
+    expect(pixie.snapshot?.session.id).toBe("b");
+    expect(pixie.running).toBe(true);
+  });
+
   it("persists explicit composer choices before creating a conversation", async () => {
     const pixie = usePixieStore();
     useSettingsStore().settings = { app: {} } as SettingsBundle;
