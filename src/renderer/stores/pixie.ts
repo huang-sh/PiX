@@ -41,9 +41,42 @@ function differentTurn(activity: PixieActivity | undefined, id: string | undefin
   return Boolean(activity?.pixieTurnId && id && activity.pixieTurnId !== id);
 }
 
+function toolRequestId(message: unknown) {
+  const assistant = message as { role?: string; content?: unknown } | undefined;
+  if (assistant?.role !== "assistant" || !Array.isArray(assistant.content)) return;
+  const call = assistant.content.find((part) => part?.type === "toolCall" && typeof part.id === "string");
+  if (call?.id) return `request:${call.id}`;
+}
+
 function updateActivity(previous: PixieActivity | undefined, payload: unknown, id?: string) {
-  const activity = reduceAgentActivity(differentTurn(previous, id) ? undefined : previous, payload);
-  return activity && id && activity !== previous ? { ...activity, pixieTurnId: id } : activity;
+  const current = differentTurn(previous, id) ? undefined : previous;
+  const activity = reduceAgentActivity(current, payload);
+  if (!activity || activity === current) return activity;
+  const event = payload as { type?: string; message?: unknown };
+  if (event.type === "message_end") {
+    const request = toolRequestId(event.message);
+    if (request) {
+      const completed = current?.currentAssistantId ?? activity.items.at(-1)?.id;
+      activity.items = activity.items.map((item) => (item.id === completed ? { ...item, id: request } : item));
+    }
+  }
+  return id ? { ...activity, pixieTurnId: id } : activity;
+}
+
+function withoutProjectedRequests(activity: PixieActivity | undefined, snapshot: SessionSnapshot | undefined) {
+  if (!snapshot || !activity?.items.some((item) => item.kind === "assistant" && item.status !== "running"))
+    return activity;
+  const projected = new Set(
+    snapshot.projection.messages.filter((message) => message.role === "assistant").map((message) => message.entryId),
+  );
+  const requests = new Set<string>();
+  for (const entry of snapshot.entries) {
+    if (!projected.has(entry.id)) continue;
+    const request = toolRequestId(entry.message);
+    if (request) requests.add(request);
+  }
+  const items = activity.items.filter((item) => !requests.has(item.id));
+  return items.length === activity.items.length ? activity : { ...activity, items };
 }
 
 interface ConversationSwitch {
@@ -225,6 +258,7 @@ export const usePixieStore = defineStore("pixie", {
         this.tasksLoading = false;
       }
       this.snapshot = snapshot;
+      this.activity = withoutProjectedRequests(this.activity, snapshot);
       // Match only entries the send never saw: repeating a sent text must not
       // let the older turn clear the pending one.
       const pending = this.pending;
@@ -357,7 +391,7 @@ export const usePixieStore = defineStore("pixie", {
           if (change.foreground) {
             this.applySnapshot(change.foreground);
             const staged = change.activities.get(change.foreground.session.id);
-            const activity = staged?.activity ?? this.activity;
+            const activity = staged ? withoutProjectedRequests(staged.activity, this.snapshot) : this.activity;
             const stale =
               differentTurn(activity, this.snapshot?.pixieTurnId) || (!failure && !this.snapshot?.runtime.isStreaming);
             this.activity = staged?.visit === visit || !stale ? activity : undefined;
