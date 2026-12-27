@@ -381,6 +381,53 @@ test("context status accounts for compaction and preserves edits in retained his
       .every((message) => message.contextStatus === "excluded"),
   );
 });
+test("context status excludes an older compaction retained inside the newest kept range", () => {
+  const entries: RawSessionEntry[] = [
+    ...e,
+    { type: "compaction", id: "c1", parentId: "a2", timestamp: "9", firstKeptEntryId: "u2", summary: "older summary" },
+    { type: "message", id: "u4", parentId: "c1", timestamp: "10", message: { role: "user", content: "C" } },
+    { type: "message", id: "a4", parentId: "u4", timestamp: "11", message: { role: "assistant", content: "branch C" } },
+    {
+      type: "compaction",
+      id: "c2",
+      parentId: "a4",
+      timestamp: "12",
+      firstKeptEntryId: "a2",
+      summary: "newest summary",
+    },
+  ];
+  const messages = createBranchMessageCache()(entries, "c2", 3).messages;
+  // The SDK projects an older compaction inside the newest kept range to no
+  // model messages, so its summary is excluded even though it is retained.
+  assert.equal(messages.find((message) => message.entryId === "c1")?.contextStatus, "excluded");
+  assert.equal(messages.find((message) => message.entryId === "c2")?.contextStatus, undefined);
+  // Retained entries after the older compaction stay kept.
+  for (const id of ["a2", "u4", "a4"])
+    assert.equal(messages.find((message) => message.entryId === id)?.contextStatus, undefined, id);
+  // Everything before the newest firstKeptEntryId is excluded as before.
+  for (const id of ["u1", "a1", "r1"])
+    assert.equal(messages.find((message) => message.entryId === id)?.contextStatus, "excluded");
+});
+
+test("an off-branch firstKeptEntryId excludes the whole prefix like the SDK summary-only reading", () => {
+  const entries: RawSessionEntry[] = [
+    ...e,
+    { type: "message", id: "sibling", parentId: "u2", timestamp: "9", message: { role: "user", content: "sibling" } },
+    { type: "compaction", id: "c1", parentId: "a2", timestamp: "10", firstKeptEntryId: "sibling", summary: "summary" },
+    { type: "message", id: "u4", parentId: "c1", timestamp: "11", message: { role: "user", content: "follow-up" } },
+  ];
+  const messages = createBranchMessageCache()(entries, "u4", 3).messages;
+  for (const id of ["u1", "a1", "r1", "u2", "a2"])
+    assert.equal(messages.find((message) => message.entryId === id)?.contextStatus, "excluded", id);
+  assert.equal(messages.find((message) => message.entryId === "c1")?.contextStatus, undefined);
+  assert.equal(messages.find((message) => message.entryId === "u4")?.contextStatus, undefined);
+  assert.equal(
+    messages.find((message) => message.entryId === "sibling"),
+    undefined,
+    "the off-branch entry itself is not projected",
+  );
+});
+
 test("projects failed assistant replies as error messages", () => {
   const failed: RawSessionEntry[] = [
     { type: "message", id: "u1", parentId: null, timestamp: "1", message: { role: "user", content: "hello" } },

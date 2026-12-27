@@ -665,22 +665,31 @@ export function sessionProjectionCursor(entries: RawSessionEntry[], leafId: stri
     for (const id of activeBranchEntryIds) projectMessage(byId.get(id)!, messages);
     // Context edits are branch-local and last-write-wins. Compaction drops the
     // older prefix (including its edits); paged history may start after that boundary.
-    // Badge-only divergences from the SDK projection, tracked in #22: an off-branch
-    // firstKeptEntryId (hand-edited files only — the SDK always picks it from the
-    // current path) clamps keptFrom to 0 instead of the SDK's summary-only reading,
-    // and an older compaction inside the newest retained range stays unbadged even
-    // though the SDK projects older compactions to no model messages.
+    // The kept range follows the SDK's buildContextEntries(): it starts at the
+    // latest compaction's firstKeptEntryId only when that entry sits earlier on
+    // this branch; otherwise (off-branch, or the compaction itself) nothing
+    // precedes the compaction. Only the latest compaction reaches the model, so
+    // older compactions retained inside its kept range are excluded too.
     const path = activeBranchEntryIds.map((id) => byId.get(id)!);
     const compaction = [...path].reverse().find((entry) => entry.type === "compaction");
-    const keptFrom = compaction ? Math.max(0, activeBranchEntryIds.indexOf(String(compaction.firstKeptEntryId))) : 0;
+    const compactionIndex = compaction ? path.indexOf(compaction) : -1;
+    const firstKept = compaction ? activeBranchEntryIds.indexOf(String(compaction.firstKeptEntryId)) : -1;
+    const keptFrom = compaction ? (firstKept >= 0 && firstKept < compactionIndex ? firstKept : compactionIndex) : 0;
     const kept = new Set(activeBranchEntryIds.slice(keptFrom));
+    const superseded = new Set(
+      path
+        .slice(keptFrom, compactionIndex)
+        .filter((entry) => entry.type === "compaction")
+        .map((entry) => entry.id),
+    );
     const edits = new Map<string, NonNullable<BranchMessage["contextStatus"]>>();
     for (const entry of path.slice(keptFrom)) {
       if (entry.type === "context_edit" && typeof entry.targetId === "string" && kept.has(entry.targetId))
         edits.set(entry.targetId, entry.replacement === null ? "excluded" : "modified");
     }
     for (const message of messages) {
-      const status = kept.has(message.entryId) ? edits.get(message.entryId) : "excluded";
+      const status =
+        !kept.has(message.entryId) || superseded.has(message.entryId) ? "excluded" : edits.get(message.entryId);
       if (status) message.contextStatus = status;
     }
   }
