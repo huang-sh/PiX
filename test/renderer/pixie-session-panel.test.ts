@@ -162,7 +162,7 @@ it("shows task status without a task count and marks which conversation is answe
 });
 
 it("renames, pins, archives, reveals, copies and deletes from a row's context menu", async () => {
-  const plans = row("plans", { name: "Plans" });
+  const plans = row("plans", { name: "Plans", deleteToken: "listed" });
   const { wrapper } = await panel([plans]);
   const target = rows(wrapper)[0]!;
   // A row is one button: nothing interactive is nested inside it.
@@ -192,6 +192,17 @@ it("renames, pins, archives, reveals, copies and deletes from a row's context me
   await choose(target, "delete");
   expect(wrapper.getComponent(PixieSessionPanel).emitted("removeConversation")).toEqual([[plans]]);
   expect(document.querySelector("[data-pixie-menu]")).toBeNull();
+});
+
+it("cannot confirm a path-only row or retarget its open menu after a refresh", async () => {
+  const { wrapper, pixie } = await panel([row("b")]);
+  await rows(wrapper)[0]!.trigger("contextmenu", { button: 2, clientX: 100, clientY: 100 });
+  await flushPromises();
+  expect(menuItem("delete").getAttribute("aria-disabled")).toBe("true");
+  pixie.sessions = [row("b", { deleteToken: "replacement" })];
+  await flushPromises();
+  expect(document.querySelector("[data-pixie-menu]")).toBeNull();
+  expect(wrapper.getComponent(PixieSessionPanel).emitted("removeConversation")).toBeUndefined();
 });
 
 it("offers nothing to manage for a conversation that is not saved yet", async () => {

@@ -1,10 +1,21 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createPixieRoutes } from "../src/core/pixie/pixie-routes.js";
 import { PixieRuntime } from "../src/core/pixie/pixie-runtime.js";
-import { pixAgentDir, pixieWorkspace } from "../src/core/paths.js";
+import { pixAgentDir, pixieSessionDirs, pixieWorkspace } from "../src/core/paths.js";
 import { MAX_PIXIE_SOUL_BYTES, pixieSoulPath } from "../src/core/pixie/pixie-soul.js";
 import type { DesktopEvent, PixieSettings, SessionSnapshot } from "../src/shared/types.js";
 
@@ -489,6 +500,318 @@ test("renameSession names the conversation the worker holds through it, and an i
   runtime["followUp"] = undefined;
 });
 
+test("deleteSession leaves another conversation's foreground turn and selection intact", async (t) => {
+  const { runtime, paths, events } = fixture(t, [
+    { name: "a.jsonl", id: "a", text: "live", modified: new Date() },
+    { name: "b.jsonl", id: "b", text: "idle", modified: new Date() },
+  ]);
+  const a = paths.get("a")!;
+  const b = paths.get("b")!;
+  const pointer = join(pixieWorkspace(), "last-conversation");
+  writeFileSync(pointer, a);
+  const worker = runtime["rpc"];
+  Object.defineProperty(worker, "running", { get: () => true });
+  t.mock.method(worker, "request", async ({ type }: { type: string }) => {
+    assert.equal(type, "get_state");
+    return { sessionId: "a", sessionFile: a };
+  });
+
+  runtime.sending = true;
+  await assert.rejects(runtime.deleteSession(a), /Stop Pixie/);
+  runtime.source = { id: "turn", sessionId: "a", sessionFile: a, text: "live" };
+  runtime.turnTiming = { promptAt: Date.now() };
+  assert.equal(await runtime.deleteSession(b), undefined);
+  assert.equal(existsSync(b), false);
+  assert.equal(readFileSync(pointer, "utf8"), a);
+  assert.equal(runtime["rpc"], worker);
+  assert.equal(runtime.busy, true);
+  assert.deepEqual(events, []);
+  await assert.rejects(runtime.deleteSession(a), /Stop Pixie/);
+
+  runtime["rpc"] = runtime["createRpc"]();
+  assert.equal(runtime.busy, false);
+  await assert.rejects(runtime.deleteSession(a), /Stop Pixie/);
+  await assert.rejects(runtime.clearHistory(), /Stop Pixie/);
+  assert.equal(existsSync(a), true);
+});
+
+test("deleteSession refuses an active worker even outside a tracked turn", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "a.jsonl", id: "a", text: "live", modified: new Date() }]);
+  const path = paths.get("a")!;
+  Object.defineProperty(runtime["rpc"], "running", { get: () => true });
+  let state = {};
+  t.mock.method(runtime["rpc"], "request", async () => ({ sessionId: "a", sessionFile: path, ...state }));
+  for (state of [{ isStreaming: true }, { isCompacting: true }, { pendingMessageCount: 1 }]) {
+    await assert.rejects(runtime.deleteSession(path), /Stop Pixie/);
+  }
+  assert.equal(existsSync(path), true);
+});
+
+for (const change of ["different id", "identical copy", "unchanged"]) {
+  test(`deleteSession keeps the original target across startup: ${change}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    const id = change === "different id" ? "c" : "b";
+    const contents = sessionFile(id, "saved");
+    writeFileSync(path + ".canvas", "binding");
+    runtime.tasks.addCanvas(id, { projectId: "local:/one", sessionPath: "/one/task" });
+    t.mock.method(runtime as any, "snapshot", async () => ({ session: { id: "a", path: "" }, entries: [] }));
+    const startup = runtime.ensure(true);
+    runtime.sending = true;
+    const deleting = runtime.deleteSession(path);
+    assert.ok(runtime["starting"]);
+    if (change !== "unchanged") {
+      writeFileSync(path + ".new", contents);
+      renameSync(path + ".new", path);
+      await assert.rejects(deleting, /changed/);
+      assert.equal(readFileSync(path, "utf8"), contents);
+      assert.equal(readFileSync(path + ".canvas", "utf8"), "binding");
+      assert.ok(runtime.tasks.ownsCanvas(id, "local:/one", "/one/task"));
+    } else {
+      await deleting;
+      assert.equal(existsSync(path), false);
+    }
+    assert.equal((await startup).session.id, "a");
+    assert.ok(runtime.sending);
+  });
+}
+
+test("deleteSession binds desktop approval to the listed file even across refresh and project changes", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+  const path = paths.get("b")!;
+  const view = {
+    pixie: runtime,
+    project: { name: "one", path: "/one" },
+    library: { marks: () => ({ pinned: [], archivedSessions: [] }) },
+    settings: { bundle: () => ({ app: { confirmDestructiveActions: true } }) },
+  };
+  const routes = createPixieRoutes(view as unknown as Parameters<typeof createPixieRoutes>[0]);
+  const list = async () => (await routes["pixie.sessions"]()).sessions[0]!;
+  const remove = (deleteToken: string) => routes["pixie.delete"]({ path, confirmed: true, deleteToken });
+  const first = await list();
+  assert.ok(first.deleteToken);
+  assert.equal((await list()).deleteToken, first.deleteToken);
+  view.project = { name: "two", path: "/two" };
+  await assert.rejects(remove(first.deleteToken), /changed/);
+  const current = await list();
+  writeFileSync(path + ".new", readFileSync(path));
+  renameSync(path + ".new", path);
+  await assert.rejects(remove(current.deleteToken!), /changed/);
+  const refreshed = await list();
+  assert.notEqual(refreshed.deleteToken, current.deleteToken);
+  await assert.rejects(remove(current.deleteToken!), /changed/);
+  writeFileSync(path + ".new", sessionFile("c", "replacement"));
+  renameSync(path + ".new", path);
+  await assert.rejects(remove(refreshed.deleteToken!), /changed/);
+  assert.equal(readFileSync(path, "utf8"), sessionFile("c", "replacement"));
+  const replacement = await list();
+  assert.equal(replacement.id, "c");
+  await remove(replacement.deleteToken!);
+  assert.equal(existsSync(path), false);
+});
+
+test("deleteSession keeps the original target across host confirmation", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+  const path = paths.get("b")!;
+  let approve = false;
+  const remove = createPixieRoutes({
+    pixie: runtime,
+    settings: { bundle: () => ({ app: { confirmDestructiveActions: true } }) },
+    platform: { confirm: async () => approve },
+  } as unknown as Parameters<typeof createPixieRoutes>[0])["pixie.delete"];
+  assert.deepEqual(await remove({ path }), { cancelled: true });
+  assert.ok(existsSync(path));
+  approve = true;
+  const deleting = remove({ path });
+  writeFileSync(path + ".new", sessionFile("c", "replacement"));
+  renameSync(path + ".new", path);
+  await assert.rejects(deleting, /changed/);
+  assert.equal(readFileSync(path, "utf8"), sessionFile("c", "replacement"));
+});
+
+for (const phase of ["confirmation", "worker lookup", "worker stop"]) {
+  test(`deleteSession rejects a host request when its view changes project during ${phase}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    writeFileSync(path + ".canvas", "binding");
+    runtime.tasks.addCanvas("b", { projectId: "local:/one", sessionPath: "/one/task" });
+    let entered!: () => void, release!: () => void;
+    const waiting = new Promise<void>((resolve) => (entered = resolve));
+    const pause = new Promise<void>((resolve) => (release = resolve));
+    const hold = () => {
+      entered();
+      return pause;
+    };
+    const confirm = t.mock.fn(async () => {
+      if (phase === "confirmation") await hold();
+      return true;
+    });
+    const view = {
+      pixie: runtime,
+      project: { name: "one", path: "/one" },
+      settings: { bundle: () => ({ app: { confirmDestructiveActions: true } }) },
+      platform: { confirm },
+    };
+    const worker = runtime["createRpc"]();
+    Object.defineProperty(worker, "running", { get: () => true });
+    const lookup = t.mock.method(worker, "request", async () => {
+      if (phase === "worker lookup") await hold();
+      return { sessionId: "b", sessionFile: path };
+    });
+    const stop = t.mock.method(worker, "stop", async () => {
+      if (phase === "worker stop") await hold();
+    });
+    const routes = createPixieRoutes(view as unknown as Parameters<typeof createPixieRoutes>[0]);
+    const deleting = routes["pixie.delete"]({ path });
+    await waiting;
+    view.project = { name: "two", path: "/two" };
+    release();
+    await assert.rejects(deleting, /project changed/);
+    assert.equal(confirm.mock.callCount(), 1);
+    assert.equal(lookup.mock.callCount(), phase === "confirmation" ? 0 : 1);
+    assert.equal(stop.mock.callCount(), phase === "worker stop" ? 1 : 0);
+    assert.ok(existsSync(path));
+    assert.equal(readFileSync(path + ".canvas", "utf8"), "binding");
+    assert.ok(runtime.tasks.ownsCanvas("b", "local:/one", "/one/task"));
+    assert.equal(runtime.busy, false);
+  });
+}
+
+for (const change of ["canvas owner", "different id", "same id", "project rewrite", "replacement during stop"]) {
+  test(`deleteSession preserves changed files and records: ${change}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "original", modified: new Date() }]);
+    const path = paths.get("b")!;
+    appendFileSync(path, recorded("b", "/one", "local"));
+    const original = readFileSync(path, "utf8");
+    const pointer = join(pixieWorkspace(), "last-conversation");
+    writeFileSync(pointer, path);
+    writeFileSync(path + ".canvas", "binding");
+    runtime.tasks.addCanvas("b", { projectId: "local:/one", sessionPath: "/one/task" });
+    let replacement = original;
+    if (change === "canvas owner")
+      replacement = original.replace('{"type":"session"', '{"type":"session","pixOwner":"canvas"');
+    if (change === "different id") replacement = sessionFile("other", "other");
+    if (change === "project rewrite") replacement = original.replace("/one", "/two");
+    const replace = () => {
+      if (change === "project rewrite") return writeFileSync(path, replacement);
+      const staged = path + ".new";
+      writeFileSync(staged, replacement);
+      renameSync(staged, path);
+    };
+    const worker = runtime["createRpc"]();
+    Object.defineProperty(worker, "running", { get: () => true });
+    t.mock.method(worker, "request", async () => ({ sessionId: "b", sessionFile: path }));
+    const duringStop = change === "replacement during stop";
+    const stop = t.mock.method(worker, "stop", async () => {
+      if (duringStop) replace();
+    });
+    const deleting = runtime.deleteSession(path);
+    if (!duringStop) replace();
+    await assert.rejects(deleting, /changed|Not a saved/);
+    assert.equal(stop.mock.callCount(), duringStop ? 1 : 0);
+    assert.equal(readFileSync(path, "utf8"), replacement);
+    assert.equal(readFileSync(path + ".canvas", "utf8"), "binding");
+    assert.equal(readFileSync(pointer, "utf8"), path);
+    assert.ok(runtime.tasks.ownsCanvas("b", "local:/one", "/one/task"));
+    assert.equal(runtime.busy, false);
+  });
+}
+
+test("deleteSession refuses either copy of a shared ID without blocking a unique conversation", async (t) => {
+  const { runtime, paths, dir } = fixture(t, [
+    { name: "original.jsonl", id: "b", text: "original", modified: new Date() },
+    { name: "other.jsonl", id: "c", text: "other", modified: new Date() },
+  ]);
+  const original = paths.get("b")!;
+  const copy = join(dir, "unrelated-name.jsonl");
+  const bytes = readFileSync(original);
+  writeFileSync(copy, bytes);
+  writeFileSync(original + ".canvas", "binding");
+  const canvas = { projectId: "local:/one", sessionPath: "/one/task" };
+  runtime.tasks.addCanvas("b", canvas);
+  runtime.tasks.addCanvas("c", canvas);
+  const rows = (await runtime.sessions()).filter((row) => row.id === "b");
+  assert.equal(rows.length, 2);
+  assert.notEqual(rows[0]!.deleteToken, rows[1]!.deleteToken);
+  for (const row of rows) {
+    await assert.rejects(
+      runtime.deleteSession(row.path, undefined, { token: row.deleteToken!, currentProject: () => "" }),
+      /identity/,
+    );
+    assert.deepEqual(readFileSync(row.path), bytes);
+  }
+  await runtime.deleteSession(paths.get("c")!);
+  assert.ok(!existsSync(paths.get("c")!));
+  assert.ok(!runtime.tasks.ownsCanvas("c", canvas.projectId, canvas.sessionPath));
+  assert.equal(readFileSync(original + ".canvas", "utf8"), "binding");
+  assert.ok(runtime.tasks.ownsCanvas("b", canvas.projectId, canvas.sessionPath));
+});
+
+for (const when of ["worker lookup", "worker stop"]) {
+  test(`deleteSession detects a new copy in legacy history during ${when}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "original.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    const legacy = pixieSessionDirs().at(-1)!;
+    mkdirSync(legacy, { recursive: true });
+    const copy = join(legacy, "copy.jsonl");
+    const duplicate = () => writeFileSync(copy, sessionFile("b", "different history"));
+    const worker = runtime["createRpc"]();
+    Object.defineProperty(worker, "running", { get: () => true });
+    t.mock.method(worker, "request", async () => ({ sessionId: "b", sessionFile: path }));
+    const stop = t.mock.method(worker, "stop", async () => {
+      if (when === "worker stop") duplicate();
+    });
+    const deleting = runtime.deleteSession(path);
+    if (when === "worker lookup") duplicate();
+    await assert.rejects(deleting, /identity/);
+    assert.equal(stop.mock.callCount(), when === "worker stop" ? 1 : 0);
+    assert.ok(existsSync(path) && existsSync(copy));
+  });
+}
+
+for (const conflict of ["different path", "different id", "missing path"]) {
+  test(`deleteSession preserves a delegation with an ambiguous source: ${conflict}`, async (t) => {
+    const { runtime, paths, dir } = fixture(t, [{ name: "copy.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    const source = {
+      id: "origin",
+      sessionId: conflict === "different id" ? "other" : "b",
+      sessionFile:
+        conflict === "missing path" ? undefined : conflict === "different path" ? join(dir, "old.jsonl") : path,
+    };
+    const journal = join(pixieWorkspace(), "delegations.json");
+    const task = { requestId: "job", state: "running", source, target: { session: "/one/task", canvasId: "canvas" } };
+    const data = JSON.stringify({ version: 1, tasks: [task], receipts: [] });
+    writeFileSync(journal, data);
+    assert.equal(runtime.tasks.get("job").state, "running");
+    await assert.rejects(runtime.deleteSession(path), /identity/);
+    assert.ok(existsSync(path));
+    assert.equal(readFileSync(journal, "utf8"), data);
+  });
+}
+
+test("deleteSession requires matching worker identity only for the target", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+  const path = paths.get("b")!;
+  const worker = runtime["createRpc"]();
+  Object.defineProperty(worker, "running", { get: () => true });
+  let state = {};
+  t.mock.method(worker, "request", async () => state);
+  const stop = t.mock.method(worker, "stop", async () => {});
+  for (state of [
+    { sessionId: "b", isStreaming: true },
+    { sessionId: "other", sessionFile: path },
+    { sessionFile: path },
+  ]) {
+    await assert.rejects(runtime.deleteSession(path));
+    assert.ok(existsSync(path));
+  }
+  state = { sessionId: "other", isStreaming: true };
+  await runtime.deleteSession(path);
+  assert.equal(existsSync(path), false);
+  assert.equal(stop.mock.callCount(), 0);
+});
+
 test("deleteSession drops one conversation with its follow-ups, moving a worker that holds it", async (t) => {
   const { runtime, paths, events } = fixture(t, [
     { name: "live.jsonl", id: "live", text: "live prompt", modified: new Date("2026-01-02T00:00:00Z") },
@@ -510,9 +833,9 @@ test("deleteSession drops one conversation with its follow-ups, moving a worker 
   });
   t.mock.method(runtime as any, "snapshot", async () => fresh);
 
-  runtime["turnTiming"] = { promptAt: Date.now() };
-  await assert.rejects(runtime.deleteSession(paths.get("idle")!), /Stop Pixie/);
-  runtime["turnTiming"] = undefined;
+  runtime["lifecycle"] = true;
+  await assert.rejects(runtime.deleteSession(paths.get("idle")!), /changing conversations/);
+  runtime["lifecycle"] = false;
   runtime["followUp"] = {
     tasks: [],
     path: paths.get("idle")!,
@@ -540,8 +863,10 @@ test("deleteSession drops one conversation with its follow-ups, moving a worker 
   assert.equal(runtime.tasks.ownsCanvas("idle", canvas.projectId, canvas.sessionPath), true);
   assert.equal(runtime.busy, false);
 
-  // An idle conversation goes without disturbing the worker.
-  assert.equal(await runtime.deleteSession(paths.get("idle")!), undefined);
+  // A switch cannot take ownership of a file while deletion checks its worker.
+  const deleting = runtime.deleteSession(paths.get("idle")!);
+  await assert.rejects(runtime.switchSession(paths.get("idle")!), /changing conversations/);
+  assert.equal(await deleting, undefined);
   assert.deepEqual(
     requests.filter((type) => type !== "get_state"),
     ["new_session"],

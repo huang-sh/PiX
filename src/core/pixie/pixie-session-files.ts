@@ -78,7 +78,7 @@ export function isPixieSessionFile(path: string, workspace?: string, sessionId?:
   return owner !== undefined && isOwnedPixieTranscript(path, owner, sessionId);
 }
 
-export function* pixieSessionFiles(workspace: string): Generator<string> {
+export function* pixieSessionFiles(workspace: string, sessionId?: string): Generator<string> {
   const seen = new Set<string>();
   for (const dir of pixieSessionDirs(workspace)) {
     if (!existsSync(dir)) continue;
@@ -88,7 +88,7 @@ export function* pixieSessionFiles(workspace: string): Generator<string> {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
       const path = join(dir, entry.name);
-      if (isOwnedPixieTranscript(path, workspace)) yield path;
+      if (isOwnedPixieTranscript(path, workspace, sessionId)) yield path;
     }
   }
 }
