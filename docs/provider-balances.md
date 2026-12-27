@@ -12,7 +12,10 @@ including while an SSH/WSL project is selected; it is not a remote project
 route. Requests use the existing SDK auth resolution and global proxy support.
 
 Automatic queries match the effective model endpoint's origin for DeepSeek,
-Kimi/Moonshot, OpenRouter and SiliconFlow. Other providers can save a same-origin
+Kimi/Moonshot, OpenRouter, SiliconFlow and Zhipu/Z.AI (`open.bigmodel.cn` and
+`api.z.ai`). The Zhipu account report answers a refused key with HTTP 200 and a
+`success: false` envelope, which is classified from the envelope rather than the
+status. Other providers can save a same-origin
 HTTP(S) URL, dot-separated JSON field, currency and positive amount multiplier
 under `app.usage.balanceQueries[providerId]`. For example, a relay reporting
 500000 quota units per dollar can use `data.total_available`, `USD`, and
