@@ -629,6 +629,54 @@ test("deleteSession keeps the original target across host confirmation", async (
   assert.equal(readFileSync(path, "utf8"), sessionFile("c", "replacement"));
 });
 
+for (const phase of ["confirmation", "worker lookup", "worker stop"]) {
+  test(`deleteSession rejects a host request when its view changes project during ${phase}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+    const path = paths.get("b")!;
+    writeFileSync(path + ".canvas", "binding");
+    runtime.tasks.addCanvas("b", { projectId: "local:/one", sessionPath: "/one/task" });
+    let entered!: () => void, release!: () => void;
+    const waiting = new Promise<void>((resolve) => (entered = resolve));
+    const pause = new Promise<void>((resolve) => (release = resolve));
+    const hold = () => {
+      entered();
+      return pause;
+    };
+    const confirm = t.mock.fn(async () => {
+      if (phase === "confirmation") await hold();
+      return true;
+    });
+    const view = {
+      pixie: runtime,
+      project: { name: "one", path: "/one" },
+      settings: { bundle: () => ({ app: { confirmDestructiveActions: true } }) },
+      platform: { confirm },
+    };
+    const worker = runtime["createRpc"]();
+    Object.defineProperty(worker, "running", { get: () => true });
+    const lookup = t.mock.method(worker, "request", async () => {
+      if (phase === "worker lookup") await hold();
+      return { sessionId: "b", sessionFile: path };
+    });
+    const stop = t.mock.method(worker, "stop", async () => {
+      if (phase === "worker stop") await hold();
+    });
+    const routes = createPixieRoutes(view as unknown as Parameters<typeof createPixieRoutes>[0]);
+    const deleting = routes["pixie.delete"]({ path });
+    await waiting;
+    view.project = { name: "two", path: "/two" };
+    release();
+    await assert.rejects(deleting, /project changed/);
+    assert.equal(confirm.mock.callCount(), 1);
+    assert.equal(lookup.mock.callCount(), phase === "confirmation" ? 0 : 1);
+    assert.equal(stop.mock.callCount(), phase === "worker stop" ? 1 : 0);
+    assert.ok(existsSync(path));
+    assert.equal(readFileSync(path + ".canvas", "utf8"), "binding");
+    assert.ok(runtime.tasks.ownsCanvas("b", "local:/one", "/one/task"));
+    assert.equal(runtime.busy, false);
+  });
+}
+
 for (const change of ["canvas owner", "different id", "same id", "project rewrite", "replacement during stop"]) {
   test(`deleteSession preserves changed files and records: ${change}`, async (t) => {
     const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "original", modified: new Date() }]);
