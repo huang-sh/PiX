@@ -436,7 +436,7 @@ describe("PromptNode branch action", () => {
       [...document.querySelectorAll("[data-model-provider]")].map((item) => item.getAttribute("aria-label")),
     ).toEqual(["OpenAI", "Anthropic"]);
     expect([...document.querySelectorAll("[data-model-id]")].map((item) => item.getAttribute("data-model-id"))).toEqual(
-      ["gpt-5.4", "gpt-5.4-mini"],
+      ["gpt-5.4-mini", "gpt-5.4"],
     );
     (document.querySelector('[data-model-id="gpt-5.4-mini"]') as HTMLElement).click();
     await flushPromises();

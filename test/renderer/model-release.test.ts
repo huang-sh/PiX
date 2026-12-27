@@ -4,6 +4,7 @@ import { reactive } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dom, ResizeObserverStub } from "./dom";
 import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
+import { byReleaseDate, modelReleaseDate } from "../../src/renderer/components/model-release";
 import { i18n } from "../../src/renderer/i18n";
 import type { ComposerDraft } from "../../src/renderer/lib/composer-submission";
 import type { RuntimeModel } from "../../src/shared/types";
@@ -90,6 +91,45 @@ function mountComposer(model: RuntimeModel, models: RuntimeModel[]) {
   disposers.push(() => wrapper.unmount());
   return { wrapper, trace };
 }
+
+describe("model release dates", () => {
+  it("reads the catalog's own date and a verified endpoint mirror's, and never guesses", () => {
+    expect(modelReleaseDate(openai("gpt-6.3-astra"))).toBe("2026-12-11");
+    expect(modelReleaseDate({ provider: "zai-coding-cn", id: "glm-5.4" })).toBe("2026-11-23");
+    expect(modelReleaseDate(openai("chat-latest"))).toBeUndefined();
+    expect(modelReleaseDate({ provider: "custom", id: "gpt-6.3-astra" })).toBeUndefined();
+    expect(modelReleaseDate({ provider: "openai-codex", id: "gpt-6.3-astra" })).toBeUndefined();
+  });
+
+  it("orders a provider newest first by real release dates", () => {
+    expect(ids(byReleaseDate(catalogOrder))).toEqual(releaseOrder);
+  });
+
+  it("keeps catalog order among models released the same day", () => {
+    const sameDay = [openai("gpt-6.2-sol"), openai("gpt-6.2-astra"), openai("gpt-4.1-mini"), openai("gpt-4.1")];
+    expect(ids(byReleaseDate(sameDay))).toEqual(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-4.1-mini", "gpt-4.1"]);
+  });
+
+  it("places undated models after dated ones in catalog order", () => {
+    const mixed = ["chat-latest", "gpt-6-cyber", "gpt-5", "gpt-5.1", "o3"].map(openai);
+    expect(ids(byReleaseDate(mixed))).toEqual(["gpt-5.1", "chat-latest", "gpt-6-cyber", "gpt-5", "o3"]);
+  });
+
+  it("returns a new array and leaves the input untouched", () => {
+    const before = [...catalogOrder];
+    const sorted = byReleaseDate(catalogOrder);
+    expect(sorted).not.toBe(catalogOrder);
+    expect(catalogOrder).toEqual(before);
+    expect(sorted.every((model) => catalogOrder.includes(model))).toBe(true);
+  });
+
+  it("sorts same-named models by their own provider's date", () => {
+    expect(byReleaseDate([openai("gpt-5.1"), azure("gpt-5.1")]).map(({ provider }) => provider)).toEqual([
+      "azure",
+      "openai",
+    ]);
+  });
+});
 
 describe("composer model picker release order", () => {
   it("lists each provider's models newest first", async () => {
