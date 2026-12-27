@@ -454,7 +454,7 @@ function injectFaux(host: HostContext, faux: ReturnType<typeof fauxProvider>) {
   };
 }
 
-function registeredCanvasTools(t: TestContext, monitor = false) {
+function registeredCanvasTools(t: TestContext) {
   const ws = workspace();
   const extension = join(ws, "canvas-provider.mjs");
   writeFileSync(
@@ -484,7 +484,7 @@ function registeredCanvasTools(t: TestContext, monitor = false) {
     injectFaux(host, faux);
     const controller = new MainController(ws, platform, host);
     const runtime = controller.pixie;
-    if (!monitor) runtime["startMonitoring"] = () => {};
+    runtime["startMonitoring"] = () => {};
     runtime["startAgent"] = async (sessionPath?: string, rpc = runtime["rpc"]) => {
       await rpc.start(
         pixieWorkspace(),
@@ -669,7 +669,7 @@ test(
   "registered Canvas tools never deliver a node-less failure, but deliver an interrupted node once across a project switch",
   { timeout: 45000 },
   async (t) => {
-    const { controller, tool, faux, ws } = registeredCanvasTools(t, true);
+    const { controller, tool, faux, ws } = registeredCanvasTools(t);
     const canvas = await tool("canvas_new_session", { sessionName: "Startup" });
     const tasks = controller.pixie.tasks;
     const request = {
@@ -688,8 +688,10 @@ test(
         .split("\n")
         .map((line) => JSON.parse(line))
         .filter((row) => ["pixie.task-result", "pixie.task-notice"].includes(row.customType));
-    const polls = t.mock.method(tasks, "reconcile");
-    await until(() => polls.mock.callCount() >= 2 && !controller.pixie["checkingTasks"]);
+    // Drive full monitor passes so delivery cannot race the project switch.
+    const poll = () => controller.pixie["checkTasks"]();
+    await poll();
+    await poll();
     const list = await tool("canvas_tasks");
     assert.equal(list.total, 1);
     assert.match(list.tasks[0].error, /Model not found/);
@@ -711,8 +713,10 @@ test(
     controller.configure(otherPath);
     const other = ((await controller.invoke("pixie.ensure")) as SessionSnapshot).session;
     assert.notEqual(other.id, failed.source.sessionId);
-    await until(() => tasks.findNode({ canvasId, nodeId })?.notification === "delivered");
-    await controller.pixie["checkTasks"]();
+    await poll();
+    const interrupted = tasks.findNode({ canvasId, nodeId })!;
+    assert.equal(interrupted.notification, "delivered", interrupted.lastFailure);
+    await poll();
     assert.equal(((await controller.invoke("pixie.ensure")) as SessionSnapshot).session.id, other.id);
     assert.equal(returns().length, 1);
     const [report] = JSON.parse(returns()[0].content.split("\n").at(-1));
@@ -722,7 +726,6 @@ test(
     assert.ok(!existsSync(other.path) || !readFileSync(other.path, "utf8").includes("pixie.task-result"));
     t.diagnostic(
       JSON.stringify({
-        polls: polls.mock.callCount(),
         failed: list.tasks[0],
         callback: report.task,
         otherId: other.id,

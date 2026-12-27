@@ -36,6 +36,7 @@ import { offerMacInstall } from "../src/electron/mac-install.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress } from "../src/shared/host-protocol.js";
 import { PIX_HOST_VERSION } from "../src/shared/remote-protocol.js";
 import type { ShellResult } from "../src/shared/types.js";
+import type { ShellService } from "../src/core/shell-service.js";
 
 async function until(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 500; i++) {
@@ -323,6 +324,27 @@ test("a shutdown bundled with the WebSocket handshake is retained before open re
   }
 });
 
+async function openIdleTerminal(shell: ShellService) {
+  const { id } = shell.create(80, 24);
+  // The process scan can finish before the shell starts its profile commands.
+  let output = "";
+  const listener = shell.terminals.get(id)!.onData((data) => (output += data));
+  try {
+    shell.writeTerminal(
+      id,
+      process.platform === "win32" ? "Write-Output ('PIx_'+'READY')\r" : "printf 'PIx_%s\\n' READY\r",
+    );
+    await until(() => output.includes("PIx_READY"));
+    await until(async () => {
+      const { commands, unknown } = await shell.terminalWork();
+      return commands === 0 && unknown === 0;
+    });
+    return id;
+  } finally {
+    listener.dispose();
+  }
+}
+
 test("an installer closes idle clients atomically without requesting task interruption", async () => {
   await profile(async (file) => {
     const host = await serveLocalHost();
@@ -330,13 +352,12 @@ test("an installer closes idle clients atomically without requesting task interr
     const shell = [...host.controllers][0]!.shell;
     const first = await HostClient.connect(host.address, null);
     const second = await HostClient.connect(host.address, null);
-    shell.create(80, 24);
-    await until(async () => (await shell.terminalWork()).unknown === 0);
     const events: string[] = [];
     first.onEvent((event) => {
       events.push(event.type);
     });
     try {
+      await openIdleTerminal(shell);
       const state = await localHostStatus();
       await stopLocalHost(state.host!.id, false, true, true);
       assert.ok(events.includes("host.shutdown"));
@@ -354,9 +375,8 @@ test("installation preserves commands in interactive terminals until the user ex
     const host = await serveLocalHost();
     await HostClient.connect(host.address, null);
     const shell = [...host.controllers][0]!.shell;
-    const { id } = shell.create(80, 24);
     try {
-      await until(async () => (await shell.terminalWork()).unknown === 0);
+      const id = await openIdleTerminal(shell);
       shell.writeTerminal(id, process.platform === "win32" ? "ping.exe -n 60 127.0.0.1\r" : "sleep 60\r");
       const inspected = await localHostStatus();
       await until(async () => (await shell.terminalWork()).commands === 1);

@@ -593,7 +593,8 @@ test("a page attached mid-run receives the settled node footer via broadcast", a
 
 test("Pixie delegations keep their original session when another local or remote project is viewed", async (t) => {
   const host = new HostContext(platform);
-  const controller = new MainController(root, platform, host);
+  const workspace = realpathSync(mkdtempSync(join(home, "delegation-")));
+  const controller = new MainController(workspace, platform, host);
   t.after(async () => controller.closeAll());
   const project = controller.project!;
   const file = join(controller.files.dir!, "delegated.jsonl");
