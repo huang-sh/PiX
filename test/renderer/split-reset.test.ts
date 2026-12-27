@@ -238,11 +238,13 @@ describe("Workbench canvas/chat splitter reset", () => {
     });
   });
 
-  it("keeps the resize-handle hit zone centered on the divider instead of offset by shadcn after:* utilities", () => {
+  it("centers the 9px resize-handle hit zone on the divider without conflicting primitives.css overrides", () => {
+    const handleSource = readFileSync(
+      resolve(process.cwd(), "src/renderer/components/ui/resizable/ResizableHandle.vue"),
+      "utf8",
+    );
+    expect(handleSource).toContain("after:left-1/2 after:w-[9px] after:-translate-x-1/2");
     const css = readFileSync(resolve(process.cwd(), "src/renderer/styles/primitives.css"), "utf8");
-    const match = css.match(/\.resize-handle::after\s*\{([^}]*)\}/);
-    expect(match?.[1]).toContain("inset: 0 -4px");
-    expect(match?.[1]).toContain("width: auto");
-    expect(match?.[1]).toContain("translate: none");
+    expect(css).not.toMatch(/\.resize-handle::after\s*\{/);
   });
 });

@@ -47,14 +47,6 @@
     opacity 180ms ease,
     flex-basis 260ms ease;
 }
-.resize-handle::after {
-  content: "";
-  position: absolute;
-  inset: 0 -4px;
-  width: auto;
-  translate: none;
-  transform: none;
-}
 .resize-handle:hover,
 .resize-handle:focus-visible {
   background: var(--accent);
