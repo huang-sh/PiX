@@ -49,13 +49,16 @@ const content = computed(() => conversation.value?.content);
 const composer = ref<InstanceType<typeof PromptComposer>>();
 const following = ref(true);
 const expandedProcesses = ref(new Set<string>());
-const visibleTurnCount = ref(40);
+const pageSize = 40;
+const firstEntry = ref<string>();
+const loadingEarlier = ref(false);
 let previousFocus: HTMLElement | null = null;
 let pendingFocusReturn: { target: HTMLElement; origin: Element | null } | undefined;
 let scrollFrame: number | undefined;
 let lastScrollTop = 0;
 let lastScrollExtent = 0;
 let scrollbarPressed = false;
+let upwardInput = false;
 let touchGesture: { startY: number; target: EventTarget | null } | undefined;
 
 const chatResize = usePanelResize("pixie", () => props);
@@ -63,7 +66,7 @@ const panelWidth = chatResize.width;
 
 // Keep the transcript above the composer, including while a turn is running.
 const messages = computed(() => pixie.snapshot?.projection.messages ?? []);
-const historyKey = computed(() => `pixie:${pixie.snapshot?.session.path ?? ""}`);
+const historyKey = computed(() => `pixie:${pixie.snapshot?.session.id}:${pixie.snapshot?.session.path}`);
 const promptHistory = computed(() => promptRecall(pixie.snapshot?.entries ?? []));
 const expanded = computed(() => Boolean(messages.value.length || pixie.running || pixie.activity));
 const activity = computed(() => pixie.activity);
@@ -74,9 +77,25 @@ const composerPlaceholder = computed(() =>
   pixie.snapshot ? t("pixie.placeholder") : pixie.error ? t("pixie.retryHint") : t("pixie.preparing"),
 );
 
+// Pixie snapshots already contain the active conversation. Page the rendered
+// suffix by whole turns, including tool steps and userless event replies.
+function pageStart(end: number) {
+  const list = messages.value;
+  let start = end;
+  for (let n = 0; n < pageSize && start > 0; n++) {
+    const id = list[--start]!.turnId;
+    while (start > 0 && list[start - 1]!.turnId === id) start--;
+  }
+  return start;
+}
+const windowStart = computed(() => {
+  const id = firstEntry.value;
+  const index = id ? messages.value.findIndex((message) => message.entryId === id) : -1;
+  return index >= 0 ? index : pageStart(messages.value.length);
+});
 const turns = computed<Turn[]>(() => {
   const grouped: Array<{ id: string; user?: BranchMessage; body: BranchMessage[] }> = [];
-  for (const message of messages.value.slice(-visibleTurnCount.value * 2)) {
+  for (const message of messages.value.slice(windowStart.value)) {
     if (message.role === "user") grouped.push({ id: message.turnId, user: message, body: [] });
     else {
       let turn = grouped.at(-1);
@@ -104,21 +123,24 @@ const processMessages = computed(() => {
   return result;
 });
 
+function destinationKey({ projectId, canvasId, nodeId }: DelegationDestination) {
+  return JSON.stringify([projectId, canvasId, nodeId]);
+}
 function destinations(turn: Turn) {
   const unique = new Map<string, DelegationDestination>();
-  for (const { delegation } of turn.process) if (delegation) unique.set(delegation.taskId, delegation);
+  for (const { delegation } of turn.process) if (delegation) unique.set(destinationKey(delegation), delegation);
   return [...unique.values()];
 }
 
 function canvasName(destination: DelegationDestination) {
-  const { projectId, sessionPath } = destination;
+  const { projectId, canvasId } = destination;
   const group = session.projects.find((project) => project.id === projectId);
-  const current = session.activeProjectId === projectId && session.current?.session.path === sessionPath;
+  const current = session.activeProjectId === projectId && session.current?.session.id === canvasId;
   const row = current
     ? session.current!.session
-    : (session.activeProjectId === projectId && session.sessions.find((row) => row.path === sessionPath)) ||
-      group?.sessions.find((row) => row.path === sessionPath);
-  const id = (row?.id || sessionPath.split(/[\\/]/).pop() || sessionPath).replace(/\.jsonl$/, "").slice(-8);
+    : (session.activeProjectId === projectId && session.sessions.find((row) => row.id === canvasId)) ||
+      group?.sessions.find((row) => row.id === canvasId);
+  const id = canvasId.slice(-8);
   return row?.name || row?.firstMessage?.split("\n")[0] || t("pixie.canvasId", { id });
 }
 
@@ -152,12 +174,23 @@ function errorText(message: { errorMessage?: string }) {
 
 async function showEarlierTurns() {
   const root = scroll.value;
-  const height = root?.scrollHeight ?? 0,
-    top = root?.scrollTop ?? 0;
-  following.value = false;
-  visibleTurnCount.value += 40;
-  await nextTick();
-  if (root) lastScrollTop = root.scrollTop = top + root.scrollHeight - height;
+  if (!root || loadingEarlier.value || !windowStart.value) return;
+  const key = historyKey.value;
+  const height = root.scrollHeight;
+  upwardInput = false;
+  interruptFollow();
+  loadingEarlier.value = true;
+  firstEntry.value = messages.value[pageStart(windowStart.value)]!.entryId;
+  try {
+    await nextTick();
+    if (key !== historyKey.value || root !== scroll.value) return;
+    // Keep wheel movement received during the prepend, not the pre-click top.
+    root.scrollTop += root.scrollHeight - height;
+    lastScrollTop = root.scrollTop;
+    lastScrollExtent = root.scrollHeight - root.clientHeight;
+  } finally {
+    if (key === historyKey.value) loadingEarlier.value = false;
+  }
 }
 
 function toggleProcess(id: string, open: boolean) {
@@ -183,10 +216,18 @@ function startTranscriptScroll() {
 function endTranscriptScroll() {
   scrollbarPressed = false;
 }
+function scrollTowardHistory(target: EventTarget | null) {
+  const root = scroll.value;
+  if (!root || !visible.value || descendantConsumesScroll(target, root)) return;
+  // At the boundary the browser sends input but no further scroll event.
+  if (root.scrollTop <= 0) return void showEarlierTurns();
+  interruptFollow();
+  upwardInput = true;
+}
 function interruptWheel(event: WheelEvent) {
-  // Downward wheel input agrees with following at the bottom. Upward input
-  // must win before its default scroll and scroll event race the queued RAF.
-  if (event.deltaY < 0) interruptFollow();
+  if (event.defaultPrevented || event.ctrlKey) return;
+  if (event.deltaY < 0) scrollTowardHistory(event.target);
+  else if (event.deltaY > 0) upwardInput = false;
 }
 function touchPoint(event: TouchEvent) {
   return event.touches[0] ?? event.changedTouches[0];
@@ -195,7 +236,7 @@ function startTouch(event: TouchEvent) {
   const point = touchPoint(event);
   touchGesture = point && event.touches.length === 1 ? { startY: point.clientY, target: event.target } : undefined;
 }
-function descendantConsumesTouch(target: EventTarget | null, root: HTMLElement) {
+function descendantConsumesScroll(target: EventTarget | null, root: HTMLElement) {
   let element = target instanceof Element ? target : null;
   while (element && element !== root) {
     if (element instanceof HTMLElement) {
@@ -212,16 +253,14 @@ function descendantConsumesTouch(target: EventTarget | null, root: HTMLElement) 
   return false;
 }
 function moveTouch(event: TouchEvent) {
-  const root = scroll.value;
   const point = touchPoint(event);
   const gesture = touchGesture;
-  if (!root || !point || !gesture || event.touches.length !== 1) return;
+  if (!point || !gesture || event.touches.length !== 1) return;
   // Finger-down moves the viewport toward older output (scrollTop decreases).
   // Interrupt before the default scroll only when the outer transcript can
   // consume it. Finger-up at the bottom, small taps/drags, and independently
   // scrollable descendants must leave following intact.
-  if (point.clientY - gesture.startY > 6 && root.scrollTop > 0 && !descendantConsumesTouch(gesture.target, root))
-    interruptFollow();
+  if (point.clientY - gesture.startY > 6) scrollTowardHistory(gesture.target);
 }
 function endTouch() {
   touchGesture = undefined;
@@ -242,22 +281,32 @@ function interruptKeyboardScroll(event: KeyboardEvent) {
     event.key === "Home" ||
     (event.key === " " && event.shiftKey)
   )
-    interruptFollow();
+    scrollTowardHistory(target);
 }
 function updateFollow() {
   const root = scroll.value;
   if (!root || !visible.value) return;
+  // Expanding a tool or receiving a reply can change the extent without a
+  // scroll. Only the next scroll can consume an explicit upward input.
+  const userScroll = upwardInput || scrollbarPressed;
+  upwardInput = false;
   const extent = root.scrollHeight - root.clientHeight;
   if (root.scrollTop === lastScrollTop && extent === lastScrollExtent) return;
-  const movedUp = root.scrollTop < lastScrollTop - 1;
+  const upwardDelta = lastScrollTop - root.scrollTop;
   const reflowed = extent !== lastScrollExtent;
   lastScrollTop = root.scrollTop;
   lastScrollExtent = extent;
   // Chromium can deliver a clamp from a previous, shorter layout after new
   // content has already grown. Reflow is not a reader scrolling toward history.
-  if (!following.value || (movedUp && (scrollbarPressed || !reflowed))) following.value = extent - root.scrollTop < 48;
-  if (!following.value) cancelPendingFollow();
-  else if (reflowed) scrollLatest();
+  if (!following.value || (upwardDelta > 1 && (scrollbarPressed || !reflowed)))
+    following.value = extent - root.scrollTop < 48;
+  if (!following.value) {
+    cancelPendingFollow();
+    // A new reply must not evict the first turn while reading the initial page.
+    firstEntry.value ??= messages.value[windowStart.value]?.entryId;
+    // The follow tolerance must not discard one-pixel steps toward history.
+    if ((userScroll || !reflowed) && upwardDelta > 0 && root.scrollTop <= 96) void showEarlierTurns();
+  } else if (reflowed) scrollLatest();
 }
 function scrollLatest() {
   if (scrollFrame !== undefined) return;
@@ -265,6 +314,7 @@ function scrollLatest() {
     scrollFrame = undefined;
     const root = scroll.value;
     if (!root || !visible.value || !following.value) return;
+    upwardInput = false;
     root.scrollTop = root.scrollHeight;
     // A delayed programmatic scroll event must not unpin newly grown output.
     lastScrollTop = root.scrollTop;
@@ -282,20 +332,18 @@ watch(
 watch(
   () => pixie.pending,
   (pending) => {
-    if (pending) following.value = true;
+    if (pending) {
+      firstEntry.value = undefined;
+      following.value = true;
+    }
     scrollLatest();
   },
 );
 
 // --- Composer ----------------------------------------------------------------
-function selectModel(model: RuntimeModel) {
-  pixie.selectModel(model);
-  // A model-driven clamp is local, like the graph composer: only explicit
-  // thinking-menu picks replace the remembered thinking preference.
-  if (model.reasoning === false) pixie.thinking = "off";
-}
 function setThinking(level: string, explicit: boolean) {
   if (explicit) pixie.selectThinking(level);
+  else pixie.thinking = level;
 }
 // The prompt itself runs in the background: the composer stays editable for
 // the next draft while the live activity carries the stream. A failed send
@@ -372,24 +420,23 @@ watch(
 watch(visible, (shown) => {
   if (!shown) {
     chatResize.setDragging(false);
+    upwardInput = false;
     endTranscriptScroll();
   } else scrollLatest();
 });
 // A card opened while the session was still preparing shows a disabled input,
 // so the show-time focus landed nowhere; put the cursor in it once usable.
-watch(
-  () => pixie.snapshot?.session.path,
-  () => {
-    visibleTurnCount.value = 40;
-    expandedProcesses.value.clear();
-    following.value = true;
-    lastScrollTop = 0;
-    lastScrollExtent = 0;
-    scrollLatest();
-    if (visible.value && !card.value?.contains(document.activeElement)) void focusComposer();
-  },
-  { flush: "post" },
-);
+watch(historyKey, () => {
+  upwardInput = false;
+  firstEntry.value = undefined;
+  loadingEarlier.value = false;
+  expandedProcesses.value.clear();
+  following.value = true;
+  lastScrollTop = 0;
+  lastScrollExtent = 0;
+  scrollLatest();
+  if (visible.value && !card.value?.contains(document.activeElement)) void focusComposer();
+});
 // Markdown, images and width changes can grow messages after a snapshot.
 // Follow them only while the reader is already following the latest output.
 const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(scrollLatest);
@@ -473,12 +520,14 @@ watch(
         <Button
           variant="ghost"
           size="sm"
-          v-if="messages.length >= visibleTurnCount * 2"
+          v-if="windowStart > 0"
+          :disabled="loadingEarlier"
+          :aria-busy="loadingEarlier"
           type="button"
           class="load-earlier-turns"
           @click="showEarlierTurns"
         >
-          {{ t("branch.loadEarlier") }}
+          {{ t(loadingEarlier ? "branch.loadingEarlier" : "pixie.loadEarlier") }}
         </Button>
         <BranchHistory
           :view-key="historyKey"
@@ -492,14 +541,15 @@ watch(
           <template #after-turn="{ turn }">
             <ActionHint
               v-for="destination in destinations(turn)"
-              :key="destination.taskId"
+              :key="destinationKey(destination)"
               :label="t('pixie.openDelegation', { canvas: canvasName(destination), task: destination.purpose })"
               ><Button
                 variant="ghost"
                 size="sm"
                 type="button"
                 class="delegation-link"
-                :data-pixie-delegation="destination.taskId"
+                :data-pixie-delegation="destination.nodeId"
+                :data-canvas-id="destination.canvasId"
                 @click="emit('openDelegation', destination)"
               >
                 <GitBranch data-icon="inline-start" aria-hidden="true" />
@@ -526,18 +576,25 @@ watch(
         <h1 v-if="!expanded && composerRunnable" class="pixie-start-heading">{{ t("pixie.startHeading") }}</h1>
         <Alert v-if="pixie.snapshot?.toolWarning" role="status">{{ pixie.snapshot.toolWarning }}</Alert>
         <Alert
-          v-if="pixie.error"
+          v-if="pixie.openFailure || pixie.error"
           class="flex max-h-[120px] min-h-0 flex-wrap items-start gap-2 overflow-y-auto"
           variant="destructive"
         >
-          <span class="flex-[1_1_220px]">{{ pixie.error }}</span>
-          <Button variant="outline" size="sm" type="button" data-action="pixie-retry" @click="pixie.ensure()">{{
-            t("pixie.retry")
-          }}</Button>
+          <span class="flex-[1_1_220px]" :title="pixie.openFailure?.message">{{
+            pixie.openFailure ? t("pixie.historyLoadFailed") : pixie.error
+          }}</span>
           <Button
             variant="outline"
             size="sm"
-            v-if="!pixie.models.length"
+            type="button"
+            data-action="pixie-retry"
+            @click="pixie.openFailure ? pixie.switchSession(pixie.openFailure.path) : pixie.ensure()"
+            >{{ t("pixie.retry") }}</Button
+          >
+          <Button
+            variant="outline"
+            size="sm"
+            v-if="!pixie.openFailure && !pixie.models.length"
             type="button"
             data-action="pixie-configure"
             @click="runCommand?.('settings')"
@@ -557,7 +614,7 @@ watch(
           :placeholder="composerPlaceholder"
           :commands="[]"
           :running="pixie.running"
-          :on-model="selectModel"
+          :on-model="pixie.selectModel"
           :on-thinking="setThinking"
           :on-submit="submitComposer"
           :on-stop="() => pixie.stop()"
@@ -642,6 +699,11 @@ watch(
 }
 :deep(.pixie-messages .branch-history) {
   display: block;
+}
+/* Markstream otherwise estimates every offscreen answer at 600px, so a
+   measured prepend collapses as soon as the reader scrolls into it. */
+:deep(.pixie-messages .branch-history .markdown-renderer) {
+  content-visibility: visible;
 }
 .pixie-composer {
   display: flex;

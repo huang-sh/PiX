@@ -3,10 +3,10 @@ import type { HostEvent } from "./host-protocol.js";
 import type { DesktopRoute } from "./types.js";
 
 // Installers compare protocol and product version so outdated hosts are upgraded.
-export const PIX_REMOTE_PROTOCOL = 27;
-export const PIX_HOST_VERSION = "0.3.0";
+export const PIX_REMOTE_PROTOCOL = 28;
+export const PIX_HOST_VERSION = "0.3.1";
 
-const hostRoutes = ["host.activity", "host.shutdown"] as const;
+const hostRoutes = ["host.activity", "host.shutdown", "host.delegate"] as const;
 export type ProjectRoute = RemoteDesktopRoute | (typeof hostRoutes)[number];
 export const PROJECT_ROUTES: readonly ProjectRoute[] = [
   ...(Object.keys(desktopRoutes) as DesktopRoute[]).filter(

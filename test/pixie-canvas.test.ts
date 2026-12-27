@@ -36,52 +36,117 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
     );
   };
   assert.deepEqual(validate("inspect", {}), { action: "inspect" });
-  assert.throws(() => validate("newSession", {}), /context/);
-  assert.throws(() => validate("label", { context: "c", text: "label" }), /nodeId/);
-  assert.throws(() => validate("move", { context: "c", nodeId: "n", x: 1 }), /y/);
-  assert.throws(() => validate("delegate", { context: "c", purpose: "why", acceptance: "proof" }), /text/);
-  assert.throws(() => validate("read", { context: "c" }), /Validation failed/);
-  assert.equal(validate("read", { taskId: "t" }).taskId, "t");
-  assert.throws(() => canvasToolCommand("read", { context: "c", nodeId: "n" }), /Unexpected argument/);
-  assert.throws(() => validate("delegate", { taskId: "t", text: "work" }), /acceptance/);
+  assert.deepEqual(validate("newSession", {}), { action: "newSession" });
+  assert.equal(validate("newSession", { sessionName: " Login\naudit " }).sessionName, "Login audit");
+  assert.throws(() => validate("newSession", { sessionName: " " }), /sessionName/);
+  assert.throws(() => validate("label", { canvasId: "c", text: "label" }), /nodeId/);
+  assert.throws(() => validate("move", { canvasId: "c", nodeId: "n", x: 1 }), /y/);
   const work = { text: "work", acceptance: "proof" };
-  assert.throws(() => validate("delegate", work), /Validation failed/);
-  assert.throws(() => canvasCommand({ action: "delegate", ...work }), /Choose an existing delegation target/);
-  assert.throws(() => canvasToolCommand("delegate", { ...work, newSession: true }), /Unexpected argument.*newSession/);
-  assert.throws(() => canvasCommand({ action: "delegate", ...work, newSession: true }), /canvas_new_session/);
-  assert.throws(
-    () => canvasToolCommand("delegate", { ...work, context: "c", sessionName: "Login audit" }),
-    /Unexpected argument.*sessionName/,
-  );
-  assert.equal(validate("newSession", { context: "c", sessionName: "  Login\naudit " }).sessionName, "Login audit");
-  assert.throws(() => validate("newSession", { context: "c", sessionName: " \n " }), /sessionName/);
-  assert.equal(
-    validate("delegate", { ...work, sessionPath: "/project/history.jsonl", nodeId: "turn:abc" }).nodeId,
-    "turn:abc",
-  );
-  assert.equal(validate("delegate", { ...work, sessionId: "history", nodeId: "turn:abc" }).sessionId, "history");
-  assert.throws(() => validate("delegate", { ...work, sessionId: "history" }), /Validation failed/);
-  assert.throws(
-    () => canvasToolCommand("delegate", { ...work, sessionId: "history", sessionPath: "p", nodeId: "turn:abc" }),
-    /only target/,
-  );
-  assert.throws(() => validate("delegate", { ...work, nodeId: "turn:abc" }), /Validation failed/);
-  for (const extra of [{}, { nodeId: null }, { nodeId: "n", context: "c" }, { nodeId: "n", taskId: "t" }])
+  const task = { canvasId: "c", taskId: "t" };
+  const node = { canvasId: "c", nodeId: "n" };
+  assert.equal(validate("delegate", { ...work, ...node }).nodeId, "n");
+  assert.equal(validate("delegate", { ...work, canvasId: "c", nodeId: null }).nodeId, null);
+  assert.equal(validate("read", node).nodeId, "n");
+  assert.deepEqual(validate("tasks", {}), { action: "tasks" });
+  assert.equal(validate("tasks", node).canvasId, "c");
+  assert.throws(() => validate("delegate", { ...node, text: "work" }), /acceptance/);
+  const invalid = (action: CanvasAction, args: Record<string, unknown>) => {
+    const tool = CANVAS_TOOLS.find((t) => t.action === action)!;
     assert.throws(
-      () => canvasToolCommand("delegate", { ...work, sessionPath: "/project/history.jsonl", ...extra }),
-      /only target/,
+      () =>
+        validateToolArguments(tool, {
+          type: "toolCall",
+          id: "call",
+          name: tool.name,
+          arguments: args as Parameters<typeof validateToolArguments>[1]["arguments"],
+        }),
+      /Validation failed/,
+      `${action} schema: ${JSON.stringify(args)}`,
     );
-  assert.equal(validate("delegate", { context: "c", text: "work", purpose: "why", acceptance: "proof" }).nodeId, null);
-  assert.equal(
-    validate("delegate", { taskId: "t", text: "work", purpose: "why", acceptance: "proof" }).nodeId,
-    undefined,
-  );
+    assert.throws(() => canvasToolCommand(action, args));
+    assert.throws(() => canvasCommand({ action, ...args }));
+  };
+  for (const action of ["delegate", "stop", "steer", "followUp"] as const) {
+    const extra = action === "delegate" ? work : action === "stop" ? {} : { text: "stop" };
+    for (const target of [
+      {},
+      { taskId: "t" },
+      task,
+      { nodeId: "n" },
+      { canvasId: "c" },
+      { ...task, nodeId: "n" },
+      { ...task, nodeId: null },
+      { ...node, canvasId: " " },
+      { ...task, taskId: "" },
+    ]) {
+      invalid(action, { ...extra, ...target });
+    }
+    if (action !== "delegate") invalid(action, { ...extra, canvasId: "c", nodeId: null });
+  }
+  // Some models spell the empty-root address as the string "null". Only root actions read it as JSON null.
+  for (const action of ["delegate", "compose", "send"] as const) {
+    const extra = action === "delegate" ? work : { text: "root" };
+    assert.equal(canvasToolCommand(action, { ...extra, canvasId: "c", nodeId: "null" }).nodeId, null, action);
+    assert.equal(canvasCommand({ action, ...extra, canvasId: "c", nodeId: "null" }).nodeId, null, action);
+  }
+  for (const [action, extra] of [
+    ["stop", {}],
+    ["steer", { text: "details" }],
+    ["followUp", { text: "details" }],
+    ["read", {}],
+    ["updateTask", {}],
+    ["tasks", {}],
+    ["delete", {}],
+    ["label", { text: "label" }],
+    ["clearQueue", {}],
+  ] as const)
+    assert.throws(
+      () => canvasToolCommand(action, { canvasId: "c", nodeId: "null", ...extra }),
+      /Invalid nodeId/,
+      action,
+    );
+  for (const action of ["delegate", "read", "tasks", "updateTask", "steer", "stop", "followUp"] as const) {
+    const extra = action === "delegate" ? work : action === "steer" || action === "followUp" ? { text: "details" } : {};
+    for (const legacy of [
+      "context",
+      "sessionPath",
+      "sessionId",
+      "newSession",
+      "taskId",
+      "parentTaskId",
+      "parentRequestId",
+      "requestId",
+      "id",
+    ]) {
+      invalid(action, { ...extra, ...node, [legacy]: "old" });
+      invalid(action, { ...extra, canvasId: "c", [legacy]: "old" });
+    }
+  }
+  for (const tool of CANVAS_TOOLS) {
+    assert.ok(
+      !["context", "sessionId", "sessionPath", "taskId", "id", "parentTaskId"].some((key) =>
+        Object.hasOwn(tool.parameters.properties, key),
+      ),
+    );
+    if (!["inspect", "tasks", "newSession"].includes(tool.action))
+      assert.ok(tool.parameters.required.includes("canvasId"), tool.name);
+  }
+  invalid("tasks", { taskId: "t" });
+  invalid("tasks", { canvasId: "c" });
+  invalid("tasks", { ...task, limit: 2 });
+  invalid("read", task);
+  invalid("tasks", { ...node, limit: 2 });
+  invalid("updateTask", { taskId: "t" });
+  invalid("inspect", { offset: 1 });
+  invalid("openSession", { sessionPath: "p" });
+  invalid("compose", { canvasId: "c" });
+  invalid("delete", { ...node, nodeId: null });
   assert.throws(() => canvasToolCommand("inspect", { action: "delete" }), /Unexpected argument/);
-  assert.throws(() => validate("minimap", { context: "c", enabled: true, text: "unused" }), /text/);
+  assert.throws(() => validate("minimap", { canvasId: "c", enabled: true, text: "unused" }), /text/);
 });
 
 test("delegation labels accept actual rule names and custom text with the node label limits", () => {
-  const base = { context: "ctx", text: "Inspect the change", acceptance: "Report evidence" };
+  const base = { canvasId: "ctx", nodeId: null, text: "Inspect the change", acceptance: "Report evidence" };
   for (const label of ["architect · Foundational Thinking", "自定义：兼容性检查", "x".repeat(200), ""]) {
     assert.equal(canvasToolCommand("delegate", { ...base, label: `  ${label}  ` }).label, label);
   }
@@ -103,15 +168,12 @@ test("the dedicated session creator is exposed by default and delegate has no cr
   assert.ok(!(editing.actions as readonly string[]).includes("newSession"));
 });
 
-test("canvas commands reject unknown actions, missing context and malformed attachments", () => {
+test("canvas commands reject unknown actions, missing canvasId and malformed attachments", () => {
   assert.throws(() => canvasCommand({ action: "shell" }), /Unknown/);
-  assert.throws(() => canvasCommand({ action: "send", text: "hello", nodeId: null }), /context/);
-  assert.throws(() => canvasCommand({ action: "move", context: "x", x: NaN }), /finite/);
+  assert.throws(() => canvasCommand({ action: "send", text: "hello", nodeId: null }), /canvasId/);
+  assert.throws(() => canvasCommand({ action: "move", canvasId: "x", nodeId: "n", x: NaN, y: 0 }), /finite/);
   assert.throws(() => canvasCommand({ action: "inspect", limit: -1 }), /limit/);
-  assert.throws(() => canvasCommand({ action: "send", context: "x", images: [{}] }), /image/i);
-  assert.throws(() => canvasCommand({ action: "delegate", context: "x", nodeId: "null" }), /JSON null without quotes/);
-  assert.equal(canvasCommand({ action: "delegate", context: "x" }).nodeId, null);
-  assert.equal(canvasCommand({ action: "delegate", taskId: "task-1" }).nodeId, undefined);
+  assert.throws(() => canvasCommand({ action: "send", canvasId: "x", nodeId: null, images: [{}] }), /image/i);
 });
 
 test("a concurrent Pixie send cannot take over the current turn's canvas", async (t) => {
@@ -234,15 +296,15 @@ test(
           if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error('Skill activated incorrect tools: ' + names);
           const result = context.messages.findLast(m => m.role === 'toolResult');
           if (!JSON.stringify(result).includes('Drafts and direct session editing')) throw new Error('Skill instructions missing');
-          return fauxAssistantMessage([fauxToolCall("canvas_send", { context: "fixture", nodeId: "turn:root", text: "new branch" })], { stopReason: "toolUse" });
+          return fauxAssistantMessage([fauxToolCall("canvas_send", { canvasId: "fixture", nodeId: "turn:root", text: "new branch" })], { stopReason: "toolUse" });
         },
         fauxAssistantMessage([fauxToolCall("canvas_skill", { name: "canvas-view" })], { stopReason: "toolUse" }),
         context => {
           const names = getCurrentTools(context.messages).map(tool => tool.name);
           if (!names.includes('canvas_send') || !names.includes('canvas_label') || names.includes('canvas_clear_queue')) throw new Error('Skill groups must activate cumulatively and independently');
-          return fauxAssistantMessage([fauxToolCall("canvas_label", { context: "fixture", nodeId: "turn:new", text: "Reviewed" })], { stopReason: "toolUse" });
+          return fauxAssistantMessage([fauxToolCall("canvas_label", { canvasId: "fixture", nodeId: "turn:new", text: "Reviewed" })], { stopReason: "toolUse" });
         },
-        fauxAssistantMessage([fauxToolCall("canvas_delete", { context: "fixture", nodeId: "turn:busy" })], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxToolCall("canvas_delete", { canvasId: "fixture", nodeId: "turn:busy" })], { stopReason: "toolUse" }),
         fauxAssistantMessage("Canvas work submitted; busy node was kept."),
         context => {
           const section = getCurrentSystemMessage(context.messages)?.sections?.project_memory;
@@ -268,7 +330,7 @@ test(
         commands.push(command);
         if (command.action === "delete") throw new Error("The branch is running");
         return command.action === "inspect"
-          ? { context: "fixture", nodes: [{ id: "turn:root" }] }
+          ? { canvasId: "fixture", nodes: [{ id: "turn:root" }] }
           : { submitted: true, nodeId: "turn:new" };
       },
       {
@@ -332,27 +394,88 @@ test(
   },
 );
 
+test(
+  'the registered canvas tools read the string "null" as the empty-root address and nothing else',
+  { timeout: 60_000 },
+  async (t) => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pixie-canvas-null-")));
+    const previousHome = process.env.PIX_HOME;
+    process.env.PIX_HOME = home;
+    const agentDir = join(home, "agent");
+    mkdirSync(agentDir);
+    const canvasId = "01a2b2c5-83a7-76e2-8a5c-d31bfa52346a";
+    // A live glm-5.4 run spelled the empty-root address as the string "null" on every attempt.
+    const delegate = { canvasId, nodeId: "null", text: "Report ALPHA", acceptance: "ALPHA is quoted" };
+    const extension = join(home, "faux.mjs");
+    writeFileSync(
+      extension,
+      `
+    import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "canvas-test", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      faux.setResponses([
+        fauxAssistantMessage([fauxToolCall("canvas_delegate", ${JSON.stringify(delegate)})], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxToolCall("canvas_stop", { canvasId: ${JSON.stringify(canvasId)}, nodeId: "null" })], { stopReason: "toolUse" }),
+        fauxAssistantMessage("Done."),
+      ]);
+    }
+  `,
+    );
+    const commands: CanvasCommand[] = [];
+    const rpc = new PixieRpc(
+      async (command) => {
+        commands.push(command);
+        return { canvasId, nodeId: "turn:execution" };
+      },
+      {
+        projectContext: async () => ({ host: "local", cwd: home, memory: pixieProjectMemory([]) }),
+      },
+    );
+    t.after(async () => {
+      await rpc.stop();
+      if (previousHome === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previousHome;
+      rmSync(home, { recursive: true, force: true });
+    });
+    await rpc.start(
+      home,
+      { PI_CODING_AGENT_DIR: agentDir, PIX_HOME: home, PI_OFFLINE: "1", HOME: home },
+      { extensions: [extension], noSkills: true, noPromptTemplates: true },
+    );
+    await rpc.request({ type: "set_model", provider: "faux", modelId: "canvas-test" });
+    const events: any[] = [];
+    rpc.onEvent((event) => events.push(event));
+    const settled = new Promise<void>((resolve) => {
+      const off = rpc.onEvent((event) => {
+        if (event.type === "agent_settled") {
+          off();
+          resolve();
+        }
+      });
+    });
+    await rpc.request({ type: "prompt", message: "Create a canvas, then delegate the root task and stop it." });
+    await settled;
+    const results = events.filter((event) => event.type === "tool_execution_end");
+    assert.equal(results.length, 2);
+    assert.equal(results[0].isError, false, JSON.stringify(results[0].result));
+    assert.equal(results[1].isError, true, 'a non-root tool must refuse the string "null"');
+    assert.match(JSON.stringify(results[1].result), /Invalid nodeId/);
+    assert.deepEqual(commands, [
+      { action: "delegate", canvasId, nodeId: null, text: "Report ALPHA", acceptance: "ALPHA is quoted" },
+    ]);
+  },
+);
+
 test("canvas schema exposes opt-in details and rejects ignored address combinations", () => {
   assert.deepEqual(canvasCommand({ action: "inspect", include: ["models", "queue"] }).include, ["models", "queue"]);
   assert.throws(() => canvasCommand({ action: "inspect", include: ["unknown"] }), /include/);
   assert.throws(() => canvasCommand({ action: "inspect", include: [["models"]] }), /include/);
   assert.throws(() => canvasCommand({ action: "inspect", include: ["models", "models"] }), /include/);
-  assert.throws(() => canvasCommand({ action: "read", taskId: "t", context: "c" }), /not both/);
-  assert.throws(() => canvasCommand({ action: "stop", taskId: "t", nodeId: "n" }), /not both/);
-  assert.throws(() => canvasCommand({ action: "tasks", taskId: "t", limit: 2 }), /listings/);
-  assert.equal(canvasCommand({ action: "delegate", taskId: "t", nodeId: "n" }).nodeId, "n");
 });
 
-test("opening a known session requires its path and canvas context", () => {
-  assert.equal(
-    canvasToolCommand("openSession", { context: "c", sessionPath: "/project/session.jsonl" }).sessionPath,
-    "/project/session.jsonl",
-  );
+test("explicit navigation and paging require a persistent canvasId", () => {
+  assert.equal(canvasToolCommand("openSession", { canvasId: "c" }).canvasId, "c");
+  assert.equal(canvasToolCommand("inspect", { canvasId: "c", offset: 40 }).canvasId, "c");
   assert.throws(() => canvasCommand({ action: "sessions" }), /Unknown canvas action/);
-  assert.equal(canvasToolCommand("inspect", { context: "c" }).context, undefined);
-  assert.equal(canvasToolCommand("inspect", { context: "c", offset: 40 }).context, "c");
-  assert.throws(() => canvasToolCommand("openSession", { sessionPath: "/project/session.jsonl" }), /context/);
-  assert.throws(() => canvasToolCommand("openSession", { context: "c" }), /sessionPath/);
-  assert.throws(() => canvasCommand({ action: "openSession", context: "c", sessionPath: " " }), /sessionPath/);
-  assert.throws(() => canvasCommand({ action: "read", context: "c", nodeId: "n", sessionPath: "p" }), /only supported/);
 });

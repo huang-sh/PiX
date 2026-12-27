@@ -59,7 +59,7 @@ export default pi => {
     if (input.startsWith('PIXIE-E2E-CONTINUE ')) {
       if (state?.task) return fauxAssistantMessage('Continued; tracking.');
       return fauxAssistantMessage([fauxToolCall('canvas_delegate', {
-        taskId: input.split(' ')[1], text: 'Graph continuation', acceptance: 'Return continuation report', completion: 'notify'
+        canvasId: input.split(' ')[2],nodeId: input.split(' ')[1], text: 'Graph continuation', acceptance: 'Return continuation report', completion: 'notify'
       })], { stopReason: 'toolUse' });
     }
     if (input.includes('Graph continuation')) return fauxAssistantMessage('Continuation complete.');
@@ -72,7 +72,7 @@ export default pi => {
       if (!loaded.includes("name: swarm")) throw new Error("Wrong completion skill file");
       const data = JSON.parse((typeof user.content === "string" ? user.content : user.content.map(p => p.text ?? "").join("")).split("\\n").at(-1))[0];
       if (!data.report.includes("Task done.")) throw new Error("Missing execution report");
-      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { taskId: data.task.id, text: workerRules + "\\n\\nGraph verification", purpose: "Verify result",
+      return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId:data.task.canvasId,nodeId: data.task.nodeId, text: workerRules + "\\n\\nGraph verification", purpose: "Verify result",
         acceptance: "Return verification report", branch: true, completion: "notify" })], { stopReason: "toolUse" });
     }
     if (json.includes("Graph verification")) return fauxAssistantMessage("Verification complete.");
@@ -87,9 +87,9 @@ export default pi => {
       if (loaded.includes("name: poteto-mode")) return readSkill("playbooks/feature.md");
       if (loaded.startsWith("### Feature")) return readSkill("worker.md");
       if (last?.toolName === "canvas_new_session")
-        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { context: state.context, text: workerRules + "\\n\\nGraph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_delegate", { canvasId: state.canvasId, nodeId: null, text: workerRules + "\\n\\nGraph work item", purpose: "Complete the item", acceptance: "Report done" })], { stopReason: "toolUse" });
       if (last?.toolName === "canvas_inspect")
-        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { context: state.context, sessionName: "Graph work item" })], { stopReason: "toolUse" });
+        return fauxAssistantMessage([fauxToolCall("canvas_new_session", { sessionName: "Graph work item" })], { stopReason: "toolUse" });
       return fauxAssistantMessage([fauxToolCall("canvas_inspect", {})], { stopReason: "toolUse" });
     }
     if (json.includes("PIXIE-E2E-INSPECT"))
@@ -162,17 +162,18 @@ try {
     const found = readJournal().find((task) => task.purpose === "Complete the item");
     return found && ["running", "settled"].includes(found.state) ? found : undefined;
   });
+  assert.equal(task.target.canvasId, JSON.parse(readFileSync(task.target.session, "utf8").split("\n")[0]).id);
   const initialEntry = JSON.parse(readFileSync(task.target.session, "utf8").split("\n")[1]);
   if (initialEntry.type !== "session_info" || initialEntry.name !== "Graph work item")
     throw new Error(`Dedicated session creation did not preserve its name: ${JSON.stringify(initialEntry)}`);
   // 2. The graph agent settles and the source conversation commissions verification.
   const settled = await until(() =>
-    readJournal().find((entry) => entry.id === task.id && entry.notification === "delivered"),
+    readJournal().find((entry) => entry.nodeId === task.nodeId && entry.notification === "delivered"),
   );
   if (settled.state !== "settled") throw new Error(`unexpected state: ${settled.state}`);
 
   const child = await until(() =>
-    readJournal().find((entry) => entry.parentTaskId === task.id && entry.notification === "delivered"),
+    readJournal().find((entry) => entry.parentNodeId === task.nodeId && entry.notification === "delivered"),
   );
   assert.notEqual(child.branchId, task.branchId, "verification starts a new sub-agent branch");
   assert.ok(
@@ -202,9 +203,9 @@ try {
   const tasks = await cli("bin/pixie.mjs", ["tasks"]);
   if (tasks.code !== 0 || !/Complete the item/.test(tasks.stdout))
     throw new Error(`pixie tasks failed: ${JSON.stringify(tasks)}`);
-  for (const id of [task.id, child.id])
-    if (!tasks.stdout.split("\n").some((row) => row.startsWith(id + "  ")))
-      throw new Error(`Task list lost its usable full ID ${id}: ${tasks.stdout}`);
+  for (const id of [task.nodeId, child.nodeId])
+    if (!tasks.stdout.split("\n").some((row) => row.startsWith(id + "  ") && row.includes(task.target.canvasId)))
+      throw new Error(`Task list lost its usable nodeId ${id}: ${tasks.stdout}`);
 
   // 4. The shared entry (`pix pixie ...`) reaches the same Pixie.
   const shared = await cli("bin/pix.mjs", ["pixie", "hello there"]);
@@ -246,15 +247,16 @@ try {
   const beforeRestart = await cli("bin/pix.mjs", ["host", "status"]);
   const stopped = await cli("bin/pix.mjs", ["host", "stop"]);
   if (stopped.code !== 0) throw new Error(`Host stop failed: ${stopped.stderr}`);
-  const continued = await cli("bin/pixie.mjs", [`PIXIE-E2E-CONTINUE ${task.id}`]);
+  const continued = await cli("bin/pixie.mjs", [`PIXIE-E2E-CONTINUE ${task.nodeId} ${task.target.canvasId}`]);
   if (continued.code !== 0 || !continued.stdout.includes("Continued; tracking."))
-    throw new Error(`Cold taskId continuation failed: ${JSON.stringify(continued)}`);
+    throw new Error(`Cold nodeId continuation failed: ${JSON.stringify(continued)}`);
   const afterRestart = await cli("bin/pix.mjs", ["host", "status"]);
   if (JSON.parse(beforeRestart.stdout).pid === JSON.parse(afterRestart.stdout).pid)
     throw new Error("Continuation did not use a new host process");
   const continuation = await until(() =>
     readJournal().find(
-      (entry) => entry.id !== child.id && entry.parentTaskId === task.id && entry.notification === "delivered",
+      (entry) =>
+        entry.nodeId !== child.nodeId && entry.parentNodeId === task.nodeId && entry.notification === "delivered",
     ),
   );
   if (continuation.target.session !== task.target.session) throw new Error("Continuation changed its target session");
@@ -314,7 +316,7 @@ try {
     throw new Error(`Missing JSON Pixie result: ${jsonReply.stdout}`);
 
   console.log(
-    "cli pixie e2e passed: pstack workflows, worker contract, independent verification branch, cold developer continuation, headless dispatch, source-chat follow-up, full task IDs, session switch, model failures, JSON results, cross-client settled history",
+    "cli pixie e2e passed: pstack workflows, worker contract, independent verification branch, cold developer continuation, headless dispatch, source-chat follow-up, full Canvas node addresses, session switch, model failures, JSON results, cross-client settled history",
   );
 } finally {
   await observer?.close();

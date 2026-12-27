@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dom, ResizeObserverStub } from "./dom";
 import { projectSession } from "../../src/shared/session";
 import type {
   ProjectGroup,
@@ -109,8 +110,12 @@ function promptCalls(invoke: ReturnType<typeof vi.spyOn>) {
 }
 
 describe("chat panel composer", () => {
-  beforeEach(() => setActivePinia(createPinia()));
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  });
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     document.body.innerHTML = "";
   });
@@ -578,18 +583,20 @@ describe("chat panel composer", () => {
     const { session, panel } = await mountComposer(invoke);
     session.models = [{ provider: "openai", id: "gpt-5.4", name: "GPT-5.4", reasoning: true }];
 
-    await panel.get('button[data-composer-menu-trigger="thinking"]').trigger("click");
+    await panel.get('button[data-composer-menu-trigger="model"]').trigger("click");
     await flushPromises();
-    (document.querySelector('[data-thinking-level="low"]') as HTMLElement).click();
+    const slider = dom('[role="slider"]');
+    await slider.trigger("keydown", { key: "ArrowLeft" });
+    await slider.trigger("keydown", { key: "ArrowLeft" });
     await flushPromises();
     expect(session.userThinking).toBe("low");
-    expect(panel.get('button[data-composer-menu-trigger="thinking"]').text()).toContain("low");
+    expect(panel.get('button[data-composer-menu-trigger="model"]').text()).toContain("low");
 
     // Switching the branch target must not drop the user's pick.
     session.focusedNode = "turn:u2";
     await flushPromises();
     expect(session.userThinking).toBe("low");
-    expect(panel.get('button[data-composer-menu-trigger="thinking"]').text()).toContain("low");
+    expect(panel.get('button[data-composer-menu-trigger="model"]').text()).toContain("low");
     panel.unmount();
   });
 
@@ -614,13 +621,14 @@ describe("chat panel composer", () => {
     current.projection.nodes[1]!.footer = { model: current.runtime.model, thinkingLevel: "off" };
     session.applySnapshot(current);
     session.setUserThinking("high");
+    session.models = [{ ...current.runtime.model!, thinkingLevels: ["off", "low", "high"] }];
     await flushPromises();
-    const thinking = () => panel.get('button[data-composer-menu-trigger="thinking"]');
+    const thinking = () => panel.get('button[data-composer-menu-trigger="model"]');
     expect(thinking().text()).toContain("low");
 
     await thinking().trigger("click");
     await flushPromises();
-    (document.querySelector('[data-thinking-level="high"]') as HTMLElement).click();
+    await dom('[role="slider"]').trigger("keydown", { key: "ArrowRight" });
     await flushPromises();
     expect(thinking().text()).toContain("high");
     const promptAt = vi.spyOn(session, "promptAt").mockResolvedValue(undefined);
@@ -660,8 +668,48 @@ describe("chat panel composer", () => {
     (document.querySelector('[data-model-id="grok-fast"]') as HTMLElement).click();
     await flushPromises();
 
-    expect(panel.get('button[data-composer-menu-trigger="thinking"]').text()).toContain("off");
+    expect(panel.get('button[data-composer-menu-trigger="model"]').text()).toContain("off");
     expect(session.userThinking).toBe("high");
+    panel.unmount();
+  });
+
+  it("submits with the inherited provider and ID, not the partial model reported in history", async () => {
+    const invoke = vi.spyOn(desktop, "invoke").mockResolvedValue({} as never);
+    invoke.mockClear();
+    const { session, panel } = await mountComposer(invoke);
+    const current = snapshot(
+      [
+        first[0]!,
+        { ...first[1]!, message: { role: "assistant", provider: "openai", model: "gpt-5.4-mini" } },
+        first[2]!,
+        { ...first[3]!, message: { role: "assistant", model: "other-model" } },
+        {
+          type: "custom",
+          customType: "pix.node-footer",
+          id: "footer",
+          parentId: "a2",
+          timestamp: "5",
+          data: { model: { id: "other-model", name: "Other Model" }, thinkingLevel: "high" },
+        },
+      ],
+      "footer",
+    );
+    session.applySnapshot(current);
+    session.focusedNode = "turn:u2";
+    await flushPromises();
+    const promptAt = vi.spyOn(session, "promptAt").mockResolvedValue(undefined);
+    await panel.get(".prompt-composer textarea").setValue("continue");
+    await panel.get("[data-action=composer-submit]").trigger("click");
+    await flushPromises();
+    expect(promptAt).toHaveBeenCalledWith(
+      "turn:u2",
+      "continue",
+      { provider: "openai", id: "gpt-5.4-mini" },
+      "high",
+      undefined,
+      undefined,
+    );
+    expect(invoke).not.toHaveBeenCalledWith("settings.update", expect.anything());
     panel.unmount();
   });
 

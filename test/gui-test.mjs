@@ -955,7 +955,18 @@ try {
               mobile: false,
             });
             const press = async (selector) => {
-              const point = await retry(() => cdp.hitPoint(selector));
+              // The compact switcher appears while the chat panel is still resizing.
+              // Wait for a stable hit target before sending a single click.
+              let previous;
+              const point = await retry(async () => {
+                const current = await cdp.hitPoint(selector);
+                if (!previous || Math.abs(current.x - previous.x) >= 1 || Math.abs(current.y - previous.y) >= 1) {
+                  previous = current;
+                  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...current });
+                  throw new Error(`Waiting for ${selector} to settle`);
+                }
+                return current;
+              });
               for (const type of ["mousePressed", "mouseReleased"])
                 await cdp.send("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
             };
@@ -1245,7 +1256,7 @@ try {
       await retry(async () => {
         const value = await cdp.evaluate(`({
         draft: Boolean(document.querySelector('.draft-node textarea')),
-        settings: Boolean(document.querySelector('button[data-composer-menu-trigger="model"]') && document.querySelector('button[data-composer-menu-trigger="thinking"]')),
+        settings: Boolean(document.querySelector('.draft-node button[data-composer-menu-trigger="model"] .model-level')),
         connected: Boolean(document.querySelector('.vue-flow__edge.draft-edge')),
         parentStable: !document.querySelector('.prompt-node textarea'),
         focused: document.activeElement === document.querySelector('.draft-node textarea'),
@@ -1286,7 +1297,7 @@ try {
         const selected = current.projection.nodes.find((node) => node.id === window.__pixTest.state().focusedNode)
           ?? current.projection.nodes.find((node) => node.id === current.projection.activeNodeId);
         // Chat panels also mount composers with this label; inspect the graph draft.
-        const draft = document.querySelector('.draft-node button[data-composer-menu-trigger="thinking"]')?.textContent ?? "";
+        const draft = document.querySelector('.draft-node button[data-composer-menu-trigger="model"] .model-level')?.textContent ?? "";
         return {
           count: shown.length > 0 && shown.every(node => node.level !== undefined),
           mirrorsProjection: shown.every(node => expected.has(node.id) && node.level === expected.get(node.id)),

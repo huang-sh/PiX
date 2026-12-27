@@ -2,7 +2,7 @@ import { DOMWrapper, flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { reactive, toRaw } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DropdownMenuItem as RekaItem } from "reka-ui";
+import { dom, ResizeObserverStub } from "./dom";
 import PromptComposer from "../../src/renderer/components/PromptComposer.vue";
 import { desktop } from "../../src/renderer/api";
 import { i18n } from "../../src/renderer/i18n";
@@ -31,11 +31,13 @@ const personas = [
 ];
 const disposers: Array<() => void> = [];
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
   setActivePinia(createPinia());
   i18n.global.locale.value = "en";
   vi.clearAllMocks();
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   for (const dispose of disposers.splice(0)) dispose();
   await flushPromises();
   document.body.innerHTML = "";
@@ -103,14 +105,15 @@ const values = (attribute: string) =>
 
 describe("composer action-menu existing behavior", () => {
   it("groups exact provider/id pairs in insertion order and emits the exact catalogue object once", async () => {
-    const { wrapper, onModel, onThinking, trace, state, before, onSubmit } = setup();
+    const { onModel, onThinking, trace, state, before, onSubmit } = setup();
     await act('button[data-composer-menu-trigger="model"]');
     expect(values("data-model-provider")).toEqual(["openai", "other"]);
-    expect(values("data-model-id")).toEqual([]);
+    expect(values("data-model-id")).toEqual(["same", "gamma"]);
+    expect(document.querySelector('[data-model-id="same"]')?.getAttribute("aria-pressed")).toBe("true");
     await act('[data-model-provider="other"]');
     expect(values("data-model-id")).toEqual(["same"]);
-    const item = wrapper.findAllComponents(RekaItem).find((item) => item.attributes("data-model-id") === "same");
-    expect(item).toBeDefined();
+    expect(document.querySelector('[data-model-id="same"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(trace).toEqual([]);
     await act('[data-model-id="same"]');
     expect(onModel.mock.calls).toEqual([[beta]]);
     expect(onThinking.mock.calls).toEqual([["off", false]]);
@@ -118,10 +121,206 @@ describe("composer action-menu existing behavior", () => {
       ["model", beta],
       ["thinking", "off", false],
     ]);
-    expect(item?.emitted("select")).toHaveLength(1);
     expect(state).toEqual(before);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(desktop.invoke).not.toHaveBeenCalled();
+  });
+
+  it("only changes the inline brand on confirmation, even for identical model IDs and labels", async () => {
+    const { wrapper } = setup();
+    const other = { ...alpha, provider: "anthropic" };
+    await wrapper.setProps({ models: [alpha, other] });
+    const button = wrapper.get('[data-composer-menu-trigger="model"]');
+    await provider("anthropic");
+    expect(button.get(".model-provider").attributes("title")).toBe("OpenAI");
+    await act('[data-model-id="same"]');
+    expect(button.get(".model-provider").attributes("title")).toBe("OpenAI");
+    await wrapper.setProps({ model: other });
+    expect(button.get(".model-provider").attributes("src")).toBe("provider-icons/claude.svg");
+    expect(button.get(".model-provider").attributes("aria-hidden")).toBe("true");
+    expect(button.text()).not.toContain("Anthropic");
+    expect(button.get(".model-label").text()).toBe("Alpha");
+    expect(button.get(".model-level").text()).toBe("high");
+    expect(button.find("svg").exists()).toBe(true);
+    await wrapper.setProps({ model: beta });
+    expect(button.get(".model-provider").text()).toBe("O");
+    expect(button.get(".model-level").text()).toBe("off");
+    await wrapper.setProps({ model: null });
+    expect(button.find(".model-provider").exists()).toBe(false);
+    expect(button.get(".model-label").text()).toBe("—");
+  });
+
+  it("keeps providers with a shared logo and model ID separately selectable", async () => {
+    const { wrapper, trace } = setup();
+    const codex = { ...alpha, provider: "openai-codex" };
+    await wrapper.setProps({ models: [alpha, codex] });
+    await act('[data-composer-menu-trigger="model"]');
+    expect(values("data-model-provider")).toEqual(["openai", "openai-codex"]);
+    for (const [provider, name] of [
+      ["openai", "OpenAI"],
+      ["openai-codex", "OpenAI Codex"],
+    ]) {
+      const button = dom(`[data-model-provider="${provider}"]`);
+      expect(button.attributes("aria-label")).toBe(name);
+      expect(button.attributes("title")).toBe(name);
+      expect(button.text()).toBe("");
+      expect(button.get('[aria-hidden="true"]').attributes("style")).toContain("provider-icons/openai.svg");
+    }
+    await act('[data-model-provider="openai-codex"]');
+    expect(dom('[data-model-id="same"]').attributes("aria-pressed")).toBe("false");
+    expect(trace).toEqual([]);
+    await act('[data-model-id="same"]');
+    expect(trace).toEqual([["model", codex]]);
+  });
+
+  it("uses local brand assets for exact provider IDs, never model names, prefixes or agent IDs", async () => {
+    const { wrapper, trace } = setup();
+    const ids = [
+      "anthropic",
+      "google",
+      "deepseek",
+      "github-copilot",
+      "xai",
+      "zai",
+      "openrouter",
+      "openai-lab",
+      "codex",
+      "grok",
+    ];
+    await wrapper.setProps({ models: ids.map((provider) => ({ provider, id: "gpt-5.4", name: "GPT-5.4" })) });
+    await act('[data-composer-menu-trigger="model"]');
+    for (const [id, file] of [
+      ["anthropic", "claude"],
+      ["google", "gemini-color"],
+      ["deepseek", "deepseek-color"],
+    ]) {
+      expect(dom(`[data-model-provider="${id}"]`).get("img").attributes("src")).toBe(`provider-icons/${file}.svg`);
+    }
+    for (const [id, file] of [
+      ["github-copilot", "copilot"],
+      ["xai", "grok"],
+      ["zai", "zai"],
+      ["openrouter", "openrouter"],
+    ]) {
+      expect(dom(`[data-model-provider="${id}"]`).get("span").attributes("style")).toContain(
+        `provider-icons/${file}.svg`,
+      );
+    }
+    for (const id of ["openai-lab", "codex", "grok"]) {
+      const button = dom(`[data-model-provider="${id}"]`);
+      expect(button.text()).toBe(id.charAt(0).toUpperCase());
+      expect(button.attributes("title")).toBe(button.attributes("aria-label"));
+      expect(button.attributes("aria-label")?.toLowerCase()).toBe(id);
+      expect(button.find("img, [style]").exists()).toBe(false);
+    }
+    expect(trace).toEqual([]);
+  });
+
+  it("searches across providers without committing and resets browsing on reopen", async () => {
+    const { wrapper, trace, onSubmit } = setup();
+    const trigger = 'button[data-composer-menu-trigger="model"]';
+    expect(
+      wrapper
+        .get(trigger)
+        .findAll(".model-label, .model-level")
+        .map((span) => span.text()),
+    ).toEqual(["Alpha", "high"]);
+    expect(wrapper.get(trigger).text()).not.toContain("OpenAI");
+    expect(wrapper.get(trigger).get(".model-provider").attributes("style")).toContain("provider-icons/openai.svg");
+    expect(wrapper.get(trigger).attributes("aria-description")).toBe("OpenAI");
+    expect(wrapper.find('[data-composer-menu-trigger="thinking"]').exists()).toBe(false);
+    await act(trigger, "ArrowDown");
+    const search = dom('input[type="search"]');
+    await search.setValue("no match");
+    expect(values("data-model-id")).toEqual([]);
+    expect(document.querySelector('[role="status"]')?.textContent).toContain("No matching");
+    await search.setValue(" BeTa ");
+    expect(values("data-model-provider")).toEqual(["other"]);
+    expect(wrapper.get(trigger).get(".model-provider").attributes("style")).toContain("provider-icons/openai.svg");
+    expect(wrapper.get(trigger).get(".model-label").text()).toBe("Alpha");
+    expect(trace).toEqual([]);
+    await search.trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement?.getAttribute("data-model-id")).toBe("same");
+    await act('[data-model-id="same"]', "Escape");
+    await act(trigger);
+    expect(document.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe("");
+    expect(values("data-model-id")).toEqual(["same", "gamma"]);
+    await dom('input[type="search"]').setValue("gamma");
+    await act('input[type="search"]', "Enter");
+    expect(trace).toEqual([
+      ["model", gamma],
+      ["thinking", "low", false],
+    ]);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current match active for scrolling, Enter and ArrowDown in a broad search", async () => {
+    const { wrapper, trace } = setup();
+    const first = { ...beta, provider: "openai", id: "gpt-4.1", name: "GPT-4.1" };
+    const mini = { ...alpha, id: "gpt-5.4-mini", name: "GPT-5.4 mini" };
+    await wrapper.setProps({ model: mini, models: [first, mini] });
+    await act('[data-composer-menu-trigger="model"]');
+    const row = dom('[data-model-id="gpt-5.4-mini"]').element;
+    const scroll = vi.spyOn(row, "scrollIntoView");
+    const search = dom('input[type="search"]');
+    await search.setValue("GPT");
+    expect(scroll).toHaveBeenCalled();
+    expect(document.querySelector("[data-model-id][data-active]")).toBe(row);
+    await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([["model", mini]]);
+    await search.trigger("keydown", { key: "ArrowDown" });
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("reveals a scrolled-away search target before allowing Enter to commit it", async () => {
+    const { trace } = setup();
+    await act('[data-composer-menu-trigger="model"]');
+    const search = dom('input[type="search"]');
+    await search.setValue("gamma");
+    const row = dom('[data-model-id="gamma"]').element;
+    const scroll = vi.spyOn(row, "scrollIntoView");
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValueOnce(new DOMRect(0, -100, 150, 30));
+    await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([]);
+    expect(scroll).toHaveBeenCalled();
+    expect(row.hasAttribute("data-active")).toBe(true);
+    expect(row.getAttribute("aria-pressed")).toBe("false");
+    await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([
+      ["model", gamma],
+      ["thinking", "low", false],
+    ]);
+  });
+
+  it.each(["click", "Enter"])("follows a cross-provider %s pick when search clears", async (action) => {
+    const { wrapper, trace } = setup();
+    await provider("other");
+    const search = dom('input[type="search"]');
+    await search.setValue("gamma");
+    if (action === "click") await act('[data-model-id="gamma"]');
+    else await search.trigger("keydown", { key: "Enter" });
+    expect(trace).toEqual([
+      ["model", gamma],
+      ["thinking", "low", false],
+    ]);
+    await wrapper.setProps({ model: gamma, thinkingLevel: "low" });
+    await search.setValue("");
+    expect(dom('[data-model-provider="openai"]').attributes("aria-pressed")).toBe("true");
+    expect(dom('[data-model-id="gamma"]').attributes("aria-pressed")).toBe("true");
+    expect(dom('[data-model-id="gamma"]').find("svg").exists()).toBe(true);
+    expect(trace).toHaveLength(2);
+  });
+
+  it("follows the actual selection and disables a single level without writing preferences", async () => {
+    const { wrapper, trace } = setup();
+    await provider("other");
+    expect(values("data-thinking-level")).toEqual(["off", "low", "high"]);
+    await wrapper.setProps({ model: beta, thinkingLevel: "off" });
+    expect(values("data-thinking-level")).toEqual(["off"]);
+    expect(document.querySelector('[role="slider"]')?.getAttribute("aria-disabled")).toBe("true");
+    await act('[role="slider"]', "ArrowRight");
+    await act('[role="slider"]', "Enter");
+    expect(trace).toEqual([]);
   });
 
   it.each([
@@ -150,11 +349,10 @@ describe("composer action-menu existing behavior", () => {
 
   it("retains explicit thinking callbacks on every same-value reselect", async () => {
     const { onThinking, onModel } = setup();
-    for (let i = 0; i < 2; i++) {
-      await act('button[data-composer-menu-trigger="thinking"]');
-      expect(values("data-thinking-level")).toEqual(["off", "low", "high"]);
-      await act('[data-thinking-level="high"]');
-    }
+    await act('button[data-composer-menu-trigger="model"]');
+    expect(values("data-thinking-level")).toEqual(["off", "low", "high"]);
+    await act('[role="slider"]', "Enter");
+    await act('[role="slider"]', "Enter");
     expect(onThinking.mock.calls).toEqual([
       ["high", true],
       ["high", true],
@@ -164,8 +362,8 @@ describe("composer action-menu existing behavior", () => {
 
   it("does not suppress a refused or same-model pick or invent a clamp", async () => {
     const { onModel, onThinking, wrapper } = setup();
+    await provider("openai");
     for (let i = 0; i < 2; i++) {
-      await provider("openai");
       await act('[data-model-id="same"]');
     }
     expect(onModel.mock.calls).toEqual([[alpha], [alpha]]);
@@ -183,8 +381,8 @@ describe("composer action-menu existing behavior", () => {
     await act('[data-model-id="same"]');
     await wrapper.setProps({ models: [{ ...alpha, name: "New catalogue label", thinkingLevels: ["off"] }] });
     expect(wrapper.get('button[data-composer-menu-trigger="model"]').text()).toContain("Alpha");
-    await act('button[data-composer-menu-trigger="thinking"]');
     expect(values("data-thinking-level")).toEqual(["off"]);
+    expect(wrapper.get('[data-composer-menu-trigger="model"]').text()).toContain("off");
   });
 
   it("updates open options from props without selecting anything", async () => {
@@ -198,7 +396,7 @@ describe("composer action-menu existing behavior", () => {
     expect(trace).toEqual([]);
   });
 
-  it.each(["not-runnable", "busy", "queueing"])("disables all three original triggers while %s", async (mode) => {
+  it.each(["not-runnable", "busy", "queueing"])("disables both triggers while %s", async (mode) => {
     const { wrapper, state, trace } = setup();
     if (mode === "not-runnable") await wrapper.setProps({ runnable: false });
     if (mode === "busy") {
@@ -206,11 +404,11 @@ describe("composer action-menu existing behavior", () => {
       await flushPromises();
     }
     if (mode === "queueing") await wrapper.setProps({ running: true, onQueue: async () => false });
-    for (const label of ["model", "thinking", "persona"]) {
+    for (const label of ["model", "persona"]) {
       expect(wrapper.get(`button[data-composer-menu-trigger="${label}"]`).attributes("disabled")).toBeDefined();
       await act(`button[data-composer-menu-trigger="${label}"]`);
     }
-    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector("[data-composer-menu-content]")).toBeNull();
     expect(trace).toEqual([]);
   });
 
@@ -218,11 +416,11 @@ describe("composer action-menu existing behavior", () => {
     const { wrapper, state } = setup();
     state.readingImages = true;
     await wrapper.setProps({ running: true });
-    for (const label of ["model", "thinking", "persona"])
+    for (const label of ["model", "persona"])
       expect(wrapper.get(`button[data-composer-menu-trigger="${label}"]`).attributes("disabled")).toBeUndefined();
     await wrapper.setProps({ model: null, models: [] });
-    expect(wrapper.get('button[data-composer-menu-trigger="model"]').attributes("disabled")).toBeDefined();
-    await act('button[data-composer-menu-trigger="thinking"]');
+    await act('button[data-composer-menu-trigger="model"]');
+    expect(values("data-model-provider")).toEqual([]);
     expect(values("data-thinking-level")).toEqual(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
   });
 
@@ -318,16 +516,16 @@ describe("composer action-menu existing behavior", () => {
   it("updates the accessible menu names when the draft language changes", async () => {
     const { wrapper } = setup();
     const names = () =>
-      ["model", "thinking", "persona"].map((menu) =>
+      ["model", "persona"].map((menu) =>
         wrapper.get(`[data-composer-menu-trigger="${menu}"]`).attributes("aria-label"),
       );
-    expect(names()).toEqual(["Draft model", "Draft thinking level", "Draft persona"]);
+    expect(names()).toEqual(["Draft model: Alpha, Draft thinking level: high", "Draft persona"]);
     i18n.global.locale.value = "zh-CN";
     await flushPromises();
-    expect(names()).toEqual(["草稿模型", "草稿思考级别", "草稿人设"]);
+    expect(names()).toEqual(["草稿模型: Alpha, 草稿思考级别: high", "草稿人设"]);
   });
 
-  it.each(["model", "thinking", "persona"])(
+  it.each(["model", "persona"])(
     "keeps nonmodal locks clear, returns Escape focus to the same %s trigger and removes portals on owner unmount",
     async (label) => {
       const { wrapper } = setup();
@@ -337,7 +535,8 @@ describe("composer action-menu existing behavior", () => {
       await act(`button[data-composer-menu-trigger="${label}"]`);
       expect(document.body.style.pointerEvents).not.toBe("none");
       expect(document.body.style.overflow).not.toBe("hidden");
-      const menu = document.querySelector('[role="menu"]');
+      const selector = `[data-composer-menu-content="${label}"]`;
+      const menu = document.querySelector(selector);
       if (!(menu instanceof HTMLElement)) throw new Error("Required menu missing");
       await new DOMWrapper(menu).trigger("keydown", { key: "Escape" });
       await flushPromises();
@@ -345,7 +544,7 @@ describe("composer action-menu existing behavior", () => {
       await act(`button[data-composer-menu-trigger="${label}"]`);
       wrapper.unmount();
       await flushPromises();
-      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(document.querySelector(selector)).toBeNull();
       expect(document.body.style.pointerEvents).not.toBe("none");
     },
   );

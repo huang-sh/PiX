@@ -495,4 +495,49 @@ describe("canvas layout persistence (Plan B)", () => {
     expect(disk.get(diskKey("local:/proj", "/proj/beta.jsonl"))?.viewports?.canvas).toEqual(betaVp);
     first.wrapper.unmount();
   });
+
+  it("ignores a stale layout load from session A when switching to session B mid-open", async () => {
+    disk.set(diskKey("local:/proj", "/proj/alpha.jsonl"), {
+      version: 1,
+      focusedNode: "turn:alpha-a",
+      nodes: { "turn:alpha-a": { x: 400, y: 200 } },
+    });
+    disk.set(diskKey("local:/proj", "/proj/beta.jsonl"), {
+      version: 1,
+      focusedNode: "turn:beta-a",
+      nodes: { "turn:beta-a": { x: 600, y: 300 } },
+    });
+
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const session = useSessionStore();
+    session.activeProjectId = "local:/proj";
+
+    let releaseAlphaLayout!: () => void;
+    const baseImpl = vi.mocked(window.pix!.invoke).getMockImplementation()!;
+    vi.mocked(window.pix!.invoke).mockImplementation(async (route: string, input?: any) => {
+      if (route === "graphLayout.get" && input?.sessionPath === "/proj/alpha.jsonl") {
+        await new Promise<void>((resolve) => {
+          releaseAlphaLayout = resolve;
+        });
+      }
+      return baseImpl(route as any, input);
+    });
+
+    const openAlpha = session.open("/proj/alpha.jsonl");
+    await flushPromises();
+    expect(typeof releaseAlphaLayout).toBe("function");
+
+    // Switch to session B before session A's layout finishes loading.
+    await session.open("/proj/beta.jsonl");
+    expect(session.current?.session.path).toBe("/proj/beta.jsonl");
+    expect(session.focusedNode).toBe("turn:beta-a");
+
+    // Now session A's stale layout load resolves: it must not overwrite B's snapshot or focus.
+    releaseAlphaLayout();
+    await openAlpha;
+    await flushPromises();
+    expect(session.current?.session.path).toBe("/proj/beta.jsonl");
+    expect(session.focusedNode).toBe("turn:beta-a");
+  });
 });

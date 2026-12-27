@@ -96,7 +96,8 @@ test("Canvas workers bootstrap execution instructions without loading the orches
   const worker = readFileSync(join(root, "worker.md"), "utf8");
   const role = readFileSync(join(root, "agents/poteto-agent.md"), "utf8");
   const examples = [...entry.matchAll(/^```json\n([\s\S]*?)\n```/gm)].map((match) => JSON.parse(match[1]!));
-  const rootBrief = examples.find((example) => example.arguments.context).arguments.text;
+  const rootBrief = examples.find((example) => example.arguments.canvasId && example.arguments.nodeId === null)
+    .arguments.text;
   assert.match(rootBrief, /worker\.md/);
   assert.doesNotMatch(rootBrief, /SKILL\.md|entry instructions/);
   assert.doesNotMatch(entry, /Bootstrap worker\.md and this entry|load worker\.md and this entry in full/);
@@ -110,9 +111,9 @@ test("Canvas workers bootstrap execution instructions without loading the orches
 test("documented delegation examples validate against the actual Canvas schema", () => {
   const entry = readFileSync(join(root, "SKILL.md"), "utf8");
   const examples = [...entry.matchAll(/^```json\n([\s\S]*?)\n```/gm)].map((match) => JSON.parse(match[1]!));
-  assert.ok(examples.some((example) => example.arguments.context));
-  assert.ok(examples.some((example) => example.arguments.taskId && example.arguments.branch));
-  const verification = examples.find((example) => example.arguments.taskId && example.arguments.branch);
+  assert.ok(examples.some((example) => example.arguments.canvasId && example.arguments.nodeId === null));
+  assert.ok(examples.some((example) => example.arguments.nodeId && example.arguments.branch));
+  const verification = examples.find((example) => example.arguments.nodeId && example.arguments.branch);
   assert.match(verification.arguments.text, /principle-prove-it-works\/SKILL\.md/);
   for (const example of examples) {
     const tool = CANVAS_TOOLS.find((tool) => tool.name === example.name);
@@ -127,7 +128,8 @@ test("documented delegation examples validate against the actual Canvas schema",
         id: "old-cursor-field",
         name: delegate.name,
         arguments: {
-          taskId: "existing-task",
+          canvasId: "c",
+          nodeId: "turn:existing",
           text: "Review comments",
           acceptance: "Report findings",
           subagent_type: "comment-sicko",

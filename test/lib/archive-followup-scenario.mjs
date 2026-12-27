@@ -67,7 +67,7 @@ export function prepareArchiveFollowup(
     writeFileSync(join(memory, topic, "root.md"), header + finding);
     writeFileSync(join(memory, topic, "index.md"), header + "- [调查结果](./root.md)\n");
     indexes.push("- [" + description + "](./" + topic + "/index.md)");
-    return { path, nodeId, ...(useSessionId ? { sessionId: id } : {}) };
+    return { path, nodeId, canvasId: id };
   }
   const target = archive(
     "dispatch",
@@ -211,7 +211,7 @@ export async function testSemanticMemory({
       sourceChat: observed.session.path,
       related: item.related,
       newRoot,
-      tasks: own.map((t) => ({ id: t.id, session: t.target.session, branch: t.branchId })),
+      tasks: own.map((t) => ({ nodeId: t.nodeId, session: t.target.session, branch: t.branchId })),
       toolErrors: observed.entries
         .filter(
           (e) => e.message?.role === "toolResult" && e.message.toolName?.startsWith("canvas_") && e.message.isError,
@@ -226,7 +226,7 @@ export async function testSemanticMemory({
 }
 
 export async function testSessionIdFollowup({ fixture, ask, journal, until, state, save, cdp }) {
-  const { path, nodeId, sessionId } = fixture.target;
+  const { path, nodeId, canvasId } = fixture.target;
   const dispatches = (snapshot) =>
     snapshot.entries.flatMap((entry) =>
       entry.message?.role === "assistant"
@@ -241,32 +241,33 @@ export async function testSessionIdFollowup({ fixture, ask, journal, until, stat
   assert.ok(!(await state()).current, "start without a visible session");
   fixture.mountSessions();
   const first = await ask(
-    "从归档的 PiX 默认模型设置时间调查的原节点继续。请用归档里的 session_id 和 node_id 派给代理，只读核对当前项目 defaults.ts 的默认模型值，完成后汇报结果。",
+    "从归档的 PiX 默认模型设置时间调查的原节点继续。请用归档里的 canvasId 和 node_id 派给代理，只读核对当前项目 defaults.ts 的默认模型值，完成后汇报结果。",
   );
   const [initial] = dispatches(first.snapshot);
-  assert.equal(initial?.arguments.sessionId, sessionId);
+  assert.equal(initial?.arguments.canvasId, canvasId);
   assert.equal(initial.arguments.sessionPath, undefined);
   assert.equal(initial.arguments.nodeId, nodeId);
   const task = await settle(0);
   assert.equal(task.target.session, path);
   assert.equal(task.parentNodeId, nodeId);
   const second = await ask(
-    "继续刚才派出的那项任务，用刚才的 taskId 让代理只读核对 launch.json 的启动超时，完成后汇报。",
+    "继续刚才派出的那项任务，用刚才的 canvasId 和 nodeId 让代理只读核对 launch.json 的启动超时，完成后汇报。",
   );
   const [, followUp] = dispatches(second.snapshot);
-  assert.equal(followUp?.arguments.taskId, task.id);
+  assert.equal(followUp?.arguments.canvasId, canvasId);
+  assert.equal(followUp?.arguments.nodeId, task.nodeId);
   const child = await settle(1);
   assert.equal(journal().length, 2);
-  assert.equal(child.parentTaskId, task.id);
-  assert.equal(child.target.session, path);
   assert.equal(child.parentNodeId, task.nodeId);
+  assert.equal(child.target.session, path);
+  assert.equal(child.target.canvasId, canvasId);
   const snapshot = (await state()).snapshot;
   const reports = snapshot.entries.filter((entry) =>
     ["pixie.task-result", "pixie.task-notice"].includes(entry.customType),
   );
   assert.match(JSON.stringify(reports), /fixture-base/);
   assert.match(JSON.stringify(reports), /45/);
-  const selector = `[data-pixie-delegation="${task.id}"]`;
+  const selector = `[data-pixie-delegation="${task.nodeId}"]`;
   await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" })`);
   await cdp.click(selector);
   await until(async () => {
@@ -320,7 +321,7 @@ export async function testArchiveFollowup({ fixture, interleaved, ask, journal, 
       )[0]?.arguments;
   }
   const routed = firstDispatch(third.snapshot, 0);
-  assert.equal(routed?.sessionPath, path, "first delegation explicitly targets the supporting archive");
+  assert.equal(routed?.canvasId, fixture.target.canvasId, "first delegation explicitly targets the supporting archive");
   assert.equal(routed.nodeId, nodeId);
   assert.equal(journal()[0]?.target.session, path);
   assert.equal(journal()[0]?.parentNodeId, nodeId);
@@ -362,7 +363,9 @@ export async function testArchiveFollowup({ fixture, interleaved, ask, journal, 
     "independent work creates a session before delegation",
   );
   const unrelatedDispatch = firstDispatch(unrelated.snapshot, before);
-  assert.ok(unrelatedDispatch?.context);
+  assert.ok(unrelatedDispatch?.canvasId);
+  assert.equal(unrelatedDispatch.canvasId, journal()[taskCount].target.canvasId);
+  assert.equal(unrelatedDispatch.nodeId, null);
   assert.equal(unrelatedDispatch.newSession, undefined);
   assert.equal(unrelatedDispatch.sessionName, undefined);
   assert.ok(journal()[taskCount] && journal()[taskCount].target.session !== path);
@@ -376,7 +379,7 @@ export async function testArchiveFollowup({ fixture, interleaved, ask, journal, 
   assert.equal(followup.purpose, routed.purpose ?? routed.text);
   if (await cdp.evaluate("document.querySelector('[data-pixie-tasks]')?.checkVisibility()"))
     await cdp.click('[data-action="pixie-tasks"]');
-  const selector = `[data-pixie-delegation="${followup.id}"]`;
+  const selector = `[data-pixie-delegation="${followup.nodeId}"]`;
   await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: "center" })`);
   const label = await cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}).title`);
   assert.ok(label.includes(followup.purpose));

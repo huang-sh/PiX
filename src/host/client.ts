@@ -243,11 +243,12 @@ export class HostClient {
     try {
       signal?.throwIfAborted();
       if (client.shutdownRequested) return client;
-      if (address.protocol !== LOCAL_HOST_PROTOCOL || address.version !== PIX_HOST_VERSION) {
-        const ErrorType =
-          address.protocol === LOCAL_HOST_PROTOCOL && isNewerVersion(PIX_HOST_VERSION, address.version)
-            ? OutdatedHost
-            : Error;
+      if (address.protocol !== LOCAL_HOST_PROTOCOL)
+        throw new Error(
+          `The running PiX host uses a different version of the local protocol (host: ${address.protocol}, client: ${LOCAL_HOST_PROTOCOL}). Wait for its tasks to finish, close other clients, run pix host stop, then retry.`,
+        );
+      if (address.version !== PIX_HOST_VERSION) {
+        const ErrorType = isNewerVersion(PIX_HOST_VERSION, address.version) ? OutdatedHost : Error;
         throw new ErrorType(
           "The running PiX host has a different version. Stop it after its tasks finish, then reconnect.",
         );
@@ -257,9 +258,12 @@ export class HostClient {
           "The running PiX host cannot migrate the previous desktop view. Finish its tasks using the previous client, then stop the host and reopen PiX.",
         );
       }
+      let attached: HostIdentity;
       try {
-        await client.request({
+        attached = await client.request<HostIdentity>({
           method: "attach",
+          protocol: LOCAL_HOST_PROTOCOL,
+          version: PIX_HOST_VERSION,
           cwd,
           platform: Boolean(platform),
           keepAwake: typeof platform?.setKeepAwake === "function",
@@ -282,6 +286,7 @@ export class HostClient {
         throw error;
       }
       signal?.throwIfAborted();
+      verifyIdentity(address, attached);
       return client;
     } catch (error) {
       if (signal?.aborted) abort();
@@ -351,10 +356,8 @@ export class HostClient {
 }
 
 const hostId = (address: HostAddress) => createHash("sha256").update(JSON.stringify(address)).digest("hex");
-interface HostStatus {
-  pid: number;
-  version: string;
-  protocol: number;
+type HostIdentity = Pick<HostAddress, "pid" | "protocol" | "version">;
+interface HostStatus extends HostIdentity {
   clients: number;
   running: string[];
   pending?: boolean;
@@ -369,14 +372,13 @@ interface HostStatus {
   terminalActivity?: boolean;
   remoteActivity?: boolean;
 }
+function verifyIdentity(address: HostAddress, identity: HostIdentity) {
+  if (identity?.pid !== address.pid || identity.version !== address.version || identity.protocol !== address.protocol)
+    throw new Error("The PiX host identity changed. Retry the connection before restarting it.");
+}
 async function verifiedStatus(client: HostClient) {
   const status = await client.request<HostStatus>({ method: "status" }, 5000);
-  if (
-    status?.pid !== client.address.pid ||
-    status.version !== client.address.version ||
-    status.protocol !== client.address.protocol
-  )
-    throw new Error("The PiX host identity changed. Retry the connection before restarting it.");
+  verifyIdentity(client.address, status);
   return status;
 }
 export async function inspectLocalHost() {

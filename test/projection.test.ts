@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   entryAnchorForNode,
+  modelForContinuation,
   needsPromptDisplayBoundary,
   projectSession,
   projectSessionGraph,
@@ -525,6 +526,71 @@ test("reads saved node footer usage without recalculating assistant usage", () =
   });
   assert.equal(projectSession(entries.slice(0, -3), "a1").nodes[0]?.footer?.contextUsage, undefined);
 });
+test("a providerless reply keeps its own identity without changing branch settings", () => {
+  const parent = { provider: "openai", id: "gpt-5.4-mini" };
+  const entries: RawSessionEntry[] = [
+    { type: "message", id: "u", parentId: null, timestamp: "1", message: { role: "user", content: "root" } },
+    {
+      type: "message",
+      id: "a",
+      parentId: "u",
+      timestamp: "2",
+      message: { role: "assistant", provider: parent.provider, model: parent.id },
+    },
+    { type: "message", id: "child", parentId: "a", timestamp: "3", message: { role: "user", content: "next" } },
+    {
+      type: "message",
+      id: "reply",
+      parentId: "child",
+      timestamp: "4",
+      message: { role: "assistant", model: "other-model" },
+    },
+    {
+      type: "custom",
+      customType: "pix.node-footer",
+      id: "footer",
+      parentId: "reply",
+      timestamp: "5",
+      data: { model: { id: "other-model", name: "Other Model" }, thinkingLevel: "high" },
+    },
+    { type: "message", id: "next", parentId: "footer", timestamp: "6", message: { role: "user", content: "continue" } },
+    { type: "message", id: "fork", parentId: "a", timestamp: "7", message: { role: "user", content: "sibling" } },
+  ];
+  const original = structuredClone(entries);
+  const nodes = projectSession(entries, "next").nodes;
+  assert.deepEqual(nodes[1]?.footer?.model, { provider: "", id: "other-model", name: "Other Model" });
+  assert.equal(nodes[1]?.footer?.thinkingLevel, "high");
+  assert.deepEqual(modelForContinuation(nodes[1]?.footer), parent);
+  for (const index of [0, 2, 3]) assert.deepEqual(nodes[index]?.footer?.model, parent);
+  assert.deepEqual(projectSessionGraph(entries).nodes, nodes);
+  assert.deepEqual(projectSession(entries.slice(0, 4), "reply").nodes[1]?.footer?.model, {
+    provider: "",
+    id: "other-model",
+  });
+  assert.deepEqual(entries, original);
+});
+
+test("a saved model without a provider survives even without an assistant model", () => {
+  const entries: RawSessionEntry[] = [
+    { type: "message", id: "u", parentId: null, timestamp: "1", message: { role: "user", content: "root" } },
+    {
+      type: "custom",
+      customType: "pix.node-footer",
+      id: "footer",
+      parentId: "u",
+      timestamp: "2",
+      data: { model: { id: "model-id", name: "Saved label" }, thinkingLevel: "high" },
+    },
+  ];
+  const footer = projectSession(entries, "footer").nodes[0]?.footer;
+  assert.deepEqual(footer?.model, { provider: "", id: "model-id", name: "Saved label" });
+  assert.equal(modelForContinuation(footer), undefined);
+  entries[1]!.data = { model: { name: "Name only" } };
+  const named = projectSession(entries, "footer").nodes[0]?.footer;
+  assert.equal(named?.model?.name, "Name only");
+  assert.equal(modelForContinuation(named), undefined);
+});
+
 test("turns inherit effective settings while streaming, before the footer entry lands", () => {
   const entries: RawSessionEntry[] = [
     { type: "model_change", id: "m1", parentId: null, timestamp: "1", provider: "zai", modelId: "glm-5.3" },

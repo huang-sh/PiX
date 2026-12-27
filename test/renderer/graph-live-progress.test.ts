@@ -66,6 +66,7 @@ it("keeps the selected model and submission time visible while a new run compact
   const model = { provider: "openai", id: "new", name: "New model", reasoning: true };
   const timestamp = new Date().toISOString();
   const { pinia, session, wrapper, graph } = setup(current);
+  session.models = [{ ...model, name: "Renamed in catalogue" }];
   let finish!: (value: SessionSnapshot) => void;
   const response = new Promise<SessionSnapshot>((resolve) => {
     finish = resolve;
@@ -109,7 +110,8 @@ it("keeps the selected model and submission time visible while a new run compact
     });
     chat = mount(BranchContextPanel, { global: { plugins: [pinia, i18n], stubs: { VueFlow: true, Handle: true } } });
     expect(card.get("[data-slot=badge][aria-description]").text()).toContain("architect · Foundational Thinking");
-    expect(card.get(".node-model-value").text()).toContain("New model");
+    expect(card.get(".node-model-value").text()).toBe("New model");
+    expect(card.get(".model-provider").attributes("style")).toContain("provider-icons/openai.svg");
     expect(card.get(".node-thinking-value").text()).toContain("high");
     expect(card.get("time").text()).not.toContain("NaN");
     expect(card.get(".node-running").text()).toBe("Compacting context…");
@@ -126,6 +128,36 @@ it("keeps the selected model and submission time visible while a new run compact
     await send;
     card?.unmount();
     chat?.unmount();
+    wrapper.unmount();
+  }
+});
+
+it("does not label an unreported run with the parent or session model", async () => {
+  const current = snapshot(true);
+  current.runtime.model = { provider: "openai", id: "default" };
+  current.projection.nodes[0]!.footer = { model: { provider: "anthropic", id: "parent" }, thinkingLevel: "high" };
+  current.graph!.runs = [
+    {
+      branchId: "main",
+      runId: "run",
+      nodeId: null,
+      status: "running",
+      pending: { text: "next", parentNodeId: "turn:user" },
+    },
+  ];
+  const { pinia, wrapper, graph } = setup(current);
+  await nextTick();
+  const pending = graph.nodes.find((node: { id: string }) => node.id === "pending:run");
+  const card = mount(PromptNode, {
+    props: { id: pending.id, data: pending.data },
+    global: { plugins: [pinia, i18n], stubs: { Handle: true } },
+  });
+  try {
+    expect(card.find(".model-provider").exists()).toBe(false);
+    expect(card.get(".node-model-value").text()).toBe("—");
+    expect(card.get(".node-thinking-value").text()).toBe("—");
+  } finally {
+    card.unmount();
     wrapper.unmount();
   }
 });

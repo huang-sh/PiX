@@ -282,8 +282,8 @@ export function entrySearchText(e: RawSessionEntry, prompts?: Map<string, string
   const name = tool(e);
   return name ? `${value}\n${name}` : value;
 }
-function modelState(current: NodeFooterState["model"], provider: string, id: string) {
-  return current?.provider === provider && current.id === id ? current : { provider, id };
+export function modelForContinuation(footer?: NodeFooterState) {
+  return footer?.model?.provider ? footer.model : footer?.inheritedModel;
 }
 // Effective settings at a position in the tree: the runtime resolves model/thinking
 // from the last change entries on the root chain, so turns must inherit the same
@@ -294,24 +294,26 @@ interface SettingsState {
   thinkingLevel: string;
 }
 function applySettingEntry(entry: RawSessionEntry, state: SettingsState) {
-  const message = msg(entry);
-  if (entry.type === "model_change") {
-    const provider = typeof entry.provider === "string" ? entry.provider : "";
-    const id = typeof entry.modelId === "string" ? entry.modelId : "";
-    if (provider && id) state.model = modelState(state.model, provider, id);
-  } else if (entry.type === "thinking_level_change" && typeof entry.thinkingLevel === "string") {
+  if (entry.type === "thinking_level_change" && typeof entry.thinkingLevel === "string") {
     state.thinkingLevel = entry.thinkingLevel;
-  } else if (entry.type === "message" && message?.role === "assistant") {
-    const provider = typeof message.provider === "string" ? message.provider : "";
-    const id = typeof message.model === "string" ? message.model : "";
-    if (provider && id) state.model = modelState(state.model, provider, id);
+    return;
   }
+  const message = entry.type === "message" ? msg(entry) : undefined;
+  const assistant = message?.role === "assistant" ? message : undefined;
+  if (!assistant && entry.type !== "model_change") return;
+  const id = assistant ? assistant.model : entry.modelId;
+  if (typeof id !== "string" || !id) return;
+  const provider = (assistant ?? entry).provider;
+  if (typeof provider !== "string" || !provider.trim()) return assistant ? { provider: "", id } : undefined;
+  if (state.model?.provider !== provider || state.model.id !== id) state.model = { provider, id };
+  return state.model;
 }
 function footerState(path: RawSessionEntry[], inherited?: SettingsState): NodeFooterState | undefined {
   const state: SettingsState = {
     model: inherited?.model ?? null,
     thinkingLevel: inherited?.thinkingLevel ?? "off",
   };
+  let model = state.model;
   let contextUsage: NodeFooterState["contextUsage"];
   let saved = false;
   for (const entry of path) {
@@ -326,15 +328,29 @@ function footerState(path: RawSessionEntry[], inherited?: SettingsState): NodeFo
           percent: typeof usage.percent === "number" ? usage.percent : null,
         };
       }
-      if (savedModel && typeof savedModel.provider === "string" && typeof savedModel.id === "string")
-        state.model = savedModel as unknown as NonNullable<NodeFooterState["model"]>;
+      if (savedModel) {
+        const id = typeof savedModel.id === "string" ? savedModel.id : "";
+        const name = typeof savedModel.name === "string" ? savedModel.name : "";
+        if (typeof savedModel.provider !== "string" || !savedModel.provider.trim()) {
+          if (id || name) model = { provider: "", id, ...(name ? { name } : {}) };
+        } else if (id) {
+          model = savedModel as unknown as NonNullable<NodeFooterState["model"]>;
+          state.model = model;
+        }
+      }
       if (typeof data?.thinkingLevel === "string") state.thinkingLevel = data.thinkingLevel;
       saved = true;
     } else if (!saved) {
-      applySettingEntry(entry, state);
+      model = applySettingEntry(entry, state) ?? model;
     }
   }
-  return saved || state.model ? { contextUsage, model: state.model, thinkingLevel: state.thinkingLevel } : undefined;
+  if (!saved && !model) return;
+  return {
+    contextUsage,
+    model,
+    thinkingLevel: state.thinkingLevel,
+    ...(!model?.provider && state.model ? { inheritedModel: state.model } : {}),
+  };
 }
 const clip = (s: string, n: number) => {
   const c = s.replace(/\s+/g, " ").trim();

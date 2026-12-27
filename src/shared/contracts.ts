@@ -292,6 +292,7 @@ function fileSourceInput(v: Payload): FileSourceInput {
   return { source: { session: str(source.session, "session"), entryId: str(source.entryId, "entryId") } };
 }
 const pathInput = (v: Payload) => ({ path: str(v.path, "path") });
+const canvasIdentity = (v: Payload) => (v.canvasId === undefined ? {} : { canvasId: str(v.canvasId, "canvasId") });
 const idInput = (v: Payload) => ({ id: str(v.id, "id") });
 
 function brokerCost(value: unknown): BrokerModel["cost"] {
@@ -752,12 +753,13 @@ export const desktopRoutes = {
   "remote.openProject": route<{ path: string }, BootstrapData>()("desktop", "app", pathInput),
   "remote.revoke": route<{ id: string }, { revoked: string[] }>()("desktop", "app", idInput),
   "session.branchWindow": remoteRoute<
-    { session: string; leafId?: string; limit: number; bytes: number; cold?: true },
+    { session: string; leafId?: string; limit: number; bytes: number; cold?: true; canvasId?: string },
     SessionHistoryWindow
   >()("forward", "app", (v) => {
     const leafId = str(v.leafId, "leafId", true);
     return {
       session: str(v.session, "session"),
+      ...canvasIdentity(v),
       leafId,
       limit: integer(v.limit, "limit", 1, 500),
       bytes: integer(v.bytes, "bytes", 4 << 20, 64 << 20),
@@ -793,20 +795,29 @@ export const desktopRoutes = {
     (v) => ({ ...(v.path !== undefined ? { path: str(v.path, "path") } : {}) }),
   ),
   "session.list": remoteRoute<undefined, SessionSummary[]>()("forward", "project", empty),
-  "session.open": remoteRoute<{ path: string; projectOnly?: boolean }, SessionSnapshot>()(
+  "session.open": remoteRoute<{ path: string; projectOnly?: boolean; canvasId?: string }, SessionSnapshot>()(
     "forward",
     "project",
-    (v) => ({ path: str(v.path, "path"), ...(v.projectOnly === true ? { projectOnly: true } : {}) }),
-  ),
-  "session.prepare": remoteRoute<{ path: string }, { path: string }>()("forward", "localProject", pathInput),
-  "session.requestStatus": remoteRoute<{ session: string; requestId: string }, GraphRequestStatus | undefined>()(
-    "forward",
-    "localProject",
     (v) => ({
-      session: str(v.session, "session"),
-      requestId: str(v.requestId, "requestId"),
+      path: str(v.path, "path"),
+      ...(v.projectOnly === true ? { projectOnly: true } : {}),
+      ...canvasIdentity(v),
     }),
   ),
+  "session.prepare": remoteRoute<{ path: string; canvasId?: string }, { path: string }>()(
+    "forward",
+    "localProject",
+    (v) => ({ ...pathInput(v), ...canvasIdentity(v) }),
+  ),
+  "session.requestStatus": remoteRoute<
+    { session: string; requestId: string; canvasId?: string; waitForNode?: boolean },
+    GraphRequestStatus | undefined
+  >()("forward", "localProject", (v) => ({
+    session: str(v.session, "session"),
+    ...canvasIdentity(v),
+    requestId: str(v.requestId, "requestId"),
+    ...(v.waitForNode === true ? { waitForNode: true } : {}),
+  })),
   "session.prompts": remoteRoute<{ session: string }, { prompts: string[] }>()("forward", "app", (v) => ({
     session: str(v.session, "session"),
   })),
@@ -818,10 +829,13 @@ export const desktopRoutes = {
     session: str(v.session, "session"),
     query: str(v.query, "query"),
   })),
-  "session.snapshot": remoteRoute<{ nodeId?: string } | undefined, SessionSnapshot | undefined>()(
+  "session.snapshot": remoteRoute<{ nodeId?: string; cold?: boolean } | undefined, SessionSnapshot | undefined>()(
     "forward",
     "app",
-    (v) => ({ ...(v.nodeId === undefined ? {} : { nodeId: str(v.nodeId, "nodeId") }) }),
+    (v) => ({
+      ...(v.nodeId === undefined ? {} : { nodeId: str(v.nodeId, "nodeId") }),
+      ...(v.cold === true ? { cold: true } : {}),
+    }),
   ),
   "session.stop": remoteRoute<{ path: string; projectId?: string }, { stopped: boolean }>()("host", "app", (v) => ({
     path: str(v.path, "path"),

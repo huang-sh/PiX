@@ -138,7 +138,7 @@ export async function forwardRemoteRoute(
   ) {
     view.graphLayouts.delete(projectId(project), String(v.path));
   }
-  if (view.pool.slot(projectId(project)) !== slot) return result;
+  if (view.pool.slot(projectId(project)) !== slot || (route === "session.snapshot" && v.cold)) return result;
   if (route === "session.list" && Array.isArray(result)) view.rememberProject(result as SessionSummary[], project);
   else if (
     result &&

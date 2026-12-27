@@ -78,11 +78,11 @@ export interface ProjectGroup extends ProjectHistory {
   /** True when the user archived this project out of the navigator. */
   archived?: boolean;
 }
+export function projectHost({ remote }: ProjectInfo) {
+  return remote ? `${remote.kind}:${remote.kind === "ssh" ? remote.host : remote.distro}` : "local";
+}
 export function projectId(project: ProjectInfo) {
-  const remote = project.remote;
-  return remote
-    ? `${remote.kind}:${remote.kind === "ssh" ? remote.host : remote.distro}:${project.path}`
-    : `local:${project.path}`;
+  return `${projectHost(project)}:${project.path}`;
 }
 export interface WslDistribution {
   name: string;
@@ -110,11 +110,12 @@ export interface SessionSummary {
   pinned?: boolean;
   archived?: boolean;
 }
-/** What a list shows of one conversation's delegations: failed, interrupted and unconfirmed ones need a look. */
+/** What a list shows of one conversation's delegations. */
 export interface PixieTaskCounts {
   total: number;
   /** Queued or executing. */
   running: number;
+  /** Failed, interrupted or unconfirmed delegations since the most recent success. */
   attention: number;
 }
 export interface RawSessionEntry {
@@ -175,6 +176,7 @@ export interface ContextUsageSnapshot {
 export interface NodeFooterState {
   contextUsage?: ContextUsageSnapshot;
   model: RuntimeModel | null;
+  inheritedModel?: RuntimeModel;
   thinkingLevel: string;
 }
 export interface GraphNode {
@@ -222,19 +224,19 @@ export interface GraphEdge {
   source: string;
   target: string;
 }
-export interface DelegationDestination {
-  taskId: string;
+export interface CanvasTarget {
+  canvasId: string;
+  nodeId: string;
+}
+export interface DelegationDestination extends CanvasTarget {
   projectId: string;
   sessionPath: string;
-  nodeId?: string;
   purpose: string;
 }
-export interface PixieTaskRow {
-  id: string;
+export interface PixieTaskRow extends Partial<CanvasTarget> {
   state: "submitting" | "running" | "settled" | "interrupted" | "uncertain" | "cancelled";
   revision: number;
-  parentTaskId?: string;
-  nodeId?: string;
+  parentNodeId?: string | null;
   error?: string;
   notification?: "pending" | "delivering" | "delivered";
   purpose: string;
@@ -356,6 +358,8 @@ export interface SessionHistoryWindow {
   epoch?: string;
 }
 
+export type GraphRequestOrigin = "direct" | "delegation";
+
 export interface SessionSnapshot {
   toolWarning?: string;
   session: SessionSummary;
@@ -374,6 +378,7 @@ export interface SessionSnapshot {
       branchId: string;
       runId: string;
       requestId?: string;
+      requestOrigin?: GraphRequestOrigin;
       nodeId: string | null;
       /** The original request's turn, independent of the moving branch tip. */
       requestNodeId?: string | null;
@@ -708,7 +713,11 @@ interface DesktopEventPayloads {
     | { type: "delegation"; payload: { conversationId: string; destination: DelegationDestination } }
     | { type: "tasksChanged"; payload: { conversationId: string } }
     | { type: "sessionsChanged"; payload: { conversationId: string } };
-  "canvas.request": { id: string; command: import("./pixie-tools.js").CanvasCommand };
+  "canvas.request": {
+    id: string;
+    scope?: import("./pixie-tools.js").CanvasScope;
+    command: import("./pixie-tools.js").CanvasCommand;
+  };
   shell: { id: string; chunk: string };
   terminal: TerminalEvent;
   sessions: import("./session-updates.js").SessionUpdate & {

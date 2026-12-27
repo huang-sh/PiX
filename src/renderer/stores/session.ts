@@ -397,14 +397,20 @@ export const useSessionStore = defineStore("session", {
     fetchSnapshot() {
       return desktop.invoke("session.snapshot");
     },
-    async open(path: string, request?: number, projectOnly = false) {
+    async open(path: string, request?: number, projectOnly = false, canvasId?: string) {
       request ??= ++this.viewRequest;
       if (request !== this.viewRequest) return;
       this.creation = undefined;
       this.loading = true;
       try {
-        const snapshot = await desktop.invoke("session.open", { path, ...(projectOnly ? { projectOnly: true } : {}) });
+        const snapshot = await desktop.invoke("session.open", {
+          path,
+          ...(projectOnly ? { projectOnly: true } : {}),
+          ...(canvasId ? { canvasId } : {}),
+        });
         if (request !== this.viewRequest) return;
+        if (canvasId && (snapshot.session.id !== canvasId || snapshot.session.path !== path))
+          throw new Error("Canvas identity changed while opening");
         const project = this.activeProjectId;
         const savedLayout = project
           ? await useLayoutStore()

@@ -355,10 +355,10 @@ export function createSessionRoutes(view: SessionView) {
     },
     "session.branchWindow": async (v) => {
       const leafId = v.leafId ?? null;
-      if (v.cold) {
+      if (v.cold || v.canvasId) {
         if (!view.project || !leafId)
           throw new Error("A project and branch leaf are required for a persisted history read");
-        return view.host.taskHistoryPage(view.project, v.session, leafId, v.limit);
+        return view.host.taskHistoryPage(view.project, v.session, leafId, v.limit, v.canvasId);
       }
       const entry =
         view.entryFor(v.session)?.entry ??
@@ -404,6 +404,11 @@ export function createSessionRoutes(view: SessionView) {
       });
     },
     "session.snapshot": async (v, _request, sessionPath) => {
+      if (v.cold) {
+        if (!view.project || !sessionPath)
+          throw new Error("A project and session are required for a persisted snapshot");
+        return view.host.canvasSnapshot(view.project, sessionPath, v.nodeId);
+      }
       const entry = sessionPath ? view.entryFor(sessionPath)?.entry : view.activeEntry();
       const current = entry?.runtime ? entry.runtime.snapshot(v.nodeId) : sessionPath ? undefined : view.current;
       if (current && !v.nodeId && (!sessionPath || (entry && view.registry.isActive(entry)))) {
@@ -418,17 +423,22 @@ export function createSessionRoutes(view: SessionView) {
     },
     "session.prepare": async (v) => {
       const project = view.project!;
-      const path = await projectSessionFile(view.files, v.path);
+      const path = await projectSessionFile(view.files, v.path, v.canvasId);
       if (view.project !== project) throw new Error("Project selection changed");
       await view.registry.openBackground(project, dirname(path), path);
       return { path };
     },
-    "session.requestStatus": async (v) => view.host.taskRequestStatus(view.project!, v.session, v.requestId),
+    "session.requestStatus": async (v) =>
+      view.host.taskRequestStatus(view.project!, v.session, v.requestId, v.canvasId, v.waitForNode),
     "session.open": async (v, request) => {
       const project = view.project!;
       const files = view.files;
-      const p = v.projectOnly ? await projectSessionFile(files, v.path) : files.managed(v.path);
+      const p =
+        v.projectOnly || v.canvasId ? await projectSessionFile(files, v.path, v.canvasId) : files.managed(v.path);
       if (request !== view.viewRequest) throw new Error("Project selection changed");
+      const runtime = view.registry.entry(p)?.runtime;
+      if (v.canvasId && runtime && runtime.snapshot().session.id !== v.canvasId)
+        throw new Error("Canvas session identity changed");
       const snapshot = await view.registry.open(project, dirname(p), p, (error) => {
         const warn = (message: string) => {
           if (request === view.viewRequest) view.emit({ type: "notice", payload: { level: "warning", message } });

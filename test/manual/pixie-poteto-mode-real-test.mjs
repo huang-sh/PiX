@@ -44,14 +44,14 @@ const save = (name, value) => writeFileSync(join(artifacts, name), JSON.stringif
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function workerEvidence(tasks) {
   return tasks.map((task) => {
-    if (!task.nodeId) return { taskId: task.id, branchId: task.branchId, error: task.error, entries: [] };
+    if (!task.nodeId) return { nodeId: task.nodeId, branchId: task.branchId, error: task.error, entries: [] };
     const graph = new GraphFiles(task.target.session);
     graph.load({ readOnly: true });
     const record = graph.records.get(task.branchId);
     const rows = record ? graph.readBranch(record, { readOnly: true }).entries : entries(task.target.session);
     const start = rows.findIndex((e) => `turn:${record ? graph.canonical(record, e.id) : e.id}` === task.nodeId);
     assert.ok(start >= 0, "Worker's own turn must be attributable");
-    return { taskId: task.id, branchId: task.branchId, entries: rows.slice(start) };
+    return { nodeId: task.nodeId, branchId: task.branchId, entries: rows.slice(start) };
   });
 }
 let controller;
@@ -172,7 +172,7 @@ try {
   save("tasks.json", tasks);
   save("worker-transcripts.json", workers);
   const workerRules = readFileSync(join(root, "skills/poteto-mode/worker.md"), "utf8");
-  const developer = workers.find((worker) => worker.taskId === tasks.find((task) => !task.parentTaskId)?.id);
+  const developer = workers.find((worker) => worker.nodeId === tasks.find((task) => !task.parentNodeId)?.nodeId);
   const developerRows = developer?.entries ?? [];
   const workerReads = calls(developerRows).filter(
     (call) => call.name === "read" && /poteto-mode\/worker\.md$/.test(call.arguments.path ?? ""),
@@ -183,7 +183,7 @@ try {
     ),
   );
   report.workerInstructionEvidence = {
-    taskId: developer?.taskId,
+    nodeId: developer?.nodeId,
     successfulReadIds: successfulWorkerReads.map((call) => call.id),
     inline: developerRows.some(
       (entry) =>
@@ -193,7 +193,7 @@ try {
     coordinatorEntryReads: workers.flatMap((worker) =>
       calls(worker.entries)
         .filter((call) => call.name === "read" && /poteto-mode\/SKILL\.md$/.test(call.arguments.path ?? ""))
-        .map((call) => ({ taskId: worker.taskId, path: call.arguments.path })),
+        .map((call) => ({ nodeId: worker.nodeId, path: call.arguments.path })),
     ),
   };
   report.checks.developerReceivesExecutionInstructions =
@@ -235,7 +235,7 @@ try {
   );
   report.checks.delegates = toolCalls.some((c) => c.name === "canvas_delegate");
   const verification = tasks.find((task) => {
-    const developer = tasks.find((parent) => parent.id === task.parentTaskId);
+    const developer = tasks.find((parent) => parent.nodeId === task.parentNodeId);
     return (
       task.state === "settled" &&
       !task.error &&
@@ -246,7 +246,7 @@ try {
     );
   });
   report.checks.separateVerificationBranch = Boolean(verification);
-  const verifierRows = workers.find((worker) => worker.taskId === verification?.id)?.entries ?? [];
+  const verifierRows = workers.find((worker) => worker.nodeId === verification?.nodeId)?.entries ?? [];
   report.checks.verifierRunsChecks =
     calls(verifierRows).some((c) => c.name === "bash" && /node.*--test/.test(c.arguments.command ?? "")) &&
     verifierRows.some(
@@ -260,7 +260,9 @@ try {
     .map((e) => e.message);
   report.checks.canvasCallsSucceed = !report.toolErrors.some((message) => message.toolName?.startsWith("canvas_"));
   report.warnings = report.toolErrors.filter((message) => !message.toolName?.startsWith("canvas_"));
-  report.workerFailures = tasks.filter((task) => task.error).map((task) => ({ taskId: task.id, error: task.error }));
+  report.workerFailures = tasks
+    .filter((task) => task.error)
+    .map((task) => ({ nodeId: task.nodeId, error: task.error }));
   report.checks.workerRunsSucceed = report.workerFailures.length === 0;
   const firstDelegate = toolCalls.findIndex((c) => c.name === "canvas_delegate");
   const newSession = toolCalls.findIndex((c) => c.name === "canvas_new_session");

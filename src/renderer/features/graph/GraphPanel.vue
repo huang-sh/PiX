@@ -40,7 +40,7 @@ import { useI18n } from "vue-i18n";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { ComposerDraft } from "../../lib/composer-submission";
-import { projectSession, sessionEntryIndex, clipText } from "../../../shared/session";
+import { projectSession, sessionEntryIndex, clipText, modelForContinuation } from "../../../shared/session";
 import {
   layoutGraph,
   reserveManualPositions,
@@ -146,8 +146,7 @@ const sessionKey = computed(() =>
     preparingSession.value ? undefined : session.current?.session.id,
   ]),
 );
-// Keep tool scope opaque and short: copying serialized paths is error-prone.
-const canvasContext = computed(() => {
+const canvasGeneration = computed(() => {
   void sessionKey.value;
   return crypto.randomUUID();
 });
@@ -1047,8 +1046,8 @@ function pendingTurnCards(placed: Placement, children: Map<string, Placement["no
             hasError: false,
             depth: (pendingParent?.depth ?? -1) + 1,
             footer: {
-              model: pending.model ?? session.current?.runtime.model ?? null,
-              thinkingLevel: pending.thinkingLevel ?? session.current?.runtime.thinkingLevel ?? "off",
+              model: pending.model ?? null,
+              thinkingLevel: pending.thinkingLevel ?? "",
             },
           } satisfies GraphNode,
           active: true,
@@ -1077,7 +1076,7 @@ function draftCard(
   const parent = draftParent.value ? placed.nodes.find((node) => node.id === draftParent.value) : undefined;
   const model =
     draftModel.value === undefined
-      ? (parent?.footer?.model ?? session.current?.runtime.model ?? null)
+      ? (modelForContinuation(parent?.footer) ?? session.current?.runtime.model ?? null)
       : draftModel.value;
   const thinkingLevel = draftThinking.value ?? inheritThinking(draftParent.value);
   const draftId = parent ? `draft:${parent.id}` : "draft:root";
@@ -1143,16 +1142,11 @@ function addPendingRunCards(
     const submitted = session.currentPendingPrompts.find(
       (prompt) => prompt.requestId && prompt.requestId === run.requestId,
     );
-    const pendingModel =
-      run.pending.model ??
-      submitted?.model ??
-      run.runtime?.model ??
-      anchor?.footer?.model ??
-      session.current?.runtime.model ??
-      null;
-    const model =
-      session.models.find((model) => model.provider === pendingModel?.provider && model.id === pendingModel.id) ??
-      pendingModel;
+    const pendingModel = run.pending.model ?? submitted?.model ?? run.runtime?.model ?? null;
+    const model = pendingModel?.name
+      ? pendingModel
+      : (session.models.find((model) => model.provider === pendingModel?.provider && model.id === pendingModel.id) ??
+        pendingModel);
     const node: GraphNode = {
       id,
       userEntryId: id,
@@ -1166,12 +1160,7 @@ function addPendingRunCards(
         run.runtime?.timing && run.runtime.timing.startedAt === run.pending.timestamp ? run.runtime.timing : undefined,
       footer: {
         model,
-        thinkingLevel:
-          run.pending.thinkingLevel ??
-          submitted?.thinkingLevel ??
-          run.runtime?.thinkingLevel ??
-          anchor?.footer?.thinkingLevel ??
-          "off",
+        thinkingLevel: run.pending.thinkingLevel ?? submitted?.thinkingLevel ?? run.runtime?.thinkingLevel ?? "",
       },
       rawEntryIds: [],
       leafEntryId: id,
@@ -1444,7 +1433,7 @@ async function compose(id: string | null, direction?: BranchDirection, focusDraf
   draftOrder = direction === "up" ? -++orderSequence : direction === "down" ? ++orderSequence : 0;
   const node = projection.value?.nodes.find((item) => item.id === id);
   draftParent.value = id;
-  draftModel.value = node?.footer?.model ?? session.current?.runtime.model ?? null;
+  draftModel.value = modelForContinuation(node?.footer) ?? session.current?.runtime.model ?? null;
   draftThinking.value = undefined;
   rebuild();
   await center(`draft:${id ?? "root"}`, { ensureReadable: true, focusDraft });
@@ -1523,7 +1512,11 @@ async function retryTurn(id: string, focusDraft = true) {
   // A retry continues the branch only from its tip; anywhere else it opens as
   // an explicit branch below, not an unmarked fork in the mainline row.
   draftOrder = parentNode?.continuable === false ? ++orderSequence : 0;
-  draftModel.value = node.footer?.model ?? parentNode?.footer?.model ?? session.current?.runtime.model ?? null;
+  draftModel.value =
+    modelForContinuation(node.footer) ??
+    modelForContinuation(parentNode?.footer) ??
+    session.current?.runtime.model ??
+    null;
   draftThinking.value = undefined;
   draftState.value = { ...emptyDraft(), text: content.user, images };
   rebuild();
@@ -2060,7 +2053,7 @@ const revealNode = (id: string, openChat = true) => {
 };
 const unregisterCanvas = useCanvasStore().register(
   createCanvasActions({
-    context: () => canvasContext.value,
+    generation: () => canvasGeneration.value,
     draft: () => ({
       visible: nodes.value.some((node) => node.type === "draft"),
       parentId: draftParent.value ?? null,

@@ -57,8 +57,8 @@ export default pi => {
       return fauxAssistantMessage([fauxToolCall("canvas_" + command.action.replace(/[A-Z]/g, c => "_" + c.toLowerCase()), Object.fromEntries(Object.entries(command).filter(([key]) => key !== "action")))], { stopReason: "toolUse" });
     };
     if (stage === 2) { stage++; return call({ action: "inspect" }); }
-    if (stage === 3) { stage++; return call({ action: "newSession", context: state.context }); }
-    if (stage === 4) { stage++; return call({ action: "send", context: state.context, nodeId: null, text: "Canvas root", provider: "faux", modelId: "canvas-test" }); }
+    if (stage === 3) { stage++; return call({ action: "newSession" }); }
+    if (stage === 4) { stage++; return call({ action: "send", canvasId: state.canvasId, nodeId: null, text: "Canvas root", provider: "faux", modelId: "canvas-test" }); }
     if (stage >= 5 && stage <= 7) {
       const needed = stage - 4;
       if (state.totalNodes === undefined || state.totalNodes < needed || state.runs?.some(run => run.status === "running")) {
@@ -66,9 +66,9 @@ export default pi => {
         return call({ action: "inspect" });
       }
       const root = state.nodes.find(node => !node.parentId);
-      if (stage === 7) { stage++; return call({ action: "label", context: state.context, nodeId: root.id, text: "Created by Pixie" }); }
+      if (stage === 7) { stage++; return call({ action: "label", canvasId: state.canvasId, nodeId: root.id, text: "Created by Pixie" }); }
       stage++;
-      return call({ action: "send", context: state.context, nodeId: root.id, text: "Canvas branch " + (stage - 5), provider: "faux", modelId: "canvas-test" });
+      return call({ action: "send", canvasId: state.canvasId, nodeId: root.id, text: "Canvas branch " + (stage - 5), provider: "faux", modelId: "canvas-test" });
     }
     return fauxAssistantMessage("Canvas integration complete.\\n\\n[Readme](README.md)\\n\\n[Website](https://example.com)");
   };
@@ -393,17 +393,16 @@ try {
     const composer = document.querySelector('[data-pixie-card] .prompt-composer');
     const box = composer.getBoundingClientRect();
     const send = composer.querySelector('[data-action=composer-submit]').getBoundingClientRect();
-    const model = composer.querySelector('[data-composer-menu-trigger="model"] span').getBoundingClientRect();
-    const thinking = composer.querySelector('[data-composer-menu-trigger="thinking"]').getBoundingClientRect();
+    const picker = composer.querySelector('[data-composer-menu-trigger="model"]').getBoundingClientRect();
     return {
       bottom: box.bottom - send.bottom, right: box.right - send.right, size: send.height,
-      modelGap: thinking.left - model.right, thinkingGap: send.left - thinking.right,
+      pickerGap: send.left - picker.right,
     };
   })()`);
   if (footer.size < 32 || footer.bottom < 4 || footer.bottom > 6 || Math.abs(footer.bottom - footer.right) > 1)
     throw new Error(`Unexpected Pixie send button spacing: ${JSON.stringify(footer)}`);
-  if (footer.modelGap < 0 || footer.modelGap > 40 || footer.thinkingGap < 0 || footer.thinkingGap > 12)
-    throw new Error(`Pixie model and thinking menus should sit together next to send: ${JSON.stringify(footer)}`);
+  if (footer.pickerGap < 0 || footer.pickerGap > 12)
+    throw new Error(`Pixie model picker should sit next to send: ${JSON.stringify(footer)}`);
   await cdp.shot("gui-pixie-chat-only.png");
   await clickPreviewToggle(cdp);
   const wide = await expectPrimaryChat(cdp, 1600, false);
@@ -754,10 +753,10 @@ try {
       pixie.sessions = pixie.sessions.map(row => row.id === pixie.snapshot.session.id ? { ...row, tasks: summary } : row);
       pixie.snapshot.session.tasks = summary;
       pixie.tasks = [
-        { id: 'node-two', state: 'settled', revision: 1, purpose: 'Second node', createdAt: '', updatedAt: '',
-          destination: { taskId: 'node-two', projectId, sessionPath: path, nodeId: target, purpose: 'Second node' } },
-        { id: 'node-one', state: 'settled', revision: 1, purpose: 'First node', createdAt: '', updatedAt: '',
-          destination: { taskId: 'node-one', projectId, sessionPath: path, nodeId: nodes[0].id, purpose: 'First node' } },
+        { nodeId: target, state: 'settled', revision: 1, purpose: 'Second node', createdAt: '', updatedAt: '',
+          destination: { canvasId:session.current.session.id, projectId, sessionPath: path, nodeId: target, purpose: 'Second node' } },
+        { nodeId: nodes[0].id, state: 'settled', revision: 1, purpose: 'First node', createdAt: '', updatedAt: '',
+          destination: { canvasId:session.current.session.id, projectId, sessionPath: path, nodeId: nodes[0].id, purpose: 'First node' } },
       ];
       return { target, path, conversationId: pixie.snapshot.session.id };
     })()`);

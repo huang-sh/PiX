@@ -223,7 +223,7 @@ test("index and summary retain physical branch IDs across extension state and re
     "branch:left": graph.path("left"),
     "branch:right": graph.path("right"),
   });
-  assert.equal(frontMatterOf(result.path).session_id, main.header.id);
+  assert.equal(frontMatterOf(result.path).canvasId, main.header.id);
   const transmitted = f.server.requests.map((req) =>
     (req.messages as { content: string | { text: string }[] }[])
       .map((m) => (typeof m.content === "string" ? m.content : m.content.map((part) => part.text).join("")))
@@ -254,8 +254,8 @@ test("index and summary retain physical branch IDs across extension state and re
       .split("\n")
       .find((line) => line.includes(`[${id}](`));
     assert.ok(row?.includes(`turn:${id}:check`), row);
-    assert.equal(metadata.session_id, main.header.id);
-    assert.deepEqual(Object.keys(metadata).sort(), ["node_id", "session_id", "source_jsonl"]);
+    assert.equal(metadata.canvasId, main.header.id);
+    assert.deepEqual(Object.keys(metadata).sort(), ["canvasId", "node_id", "source_jsonl"]);
   }
 });
 

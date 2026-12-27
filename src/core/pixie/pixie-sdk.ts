@@ -312,12 +312,20 @@ export async function runPixieSdk(
             const first = result.content[0];
             const target = first?.type === "text" ? archiveDelegationTarget(path, first.text) : undefined;
             if (target) {
+              let canvasId = target.canvasId;
+              if (!canvasId && target.legacyPath) {
+                const page = remoteProject ? result : await readProjectFile(args[1], args[2]);
+                canvasId = (page.details as { canvasId?: string } | undefined)?.canvasId;
+              }
+              if (!canvasId) return result;
               return {
                 ...result,
                 content: [
                   {
                     type: "text" as const,
-                    text: `Recorded Canvas address for this page's endpoint: ${JSON.stringify(target)}`,
+                    text: target.nodeId
+                      ? `Recorded Canvas address for this page's endpoint: ${JSON.stringify({ canvasId, nodeId: target.nodeId })}`
+                      : `Recorded canvasId: ${JSON.stringify(canvasId)}. Look up the settled row's nodeId before delegating.`,
                   },
                   ...result.content,
                 ],

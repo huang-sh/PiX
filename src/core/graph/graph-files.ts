@@ -21,6 +21,7 @@ import {
   NODE_FOOTER_CUSTOM_TYPE,
   PROMPT_DISPLAY_CUSTOM_TYPE,
   PROMPT_OVERRIDE_CUSTOM_TYPE,
+  type GraphRequestOrigin,
   type RawSessionEntry,
   type PromptImage,
   type PromptOverrideInput,
@@ -29,7 +30,7 @@ import { FILE_CHANGE_CUSTOM_TYPE } from "../../shared/file-changes.js";
 import { debugLog } from "../debug-log.js";
 import { BranchHistory, readBranchSource } from "./branch-history.js";
 import { projectSession, promptDisplayTextMap, turnNodeId, userEntryOf, windowEntries } from "../../shared/session.js";
-import type { GraphRequestStatus } from "../../shared/request-status.js";
+import { executionTimeMs, type GraphRequestStatus } from "../../shared/request-status.js";
 import { durableWrite } from "../durable-write.js";
 import type { GitWorktreePlan } from "../git-service.js";
 import {
@@ -44,6 +45,7 @@ import {
 
 export interface GraphRequestReceipt {
   requestId: string;
+  requestOrigin?: GraphRequestOrigin;
   state: "queued" | "prepared" | "settled" | "interrupted" | "cancelled" | "rejected";
   nodeId?: string | null;
   text?: string;
@@ -53,7 +55,7 @@ export interface GraphRequestReceipt {
   branchId?: string;
   runId?: string;
   worktreePlan?: GitWorktreePlan;
-  result?: Pick<GraphRequestStatus, "nodeId" | "leafId" | "error">;
+  result?: Pick<GraphRequestStatus, "nodeId" | "leafId" | "error" | "finishedAtMs">;
 }
 type LiveRequest = Pick<GraphRequestStatus, "nodeId" | "leafId"> & { status: "queued" | "running" | "idle" };
 export interface BranchRecord {
@@ -62,6 +64,7 @@ export interface BranchRecord {
   forkEntryId: string;
   requestId: string;
   request: {
+    requestOrigin?: GraphRequestOrigin;
     text: string;
     label?: string;
     nodeId?: string | null;
@@ -304,7 +307,7 @@ export class GraphFiles {
     this.saveRequest({
       ...receipt,
       state: aborted ? "interrupted" : state,
-      result: { ...result, ...(error ? { error } : {}) },
+      result: { ...result, finishedAtMs: executionTimeMs(), ...(error ? { error } : {}) },
     });
   }
   /** Consult one receipt without loading, locking or repairing the session tree. */
@@ -326,8 +329,13 @@ export class GraphFiles {
       (receipt.runId !== undefined && typeof receipt.runId !== "string")
     )
       return { requestId, status: "unknown" };
-    const { state, branchId, runId, result } = receipt;
-    const identity = { requestId, ...(branchId ? { branchId } : {}), ...(runId ? { runId } : {}) };
+    const { state, requestOrigin, branchId, runId, result } = receipt;
+    const identity = {
+      requestId,
+      ...(requestOrigin ? { requestOrigin } : {}),
+      ...(branchId ? { branchId } : {}),
+      ...(runId ? { runId } : {}),
+    };
     if (state === "cancelled") return { ...identity, status: state };
     let status: GraphRequestStatus["status"];
     if (state === "settled" || state === "interrupted" || state === "rejected") status = state;
@@ -365,6 +373,7 @@ export class GraphFiles {
       ...identity,
       status,
       ...(output ? { resultKnown: true } : {}),
+      ...(typeof output?.finishedAtMs === "number" ? { finishedAtMs: output.finishedAtMs } : {}),
       ...(typeof output?.nodeId === "string" ? { nodeId: output.nodeId } : {}),
       ...(typeof output?.leafId === "string" ? { leafId: output.leafId } : {}),
       ...(error ? { error } : {}),

@@ -50,7 +50,8 @@ export async function pixieTasks(client: HostClient, json?: boolean) {
     return tasks;
   }
   const rows = tasks.map((task) => ({
-    id: task.id,
+    nodeId: task.nodeId ?? "—",
+    canvasId: task.canvasId,
     state:
       task.state === "running"
         ? "●"
@@ -64,13 +65,13 @@ export async function pixieTasks(client: HostClient, json?: boolean) {
     followUp: task.notification === "pending" ? "follow-up pending" : "",
     purpose: task.purpose.replace(/\s+/g, " "),
   }));
-  const idWidth = Math.max(2, ...rows.map((row) => row.id.length));
+  const idWidth = Math.max(6, ...rows.map((row) => row.nodeId.length));
   process.stdout.write(
-    `${"ID".padEnd(idWidth)}  ST  PURPOSE                                                            FOLLOW-UP\n`,
+    `${"NODE".padEnd(idWidth)}  ST  PURPOSE                                                            FOLLOW-UP\n`,
   );
   for (const row of rows)
     process.stdout.write(
-      `${row.id.padEnd(idWidth)}  ${row.state}  ${row.purpose.padEnd(68).slice(0, 68)}${row.followUp ? `  ${row.followUp}` : ""}\n`,
+      `${row.nodeId.padEnd(idWidth)}  ${row.state}  ${row.purpose.padEnd(68).slice(0, 68)}${row.followUp ? `  ${row.followUp}` : ""}${row.canvasId ? `  canvasId=${row.canvasId}` : ""}\n`,
     );
   process.stdout.write(
     `(${tasks.length} delegation${tasks.length === 1 ? "" : "s"}; pix tree shows the session tree)\n`,
@@ -412,7 +413,10 @@ export async function pixieInteractive(client: HostClient, options: PixieOptions
           tasks.length
             ? tasks
                 .slice(0, 6)
-                .map((task) => `${task.id.slice(0, 8)} ${task.state} ${task.purpose.replace(/\s+/g, " ").slice(0, 60)}`)
+                .map(
+                  (task) =>
+                    `${task.nodeId ?? "—"} ${task.canvasId ?? ""} ${task.state} ${task.purpose.replace(/\s+/g, " ").slice(0, 60)}`,
+                )
                 .join("\n")
             : "No delegations.",
         );

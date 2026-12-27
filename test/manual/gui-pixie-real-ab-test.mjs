@@ -190,7 +190,7 @@ try {
     task: {
       state: guiTask.state,
       revision: guiTask.revision,
-      parent: guiTask.parentTaskId ?? null,
+      parent: guiTask.parentNodeId ?? null,
       purpose: guiTask.purpose,
     },
   };
@@ -201,7 +201,7 @@ try {
   if (cliRun.code !== 0) throw new Error(`pixie exited ${cliRun.code}: ${cliRun.stderr.slice(-500)}`);
   const cliTask = await until(
     () => {
-      const task = readJournal().find((task) => task.id !== guiTask.id && task.notification === "delivered");
+      const task = readJournal().find((task) => task.nodeId !== guiTask.nodeId && task.notification === "delivered");
       return task?.state === "settled" ? task : undefined;
     },
     240_000,
@@ -217,7 +217,7 @@ try {
     task: {
       state: cliTask.state,
       revision: cliTask.revision,
-      parent: cliTask.parentTaskId ?? null,
+      parent: cliTask.parentNodeId ?? null,
       purpose: cliTask.purpose,
     },
   };

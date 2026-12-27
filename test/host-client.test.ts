@@ -36,6 +36,7 @@ import { offerMacInstall } from "../src/electron/mac-install.js";
 import { LOCAL_HOST_PROTOCOL, type HostAddress } from "../src/shared/host-protocol.js";
 import { PIX_HOST_VERSION } from "../src/shared/remote-protocol.js";
 import type { ShellResult } from "../src/shared/types.js";
+import type { ShellService } from "../src/core/shell-service.js";
 
 async function until(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 500; i++) {
@@ -80,10 +81,9 @@ async function profile(job: (file: string) => Promise<void>) {
     }
   }
 }
+const identity = { protocol: LOCAL_HOST_PROTOCOL, version: PIX_HOST_VERSION, pid: process.pid };
 const address = (port: number): HostAddress => ({
-  protocol: LOCAL_HOST_PROTOCOL,
-  version: PIX_HOST_VERSION,
-  pid: process.pid,
+  ...identity,
   port,
   token: "stale-test-token",
 });
@@ -265,7 +265,7 @@ test("late subscriptions receive shutdown once without replaying ordinary events
         );
         socket.send(JSON.stringify(shutdown));
       }
-      socket.send(JSON.stringify({ type: "reply", id: request.id, result: {} }));
+      socket.send(JSON.stringify({ type: "reply", id: request.id, result: identity }));
     }),
   );
   await once(server, "listening");
@@ -324,6 +324,27 @@ test("a shutdown bundled with the WebSocket handshake is retained before open re
   }
 });
 
+async function openIdleTerminal(shell: ShellService) {
+  const { id } = shell.create(80, 24);
+  // The process scan can finish before the shell starts its profile commands.
+  let output = "";
+  const listener = shell.terminals.get(id)!.onData((data) => (output += data));
+  try {
+    shell.writeTerminal(
+      id,
+      process.platform === "win32" ? "Write-Output ('PIx_'+'READY')\r" : "printf 'PIx_%s\\n' READY\r",
+    );
+    await until(() => output.includes("PIx_READY"));
+    await until(async () => {
+      const { commands, unknown } = await shell.terminalWork();
+      return commands === 0 && unknown === 0;
+    });
+    return id;
+  } finally {
+    listener.dispose();
+  }
+}
+
 test("an installer closes idle clients atomically without requesting task interruption", async () => {
   await profile(async (file) => {
     const host = await serveLocalHost();
@@ -331,13 +352,12 @@ test("an installer closes idle clients atomically without requesting task interr
     const shell = [...host.controllers][0]!.shell;
     const first = await HostClient.connect(host.address, null);
     const second = await HostClient.connect(host.address, null);
-    shell.create(80, 24);
-    await until(async () => (await shell.terminalWork()).unknown === 0);
     const events: string[] = [];
     first.onEvent((event) => {
       events.push(event.type);
     });
     try {
+      await openIdleTerminal(shell);
       const state = await localHostStatus();
       await stopLocalHost(state.host!.id, false, true, true);
       assert.ok(events.includes("host.shutdown"));
@@ -355,9 +375,8 @@ test("installation preserves commands in interactive terminals until the user ex
     const host = await serveLocalHost();
     await HostClient.connect(host.address, null);
     const shell = [...host.controllers][0]!.shell;
-    const { id } = shell.create(80, 24);
     try {
-      await until(async () => (await shell.terminalWork()).unknown === 0);
+      const id = await openIdleTerminal(shell);
       shell.writeTerminal(id, process.platform === "win32" ? "ping.exe -n 60 127.0.0.1\r" : "sleep 60\r");
       const inspected = await localHostStatus();
       await until(async () => (await shell.terminalWork()).commands === 1);
@@ -1510,6 +1529,97 @@ test("an older host with another connected client is not replaced", { timeout: 1
   });
 });
 
+for (const desktop of [false, true])
+  test(`${desktop ? "desktop" : "CLI"} refuses a live protocol 2 host before attaching, even at the same version`, async () => {
+    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    const methods: string[] = [];
+    server.on("connection", (socket) =>
+      socket.on("message", (data) => {
+        const { method, id } = JSON.parse(String(data));
+        methods.push(method);
+        socket.send(
+          JSON.stringify({ type: "reply", id, result: { pid: process.pid, version: PIX_HOST_VERSION, protocol: 2 } }),
+        );
+      }),
+    );
+    await once(server, "listening");
+    try {
+      await profile(async (file) => {
+        const legacy = JSON.stringify({
+          ...address((server.address() as { port: number }).port),
+          protocol: 2,
+          desktopViewMigration: true,
+          pixieRpc: true,
+        });
+        writeFileSync(file, legacy);
+        const options = desktop ? { platform: headlessPlatform, clientId: "desktop" } : {};
+        await assert.rejects(
+          connectLocalHost(null, options).then((client) => client.close()),
+          /protocol.*tasks.*pix host stop/i,
+        );
+        assert.deepEqual(methods, []);
+        assert.equal(readFileSync(file, "utf8"), legacy);
+        assert.equal(existsSync(join(file, "..", "starting")), false);
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+test("a legacy attach cannot take over a desktop or invoke business routes", async () => {
+  await profile(async () => {
+    const host = await serveLocalHost();
+    const current = await connectLocalHost(null, { platform: headlessPlatform, clientId: "desktop" });
+    const legacy = await HostClient.open(host.address);
+    try {
+      for (const identity of [
+        {},
+        { protocol: 2, version: PIX_HOST_VERSION },
+        { protocol: LOCAL_HOST_PROTOCOL, version: "old" },
+      ]) {
+        await assert.rejects(
+          legacy.request({ method: "attach", platform: true, clientId: "desktop", ...identity }),
+          /incompatible/i,
+        );
+        await assert.rejects(legacy.invoke("app.bootstrap"), /Attach a client first/);
+      }
+      assert.ok(await current.invoke("app.bootstrap"));
+    } finally {
+      await legacy.close();
+      await current.close();
+      await host.shutdown();
+    }
+  });
+});
+
+test("the attach reply must confirm the advertised local host identity", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  const current = address((server.address() as { port: number }).port);
+  let reply: Partial<HostAddress>;
+  server.on("connection", (socket) =>
+    socket.on("message", (data) => {
+      const { id } = JSON.parse(String(data));
+      socket.send(JSON.stringify({ type: "reply", id, result: reply }));
+    }),
+  );
+  try {
+    for (reply of [
+      {},
+      { ...current, protocol: 2 },
+      { ...current, version: "old" },
+      { ...current, pid: current.pid + 1 },
+    ]) {
+      await assert.rejects(
+        HostClient.connect(current, null).then((client) => client.close()),
+        /identity changed|incompatible/i,
+      );
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test(
   "host inspection, newer versions and incompatible protocols never trigger shutdown",
   { timeout: 10000 },
@@ -1655,7 +1765,13 @@ test("a transient handshake reset reconnects without replacing a reachable host"
   sockets.on("connection", (socket) =>
     socket.on("message", (data) => {
       const request = JSON.parse(String(data));
-      socket.send(JSON.stringify({ type: "reply", id: request.id, result: { pid: process.pid } }));
+      socket.send(
+        JSON.stringify({
+          type: "reply",
+          id: request.id,
+          result: identity,
+        }),
+      );
     }),
   );
   server.listen(0, "127.0.0.1");

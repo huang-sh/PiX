@@ -138,9 +138,9 @@ writeFileSync(
       timestamp,
       message: {
         role: "assistant",
-        api: "openai-responses",
-        provider: "openai",
-        model: "gpt-5.6",
+        api: "faux",
+        provider: "faux",
+        model: "inline-test",
         usage,
         stopReason: "stop",
         timestamp: Date.now(),
@@ -302,8 +302,9 @@ try {
     );
     await evaluate("document.querySelector('.settings-page .settings-back').click()");
     await retry(async () =>
-      assert.equal(await evaluate("Boolean(document.querySelector('.chat-composer textarea'))"), true),
+      assert.equal(await evaluate("Boolean(document.querySelector('footer.chat-composer textarea'))"), true),
     );
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     for (const density of ["comfortable", "compact"]) {
       const measurements = await evaluate(`(() => {
         const root = document.documentElement;
@@ -314,7 +315,22 @@ try {
           const style = getComputedStyle(element);
           return { size: parseFloat(style.fontSize), line: parseFloat(style.lineHeight), family: style.fontFamily };
         };
+        const fallbackOffset = (selector) => {
+          const host = document.querySelector(selector);
+          const glyph = host.querySelector('.model-provider');
+          const label = host.querySelector('.model-label');
+          if (glyph.textContent !== 'F') throw new Error('Expected the Faux initial in ' + selector);
+          const range = new Range();
+          range.selectNodeContents(glyph);
+          const bottom = range.getBoundingClientRect().bottom;
+          range.selectNodeContents(label);
+          return bottom - range.getBoundingClientRect().bottom;
+        };
         const result = {
+          fallbackOffsets: {
+            node: fallbackOffset('.prompt-node .node-footer'),
+            composer: fallbackOffset('footer.chat-composer [data-composer-menu-trigger=model]'),
+          },
           ui: metrics('html'), user: metrics('.branch-message.user [data-slot=bubble-content]'),
           reply: metrics('.final-response .paragraph-node'), input: metrics('.chat-composer textarea'),
           heading: metrics('.final-response h1'), code: metrics('.final-response pre code'),
@@ -400,9 +416,9 @@ try {
           node.querySelector('.node-context-usage b').textContent = '2%';
           node.querySelector('.node-context-usage em').textContent = '1M';
           node.querySelector('.node-thinking-value span').textContent = 'high';
-          result.nodeRows = ['Zai / GLM-5.3', 'Anthropic / Claude Sonnet with a very long model name'].map(model => {
-            node.querySelector('.node-model-value span').textContent = model;
-            return { model, sameRow: sameRow(node, ['.node-context-usage', '.node-model-value', '.node-thinking-value']) };
+          result.nodeRows = ['GLM-5.3', 'Claude Sonnet with a very long model name'].map(model => {
+            node.querySelector('.node-model-value .model-label').textContent = model;
+            return { model, sameRow: sameRow(node, ['.node-context-usage', '.model-provider', '.model-label', '.node-thinking-value']) };
           });
           result.narrow = [];
           for (const variant of ['chat-composer', 'draft-node']) {
@@ -412,20 +428,21 @@ try {
                 const composer = document.createElement('div');
                 composer.className = variant;
                 composer.style.width = '100%';
-                composer.append(document.querySelector('.chat-composer .prompt-composer').cloneNode(true));
+                composer.append(document.querySelector('footer.chat-composer .prompt-composer').cloneNode(true));
                 host.replaceChildren(composer);
                 if (working) {
                   const status = document.createElement('span');
+                  status.setAttribute('role', 'status');
                   status.textContent = working;
                   const footer = composer.querySelector('.prompt-composer > footer');
                   copyScope(footer, status);
                   footer.prepend(status);
                 }
-                composer.querySelector('[data-composer-menu-trigger="model"] > span').textContent = 'Anthropic / Claude Sonnet with a very long model name';
-                composer.querySelector('[data-composer-menu-trigger="thinking"] > span').textContent = 'xhigh';
+                composer.querySelector('[data-composer-menu-trigger="model"] .model-label').textContent = 'Claude Sonnet with a very long model name';
+                composer.querySelector('[data-composer-menu-trigger="model"] .model-level').textContent = 'xhigh';
                 const box = composer.getBoundingClientRect();
                 result.narrow.push({ variant, width, working,
-                  sameRow: sameRow(composer, ['.composer-attach', '[data-composer-menu-trigger="model"]', '[data-composer-menu-trigger="thinking"]', '[data-action=composer-submit]']),
+                  sameRow: sameRow(composer, ['.composer-attach', '.composer-worktree-trigger', '.model-provider', '.model-label', '.model-level', '[data-composer-menu-trigger="model"] svg', '[data-composer-menu-trigger="persona"]', '[data-action=composer-submit]']),
                   fits: [...composer.querySelectorAll('textarea, button')].every(el => { const r = el.getBoundingClientRect(); return r.left >= box.left - 1 && r.right <= box.right + 1; }) });
               }
             }
@@ -434,6 +451,10 @@ try {
         return result;
       })()`);
       report.push({ theme, density, ...measurements });
+      assert.ok(
+        Object.values(measurements.fallbackOffsets).every((offset) => Math.abs(offset) < 0.5),
+        "provider initial must align with model text (px): " + JSON.stringify(measurements.fallbackOffsets),
+      );
       assert.equal(measurements.reply.size, 16, "assistant body");
       assert.equal(measurements.user.size, 16, "user body");
       assert.equal(measurements.input.size, 16, "composer");
@@ -475,7 +496,7 @@ try {
       );
       assert.ok(
         measurements.narrow.every((item) => item.sameRow),
-        "composer attachment, model, thinking and send must share one row without overlap",
+        "composer attachment, model picker and send must share one row without overlap",
       );
       assert.ok(
         measurements.narrow.every((item) => item.fits),
@@ -548,7 +569,7 @@ try {
       await retry(async () =>
         assert.equal(
           await evaluate(
-            "document.querySelector('.node-model-value > span')?.textContent.includes('very long model name')",
+            "document.querySelector('.node-model-value .model-label')?.textContent.includes('very long model name')",
           ),
           true,
         ),
@@ -562,12 +583,15 @@ try {
         const box = el.getBoundingClientRect();
         const commit = el.querySelector('.node-git-commit');
         const commitBox = commit?.getBoundingClientRect();
-        return { id: el.dataset.nodeInfo, left: box.left, right: box.right, top: box.top, textWidth: el.querySelector('span')?.clientWidth,
+        return { id: el.dataset.nodeInfo, left: box.left, right: box.right, top: box.top, textWidth: el.querySelector('.model-label')?.clientWidth,
           ...(commit && commitBox ? { commitVisible: commit.clientWidth >= commit.scrollWidth - 1 && commitBox.left >= box.left && commitBox.right <= box.right + 1 } : {}) };
       });
-      return { items, left: bounds.left, right: bounds.right };
+      const logo = footer.querySelector('.model-provider').getBoundingClientRect();
+      const label = footer.querySelector('.model-label').getBoundingClientRect();
+      return { items, left: bounds.left, right: bounds.right, logoOffset: logo.top + logo.height / 2 - label.top - label.height / 2 };
     })()`);
       const details = JSON.stringify({ density, fields, measurements });
+      assert.ok(Math.abs(measurements.logoOffset) < 0.5, "provider SVG must stay centered: " + details);
       assert.deepEqual(
         measurements.items.slice(-2).map((item) => item.id),
         ["model", "thinking"],
