@@ -101,6 +101,8 @@ export interface SessionSummary {
   running?: boolean;
   /** This conversation is the live Pixie session (Pixie listings only). */
   active?: boolean;
+  /** Binds desktop confirmation to this listed Pixie file and project view. */
+  deleteToken?: string;
   /** The project a Pixie conversation's prompt was recorded for; absent when it recorded none (Pixie listings only). */
   project?: { id: string; name: string; cwd: string };
   /** The conversation was recorded for a project other than the one in view, so its canvas and memory tools are unavailable there (Pixie listings only). */

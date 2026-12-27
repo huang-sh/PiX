@@ -586,7 +586,7 @@ test("deleteSession binds desktop approval to the listed file even across refres
     settings: { bundle: () => ({ app: { confirmDestructiveActions: true } }) },
   };
   const routes = createPixieRoutes(view as unknown as Parameters<typeof createPixieRoutes>[0]);
-  const list = async () => (await routes["pixie.sessions"](undefined)).sessions[0]!;
+  const list = async () => (await routes["pixie.sessions"]()).sessions[0]!;
   const remove = (deleteToken: string) => routes["pixie.delete"]({ path, confirmed: true, deleteToken });
   const first = await list();
   assert.ok(first.deleteToken);

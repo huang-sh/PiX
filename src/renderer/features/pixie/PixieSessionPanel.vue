@@ -206,7 +206,7 @@ function copy(value: string) {
                   {{ t("pixie.otherProjects", { n: group.rows.length }) }}
                 </Button> </CollapsibleTrigger
               ><CollapsibleContent as="ul" class="conversation-items">
-                <li v-for="row in group.rows" :key="row.id">
+                <li v-for="row in group.rows" :key="row.deleteToken ?? row.id">
                   <NavigatorMenu context>
                     <ContextMenuTrigger as-child
                       ><ActionHint :description="tooltip(row)">
@@ -306,7 +306,7 @@ function copy(value: string) {
                         <ContextMenuItem
                           data-action="pixie-session-delete"
                           variant="destructive"
-                          :disabled="!row.path"
+                          :disabled="!row.path || !row.deleteToken"
                           @select="emit('removeConversation', row)"
                           inset
                           >{{ t("common.delete") }}</ContextMenuItem

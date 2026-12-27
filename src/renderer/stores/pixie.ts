@@ -288,10 +288,11 @@ export const usePixieStore = defineStore("pixie", {
       if (snapshot) this.applySnapshot(snapshot);
       await this.loadSessions();
     },
-    async deleteSession(path: string) {
-      const result = await desktop.invoke("pixie.delete", { path, confirmed: true });
+    async deleteSession(path: string, deleteToken: string) {
+      const previous = this.snapshot;
+      const result = await desktop.invoke("pixie.delete", { path, confirmed: true, deleteToken });
       if ("cancelled" in result) return;
-      if (result.snapshot) this.applySnapshot(result.snapshot);
+      if (result.snapshot && this.snapshot === previous) this.applySnapshot(result.snapshot);
       await this.loadSessions();
     },
     async pinSession(path: string, pinned: boolean) {

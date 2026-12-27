@@ -1,5 +1,6 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import {
   PixieTasks,
   taskEventId,
@@ -60,6 +61,16 @@ function migrateLegacyWorkspace(): void {
   } catch (error) {
     debugLog("pixie: workspace migration", error);
   }
+}
+
+function fileVersion(stat: BigIntStats) {
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join(":");
+}
+
+function deleteToken(path: string, id: string, version: string, project: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([path, id, version, project]))
+    .digest("base64url");
 }
 
 function newestSession(workspace: string): string | undefined {
@@ -1346,8 +1357,8 @@ export class PixieRuntime {
   }
 
   /** Pixie's saved conversations, newest first, with the live one marked. */
-  async sessions(): Promise<SessionSummary[]> {
-    const rows = this.listSessionFiles();
+  async sessions(project = ""): Promise<SessionSummary[]> {
+    const rows = this.listSessionFiles(project);
     if (!rows.length) return rows;
     // A wedged subprocess must degrade to unmarked rows in seconds, not hold
     // the listing for the protocol's full timeout. Every live worker contributes
@@ -1374,20 +1385,21 @@ export class PixieRuntime {
     });
   }
 
-  /** Parsed summaries keyed by path; a file with an unchanged mtime is not re-read. */
+  /** A replacement can preserve the previous transcript's modification time. */
   private summaryCache = new Map<
     string,
-    { mtimeMs: number; summary: SessionSummary; recorded: { cwd?: string; host?: string } }
+    { version: string; summary: SessionSummary; recorded: { cwd?: string; host?: string } }
   >();
 
   private conversationSummary(path: string) {
-    const mtimeMs = statSync(path).mtimeMs;
+    const stat = lstatSync(path, { bigint: true });
+    const version = fileVersion(stat);
     let cached = this.summaryCache.get(path);
-    if (!cached || cached.mtimeMs !== mtimeMs) {
+    if (!cached || cached.version !== version) {
       const x = parseSessionJsonl(readFileSync(path, "utf8"));
       cached = {
-        mtimeMs,
-        summary: summarizeSession(path, x.header, x.entries, new Date(mtimeMs).toISOString()),
+        version,
+        summary: summarizeSession(path, x.header, x.entries, new Date(Number(stat.mtimeMs)).toISOString()),
         recorded: this.recordedProject(x.entries),
       };
       this.summaryCache.set(path, cached);
@@ -1396,7 +1408,7 @@ export class PixieRuntime {
   }
 
   /** Every session file across the workspace's dir spellings, newest first, each with the project its prompt recorded. */
-  private listSessionFiles(): SessionSummary[] {
+  private listSessionFiles(viewProject?: string): SessionSummary[] {
     const rows: SessionSummary[] = [];
     const listed = new Set<string>();
     for (const path of pixieSessionFiles(pixieWorkspace())) {
@@ -1408,6 +1420,8 @@ export class PixieRuntime {
         const project = conversationProject(recorded);
         rows.push({
           ...cached.summary,
+          deleteToken:
+            viewProject === undefined ? undefined : deleteToken(path, cached.summary.id, cached.version, viewProject),
           ...(project ? { project } : {}),
           foreign: !this.inProject(recorded) || undefined,
         });
@@ -1544,12 +1558,16 @@ export class PixieRuntime {
   async deleteSession(
     path: string,
     confirm?: () => boolean | Promise<boolean>,
+    selection?: { token: string; currentProject: () => string },
   ): Promise<SessionSnapshot | undefined | null> {
     if (this.lifecycle) throw new Error("Pixie is changing conversations");
     // Bind the request before confirmation or startup can yield to a file replacement.
     const { target, original, contents, header } = this.savedConversation(path);
     const sessionId = String(header.id);
+    const version = fileVersion(original);
     const checkIdle = () => {
+      if (selection && selection.token !== deleteToken(target, sessionId, version, selection.currentProject()))
+        throw new Error("Pixie conversation or project changed. Select the conversation again.");
       if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
         throw new Error("Pixie is finishing a task in that conversation");
       if (this.sourceBusy({ sessionId, sessionFile: target }))
@@ -1561,12 +1579,7 @@ export class PixieRuntime {
       const unchanged =
         isPixieSessionFile(target, pixieWorkspace(), sessionId) && readFileSync(target).equals(contents);
       const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
-      if (
-        !unchanged ||
-        current?.dev !== original.dev ||
-        current.ino !== original.ino ||
-        current.ctimeNs !== original.ctimeNs
-      )
+      if (!unchanged || !current || fileVersion(current) !== version)
         throw new Error("Pixie conversation changed during deletion");
     };
     const approval = confirm ? confirm() : true;
