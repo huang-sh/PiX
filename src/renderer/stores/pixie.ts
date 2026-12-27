@@ -81,6 +81,7 @@ export const usePixieStore = defineStore("pixie", {
     error: "",
     openFailure: undefined as { path: string; message: string; unconfirmed?: boolean } | undefined,
     switching: undefined as ConversationSwitch | undefined,
+    supersededReplies: new Map<string, string>(),
     creating: false,
     /** Single-flight init promise: a fresh store instance starts a fresh flight. */
     initFlight: undefined as Promise<void> | undefined,
@@ -303,6 +304,7 @@ export const usePixieStore = defineStore("pixie", {
       }
       if (!this.openFailure && path === this.snapshot?.session.path) return;
       this.openFailure = undefined;
+      this.supersededReplies.clear();
       const change = shallowReactive<ConversationSwitch>({ target: path });
       this.switching = change;
       change.done = this.openLatestConversation(change);
@@ -317,6 +319,7 @@ export const usePixieStore = defineStore("pixie", {
             const snapshot = await desktop.invoke("pixie.switchSession", { path });
             validateSnapshot(snapshot);
             stageForeground(change, snapshot);
+            if (path !== change.target) this.supersededReplies.set(snapshot.session.id, snapshot.session.modified);
           } catch (error) {
             if (path !== change.target) continue;
             const live = await desktop.invoke("pixie.ensure").catch(() => undefined);
@@ -330,7 +333,7 @@ export const usePixieStore = defineStore("pixie", {
           if (path !== change.target) continue;
           if (change.foreground) {
             this.applySnapshot(change.foreground);
-            if (change.activity) {
+            if (change.activity || (!failure && !change.foreground.runtime.isStreaming)) {
               this.activity = change.activity;
               this.retireSettledActivity();
             }
@@ -373,8 +376,11 @@ export const usePixieStore = defineStore("pixie", {
           validateSnapshot(snapshot);
           const change = this.switching;
           const latest = change?.foreground ?? this.snapshot;
-          if (latest && snapshot.session.modified < latest.session.modified) return;
-          if (change && (change.foreground || snapshot.session.id !== this.snapshot?.session.id)) {
+          const { id, path, modified } = snapshot.session;
+          if (latest && modified < latest.session.modified) return;
+          if (id !== latest?.session.id && path !== change?.target && this.supersededReplies.get(id) === modified)
+            return;
+          if (change && (change.foreground || id !== this.snapshot?.session.id)) {
             stageForeground(change, snapshot);
           } else this.applySnapshot(snapshot);
         } catch (error) {
