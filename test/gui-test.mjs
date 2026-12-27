@@ -955,7 +955,18 @@ try {
               mobile: false,
             });
             const press = async (selector) => {
-              const point = await retry(() => cdp.hitPoint(selector));
+              // The compact switcher appears while the chat panel is still resizing.
+              // Wait for a stable hit target before sending a single click.
+              let previous;
+              const point = await retry(async () => {
+                const current = await cdp.hitPoint(selector);
+                if (!previous || Math.abs(current.x - previous.x) >= 1 || Math.abs(current.y - previous.y) >= 1) {
+                  previous = current;
+                  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...current });
+                  throw new Error(`Waiting for ${selector} to settle`);
+                }
+                return current;
+              });
               for (const type of ["mousePressed", "mouseReleased"])
                 await cdp.send("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...point });
             };

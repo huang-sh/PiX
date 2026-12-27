@@ -1362,6 +1362,10 @@ test("a pending root creates metadata without sending unfinished context to a mo
 
 test("different sessions in one project can generate concurrently", async (t) => {
   const f = fixture(t);
+  let started!: () => void;
+  const summarizing = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -1372,11 +1376,14 @@ test("different sessions in one project can generate concurrently", async (t) =>
     agent: {
       ...f.agent,
       summarize: async (input, boundaryId, scope) => {
+        started();
         await gate;
         return f.agent.summarize(input, boundaryId, scope);
       },
     },
   });
+  // Archive paths are resolved asynchronously before the session lock is acquired.
+  await Promise.race([summarizing, first]);
   await assert.rejects(archiveConversationTree(f), /already being generated for this session/);
   const secondData = structuredClone(f.data);
   secondData.header.id = "second-session";
