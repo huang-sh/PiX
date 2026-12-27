@@ -39,7 +39,7 @@ interface ConversationSwitch {
   target: string;
   done?: Promise<void>;
   foreground?: SessionSnapshot;
-  activities: Map<string, AgentActivity>;
+  activities: Map<string, { visit: number; activity: AgentActivity }>;
 }
 
 function validateSnapshot(snapshot: SessionSnapshot) {
@@ -326,7 +326,7 @@ export const usePixieStore = defineStore("pixie", {
       try {
         for (;;) {
           const path = change.target;
-          this.switchPaths.push(path);
+          const visit = this.switchPaths.push(path);
           let failure: typeof this.openFailure;
           let reply: SessionSnapshot | undefined;
           try {
@@ -345,9 +345,10 @@ export const usePixieStore = defineStore("pixie", {
           if (path !== change.target) continue;
           if (change.foreground) {
             this.applySnapshot(change.foreground);
-            const activity = change.activities.get(change.foreground.session.id);
-            if (activity || (!failure && !this.snapshot?.runtime.isStreaming)) {
-              this.activity = activity;
+            const staged = change.activities.get(change.foreground.session.id);
+            const streaming = this.snapshot?.runtime.isStreaming;
+            if (staged || (!failure && !streaming)) {
+              this.activity = streaming || staged?.visit === visit ? staged?.activity : undefined;
               this.retireSettledActivity();
             }
           }
@@ -404,9 +405,15 @@ export const usePixieStore = defineStore("pixie", {
         const current = this.snapshot?.session.id;
         const id = event.conversationId ?? change?.foreground?.session.id ?? current;
         if (change && id && (change.foreground || id !== current)) {
-          const previous = change.activities.get(id) ?? (id === current ? this.activity : undefined);
+          const visit = this.switchPaths.length;
+          const staged = change.activities.get(id);
+          const start = (event.payload as { type?: string } | undefined)?.type === "agent_start";
+          const previous =
+            start && staged?.visit !== visit
+              ? undefined
+              : (staged?.activity ?? (id === current ? this.activity : undefined));
           const activity = reduceAgentActivity(previous, event.payload);
-          if (activity) change.activities.set(id, activity);
+          if (activity && activity !== previous) change.activities.set(id, { visit, activity });
           return;
         }
         if (id !== current) return;
