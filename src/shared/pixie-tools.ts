@@ -66,7 +66,7 @@ export type PixieReadResult = AgentToolResult<unknown>;
 export const CANVAS_ACTIONS = {
   openSession: "Explicitly switch to a canvas in this project by canvasId. Not needed for background delegation.",
   delegate:
-    "Assign project work asynchronously, including read-only investigation. Supply canvasId and the settled source nodeId (JSON null only for an empty root). The returned canvasId and nodeId identify the NEW execution; reuse them for status, reads, controls and continuations. Use branch=true to fork a settled target for a separate agent. Use worktree=true for isolated files; worktrees start from HEAD and do not copy uncommitted changes. For a separate root call canvas_new_session first. Set label to the workflow or principles actually used, or a custom task label. Delegation never switches the visible canvas.",
+    'Assign project work asynchronously, including read-only investigation. Supply canvasId and the settled source nodeId (JSON null, not the string "null", only for an empty root). The returned canvasId and nodeId identify the NEW execution; reuse them for status, reads, controls and continuations. Use branch=true to fork a settled target for a separate agent. Use worktree=true for isolated files; worktrees start from HEAD and do not copy uncommitted changes. For a separate root call canvas_new_session first. Set label to the workflow or principles actually used, or a custom task label. Delegation never switches the visible canvas.',
   tasks: "List this conversation's tracked delegations, or supply canvasId and nodeId for one delegation.",
   updateTask:
     "Use the returned canvasId and nodeId to change a delegation’s requirements or completion mode. Cancel automatic follow-up with taskState=cancelled.",
@@ -80,12 +80,12 @@ export const CANVAS_ACTIONS = {
   openPanel: "Open a node's branch in a side-by-side chat column (nodeId).",
   closePanel: "Close a side-by-side chat column (nodeId).",
   compose:
-    "Create/open an unsent draft after nodeId; use nodeId:null for the first root in an empty session. direction up/down chooses the branch lane. Optional text, images, provider/modelId, thinkingLevel and promptOverride fill the draft. Does not execute it.",
+    'Create/open an unsent draft after nodeId; use a JSON null nodeId (not the string "null") for the first root in an empty session. direction up/down chooses the branch lane. Optional text, images, provider/modelId, thinkingLevel and promptOverride fill the draft. Does not execute it.',
   draft: "Edit the open draft: text, images, provider/modelId, thinkingLevel or promptOverride. Does not submit.",
   cancelDraft: "Close the unsent canvas draft.",
   submit:
     "Submit the open canvas draft, optionally replacing its text/images/model/thinking/persona. Creates a real task node and starts its agent.",
-  send: "Send text/images after nodeId (nodeId:null only for the first root in an empty session), creating and submitting a draft. Sending again from a node that already has children creates another branch. Optional direction, provider/modelId, thinkingLevel, promptOverride.",
+  send: 'Send text/images after nodeId (JSON null, not the string "null", only for the first root in an empty session), creating and submitting a draft. Sending again from a node that already has children creates another branch. Optional direction, provider/modelId, thinkingLevel, promptOverride.',
   retry: "Reopen a failed node's original message as a draft; canvas_submit separately (nodeId).",
   stop: "Stop a running node with canvasId and nodeId. Does not cancel the delegation's automatic follow-up; canvas_update_task does that.",
   followUp:
@@ -198,7 +198,7 @@ export function canvasRuns(snapshot?: SessionSnapshot, queueNode?: (run: CanvasR
 /** Validate at both ends: a tool schema is not an IPC trust boundary. */
 export function canvasCommand(value: unknown): CanvasCommand {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a canvas command");
-  const v = value as Record<string, unknown>;
+  let v = value as Record<string, unknown>;
   if (typeof v.action !== "string" || !Object.hasOwn(CANVAS_ACTIONS, v.action))
     throw new Error("Unknown canvas action");
   const action = v.action as CanvasAction;
@@ -210,6 +210,8 @@ export function canvasCommand(value: unknown): CanvasCommand {
   if (action === "tasks" && Object.hasOwn(v, "canvasId") !== Object.hasOwn(v, "nodeId"))
     throw new Error("Supply both canvasId and nodeId for a single delegation");
   if (action === "inspect" && v.offset && !v.canvasId) throw new Error("Provide canvasId when paging");
+  // Some models spell the empty-root address as the string "null"; it means exactly a JSON null.
+  if (v.nodeId === "null") v = { ...v, nodeId: null };
   for (const key of ["canvasId", "nodeId"]) {
     if (!Object.hasOwn(v, key)) continue;
     if (key === "nodeId" && v[key] === null && rootActions.has(action)) continue;
@@ -317,7 +319,7 @@ const CANVAS_FIELDS = {
   nodeId: {
     type: ["string", "null"],
     pattern: "^(?!null$).*\\S",
-    description: "Exact node ID, not an assistant entry ID. JSON null only for an empty root.",
+    description: 'Exact node ID, not an assistant entry ID. For an empty root send JSON null, not the string "null".',
   },
   text: {
     type: "string",

@@ -89,7 +89,7 @@ test("the skills-enabled prompt includes SDK-style tool, rules and docs tags and
   assert.deepEqual(text.match(/<(tools|rules|docs)>/g), ["<tools>", "<rules>", "<docs>"]);
   assert.match(text, /<tools>\n- read: [\s\S]+- canvas_delegate: [\s\S]+- canvas_new_session: [\s\S]+<\/tools>/);
   assert.ok(text.includes(`<rules>\n${PIXIE_RULES}\n</rules>`));
-  assert.match(text, /canvasId and nodeId[\s\S]*nodeId:null only on an empty canvas/);
+  assert.match(text, /canvasId and nodeId[\s\S]*JSON null nodeId \(not the string "null"\) only on an\s+empty canvas/);
   assert.match(text, /Use tool-returned identifiers, not guessed IDs/);
   assert.match(text, /A tool\s+error or an archive gap does not authorize changing scope or redirecting work/);
   assert.match(text, /Before handling any coding-related task, first use read to load the\s+poteto-mode entry/);

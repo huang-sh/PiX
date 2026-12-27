@@ -212,8 +212,9 @@ export default function pixieCanvasExtension(
       parameters: tool.parameters as unknown as ToolDefinition["parameters"],
       executionMode: "sequential",
       prepareArguments(args) {
-        canvasToolCommand(tool.action, args);
-        return args as Record<string, unknown>;
+        // The SDK validates the normalized arguments and passes its coerced copy to execute.
+        const { action: _action, ...normalized } = canvasToolCommand(tool.action, args);
+        return normalized;
       },
       async execute(_id, params, signal) {
         const result = await requestCanvas(canvasToolCommand(tool.action, params), signal);

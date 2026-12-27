@@ -273,7 +273,7 @@ tools require the visible canvas. To change it explicitly use
 `canvas_open_session({canvasId:"B"})`.
 
 When work needs a new root without useful shared context, Pixie creates an empty Canvas session with
-`canvas_new_session`, then passes the returned `canvasId` and `nodeId:null` to `canvas_delegate`.
+`canvas_new_session`, then passes the returned `canvasId` and `nodeId:null` (a JSON null, not the string `"null"`) to `canvas_delegate`.
 The active skill guides the model's choice using relevant memory and current
 context; a new Pixie conversation, phase or worktree does not force a new root.
 Archived work uses the same `canvasId` and `nodeId` pair. Related work that
