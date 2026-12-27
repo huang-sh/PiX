@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -214,5 +216,35 @@ describe("Workbench canvas/chat splitter reset", () => {
 
     expect(layout.layout.widths.chat).toBe(600);
     expect(savesCount()).toBe(savesBefore);
+  });
+
+  it("locks the chat inner column width only while a toggle transition is in flight", async () => {
+    await mountWorkbench(520);
+    const layout = useLayoutStore();
+    const inner = wrapper!.get("#chat-panel .chat-panel-inner").element as HTMLElement;
+    // At rest, no fixed width override is applied so collapsed panels stay at 0px.
+    expect(inner.style.width).toBe("");
+    expect(inner.style.minWidth).toBe("");
+
+    layout.panelsSettled = true;
+    layout.layout.collapsed.chat = true;
+    await wrapper!.vm.$nextTick();
+    expect(inner.style.width).toBe("520px");
+    expect(inner.style.minWidth).toBe("520px");
+
+    await vi.waitFor(() => {
+      expect(inner.style.width).toBe("");
+      expect(inner.style.minWidth).toBe("");
+    });
+  });
+
+  it("centers the 9px resize-handle hit zone on the divider without conflicting primitives.css overrides", () => {
+    const handleSource = readFileSync(
+      resolve(process.cwd(), "src/renderer/components/ui/resizable/ResizableHandle.vue"),
+      "utf8",
+    );
+    expect(handleSource).toContain("after:left-1/2 after:w-[9px] after:-translate-x-1/2");
+    const css = readFileSync(resolve(process.cwd(), "src/renderer/styles/primitives.css"), "utf8");
+    expect(css).not.toMatch(/\.resize-handle::after\s*\{/);
   });
 });
