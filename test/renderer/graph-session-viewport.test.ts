@@ -123,7 +123,7 @@ it("resumes the remembered viewport and manual card positions when a session is 
     session.focusedNode = null;
     await flushPromises();
     await vi.waitFor(() => expect(setViewport).toHaveBeenCalled());
-    expect(setViewport).toHaveBeenCalledWith({ x: 123, y: 45, zoom: 0.5 }, { duration: 1 });
+    expect(setViewport).toHaveBeenCalledWith({ x: 123, y: 45, zoom: 0.5 });
     expect(setCenter).not.toHaveBeenCalled();
     expect(flow.findNode("turn:alpha-root").position).toEqual({ x: 900, y: 700 });
   } finally {
@@ -182,12 +182,12 @@ it("keeps the Pixie preview closed during inspection and restores each visible v
     layout.setPixiePreviewOpen(false);
     expect(flow.viewport.value).toEqual(previewViewport);
     layout.setPixiePreviewOpen(true);
-    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(previewViewport, { duration: 1 }));
+    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(previewViewport));
     expect(setCenter).not.toHaveBeenCalled();
 
     layout.mode = "canvas";
     flow.dimensions.value = { width: 1100, height: 600 };
-    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(canvasViewport, { duration: 1 }));
+    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(canvasViewport));
     expect(setCenter).not.toHaveBeenCalled();
     expect(flow.viewport.value).toEqual(canvasViewport);
   } finally {
