@@ -230,6 +230,7 @@ export class PixieRuntime {
   private journalNoticeShown = false;
   private followUp?: {
     tasks: PixieTask[];
+    turnId?: string;
     path: string;
     rpc?: PixieRpc;
     provider?: string;
@@ -694,6 +695,7 @@ export class PixieRuntime {
       state = (await rpc.request({ type: "get_state" })) as RpcState;
     }
     turn.provider = state.model?.provider;
+    turn.turnId = randomUUID();
     let offEvent: () => void = () => {},
       offExit: () => void = () => {};
     const idle = new Promise<void>((resolve, reject) => {
@@ -912,11 +914,17 @@ export class PixieRuntime {
     return { type: "message_update", message: { role: "assistant", content } };
   }
 
+  private activitySource(rpc: PixieRpc) {
+    const source = this.turn(rpc).source;
+    const review = this.followUp?.rpc === rpc ? this.followUp : undefined;
+    return {
+      conversationId: source?.sessionId ?? review?.tasks[0]?.source.sessionId,
+      pixieTurnId: source?.id ?? review?.turnId,
+    };
+  }
+
   private emitAgent(event: unknown) {
-    const conversationId =
-      this.turn().source?.sessionId ??
-      (this.followUp?.rpc === this.rpc ? this.followUp.tasks[0]?.source.sessionId : undefined);
-    this.emit({ type: "pixie", payload: { type: "agent", conversationId, payload: event } });
+    this.emit({ type: "pixie", payload: { type: "agent", ...this.activitySource(this.rpc), payload: event } });
   }
 
   private whenIdle(rpc: PixieRpc): Promise<void> {
@@ -1139,6 +1147,7 @@ export class PixieRuntime {
 
   private async snapshot(rpc: PixieRpc = this.rpc): Promise<SessionSnapshot> {
     const pixieOrder = { source: this.snapshotSource, sequence: ++this.snapshotSequence };
+    const { pixieTurnId } = this.activitySource(rpc);
     const [state, entries] = await Promise.all([
       rpc.request({ type: "get_state" }) as Promise<RpcState>,
       rpc.request({ type: "get_entries" }) as Promise<{ entries: RawSessionEntry[]; leafId: string | null }>,
@@ -1175,6 +1184,7 @@ export class PixieRuntime {
     });
     return {
       pixieOrder,
+      pixieTurnId,
       session: {
         ...summarizeSession(state.sessionFile ?? "", null, list, new Date().toISOString()),
         id: state.sessionId,

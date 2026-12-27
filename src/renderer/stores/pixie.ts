@@ -35,11 +35,22 @@ export type PixieDraft = Pick<ComposerDraft, "text" | "images" | "busy" | "readi
 /** A conversation's list title: its name, else its opening prompt. */
 export const conversationTitle = (row: SessionSummary, untitled: string) => row.name || row.firstMessage || untitled;
 
+type PixieActivity = AgentActivity & { pixieTurnId?: string };
+
+function differentTurn(activity: PixieActivity | undefined, id: string | undefined) {
+  return Boolean(activity?.pixieTurnId && id && activity.pixieTurnId !== id);
+}
+
+function updateActivity(previous: PixieActivity | undefined, payload: unknown, id?: string) {
+  const activity = reduceAgentActivity(differentTurn(previous, id) ? undefined : previous, payload);
+  return activity && id && activity !== previous ? { ...activity, pixieTurnId: id } : activity;
+}
+
 interface ConversationSwitch {
   target: string;
   done?: Promise<void>;
   foreground?: SessionSnapshot;
-  activities: Map<string, { visit: number; activity: AgentActivity }>;
+  activities: Map<string, { visit: number; activity: PixieActivity }>;
 }
 
 function validateSnapshot(snapshot: SessionSnapshot) {
@@ -73,7 +84,7 @@ export const usePixieStore = defineStore("pixie", {
     sessionsRequest: 0,
     /** Listing failure, kept in the sidebar so the conversation stays usable. */
     sessionsError: "",
-    activity: undefined as AgentActivity | undefined,
+    activity: undefined as PixieActivity | undefined,
     /** Optimistic user turn, shown until the send reply carries the real entry. */
     pending: undefined as
       { text: string; images?: PromptImage[]; timestamp: string; knownEntryIds: Set<string> } | undefined,
@@ -346,11 +357,11 @@ export const usePixieStore = defineStore("pixie", {
           if (change.foreground) {
             this.applySnapshot(change.foreground);
             const staged = change.activities.get(change.foreground.session.id);
-            const streaming = this.snapshot?.runtime.isStreaming;
-            if (staged || (!failure && !streaming)) {
-              this.activity = streaming || staged?.visit === visit ? staged?.activity : undefined;
-              this.retireSettledActivity();
-            }
+            const activity = staged?.activity ?? this.activity;
+            const stale =
+              differentTurn(activity, this.snapshot?.pixieTurnId) || (!failure && !this.snapshot?.runtime.isStreaming);
+            this.activity = staged?.visit === visit || !stale ? activity : undefined;
+            this.retireSettledActivity();
           }
           this.openFailure = failure;
           return;
@@ -382,7 +393,7 @@ export const usePixieStore = defineStore("pixie", {
     },
     // Pi events arrive re-tagged as desktop "pixie" events; the payload is
     // the runtime's agent, snapshot or notice event.
-    onEvent(event: { type?: string; conversationId?: string; payload?: unknown } | undefined) {
+    onEvent(event: { type?: string; conversationId?: string; pixieTurnId?: string; payload?: unknown } | undefined) {
       if (!event) return;
       if (event.type === "snapshot") {
         try {
@@ -407,17 +418,15 @@ export const usePixieStore = defineStore("pixie", {
         if (change && id && (change.foreground || id !== current)) {
           const visit = this.switchPaths.length;
           const staged = change.activities.get(id);
+          const previous = staged?.activity ?? (id === current ? this.activity : undefined);
           const start = (event.payload as { type?: string } | undefined)?.type === "agent_start";
-          const previous =
-            start && staged?.visit !== visit
-              ? undefined
-              : (staged?.activity ?? (id === current ? this.activity : undefined));
-          const activity = reduceAgentActivity(previous, event.payload);
+          const reset = start && staged?.visit !== visit && !(previous?.pixieTurnId && event.pixieTurnId);
+          const activity = updateActivity(reset ? undefined : previous, event.payload, event.pixieTurnId);
           if (activity && activity !== previous) change.activities.set(id, { visit, activity });
           return;
         }
         if (id !== current) return;
-        this.activity = reduceAgentActivity(this.activity, event.payload);
+        this.activity = updateActivity(this.activity, event.payload, event.pixieTurnId);
         // The turn's reply snapshot usually wins the race against this event
         // (the forwarder defers it a tick), so the settle itself must retire
         // the live section too — or the working indicator sticks forever.
