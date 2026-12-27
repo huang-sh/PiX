@@ -77,13 +77,34 @@ test("each canvas operation has a scoped native schema and cannot be redirected 
       { ...task, nodeId: "n" },
       { ...task, nodeId: null },
       { ...node, canvasId: " " },
-      { ...node, nodeId: "null" },
       { ...task, taskId: "" },
     ]) {
       invalid(action, { ...extra, ...target });
     }
     if (action !== "delegate") invalid(action, { ...extra, canvasId: "c", nodeId: null });
   }
+  // Some models spell the empty-root address as the string "null". Only root actions read it as JSON null.
+  for (const action of ["delegate", "compose", "send"] as const) {
+    const extra = action === "delegate" ? work : { text: "root" };
+    assert.equal(canvasToolCommand(action, { ...extra, canvasId: "c", nodeId: "null" }).nodeId, null, action);
+    assert.equal(canvasCommand({ action, ...extra, canvasId: "c", nodeId: "null" }).nodeId, null, action);
+  }
+  for (const [action, extra] of [
+    ["stop", {}],
+    ["steer", { text: "details" }],
+    ["followUp", { text: "details" }],
+    ["read", {}],
+    ["updateTask", {}],
+    ["tasks", {}],
+    ["delete", {}],
+    ["label", { text: "label" }],
+    ["clearQueue", {}],
+  ] as const)
+    assert.throws(
+      () => canvasToolCommand(action, { canvasId: "c", nodeId: "null", ...extra }),
+      /Invalid nodeId/,
+      action,
+    );
   for (const action of ["delegate", "read", "tasks", "updateTask", "steer", "stop", "followUp"] as const) {
     const extra = action === "delegate" ? work : action === "steer" || action === "followUp" ? { text: "details" } : {};
     for (const legacy of [
@@ -370,6 +391,79 @@ test(
     indexes = [];
     assert.match(await nextTurn("An unrelated coordination question."), /Core tools restored/);
     assert.equal(memoryLoads, 1);
+  },
+);
+
+test(
+  'the registered canvas tools read the string "null" as the empty-root address and nothing else',
+  { timeout: 60_000 },
+  async (t) => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "pixie-canvas-null-")));
+    const previousHome = process.env.PIX_HOME;
+    process.env.PIX_HOME = home;
+    const agentDir = join(home, "agent");
+    mkdirSync(agentDir);
+    const canvasId = "01a2b2c5-83a7-76e2-8a5c-d31bfa52346a";
+    // A live glm-5.4 run spelled the empty-root address as the string "null" on every attempt.
+    const delegate = { canvasId, nodeId: "null", text: "Report ALPHA", acceptance: "ALPHA is quoted" };
+    const extension = join(home, "faux.mjs");
+    writeFileSync(
+      extension,
+      `
+    import { fauxProvider, fauxAssistantMessage, fauxToolCall } from ${JSON.stringify(import.meta.resolve("@earendil-works/pi-ai/providers/faux"))};
+    export default pi => {
+      const faux = fauxProvider({ models: [{ id: "canvas-test", contextWindow: 128000 }] });
+      pi.registerProvider(faux.provider);
+      faux.setResponses([
+        fauxAssistantMessage([fauxToolCall("canvas_delegate", ${JSON.stringify(delegate)})], { stopReason: "toolUse" }),
+        fauxAssistantMessage([fauxToolCall("canvas_stop", { canvasId: ${JSON.stringify(canvasId)}, nodeId: "null" })], { stopReason: "toolUse" }),
+        fauxAssistantMessage("Done."),
+      ]);
+    }
+  `,
+    );
+    const commands: CanvasCommand[] = [];
+    const rpc = new PixieRpc(
+      async (command) => {
+        commands.push(command);
+        return { canvasId, nodeId: "turn:execution" };
+      },
+      {
+        projectContext: async () => ({ host: "local", cwd: home, memory: pixieProjectMemory([]) }),
+      },
+    );
+    t.after(async () => {
+      await rpc.stop();
+      if (previousHome === undefined) delete process.env.PIX_HOME;
+      else process.env.PIX_HOME = previousHome;
+      rmSync(home, { recursive: true, force: true });
+    });
+    await rpc.start(
+      home,
+      { PI_CODING_AGENT_DIR: agentDir, PIX_HOME: home, PI_OFFLINE: "1", HOME: home },
+      { extensions: [extension], noSkills: true, noPromptTemplates: true },
+    );
+    await rpc.request({ type: "set_model", provider: "faux", modelId: "canvas-test" });
+    const events: any[] = [];
+    rpc.onEvent((event) => events.push(event));
+    const settled = new Promise<void>((resolve) => {
+      const off = rpc.onEvent((event) => {
+        if (event.type === "agent_settled") {
+          off();
+          resolve();
+        }
+      });
+    });
+    await rpc.request({ type: "prompt", message: "Create a canvas, then delegate the root task and stop it." });
+    await settled;
+    const results = events.filter((event) => event.type === "tool_execution_end");
+    assert.equal(results.length, 2);
+    assert.equal(results[0].isError, false, JSON.stringify(results[0].result));
+    assert.equal(results[1].isError, true, 'a non-root tool must refuse the string "null"');
+    assert.match(JSON.stringify(results[1].result), /Invalid nodeId/);
+    assert.deepEqual(commands, [
+      { action: "delegate", canvasId, nodeId: null, text: "Report ALPHA", acceptance: "ALPHA is quoted" },
+    ]);
   },
 );
 
