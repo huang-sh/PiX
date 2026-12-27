@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 defineOptions({ inheritAttrs: false });
-defineProps<{ label?: string; description?: string; side?: "top" | "bottom"; showOnFocus?: boolean }>();
+defineProps<{
+  label?: string;
+  description?: string;
+  side?: "top" | "bottom" | "left" | "right";
+  sideOffset?: number;
+  showOnFocus?: boolean;
+}>();
 </script>
 
 <template>
@@ -10,7 +16,7 @@ defineProps<{ label?: string; description?: string; side?: "top" | "bottom"; sho
       <TooltipTrigger data-action-hint as-child v-bind="$attrs" :aria-label="label" :aria-description="description"
         ><slot
       /></TooltipTrigger>
-      <TooltipContent :side="side" :side-offset="5" class="whitespace-pre-line wrap-anywhere">{{
+      <TooltipContent :side="side" :side-offset="sideOffset ?? 5" class="whitespace-pre-line wrap-anywhere">{{
         label || description
       }}</TooltipContent>
     </Tooltip>
