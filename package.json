@@ -13,6 +13,7 @@
   "scripts": {
     "fixtures": "node scripts/install-fixtures.mjs",
     "prepare:cua-driver": "node scripts/prepare-cua-driver.mjs",
+    "sync:model-release-dates": "node scripts/sync-model-release-dates.mjs",
     "build:server": "node scripts/build-server-runtime.mjs && node scripts/build-cli-assets.mjs",
     "install:server:wsl": "node scripts/install-wsl-server.mjs",
     "test:wsl": "node scripts/install-wsl-server.mjs && npm run build:test && node test/wsl-server-test.mjs",
