@@ -68,6 +68,29 @@ test("known balance adapters use actual endpoint hosts, currencies and numeric s
       { data: { total_credits: 100.5, total_usage: 25.75 } },
       [{ currency: "USD", remaining: 74.75 }],
     ],
+    [
+      "https://open.bigmodel.cn/api/coding/paas/v4",
+      "/api/biz/account/query-customer-account-report",
+      {
+        code: 200,
+        msg: "操作成功",
+        data: { balance: 14.68, availableBalance: 14.68, rechargeAmount: 15, giveAmount: 0 },
+        success: true,
+      },
+      [{ currency: "CNY", remaining: 14.68 }],
+    ],
+    [
+      "https://api.z.ai/api/coding/paas/v4",
+      "/api/biz/account/query-customer-account-report",
+      { code: 200, data: { balance: 0, availableBalance: "3.5" }, success: true },
+      [{ currency: "USD", remaining: 3.5 }],
+    ],
+    [
+      "https://open.bigmodel.cn/api/coding/paas/v4",
+      "/api/biz/account/query-customer-account-report",
+      { code: 200, data: { availableBalance: null, balance: "8.5" }, success: true },
+      [{ currency: "CNY", remaining: 8.5 }],
+    ],
   ];
   let expected: (typeof cases)[number];
   t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
@@ -222,6 +245,26 @@ test("unauthorized readings clear stale balances rather than suggesting a valid 
   assert.deepEqual(unavailable.amounts, []);
   assert.equal(unavailable.error, "unavailable");
   assert.ok(!JSON.stringify(unavailable).includes("secret"));
+});
+
+test("a refused Zhipu/Z.AI key clears the balance although the report answers HTTP 200", async (t) => {
+  const base = "https://open.bigmodel.cn/api/coding/paas/v4";
+  let respond: () => Response = () => Response.json({ code: 200, success: true, data: { balance: "12" } });
+  t.mock.method(globalThis, "fetch", async () => respond());
+  const service = new ProviderBalanceService();
+  const fresh = await service.read(provider(base));
+  assert.deepEqual(fresh.amounts, [{ currency: "CNY", remaining: 12 }]);
+  // Refusals come as HTTP 200 with the platform envelope, not as a 401 status.
+  respond = () => Response.json({ code: 401, msg: "令牌已过期或验证不正确", success: false });
+  const refused = await service.read(provider(base), true);
+  assert.equal(refused.error, "authorization");
+  assert.deepEqual(refused.amounts, [], "a refused key must not keep showing its last balance");
+  respond = () => Response.json({ code: 1302, msg: "rate limited", success: false });
+  assert.equal((await service.read(provider(base), true)).error, "invalidResponse");
+  respond = () => Response.json({ code: 200, success: true, data: {} });
+  assert.equal((await service.read(provider(base), true)).error, "invalidResponse");
+  respond = () => Response.json({ code: 200, success: true, data: { availableBalance: "nope", balance: 1 } });
+  assert.equal((await service.read(provider(base), true)).error, "invalidResponse");
 });
 
 test("malformed auth headers affect only that provider and never expose credential values", async (t) => {

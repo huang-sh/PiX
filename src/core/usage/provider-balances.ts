@@ -97,6 +97,29 @@ export function balanceSource(baseUrl?: string, query?: BalanceQuery): Source | 
           },
         ],
       };
+    // BigModel (CN) and Z.AI (global) expose the console's account report:
+    // { success, code, data: { availableBalance, balance, ... } }. A refused
+    // key still answers HTTP 200, so the envelope's success flag decides.
+    case "open.bigmodel.cn":
+    case "api.z.ai":
+      return {
+        url: new URL("/api/biz/account/query-customer-account-report", base.origin),
+        read: (body) => {
+          if (field(body, "success") !== true) {
+            const code = Number(field(body, "code"));
+            throw new QueryError(code === 401 || (code >= 1000 && code <= 1005) ? "authorization" : "invalidResponse");
+          }
+          const data = field(body, "data");
+          if (!data || typeof data !== "object") throw new QueryError("invalidResponse");
+          const record = data as Record<string, unknown>;
+          return [
+            {
+              currency: base.host === "api.z.ai" ? "USD" : "CNY",
+              remaining: amount(record.availableBalance ?? record.balance),
+            },
+          ];
+        },
+      };
     default:
       return undefined;
   }
