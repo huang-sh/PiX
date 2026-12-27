@@ -242,9 +242,10 @@ export function createPixieRoutes(view: PixieView) {
       return (await view.pixie.renameSession(v.path, v.name)) ?? null;
     },
     "pixie.delete": async (v) => {
-      if (!(await confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed)))
-        return { cancelled: true };
-      return { snapshot: await view.pixie.deleteSession(v.path) };
+      const snapshot = await view.pixie.deleteSession(v.path, () =>
+        confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed),
+      );
+      return snapshot === null ? { cancelled: true } : { snapshot };
     },
     "pixie.tasks": async (v) => {
       await view.pixie.tasks.restoreCanvasIds(v.conversationId);

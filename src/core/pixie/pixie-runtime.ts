@@ -1541,9 +1541,12 @@ export class PixieRuntime {
   }
 
   /** Deletes one saved conversation and the follow-ups it still owes; graph agents are left alone. */
-  async deleteSession(path: string): Promise<SessionSnapshot | undefined> {
-    if (this.starting) await this.starting.catch(() => {});
-    if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
+  async deleteSession(
+    path: string,
+    confirm?: () => boolean | Promise<boolean>,
+  ): Promise<SessionSnapshot | undefined | null> {
+    if (this.lifecycle) throw new Error("Pixie is changing conversations");
+    // Bind the request before confirmation or startup can yield to a file replacement.
     const { target, original, contents, header } = this.savedConversation(path);
     const sessionId = String(header.id);
     const checkIdle = () => {
@@ -1566,7 +1569,13 @@ export class PixieRuntime {
       )
         throw new Error("Pixie conversation changed during deletion");
     };
-    checkIdle();
+    const approval = confirm ? confirm() : true;
+    if (approval !== true && !(await approval)) return null;
+    const startup = this.starting;
+    if (startup) await startup.catch(() => {});
+    if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
+    if (startup || approval !== true) revalidate();
+    else checkIdle();
     this.lifecycle = true;
     try {
       let snapshot: SessionSnapshot | undefined;
