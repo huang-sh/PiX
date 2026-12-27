@@ -345,6 +345,50 @@ describe("pixie store", () => {
     },
   );
 
+  it.each(["continued", "review", "early review"])(
+    "restores only the current turn when revisiting a live chat: %s",
+    async (mode) => {
+      const pixie = usePixieStore();
+      const a = { ...snapshot("a1", true), pixieTurnId: "first" };
+      const b = { ...snapshot("a1"), session: { ...a.session, id: "b", path: "b" } };
+      const returning = mode === "continued" ? a : { ...snapshot("a2", true, true), pixieTurnId: "review" };
+      const agent = (pixieTurnId: string, type: string, text = "") =>
+        pixie.onEvent({
+          type: "agent",
+          conversationId: a.session.id,
+          pixieTurnId,
+          payload: { type, message: { role: "assistant", content: [{ type: "text", text }] } },
+        });
+      pixie.applySnapshot(b);
+      vi.spyOn(desktop, "invoke")
+        .mockReset()
+        .mockImplementationOnce(async () => {
+          agent("first", "message_update", "original");
+          void pixie.switchSession("b");
+          return a;
+        })
+        .mockImplementationOnce(async () => {
+          void pixie.switchSession(a.session.path);
+          return b;
+        })
+        .mockImplementationOnce(async () => {
+          if (mode === "early review") agent("review", "message_start", "new");
+          if (mode === "continued") agent("first", "agent_start");
+          return returning;
+        });
+      await pixie.switchSession(a.session.path);
+      const texts = () => pixie.activity?.items.map((item) => item.text) ?? [];
+      expect(pixie.running).toBe(true);
+      expect(texts()).toEqual(mode === "continued" ? ["original"] : mode === "early review" ? ["new"] : []);
+      if (mode !== "early review") agent(returning.pixieTurnId, "message_start", "new");
+      expect(texts()).toEqual(mode === "continued" ? ["original", "new"] : ["new"]);
+      expect(await pixie.send("premature")).toBe(false);
+      agent(returning.pixieTurnId, "agent_settled");
+      pixie.applySnapshot(snapshot("a2", false, true));
+      expect(pixie.running).toBe(false);
+    },
+  );
+
   it("preserves a live turn arriving between the target broadcast and its reply", async () => {
     const pixie = usePixieStore();
     pixie.applySnapshot(snapshot("a1"));

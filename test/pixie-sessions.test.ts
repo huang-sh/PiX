@@ -267,6 +267,32 @@ test("Pixie activity identifies its worker's conversation before a switch snapsh
   assert.deepEqual(owners, ["A", "A"]);
 });
 
+test("Pixie tags all passes and live snapshots of one prompt with the same identity, but not the next prompt", async (t) => {
+  const { runtime, events } = fixture(t, []);
+  const rpc = runtime["rpc"];
+  const reads: SessionSnapshot[] = [];
+  Object.defineProperty(rpc, "running", { get: () => true });
+  t.mock.method(rpc, "request", async ({ type }: { type: string }) => {
+    if (type === "get_state") return { sessionId: "A", model: { provider: "faux", id: "first" } };
+    if (type === "get_entries") return { entries: [] };
+    if (type === "prompt") {
+      runtime["onWireEvent"](rpc, { type: "agent_start" });
+      reads.push(await runtime["snapshot"](rpc));
+      runtime["onWireEvent"](rpc, { type: "agent_start" });
+      runtime["onWireEvent"](rpc, { type: "agent_settled" });
+    }
+    return {};
+  });
+  for (const text of ["first", "second"]) await runtime.send({ expectedSessionId: "A", text });
+  const [first, second] = reads.map((read) => read.pixieTurnId);
+  assert.ok(first && second);
+  assert.notEqual(first, second);
+  const ids = events.flatMap((event) =>
+    event.type === "pixie" && event.payload.type === "agent" ? [event.payload.pixieTurnId] : [],
+  );
+  assert.deepEqual(ids, [first, first, first, second, second, second]);
+});
+
 test("Pixie orders snapshots by the start of the read, not by when history finishes loading", async (t) => {
   const { runtime } = fixture(t, []);
   let release!: (history: { entries: [] }) => void;
