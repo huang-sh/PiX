@@ -349,7 +349,7 @@ function setThinking(level: string, explicit: boolean) {
 // the next draft while the live activity carries the stream. A failed send
 // puts the text back — unless the user already typed something new.
 async function submitComposer(text: string, images?: PromptImage[]) {
-  if (pixie.running) return false;
+  if (pixie.running || pixie.changingSession) return false;
   void pixie.send(text, images).then((delivered) => {
     if (delivered || pixie.draft.text.trim() || pixie.draft.images.length) return;
     pixie.draft.text = text;
@@ -424,8 +424,6 @@ watch(visible, (shown) => {
     endTranscriptScroll();
   } else scrollLatest();
 });
-// A card opened while the session was still preparing shows a disabled input,
-// so the show-time focus landed nowhere; put the cursor in it once usable.
 watch(historyKey, () => {
   upwardInput = false;
   firstEntry.value = undefined;
@@ -435,7 +433,7 @@ watch(historyKey, () => {
   lastScrollTop = 0;
   lastScrollExtent = 0;
   scrollLatest();
-  if (visible.value && !card.value?.contains(document.activeElement)) void focusComposer();
+  if (visible.value && document.activeElement === document.body) void focusComposer();
 });
 // Markdown, images and width changes can grow messages after a snapshot.
 // Follow them only while the reader is already following the latest output.
@@ -614,6 +612,7 @@ watch(
           :placeholder="composerPlaceholder"
           :commands="[]"
           :running="pixie.running"
+          :turn-disabled="pixie.changingSession"
           :on-model="pixie.selectModel"
           :on-thinking="setThinking"
           :on-submit="submitComposer"

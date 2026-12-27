@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { markRaw } from "vue";
+import { markRaw, shallowReactive } from "vue";
 import type {
   AgentActivity,
   PixieTaskRow,
@@ -35,6 +35,24 @@ export type PixieDraft = Pick<ComposerDraft, "text" | "images" | "busy" | "readi
 /** A conversation's list title: its name, else its opening prompt. */
 export const conversationTitle = (row: SessionSummary, untitled: string) => row.name || row.firstMessage || untitled;
 
+interface ConversationSwitch {
+  target: string;
+  done?: Promise<void>;
+  foreground?: SessionSnapshot;
+  activity?: AgentActivity;
+}
+
+function validateSnapshot(snapshot: SessionSnapshot) {
+  if (!snapshot?.projection || !snapshot.session) throw new Error("Pixie returned an invalid session snapshot");
+}
+
+function stageForeground(change: ConversationSwitch, snapshot: SessionSnapshot) {
+  const previous = change.foreground;
+  if (previous?.session.id !== snapshot.session.id) change.activity = undefined;
+  else if (previous.session.modified > snapshot.session.modified) return;
+  change.foreground = snapshot;
+}
+
 export const usePixieStore = defineStore("pixie", {
   state: () => ({
     snapshot: undefined as SessionSnapshot | undefined,
@@ -61,7 +79,9 @@ export const usePixieStore = defineStore("pixie", {
     preferenceFlight: undefined as Promise<void> | undefined,
     preferenceError: "",
     error: "",
-    openFailure: undefined as { path: string; message: string } | undefined,
+    openFailure: undefined as { path: string; message: string; unconfirmed?: boolean } | undefined,
+    switching: undefined as ConversationSwitch | undefined,
+    creating: false,
     /** Single-flight init promise: a fresh store instance starts a fresh flight. */
     initFlight: undefined as Promise<void> | undefined,
   }),
@@ -71,6 +91,9 @@ export const usePixieStore = defineStore("pixie", {
     },
     ready(state): boolean {
       return Boolean(state.snapshot);
+    },
+    changingSession(state): boolean {
+      return Boolean(state.switching || state.creating || state.openFailure?.unconfirmed);
     },
     running(state): boolean {
       // pending marks the whole send flight: from submit to the settled reply,
@@ -114,7 +137,7 @@ export const usePixieStore = defineStore("pixie", {
       if (!this.models.length) void this.loadModels().catch(() => {});
       const previous = this.snapshot;
       const snapshot = await desktop.invoke("pixie.ensure");
-      if (this.snapshot === previous) this.applySnapshot(snapshot);
+      if (!this.switching && this.snapshot === previous) this.applySnapshot(snapshot);
     },
     async loadModels() {
       this.models = await desktop.invoke<RuntimeModel[]>("agent.control", { action: "getModels" });
@@ -162,11 +185,7 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     applySnapshot(snapshot: SessionSnapshot) {
-      // The reply crosses two process boundaries (host, then the Pixie
-      // subprocess); a stale or mismatched peer must report itself instead of
-      // crashing here with an opaque TypeError.
-      if (!snapshot || typeof snapshot !== "object" || !snapshot.projection)
-        throw new Error("Pixie returned an invalid session snapshot");
+      validateSnapshot(snapshot);
       snapshot.entries = markRaw(snapshot.entries);
       snapshot.projection = markRaw(snapshot.projection);
       if (this.snapshot?.session.id !== snapshot.session.id) {
@@ -202,8 +221,8 @@ export const usePixieStore = defineStore("pixie", {
         this.activity = undefined;
     },
     async send(text: string, images?: PromptImage[]) {
-      if (!this.snapshot) await this.ensure();
-      if (!this.snapshot || this.running) return false;
+      if (!this.snapshot && !this.changingSession) await this.ensure();
+      if (!this.snapshot || this.running || this.changingSession) return false;
       this.openFailure = undefined;
       const expectedSessionId = this.snapshot.session.id;
       const pending = {
@@ -241,6 +260,7 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async stop() {
+      if (this.changingSession) return;
       try {
         await desktop.invoke("pixie.stop");
       } catch (error) {
@@ -248,13 +268,16 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async newSession() {
-      if (this.running) return;
+      if (this.running || this.changingSession) return;
+      this.creating = true;
       try {
         await this.preferenceFlight;
         if (this.preferenceError) return;
         this.applySnapshot(await desktop.invoke("pixie.newSession"));
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
+      } finally {
+        this.creating = false;
       }
     },
     async loadSessions() {
@@ -273,12 +296,50 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async switchSession(path: string) {
+      if (this.creating || !path) return;
+      if (this.switching) {
+        this.switching.target = path;
+        return this.switching.done;
+      }
+      if (!this.openFailure && path === this.snapshot?.session.path) return;
       this.openFailure = undefined;
+      const change = shallowReactive<ConversationSwitch>({ target: path });
+      this.switching = change;
+      change.done = this.openLatestConversation(change);
+      return change.done;
+    },
+    async openLatestConversation(change: ConversationSwitch) {
       try {
-        this.applySnapshot(await desktop.invoke("pixie.switchSession", { path }));
-      } catch (error) {
-        // The current conversation is still open. Retry the selected one, not ensure().
-        this.openFailure = { path, message: error instanceof Error ? error.message : String(error) };
+        for (;;) {
+          const path = change.target;
+          let failure: typeof this.openFailure;
+          try {
+            const snapshot = await desktop.invoke("pixie.switchSession", { path });
+            validateSnapshot(snapshot);
+            stageForeground(change, snapshot);
+          } catch (error) {
+            if (path !== change.target) continue;
+            const live = await desktop.invoke("pixie.ensure").catch(() => undefined);
+            const confirmed = live?.projection && live.session ? live : undefined;
+            if (confirmed) stageForeground(change, confirmed);
+            if (confirmed?.session.path !== path) {
+              failure = { path, message: error instanceof Error ? error.message : String(error) };
+              if (!confirmed) failure.unconfirmed = true;
+            }
+          }
+          if (path !== change.target) continue;
+          if (change.foreground) {
+            this.applySnapshot(change.foreground);
+            if (change.activity) {
+              this.activity = change.activity;
+              this.retireSettledActivity();
+            }
+          }
+          this.openFailure = failure;
+          return;
+        }
+      } finally {
+        this.switching = undefined;
       }
     },
     // The list actions report a failure to their caller: the menu or dialog
@@ -307,14 +368,24 @@ export const usePixieStore = defineStore("pixie", {
     onEvent(event: { type?: string; payload?: unknown } | undefined) {
       if (!event) return;
       if (event.type === "snapshot") {
-        // A dead or mismatched peer is reported like any other Pixie error; it
-        // must not throw out of the shared desktop event pipeline.
         try {
-          this.applySnapshot(event.payload as SessionSnapshot);
+          const snapshot = event.payload as SessionSnapshot;
+          validateSnapshot(snapshot);
+          const change = this.switching;
+          const latest = change?.foreground ?? this.snapshot;
+          if (latest && snapshot.session.modified < latest.session.modified) return;
+          if (change && (change.foreground || snapshot.session.id !== this.snapshot?.session.id)) {
+            stageForeground(change, snapshot);
+          } else this.applySnapshot(snapshot);
         } catch (error) {
           this.error = error instanceof Error ? error.message : String(error);
         }
       } else if (event.type === "agent") {
+        const change = this.switching;
+        if (change?.foreground) {
+          change.activity = reduceAgentActivity(change.activity, event.payload);
+          return;
+        }
         this.activity = reduceAgentActivity(this.activity, event.payload);
         // The turn's reply snapshot usually wins the race against this event
         // (the forwarder defers it a tick), so the settle itself must retire

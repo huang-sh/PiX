@@ -104,6 +104,7 @@ const props = defineProps<{
   promptOverride?: NodePromptOverride | null;
   onSubmit: (text: string, images?: PromptImage[]) => Promise<boolean>;
   running?: boolean;
+  turnDisabled?: boolean;
   onStop?: () => void;
   onQueue?: (text: string, images?: PromptImage[]) => Promise<boolean>;
   queuedMessages?: QueuedMessage[];
@@ -204,6 +205,7 @@ const canAttach = computed(() => props.runnable && !busy.value && !readingImages
 const canSubmit = computed(
   () =>
     props.runnable &&
+    !props.turnDisabled &&
     !busy.value &&
     !readingImages.value &&
     hasContent.value &&
@@ -975,7 +977,12 @@ defineExpose({ focus: focusEditor });
         <ActionHint
           v-if="queueing && onStop && hasContent"
           :label="pending.length ? t('draft.stopAndClear') : t('graph.stopBranch')"
-          ><PromptInputSubmit type="button" status="streaming" data-action="composer-stop" @click="onStop()"
+          ><PromptInputSubmit
+            type="button"
+            status="streaming"
+            data-action="composer-stop"
+            :disabled="turnDisabled"
+            @click="onStop()"
         /></ActionHint>
         <ActionHint
           :description="
@@ -993,7 +1000,7 @@ defineExpose({ focus: focusEditor });
             :status="stopping ? 'streaming' : 'ready'"
             :data-intent="stopping ? 'stop' : 'send'"
             :aria-label="stopping ? (pending.length ? t('draft.stopAndClear') : t('graph.stopBranch')) : sendHint"
-            :disabled="!stopping && !canSubmit"
+            :disabled="stopping ? turnDisabled : !canSubmit"
             @click="stopping ? onStop?.() : submit()" /></ActionHint></InputGroupAddon
     ></InputGroup>
   </div>
