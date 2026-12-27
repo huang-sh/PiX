@@ -190,6 +190,73 @@ it("honors a return to the visible chat while another selection is in flight", a
   expect(pixie.snapshot?.session.id).toBe("a");
 });
 
+it.each(["finished", "streaming", "restarted"])("reconciles a %s turn when returning before B opens", async (turn) => {
+  const { pixie, select, first, next, broadcast } = await switchingPanel();
+  const sent = Promise.withResolvers<SessionSnapshot>();
+  const rpc = vi.mocked(window.pix!.invoke).mockReturnValueOnce(sent.promise);
+  const sending = pixie.send("first");
+  const start = () => pixie.onEvent({ type: "agent", payload: { type: "agent_start" } });
+  start();
+  await select("b");
+  await select("a");
+  if (turn !== "streaming") {
+    sent.resolve(conversation("a"));
+    await sending;
+  }
+  broadcast(conversation("b"));
+  first.resolve(conversation("b"));
+  await flushPromises();
+  const a = conversation("a", { isStreaming: turn === "streaming" });
+  broadcast(a);
+  if (turn === "restarted") {
+    start();
+    pixie.onEvent({
+      type: "agent",
+      payload: {
+        type: "message_start",
+        message: { role: "assistant", content: [{ type: "text", text: "new reply" }] },
+      },
+    });
+  }
+  next.resolve(a);
+  await flushPromises();
+  expect(pixie.snapshot?.session.id).toBe("a");
+  if (turn === "finished") {
+    expect(pixie.running).toBe(false);
+    expect(await pixie.send("second")).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("pixie.send", { text: "second", expectedSessionId: "a" });
+  } else {
+    expect(pixie.activity?.active).toBe(true);
+    if (turn === "restarted") expect(pixie.activity?.items.at(-1)?.text).toBe("new reply");
+    expect(pixie.running).toBe(true);
+    expect(await pixie.send("too soon")).toBe(false);
+    pixie.onEvent({ type: "agent", payload: { type: "agent_settled" } });
+    sent.resolve(conversation("a"));
+    await sending;
+    expect(pixie.running).toBe(false);
+  }
+});
+
+it("rejects a superseded same-millisecond broadcast but accepts live updates and a new switch", async () => {
+  const { pixie, select, selected, first, next, broadcast } = await switchingPanel();
+  await select("b");
+  await select("c");
+  first.resolve(conversation("b"));
+  next.resolve(conversation("c"));
+  await flushPromises();
+  expect(selected()).toBe("c");
+  broadcast(conversation("b"));
+  expect(pixie.snapshot?.session.id).toBe("c");
+  broadcast(conversation("c", { isStreaming: true }));
+  expect(pixie.running).toBe(true);
+  broadcast(conversation("d"));
+  await flushPromises();
+  expect(pixie.snapshot?.session.id).toBe("d");
+  vi.mocked(window.pix!.invoke).mockResolvedValueOnce(conversation("b"));
+  await select("b");
+  expect(selected()).toBe("b");
+});
+
 it("keeps newer live updates, not a superseded error or a stale switch reply", async () => {
   const { pixie, select, first, next, broadcast } = await switchingPanel();
   await select("b");
