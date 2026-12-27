@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -538,11 +539,73 @@ test("deleteSession refuses an active worker even outside a tracked turn", async
   const path = paths.get("a")!;
   Object.defineProperty(runtime["rpc"], "running", { get: () => true });
   let state = {};
-  t.mock.method(runtime["rpc"], "request", async () => ({ sessionFile: path, ...state }));
+  t.mock.method(runtime["rpc"], "request", async () => ({ sessionId: "a", sessionFile: path, ...state }));
   for (state of [{ isStreaming: true }, { isCompacting: true }, { pendingMessageCount: 1 }]) {
     await assert.rejects(runtime.deleteSession(path), /Stop Pixie/);
   }
   assert.equal(existsSync(path), true);
+});
+
+for (const change of ["canvas owner", "different id", "same id", "project rewrite", "replacement during stop"]) {
+  test(`deleteSession preserves changed files and records: ${change}`, async (t) => {
+    const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "original", modified: new Date() }]);
+    const path = paths.get("b")!;
+    appendFileSync(path, recorded("b", "/one", "local"));
+    const original = readFileSync(path, "utf8");
+    const pointer = join(pixieWorkspace(), "last-conversation");
+    writeFileSync(pointer, path);
+    writeFileSync(path + ".canvas", "binding");
+    runtime.tasks.addCanvas("b", { projectId: "local:/one", sessionPath: "/one/task" });
+    let replacement = original;
+    if (change === "canvas owner")
+      replacement = original.replace('{"type":"session"', '{"type":"session","pixOwner":"canvas"');
+    if (change === "different id") replacement = sessionFile("other", "other");
+    if (change === "project rewrite") replacement = original.replace("/one", "/two");
+    const replace = () => {
+      if (change === "project rewrite") return writeFileSync(path, replacement);
+      const staged = path + ".new";
+      writeFileSync(staged, replacement);
+      renameSync(staged, path);
+    };
+    const worker = runtime["createRpc"]();
+    Object.defineProperty(worker, "running", { get: () => true });
+    t.mock.method(worker, "request", async () => ({ sessionId: "b", sessionFile: path }));
+    const duringStop = change === "replacement during stop";
+    const stop = t.mock.method(worker, "stop", async () => {
+      if (duringStop) replace();
+    });
+    const deleting = runtime.deleteSession(path);
+    if (!duringStop) replace();
+    await assert.rejects(deleting, /changed|Not a saved/);
+    assert.equal(stop.mock.callCount(), duringStop ? 1 : 0);
+    assert.equal(readFileSync(path, "utf8"), replacement);
+    assert.equal(readFileSync(path + ".canvas", "utf8"), "binding");
+    assert.equal(readFileSync(pointer, "utf8"), path);
+    assert.ok(runtime.tasks.ownsCanvas("b", "local:/one", "/one/task"));
+    assert.equal(runtime.busy, false);
+  });
+}
+
+test("deleteSession requires matching worker identity only for the target", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+  const path = paths.get("b")!;
+  const worker = runtime["createRpc"]();
+  Object.defineProperty(worker, "running", { get: () => true });
+  let state = {};
+  t.mock.method(worker, "request", async () => state);
+  const stop = t.mock.method(worker, "stop", async () => {});
+  for (state of [
+    { sessionId: "b", isStreaming: true },
+    { sessionId: "other", sessionFile: path },
+    { sessionFile: path },
+  ]) {
+    await assert.rejects(runtime.deleteSession(path));
+    assert.ok(existsSync(path));
+  }
+  state = { sessionId: "other", isStreaming: true };
+  await runtime.deleteSession(path);
+  assert.equal(existsSync(path), false);
+  assert.equal(stop.mock.callCount(), 0);
 });
 
 test("deleteSession drops one conversation with its follow-ups, moving a worker that holds it", async (t) => {
