@@ -389,6 +389,56 @@ describe("pixie store", () => {
     },
   );
 
+  it.each(["on return", "after return"])("hands a tool request to history only when projected %s", async (when) => {
+    const pixie = usePixieStore();
+    const a = { ...snapshot("a1"), pixieTurnId: "run" };
+    const b = { ...snapshot("a1"), session: { ...a.session, id: "b", path: "b" } };
+    const emit = (payload: unknown) =>
+      pixie.onEvent({ type: "agent", conversationId: a.session.id, pixieTurnId: "run", payload });
+    const reply = (text: string, call?: string) => ({
+      role: "assistant",
+      content: [{ type: "text", text }, ...(call ? [{ type: "toolCall", id: call, name: "read" }] : [])],
+    });
+    const first = reply("same", "first");
+    const list = snapshot("a2", true, true).entries;
+    list.at(-1)!.message = first;
+    const history = (leaf: string) => ({
+      ...a,
+      entries: list,
+      projection: projectSession(list, leaf),
+      runtime: { ...a.runtime, isStreaming: true },
+    });
+    const live = () => pixie.activity?.items.filter((item) => item.kind === "assistant").map((item) => item.text);
+    pixie.applySnapshot(a);
+    emit({ type: "message_start", message: reply("") });
+    emit({ type: "message_end", message: first });
+    emit({ type: "tool_execution_end", toolCallId: "first", toolName: "read", result: "ok" });
+    expect(live()).toEqual(["same"]);
+    vi.spyOn(desktop, "invoke")
+      .mockReset()
+      .mockResolvedValueOnce(b)
+      .mockImplementationOnce(async () => {
+        emit({ type: "message_update", message: reply("same") });
+        return history(when === "on return" ? "a2" : "u2");
+      });
+    const opening = pixie.switchSession("b");
+    void pixie.switchSession(a.session.path);
+    await opening;
+    if (when === "after return") {
+      expect(live()).toEqual(["same", "same"]);
+      emit({ type: "message_end", message: reply("same", "second") });
+      emit({ type: "tool_execution_start", toolCallId: "second", toolName: "read" });
+      pixie.onEvent({ type: "snapshot", payload: history("a2") });
+      expect(pixie.activity?.items.at(-1)).toMatchObject({ kind: "tool", status: "running" });
+    }
+    expect(pixie.snapshot?.projection.messages.at(-1)).toMatchObject({ entryId: "a2", text: "same" });
+    expect(live()).toEqual(["same"]);
+    expect(pixie.activity?.items[0]).toMatchObject({ kind: "tool", text: "ok", status: "complete" });
+    emit({ type: "message_update", message: reply("same more") });
+    expect(live()).toEqual(when === "on return" ? ["same more"] : ["same", "same more"]);
+    expect(pixie.running).toBe(true);
+  });
+
   it("preserves a live turn arriving between the target broadcast and its reply", async () => {
     const pixie = usePixieStore();
     pixie.applySnapshot(snapshot("a1"));
