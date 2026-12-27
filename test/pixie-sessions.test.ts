@@ -576,6 +576,40 @@ for (const change of ["different id", "identical copy", "unchanged"]) {
   });
 }
 
+test("deleteSession binds desktop approval to the listed file even across refresh and project changes", async (t) => {
+  const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
+  const path = paths.get("b")!;
+  const view = {
+    pixie: runtime,
+    project: { name: "one", path: "/one" },
+    library: { marks: () => ({ pinned: [], archivedSessions: [] }) },
+    settings: { bundle: () => ({ app: { confirmDestructiveActions: true } }) },
+  };
+  const routes = createPixieRoutes(view as unknown as Parameters<typeof createPixieRoutes>[0]);
+  const list = async () => (await routes["pixie.sessions"](undefined)).sessions[0]!;
+  const remove = (deleteToken: string) => routes["pixie.delete"]({ path, confirmed: true, deleteToken });
+  const first = await list();
+  assert.ok(first.deleteToken);
+  assert.equal((await list()).deleteToken, first.deleteToken);
+  view.project = { name: "two", path: "/two" };
+  await assert.rejects(remove(first.deleteToken), /changed/);
+  const current = await list();
+  writeFileSync(path + ".new", readFileSync(path));
+  renameSync(path + ".new", path);
+  await assert.rejects(remove(current.deleteToken!), /changed/);
+  const refreshed = await list();
+  assert.notEqual(refreshed.deleteToken, current.deleteToken);
+  await assert.rejects(remove(current.deleteToken!), /changed/);
+  writeFileSync(path + ".new", sessionFile("c", "replacement"));
+  renameSync(path + ".new", path);
+  await assert.rejects(remove(refreshed.deleteToken!), /changed/);
+  assert.equal(readFileSync(path, "utf8"), sessionFile("c", "replacement"));
+  const replacement = await list();
+  assert.equal(replacement.id, "c");
+  await remove(replacement.deleteToken!);
+  assert.equal(existsSync(path), false);
+});
+
 test("deleteSession keeps the original target across host confirmation", async (t) => {
   const { runtime, paths } = fixture(t, [{ name: "b.jsonl", id: "b", text: "saved", modified: new Date() }]);
   const path = paths.get("b")!;

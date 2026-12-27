@@ -507,16 +507,34 @@ describe("pixie store", () => {
       .spyOn(desktop, "invoke")
       .mockImplementation(async (route) => (route === "pixie.delete" ? { snapshot: fresh } : { sessions: [] }));
 
-    await pixie.deleteSession("pixie.jsonl");
+    await pixie.deleteSession("pixie.jsonl", "listed");
 
-    expect(invoke).toHaveBeenCalledWith("pixie.delete", { path: "pixie.jsonl", confirmed: true });
+    expect(invoke).toHaveBeenCalledWith("pixie.delete", {
+      path: "pixie.jsonl",
+      confirmed: true,
+      deleteToken: "listed",
+    });
     expect(pixie.snapshot?.session.id).toBe("fresh-conversation");
     expect(pixie.sessions).toEqual([]);
 
     // A confirmation the host declined leaves the open conversation as it is.
     vi.spyOn(desktop, "invoke").mockResolvedValue({ cancelled: true });
-    await pixie.deleteSession("pixie.jsonl");
+    await pixie.deleteSession("pixie.jsonl", "listed");
     expect(pixie.snapshot?.session.id).toBe("fresh-conversation");
+  });
+
+  it("does not apply a late deletion reply over a newer conversation", async () => {
+    const pixie = usePixieStore();
+    pixie.applySnapshot(snapshot("old"));
+    const next = snapshot("next");
+    next.session.id = "selected";
+    vi.spyOn(desktop, "invoke").mockImplementation(async (route) =>
+      route === "pixie.delete" ? { snapshot: snapshot("stale") } : { sessions: [] },
+    );
+    const deleting = pixie.deleteSession("pixie.jsonl", "listed");
+    pixie.applySnapshot(next);
+    await deleting;
+    expect(pixie.snapshot?.session.id).toBe("selected");
   });
 
   it("pins and archives through the library and shows the marks on the refreshed list", async () => {
