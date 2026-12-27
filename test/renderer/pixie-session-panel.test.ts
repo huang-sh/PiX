@@ -112,6 +112,251 @@ it("lists the project's conversations with pinned ones on top and other projects
   expect(rows(wrapper)[1]!.attributes("aria-current")).toBe("true");
 });
 
+async function switchingPanel() {
+  const sessions = ["a", "b", "c", "d"].map((id) => row(id));
+  const { wrapper, pixie } = await panel(sessions);
+  let live = conversation("a");
+  pixie.applySnapshot(live);
+  await flushPromises();
+  const requests: string[] = [];
+  const first = Promise.withResolvers<SessionSnapshot>();
+  const next = Promise.withResolvers<SessionSnapshot>();
+  const conflicts: string[] = [];
+  vi.mocked(window.pix!.invoke).mockImplementation(async (route, input) => {
+    if (route === "pixie.sessions") return { sessions };
+    if (route === "pixie.ensure") return live;
+    if (route === "pixie.switchSession") {
+      requests.push((input as { path: string }).path);
+      live = await (requests.length === 1 ? first : next).promise;
+      return live;
+    }
+    conflicts.push(route);
+    return live;
+  });
+  const button = (id: string) => wrapper.get<HTMLButtonElement>(`[data-conversation="${id}"]`).element;
+  const select = async (id: string) => {
+    button(id).focus();
+    button(id).click();
+    await flushPromises();
+  };
+  const selected = () => wrapper.get('[aria-current="true"]').attributes("data-conversation");
+  const broadcast = (payload: SessionSnapshot) => pixie.onEvent({ type: "snapshot", payload });
+  return { pixie, button, select, selected, requests, first, next, broadcast, conflicts };
+}
+
+it("selects immediately and keeps every history button usable while opening a running chat", async () => {
+  const { pixie, button, select, selected, first, next, requests, broadcast } = await switchingPanel();
+  pixie.applySnapshot(conversation("a", { isStreaming: true }));
+  const c = button("c");
+  await select("b");
+  expect(selected()).toBe("b");
+  expect(pixie.snapshot?.session.id).toBe("a");
+  expect(button("a").dataset.running).toBe("true");
+  expect(button("b").dataset.running).toBeUndefined();
+  for (const id of ["a", "b", "c", "d"]) expect(button(id).disabled).toBe(false);
+  await select("d");
+  await select("c");
+  await select("c");
+  expect(selected()).toBe("c");
+  expect(requests).toEqual([row("b").path]);
+  broadcast(conversation("b"));
+  expect(pixie.snapshot?.session.id).toBe("a");
+  first.resolve(conversation("b"));
+  await flushPromises();
+  expect(requests).toEqual([row("b").path, row("c").path]);
+  expect(pixie.snapshot?.session.id).toBe("a");
+  const running = conversation("c", { isStreaming: true });
+  broadcast(running);
+  next.resolve(running);
+  await flushPromises();
+  expect(pixie.snapshot?.session.id).toBe("c");
+  expect(pixie.running).toBe(true);
+  expect(button("c")).toBe(c);
+  expect(document.activeElement).toBe(c);
+});
+
+it("honors a return to the visible chat while another selection is in flight", async () => {
+  const { pixie, select, selected, first, next, requests, broadcast } = await switchingPanel();
+  await select("b");
+  await select("a");
+  broadcast(conversation("b"));
+  first.resolve(conversation("b"));
+  await flushPromises();
+  expect(requests).toEqual([row("b").path, row("a").path]);
+  expect(selected()).toBe("a");
+  expect(pixie.snapshot?.session.id).toBe("a");
+  next.resolve(conversation("a"));
+  await flushPromises();
+  expect(pixie.snapshot?.session.id).toBe("a");
+});
+
+it.each(["finished", "streaming", "restarted"])("reconciles a %s turn when returning before B opens", async (turn) => {
+  const { pixie, select, first, next, broadcast } = await switchingPanel();
+  const sent = Promise.withResolvers<SessionSnapshot>();
+  const rpc = vi.mocked(window.pix!.invoke).mockReturnValueOnce(sent.promise);
+  const sending = pixie.send("first");
+  const start = () => pixie.onEvent({ type: "agent", payload: { type: "agent_start" } });
+  start();
+  await select("b");
+  await select("a");
+  if (turn !== "streaming") {
+    sent.resolve(conversation("a"));
+    await sending;
+  }
+  broadcast(conversation("b"));
+  first.resolve(conversation("b"));
+  await flushPromises();
+  const a = conversation("a", { isStreaming: turn === "streaming" });
+  broadcast(a);
+  if (turn === "restarted") {
+    start();
+    pixie.onEvent({
+      type: "agent",
+      payload: {
+        type: "message_start",
+        message: { role: "assistant", content: [{ type: "text", text: "new reply" }] },
+      },
+    });
+  }
+  next.resolve(a);
+  await flushPromises();
+  expect(pixie.snapshot?.session.id).toBe("a");
+  if (turn === "finished") {
+    expect(pixie.running).toBe(false);
+    expect(await pixie.send("second")).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("pixie.send", { text: "second", expectedSessionId: "a" });
+  } else {
+    expect(pixie.activity?.active).toBe(true);
+    if (turn === "restarted") expect(pixie.activity?.items.at(-1)?.text).toBe("new reply");
+    expect(pixie.running).toBe(true);
+    expect(await pixie.send("too soon")).toBe(false);
+    pixie.onEvent({ type: "agent", payload: { type: "agent_settled" } });
+    sent.resolve(conversation("a"));
+    await sending;
+    expect(pixie.running).toBe(false);
+  }
+});
+
+it("settles A while its return snapshot is still being read behind B", async () => {
+  const { pixie, select, first, next, broadcast } = await switchingPanel();
+  const sent = Promise.withResolvers<SessionSnapshot>();
+  const rpc = vi.mocked(window.pix!.invoke).mockReturnValueOnce(sent.promise);
+  const sending = pixie.send("first");
+  const agent = (type: string) => ({ type: "agent", conversationId: "a", payload: { type } });
+  pixie.onEvent(agent("agent_start"));
+  await select("b");
+  await select("a");
+  first.resolve(conversation("b"));
+  await flushPromises();
+  pixie.onEvent(agent("agent_settled"));
+  const sampled = conversation("a", { isStreaming: true });
+  broadcast(sampled);
+  next.resolve(sampled);
+  await flushPromises();
+  broadcast(conversation("a"));
+  sent.resolve(conversation("a"));
+  await sending;
+  expect(pixie.running).toBe(false);
+  expect(await pixie.send("second")).toBe(true);
+  expect(rpc).toHaveBeenCalledWith("pixie.send", { text: "second", expectedSessionId: "a" });
+});
+
+it("keeps C when B switched but its reply was lost and its broadcast arrives late", async () => {
+  const { pixie, select, first, next, broadcast } = await switchingPanel();
+  await select("b");
+  await select("c");
+  first.reject(new Error("reply lost"));
+  await flushPromises();
+  broadcast(conversation("c"));
+  next.resolve(conversation("c"));
+  await flushPromises();
+  broadcast(conversation("b"));
+  expect(pixie.snapshot?.session.id).toBe("c");
+  expect(pixie.openFailure).toBeUndefined();
+});
+
+it("rejects a superseded same-millisecond broadcast but accepts live updates and a new switch", async () => {
+  const { pixie, select, selected, first, next, broadcast } = await switchingPanel();
+  await select("b");
+  await select("c");
+  first.resolve(conversation("b"));
+  next.resolve(conversation("c"));
+  await flushPromises();
+  expect(selected()).toBe("c");
+  broadcast(conversation("b"));
+  expect(pixie.snapshot?.session.id).toBe("c");
+  broadcast(conversation("c", { isStreaming: true }));
+  expect(pixie.running).toBe(true);
+  broadcast(conversation("d"));
+  await flushPromises();
+  expect(pixie.snapshot?.session.id).toBe("d");
+  vi.mocked(window.pix!.invoke).mockResolvedValueOnce(conversation("b"));
+  await select("b");
+  expect(selected()).toBe("b");
+});
+
+it("keeps newer live updates, not a superseded error or a stale switch reply", async () => {
+  const { pixie, select, first, next, broadcast } = await switchingPanel();
+  await select("b");
+  await select("c");
+  broadcast(conversation("a", { isStreaming: true }));
+  expect(pixie.running).toBe(true);
+  first.reject(new Error("gone"));
+  await flushPromises();
+  expect(pixie.openFailure).toBeUndefined();
+  const c = conversation("c", { isStreaming: true });
+  const settled = conversation("c");
+  settled.session.modified = "2026-11-02T00:00:00Z";
+  broadcast(c);
+  broadcast(settled);
+  next.resolve(c);
+  await flushPromises();
+  broadcast(conversation("b"));
+  expect(pixie.snapshot?.session.id).toBe("c");
+  expect(pixie.running).toBe(false);
+  expect(pixie.openFailure).toBeUndefined();
+});
+
+it("recovers the actual intermediate chat if the last selection fails and can retry", async () => {
+  const { pixie, select, selected, first, next, broadcast } = await switchingPanel();
+  await select("b");
+  await select("c");
+  const b = conversation("b", { isStreaming: true });
+  broadcast(b);
+  first.resolve(b);
+  await flushPromises();
+  expect(pixie.snapshot?.session.id).toBe("a");
+  next.reject(new Error("missing C"));
+  await flushPromises();
+  expect(selected()).toBe("b");
+  expect(pixie.running).toBe(true);
+  expect(pixie.openFailure).toEqual({ path: row("c").path, message: "missing C" });
+  vi.mocked(window.pix!.invoke).mockResolvedValueOnce(conversation("c"));
+  await select("c");
+  expect(pixie.snapshot?.session.id).toBe("c");
+  expect(pixie.openFailure).toBeUndefined();
+});
+
+it("protects writes and stops until the last selection settles without clearing the draft", async () => {
+  const { pixie, select, first, next, conflicts } = await switchingPanel();
+  const image = { type: "image", mimeType: "image/png", data: "aGVsbG8=" } as const;
+  pixie.draft.images = [image];
+  await select("b");
+  await select("c");
+  first.resolve(conversation("b"));
+  await flushPromises();
+  pixie.draft.text = "still editing";
+  await pixie.stop();
+  await pixie.newSession();
+  expect(await pixie.send("wrong destination")).toBe(false);
+  expect(conflicts).toEqual([]);
+  next.resolve(conversation("c"));
+  await flushPromises();
+  expect(pixie.draft).toMatchObject({ text: "still editing", images: [image] });
+  await pixie.send("confirmed");
+  expect(window.pix!.invoke).toHaveBeenCalledWith("pixie.send", { text: "confirmed", expectedSessionId: "c" });
+});
+
 it("keeps archived conversations out of the list except for the open one", async () => {
   const { wrapper, pixie } = await panel([
     row("archived", { archived: true, modified: "2026-11-05T00:00:00Z" }),

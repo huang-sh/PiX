@@ -231,6 +231,230 @@ describe("pixie store", () => {
     expect(pixie.pending?.text).toBe(bPending.text);
   });
 
+  it("checks the foreground on a lost switch reply before allowing another send", async () => {
+    const pixie = usePixieStore();
+    pixie.applySnapshot(snapshot("a1"));
+    const live = snapshot("a1");
+    live.session = { ...live.session, id: "b", path: "b.jsonl" };
+    const invoke = vi.spyOn(desktop, "invoke").mockImplementation(async (route) => {
+      if (route === "pixie.switchSession") throw new Error("reply lost");
+      return live;
+    });
+    await pixie.switchSession(live.session.path);
+    expect(pixie.snapshot?.session.id).toBe("b");
+    await pixie.send("here");
+    expect(invoke).toHaveBeenCalledWith("pixie.send", { text: "here", expectedSessionId: "b" });
+  });
+
+  it("keeps the completed answer when a same-millisecond switch reply repeats the opening broadcast", async () => {
+    const pixie = usePixieStore();
+    const opening = snapshot("a1", true);
+    const answered = snapshot("a2", false, true);
+    const reply = Promise.withResolvers<SessionSnapshot>();
+    vi.spyOn(desktop, "invoke").mockReturnValueOnce(reply.promise);
+    const switching = pixie.switchSession(opening.session.path);
+    pixie.onEvent({ type: "snapshot", payload: opening });
+    pixie.onEvent({ type: "agent", payload: { type: "agent_settled" } });
+    pixie.onEvent({ type: "snapshot", payload: answered });
+    reply.resolve(opening);
+    await switching;
+    expect(pixie.snapshot?.projection.messages.at(-1)?.text).toBe("answer");
+    expect(pixie.running).toBe(false);
+  });
+
+  it("orders same-tick reads across replies and broadcasts, including a later external switch", async () => {
+    const pixie = usePixieStore();
+    const read = (id: string, sequence: number, answered = false) => {
+      const value = snapshot(answered ? "a2" : "a1", !answered, answered);
+      return { ...value, session: { ...value.session, id, path: id }, pixieOrder: { source: "host", sequence } };
+    };
+    const emit = (value: SessionSnapshot) => pixie.onEvent({ type: "snapshot", payload: value });
+    const reply = Promise.withResolvers<SessionSnapshot>();
+    const reading = Promise.withResolvers<void>();
+    vi.spyOn(desktop, "invoke")
+      .mockResolvedValueOnce(read("b", 1))
+      .mockImplementationOnce(() => {
+        reading.resolve();
+        return reply.promise;
+      });
+    const switches = [pixie.switchSession("b"), pixie.switchSession("c")];
+    await reading.promise;
+    emit(read("c", 2));
+    reply.resolve(read("c", 3, true));
+    await Promise.all(switches);
+    expect(pixie.running).toBe(false);
+    emit(read("c", 2));
+    expect(pixie.snapshot?.projection.messages.at(-1)?.text).toBe("answer");
+    emit(read("b", 4));
+    expect(pixie.snapshot?.session.id).toBe("b");
+  });
+
+  it.each(["finished", "streaming", "restarted"])(
+    "reconciles a %s answer on the second visit during one switch",
+    async (turn) => {
+      const pixie = usePixieStore();
+      const live = snapshot("a1", true);
+      const other = (id: string) => ({ ...snapshot("a1"), session: { ...live.session, id, path: id } });
+      pixie.applySnapshot(other("b"));
+      const final = turn === "streaming" ? live : snapshot("a2", false, true);
+      const emit = (payload: unknown) => pixie.onEvent({ type: "agent", conversationId: live.session.id, payload });
+      const message = (type: string, text: string) =>
+        emit({ type, message: { role: "assistant", content: [{ type: "text", text }] } });
+      const open = (payload: SessionSnapshot) => {
+        pixie.onEvent({ type: "snapshot", payload });
+        return payload;
+      };
+      const invoke = vi
+        .spyOn(desktop, "invoke")
+        .mockReset()
+        .mockResolvedValue(final)
+        .mockImplementationOnce(async () => {
+          message("message_update", "ans");
+          void pixie.switchSession("c");
+          return open(live);
+        })
+        .mockImplementationOnce(async () => {
+          void pixie.switchSession(live.session.path);
+          return open(other("c"));
+        })
+        .mockImplementationOnce(async () => {
+          if (turn === "restarted") {
+            emit({ type: "agent_start" });
+            message("message_start", "new");
+          }
+          return open(final);
+        });
+      await pixie.switchSession(live.session.path);
+      expect(invoke.mock.calls.map(([, input]) => input)).toEqual([
+        { path: live.session.path },
+        { path: "c" },
+        { path: live.session.path },
+      ]);
+      expect(pixie.snapshot?.session.id).toBe(live.session.id);
+      if (turn !== "streaming") expect(pixie.snapshot?.projection.messages.at(-1)?.text).toBe("answer");
+      if (turn === "finished") {
+        expect(pixie.running).toBe(false);
+        expect(pixie.activity).toBeUndefined();
+        expect(await pixie.send("second")).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith("pixie.send", { expectedSessionId: live.session.id, text: "second" });
+      } else {
+        expect(pixie.running).toBe(true);
+        expect(pixie.activity?.items.map((item) => item.text)).toEqual([turn === "streaming" ? "ans" : "new"]);
+        expect(await pixie.send("too soon")).toBe(false);
+      }
+    },
+  );
+
+  it.each(["continued", "review", "early review"])(
+    "restores only the current turn when revisiting a live chat: %s",
+    async (mode) => {
+      const pixie = usePixieStore();
+      const a = { ...snapshot("a1", true), pixieTurnId: "first" };
+      const b = { ...snapshot("a1"), session: { ...a.session, id: "b", path: "b" } };
+      const returning = mode === "continued" ? a : { ...snapshot("a2", true, true), pixieTurnId: "review" };
+      const agent = (pixieTurnId: string, type: string, text = "") =>
+        pixie.onEvent({
+          type: "agent",
+          conversationId: a.session.id,
+          pixieTurnId,
+          payload: { type, message: { role: "assistant", content: [{ type: "text", text }] } },
+        });
+      pixie.applySnapshot(b);
+      vi.spyOn(desktop, "invoke")
+        .mockReset()
+        .mockImplementationOnce(async () => {
+          agent("first", "message_update", "original");
+          void pixie.switchSession("b");
+          return a;
+        })
+        .mockImplementationOnce(async () => {
+          void pixie.switchSession(a.session.path);
+          return b;
+        })
+        .mockImplementationOnce(async () => {
+          if (mode === "early review") agent("review", "message_start", "new");
+          if (mode === "continued") agent("first", "agent_start");
+          return returning;
+        });
+      await pixie.switchSession(a.session.path);
+      const texts = () => pixie.activity?.items.map((item) => item.text) ?? [];
+      expect(pixie.running).toBe(true);
+      expect(texts()).toEqual(mode === "continued" ? ["original"] : mode === "early review" ? ["new"] : []);
+      if (mode !== "early review") agent(returning.pixieTurnId, "message_start", "new");
+      expect(texts()).toEqual(mode === "continued" ? ["original", "new"] : ["new"]);
+      expect(await pixie.send("premature")).toBe(false);
+      agent(returning.pixieTurnId, "agent_settled");
+      pixie.applySnapshot(snapshot("a2", false, true));
+      expect(pixie.running).toBe(false);
+    },
+  );
+
+  it.each(["on return", "after return"])("hands a tool request to history only when projected %s", async (when) => {
+    const pixie = usePixieStore();
+    const a = { ...snapshot("a1"), pixieTurnId: "run" };
+    const b = { ...snapshot("a1"), session: { ...a.session, id: "b", path: "b" } };
+    const emit = (payload: unknown) =>
+      pixie.onEvent({ type: "agent", conversationId: a.session.id, pixieTurnId: "run", payload });
+    const reply = (text: string, call?: string) => ({
+      role: "assistant",
+      content: [{ type: "text", text }, ...(call ? [{ type: "toolCall", id: call, name: "read" }] : [])],
+    });
+    const first = reply("same", "first");
+    const list = snapshot("a2", true, true).entries;
+    list.at(-1)!.message = first;
+    const history = (leaf: string) => ({
+      ...a,
+      entries: list,
+      projection: projectSession(list, leaf),
+      runtime: { ...a.runtime, isStreaming: true },
+    });
+    const live = () => pixie.activity?.items.filter((item) => item.kind === "assistant").map((item) => item.text);
+    pixie.applySnapshot(a);
+    emit({ type: "message_start", message: reply("") });
+    emit({ type: "message_end", message: first });
+    emit({ type: "tool_execution_end", toolCallId: "first", toolName: "read", result: "ok" });
+    expect(live()).toEqual(["same"]);
+    vi.spyOn(desktop, "invoke")
+      .mockReset()
+      .mockResolvedValueOnce(b)
+      .mockImplementationOnce(async () => {
+        emit({ type: "message_update", message: reply("same") });
+        return history(when === "on return" ? "a2" : "u2");
+      });
+    const opening = pixie.switchSession("b");
+    void pixie.switchSession(a.session.path);
+    await opening;
+    if (when === "after return") {
+      expect(live()).toEqual(["same", "same"]);
+      emit({ type: "message_end", message: reply("same", "second") });
+      emit({ type: "tool_execution_start", toolCallId: "second", toolName: "read" });
+      pixie.onEvent({ type: "snapshot", payload: history("a2") });
+      expect(pixie.activity?.items.at(-1)).toMatchObject({ kind: "tool", status: "running" });
+    }
+    expect(pixie.snapshot?.projection.messages.at(-1)).toMatchObject({ entryId: "a2", text: "same" });
+    expect(live()).toEqual(["same"]);
+    expect(pixie.activity?.items[0]).toMatchObject({ kind: "tool", text: "ok", status: "complete" });
+    emit({ type: "message_update", message: reply("same more") });
+    expect(live()).toEqual(when === "on return" ? ["same more"] : ["same", "same more"]);
+    expect(pixie.running).toBe(true);
+  });
+
+  it("preserves a live turn arriving between the target broadcast and its reply", async () => {
+    const pixie = usePixieStore();
+    pixie.applySnapshot(snapshot("a1"));
+    const b = snapshot("a1");
+    b.session = { ...b.session, id: "b", path: "b.jsonl" };
+    const opening = Promise.withResolvers<SessionSnapshot>();
+    vi.spyOn(desktop, "invoke").mockReturnValueOnce(opening.promise);
+    const pending = pixie.switchSession(b.session.path);
+    pixie.onEvent({ type: "snapshot", payload: b });
+    pixie.onEvent({ type: "agent", payload: { type: "agent_start" } });
+    opening.resolve(b);
+    await pending;
+    expect(pixie.snapshot?.session.id).toBe("b");
+    expect(pixie.running).toBe(true);
+  });
+
   it("persists explicit composer choices before creating a conversation", async () => {
     const pixie = usePixieStore();
     useSettingsStore().settings = { app: {} } as SettingsBundle;

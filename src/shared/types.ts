@@ -363,6 +363,8 @@ export interface SessionHistoryWindow {
 export type GraphRequestOrigin = "direct" | "delegation";
 
 export interface SessionSnapshot {
+  pixieOrder?: { source: string; sequence: number };
+  pixieTurnId?: string;
   toolWarning?: string;
   session: SessionSummary;
   entries: RawSessionEntry[];
@@ -684,7 +686,7 @@ export type DesktopRoute = keyof typeof import("./contracts.js").desktopRoutes;
 interface DesktopEventPayloads {
   agent: Record<string, unknown> & { type?: string; graphId?: string; branchId?: string };
   pixie:
-    | { type: "agent"; payload: unknown }
+    | { type: "agent"; conversationId?: string; pixieTurnId?: string; payload: unknown }
     | { type: "snapshot"; payload: SessionSnapshot }
     | { type: "notice"; payload: { level: string; message: string } }
     | { type: "delegation"; payload: { conversationId: string; destination: DelegationDestination } }
