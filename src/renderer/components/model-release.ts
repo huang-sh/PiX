@@ -1,8 +1,8 @@
 import type { RuntimeModel } from "../../shared/types";
-import releaseDates from "./model-release-dates.json";
+import snapshot from "./model-release-dates.json";
 
 type Release = Pick<RuntimeModel, "provider" | "id">;
-const dates: Readonly<Record<string, string>> = releaseDates;
+const dates: Readonly<Record<string, string>> = snapshot.dates;
 
 export function modelReleaseDate(model: Release) {
   return dates[`${model.provider}/${model.id}`];

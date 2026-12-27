@@ -2,17 +2,15 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as prettier from "prettier";
 
 const {
-  values: { check, source = "https://models.dev/api.json" },
+  values: { auto, check, source = "https://models.dev/api.json" },
 } = parseArgs({
-  options: { check: { type: "boolean" }, source: { type: "string" } },
+  options: { auto: { type: "boolean" }, check: { type: "boolean" }, source: { type: "string" } },
 });
+if (auto && check) throw new Error("--auto and --check are mutually exclusive");
 const output = fileURLToPath(new URL("../src/renderer/components/model-release-dates.json", import.meta.url));
-const catalog = new URL("./providers/data/", import.meta.resolve("@earendil-works/pi-ai/models"));
 const mirrors = { "zai-coding-cn": "zai" };
-const formatting = await prettier.resolveConfig(fileURLToPath(import.meta.url));
 
 const calendarDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
@@ -28,11 +26,7 @@ const endpointOnly = (mirror, vendor) =>
 
 const readJson = async (url) => JSON.parse(await readFile(url, "utf8"));
 
-async function chatCatalog() {
-  const lock = await readJson(new URL("../package-lock.json", import.meta.url));
-  const installed = await readJson(new URL("../../../package.json", catalog));
-  if (installed.version !== lock.packages["node_modules/@earendil-works/pi-ai"].version)
-    throw new Error("Install the locked pi-ai version with npm ci before syncing release dates");
+async function chatCatalog(catalog) {
   const { files } = await readJson(new URL(".manifest.json", catalog));
   const models = {};
   for (const file of Object.keys(files)) {
@@ -49,7 +43,8 @@ async function chatCatalog() {
 }
 
 async function fetchSource(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+  if (auto && process.env.npm_config_offline === "true") throw new Error("npm is offline");
+  const response = await fetch(url, { signal: AbortSignal.timeout(auto ? 5_000 : 60_000) });
   if (!response.ok) throw new Error(`${url} responded ${response.status}`);
   return response.text();
 }
@@ -84,16 +79,25 @@ function releaseDates(models, source) {
   return { dates: Object.fromEntries(entries), mirrored };
 }
 
-const models = await chatCatalog();
-const text = /^https?:\/\//.test(source) ? await fetchSource(source) : await readFile(source, "utf8");
-const { dates, mirrored } = releaseDates(models, JSON.parse(text));
-const content = await prettier.format(`${JSON.stringify(dates, null, 2)}\n`, { ...formatting, filepath: output });
-const target = relative(process.cwd(), output);
-if (check) {
-  const current = await readFile(output, "utf8");
-  if (current !== content) throw new Error(`${target} is out of date. Run npm run sync:model-release-dates.`);
-  console.log(`${target} matches ${source}`);
-} else {
+async function sync() {
+  const catalog = new URL("./providers/data/", import.meta.resolve("@earendil-works/pi-ai/models"));
+  const lock = await readJson(new URL("../package-lock.json", import.meta.url));
+  const { version: piAiVersion } = await readJson(new URL("../../../package.json", catalog));
+  if (!piAiVersion || piAiVersion !== lock.packages["node_modules/@earendil-works/pi-ai"].version)
+    throw new Error("Install the locked pi-ai version with npm ci before syncing release dates");
+  if (auto && (await readJson(output)).piAiVersion === piAiVersion) return;
+
+  const models = await chatCatalog(catalog);
+  const text = /^https?:\/\//.test(source) ? await fetchSource(source) : await readFile(source, "utf8");
+  const { dates, mirrored } = releaseDates(models, JSON.parse(text));
+  const content = JSON.stringify({ piAiVersion, dates }, null, 2) + "\n";
+  const target = relative(process.cwd(), output);
+  if (check) {
+    const current = await readFile(output, "utf8");
+    if (current !== content) throw new Error(`${target} is out of date. Run npm run sync:model-release-dates.`);
+    console.log(`${target} matches ${source} for pi-ai ${piAiVersion}`);
+    return;
+  }
   const temporary = `${output}.${process.pid}.tmp`;
   try {
     await writeFile(temporary, content, { flag: "wx" });
@@ -102,6 +106,13 @@ if (check) {
     await rm(temporary, { force: true });
   }
   console.log(
-    `Wrote ${Object.keys(dates).length} release dates, ${mirrored} through endpoint mirrors, from ${source} to ${target}`,
+    `Wrote ${Object.keys(dates).length} release dates for pi-ai ${piAiVersion}, ${mirrored} through endpoint mirrors, from ${source} to ${target}`,
   );
+}
+
+try {
+  await sync();
+} catch (error) {
+  if (!auto) throw error;
+  console.warn(`PiX: ${error.message}. Keeping previous release dates; the next install will retry.`);
 }
