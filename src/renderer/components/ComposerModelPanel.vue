@@ -4,6 +4,7 @@ import { RovingFocusGroup, RovingFocusItem, SliderRange, SliderRoot, SliderThumb
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { RuntimeModel } from "../../shared/types";
+import { byReleaseDate } from "./model-release";
 import ProviderIcon from "./ProviderIcon.vue";
 import { providerName } from "./provider-icons";
 
@@ -32,7 +33,7 @@ const provider = computed(() => {
   const preferred = browsing.value ?? props.model?.provider;
   return preferred && providers.value.includes(preferred) ? preferred : providers.value[0];
 });
-const models = computed(() => matches.value.filter((item) => item.provider === provider.value));
+const models = computed(() => byReleaseDate(matches.value.filter((item) => item.provider === provider.value)));
 const activeModel = computed(() => models.value.find(selected) ?? models.value[0]);
 const levelIndex = computed(() => props.levels.indexOf(props.thinkingLevel));
 

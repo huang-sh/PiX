@@ -98,7 +98,7 @@ function disconnectRemote() {
 </script>
 
 <template>
-  <TooltipProvider :delay-duration="400"
+  <TooltipProvider :delay-duration="250" ignore-non-keyboard-focus
     ><header class="app-titlebar" @keydown.esc="closeMenuOnEscape">
       <div class="app-titlebar-side app-titlebar-left">
         <span class="window-controls-spacer left" />
@@ -124,7 +124,9 @@ function disconnectRemote() {
             >
               <PanelLeftOpen v-if="sessionsCollapsed" data-icon="inline-start" />
               <PanelLeftClose v-else data-icon="inline-start" /> </Button></TooltipTrigger
-          ><TooltipContent side="bottom">{{ shortcutTitle(navigatorAction, "navigator") }}</TooltipContent></Tooltip
+          ><TooltipContent side="bottom" :side-offset="5" :collision-padding="8">{{
+            shortcutTitle(navigatorAction, "navigator")
+          }}</TooltipContent></Tooltip
         >
       </div>
 
@@ -221,7 +223,9 @@ function disconnectRemote() {
                 @click="layout.toggle('chat')"
               >
                 <MessageSquare data-icon="inline-start" /> </Button></TooltipTrigger
-            ><TooltipContent side="bottom">{{ t("titlebar.toggleBranchContext") }}</TooltipContent></Tooltip
+            ><TooltipContent side="bottom" :side-offset="5" :collision-padding="8">{{
+              t("titlebar.toggleBranchContext")
+            }}</TooltipContent></Tooltip
           >
           <Tooltip
             ><TooltipTrigger as-child
@@ -234,7 +238,7 @@ function disconnectRemote() {
                 @click="layout.toggle('content')"
               >
                 <PanelRight data-icon="inline-start" /> </Button></TooltipTrigger
-            ><TooltipContent side="bottom">{{
+            ><TooltipContent side="bottom" :side-offset="5" :collision-padding="8">{{
               shortcutTitle("titlebar.toggleTools", "tools")
             }}</TooltipContent></Tooltip
           >

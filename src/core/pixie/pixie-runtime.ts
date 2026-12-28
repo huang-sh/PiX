@@ -1,5 +1,6 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import {
   PixieTasks,
   taskEventId,
@@ -60,6 +61,16 @@ function migrateLegacyWorkspace(): void {
   } catch (error) {
     debugLog("pixie: workspace migration", error);
   }
+}
+
+function fileVersion(stat: BigIntStats) {
+  return [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join(":");
+}
+
+function deleteToken(path: string, id: string, version: string, project: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([path, id, version, project]))
+    .digest("base64url");
 }
 
 function newestSession(workspace: string): string | undefined {
@@ -219,6 +230,8 @@ export class PixieRuntime {
   private rpc: PixieRpc;
   private readonly turns = new Map<PixieRpc, ConversationTurn>();
   private readonly sessionWorkers = new Map<string, PixieRpc>();
+  private readonly snapshotSource = randomUUID();
+  private snapshotSequence = 0;
   private taskJournal?: PixieTasks;
   private readonly taskFile: string;
   private monitor?: ReturnType<typeof setInterval>;
@@ -228,6 +241,7 @@ export class PixieRuntime {
   private journalNoticeShown = false;
   private followUp?: {
     tasks: PixieTask[];
+    turnId?: string;
     path: string;
     rpc?: PixieRpc;
     provider?: string;
@@ -521,9 +535,8 @@ export class PixieRuntime {
         if (!path) throw new Error("The originating Pixie conversation is unavailable");
         deliveryRpc = await this.workerHolding(path);
         deliveryTurn = deliveryRpc && first.completion !== "notify" ? this.turn(deliveryRpc) : undefined;
-        // Recheck after asynchronous reconciliation and worker lookup. A send
-        // admitted in that interval keeps the completion pending.
-        if (this.sourceBusy(first.source) || deliveryTurn?.sending || deliveryTurn?.timing) return;
+        // A send or lifecycle change during worker lookup keeps this completion pending.
+        if (this.lifecycle || this.sourceBusy(first.source) || deliveryTurn?.sending || deliveryTurn?.timing) return;
         const transcript = () => {
           const stored = parseSessionJsonl(readFileSync(path, "utf8"));
           if (stored.header?.id !== first.source.sessionId)
@@ -692,6 +705,7 @@ export class PixieRuntime {
       state = (await rpc.request({ type: "get_state" })) as RpcState;
     }
     turn.provider = state.model?.provider;
+    turn.turnId = randomUUID();
     let offEvent: () => void = () => {},
       offExit: () => void = () => {};
     const idle = new Promise<void>((resolve, reject) => {
@@ -728,8 +742,7 @@ export class PixieRuntime {
     return turn;
   }
 
-  /** A completion may enter its source only between that conversation's user turns. */
-  private sourceBusy(source: PixieTaskSource): boolean {
+  private sourceBusy(source: Pick<PixieTaskSource, "sessionId" | "sessionFile">): boolean {
     const sourcePath = source.sessionFile ? canonicalPath(source.sessionFile) : undefined;
     for (const [rpc, turn] of this.turns) {
       if (!turn.sending && !turn.timing) continue;
@@ -811,6 +824,7 @@ export class PixieRuntime {
     rpc.onExit((error) => {
       const turn = this.turn(rpc);
       turn.timing = undefined;
+      turn.parts.clear();
       for (const waiter of turn.idleWaiters) waiter.reject(error);
       turn.idleWaiters.clear();
       for (const [session, worker] of this.sessionWorkers) if (worker === rpc) this.sessionWorkers.delete(session);
@@ -849,7 +863,8 @@ export class PixieRuntime {
     }
     if (event.type === "message_update") {
       if (turn.timing && !turn.timing.firstDeltaAt) turn.timing.firstDeltaAt = Date.now();
-      if (rpc === this.rpc) this.emitAgent(this.cumulativeUpdate(rpc, event));
+      this.accumulateDelta(turn, event);
+      if (rpc === this.rpc) this.emitProgress();
       return;
     }
     if (event.type === "message_start" || event.type === "message_end") {
@@ -889,11 +904,7 @@ export class PixieRuntime {
     }
   }
 
-  /** Rebuilds a cumulative message_update from the protocol's delta stream. */
-  private cumulativeUpdate(rpcOrEvent: PixieRpc | RpcLine, wireEvent?: RpcLine) {
-    const rpc = wireEvent ? (rpcOrEvent as PixieRpc) : this.rpc;
-    const event = wireEvent ?? (rpcOrEvent as RpcLine);
-    const parts = this.turn(rpc).parts;
+  private accumulateDelta({ parts }: ConversationTurn, event: RpcLine) {
     const delta = event.assistantMessageEvent as { type?: string; contentIndex?: number; delta?: string } | undefined;
     const index = typeof delta?.contentIndex === "number" ? delta.contentIndex : 0;
     if (delta?.type === "text_delta" || delta?.type === "thinking_delta") {
@@ -902,16 +913,28 @@ export class PixieRuntime {
       if (part && part.kind === kind) part.body += delta.delta ?? "";
       else parts.set(index, { kind, body: delta.delta ?? "" });
     }
-    const content = [...parts.entries()]
+  }
+
+  private emitProgress() {
+    const content = [...this.turn().parts.entries()]
       .sort(([a], [b]) => a - b)
       .map(([, part]) =>
         part.kind === "text" ? { type: "text", text: part.body } : { type: "thinking", thinking: part.body },
       );
-    return { type: "message_update", message: { role: "assistant", content } };
+    this.emitAgent({ type: "message_update", message: { role: "assistant", content } });
+  }
+
+  private activitySource(rpc: PixieRpc) {
+    const source = this.turn(rpc).source;
+    const review = this.followUp?.rpc === rpc ? this.followUp : undefined;
+    return {
+      conversationId: source?.sessionId ?? review?.tasks[0]?.source.sessionId,
+      pixieTurnId: source?.id ?? review?.turnId,
+    };
   }
 
   private emitAgent(event: unknown) {
-    this.emit({ type: "pixie", payload: { type: "agent", payload: event } });
+    this.emit({ type: "pixie", payload: { type: "agent", ...this.activitySource(this.rpc), payload: event } });
   }
 
   private whenIdle(rpc: PixieRpc): Promise<void> {
@@ -1133,6 +1156,8 @@ export class PixieRuntime {
   }
 
   private async snapshot(rpc: PixieRpc = this.rpc): Promise<SessionSnapshot> {
+    const pixieOrder = { source: this.snapshotSource, sequence: ++this.snapshotSequence };
+    const { pixieTurnId } = this.activitySource(rpc);
     const [state, entries] = await Promise.all([
       rpc.request({ type: "get_state" }) as Promise<RpcState>,
       rpc.request({ type: "get_entries" }) as Promise<{ entries: RawSessionEntry[]; leafId: string | null }>,
@@ -1168,6 +1193,8 @@ export class PixieRuntime {
       return [{ ...message, ...(eventTurn ? { turnId: eventTurn } : {}) }];
     });
     return {
+      pixieOrder,
+      pixieTurnId,
       session: {
         ...summarizeSession(state.sessionFile ?? "", null, list, new Date().toISOString()),
         id: state.sessionId,
@@ -1348,8 +1375,8 @@ export class PixieRuntime {
   }
 
   /** Pixie's saved conversations, newest first, with the live one marked. */
-  async sessions(): Promise<SessionSummary[]> {
-    const rows = this.listSessionFiles();
+  async sessions(project = ""): Promise<SessionSummary[]> {
+    const rows = this.listSessionFiles(project);
     if (!rows.length) return rows;
     // A wedged subprocess must degrade to unmarked rows in seconds, not hold
     // the listing for the protocol's full timeout. Every live worker contributes
@@ -1376,20 +1403,21 @@ export class PixieRuntime {
     });
   }
 
-  /** Parsed summaries keyed by path; a file with an unchanged mtime is not re-read. */
+  /** A replacement can preserve the previous transcript's modification time. */
   private summaryCache = new Map<
     string,
-    { mtimeMs: number; summary: SessionSummary; recorded: { cwd?: string; host?: string } }
+    { version: string; summary: SessionSummary; recorded: { cwd?: string; host?: string } }
   >();
 
   private conversationSummary(path: string) {
-    const mtimeMs = statSync(path).mtimeMs;
+    const stat = lstatSync(path, { bigint: true });
+    const version = fileVersion(stat);
     let cached = this.summaryCache.get(path);
-    if (!cached || cached.mtimeMs !== mtimeMs) {
+    if (!cached || cached.version !== version) {
       const x = parseSessionJsonl(readFileSync(path, "utf8"));
       cached = {
-        mtimeMs,
-        summary: summarizeSession(path, x.header, x.entries, new Date(mtimeMs).toISOString()),
+        version,
+        summary: summarizeSession(path, x.header, x.entries, new Date(Number(stat.mtimeMs)).toISOString()),
         recorded: this.recordedProject(x.entries),
       };
       this.summaryCache.set(path, cached);
@@ -1398,7 +1426,7 @@ export class PixieRuntime {
   }
 
   /** Every session file across the workspace's dir spellings, newest first, each with the project its prompt recorded. */
-  private listSessionFiles(): SessionSummary[] {
+  private listSessionFiles(viewProject?: string): SessionSummary[] {
     const rows: SessionSummary[] = [];
     const listed = new Set<string>();
     for (const path of pixieSessionFiles(pixieWorkspace())) {
@@ -1410,6 +1438,8 @@ export class PixieRuntime {
         const project = conversationProject(recorded);
         rows.push({
           ...cached.summary,
+          deleteToken:
+            viewProject === undefined ? undefined : deleteToken(path, cached.summary.id, cached.version, viewProject),
           ...(project ? { project } : {}),
           foreign: !this.inProject(recorded) || undefined,
         });
@@ -1429,10 +1459,9 @@ export class PixieRuntime {
     const { summary } = this.conversationSummary(target);
     const pending =
       this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path) ? this.followUp : undefined;
-    if (pending) {
-      await pending.barrier;
-      if (this.followUp === pending && pending.rpc?.running) pending.adopted = true;
-    }
+    if (pending) await pending.barrier;
+    if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
+    if (pending && this.followUp === pending && pending.rpc?.running) pending.adopted = true;
     select?.();
     const changed = this.projectChanged;
     const foregroundBusy = this.busy;
@@ -1442,8 +1471,12 @@ export class PixieRuntime {
       this.startMonitoring();
       const key = canonicalPath(target);
       const held = this.sessionWorkers.get(key);
-      if (held?.running) this.rpc = held;
-      else if (foregroundBusy) {
+      if (held?.running) {
+        const returning = held !== this.rpc;
+        this.rpc = held;
+        if (returning && this.turn().parts.size && this.activitySource(held).conversationId === summary.id)
+          this.emitProgress();
+      } else if (foregroundBusy) {
         this.rpc = this.createRpc();
         mkdirSync(join(pixieWorkspace(), "sessions"), { recursive: true });
         await this.startAgent(target, this.rpc);
@@ -1487,18 +1520,35 @@ export class PixieRuntime {
   /** A saved conversation file with its session header. */
   private savedConversation(path: string) {
     const target = this.conversationPath(path);
-    return { target, header: parseSessionJsonl(readFileSync(target, "utf8")).header! };
+    const original = lstatSync(target, { bigint: true });
+    const contents = readFileSync(target);
+    return { target, original, contents, header: parseSessionJsonl(contents.toString("utf8")).header! };
   }
 
-  /** The worker holding a conversation file; a wedged worker counts as not holding it. */
-  private async workerHolding(target: string): Promise<PixieRpc | undefined> {
+  /** Deletion needs a confirmed idle owner; a failed lookup cannot establish that. */
+  private async workerHolding(target: string, deletingId?: string): Promise<PixieRpc | undefined> {
     const key = canonicalPath(target);
     const known = this.sessionWorkers.get(key);
-    const candidates = known ? [known] : [...this.turns.keys()];
+    const candidates = new Set(known ? [known] : this.turns.keys());
+    // Before a send has a source, its worker may already be bound to another file.
+    if (deletingId && !known) for (const held of this.sessionWorkers.values()) candidates.delete(held);
     for (const rpc of candidates) {
       if (!rpc.running) continue;
-      const state = (await rpc.request({ type: "get_state" }, 2_000).catch(() => undefined)) as RpcState | undefined;
-      if (state?.sessionFile && canonicalPath(state.sessionFile) === key) return rpc;
+      const source = this.turns.get(rpc)?.source;
+      if (deletingId && !known && source?.sessionFile && canonicalPath(source.sessionFile) !== key) continue;
+      const request = rpc.request({ type: "get_state" }, 2_000);
+      const state = (await (deletingId ? request : request.catch(() => undefined))) as RpcState | undefined;
+      const matchesPath = state?.sessionFile && canonicalPath(state.sessionFile) === key;
+      if (
+        deletingId &&
+        (known || matchesPath || state?.sessionId === deletingId || (!state?.sessionId && !state?.sessionFile))
+      ) {
+        if (!matchesPath || state?.sessionId !== deletingId)
+          throw new Error("Cannot confirm Pixie conversation identity");
+        if (state.isStreaming || state.isCompacting || state.pendingMessageCount)
+          throw new Error("Stop Pixie before deleting a conversation");
+      }
+      if (matchesPath) return rpc;
     }
     return undefined;
   }
@@ -1527,19 +1577,71 @@ export class PixieRuntime {
   }
 
   /** Deletes one saved conversation and the follow-ups it still owes; graph agents are left alone. */
-  async deleteSession(path: string): Promise<SessionSnapshot | undefined> {
-    if (this.starting) await this.starting.catch(() => {});
-    if (this.busy) throw new Error("Stop Pixie before deleting a conversation");
-    const { target, header } = this.savedConversation(path);
-    if (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
-      throw new Error("Pixie is finishing a task in that conversation");
-    // The pointer is read while its file can still vouch that it is a conversation.
-    const restored = latestSession();
+  async deleteSession(
+    path: string,
+    confirm?: () => boolean | Promise<boolean>,
+    selection?: { token?: string; currentProject: () => string },
+  ): Promise<SessionSnapshot | undefined | null> {
+    if (this.lifecycle) throw new Error("Pixie is changing conversations");
+    // Bind the file and the requesting view's project before confirmation or startup can yield.
+    const project = selection?.currentProject();
+    const { target, original, contents, header } = this.savedConversation(path);
+    const sessionId = String(header.id);
+    const version = fileVersion(original);
+    const checkSelection = () => {
+      if (!selection) return;
+      const current = selection.currentProject();
+      if (
+        current !== project ||
+        ("token" in selection && selection.token !== deleteToken(target, sessionId, version, current))
+      )
+        throw new Error("Pixie conversation or project changed. Select the conversation again.");
+    };
+    const checkIdle = () => {
+      checkSelection();
+      // A notify report is already in delivery while it is read, before it reserves a turn.
+      if (
+        this.tasks.isDeliveringTo(sessionId) ||
+        (this.followUp && canonicalPath(target) === canonicalPath(this.followUp.path))
+      )
+        throw new Error("Pixie is finishing a task in that conversation");
+      if (this.sourceBusy({ sessionId, sessionFile: target }))
+        throw new Error("Stop Pixie before deleting a conversation");
+    };
+    // The same path and ID can name a replacement, or the recorded project can change in place.
+    const revalidate = () => {
+      checkIdle();
+      const unchanged =
+        isPixieSessionFile(target, pixieWorkspace(), sessionId) && readFileSync(target).equals(contents);
+      const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+      if (!unchanged || !current || fileVersion(current) !== version)
+        throw new Error("Pixie conversation changed during deletion");
+    };
+    // Workers hold files, but delegations and canvas bindings are removed by ID.
+    // Check live history before detaching a worker and again after the last await.
+    const verifyOwner = () => {
+      const matches = [...pixieSessionFiles(pixieWorkspace(), sessionId)];
+      const unique = matches.length === 1 && canonicalPath(matches[0]!) === canonicalPath(target);
+      const conflict = this.tasks.hasConflictingSource(sessionId, target);
+      revalidate();
+      if (!unique || conflict) throw new Error("Cannot confirm Pixie conversation identity");
+    };
+    const approval = confirm ? confirm() : true;
+    if (approval !== true && !(await approval)) return null;
+    const startup = this.starting;
+    if (startup) {
+      checkSelection();
+      await startup.catch(() => {});
+    }
+    if (this.starting || this.lifecycle) throw new Error("Pixie is changing conversations");
+    if (startup || approval !== true) revalidate();
+    else checkIdle();
     this.lifecycle = true;
     try {
       let snapshot: SessionSnapshot | undefined;
-      const worker = await this.workerHolding(target);
+      const worker = await this.workerHolding(target, sessionId);
       if (worker) {
+        verifyOwner();
         const turn = this.turn(worker);
         if (turn.sending || turn.timing) throw new Error("Stop Pixie before deleting a conversation");
         // Left on the deleted file, a worker would recreate it at its next append.
@@ -1552,11 +1654,13 @@ export class PixieRuntime {
           for (const [session, held] of this.sessionWorkers) if (held === worker) this.sessionWorkers.delete(session);
         }
       }
-      this.tasks.forget(String(header.id));
+      const restored = latestSession();
+      const clearPointer = restored && canonicalPath(restored) === canonicalPath(target);
+      verifyOwner();
+      unlinkSync(target);
+      this.tasks.forget(sessionId);
       rmSync(target + ".canvas", { force: true });
-      rmSync(target, { force: true });
-      if (restored && canonicalPath(restored) === canonicalPath(target))
-        rmSync(join(pixieWorkspace(), "last-conversation"), { force: true });
+      if (clearPointer) rmSync(join(pixieWorkspace(), "last-conversation"), { force: true });
       return snapshot;
     } finally {
       this.lifecycle = false;

@@ -196,6 +196,7 @@ export function selectPixieProject(view: PixieView, switched = false, viewChange
 /** Pixie's host routes for one client view. */
 export function createPixieRoutes(view: PixieView) {
   const selectProject = () => selectPixieProject(view);
+  const currentProject = () => (view.project ? projectId(view.project) : "");
   return {
     "pixie.ensure": async (v) => {
       return view.pixie.ensureForProject(view.project, selectProject, v.prewarm === true);
@@ -227,7 +228,7 @@ export function createPixieRoutes(view: PixieView) {
       // Pins and archives are the library's, keyed by path like a canvas session's.
       const { pinned, archivedSessions } = view.library.marks();
       const tasks = view.pixie.tasks.counts();
-      const sessions = (await view.pixie.sessions()).map((row) => ({
+      const sessions = (await view.pixie.sessions(currentProject())).map((row) => ({
         ...row,
         tasks: tasks.get(row.id),
         pinned: pinned.includes(row.path) || undefined,
@@ -242,9 +243,12 @@ export function createPixieRoutes(view: PixieView) {
       return (await view.pixie.renameSession(v.path, v.name)) ?? null;
     },
     "pixie.delete": async (v) => {
-      if (!(await confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed)))
-        return { cancelled: true };
-      return { snapshot: await view.pixie.deleteSession(v.path) };
+      const snapshot = await view.pixie.deleteSession(
+        v.path,
+        () => confirmDeletion(view.platform, view.settings.bundle(), v.path, v.confirmed),
+        v.confirmed ? { token: v.deleteToken, currentProject } : { currentProject },
+      );
+      return snapshot === null ? { cancelled: true } : { snapshot };
     },
     "pixie.tasks": async (v) => {
       await view.pixie.tasks.restoreCanvasIds(v.conversationId);

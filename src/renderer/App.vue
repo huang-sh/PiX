@@ -207,9 +207,13 @@ async function removeProjectSession(record: ProjectGroup, path: string) {
 }
 
 async function removeConversation(row: SessionSummary) {
-  await confirmRemoval(row.path, conversationTitle(row, t("pixie.untitledConversation")), async () => {
+  const { path, deleteToken } = row;
+  if (!deleteToken) return;
+  const view = session.viewRequest;
+  await confirmRemoval(path, conversationTitle(row, t("pixie.untitledConversation")), async () => {
+    if (session.viewRequest !== view) return;
     try {
-      await pixie.deleteSession(row.path);
+      await pixie.deleteSession(path, deleteToken);
     } catch (error) {
       notice.showNotice(error instanceof Error ? error.message : String(error), "error");
     }
@@ -219,6 +223,7 @@ async function removeConversation(row: SessionSummary) {
 /** The in-app dialog replaces the native OS prompt; deleting without any
  * confirmation remains reserved for users who turned the setting off. */
 async function confirmRemoval(path: string, name: string, remove: () => Promise<void>) {
+  if (deleteOpen.value) return;
   if (!settings.settings?.app.confirmDestructiveActions) {
     await remove();
     return;
@@ -226,6 +231,10 @@ async function confirmRemoval(path: string, name: string, remove: () => Promise<
   deleteTarget.value = { path, name, remove };
   deleteOpen.value = true;
 }
+
+watch(deleteOpen, (open) => {
+  if (!open) deleteTarget.value = null;
+});
 
 async function submitDelete() {
   const target = deleteTarget.value;

@@ -11,6 +11,10 @@ npm run dev
 
 The desktop app, standalone CLI, and SSH/WSL deployments share the runtime compiled by `npm run build:server` into `server/dist`. List independently launched processes in `tsconfig.server.json`. TypeScript follows their imports. Set dependency versions in the root `package.json` and select the server’s runtime dependencies by name in `server/package.json`. The build synchronizes the server manifest and lockfile.
 
+Upgrade all three Pi SDK packages together with `npm run upgrade:pi -- <version>`. This also refreshes the model picker’s release dates from models.dev when the locked and installed `pi-ai` version differs from the checked-in snapshot. Commit `src/renderer/components/model-release-dates.json` with the upgrade. Plain `npm install` and `npm ci` make the same check. `npm install <package>` and `npm update` may skip the root install hook, and `--ignore-scripts` disables it. The next plain `npm install` or `npm ci` picks up any pending version change.
+
+An offline or failed automatic refresh keeps the previous snapshot and retries on the next install. Use `npm run sync:model-release-dates` to refresh explicitly or append `-- --check` to verify without writing. Both accept `--source <api.json>` after `--` for a local models.dev snapshot.
+
 Before opening a pull request, run:
 
 ```bash

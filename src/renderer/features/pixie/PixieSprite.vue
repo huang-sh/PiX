@@ -229,7 +229,11 @@ watch(
           <ContextMenuItem data-action="pixie-menu-toggle" @select="toggle">
             <MessageSquare /> {{ pixie.visible ? t("pixie.returnToCanvas") : t("pixie.menuOpen") }}
           </ContextMenuItem>
-          <ContextMenuItem data-action="pixie-menu-new" :disabled="pixie.running" @select="pixie.newSession()">
+          <ContextMenuItem
+            data-action="pixie-menu-new"
+            :disabled="pixie.running || pixie.changingSession"
+            @select="pixie.newSession()"
+          >
             <MessageSquarePlus /> {{ t("pixie.newSession") }}
           </ContextMenuItem>
           <ContextMenuItem data-action="pixie-menu-settings" @select="openPixieSettings">

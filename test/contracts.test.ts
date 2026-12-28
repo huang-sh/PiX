@@ -148,10 +148,10 @@ test("Pixie conversation routes name one saved conversation", () => {
   });
   for (const name of [undefined, "", " ", "\n"])
     assert.throws(() => validateRouteInput("pixie.rename", { path: "/s.jsonl", name }), /name/);
-  assert.deepEqual(validateRouteInput("pixie.delete", { path: "/s.jsonl", confirmed: true }), {
-    path: "/s.jsonl",
-    confirmed: true,
-  });
+  const deletion = { path: "/s.jsonl", confirmed: true, deleteToken: "listed-version" };
+  assert.deepEqual(validateRouteInput("pixie.delete", deletion), deletion);
+  for (const deleteToken of [undefined, null, "", " ", 1])
+    assert.throws(() => validateRouteInput("pixie.delete", { ...deletion, deleteToken }), /deleteToken/);
   assert.deepEqual(validateRouteInput("pixie.delete", { path: "/s.jsonl", confirmed: "yes" }), { path: "/s.jsonl" });
   assert.throws(() => validateRouteInput("pixie.delete", { path: "" }), /path/);
   // The workspace itself, or one conversation inside it.

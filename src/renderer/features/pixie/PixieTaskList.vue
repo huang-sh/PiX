@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ItemGroup, Item } from "@/components/ui/item";
 import { Alert } from "@/components/ui/alert";
 import { Empty, EmptyDescription } from "@/components/ui/empty";
@@ -65,19 +66,21 @@ const rows = computed(() => {
     else sessions.set(key, [task]);
   }
   return [...sessions].map(([key, tasks]) => {
-    const live = (state: State) => tasks.find((task) => taskStatus(task) === state);
-    const lead = live("running") ?? live("queued") ?? tasks[0]!;
+    const nodes = tasks.map((task) => ({
+      destination: task.destination,
+      purpose: task.purpose,
+      error: task.error,
+      state: taskStatus(task),
+    }));
+    const live = (state: State) => nodes.find((node) => node.state === state);
+    const lead = live("running") ?? live("queued") ?? nodes[0]!;
     return {
       key,
-      state: taskStatus(lead),
-      count: tasks.length,
+      state: lead.state,
+      nodes,
       name: props.canvasName(lead.destination),
-      // One line per delegation: its purpose, state and error.
-      delegations: tasks
-        .map((task) => {
-          const status = taskStatus(task);
-          return `${task.purpose} — ${t(`pixie.taskState.${status}`)}${task.error ? `\n${task.error}` : ""}`;
-        })
+      delegations: nodes
+        .map(({ purpose, state, error }) => `${purpose} — ${t(`pixie.taskState.${state}`)}${error ? `\n${error}` : ""}`)
         .join("\n"),
       destination: lead.destination,
     };
@@ -151,38 +154,76 @@ function close(event: KeyboardEvent) {
           ><EmptyDescription>{{ t(loading ? "pixie.nodesLoading" : "pixie.nodesEmpty") }}</EmptyDescription></Empty
         >
         <ItemGroup as="ul" v-if="rows.length" class="tasks-list">
-          <Item as="li" size="xs" class="p-0" v-for="row in rows" :key="row.key">
-            <ActionHint :description="row.delegations"
-              ><Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                class="pixie-canvas-row focus-ring-inside"
-                :data-pixie-task="row.destination.nodeId"
-                :data-canvas-id="row.destination.canvasId"
-                :data-task-state="row.state"
-                @click="emit('open', row.destination)"
-              >
-                <component
-                  data-icon="inline-start"
-                  :is="statusIcons[row.state]"
-                  class="task-status-icon"
-                  aria-hidden="true"
-                />
-                <span class="task-copy">
-                  <strong>{{ row.name }}</strong>
-                  <small
-                    >{{ t(`pixie.taskState.${row.state}`)
-                    }}<template v-if="row.count > 1">
-                      · {{ t("pixie.nodeCount", { n: row.count }, row.count) }}</template
-                    ></small
+          <Collapsible v-for="row in rows" :key="row.key" as-child>
+            <Item as="li" size="xs" class="gap-0 p-0">
+              <!-- Leave room for the disclosure button if the hint flips to the right. -->
+              <ActionHint
+                side="left"
+                :side-offset="row.nodes.length > 1 ? 32 : undefined"
+                :description="row.delegations"
+                ><Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  class="pixie-canvas-row min-w-0 flex-1 focus-ring-inside"
+                  :data-pixie-task="row.destination.nodeId"
+                  :data-canvas-id="row.destination.canvasId"
+                  :data-task-state="row.state"
+                  @click="emit('open', row.destination)"
+                >
+                  <component
+                    data-icon="inline-start"
+                    :is="statusIcons[row.state]"
+                    class="task-status-icon"
+                    aria-hidden="true"
+                  />
+                  <span class="task-copy">
+                    <strong>{{ row.name }}</strong>
+                    <small
+                      >{{ t(`pixie.taskState.${row.state}`)
+                      }}<template v-if="row.nodes.length > 1">
+                        · {{ t("pixie.nodeCount", { n: row.nodes.length }, row.nodes.length) }}</template
+                      ></small
+                    >
+                  </span>
+                </Button>
+              </ActionHint>
+              <template v-if="row.nodes.length > 1">
+                <CollapsibleTrigger as-child>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    class="task-toggle focus-ring-inside"
+                    :aria-label="row.name + ' · ' + t('pixie.nodes')"
                   >
-                </span>
-                <ChevronRight data-icon="inline-end" class="task-arrow" aria-hidden="true" /> </Button
-            ></ActionHint> </Item
-        ></ItemGroup>
-      </div> </PopoverContent
-  ></Popover>
+                    <ChevronRight class="task-arrow" aria-hidden="true" />
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent class="w-full min-w-0 pl-5">
+                  <Button
+                    v-for="node in row.nodes"
+                    :key="node.destination.nodeId"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="w-full justify-start focus-ring-inside"
+                    :data-pixie-node="node.destination.nodeId"
+                    :data-task-state="node.state"
+                    @click="emit('open', node.destination)"
+                  >
+                    <component :is="statusIcons[node.state]" class="task-status-icon" aria-hidden="true" />
+                    <span class="truncate">{{ node.purpose }}</span>
+                    <span class="sr-only">{{ t(`pixie.taskState.${node.state}`) }}</span>
+                  </Button>
+                </CollapsibleContent>
+              </template>
+            </Item>
+          </Collapsible>
+        </ItemGroup>
+      </div>
+    </PopoverContent></Popover
+  >
 </template>
 
 <style scoped>
@@ -213,10 +254,9 @@ function close(event: KeyboardEvent) {
 }
 .pixie-canvas-row {
   display: grid;
-  grid-template-columns: 15px minmax(0, 1fr) 13px;
+  grid-template-columns: 15px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  width: 100%;
   min-height: 44px;
   padding: 5px 8px;
   border-radius: 8px;
@@ -243,6 +283,9 @@ function close(event: KeyboardEvent) {
 }
 .task-arrow {
   color: var(--faint);
+}
+.task-toggle[aria-expanded="true"] .task-arrow {
+  transform: rotate(90deg);
 }
 :is([data-task-state="running"], [data-task-state="completed"]) .task-status-icon {
   color: var(--accent);

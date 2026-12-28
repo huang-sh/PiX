@@ -2,6 +2,9 @@
 // position; only a session seen for the first time centers on its active node.
 import { flushPromises, mount } from "@vue/test-utils";
 import { VueFlow } from "@vue-flow/core";
+import { nextTick } from "vue";
+import { nextFrame } from "../../src/renderer/lib/frame";
+import { ResizeObserverStub } from "./dom";
 import { createPinia, setActivePinia } from "pinia";
 import { expect, it, vi } from "vitest";
 import GraphPanel from "../../src/renderer/features/graph/GraphPanel.vue";
@@ -120,7 +123,7 @@ it("resumes the remembered viewport and manual card positions when a session is 
     session.focusedNode = null;
     await flushPromises();
     await vi.waitFor(() => expect(setViewport).toHaveBeenCalled());
-    expect(setViewport).toHaveBeenCalledWith({ x: 123, y: 45, zoom: 0.5 }, { duration: 1 });
+    expect(setViewport).toHaveBeenCalledWith({ x: 123, y: 45, zoom: 0.5 });
     expect(setCenter).not.toHaveBeenCalled();
     expect(flow.findNode("turn:alpha-root").position).toEqual({ x: 900, y: 700 });
   } finally {
@@ -179,18 +182,61 @@ it("keeps the Pixie preview closed during inspection and restores each visible v
     layout.setPixiePreviewOpen(false);
     expect(flow.viewport.value).toEqual(previewViewport);
     layout.setPixiePreviewOpen(true);
-    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(previewViewport, { duration: 1 }));
+    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(previewViewport));
     expect(setCenter).not.toHaveBeenCalled();
 
     layout.mode = "canvas";
     flow.dimensions.value = { width: 1100, height: 600 };
-    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(canvasViewport, { duration: 1 }));
+    await vi.waitFor(() => expect(setViewport).toHaveBeenCalledWith(canvasViewport));
     expect(setCenter).not.toHaveBeenCalled();
     expect(flow.viewport.value).toEqual(canvasViewport);
   } finally {
     wrapper.unmount();
     gates.length = 0;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a Pixie reveal in view when the saved viewport would hide the chosen node", async () => {
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  const { session, wrapper } = mountPanel();
+  const layout = useLayoutStore();
+  const canvas = useCanvasStore();
+  try {
+    layout.mode = "pixie";
+    layout.setPixiePreviewOpen(true);
+    session.applySnapshot(snapshot("alpha"));
+    await flushPromises();
+    const flow = exposedFlow(wrapper);
+    flow.dimensions.value = { width: 400, height: 600 };
+    await flushPromises();
+    releaseGates();
+    await vi.waitFor(() => expect(wrapper.get(".session-flow").classes()).not.toContain("booting"));
+
+    // Leave alpha panned away from its root. The same root coordinates are
+    // visible on beta, so checking against the outgoing viewport is incorrect.
+    await flow.setViewport({ x: -600, y: 0, zoom: 1 });
+    session.applySnapshot(snapshot("beta"));
+    await nextTick();
+    await flow.setViewport({ x: 0, y: 0, zoom: 1 });
+    session.applySnapshot(snapshot("alpha"));
+    session.focusedNode = "turn:alpha-leaf";
+    // Let the session watcher start restoration, then reveal before the next paint.
+    await nextTick();
+    await nextTick();
+    await canvas.revealNode!("turn:alpha-root", false);
+    await nextFrame();
+
+    expect(session.focusedNode).toBe("turn:alpha-root");
+    const root = flow.findNode(session.focusedNode);
+    const { x, zoom } = flow.getViewport();
+    const left = x + root.computedPosition.x * zoom;
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + root.dimensions.width * zoom).toBeLessThanOrEqual(flow.dimensions.value.width);
+  } finally {
+    wrapper.unmount();
+    gates.length = 0;
     vi.unstubAllGlobals();
   }
 });

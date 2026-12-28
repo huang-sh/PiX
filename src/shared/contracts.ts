@@ -673,11 +673,13 @@ export const desktopRoutes = {
     "app",
     (v) => (v.confirmed === true ? { confirmed: true } : {}),
   ),
-  "pixie.delete": route<{ path: string; confirmed?: boolean }, { snapshot?: SessionSnapshot } | { cancelled: true }>()(
-    "desktop",
-    "app",
-    (v) => ({ path: str(v.path, "path"), ...(v.confirmed === true ? { confirmed: true } : {}) }),
-  ),
+  "pixie.delete": route<
+    { path: string } & ({ confirmed: true; deleteToken: string } | { confirmed?: false }),
+    { snapshot?: SessionSnapshot } | { cancelled: true }
+  >()("desktop", "app", (v) => {
+    const path = str(v.path, "path");
+    return v.confirmed === true ? { path, confirmed: true, deleteToken: str(v.deleteToken, "deleteToken") } : { path };
+  }),
   "pixie.ensure": route<{ prewarm?: boolean } | undefined, SessionSnapshot>()("host", "app", (v) => ({
     prewarm: v.prewarm === true,
   })),

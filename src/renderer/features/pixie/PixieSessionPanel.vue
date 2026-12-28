@@ -13,7 +13,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { computed, ref, watch } from "vue";
+import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { SessionSummary } from "../../../shared/types";
 import { Button } from "@/components/ui/button";
@@ -32,8 +32,6 @@ const emit = defineEmits<{
 const pixie = usePixieStore();
 const notice = useNoticeStore();
 const { t } = useI18n();
-const changing = ref(false);
-const newSessionBusy = computed(() => changing.value || pixie.running);
 const current = computed(() => pixie.snapshot?.session);
 const { width: panelWidth, expandedWidth, collapsed } = props.resize;
 
@@ -70,9 +68,15 @@ const groups = computed(() => {
 
 watch(
   () => pixie.snapshot,
-  () => void pixie.loadSessions(),
+  () => {
+    if (!pixie.openFailure) void pixie.loadSessions();
+  },
   { immediate: true },
 );
+
+function isSelected(row: SessionSummary) {
+  return pixie.switching ? row.path === pixie.switching.target : isCurrent(row);
+}
 
 function isCurrent(row: SessionSummary) {
   return current.value ? row.id === current.value.id : Boolean(row.active);
@@ -104,17 +108,6 @@ function metaTitle(row: SessionSummary) {
 function relative(value: string) {
   const { unit, n } = relativeTimeUnit(Date.now() - new Date(value).getTime());
   return t(`time.${unit}`, { n });
-}
-
-async function changeSession(row?: SessionSummary) {
-  if (changing.value || (row ? isCurrent(row) : pixie.running)) return;
-  changing.value = true;
-  try {
-    if (row) await pixie.switchSession(row.path);
-    else await pixie.newSession();
-  } finally {
-    changing.value = false;
-  }
 }
 
 // A menu action reports its failure as a notice; the list stays as it was.
@@ -162,8 +155,8 @@ function copy(value: string) {
           variant="outline"
           class="new-conversation"
           data-action="pixie-new-session"
-          :disabled="newSessionBusy"
-          @click="changeSession()"
+          :disabled="pixie.changingSession || pixie.running"
+          @click="pixie.newSession()"
         >
           <Plus data-icon="inline-start" aria-hidden="true" />
           <span class="truncate">{{ t("pixie.newSession") }}</span>
@@ -206,7 +199,7 @@ function copy(value: string) {
                   {{ t("pixie.otherProjects", { n: group.rows.length }) }}
                 </Button> </CollapsibleTrigger
               ><CollapsibleContent as="ul" class="conversation-items">
-                <li v-for="row in group.rows" :key="row.id">
+                <li v-for="row in group.rows" :key="row.deleteToken ?? row.id">
                   <NavigatorMenu context>
                     <ContextMenuTrigger as-child
                       ><ActionHint :description="tooltip(row)">
@@ -215,12 +208,12 @@ function copy(value: string) {
                           size="sm"
                           type="button"
                           class="pixie-session h-auto justify-start focus-ring-inside"
-                          :class="{ active: isCurrent(row), foreign: row.foreign }"
-                          :aria-current="isCurrent(row) ? 'true' : undefined"
+                          :class="{ active: isSelected(row), foreign: row.foreign }"
+                          :aria-current="isSelected(row) ? 'true' : undefined"
+                          :aria-busy="pixie.switching?.target === row.path || undefined"
                           :data-conversation="row.id"
                           :data-running="row.running || (isCurrent(row) && pixie.running) || undefined"
-                          :disabled="changing && !isCurrent(row)"
-                          @click="changeSession(row)"
+                          @click="pixie.switchSession(row.path)"
                         >
                           <span class="conversation-copy">
                             <span class="conversation-title">
@@ -306,7 +299,7 @@ function copy(value: string) {
                         <ContextMenuItem
                           data-action="pixie-session-delete"
                           variant="destructive"
-                          :disabled="!row.path"
+                          :disabled="!row.path || !row.deleteToken"
                           @select="emit('removeConversation', row)"
                           inset
                           >{{ t("common.delete") }}</ContextMenuItem
@@ -408,9 +401,6 @@ function copy(value: string) {
 .pixie-session.active,
 .pixie-session:enabled:hover {
   background: var(--muted-surface);
-}
-.pixie-session:disabled {
-  color: var(--muted);
 }
 .conversation-copy {
   display: grid;

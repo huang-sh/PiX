@@ -947,11 +947,11 @@ async function save(tab: WorkspaceTab) {
 .file-resize-handle {
   cursor: col-resize;
 }
-/* A collapsed left tree puts this handle on top of the workbench's own
-   left-edge handle. Offset only its hit target so reopening the tree cannot
-   resize the whole Tool Panel at the same time. */
 .file-resize-handle.is-collapsed {
   transform: translateX(8px);
+}
+.file-resize-handle.is-collapsed:not(:hover, :focus-visible, [data-resize-handle-active="pointer"]) {
+  background: transparent;
 }
 .file-explorer {
   width: 100%;

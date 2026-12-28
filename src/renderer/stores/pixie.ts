@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { markRaw } from "vue";
+import { markRaw, shallowReactive } from "vue";
 import type {
   AgentActivity,
   PixieTaskRow,
@@ -35,6 +35,75 @@ export type PixieDraft = Pick<ComposerDraft, "text" | "images" | "busy" | "readi
 /** A conversation's list title: its name, else its opening prompt. */
 export const conversationTitle = (row: SessionSummary, untitled: string) => row.name || row.firstMessage || untitled;
 
+type PixieActivity = AgentActivity & { pixieTurnId?: string };
+
+function differentTurn(activity: PixieActivity | undefined, id: string | undefined) {
+  return Boolean(activity?.pixieTurnId && id && activity.pixieTurnId !== id);
+}
+
+function toolRequestId(message: unknown) {
+  const assistant = message as { role?: string; content?: unknown } | undefined;
+  if (assistant?.role !== "assistant" || !Array.isArray(assistant.content)) return;
+  const call = assistant.content.find((part) => part?.type === "toolCall" && typeof part.id === "string");
+  if (call?.id) return `request:${call.id}`;
+}
+
+function updateActivity(previous: PixieActivity | undefined, payload: unknown, id?: string) {
+  const current = differentTurn(previous, id) ? undefined : previous;
+  const activity = reduceAgentActivity(current, payload);
+  if (!activity || activity === current) return activity;
+  const event = payload as { type?: string; message?: unknown };
+  if (event.type === "message_end") {
+    const request = toolRequestId(event.message);
+    if (request) {
+      const completed = current?.currentAssistantId ?? activity.items.at(-1)?.id;
+      activity.items = activity.items.map((item) => (item.id === completed ? { ...item, id: request } : item));
+    }
+  }
+  return id ? { ...activity, pixieTurnId: id } : activity;
+}
+
+function withoutProjectedRequests(activity: PixieActivity | undefined, snapshot: SessionSnapshot | undefined) {
+  if (!snapshot || !activity?.items.some((item) => item.kind === "assistant" && item.status !== "running"))
+    return activity;
+  const projected = new Set(
+    snapshot.projection.messages.filter((message) => message.role === "assistant").map((message) => message.entryId),
+  );
+  const requests = new Set<string>();
+  for (const entry of snapshot.entries) {
+    if (!projected.has(entry.id)) continue;
+    const request = toolRequestId(entry.message);
+    if (request) requests.add(request);
+  }
+  const items = activity.items.filter((item) => !requests.has(item.id));
+  return items.length === activity.items.length ? activity : { ...activity, items };
+}
+
+interface ConversationSwitch {
+  target: string;
+  done?: Promise<void>;
+  foreground?: SessionSnapshot;
+  activities: Map<string, { visit: number; activity: PixieActivity }>;
+}
+
+function validateSnapshot(snapshot: SessionSnapshot) {
+  if (!snapshot?.projection || !snapshot.session) throw new Error("Pixie returned an invalid session snapshot");
+}
+
+function snapshotOrder(next: SessionSnapshot, current: SessionSnapshot | undefined, paths: string[]) {
+  if (!current) return 1;
+  if (next.pixieOrder && current.pixieOrder) {
+    if (next.pixieOrder.source !== current.pixieOrder.source) return 1;
+    return next.pixieOrder.sequence - current.pixieOrder.sequence;
+  }
+  if (next.session.modified !== current.session.modified)
+    return next.session.modified < current.session.modified ? -1 : 1;
+  if (next.session.id === current.session.id) return 0;
+  const a = paths.lastIndexOf(next.session.path);
+  const b = paths.lastIndexOf(current.session.path);
+  return a < 0 || b < 0 ? 1 : a - b;
+}
+
 export const usePixieStore = defineStore("pixie", {
   state: () => ({
     snapshot: undefined as SessionSnapshot | undefined,
@@ -48,7 +117,7 @@ export const usePixieStore = defineStore("pixie", {
     sessionsRequest: 0,
     /** Listing failure, kept in the sidebar so the conversation stays usable. */
     sessionsError: "",
-    activity: undefined as AgentActivity | undefined,
+    activity: undefined as PixieActivity | undefined,
     /** Optimistic user turn, shown until the send reply carries the real entry. */
     pending: undefined as
       { text: string; images?: PromptImage[]; timestamp: string; knownEntryIds: Set<string> } | undefined,
@@ -61,7 +130,10 @@ export const usePixieStore = defineStore("pixie", {
     preferenceFlight: undefined as Promise<void> | undefined,
     preferenceError: "",
     error: "",
-    openFailure: undefined as { path: string; message: string } | undefined,
+    openFailure: undefined as { path: string; message: string; unconfirmed?: boolean } | undefined,
+    switching: undefined as ConversationSwitch | undefined,
+    switchPaths: [] as string[],
+    creating: false,
     /** Single-flight init promise: a fresh store instance starts a fresh flight. */
     initFlight: undefined as Promise<void> | undefined,
   }),
@@ -71,6 +143,9 @@ export const usePixieStore = defineStore("pixie", {
     },
     ready(state): boolean {
       return Boolean(state.snapshot);
+    },
+    changingSession(state): boolean {
+      return Boolean(state.switching || state.creating || state.openFailure?.unconfirmed);
     },
     running(state): boolean {
       // pending marks the whole send flight: from submit to the settled reply,
@@ -114,7 +189,7 @@ export const usePixieStore = defineStore("pixie", {
       if (!this.models.length) void this.loadModels().catch(() => {});
       const previous = this.snapshot;
       const snapshot = await desktop.invoke("pixie.ensure");
-      if (this.snapshot === previous) this.applySnapshot(snapshot);
+      if (!this.switching && this.snapshot === previous) this.applySnapshot(snapshot);
     },
     async loadModels() {
       this.models = await desktop.invoke<RuntimeModel[]>("agent.control", { action: "getModels" });
@@ -162,11 +237,12 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     applySnapshot(snapshot: SessionSnapshot) {
-      // The reply crosses two process boundaries (host, then the Pixie
-      // subprocess); a stale or mismatched peer must report itself instead of
-      // crashing here with an opaque TypeError.
-      if (!snapshot || typeof snapshot !== "object" || !snapshot.projection)
-        throw new Error("Pixie returned an invalid session snapshot");
+      validateSnapshot(snapshot);
+      if (
+        this.snapshot?.session.id === snapshot.session.id &&
+        snapshotOrder(snapshot, this.snapshot, this.switchPaths) < 0
+      )
+        return;
       snapshot.entries = markRaw(snapshot.entries);
       snapshot.projection = markRaw(snapshot.projection);
       if (this.snapshot?.session.id !== snapshot.session.id) {
@@ -182,6 +258,7 @@ export const usePixieStore = defineStore("pixie", {
         this.tasksLoading = false;
       }
       this.snapshot = snapshot;
+      this.activity = withoutProjectedRequests(this.activity, snapshot);
       // Match only entries the send never saw: repeating a sent text must not
       // let the older turn clear the pending one.
       const pending = this.pending;
@@ -202,8 +279,8 @@ export const usePixieStore = defineStore("pixie", {
         this.activity = undefined;
     },
     async send(text: string, images?: PromptImage[]) {
-      if (!this.snapshot) await this.ensure();
-      if (!this.snapshot || this.running) return false;
+      if (!this.snapshot && !this.changingSession) await this.ensure();
+      if (!this.snapshot || this.running || this.changingSession) return false;
       this.openFailure = undefined;
       const expectedSessionId = this.snapshot.session.id;
       const pending = {
@@ -241,6 +318,7 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async stop() {
+      if (this.changingSession) return;
       try {
         await desktop.invoke("pixie.stop");
       } catch (error) {
@@ -248,13 +326,16 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async newSession() {
-      if (this.running) return;
+      if (this.running || this.changingSession) return;
+      this.creating = true;
       try {
         await this.preferenceFlight;
         if (this.preferenceError) return;
         this.applySnapshot(await desktop.invoke("pixie.newSession"));
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
+      } finally {
+        this.creating = false;
       }
     },
     async loadSessions() {
@@ -273,12 +354,54 @@ export const usePixieStore = defineStore("pixie", {
       }
     },
     async switchSession(path: string) {
+      if (this.creating || !path) return;
+      if (this.switching) {
+        this.switching.target = path;
+        return this.switching.done;
+      }
+      if (!this.openFailure && path === this.snapshot?.session.path) return;
       this.openFailure = undefined;
+      this.switchPaths = [];
+      const change = shallowReactive<ConversationSwitch>({ target: path, activities: new Map() });
+      this.switching = change;
+      change.done = this.openLatestConversation(change);
+      return change.done;
+    },
+    async openLatestConversation(change: ConversationSwitch) {
       try {
-        this.applySnapshot(await desktop.invoke("pixie.switchSession", { path }));
-      } catch (error) {
-        // The current conversation is still open. Retry the selected one, not ensure().
-        this.openFailure = { path, message: error instanceof Error ? error.message : String(error) };
+        for (;;) {
+          const path = change.target;
+          const visit = this.switchPaths.push(path);
+          let failure: typeof this.openFailure;
+          let reply: SessionSnapshot | undefined;
+          try {
+            reply = await desktop.invoke("pixie.switchSession", { path });
+            validateSnapshot(reply);
+          } catch (error) {
+            if (path !== change.target) continue;
+            const live = await desktop.invoke("pixie.ensure").catch(() => undefined);
+            reply = live?.projection && live.session ? live : undefined;
+            if (reply?.session.path !== path) {
+              failure = { path, message: error instanceof Error ? error.message : String(error) };
+              if (!reply) failure.unconfirmed = true;
+            }
+          }
+          if (reply && snapshotOrder(reply, change.foreground, this.switchPaths) > 0) change.foreground = reply;
+          if (path !== change.target) continue;
+          if (change.foreground) {
+            this.applySnapshot(change.foreground);
+            const staged = change.activities.get(change.foreground.session.id);
+            const activity = staged ? withoutProjectedRequests(staged.activity, this.snapshot) : this.activity;
+            const stale =
+              differentTurn(activity, this.snapshot?.pixieTurnId) || (!failure && !this.snapshot?.runtime.isStreaming);
+            this.activity = staged?.visit === visit || !stale ? activity : undefined;
+            this.retireSettledActivity();
+          }
+          this.openFailure = failure;
+          return;
+        }
+      } finally {
+        this.switching = undefined;
       }
     },
     // The list actions report a failure to their caller: the menu or dialog
@@ -288,10 +411,11 @@ export const usePixieStore = defineStore("pixie", {
       if (snapshot) this.applySnapshot(snapshot);
       await this.loadSessions();
     },
-    async deleteSession(path: string) {
-      const result = await desktop.invoke("pixie.delete", { path, confirmed: true });
+    async deleteSession(path: string, deleteToken: string) {
+      const previous = this.snapshot;
+      const result = await desktop.invoke("pixie.delete", { path, confirmed: true, deleteToken });
       if ("cancelled" in result) return;
-      if (result.snapshot) this.applySnapshot(result.snapshot);
+      if (result.snapshot && this.snapshot === previous) this.applySnapshot(result.snapshot);
       await this.loadSessions();
     },
     async pinSession(path: string, pinned: boolean) {
@@ -304,18 +428,40 @@ export const usePixieStore = defineStore("pixie", {
     },
     // Pi events arrive re-tagged as desktop "pixie" events; the payload is
     // the runtime's agent, snapshot or notice event.
-    onEvent(event: { type?: string; payload?: unknown } | undefined) {
+    onEvent(event: { type?: string; conversationId?: string; pixieTurnId?: string; payload?: unknown } | undefined) {
       if (!event) return;
       if (event.type === "snapshot") {
-        // A dead or mismatched peer is reported like any other Pixie error; it
-        // must not throw out of the shared desktop event pipeline.
         try {
-          this.applySnapshot(event.payload as SessionSnapshot);
+          const snapshot = event.payload as SessionSnapshot;
+          validateSnapshot(snapshot);
+          const change = this.switching;
+          if (change?.foreground || snapshot.session.id !== this.snapshot?.session.id) {
+            if (snapshotOrder(snapshot, change?.foreground ?? this.snapshot, this.switchPaths) < 0) return;
+            if (change) {
+              change.foreground = snapshot;
+              return;
+            }
+          }
+          this.applySnapshot(snapshot);
         } catch (error) {
           this.error = error instanceof Error ? error.message : String(error);
         }
       } else if (event.type === "agent") {
-        this.activity = reduceAgentActivity(this.activity, event.payload);
+        const change = this.switching;
+        const current = this.snapshot?.session.id;
+        const id = event.conversationId ?? change?.foreground?.session.id ?? current;
+        if (change && id && (change.foreground || id !== current)) {
+          const visit = this.switchPaths.length;
+          const staged = change.activities.get(id);
+          const previous = staged?.activity ?? (id === current ? this.activity : undefined);
+          const start = (event.payload as { type?: string } | undefined)?.type === "agent_start";
+          const reset = start && staged?.visit !== visit && !(previous?.pixieTurnId && event.pixieTurnId);
+          const activity = updateActivity(reset ? undefined : previous, event.payload, event.pixieTurnId);
+          if (activity && activity !== previous) change.activities.set(id, { visit, activity });
+          return;
+        }
+        if (id !== current) return;
+        this.activity = updateActivity(this.activity, event.payload, event.pixieTurnId);
         // The turn's reply snapshot usually wins the race against this event
         // (the forwarder defers it a tick), so the settle itself must retire
         // the live section too — or the working indicator sticks forever.

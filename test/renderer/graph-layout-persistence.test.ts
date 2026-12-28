@@ -234,7 +234,7 @@ describe("canvas layout persistence (Plan B)", () => {
     second.layout.mode = "pixie";
     second.layout.setPixiePreviewOpen(true);
     await flushPromises();
-    expect(second.setViewport).toHaveBeenCalledWith(pixieVp, { duration: 1 });
+    expect(second.setViewport).toHaveBeenCalledWith(pixieVp);
     second.wrapper.unmount();
   });
 

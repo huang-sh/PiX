@@ -1743,17 +1743,17 @@ async function restoreView() {
   if (!graphVisible.value) return;
   const saved = rememberedViewports.get(viewportKey(sessionKey.value));
   if (!saved) {
+    const key = sessionKey.value;
     await center(defaultFocusId(), { ensureReadable: true });
-    restoringSessionViewport = false;
+    if (key === sessionKey.value) restoringSessionViewport = false;
     return;
   }
-  // Cancel any in-flight centering so it cannot override the restore. A 1ms
-  // transition is visually instant, but it interrupts a running 280ms center
-  // animation (d3 same-name transitions), so the restore is the final word.
+  // A non-animated transform interrupts D3's active zoom immediately. Even a 1ms
+  // transition can land after select() checked visibility in the outgoing viewport.
   const request = ++centerRequest;
   await nextTick();
   if (request !== centerRequest || !flow.value) return;
-  await flow.value.setViewport(saved, { duration: 1 });
+  await flow.value.setViewport(saved);
   if (request === centerRequest) restoringSessionViewport = false;
 }
 

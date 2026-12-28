@@ -101,6 +101,8 @@ export interface SessionSummary {
   running?: boolean;
   /** This conversation is the live Pixie session (Pixie listings only). */
   active?: boolean;
+  /** Binds desktop confirmation to this listed Pixie file and project view. */
+  deleteToken?: string;
   /** The project a Pixie conversation's prompt was recorded for; absent when it recorded none (Pixie listings only). */
   project?: { id: string; name: string; cwd: string };
   /** The conversation was recorded for a project other than the one in view, so its canvas and memory tools are unavailable there (Pixie listings only). */
@@ -361,6 +363,8 @@ export interface SessionHistoryWindow {
 export type GraphRequestOrigin = "direct" | "delegation";
 
 export interface SessionSnapshot {
+  pixieOrder?: { source: string; sequence: number };
+  pixieTurnId?: string;
   toolWarning?: string;
   session: SessionSummary;
   entries: RawSessionEntry[];
@@ -705,7 +709,7 @@ export type DesktopRoute = keyof typeof import("./contracts.js").desktopRoutes;
 interface DesktopEventPayloads {
   agent: Record<string, unknown> & { type?: string; graphId?: string; branchId?: string };
   pixie:
-    | { type: "agent"; payload: unknown }
+    | { type: "agent"; conversationId?: string; pixieTurnId?: string; payload: unknown }
     | { type: "snapshot"; payload: SessionSnapshot }
     | { type: "notice"; payload: { level: string; message: string } }
     | { type: "delegation"; payload: { conversationId: string; destination: DelegationDestination } }

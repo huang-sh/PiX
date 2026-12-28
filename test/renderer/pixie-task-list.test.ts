@@ -1,10 +1,14 @@
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DelegationDestination, PixieTaskRow } from "../../src/shared/types";
 import { i18n } from "../../src/renderer/i18n";
 import PixieTaskList from "../../src/renderer/features/pixie/PixieTaskList.vue";
+import { ResizeObserverStub } from "./dom";
 
 enableAutoUnmount(afterEach);
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   i18n.global.locale.value = "en";
 });
@@ -113,6 +117,37 @@ it("lets a live delegation lead its session before its newest one", async () => 
   // Running outranks queued even when the queued delegation is the newer one.
   await wrapper.setProps({ tasks: [task("queued", "a.jsonl", "submitting"), task("running", "a.jsonl", "running")] });
   expect(rows(wrapper)[0]!.attributes("data-pixie-task")).toBe("running");
+});
+
+it("shows hover details beside the list, not over the next canvas", async () => {
+  const wrapper = list([task("live", "a", "running"), task("older", "a", "settled"), task("next", "b", "running")]);
+  await flushPromises();
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  await rows(wrapper)[0]!.trigger("pointermove", { pointerType: "mouse" });
+  await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("Purpose older"));
+  expect(document.querySelector('[data-slot="tooltip-content"]')?.getAttribute("data-side")).toMatch(/^(left|right)$/);
+});
+
+it("opens the lead on title click and lets the arrow disclose exact nodes without navigating", async () => {
+  const live = task("live", "a", "running");
+  const older = task("older", "a", "settled");
+  const single = task("single", "b", "settled");
+  const wrapper = list([live, older, single]);
+  await flushPromises();
+  const group = wrapper.get(".tasks-list > li:first-child");
+  const other = wrapper.get(".tasks-list > li:last-child");
+  await group.get("strong").trigger("click");
+  expect(wrapper.emitted("open")).toEqual([[live.destination]]);
+  const arrow = group.get('button[aria-expanded="false"]');
+  await arrow.trigger("click");
+  expect(arrow.attributes("aria-expanded")).toBe("true");
+  expect(wrapper.emitted("open")).toHaveLength(1);
+  const child = group.get('[data-pixie-node="older"]');
+  expect(child.text()).toContain(older.purpose);
+  await child.trigger("click");
+  expect(other.findAll("button")).toHaveLength(1);
+  await other.get("button").trigger("click");
+  expect(wrapper.emitted("open")).toEqual([[live.destination], [older.destination], [single.destination]]);
 });
 
 it("keeps each delegation's purpose, state and error in the tooltip", async () => {

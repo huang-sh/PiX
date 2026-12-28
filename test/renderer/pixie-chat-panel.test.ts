@@ -364,6 +364,36 @@ it("pages complete Pixie turns including tools, localizes the manual fallback an
   expect(button()).toBeNull();
 });
 
+it("lets the user edit but not submit while switching and leaves focus on the selected row", async () => {
+  const { wrapper } = await panel("existing", true);
+  const pixie = usePixieStore();
+  const opening = Promise.withResolvers<SessionSnapshot>();
+  vi.mocked(desktop.invoke).mockReturnValueOnce(opening.promise);
+  const pending = pixie.switchSession("next.jsonl");
+  await flushPromises();
+  const input = wrapper.get<HTMLTextAreaElement>("textarea");
+  expect(input.element.disabled).toBe(false);
+  await input.setValue("next draft");
+  const submit = wrapper.get<HTMLButtonElement>('[data-action="composer-submit"]');
+  expect(submit.element.disabled).toBe(true);
+  const row = document.createElement("button");
+  row.dataset.conversation = "next";
+  document.body.append(row);
+  try {
+    row.focus();
+    const next = snapshot("next");
+    next.session = { ...next.session, id: "next", path: "next.jsonl" };
+    opening.resolve(next);
+    await pending;
+    await flushPromises();
+    expect(document.activeElement).toBe(row);
+    expect(input.element.value).toBe("next draft");
+    expect(submit.element.disabled).toBe(false);
+  } finally {
+    row.remove();
+  }
+});
+
 it("keeps the current Pixie history on open failure and retries the selected conversation", async () => {
   i18n.global.locale.value = "zh-CN";
   const { wrapper } = await panel("existing", true);
@@ -689,6 +719,85 @@ it("follows streaming reasoning without reopening it after a manual collapse and
   expect(trigger.text()).toContain("notes.md");
   await trigger.trigger("click");
   expect(failed.get("pre").text()).toBe("File missing");
+});
+
+it("keeps tool history searchable and defers formatting and copy until first expansion", async () => {
+  const { wrapper } = await panel();
+  const history = conversation(1, 1);
+  const raw = '{"ok":true}';
+  history.projection.messages.find((message) => message.role === "tool")!.text = raw;
+  usePixieStore().applySnapshot(history);
+  await flushPromises();
+  await wrapper.get(".agent-process button").trigger("click");
+  const tool = wrapper.get(".process-tool");
+  const trigger = tool.get("button");
+  expect(tool.get("pre").text()).toBe(raw);
+  expect(tool.find(".copy-button").exists()).toBe(false);
+
+  await trigger.trigger("click");
+  const formatted = '{\n  "ok": true\n}';
+  expect(tool.get("pre").text()).toBe(formatted);
+  expect(tool.get(".copy-button").attributes("aria-label")).toBe("Copy");
+  await trigger.trigger("click");
+  expect(tool.get("pre").text()).toBe(formatted);
+});
+
+it("indents completed JSON without rewriting values and copies the original tool output", async () => {
+  const { wrapper } = await panel();
+  const raw = String.raw`{"task":[{"id":9007199254740993,"label":"中文 }, \"[a,b]\""},null],"2":1e+10,"1":-0,"1":[]}`;
+  const copy = vi.spyOn(desktop, "copy").mockResolvedValue(undefined);
+  const pixie = usePixieStore();
+  pixie.activity = {
+    startedAt: "2026-11-12T10:00:00Z",
+    active: true,
+    pass: 1,
+    items: [{ id: "call", kind: "tool", title: "canvas_delegate", status: "running", pass: 1, text: raw }],
+  };
+  await flushPromises();
+  expect(wrapper.get(".process-tool pre").text()).toBe(raw);
+  expect(wrapper.find(".process-tool .copy-button").exists()).toBe(false);
+
+  const call = pixie.activity.items[0]!;
+  call.status = "complete";
+  await flushPromises();
+  const tool = wrapper.get(".process-tool");
+  const trigger = tool.get("button");
+  await trigger.trigger("click");
+  expect(tool.get("pre").text()).toBe(String.raw`{
+  "task": [
+    {
+      "id": 9007199254740993,
+      "label": "中文 }, \"[a,b]\""
+    },
+    null
+  ],
+  "2": 1e+10,
+  "1": -0,
+  "1": []
+}`);
+  await tool.get(".copy-button").trigger("click");
+  expect(copy).toHaveBeenCalledWith(raw);
+  expect(trigger.attributes("aria-expanded")).toBe("true");
+
+  call.text = "[true,{}]";
+  await flushPromises();
+  expect(tool.get("pre").text()).toBe("[\n  true,\n  {}\n]");
+  for (const text of [
+    '{"unfinished":',
+    "[not JSON]",
+    '"plain"',
+    `["${"x".repeat(80000)}"]`,
+    "[".repeat(500) + "]".repeat(500),
+  ]) {
+    call.text = text;
+    await flushPromises();
+    expect(tool.get("pre").text()).toBe(text);
+  }
+
+  call.text = "";
+  await flushPromises();
+  expect(tool.get("pre").text()).toBe("(no output)");
+  expect(tool.find(".copy-button").exists()).toBe(false);
 });
 
 it("shares streaming links, expandable long output, tool duration and image preview with Chat", async () => {
