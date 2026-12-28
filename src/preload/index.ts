@@ -21,6 +21,11 @@ const api: DesktopApi & { copy(text: string): Promise<void> } = {
   filePath(file: File) {
     return webUtils.getPathForFile(file);
   },
+  // Non-blocking unload flush: reaches the Electron main process directly so
+  // macOS window close or Quit can persist dirty canvas state after Host detach.
+  flushGraphLayout(input) {
+    ipcRenderer.send("pix:flush-graph-layout", input);
+  },
 };
 
 contextBridge.exposeInMainWorld("pix", api);

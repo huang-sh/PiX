@@ -618,6 +618,29 @@ export interface SettingsBundle {
   effective: PiSettings;
   paths: { app: string; global: string; project: string | null };
 }
+export interface PersistedNodePosition {
+  x: number;
+  y: number;
+  /** Carry cards after this one along when it moves. Omitted when false. */
+  branch?: boolean;
+}
+export interface PersistedViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+export interface SessionGraphLayout {
+  version: 1;
+  projectId?: string;
+  sessionPath?: string;
+  sessionId?: string;
+  nodes?: Record<string, PersistedNodePosition>;
+  viewports?: {
+    canvas?: PersistedViewport;
+    pixie?: PersistedViewport;
+  };
+  focusedNode?: string;
+}
 export interface LayoutState {
   version?: number;
   branchOrders?: Record<string, Array<[string, number]>>;
@@ -735,4 +758,5 @@ export interface DesktopApi {
   invoke: DesktopInvoke;
   onEvent(listener: (event: DesktopEvent) => void): () => void;
   filePath(file: File): string;
+  flushGraphLayout?(input: { projectId: string; sessionPath: string; layout: SessionGraphLayout }): void;
 }

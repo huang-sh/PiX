@@ -6,13 +6,14 @@ import { useNoticeStore } from "../../stores/notice";
 import { useSessionStore } from "../../stores/session";
 import { useSettingsStore } from "../../stores/settings";
 import { useWorkspaceStore } from "../../stores/workspace";
-import type {
-  DesktopEvent,
-  DirectoryListing,
-  ProjectGroup,
-  RemoteConnectStage,
-  SettingsBundle,
-  WslDistribution,
+import {
+  projectId,
+  type DesktopEvent,
+  type DirectoryListing,
+  type ProjectGroup,
+  type RemoteConnectStage,
+  type SettingsBundle,
+  type WslDistribution,
 } from "../../../shared/types";
 import type { BootstrapData } from "../../../shared/desktop-routes";
 import type { HostConnectionState } from "../../../shared/host-protocol";
@@ -65,6 +66,10 @@ export function useWorkspaceConnection() {
     settings.applySettings(data.settings);
     layout.hydrate(data.layout);
     applyLanguage(data.settings);
+    if (data.project && data.current?.session.path) {
+      await layout.loadGraphLayout(projectId(data.project), data.current.session.path).catch(() => null);
+      if (request !== session.viewRequest) return;
+    }
     session.hydrate(data.project, data.sessions ?? [], data.projects ?? [], data.current, request);
     remoteDisconnected.value = Boolean(
       data.project?.remote && !data.projects?.find((record) => record.id === session.activeProjectId)?.connected,

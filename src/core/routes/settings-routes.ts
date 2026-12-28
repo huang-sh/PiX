@@ -16,6 +16,7 @@ export function createSettingsRoutes(
     | "dialogs"
     | "platform"
     | "files"
+    | "graphLayouts"
     | "host"
     | "library"
     | "pool"
@@ -218,6 +219,17 @@ export function createSettingsRoutes(
       const bundle = view.settings.reset();
       await view.pool.syncPromptCustomization();
       return bundle;
+    },
+    "graphLayout.get": async (v) => {
+      return view.graphLayouts.get(v.projectId, v.sessionPath);
+    },
+    "graphLayout.save": async (v) => {
+      view.graphLayouts.save(v.projectId, v.sessionPath, v.layout);
+      return { ok: true };
+    },
+    "graphLayout.delete": async (v) => {
+      view.graphLayouts.delete(v.projectId, v.sessionPath);
+      return { ok: true };
     },
     "layout.save": async (v) => {
       view.settings.saveLayout(v.layout);

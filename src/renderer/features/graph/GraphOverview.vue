@@ -4,6 +4,7 @@ import { onBeforeUnmount, ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 
 const props = defineProps<{ nodes: Node[]; highlight?: Set<string> }>();
+const emit = defineEmits<{ navigate: [] }>();
 const { t } = useI18n();
 const { viewport, dimensions, setCenter, zoomIn, zoomOut } = useVueFlow();
 const canvas = ref<HTMLCanvasElement>();
@@ -65,7 +66,10 @@ function navigate(event: PointerEvent) {
     transform.x + ((event.clientX - rect.left) * 200) / rect.width / transform.scale,
     transform.y + ((event.clientY - rect.top) * 140) / rect.height / transform.scale,
     { zoom: viewport.value.zoom },
-  );
+  ).then(() => emit("navigate"));
+}
+function zoom(event: WheelEvent) {
+  void (event.deltaY < 0 ? zoomIn() : zoomOut()).then(() => emit("navigate"));
 }
 </script>
 
@@ -79,7 +83,7 @@ function navigate(event: PointerEvent) {
     :aria-label="t('graph.minimapLabel')"
     @pointerdown.stop="navigate"
     @pointermove.stop="navigate"
-    @wheel.prevent.stop="$event.deltaY < 0 ? zoomIn() : zoomOut()"
+    @wheel.prevent.stop="zoom"
   />
 </template>
 

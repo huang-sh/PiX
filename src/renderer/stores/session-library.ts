@@ -2,6 +2,7 @@ import type { ProjectGroup, SessionSummary } from "../../shared/types";
 import { desktop } from "../api";
 import { track, trackEvent } from "../experimental/history";
 import { i18n } from "../i18n";
+import { useLayoutStore } from "./layout";
 
 // Display name for a session row, falling back to the raw path when the
 // session has never been named or prompted.
@@ -39,6 +40,7 @@ export const libraryActions = {
   async forgetProject(this: LibraryView, id: string) {
     const name = this.projects.find((record) => record.id === id)?.project.name ?? id;
     this.projects = await desktop.invoke("app.forgetProject", { id });
+    useLayoutStore().dropGraphLayoutCache(id);
     trackEvent({ kind: "removeDirectory", label: i18n.global.t("history.removeDirectory", { name }) });
   },
   pin(this: LibraryView, path: string, pinned: boolean) {

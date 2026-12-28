@@ -31,6 +31,7 @@ import { createSessionRoutes } from "./routes/session-routes.js";
 import { createSettingsRoutes } from "./routes/settings-routes.js";
 import { createWorkspaceRoutes } from "./routes/workspace-routes.js";
 import type { Platform } from "./platform.js";
+import { GraphLayoutStore } from "./graph/graph-layout-store.js";
 import { GraphRuntime } from "./graph/graph-runtime.js";
 import { ProgressLedger } from "./session/progress-ledger.js";
 import { RemoteWorkspacePool } from "./remote/remote-pool.js";
@@ -67,6 +68,7 @@ export class MainController {
   project: ProjectInfo | null;
   settings: SettingsService;
   library: LibraryService;
+  graphLayouts: GraphLayoutStore;
   workspace: WorkspaceService;
   git: GitService;
   shell: ShellService;
@@ -163,6 +165,7 @@ export class MainController {
         if (event.type !== "sessions") this.emit(event);
       });
     this.library = new LibraryService();
+    this.graphLayouts = new GraphLayoutStore();
     this.workspace = new WorkspaceService(path);
     this.git = new GitService(path);
     this.shell = new ShellService(path, (e) => this.emit(e));
