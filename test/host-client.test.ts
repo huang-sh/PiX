@@ -1751,6 +1751,20 @@ test("a port that resets the handshake cannot keep a stale host address alive", 
   }
 });
 
+test("a refused address is forgotten so recovery reports no host instead of a live one", async () => {
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  await profile(async (file) => {
+    writeFileSync(file, JSON.stringify(address(port)));
+    const state = await localHostStatus();
+    assert.equal(state.host, undefined, "nothing answers there, so no host may be advertised");
+    assert.equal(existsSync(file), false);
+  });
+});
+
 test("a transient handshake reset reconnects without replacing a reachable host", { timeout: 10000 }, async () => {
   let connections = 0;
   const server = createServer();
