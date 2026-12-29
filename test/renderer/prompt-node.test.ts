@@ -612,4 +612,111 @@ describe("PromptNode hover card", () => {
 
     wrapper.unmount();
   });
+
+  it("keeps the card on one side and clear of the pill at every viewport position and zoom", async () => {
+    vi.useFakeTimers();
+    class ObserverStub {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", ObserverStub);
+    const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const popperTransform = () =>
+      (document.querySelector("[data-reka-popper-content-wrapper]") as HTMLElement).style.transform;
+    const card = () => document.querySelector(".node-hover-card") as HTMLElement;
+
+    /**
+     * Mounts a node at `left` on a `width`-wide viewport, scaled by `zoom`.
+     * The real pill is 34px wide at 18px past the node's right edge; its
+     * mainline arrow sits beside it and reaches 48px past the edge (all
+     * measured on screen, so they shrink and grow with the canvas zoom).
+     */
+    async function openPage(width: number, left: number, zoom = 1) {
+      Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+      const wrapper = mount(PromptNode, {
+        props: { id: "turn:1", data: nodeData(), selected: true },
+        global: { plugins: [i18n], stubs: { Handle: true, MarkdownRenderer: true } },
+        attachTo: document.body,
+      });
+      const node = wrapper.get(".prompt-node");
+      const controls = wrapper.get(".node-branch-controls");
+      const arrow = wrapper.get('[data-direction="right"]');
+      const nodeRect = rect(left, 100, 320 * zoom, 150 * zoom);
+      vi.spyOn(node.element, "getBoundingClientRect").mockReturnValue(nodeRect);
+      vi.spyOn(controls.element, "getBoundingClientRect").mockReturnValue(
+        rect(nodeRect.right - 16 * zoom, nodeRect.top, 34 * zoom, 88 * zoom),
+      );
+      vi.spyOn(arrow.element, "getBoundingClientRect").mockReturnValue(
+        rect(nodeRect.right + 18 * zoom, nodeRect.top + 30 * zoom, 30 * zoom, 27 * zoom),
+      );
+      await node.trigger("mouseenter", { buttons: 0 });
+      await vi.advanceTimersByTimeAsync(280);
+      await flushPromises();
+      return { wrapper, node, controls };
+    }
+
+    try {
+      // 1440px wide, 100% zoom, node at x≈630: the card fits on the left with
+      // room for the arrow, so it opens there and moving the pointer between
+      // the pill's thirds never flips it.
+      {
+        const { wrapper, controls } = await openPage(1440, 630);
+        expect(card().getAttribute("data-side")).toBe("left");
+        const opened = popperTransform();
+        await controls.trigger("mousemove", { clientY: 145 });
+        await flushPromises();
+        expect(controls.classes()).toContain("direction-right");
+        expect(card().getAttribute("data-side")).toBe("left");
+        expect(popperTransform()).toBe(opened);
+        await controls.trigger("mousemove", { clientY: 110 });
+        await flushPromises();
+        expect(card().getAttribute("data-side")).toBe("left");
+        expect(popperTransform()).toBe(opened);
+        wrapper.unmount();
+      }
+
+      // 1250px wide, 100% zoom: near the right edge the card moves left and
+      // stays inside the viewport, without reserving arrow room on the left.
+      for (const left of [465, 475]) {
+        const { wrapper } = await openPage(1250, left);
+        expect(card().getAttribute("data-side")).toBe("left");
+        expect(popperTransform()).toBe(`translate(${left - 12}px, 100px)`);
+        wrapper.unmount();
+      }
+
+      // Wide room on the right: the card sits 12px past the pill's arrow.
+      {
+        const { wrapper } = await openPage(1600, 400);
+        expect(card().getAttribute("data-side")).toBe("right");
+        expect(popperTransform()).toBe("translate(780px, 100px)");
+        wrapper.unmount();
+      }
+
+      // 160% zoom: the arrow's on-screen extent (48 × 1.6 = 76.8px) grows, and
+      // the right-side gap follows it instead of staying at the 100% value.
+      {
+        const { wrapper } = await openPage(1600, 400, 1.6);
+        expect(card().getAttribute("data-side")).toBe("right");
+        expect(popperTransform()).toBe("translate(1001px, 100px)");
+        wrapper.unmount();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

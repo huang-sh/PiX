@@ -114,6 +114,42 @@ const previewContent = ref<NodeContent>({ user: "", assistant: "" });
 let openTimer: number | undefined;
 let closeTimer: number | undefined;
 const CLOSE_DELAY_MS = 500;
+const controls = ref<HTMLElement>();
+// The branch pill sits on the node's right edge, and its mainline arrow
+// reaches further right once the pill expands. Both are measured on screen,
+// so the room reserved right of the node follows the canvas zoom. The card
+// picks its side once when it opens and keeps that side until it closes, so
+// the pill cannot flip it across the node; a card on the left needs no room
+// for the arrow on the right.
+const PREVIEW_GAP = 12;
+const PREVIEW_MARGIN = 12;
+const PREVIEW_CARD_WIDTH = 440;
+const previewSide = ref<"left" | "right">("right");
+const previewOffset = ref(PREVIEW_GAP);
+
+/** How far the branch controls reach past the node's right edge on screen, in CSS pixels. */
+function controlsExtent(node: DOMRect) {
+  let right = controls.value?.getBoundingClientRect().right ?? node.right;
+  // The mainline arrow is laid out beside the pill even while hidden, so its
+  // rect already gives the room it takes once the pill expands.
+  const arrow = controls.value?.querySelector<HTMLElement>('[data-direction="right"]')?.getBoundingClientRect();
+  if (arrow) right = Math.max(right, arrow.right);
+  return Math.max(0, right - node.right);
+}
+
+/** Chooses the card's side and gap once, from the node's and controls' on-screen bounds. */
+function placePreview() {
+  const node = root.value?.getBoundingClientRect();
+  if (!node) return;
+  const rightOffset = Math.ceil(controlsExtent(node)) + PREVIEW_GAP;
+  const width = Math.min(PREVIEW_CARD_WIDTH, window.innerWidth - 2 * PREVIEW_MARGIN);
+  const rightRoom = window.innerWidth - PREVIEW_MARGIN - node.right - rightOffset;
+  const leftRoom = node.left - PREVIEW_GAP - PREVIEW_MARGIN;
+  const side: "left" | "right" =
+    rightRoom >= width ? "right" : leftRoom >= width ? "left" : rightRoom >= leftRoom ? "right" : "left";
+  previewSide.value = side;
+  previewOffset.value = side === "right" ? rightOffset : PREVIEW_GAP;
+}
 
 let footerObserver: ResizeObserver | undefined;
 let elapsedTimer: number | undefined;
@@ -290,6 +326,7 @@ async function openPreview(kind: "content" | "info") {
     if (token !== previewToken) return;
     previewContent.value = props.data.content();
   }
+  placePreview();
   previewing.value = true;
 }
 
@@ -533,6 +570,7 @@ function relative(value: string) {
           </span>
         </Button>
         <div
+          ref="controls"
           class="node-branch-controls nodrag nowheel"
           :class="branchDirection ? `direction-${branchDirection}` : ''"
           @mouseenter="holdPreview"
@@ -660,8 +698,10 @@ function relative(value: string) {
   <Popover v-if="previewing && previewKind === 'info'" :open="true" @update:open="!$event && suppressPreview()">
     <PopoverContent
       :reference="root"
-      side="right"
-      :side-offset="12"
+      :side="previewSide"
+      :side-offset="previewOffset"
+      :side-flip="false"
+      :align-flip="false"
       :collision-padding="12"
       update-position-strategy="always"
       @open-auto-focus.prevent
@@ -713,8 +753,10 @@ function relative(value: string) {
   >
     <HoverCardContent
       :reference="root"
-      side="right"
-      :side-offset="12"
+      :side="previewSide"
+      :side-offset="previewOffset"
+      :side-flip="false"
+      :align-flip="false"
       :collision-padding="12"
       update-position-strategy="always"
       as-child
