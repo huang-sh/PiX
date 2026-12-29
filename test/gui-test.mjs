@@ -1187,9 +1187,13 @@ try {
         const card = document.querySelector('.node-hover-card');
         const rect = card?.getBoundingClientRect();
         const node = document.querySelector('.prompt-node.selected')?.getBoundingClientRect();
-        const overlapsX = Boolean(rect && node && rect.right >= node.left && rect.left <= node.right);
+        // The card clears the branch pill and its mainline arrow on the right.
+        const controls = document.querySelector('.prompt-node.selected .node-branch-controls')?.getBoundingClientRect();
+        const arrow = document.querySelector('.prompt-node.selected [data-direction="right"]')?.getBoundingClientRect();
+        const reachRight = Math.max(node?.right ?? 0, controls?.right ?? 0, arrow?.right ?? 0);
+        const overlapsX = Boolean(rect && node && rect.right >= node.left && rect.left <= reachRight);
         const overlapsY = Boolean(rect && node && rect.bottom >= node.top && rect.top <= node.bottom);
-        const gapX = rect && node ? Math.max(0, node.left - rect.right, rect.left - node.right) : Infinity;
+        const gapX = rect && node ? Math.max(0, node.left - rect.right, rect.left - reachRight) : Infinity;
         const gapY = rect && node ? Math.max(0, node.top - rect.bottom, rect.top - node.bottom) : Infinity;
         return {
           card: Boolean(card),
@@ -1252,6 +1256,58 @@ try {
       await cdp.evaluate("new Promise(resolve => setTimeout(resolve, 600))");
       if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
         throw new Error("Graph node preview must close after the pointer moves from the card onto the branch pill");
+      // With the card open, the + button's right edge and the expanded mainline
+      // arrow's right end must stay hit-testable: the card sits beyond them.
+      await cdp.evaluate(
+        "document.querySelector('.prompt-node.selected').dispatchEvent(new MouseEvent('mouseenter', { buttons: 0 }))",
+      );
+      await retry(async () => {
+        if (!(await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))")))
+          throw new Error("Graph node preview did not open for the branch target check");
+      });
+      // Point at the pill's middle third so the mainline arrow (when this node
+      // has one) is expanded, then let Vue flush the class before hit testing.
+      await cdp.evaluate(`(() => {
+        const node = document.querySelector('.prompt-node.selected');
+        const controls = node.querySelector('.node-branch-controls');
+        const box = controls.getBoundingClientRect();
+        controls.dispatchEvent(new MouseEvent('mousemove', { clientY: box.top + box.height / 2, bubbles: true }));
+      })()`);
+      await cdp.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+      graphNode.hoverTargets = await retry(async () => {
+        const value = await cdp.evaluate(`(() => {
+        const node = document.querySelector('.prompt-node.selected');
+        const controls = node.querySelector('.node-branch-controls');
+        const card = document.querySelector('.node-hover-card');
+        const cardRect = card?.getBoundingClientRect();
+        const hitEdges = (el) => {
+          const r = el.getBoundingClientRect();
+          const y = r.top + r.height / 2;
+          return { right: el.contains(document.elementFromPoint(r.right - 1, y)), left: el.contains(document.elementFromPoint(r.left + 1, y)) };
+        };
+        const add = node.querySelector('.node-add');
+        const arrow = node.querySelector('.node-branch-arrow[data-direction="right"]');
+        return {
+          expanded: controls.classList.contains('direction-right'),
+          withinViewport: Boolean(cardRect && cardRect.left >= 0 && cardRect.right <= innerWidth),
+          add: hitEdges(add),
+          arrow: arrow ? hitEdges(arrow) : null,
+        };
+      })()`);
+        if (
+          !value.withinViewport ||
+          !value.add.right ||
+          !value.add.left ||
+          (value.arrow && (!value.expanded || !value.arrow.right || !value.arrow.left))
+        )
+          throw new Error(`Branch targets hidden under the hover card: ${JSON.stringify(value)}`);
+        return value;
+      });
+      await cdp.evaluate("document.querySelector('.node-hover-card').dispatchEvent(new MouseEvent('mouseleave'))");
+      await retry(async () => {
+        if (await cdp.evaluate("Boolean(document.querySelector('.node-hover-card'))"))
+          throw new Error("Graph hover preview did not close after the branch target check");
+      });
       await cdp.evaluate("document.querySelector('.prompt-node.selected .node-add').click()");
       await retry(async () => {
         const value = await cdp.evaluate(`({
